@@ -276,6 +276,15 @@ PROBLEMS_BODY = r'''
     # A merge of the landing pull request that GitHub refused (health landingPr, conveyor/lib/push.sh mergeone()): once a refusal.
     (.landingPr | objects | select(.merge.result == "refused") | ["prmerge:\(.number):\(.merge.time)", "merge refused", "",
       "GitHub refused the merge of landing pull request #\(.number), which stays open: \(.merge.reason // "" | one)"]),
+    # Remote CI red on pushed commit: once per (repo, full_sha), persisted in watch_record.keepkeys() across transitions.
+    (($snap.remoteCi // .remoteCi) | objects
+      | select(.mode == "on" and .state == "red" and (.sha | strings | test("^[0-9a-f]{40,64}$")))
+      | .sha as $sha
+      | ([.names | arrays | .[] | strings | select(. != "")] | join(", ") | if . == "" then "check" else . end) as $names
+      | ((.url | strings | select(test("^https://"))) // "") as $url
+      | ["remoteci:\($sha)", "remote checks failed", "",
+         ("remote checks failed on \($sha) (\($names)): \((.reason | strings | select(. != "")) // "check failed")" | one)
+         + (if $url == "" then "" else " (\($url))" end)]),
     # A card records line the check set aside (health quarantined, conveyor/lib/views.sh check()).
     (.quarantined | arrays | .[] | objects | ["quarantined:\(.line):\(.time)", "record set aside", "",
       "the card records line \(.line) is set aside in quarantined.jsonl: the record check refused its field \(.field | one)"]),

@@ -39,40 +39,6 @@ GREP_LONG_VALUED=" --include --exclude --exclude-dir --exclude-from --max-count 
 SEARCH_ROOTS=""
 SEARCH_HOME=""
 HINT_MSG=""
-HUNT_HINT="" HUNT_SEEN=""
-# Spend the hint only after all checks have let the command through.
-finish_hunt() {
-  if [ -n "$HUNT_HINT" ] && (set -C; : > "$HUNT_SEEN") 2>/dev/null; then
-    HINT_MSG+="${HINT_MSG:+ }$HUNT_HINT"
-    : "${HOOK_FIRE_ADVISE:=1}"
-  fi
-}
-caller_hunt() {
-  local P ID KEY IDS=() MISSING=()
-  for P in "${PATHS[@]}"; do
-    P=${P#./}
-    P=${P#"$GUARD_ROOT"/}
-    is_root "${P%%/*}" && break
-  done
-  is_root "${P%%/*}" || return
-  mapfile -t IDS < <(grep -oE '[A-Za-z_][A-Za-z0-9_]*\\?\(|[A-Za-z][a-z0-9]+[A-Z][A-Za-z0-9]*' <<<"${PATTERN//\\b/ }" \
-    | sed -E 's/\\?\($//' | grep -vxE 'if|for|while|switch|catch|function|return' | sort -u)
-  [ ${#IDS[@]} -gt 0 ] || return 0
-  KEY=$(jq -r '.session_id // empty' <<<"$INPUT")
-  KEY=${KEY:-${CLAUDE_SESSION_ID:-$PPID}}
-  [[ $KEY =~ ^[A-Za-z0-9_.-]+$ ]] || return
-  HUNT_SEEN="/tmp/claude-caller-hunt-$KEY"
-  [[ ! -e $HUNT_SEEN && ! -e /tmp/claude-serena-down-$KEY ]] || return
-  # Cards use only the worktree's strict MCP configuration.
-  if [ -n "${CONVEYOR_CARD:-}" ]; then
-    jq -e '.mcpServers.serena | objects' "$GUARD_ROOT.mcp.json" >/dev/null 2>&1 || return
-  else
-    jq -e --arg p "$GUARD_ROOT" '((.projects[$p].disabledMcpServers // []) | index("serena")) == null
-      and (.mcpServers.serena // .projects[$p].mcpServers.serena | objects)' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 || return
-  fi
-  for ID in "${IDS[@]}"; do grep -qxF "refs:$ID" "/tmp/claude-serena-tracker-$KEY" 2>/dev/null || MISSING+=("$ID"); done
-  [ ${#MISSING[@]} -eq 0 ] || HUNT_HINT="For callers of ${MISSING[*]}, use serena find_referencing_symbols. The search ran."
-}
 
 root_like() { # $1 = normalized absolute path
   local P=$1 R Q=${1%/*} PRE G='[*?[{]*'
@@ -382,7 +348,7 @@ for LINE in "${COMMAND_SEGS[@]}"; do
   BAD="" NBAD=1
   if [ ${#PATHS[@]} -eq 0 ]; then
     [ "$STDIN" = 1 ] && [ "$TOOL" = rg ] && continue
-    search_bounded . && { caller_hunt; continue; }
+    search_bounded . && continue
     BAD="(no path)"
   else
     NBAD=0
@@ -407,7 +373,7 @@ for LINE in "${COMMAND_SEGS[@]}"; do
         esac
       fi
     done
-    [ -z "$BAD" ] && { caller_hunt; continue; }
+    [ -z "$BAD" ] && continue
   fi
   # Only rewrite a single simple search. Drain after head so pipefail preserves the search status.
   # A rewrite must preserve everything the raw command can run or expand, even inside quotes.
@@ -446,7 +412,7 @@ for LINE in "${COMMAND_SEGS[@]}"; do
   else TRY="rg -n -e $(shq "$PATTERN") $ROOTS"; fi
   echo "BLOCKED: $TOOL over an unbounded path: $BAD. Name a directory relative to the checkout, an existing file, or an absolute log path such as /tmp/conveyor/<unit>-*.log -- never the checkout root, a parent of it, or an unresolved variable. A repo-wide search took main down on 2026-09-10 (.claude/rules/agents.md, Token efficiency).
 Instead: the same search on one named directory, for example rg <pattern> <directory>/." >&2
-  echo "Whole repo: serena find_symbol / find_referencing_symbols answer a symbol question without a filesystem walk.${ROOTS:+ To search the tree anyway, name the roots: $TOOL ... $ROOTS}" >&2
+  [ -z "$ROOTS" ] || echo "To search the tree anyway, name the roots: $TOOL ... $ROOTS" >&2
   [ -z "$TRY" ] || echo "Try: $TRY" >&2
   guard_refuse search-unbounded
 done

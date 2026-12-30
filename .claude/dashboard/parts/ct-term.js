@@ -109,6 +109,8 @@
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
     const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath, line) : safeLinkUrl(rawUri, state);
     if (!safeHref) return;
+    const page = state.win && state.win.DASH_TERM_PAGE;
+    if (page && typeof page.openFromTerminal === 'function' && page.openFromTerminal(state.sessionId, safeHref, ev)) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
 
@@ -571,6 +573,7 @@
     const { prefs, hasCursorBlink } = TERM_PREFS.readPrefsWithMeta(state.win);
     state.LigaturesAddon = runtime.LigaturesAddon;
     state.copyOnSelect = prefs.copyOnSelect;
+    state.contrast = prefs.contrast;
     const useLigatures = prefs.ligatures && typeof runtime.LigaturesAddon === 'function';
     const termOpts = buildTermOptions(state, dims, opts, prefs, useLigatures, hasCursorBlink);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
@@ -581,7 +584,7 @@
       wireTerminal(state, term);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
-      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl, LINK_URL_REGEX);
       state.term = term;
       TERM_WEBGL.init(state, runtime.WebglAddon, opts, { loadAddon, disposeOne });
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
@@ -742,7 +745,9 @@
 
   function setThemeAdapter(state, theme) {
     if (state.disposed || !state.term || !state.term.options || !theme || typeof theme !== 'object') return false;
-    state.term.options.theme = Object.assign({}, theme);
+    const next = Object.assign({}, theme);
+    state.term.options.theme = next;
+    state.term.options.minimumContrastRatio = TERM_PREFS.contrastRatioFor(state.contrast, next.background);
     return true;
   }
 
@@ -804,7 +809,7 @@
       webglAddon: null, webglLossSub: null, webglCtor: null, webglHelpers: null,
       webglEnabled: false, webglDisabled: false, webglRetried: false,
       webglIdleTimer: null, webglRetryTimer: null, webglLastUsed: 0, paneVisible: true, surfaceHidden: false,
-      searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
+      searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, contrast: TERM_PREFS.DEFAULT_PREFS.contrast, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       writeGen: 0, activeWrite: null, chunkMeta: new WeakMap(),

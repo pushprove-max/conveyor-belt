@@ -775,6 +775,171 @@ class GitHubAuthRefTests(unittest.TestCase):
                 self.assertEqual(rc, 1)
                 self.assertIn("authRef 'github'", err_buf.getvalue())
 
+    def test_ci_state_check_runs_statuses_pagination_and_rules(self):
+        # Bug caught: ci_state missing pagination, mis-grouping reruns/producers, treating non-success as green,
+        # falling back on 403/404, or ignoring the shared deadline.
+        self.assertIn("ci_state", tracker_main._FORGE_OPS)
+        sha = "a" * 40
+        forge = forge_github.GitHubForge(host="github.com", repo="acme/app", env={"PATH": "/usr/bin"})
+
+        def _http(code, body, headers=""):
+            head = f"HTTP/2 {code}\r\n{headers}\r\n\r\n" if headers else f"HTTP/2 {code}\r\n\r\n"
+            return head + json.dumps(body)
+
+        # 1) Pagination past 100 check runs + statuses, case-insensitive status context, rerun recovery, exact name match.
+        def fake_paginated(cmd, *args, **kw):
+            path = cmd[-1]
+            if "check-runs?check_name=Build" in path and path.endswith("&page=1"):
+                runs = [{"id": i, "name": "Build", "status": "completed", "conclusion": "failure",
+                         "completed_at": "2026-01-01T00:00:00Z", "app": {"slug": "ci-app", "id": 1},
+                         "html_url": "https://github.com/acme/app/runs/1"} for i in range(1, 101)]
+                return _completed(stdout=_http(200, {"total_count": 101, "check_runs": runs},
+                                               'Link: <https://api.github.com/next>; rel="next"'))
+            if "check-runs?check_name=Build" in path and path.endswith("&page=2"):
+                runs = [{"id": 200, "name": "Build", "status": "completed", "conclusion": "success",
+                         "completed_at": "2026-01-01T00:05:00Z", "app": {"slug": "ci-app", "id": 1},
+                         "html_url": "https://github.com/acme/app/runs/200"}]
+                return _completed(stdout=_http(200, {"total_count": 101, "check_runs": runs}))
+            if "check-runs?check_name=Deploy" in path:
+                return _completed(stdout=_http(200, {"total_count": 1, "check_runs": [
+                    {"id": 50, "name": "deploy", "status": "completed", "conclusion": "failure",
+                     "completed_at": "2026-01-01T00:05:00Z", "app": {"slug": "ci-app", "id": 1}},
+                ]}))
+            if "/statuses?" in path and path.endswith("&page=1"):
+                sts = [{"id": i, "context": "other", "state": "failure", "updated_at": "2026-01-01T00:00:00Z"}
+                       for i in range(1, 101)]
+                return _completed(stdout=_http(200, sts, 'Link: <https://api.github.com/s2>; rel="next"'))
+            if "/statuses?" in path and path.endswith("&page=2"):
+                return _completed(stdout=_http(200, [
+                    {"id": 300, "context": "deploy", "state": "success", "updated_at": "2026-01-01T00:06:00Z",
+                     "target_url": "https://ci.example.com/deploy/300"},
+                    {"id": 299, "context": "DEPLOY", "state": "failure", "updated_at": "2026-01-01T00:01:00Z"},
+                ]))
+            return _completed(returncode=1, stderr=f"unexpected {path}")
+
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_paginated):
+            res = forge.ci_state(sha, ["Build", "Deploy"])
+        self.assertEqual(res["state"], "green", res)
+        self.assertEqual(len(res["checks"]), 2)
+
+        # 2) Duplicate producers AND check-run+status combined: both must succeed.
+        def fake_dup(cmd, *args, **kw):
+            path = cmd[-1]
+            if "check-runs" in path:
+                return _completed(stdout=_http(200, {"total_count": 2, "check_runs": [
+                    {"id": 1, "name": "Gate", "status": "completed", "conclusion": "success",
+                     "completed_at": "2026-01-01T00:01:00Z", "app": {"slug": "app-a", "id": 1}},
+                    {"id": 2, "name": "Gate", "status": "completed", "conclusion": "failure",
+                     "completed_at": "2026-01-01T00:01:00Z", "app": {"slug": "app-b", "id": 2},
+                     "html_url": "https://github.com/acme/app/runs/2"},
+                ]}))
+            return _completed(stdout=_http(200, [{"id": 9, "context": "gate", "state": "success"}]))
+
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_dup):
+            res = forge.ci_state(sha, ["Gate"])
+        self.assertEqual(res["state"], "red")
+        self.assertEqual(res["url"], "https://github.com/acme/app/runs/2")
+
+        # 3) Non-success conclusions, missing, and ambiguous producer identity are never green.
+        for conclusion in ("skipped", "neutral", "cancelled", "timed_out", "action_required"):
+            def fake_conc(cmd, *args, _c=conclusion, **kw):
+                if "check-runs" in cmd[-1]:
+                    return _completed(stdout=_http(200, {"total_count": 1, "check_runs": [
+                        {"id": 1, "name": "Gate", "status": "completed", "conclusion": _c,
+                         "app": {"slug": "ci", "id": 1}}]}))
+                return _completed(stdout=_http(200, []))
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_conc):
+                self.assertNotEqual(forge.ci_state(sha, ["Gate"])["state"], "green", conclusion)
+
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=lambda cmd, *a, **k: _completed(
+            stdout=_http(200, {"total_count": 0, "check_runs": []} if "check-runs" in cmd[-1] else [])
+        )):
+            self.assertEqual(forge.ci_state(sha, ["Missing"])["state"], "missing")
+
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=lambda cmd, *a, **k: _completed(
+            stdout=_http(200, {"total_count": 1, "check_runs": [
+                {"id": 1, "name": "Gate", "status": "completed", "conclusion": "success", "app": {}}
+            ]} if "check-runs" in cmd[-1] else [])
+        )):
+            self.assertEqual(forge.ci_state(sha, ["Gate"])["state"], "unavailable")
+
+        # 4) HTTP 403/404 on check-runs yields unavailable with fine-grained PAT message (never falls back to statuses).
+        seen_paths: list[str] = []
+        def fake_403(cmd, *args, **kw):
+            seen_paths.append(cmd[-1])
+            return _completed(returncode=1, stdout=_http(403, {"message": "Resource not accessible by personal access token"}),
+                              stderr="gh: Resource not accessible by personal access token (HTTP 403)")
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_403):
+            res = forge.ci_state(sha, ["Gate"])
+        self.assertEqual(res["state"], "unavailable")
+        self.assertIn("fine-grained PATs", res["reason"])
+        self.assertTrue(all("check-runs" in p for p in seen_paths))
+
+        # 5) Rate limit (429) and malformed JSON and partial page failure yield unavailable.
+        with mock.patch("pylib.forge.github.subprocess.run", return_value=_completed(
+            returncode=1, stdout=_http(429, {"message": "API rate limit"}), stderr="HTTP 429"
+        )):
+            self.assertEqual(forge.ci_state(sha, ["Gate"])["state"], "unavailable")
+        with mock.patch("pylib.forge.github.subprocess.run", return_value=_completed(stdout=_http(200, {}) )):
+            self.assertEqual(forge.ci_state(sha, ["Gate"])["state"], "unavailable")
+        def fake_partial(cmd, *args, **kw):
+            if "page=1" in cmd[-1]:
+                return _completed(stdout=_http(200, {"total_count": 2, "check_runs": [
+                    {"id": 1, "name": "Gate", "status": "completed", "conclusion": "success", "app": {"slug": "ci"}}
+                ]}, 'Link: <https://api.github.com/p2>; rel="next"'))
+            return _completed(returncode=1, stderr="timeout")
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_partial):
+            self.assertEqual(forge.ci_state(sha, ["Gate"])["state"], "unavailable")
+
+        # 6) Shared deadline stops subsequent calls once elapsed.
+        clock_vals = iter([100.0, 100.0, 125.0])
+        calls: list[float | None] = []
+        def fake_deadline(cmd, *args, timeout=None, **kw):
+            calls.append(timeout)
+            return _completed(stdout=_http(200, {"total_count": 1, "check_runs": [
+                {"id": 1, "name": "A", "status": "completed", "conclusion": "success", "app": {"slug": "ci"}}
+            ]}))
+        with (
+            mock.patch("pylib.forge.github.time.monotonic", side_effect=lambda: next(clock_vals)),
+            mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_deadline),
+        ):
+            res = forge.ci_state(sha, ["A", "B"], timeout_sec=20)
+        self.assertEqual(res["state"], "unavailable")
+        self.assertIn("timed out", res["reason"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0], 20.0)
+
+        # 7) Bug caught: ordering check runs by (ts, run_id) let an older completed success hide a newer rerun.
+        rerun_cases = [
+            ({"id": 200, "name": "Gate", "status": "queued", "started_at": None, "completed_at": None,
+              "app": {"slug": "ci", "id": 1}}, "pending"),
+            ({"id": 200, "name": "Gate", "status": "in_progress", "started_at": "2026-01-01T00:04:00Z",
+              "completed_at": None, "app": {"slug": "ci", "id": 1}}, "pending"),
+            ({"id": 200, "name": "Gate", "status": "completed", "conclusion": "failure",
+              "completed_at": "2026-01-01T00:04:00Z", "app": {"slug": "ci", "id": 1}}, "red"),
+        ]
+        older_ok = {"id": 100, "name": "Gate", "status": "completed", "conclusion": "success",
+                    "completed_at": "2026-01-01T00:05:00Z", "app": {"slug": "ci", "id": 1}}
+        for newer, want in rerun_cases:
+            def fake_rerun(cmd, *args, _n=newer, **kw):
+                if "check-runs" in cmd[-1]:
+                    return _completed(stdout=_http(200, {"total_count": 2, "check_runs": [older_ok, _n]}))
+                return _completed(stdout=_http(200, []))
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_rerun):
+                self.assertEqual(forge.ci_state(sha, ["Gate"])["state"], want, newer)
+
+        # 8) Bug caught: ranking missing above pending let a missing downstream job mask an active check.
+        def fake_pending_and_missing(cmd, *args, **kw):
+            if "check_name=build" in cmd[-1]:
+                return _completed(stdout=_http(200, {"total_count": 1, "check_runs": [
+                    {"id": 1, "name": "build", "status": "in_progress", "app": {"slug": "ci", "id": 1}}
+                ]}))
+            if "check_name=Gate" in cmd[-1]:
+                return _completed(stdout=_http(200, {"total_count": 0, "check_runs": []}))
+            return _completed(stdout=_http(200, []))
+        with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_pending_and_missing):
+            self.assertEqual(forge.ci_state(sha, ["build", "Gate"])["state"], "pending")
+
 
 if __name__ == "__main__":
     unittest.main()

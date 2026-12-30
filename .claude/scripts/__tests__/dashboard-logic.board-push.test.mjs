@@ -7,10 +7,13 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/board-push.js', import.meta.url), 'utf8');
 const parts = {};
+// parse: app.js's (DASH_APP.parse and ctx.parse: a time as ms, null for none), which newestRun and runHolds order by.
+const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
 const dash = {
   core: (init) => init({ bind: () => {} }),
   part: (name, fn) => { parts[name] = fn; },
   use: (name) => parts[name]?.(),
+  parse,
 };
 const ctx = { window: { DASH_APP: dash } };
 vm.runInNewContext(src, ctx);
@@ -25,8 +28,6 @@ const failedTests = parts['failed-tests']();
 dash.use = (name) => (name === 'failed-tests' ? failedTests : undefined);
 // num: panels/board.js's, which partsDone reads.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-// parse: app.js's (ctx.parse: a time as ms, null for none), which newestRun orders by.
-const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
 const { lastHead, newestRun, partsDone, suiteSummary } = parts['board-push']({ S: { ctx: { parse, dur: (s) => `duration(${s})` } }, num });
 
 test('Last full test run never attributes old failures or reused files to a newer release', () => {
@@ -331,4 +332,126 @@ test('sliceState: a part its parent counts built is landed on the parent\'s card
   const raw = { held: [{ issue: 75, title: 't75', reasons: [{ kind: 'label' }] }] };
   assert.equal(sliceState(75, raw, 40).state, 'landed');
   assert.equal(sliceState(75, raw, 41).state, 'held', 'another parent does not count it built');
+});
+
+// Bug it catches (#4582): msOf (via pushScope > pushBusy > newestRun > ownRecord/releaseLine) and runHolds/canAnyway
+// read S.ctx.parse, which is null before a draw sets S.ctx.
+test('pushScope, pushBusy, newestRun, runHolds and canAnyway work when S.ctx is null', () => {
+  const { pushScope, pushBusy, newestRun, runHolds, canAnyway } = parts['board-push']({ S: { ctx: null }, num, issues: list });
+  const run = { kind: 'full test', sha: 'aaa', started: at(9), time: at(11), state: 'failed', red: [] };
+  const last = act({ id: '0123456789ab', state: 'passed', sha: 'aaa', started: at(9), time: at(10) });
+  const rel = { kind: 'release', step: 'release-prep', version: '1.0.0', sha: 'ccc', suiteResult: 'failed', since: at(11), ended: at(12), files: { failed: ['x.test.sh'] } };
+  const bOwn = { repo: 'b', unpushed: [], fullTest: { last, runs: [run] } };
+  const bRel = { repo: 'b', unpushed: [], fullTest: { last, runs: [] }, releaseRun: rel };
+  const whole = (b) => ({ repo: 'a', repos: ['a', 'b'], unpushed: [{ issue: 7 }], others: { b } });
+  assert.equal(newestRun(bOwn.fullTest, null).last, last);
+  assert.equal(pushBusy(bOwn), false, 'ownRecord path runs without S.ctx');
+  assert.equal(pushBusy(bRel), true, 'releaseLine path runs without S.ctx');
+  assert.deepEqual(Array.from(pushScope(whole(bRel), whole(bRel), null).recs, (d) => d.repo), ['a', 'b']);
+  assert.equal(runHolds(act({ sha: 'merge' }), [{ sha: 'land', since: at(8) }]), true);
+  assert.equal(canAnyway(act({ id: '0123456789ab' }), { command: true, running: null }, [{ sha: 'aaa', since: at(8) }]), true);
+});
+
+// Bug it catches (#4583): Umbrellas read only open.umbrellas (GitHub sub-issues), leaving out open issues split into
+// cards (open.held[].sliceCards) and failing to resolve live step, retried card id (now), title, and held/waiting state.
+test('umbrellaRows: combines GitHub parents with deduplicated split-into-cards issues and resolves each card state', () => {
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-umbrellas.js', import.meta.url), 'utf8'), ctx);
+  const { umbrellaRows } = parts['board-umbrellas']();
+  const { partsDone, umbrellaPart } = parts['board-push']({ S: { d: { open: {} } }, num, issues: list, notPushed: () => false, waitsOnly: () => false, waiting: () => false, STEP: { tests: 'testing' } });
+  const beltState = (of) => {
+    const b = of('building');
+    return b ? { state: 'building', step: b.step === 'tests' ? 'testing' : b.step, card: b, col: 'building' } : null;
+  };
+  const sliceCards = [
+    { card: 'c-1', state: 'landed', title: 'Part 1 landed earlier' },
+    { card: 'c-2', now: 'c-2b', state: 'waiting', title: 'Part 2 retried' },
+    { card: 'c-3', state: 'waiting' },
+    { card: 'c-4', state: 'waiting' },
+    { card: 'c-5', state: 'waiting' },
+  ];
+  const open = {
+    umbrellas: [{ issue: 40, title: 'GitHub parent', parts: ['#20'], closed: [], done: 0, all: 1 }],
+    held: [
+      { issue: 40, title: 'Duplicate parent', sliceCards: [{ card: 'c-dup', state: 'waiting' }] },
+      { issue: 4564, title: 'Split issue', sliceCards },
+    ],
+  };
+  const raw = {
+    building: [{ card: 'c-2b', issue: 0, step: 'tests', title: 'Part 2 active' }],
+    needs: [{ card: 'c-3', issue: 0, title: 'Part 3 blocked' }],
+    landed: [],
+    queue: [{ issue: 20, title: 'Ready sub-issue' }],
+  };
+  const cards = [
+    { card: 'c-4', title: 'Part 4 held', held: true },
+    { card: 'c-5', title: 'Part 5 waiting', held: false, waitsFor: ['c-4'] },
+  ];
+  const rows = umbrellaRows(open, raw, cards, { num, partsDone, umbrellaPart, beltState });
+  assert.deepEqual(JSON.parse(JSON.stringify(rows.map((r) => [r.kind, r.u.issue, r.text]))), [
+    ['github', 40, '0 of 1 done'],
+    ['cards', 4564, '1 of 5 done'],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows[1].parts.map((p) => [p.ref, p.state, p.step || '', p.title]))), [
+    ['c-1', 'landed', '', 'Part 1 landed earlier'],
+    ['c-2b', 'building', 'testing', 'Part 2 active'],
+    ['c-3', 'blocked', '', 'Part 3 blocked'],
+    ['c-4', 'held', '', 'Part 4 held'],
+    ['c-5', 'waiting', '', 'Part 5 waiting'],
+  ]);
+});
+
+// Bug it catches (#4583 E1): a slice card that landed on an earlier day and is still waiting for or in a push appears
+// in board.building with landed: true and step: 'push' (omitted from board.landed); sliceCardState() checked
+// beltState(of) before landed, so it reported state: 'building' (pushing) and umbrellaRows() counted 0 done.
+test('umbrellaRows: landed slice card from an earlier day in building (push) counts as landed, not building', () => {
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-umbrellas.js', import.meta.url), 'utf8'), ctx);
+  const { umbrellaRows } = parts['board-umbrellas']();
+  const { partsDone, umbrellaPart } = parts['board-push']({ S: { d: { open: {} } }, num, issues: list, notPushed: () => false, waitsOnly: () => false, waiting: () => false, STEP: { push: 'pushing' } });
+  const beltState = (of) => {
+    const b = of('building');
+    return b ? { state: 'building', step: b.step === 'push' ? 'pushing' : b.step, card: b, col: 'building' } : null;
+  };
+  const sliceCards = [
+    { card: 'c-1', state: 'landed', title: 'Part 1 landed yesterday' },
+    { card: 'c-2', state: 'waiting', title: 'Part 2 landed in push' },
+    { card: 'c-3', state: 'landed', title: 'Part 3 landed today' },
+    { card: 'c-4', state: 'waiting', title: 'Part 4 active build' },
+    { card: 'c-5', state: 'waiting', title: 'Part 5 waiting' },
+  ];
+  const raw = {
+    building: [
+      { card: 'c-1', issue: 0, step: 'push', landed: true, title: 'Part 1 in push' },
+      { card: 'c-2', issue: 0, step: 'push', landed: true, title: 'Part 2 in push' },
+      { card: 'c-4', issue: 0, step: 'build', landed: false, title: 'Part 4 building' },
+    ],
+    needs: [],
+    landed: [{ card: 'c-3', issue: 0, step: 'landed', title: 'Part 3 today' }],
+    queue: [],
+  };
+  const open = { umbrellas: [], held: [{ issue: 4564, title: 'Split issue', sliceCards }] };
+  const [row] = umbrellaRows(open, raw, [], { num, partsDone, umbrellaPart, beltState });
+  assert.equal(row.text, '3 of 5 done');
+  assert.deepEqual(JSON.parse(JSON.stringify(row.parts.map((p) => [p.ref, p.state, p.step || '', p.col || '', p.title]))), [
+    ['c-1', 'landed', '', '', 'Part 1 in push'],
+    ['c-2', 'landed', '', '', 'Part 2 in push'],
+    ['c-3', 'landed', '', 'landed', 'Part 3 today'],
+    ['c-4', 'building', 'build', 'building', 'Part 4 building'],
+    ['c-5', 'waiting', '', '', 'Part 5 waiting'],
+  ]);
+});
+
+// Bug it catches: a direct-main project with red remote checks was omitted from multi-project Push & Checks.
+test('pushBusy keeps a direct-main project with red remoteCi visible and ignores non-red states', () => {
+  const { pushBusy } = parts['board-push']({ S: { ctx: null }, num, issues: list });
+  assert.equal(pushBusy({ repo: 'a', remoteCi: { mode: 'on', state: 'red' } }), true);
+  for (const remoteCi of [
+    { mode: 'on', state: 'pending' },
+    { mode: 'on', state: 'green' },
+    { mode: 'on', state: 'unavailable' },
+    { mode: 'off' },
+    { mode: 'unconfigured' },
+    { mode: 'unknown', state: 'unknown' },
+  ]) {
+    assert.equal(pushBusy({ repo: 'a', remoteCi }), false, `unexpected busy for ${JSON.stringify(remoteCi)}`);
+  }
 });

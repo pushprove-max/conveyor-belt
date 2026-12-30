@@ -86,7 +86,7 @@ def fast_lane_context(event):
     gc = common._out(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"])
     linked_fast = bool(
         gd and gc and gd != gc
-        and common._out(["git", "-C", d, "config", "--worktree", "--get", "protocol.allow"]) == "never"
+        and common.worktree_protocol_allow(d, gd) == "never"
     )
     if not linked_fast and os.environ.get("CONVEYOR_LANE") != "fast":
         return None

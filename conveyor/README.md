@@ -196,27 +196,9 @@ If Conveyor cannot find a light model, set the seat with the command above.
   the test files linked to their changes.
   `all` runs every test file of main except the pack's runners of the whole suite.
   After a failed run, a pull request merge that leaves the files on main unchanged keeps the tests that passed.
-- `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
-  `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
-  Claude session of a role in the list gets Serena as its one MCP server, from the file `<card>.mcp.json` beside the
-  worktree. A Codex session of a role in the list gets it with `-c mcp_servers.serena...` settings, its search tools
-  alone, and the other servers of the Codex config stay off. An Antigravity review or judge gets it in the file `.agents/mcp_config.json` in the
-  worktree, with only its search tools in `enabledTools`. The git exclude file names that file, and the session starts
-  without Serena when the worktree has its own file there or a symbolic link, when git does not ignore that file, or
-  when a symbolic link that git sees in the worktree leads out of it, or to a folder that holds a link git ignores. Serena starts as `serena start-mcp-server --context claude-code --project <worktree>
-  --agent-interface tools --enable-web-dashboard false --enable-gui-log-window false`, so its web dashboard is off
-  and its search tools are there whatever `~/.serena/serena_config.yml` says. A Serena whose `start-mcp-server --help`
-  does not list `--agent-interface` (Serena 1.x) starts without that option. The repository's git exclude file
-  (`.git/info/exclude`) gets the line `/.serena/`, so Serena's project files never join a card's change. A session can use only its search tools (`find_symbol`,
-  `find_referencing_symbols`, `get_symbols_overview`), and its prompt has one line that names them. An Antigravity
-  build or fix session and an OpenCode session get no Serena: the Antigravity guard hook refuses each MCP
-  tool there. In an Antigravity review or judge, the guard hook allows only the search tools of the server
-  `serena` that Conveyor wrote in that file. When the file is changed or is not Conveyor's, the guard refuses each
-  MCP tool. When serena is not on PATH, the session starts without it, and the loop's log says `Serena rule on, but
-  serena is not installed`.
 - `split`: the rule Split large issues, `off`, `shadow` or `on`. It is on by default (`conveyor.sh control rules split=<off|shadow|on>`).
   Before a card builds, Conveyor checks the `split` limits in `.conveyor/project.json`. By default, the judge
-  sees an issue when it reaches 6 Done-when items, 8 files, 4 areas or 3,000 characters.
+  sees an issue when it reaches 6 Done-when items, 8 files, 4 areas or 5,000 characters.
   The judge keeps the issue whole if all slices would have to change the same files in turn. It combines
   small slices with the slices they depend on. Conveyor rejects a split if a slice with one Done-when item
   lists a file that a slice it depends on will also change. If the answer breaks a rule or holds no JSON object,
@@ -345,6 +327,11 @@ a review follow-up). The message says which.
 landings since the last push and those that failed in that push run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
 after a combined test run (`pushbatch`) is on: then the run before the push still runs.
+
+`conveyor.sh control push-ci on|off|default` controls the machine-local override for `push.ci` (`pushCi` in the
+record). `default` follows `.conveyor/project.json`. `off` skips remote CI checks on this machine so Conveyor runs
+locally without editing `.conveyor/project.json`. `on` requires `push.ci` to be set in `.conveyor/project.json`.
+Card sessions and the Foreman cannot run `control push-ci`, and presets never change `pushCi`.
 
 `conveyor.sh control onboarded <rule>...` records that the owner set up the project on the Board: `onboarded` in the
 record becomes `{at, rules}`, the time and the rules the owner confirmed, each by its key on the Board (`build`,
@@ -901,7 +888,7 @@ brief again. It gets the whole prompt when the last session compacted its contex
 that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (the project's checks, lint, the persisted-contract check, no linked test and missing commit
 trailers, before the review, in the Test step or before the card lands) continue the session in the same way on the
 builder's seat, with only their own part of the prompt. A Claude
-fix continues it only when its tools, Serena and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
+fix continues it only when its tools and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
@@ -1088,11 +1075,10 @@ call goes to `guard.sh`. A refusal is exit 2 with the hook's message, which Code
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
-| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, and each MCP tool but Serena's search tools |
+| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, and every MCP tool |
 | No web search beyond what the hooks see | (Claude's WebSearch goes through the hooks) | Codex's web search is off: Codex runs it on its side and gives it no hook |
 
-The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite), `view_image` (as Read) and Serena's search
-tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `data/serena-tools.json`); any other tool is refused. An
+The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite) and `view_image` (as Read); any other tool is refused. An
 `update_plan` or `view_image` call runs without `opencode/guard.sh` only under the plain-matcher and plain-glob
 conditions above. Guards that cannot run (no settings file, the runner failing) refuse every call. No guard of a
 Claude session goes unenforced in a Codex one, so the card's report names none. The seat refuses to start, and the
@@ -1112,10 +1098,10 @@ cover.
 How a row is checked:
 
 - A row with a version: on that version, each engine call the row names ran once. The engine's own functions made its
-  arguments where it has them (`codexargs()`, `codexiso()`, `codexsb()`, `reviewtools()`, `serenaargs()`,
+  arguments where it has them (`codexargs()`, `codexiso()`, `codexsb()`, `reviewtools()`,
   `claudedyn()`, `ocready()`, `ocrun()`, `tadebugbox()`), and its call line gave the rest. Only the engine's own values
-  were test ones: the folders, the settings file, the model, the effort, the account and the rule Serena. A call that
-  adds flags only in some cases (Serena, a resumed session, a schema) ran with them. The flag did what the engine
+  were test ones: the folders, the settings file, the model, the effort and the account. A call that
+  adds flags only in some cases (a resumed session, a schema) ran with them. The flag did what the engine
   needs, or the field was in the output.
 - A row with a version names only the flags and fields that the check's output showed. A flag that did not do its
   work in the check, or a field that no output gave, is in a row of its own with no version, even when the engine
@@ -1140,11 +1126,10 @@ date.
 | `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
 | `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()`; `lib/control.sh`: `claudebare()`, for `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
 | `--tools` (`Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
-| `--allowedTools` (`Bash(cb-ast:*)`, and `mcp__serena__<tool>` for each Serena search tool, for a review and a judge) | `lib/review.sh`: `reviewtools()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
-| `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
+| `--allowedTools` (`Bash(cb-ast:*)`) | `lib/review.sh`: `reviewtools()` | 2.1.334 | 2026-12-02 |
+| `--disallowedTools` (`BUILDNOTOOLS`; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
 | `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `pylib/snapshot/hostcli.py` `_claude()` | 2.1.334 | 2026-12-02 |
 | `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
-| `--mcp-config` (Serena's `start-mcp-server`) | `lib/serena.sh`: `serenaargs()`, for `builder()`, `claudereview()` and `judgecall()` | 2.1.334 | 2026-12-02: each of the three calls ran `mcp__serena__get_symbols_overview` |
 | `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
@@ -1200,7 +1185,6 @@ date.
 | `-c model_provider="conveyor-proxy"`, `-c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "<URL>", env_key = "<variable>", wire_api = "responses", stream_idle_timeout_ms = <CODEXIDLEMS>}`, `env_key` only when a key variable is named | `lib/control.sh`: `codexpx()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02: `routecall()`'s call, with `base_url` `http://127.0.0.1:9/v1`, named the provider and waited on that address; with `env_key` and its variable not set, it stopped on `Missing environment variable` |
 | `-c mcp_servers.<name>.command="true"` or `-c mcp_servers.<name>.url="http://127.0.0.1:9"`, then `-c mcp_servers.<name>.enabled=false`, for each server of the project's `.codex/config.toml` | `lib/control.sh`: `codexmcpoff project`, from `codexiso()` | 0.171.0 | 2026-12-02: the calls of `builder()`, `codexreview()`, `judgecall()` and `tarun()` ran in a folder whose `.codex/config.toml` names a server of each kind |
 | `-c mcp_servers.<name>.enabled=false` for each server of `config.toml` in the Codex folder too, on a Codex in whose `codex exec --help` `codexcaps()` does not find both `--ignore-user-config` and `--ignore-rules` | `lib/control.sh`: `codexmcpoff()`, from `codexiso()` | none | not run: the Codex on the check machine has `--ignore-user-config` and `--ignore-rules` |
-| `-c mcp_servers.serena.command=`, `-c mcp_servers.serena.args=`, `-c mcp_servers.serena.enabled_tools=`, `-c mcp_servers.serena.enabled=true` | `lib/serena.sh`: `serenaargs()`, for `builder()`, `codexreview()` and `judgecall()` | 0.171.0 | 2026-12-02: the calls of `codexreview()` and `judgecall()` each ran `get_symbols_overview` (an `mcp_tool_call` item, `completed`) |
 | `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `-c hooks.Stop=` | `lib/session.sh`: `builder()` runs `lintstop.sh` on new and resumed card sessions | none | not seen with the real CLI |
@@ -1208,6 +1192,7 @@ date.
 | `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
 | `--output-schema <file>`, when `codexcaps()` finds it in `codex exec --help`: `schema/judge.schema.json` for a review's judge and its replay, the caller's schema for `askmodel()`, each with every property required (`CXSTRICT`); the last message is then that JSON | `judgecall()` (its answer read by `jq/judgelines.jq`), `askmodel()` | none | not seen: no run has shown a structured answer |
 | `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version`; `lib/cliupdate.sh` (via `req_state()` on `codex --version`) | 0.171.0 | 2026-12-02 |
+| `codex --help`, `codex update` | `lib/cliupdate.sh`: `_cu_detect_native()` checks `codex --help` for `update` on `.codex/packages/standalone/` installs; `lib/cliupdateapply.sh`: `cu_worker()` (native self-update) | none | not run, as `codex update` changes the installed program |
 | `codex features list` in an empty Codex folder, a line `<feature> <stage> ...` for each feature | `lib/control.sh`: `codexcaps()` | 0.171.0 | 2026-12-02 |
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `pylib/snapshot/hostcli.py` `climodels()`, `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
@@ -1441,9 +1426,9 @@ each line is in seconds since 1970 (UTC).
 
 `conveyor.sh perf --range <5m|1h|24h|7d> --json` gives the object of `perf --json` with the readings of that range
 added. `range` is the range, and `since` is the UTC time that it starts at. These readings read only records that
-Conveyor, Claude Code and Codex already keep. A reading with no records in the range is not in the object.
+Conveyor and the AI CLIs already keep. A reading with no records in the range is not in the object.
 
-- `ai` has one object for each CLI, `claude` and `codex`. It reads the session outputs that changed in the range, in
+- `ai` has one object for each CLI: `claude`, `codex`, `opencode` and `antigravity`. It reads the session outputs that changed in the range, in
   the cards folder and in the card folders of `kept` in the state folder, and of each one only the events of the
   range. `sessions` is how many outputs it read. `ttftSec` is the median time from a request to the first event of
   its answer, as the session output gives the times. The first request of a session is the one it starts with.
@@ -1454,13 +1439,19 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   notice error items such as hook warnings are skipped), or with no completed item before it, when the session file starts in the range. A session
   without that file counts none.
   `peakContextTokens` is the median, over the sessions, of the most context tokens that one request sent.
-  `autoCompactions` counts the times the CLI compacted its context without a request. Codex gives these times,
+  `autoCompactions` counts the times the CLI compacted its context without a request. Antigravity and OpenCode give
+  no `ttftSec`, `retries` or `autoCompactions` in the session files Conveyor reads. Codex gives these times,
   context tokens and compactions only in its own session file. Conveyor removes that file when the session ends,
-  but keeps a copy for a failed review. So Codex has them while a session runs, and for a failed review. From the session
-  lines of the card records, `outputTokPerSec` is the output tokens a second of time with the model, and
-  `cacheHitPct` is the cache reads as a percent of all input tokens. Claude's time with the model is its API time.
-  A Claude step with a try that gave no API time (a session that stalled) gives no `outputTokPerSec`.
-  Codex gives no API time, so its time is all of the step.
+  but keeps a copy for a failed review. So Codex has them while a session runs, and for a failed review.
+  `cacheHitPct` is the cache reads as a percent of all input tokens, from the session lines of the card records.
+  `outputTokPerSec` is the output tokens a second of time with the model. For Claude and Codex, it comes from the
+  session lines of the card records: Claude's time with the model is its API time, and a Claude step with a try that
+  gave no API time (a session that stalled) gives no `outputTokPerSec`; Codex gives no API time, so its time is all
+  of the step. For Antigravity and OpenCode, `outputTokPerSec` comes only from request tokens and durations in their
+  session files, never from step seconds: an Antigravity `DONE` `step_update` with `duration_seconds` and
+  `output_tokens`, or an OpenCode `step_start` to `step_finish` span with no `tool_use` between them and both
+  timestamps set (counting output and reasoning tokens). With no request time in the file, `outputTokPerSec` is left
+  out.
   Each Claude session line (build, fix, judge, warm) keeps in `stats` the count of its requests (`requests`) and
   `readBands`, which splits the requests by the size of their context: `lt50k` (under 50K tokens), `k50to150k` and
   `gt150k` (over 150K). A request's context is its input, cache write and cache read tokens. Each band has `n`, the
@@ -4217,8 +4208,8 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 `conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. It reads the newer of `snapshot.live.json` and `snapshot.json` in the state folder. If neither exists, it builds the snapshot locally with cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
 
 - While card summaries rebuild, `status` reads the original records without printing a progress message.
-- Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
-- `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
+- Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, cached remote CI status when configured or disabled, active belt cards, and Needs you items with one-line reasons.
+- `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `remoteCi`, `needsYou`, and `guard`.
   If Conveyor cannot read the push records, status shows `unpushed: unknown` and `unpushedCount` is `null`.
 
 ## The snapshot

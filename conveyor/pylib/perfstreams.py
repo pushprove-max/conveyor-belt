@@ -9,6 +9,9 @@ from .pickhist import stat_key
 from .snapshot.facts import writeatomic
 from .snapshot.linesum import sha
 
+# Bump when perf_streamread() changes what it extracts from a session output.
+READER_VERSION = 2
+
 
 def cached(file, key):
     try:
@@ -45,7 +48,7 @@ def scan(folder, hits, since, cutoff, cards, running):
             base = os.path.basename(path)
             active = (os.path.dirname(path) == cards and base.endswith((".out", ".events"))
                       and base.split(".")[0] in live)
-            key = [path, size, ns]
+            key = [path, size, ns, READER_VERSION]
             hit = None if active else cached(file, key)
             if hit is None:
                 meta = json.dumps([index, key, None if active else file.name])
@@ -67,7 +70,7 @@ def store(folder):
         index, key, name = json.loads(meta)
         reading = json.loads(text)
         if name:
-            path, size, ns = key
+            path, size, ns, _ = key
             exists, length, _, stamp = stat_key(path)
             if exists and (size, ns) == (length, stamp):
                 data = json.dumps([key, checksum, reading])

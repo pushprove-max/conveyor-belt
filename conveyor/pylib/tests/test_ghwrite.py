@@ -139,8 +139,7 @@ class GhWriteTests(unittest.TestCase):
                     meta,
                 )
 
-    def test_prepare_preserves_caller_stdin_when_no_dash(self):
-        # Bug it catches: prepare reading caller fd 0 when no argument extracts `-`, breaking stdin passthrough to gh.
+    def _assert_prepare_preserves_stdin(self, *, expect_fd3_occupied=False):
         with tempfile.TemporaryDirectory() as d:
             cards = os.path.join(d, "cards")
             state = os.path.join(d, "state")
@@ -150,6 +149,8 @@ class GhWriteTests(unittest.TestCase):
             r_fd, w_fd = os.pipe()
             in_r, in_w = os.pipe()
             try:
+                if expect_fd3_occupied:
+                    self.assertGreater(r_fd, 3)
                 os.write(w_fd, b"issue\x00comment\x007\x00--body\x00hello\x00")
                 os.close(w_fd)
                 w_fd = -1
@@ -157,20 +158,35 @@ class GhWriteTests(unittest.TestCase):
                 os.close(in_w)
                 in_w = -1
                 env = {**os.environ, "PYTHONPATH": CONVEYOR}
+                # Include 3 in pass_fds when r_fd != 3: close_fds runs after preexec_fn and would otherwise close it.
+                pass_fds = (r_fd,) if r_fd == 3 else (3, r_fd)
                 proc = subprocess.run(
                     [sys.executable, "-S", "-m", "pylib.tracker.writegate", "prepare", cards, state, scan, body_prefix, meta],
                     stdin=in_r,
-                    pass_fds=(r_fd,),
+                    pass_fds=pass_fds,
                     env=env,
                     preexec_fn=(lambda: os.dup2(r_fd, 3)) if r_fd != 3 else None,
+                    capture_output=True,
                     check=False,
                 )
-                self.assertEqual(proc.returncode, 0)
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
                 self.assertEqual(os.read(in_r, 64), b"caller-stdin-bytes")
             finally:
                 for fd in (r_fd, w_fd, in_r, in_w):
                     if fd >= 0:
                         os.close(fd)
+
+    def test_prepare_preserves_caller_stdin_when_no_dash(self):
+        # Bug it catches: prepare reading caller fd 0 when no argument extracts `-`, breaking stdin passthrough to gh.
+        self._assert_prepare_preserves_stdin()
+
+    def test_prepare_preserves_caller_stdin_when_fd3_open(self):
+        # Bug it catches: preexec_fn dup2(r_fd, 3) closed by close_fds when parent holds fd 3 open (e.g. postcheck.sh).
+        fd = os.open(os.devnull, os.O_RDONLY)
+        try:
+            self._assert_prepare_preserves_stdin(expect_fd3_occupied=True)
+        finally:
+            os.close(fd)
 
     def test_cli_value_zero_args_and_unknown_subcommand(self):
         # Bug it catches: zero-arg value mis-reading an empty arg or unknown subcommand exiting 0.

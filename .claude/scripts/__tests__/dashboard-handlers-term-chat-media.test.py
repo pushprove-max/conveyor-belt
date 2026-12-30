@@ -381,6 +381,112 @@ class TerminalChatMediaTests(unittest.TestCase):
         ):
             self.assertTrue(ds._term_chat_media._record_has_real_stripped_images(json.dumps(rec).encode('utf-8')))
 
+    def test_claude_queued_command_image_ref_and_oversized_stripping(self):
+        # Bug (#4571 D2): media reader only checked message.content, so queued_command image refs
+        # returned 404 and oversized queued_command image records were dropped.
+        big_b64 = base64.b64encode(b'\x89PNG' + b'Q' * 950_000).decode('ascii')
+        tpath = self.tmp / 'projects' / 'p' / 'queued-media.jsonl'
+        _write_jsonl(tpath, [
+            {
+                'type': 'attachment', 'uuid': 'q-small', 'timestamp': '2026-12-30T05:00:00Z',
+                'attachment': {
+                    'type': 'queued_command', 'origin': {'kind': 'human'},
+                    'prompt': [
+                        {'type': 'text', 'text': 'Small queued pic'},
+                        {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                    ],
+                },
+            },
+            {
+                'type': 'attachment', 'uuid': 'q-big', 'timestamp': '2026-12-30T05:00:01Z',
+                'attachment': {
+                    'type': 'queued_command', 'origin': {'kind': 'human'},
+                    'prompt': [
+                        {'type': 'text', 'text': 'Big queued pic'},
+                        {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': big_b64}},
+                    ],
+                },
+            },
+        ])
+        meta = {'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'qm-1', 'transcriptPath': str(tpath)}
+        res = ds._term_chat_norm.read_chat_from_meta('ct-qm', meta, claude_roots=[str(self.tmp)])
+        users = [e for e in res['events'] if e['kind'] == 'user']
+        self.assertEqual([e['text'] for e in users], ['Small queued pic', 'Big queued pic'])
+        self.assertEqual([e for e in res['events'] if e.get('metaType') == 'oversized'], [])
+        small_ref = users[0]['images'][0]['ref']
+        self.assertEqual(
+            ds._term_chat_norm.read_chat_media_from_meta(meta, small_ref, claude_roots=[str(self.tmp)]),
+            ('image/png', PNG_BYTES),
+        )
+        self.assertGreater(users[1]['images'][0]['size'], 900_000)
+
+    def test_queued_command_block_prompts_and_image_dedupe(self):
+        # E1/E2: multi-text and text+[Image: source: ...] block prompts must stay one user event,
+        # and image blocks plus inlinedImagePaths or duplicate paths/refs must collapse to one picture.
+        tpath = self.tmp / 'projects' / 'p' / 'qd-1.jsonl'
+        _write_jsonl(tpath, [
+            {'type': 'attachment', 'uuid': 'q-blk-img', 'timestamp': '2026-12-30T05:00:01Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}}],
+                            'inlinedImagePaths': ['/tmp/blk-img.png', '/tmp/blk-img.png']}},
+            {'type': 'attachment', 'uuid': 'q-two-txt', 'timestamp': '2026-12-30T05:00:02Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [{'type': 'text', 'text': 'Line 1'}, {'type': 'text', 'text': 'Line 2'}]}},
+            {'type': 'attachment', 'uuid': 'q-txt-ref', 'timestamp': '2026-12-30T05:00:03Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [
+                                {'type': 'text', 'text': 'Check this'},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                                {'type': 'text', 'text': '[Image: source: /tmp/shot-a.png]'},
+                            ]}},
+            {'type': 'attachment', 'uuid': 'q-ref-txt', 'timestamp': '2026-12-30T05:00:04Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                                {'type': 'text', 'text': '[Image: source: /tmp/shot-b.png]'},
+                                {'type': 'text', 'text': 'Check reversed'},
+                            ]}},
+            {'type': 'attachment', 'uuid': 'q-dup-inlined', 'timestamp': '2026-12-30T05:00:05Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': '', 'inlinedImagePaths': ['/tmp/dup.png', '/tmp/dup.png']}},
+            {'type': 'attachment', 'uuid': 'q-dup-ref', 'timestamp': '2026-12-30T05:00:06Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': '[Image: source: /tmp/dup-ref.png]\n[Image: source: /tmp/dup-ref.png]'}},
+            {'type': 'attachment', 'uuid': 'q-txt-dup-ref', 'timestamp': '2026-12-30T05:00:07Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': 'With text\n[Image: source: /tmp/dup-tref.png]\n[Image: source: /tmp/dup-tref.png]'}},
+        ])
+        meta = {'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'qd-1', 'transcriptPath': str(tpath)}
+        res = ds._term_chat_norm.read_chat_from_meta('ct-qd', meta, claude_roots=[str(self.tmp)])
+        evs = res['events']
+        self.assertEqual(
+            [(e['id'], e['kind'], e['ts'], e['text']) for e in evs],
+            [
+                ('q-blk-img:img', 'user', '2026-12-30T05:00:01Z', ''),
+                ('q-two-txt:0', 'user', '2026-12-30T05:00:02Z', 'Line 1\nLine 2'),
+                ('q-txt-ref:0', 'user', '2026-12-30T05:00:03Z', 'Check this'),
+                ('q-ref-txt:1', 'user', '2026-12-30T05:00:04Z', 'Check reversed'),
+                ('q-dup-inlined:img', 'user', '2026-12-30T05:00:05Z', ''),
+                ('q-dup-ref:0', 'user', '2026-12-30T05:00:06Z', ''),
+                ('q-txt-dup-ref:0', 'user', '2026-12-30T05:00:07Z', 'With text'),
+            ],
+        )
+        by_id = {e['id']: e for e in evs}
+        for eid, expected_name in (
+            ('q-blk-img:img', 'blk-img.png'),
+            ('q-txt-ref:0', 'shot-a.png'),
+            ('q-ref-txt:1', 'shot-b.png'),
+        ):
+            self.assertEqual(len(by_id[eid]['images']), 1)
+            self.assertEqual(by_id[eid]['images'][0]['name'], expected_name)
+            self.assertEqual(
+                ds._term_chat_norm.read_chat_media_from_meta(meta, by_id[eid]['images'][0]['ref'], claude_roots=[str(self.tmp)]),
+                ('image/png', PNG_BYTES),
+            )
+        self.assertEqual([im['path'] for im in by_id['q-dup-inlined:img']['images']], ['/tmp/dup.png'])
+        self.assertEqual([im['path'] for im in by_id['q-dup-ref:0']['images']], ['/tmp/dup-ref.png'])
+        self.assertEqual([im['path'] for im in by_id['q-txt-dup-ref:0']['images']], ['/tmp/dup-tref.png'])
+
 
 if __name__ == '__main__':
     unittest.main()

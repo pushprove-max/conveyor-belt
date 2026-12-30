@@ -8,14 +8,23 @@ import json
 import os
 import re
 import stat
-from datetime import UTC, datetime
 from pathlib import Path
+
+from dashboard_server_term_chat_media import image_path_obj as _image_path_obj
+from dashboard_server_term_chat_media import (
+    strip_image_dims_lines as _strip_image_dims_lines,
+)
+from dashboard_server_term_chat_step import (
+    _iso_sec,
+    step_kind_and_label,
+    strip_codex_startup_blocks,
+    unwrap_claude_pasted_content,
+)
 
 TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
 
 _SYS_REMINDER_RE = re.compile(r'<system-reminder\b[^>]*>[\s\S]*?</system-reminder>', re.IGNORECASE)
 _IMAGE_REF_RE = re.compile(r'\[Image:\s*source:\s*([^\]]+?)\]')
-_IMG_PATH_RE = re.compile(r'^(?:/|~/)|\.(?:png|jpe?g|gif|webp|svg)$', re.IGNORECASE)
 # Synced with dashboard_server_term_file._TERM_FILE_TYPES (this file is bundled standalone over SSH).
 _TERM_IMG_EXTS = frozenset({'.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'})
 _TERM_FILE_EXTS = _TERM_IMG_EXTS | frozenset({
@@ -27,15 +36,6 @@ _UPLOAD_LINE_RE = re.compile(r'\bupload(?:ed|s)?\b', re.IGNORECASE)
 _UPLOAD_CONT_RE = re.compile(r'^\s*(?:(?:[-*]|\d+[.)])\s+|(?:/|~/|[\'"`]))')
 _QUOTED_LOCAL_PATH_RE = re.compile(r'''(['"`])((?:/|~/)[^'"`\r\n]+?)\1''')
 _BARE_LOCAL_PATH_RE = re.compile(r'(?:^|[\s:(,])((?:/|~/)\S+)')
-_CODEX_OPEN_RE = re.compile(
-    r'# AGENTS\.md instructions for [^\r\n]*\r?\n[ \t\r\n]*<(INSTRUCTIONS)\b[^>]*>'
-    r'|<(environment_context|user_instructions)\b[^>]*>',
-    re.IGNORECASE,
-)
-_CODEX_TAG_RES = {
-    tag: re.compile(rf'(?:<{tag}\b[^>]*>|</{tag}>)', re.IGNORECASE)
-    for tag in ('instructions', 'environment_context', 'user_instructions')
-}
 _CLAUDE_WRAP_TAGS = (
     'local-command-caveat', 'command-name', 'command-message', 'command-args',
     'bash-input', 'local-command-stdout', 'bash-stdout', 'bash-stderr',
@@ -50,16 +50,19 @@ _TAG_RE = re.compile(r'</?[A-Za-z][A-Za-z0-9_:-]*(?:\s[^<>]*)?>')
 _HOOK_HEAD_RE = re.compile(r'^([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
 
 
-def _iso_sec(value):
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return value / 1000.0 if value > 1e11 else float(value)
-    if isinstance(value, str) and value:
-        try:
-            dt = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
-            return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
-        except ValueError:
-            return None
-    return None
+def _tool_output_text(content):
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            raw = item if isinstance(item, str) else (
+                item.get('text') or item.get('thinking') if isinstance(item, dict) else None
+            )
+            if isinstance(raw, str):
+                cleaned = _strip_image_dims_lines(raw)
+                if cleaned or not raw:
+                    parts.append(cleaned)
+        return '\n'.join(parts)
+    return _strip_image_dims_lines(_text_from_blocks(content))
 
 
 def _text_from_blocks(content):
@@ -125,6 +128,7 @@ def _merge_images(target, images):
             if match is not None:
                 if img.get('name'):
                     cur[match] = dict(cur[match], name=img['name'])
+                seen.add(key)
                 continue
         seen.add(key)
         cur.append(img)
@@ -150,12 +154,20 @@ def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=
             ev['tool'] = tool
         if tool_input is not None and ev.get('input') is None:
             ev['input'] = tool_input
+        if tool or tool_input is not None:
+            sk, lbl = step_kind_and_label(ev.get('tool') or '', ev.get('input'))
+            if tool or not ev.get('stepKind') or ev.get('stepKind') == 'other':
+                ev['stepKind'] = sk
+            if tool or not ev.get('label'):
+                ev['label'] = lbl
         if ts and not ev.get('ts'):
             ev['ts'] = ts
         return ev
+    sk, lbl = step_kind_and_label(tool or '', tool_input)
     ev = {
         'id': bid, 'kind': 'tool', 'rev': rev if rev is not None else (2 if output is not None else 1),
         'role': 'assistant', 'ts': ts, 'callId': call_id, 'tool': tool or '',
+        'stepKind': sk, 'label': lbl,
         'input': tool_input, 'output': output, 'isError': bool(is_error),
         'status': status or (('error' if is_error else 'ok') if output is not None else 'pending'),
         'text': output if isinstance(output, str) else (tool or ''),
@@ -214,20 +226,22 @@ def _parse_hook_meta(raw):
     return (lines[0].rstrip(':') or lines[0]), '\n'.join(lines[1:])
 
 
-def _attach_record_images(events, eid, ts, role, images, *, target=None):
+def _attach_record_images(events, eid, ts, role, images, *, target=None, new_user=False):
     if not images:
         return target
     if target is not None and target.get('kind') in ('user', 'assistant'):
         _merge_images(target, images)
         return target
     if role == 'user':
-        for prev in reversed(events):
-            if prev.get('kind') == 'user':
-                _merge_images(prev, images)
-                return prev
-            if prev.get('kind') != 'meta' or prev.get('metaType') not in ('image-ref', 'oversized'):
-                break
-        ev = {'id': eid, 'kind': 'user', 'rev': 1, 'role': 'user', 'ts': ts, 'text': '', 'images': list(images)}
+        if not new_user:
+            for prev in reversed(events):
+                if prev.get('kind') == 'user':
+                    _merge_images(prev, images)
+                    return prev
+                if prev.get('kind') != 'meta' or prev.get('metaType') not in ('image-ref', 'oversized'):
+                    break
+        ev = {'id': eid, 'kind': 'user', 'rev': 1, 'role': 'user', 'ts': ts, 'text': ''}
+        _merge_images(ev, images)
         if target is not None and target.get('kind') == 'meta' and target.get('metaType') == 'image-ref':
             _merge_images(ev, target.get('images'))
             try:
@@ -350,21 +364,7 @@ def _parse_antigravity_user(text):
 
 def _strip_codex_wrappers(text):
     """Strip consecutive closed Codex instruction/context blocks from the start of text."""
-    pos = 0
-    while pos < len(text):
-        while pos < len(text) and text[pos].isspace():
-            pos += 1
-        if pos == len(text):
-            return ''
-        m = _CODEX_OPEN_RE.match(text, pos)
-        if not m or m.group(0).endswith('/>'):
-            break
-        tag = (m.group(1) or m.group(2)).lower()
-        end = _match_balanced_end(text, m.end(), _CODEX_TAG_RES[tag])
-        if end is None:
-            break
-        pos = end
-    return text[pos:].strip()
+    return strip_codex_startup_blocks(text, _match_balanced_end)
 
 
 def _parse_claude_wrappers(text):
@@ -410,21 +410,25 @@ def _parse_claude_wrappers(text):
     return user_text, '\n'.join(out_parts)
 
 
-def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None):
-    refs = []
+def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None, new_user=False):
+    img_objs = []
 
     def _take_img(m):
-        p = m.group(1).strip()
-        if p and _IMG_PATH_RE.search(p) and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
-            refs.append(p)
+        obj = _image_path_obj(m.group(1))
+        if obj is not None:
+            img_objs.append(obj)
             return ''
         return m.group(0)
 
-    text = _IMAGE_REF_RE.sub(_take_img, raw_text)
-    img_objs = [{'path': p, 'name': os.path.basename(p) or p} for p in refs]
+    text = _IMAGE_REF_RE.sub(_take_img, _strip_image_dims_lines(raw_text))
     attach_objs = []
     is_machine = bool(is_meta) or (bool(origin_kind) and origin_kind != 'human')
     if img_objs and not text.strip():
+        if new_user and not is_machine:
+            ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': ''}
+            _merge_images(ev, img_objs)
+            events.append(ev)
+            return ev
         for prev in reversed(events):
             if prev.get('kind') == 'user':
                 _merge_images(prev, img_objs)
@@ -443,7 +447,7 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
             if user_text or img_objs:
                 user_ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': user_text}
                 if img_objs:
-                    user_ev['images'] = img_objs
+                    _merge_images(user_ev, img_objs)
                 events.append(user_ev)
             out_ev = None
             if out_text:
@@ -453,6 +457,9 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
                     out_ev['detail'] = out_text
                 events.append(out_ev)
             return user_ev or out_ev
+        unwrapped = unwrap_claude_pasted_content(no_rem, _match_balanced_end)
+        if unwrapped != no_rem:
+            text = no_rem = unwrapped
     elif source == 'codex':
         stripped = _strip_codex_wrappers(no_rem)
         if stripped != no_rem:
@@ -478,7 +485,7 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
         else:
             ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': clean}
             if img_objs:
-                ev['images'] = img_objs
+                _merge_images(ev, img_objs)
             if attach_objs:
                 ev['attachments'] = attach_objs
         events.append(ev)
@@ -830,7 +837,8 @@ def _read_jsonl_forward(fd, st, offset, max_line_bytes, strip_fn):
 
 def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_tok, tail, before_tok, *,
                      max_bytes, max_line_bytes, head_bytes, tail_events,
-                     strip_fn, encode_fn, decode_fn, head_hash_fn, header_check=None):
+                     strip_fn, encode_fn, decode_fn, head_hash_fn, header_check=None,
+                     context_fn=None):
     fd, st = open_validated_regular(tpath, roots)
     try:
         new_hl = min(st.st_size, head_bytes)
@@ -847,6 +855,9 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             cur = decode_fn(cursor_tok)
             if _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, is_before=False):
                 records, oversized, _, line_start = _read_jsonl_forward(fd, st, cur['off'], max_line_bytes, strip_fn)
+                if context_fn is not None and records and cur['off'] > 0:
+                    context_fn(lambda end, n: _read_jsonl_lines_before(fd, end, n, max_line_bytes, strip_fn),
+                               cur['off'], records)
                 events = norm_fn(records, oversized, None)
                 live_cur = encode_fn(dict(base_cur, off=line_start))
                 return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events, max_bytes=max_bytes)
@@ -863,9 +874,6 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
                                       max_bytes=max_bytes, make_before=mk_b)
         if mode == 'tail':
             end_off = _scan_jsonl_complete_eof(fd, st.st_size)
-            live_cur = encode_fn(dict(base_cur, off=end_off))
-        else:
-            live_cur = ''
         win_end, win_recs, win_over, line_ends = end_off, [], [], {}
         batch = max(tail_events + 1, 250)
         full_events, events, origins = [], [], {}
@@ -883,6 +891,7 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             if len(events) > tail_events or win_end == 0:
                 break
             batch = min(batch * 2, 4096)
+        live_cur = encode_fn(dict(base_cur, off=end_off)) if mode == 'tail' else ''
         base_cut = max(0, len(events) - tail_events)
         has_more = base_cut > 0 or win_end > 0
         kept = events[base_cut:]

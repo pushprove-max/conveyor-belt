@@ -164,6 +164,23 @@ t_splitmodest() {
     fail "splitcheck did not keep a modest issue under the default limits: $(st 'select(.step == "split")')"
 }
 
+# Bug it catches: split.chars defaulted to 3000 instead of 5000, so split-limits printed 3000 and a 4,000-character
+# issue went to the judge instead of staying whole.
+t_splitcharsdefault() {
+  local out i7 i8
+  i7=$(jq -cn '{number: 7, title: "big 7", body: ("x" * 3994), milestone: null, createdAt: "2026-11-01", labels: [], authorAssociation: "OWNER"}')
+  i8=$(jq -cn '{number: 8, title: "big 8", body: ("x" * 4994), milestone: null, createdAt: "2026-11-01", labels: [], authorAssociation: "OWNER"}')
+  slices on '{"verdict":"keep"}' "[$i7,$i8]"
+  tune 'del(.split)'
+  out=$(loop split-limits 2>&1) && grep -qx 'chars 5000 default' <<<"$out" ||
+    fail "split-limits without split.chars did not print 'chars 5000 default': $out"
+  fx_in 'splitcheck c1-7 7 && splitcheck c2-8 8'
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] &&
+    st 'select(.card == "c1-7" and .step == "split")' | jq -e '.split.verdict == "under" and .split.size.chars == 4000' >/dev/null &&
+    st 'select(.card == "c2-8" and .step == "split")' | jq -e '.split.verdict == "keep" and .split.size.chars == 5000' >/dev/null ||
+    fail "splitcheck did not keep 4000 chars and judge 5000 chars (judged=$(judged), rc=$RC): $(st 'select(.step == "split")')"
+}
+
 # A slice over the limit used to go straight to filing. Check which answer reached both filed parts.
 splitoversize() {
   local first second

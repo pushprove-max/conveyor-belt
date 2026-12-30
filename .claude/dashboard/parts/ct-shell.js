@@ -135,7 +135,7 @@
     // their own data (panels/health.js empty and error draw the tabs too).
     if (p && p.ctx) p.ctx.redraw();
   }
-  // The Telemetry badge counts the checks of the Health panel as drawn last (healthFaults), but app.js draws only the
+  // The Telemetry badge counts the checks of the Health panel as drawn last (healthCounts), but app.js draws only the
   // panels shown on the tab in view, and a collapsed or data-ct-off panel when it opens: each snapshot and part draws
   // Health here too when it is on another tab, collapsed or hidden under data-ct-off, from the part the page holds (a
   // part drawn already draws nothing again).
@@ -286,18 +286,18 @@
   // Telemetry's badge and its Health Status figure: the checks failing (a fault or a warning) in the Health panel as it
   // was drawn last (panels/health.js keeps the count on its body), as the mockup counts them. It is no module
   // attention(), which would add them to the Overview tab's count and the page's title, and never to Needs you.
-  const healthFaults = () => {
-    const p = app.panels.get('health'), n = p && p.state === 'ready' ? Number(p.body.dataset.faults) : 0;
-    return Number.isInteger(n) && n > 0 ? n : 0;
+  const healthCounts = () => {
+    const p = app.panels.get('health');
+    return p && p.state === 'ready' ? CT.healthCounts(p.body.dataset) : { faults: 0, warnings: 0, total: 0 };
   };
   // The spoken words of a badge that does not count what needs you (the others: app-tabs.js countSaid()).
-  const SAID = { terminal: (n) => `${n} running`, live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
+  const SAID = { terminal: (n) => `${n} running`, live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (_, hc) => CT.healthSaid(hc.faults, hc.warnings) };
   function drawNav() {
-    const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
+    const nav = byId('top-nav'), m = app.machinePart(), t = read('tests'), hc = healthCounts();
     const got = CT.badges({ terms: term.count(), waitingCount: term.waitingCount(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
-      files: t?.tests?.files, warnings: t?.testSummary?.warnings, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
+      files: t?.tests?.files, warnings: t?.testSummary?.warnings, heals: app.attention('selfheals'), faults: hc.faults, healthWarnings: hc.warnings, rules: app.attention('rules') });
     const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
-    if (!keyed(nav, [cur.dest, got, term.isOn(), term.count(), density, isNarrow, window.innerWidth])) return;
+    if (!keyed(nav, [cur.dest, got, hc, term.isOn(), term.count(), density, isNarrow, window.innerWidth])) return;
     DESTS.forEach(([k, name, tab]) => {
       const b = byId(`nav-${k}`), badge = b.querySelector('.nav-badge'), [n, tone] = got[k] || [0, 'warn'];
       if (k === 'terminal') app.setHidden(b, !term.isOn());
@@ -307,7 +307,7 @@
       const waiting = k === 'terminal' && n && tone === 'warn';
       app.setText(badge, waiting ? `${n} waiting` : n ? String(n) : '');
       app.setHidden(badge, !n);
-      app.setAttr(b, 'aria-label', waiting ? `Terminal: ${n} waiting for input` : n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
+      app.setAttr(b, 'aria-label', waiting ? `Terminal: ${n} waiting for input` : n && SAID[k] ? `${name}: ${SAID[k](n, hc)}` : app.countSaid(name, tab, n));
     });
     TOP.navFit(cur.dest, isNarrow);
   }
@@ -412,7 +412,7 @@
     const on = activeSub();
     const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => k !== 'add-project' || upd.isAdmin()), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
-      cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
+      cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthCounts().total, money: app.money, one });
     app.setHidden(el, !subs.length);
     const steps = cur.dest === 'plan' && planFlow?.steps;
     if (!keyed(el, [cur.dest, on, subs.length, figs, steps, repos, one, m && m.host])) return;
@@ -805,7 +805,7 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    for (const id of ['health', 'machine-all', 'machine', 'tests', 'bench', 'cost']) {
+    for (const id of ['health', 'machine-all', 'machine', 'tests', 'bench', 'cost', 'rules']) {
       const p = app.panels.get(id);
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();

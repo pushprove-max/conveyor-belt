@@ -34,7 +34,7 @@ DEFAULTS = os.path.join(CONVEYOR, "lib", "control-defaults.json")
 SUM = "a" * 64
 # The engine's facts as lib/control.sh gives them (ctlpy()); the parity case reads lib/control.sh's own.
 FACTS = ["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue","followup","test","red","release","hand","heal"]',
-         "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", "serena=build|fix|testfix|review|judge"]
+         "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$"]
 # A record of each kind of key the core actions change, an unknown key with text jq escapes (DEL, a control
 # character) and text it does not (an accent), and a lane past a lower cap.
 RECORD = {"held": [3, 5, 8], "order": [5, "c20260101T000000-p-9"], "released": {"8": "2026-01-01T00:00:00Z", "5": "x"},
@@ -439,15 +439,16 @@ class Actions(Base):
 
     def test_rules(self):
         """Bug caught: a rule set otherwise than control() sets it (an area rule in never, a number, a dollar limit
-        off as 0, the Serena roles sorted, retired keys kept), a rule it does not take changed the record, or
+        off as 0, retired keys kept), a rule it does not take (including retired serena=build) changed the record, or
         a pair of test rules that cannot hold together was saved."""
         r = self.rec("rules", "area:old=on", "area:new=off", "healsdays=7", "batchsize=5", "cardusd=off", "pushbatchwhen=02:30",
-                     "serena=review,build,review", "P2=on", "pick=on", keys=["prefix=area:"])
-        self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "serena", "P2", "pick")],
-                         [["area:new"], 7, 5, 0, "02:30", ["build", "review"], True, "on"])
+                     "P2=on", "pick=on", keys=["prefix=area:"])
+        self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "P2", "pick")],
+                         [["area:new"], 7, 5, 0, "02:30", True, "on"])
         self.assertNotIn("pickBack", r)
         self.assertNotIn("noMockup", r)
-        for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=all",), ("area:x y=on",)):
+        self.assertNotIn("serena", r["rules"])
+        for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=build",), ("serena=off",), ("serena=all",), ("area:x y=on",)):
             with self.subTest(args=args):
                 self.assertEqual(self.act("rules", *args, keys=["prefix=area:"])[0], 2)
         self.assertEqual(self.act("rules", "P1=on")[0], 2, "rules with no prefix= key")
@@ -455,6 +456,22 @@ class Actions(Base):
         rc, _, err = self.act("rules", "testskip=on", keys=["prefix=area:"])
         self.assertEqual(rc, 2)
         self.assertIn("control rules: testskip=on with teststeponly=on is refused", err)
+
+    def test_strips_legacy_serena(self):
+        """Bug caught: an existing control.json with legacy rules.serena in the record or preset set/was maps failed
+        validation or kept serena on read."""
+        raw = {"rules": {"serena": ["build"]}, "preset": {
+            "id": "p", "version": 1, "at": "2026-01-01T00:00:00Z",
+            "set": {"rules": {"serena": ["build"], "P1": True}},
+            "was": {"rules": {"serena": []}, "preset": {"set": {"rules": {"serena": ["review"]}}}},
+        }}
+        self.put(raw)
+        c, _ = core.read(self.path, core.defaults(DEFAULTS), control.options(FACTS, needed=()))
+        self.assertNotIn("serena", c["rules"])
+        self.assertNotIn("serena", c["preset"]["set"]["rules"])
+        self.assertNotIn("serena", c["preset"]["was"]["rules"])
+        self.assertNotIn("serena", c["preset"]["was"]["preset"]["set"]["rules"])
+        self.assertTrue(c["preset"]["set"]["rules"]["P1"])
 
     def test_nightly_rule_clears_the_nightly_note(self):
         """Bug caught: the owner's `control rules nightly=off` left the loop start's nightly note (nightlyask(),
@@ -927,18 +944,18 @@ class Parity(Base):
         """Bug caught: pylib.control's hold, release, now, order, unpin, cap, guard, mode or rules change, or its
         refusal, differs from the pinned sequence. Each action starts with the record the last one left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "ffd12d52bd82a4be"), ("release 5 3", "d5671f617f0f06e4"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "cc3809d2ddc4f85c"), ("CONVEYOR_UNLABELED=1 release 9", "183aea439b046e61"),
-                   ("now 7", "9be0bb3e9b2cb826"), ("order 9 c20260101T000000-p-9 9", "5712294f06e2be1a"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "ee945e1bd75695a6"), ("unpin 4 8", "2b8dedcf0acb68eb"),
-                   ("cap 2 keep", "88a1c1e3c117a7f9"), ("cap 2", "340e0fa35af096ea"), ("cap off", "3f4509f2a09a67d2"),
-                   ("guard 40", "3cc72f5cf3f947a8"), ("guard off", "0a50aae94c7f84bf"), ("pause", "cf7bd9ee63d40d51"),
-                   ("stop", "d8f53b3e12d151c4"), ("resume", "ba4c1c3c0ab33807"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "e740fccf6da1544f"),
-                   ("rules pick=on teststeponly=on", "990dfe9c9378b987"), ("rules teststeponly=on testskip=on", "e2176da31b3c91b0"),
-                   ("rules teststep=solo", "e2176da31b3c91b0"), ("rules teststeponly=off", "8a9c3802847a0da8"),
-                   ("CTLSYNC=1 hold 6", "dffe838820fdafda"), ("order --was '[\"1\"]' 4", "d8a22df3a033c708"), ("cap 0", "d8a22df3a033c708"),
-                   ("hold 0", "d8a22df3a033c708"), ("rules P4=on", "d8a22df3a033c708"), ("order x", "d8a22df3a033c708")]
+        actions = [("hold 8 4 5", "211874f8602a87e2"), ("release 5 3", "191d6af6300acd05"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "ba13afaabc9fc6de"), ("CONVEYOR_UNLABELED=1 release 9", "5f4d61099cb672e2"),
+                   ("now 7", "5ce21d8803d776e1"), ("order 9 c20260101T000000-p-9 9", "402ea06ecde3d4ca"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "7ff56f84b7c68fd7"), ("unpin 4 8", "11b8c84d05a15f2d"),
+                   ("cap 2 keep", "e7fdd7d746eaeb4e"), ("cap 2", "02e8a3af9fb3012a"), ("cap off", "d584dddda87d9ec1"),
+                   ("guard 40", "fd76a9f11eaaa8b6"), ("guard off", "6555b59d28e3546e"), ("pause", "6be8a906ca9ea7a0"),
+                   ("stop", "3eebf6449f3f498e"), ("resume", "301f970eacb8b5ce"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30", "9feb6f293973f950"),
+                   ("rules pick=on teststeponly=on", "dfdd347bf13e7758"), ("rules teststeponly=on testskip=on", "a2c03886dbd021a4"),
+                   ("rules teststep=solo", "a2c03886dbd021a4"), ("rules teststeponly=off", "4990a9f905cb1aa5"),
+                   ("CTLSYNC=1 hold 6", "cf87e6ca12ab886f"), ("order --was '[\"1\"]' 4", "c629a775d253ebe8"), ("cap 0", "c629a775d253ebe8"),
+                   ("hold 0", "c629a775d253ebe8"), ("rules P4=on", "c629a775d253ebe8"), ("order x", "c629a775d253ebe8")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -955,8 +972,8 @@ class Parity(Base):
         nowAsked 2.0 + 1 is 3)."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "c5b8ce1f90356e22"), ("hold 5 4", "d75864bcb88dcaba"), ("order --was '[\"5.0\"]' 5 9", "0ddbdcbbdd748890"),
-                   ("release 5", "1865caa8f6b134b0"), ("now 7", "0fd36e3821b12430")]
+        actions = [("pause", "c81808be2c41967a"), ("hold 5 4", "3e4835efc8579509"), ("order --was '[\"5.0\"]' 5 9", "88bdbe2de0bd4b6b"),
+                   ("release 5", "66ee9f630e7b7967"), ("now 7", "4547379f4f85cc92")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

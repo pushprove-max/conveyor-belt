@@ -10,90 +10,11 @@
   const DESKTOP_FONT_PX = 12.5;
   const COARSE_FONT_PX = 16;
   const INPUT_LINE_HEIGHT_RATIO = 1.4;
-  const SYS_REMINDER_RE = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi;
-  const IMAGE_MARKER_RE = /[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image\s*#\d+\])[ \t]*/gi;
-
-  function escapeRegExp(s) {
-    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function normalizeUserTextForMatch(raw, attachments) {
-    let text = String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    text = text.replace(SYS_REMINDER_RE, '');
-    text = text.replace(IMAGE_MARKER_RE, (m) => (/^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : ''));
-    if (Array.isArray(attachments) && attachments.length) {
-      const paths = attachments
-        .map((a) => (typeof a === 'string' ? a : (a && a.path)))
-        .filter((p) => typeof p === 'string' && p)
-        .sort((a, b) => b.length - a.length);
-      for (const p of paths) {
-        const quoted = `'${p.replaceAll("'", "'\\''")}'`;
-        text = text.replace(new RegExp(escapeRegExp(quoted), 'g'), '');
-        text = text.replace(new RegExp(escapeRegExp(p), 'g'), '');
-      }
-    }
-    return text.replace(/\n{3,}/g, '\n\n').trim();
-  }
-
-  function eventHasMedia(ev) {
-    if (!ev || typeof ev !== 'object') return false;
-    if ((Array.isArray(ev.images) && ev.images.length > 0)
-        || (Array.isArray(ev.attachments) && ev.attachments.length > 0)
-        || (Array.isArray(ev.files) && ev.files.length > 0)) return true;
-    const raw = typeof ev.text === 'string' ? ev.text : '';
-    IMAGE_MARKER_RE.lastIndex = 0;
-    return IMAGE_MARKER_RE.test(raw);
-  }
-
-  function userEventMatchesPending(ev, pending) {
-    if (!ev || ev.kind !== 'user' || !pending) return false;
-    const evText = normalizeUserTextForMatch(ev.text, pending.attachments);
-    const pText = normalizeUserTextForMatch(pending.text, pending.attachments);
-    if (pText) return evText === pText;
-    if (evText !== '') return false;
-    if (!pending.attachments.length) return true;
-    if (eventHasMedia(ev)) return true;
-    const raw = String(ev.text || '');
-    return pending.attachments.some((a) => a && a.path && raw.includes(a.path));
-  }
-
-  function reconcilePending(chat) {
-    if (!chat || !chat.pending.length) return false;
-    const usedIds = new Set();
-    let minIdx = 0;
-    const kept = [];
-    for (const p of chat.pending) {
-      let matchedIdx = -1;
-      for (let i = minIdx; i < chat.events.length; i += 1) {
-        const ev = chat.events[i];
-        if (!ev || ev.kind !== 'user') continue;
-        if (ev.id && (p.knownUserIds.has(ev.id) || usedIds.has(ev.id))) continue;
-        if (userEventMatchesPending(ev, p)) {
-          matchedIdx = i;
-          break;
-        }
-      }
-      if (matchedIdx >= 0) {
-        const matched = chat.events[matchedIdx];
-        if (matched.id) usedIds.add(matched.id);
-        minIdx = matchedIdx + 1;
-      } else {
-        kept.push(p);
-      }
-    }
-    if (usedIds.size) {
-      for (const p of kept) {
-        for (const id of usedIds) p.knownUserIds.add(id);
-      }
-    }
-    const changed = kept.length !== chat.pending.length;
-    chat.pending = kept;
-    if (!chat.pending.length) {
-      chat.fastPollUntil = 0;
-      chat.fastPollsLeft = 0;
-    }
-    return changed;
-  }
+  const {
+    normalizeUserTextForMatch,
+    userEventMatchesPending,
+    reconcilePending,
+  } = window.DASH_TERM_CHAT_PENDING;
 
   function isCoarsePointerNow() {
     return Boolean(window.DASH_TERM_UI && typeof window.DASH_TERM_UI.isCoarsePointer === 'function'
@@ -242,9 +163,13 @@
 
   function createTermChatComposer(deps) {
     const {
-      state, actions, sessionOf, isChatOpen, agentStateOf, openLightbox,
-      onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize,
+      state, actions, sessionOf, isChatOpen, agentStateOf, isSendWorking, openLightbox,
+      onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize, onAgentTurnState,
     } = deps;
+
+    function isEffectivelyWorking(entry) {
+      return isWorkingState(agentStateOf(entry)) || Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
+    }
 
     function syncTextareaHeight(entry, input) {
       if (!input) return;
@@ -628,7 +553,7 @@
       if (!dom) return;
       const c = entry.chat.composer;
       const session = sessionOf(entry.id);
-      const working = isWorkingState(agentStateOf(entry));
+      const working = isEffectivelyWorking(entry);
       const writable = isSessionWritable(entry);
       const phone = Boolean(state.phoneLayout);
       const coarse = isCoarsePointerNow();
@@ -796,7 +721,8 @@
       const c = entry.chat.composer;
       if (!isSessionWritable(entry)) return;
       if (!canSubmitDraft({ text: c.draftText, attachments: c.attachments, uploading: c.uploading })) return;
-      const working = isWorkingState(agentStateOf(entry));
+      const realWorking = isWorkingState(agentStateOf(entry));
+      const working = realWorking || Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
       if (working || c.queued.length > 0) {
         c.queueSeq += 1;
         c.queued.push({
@@ -808,7 +734,7 @@
         c.draftText = '';
         c.attachments = [];
         c.error = '';
-        if (working) c.wasWorking = true;
+        if (realWorking) c.wasWorking = true;
         render(entry);
         return;
       }
@@ -886,8 +812,10 @@
       const c = entry.chat.composer;
       const st = agentStateOf(entry);
       const working = isWorkingState(st);
-      const canSettleSend = c.wasWorking && isSettledState(st)
-        && entry.status !== 'disconnected' && entry.status !== 'error' && entry.status !== 'connecting';
+      const sendWorking = Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
+      const healthy = entry.status !== 'disconnected' && entry.status !== 'error' && entry.status !== 'connecting';
+      if (typeof onAgentTurnState === 'function') onAgentTurnState(entry, st, healthy);
+      const canSettleSend = c.wasWorking && isSettledState(st) && !sendWorking && healthy;
       const head = c.queued[0] || null;
       if (canSettleSend && head && !head.editing && !c.sendingQueued && isSessionWritable(entry)) {
         c.wasWorking = false;
@@ -923,7 +851,7 @@
         exitQueueEdit(entry, editingItem.id);
         return true;
       }
-      if (dom && document.activeElement === dom.input && isWorkingState(agentStateOf(entry)) && isSessionWritable(entry)) {
+      if (dom && document.activeElement === dom.input && isEffectivelyWorking(entry) && isSessionWritable(entry)) {
         stopActive(entry);
         return true;
       }

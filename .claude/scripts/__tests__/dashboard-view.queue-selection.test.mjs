@@ -163,3 +163,69 @@ test('Forecast: an owner hold must prevent Queue anyway while leaving inline dep
   act(produced(w), 'skip-rule').click();
   assert.equal(w.document.documentElement.dataset.ctDest, 'rules');
 });
+
+// Bug it catches (#4583): Umbrellas showed "No open umbrellas." for a split issue with card parts, could not release or
+// retry those card parts by card id (board-select.js skipped non-issue cards and retry fell into "no GitHub issue"),
+// and opened card drawers titled #0 instead of the card id.
+test('Umbrellas: split issue with 5 card parts shows 1 of 5 done, states, tab count, and acts by card id', async () => {
+  const w = v2({ query: '?tab=overview&view=umbrellas' });
+  const c1 = 'c20261230T010000-sample-0', c2 = 'c20261230T020000-sample-0', c3 = 'c20261230T030000-sample-0';
+  const c4 = 'c20261230T040000-sample-0', c5 = 'c20261230T050000-sample-0';
+  const data = withOpen({ umbrellas: [] }), b = data.panels.board.data;
+  b.open.held = [{
+    issue: 4564, title: 'Split parent', url: `${issuesP}/4564`,
+    reasons: [{ kind: 'split', cards: [c1, c2, c3, c4, c5], waiting: 4 }],
+    sliceCards: [
+      { card: c1, state: 'landed', title: 'First slice' },
+      { card: c2, state: 'waiting', title: 'Second slice' },
+      { card: c3, state: 'waiting', title: 'Third slice' },
+      { card: c4, state: 'waiting', title: 'Fourth slice' },
+      { card: c5, state: 'waiting', title: 'Fifth slice' },
+    ],
+  }];
+  b.building = [
+    { card: c1, issue: 0, title: 'First slice', step: 'push', landed: true },
+    { card: c2, issue: 0, title: 'Second slice', step: 'build' },
+  ];
+  b.blocked = [{ card: c3, issue: 0, title: 'Third slice', reason: 'test failed', since: '2026-12-30T10:00:00Z' }];
+  b.cards = [
+    { card: c4, title: 'Fourth slice', kind: 'Split part of #4564', held: true, waitsFor: [] },
+    { card: c5, title: 'Fifth slice', kind: 'Split part of #4564', held: false, waitsFor: [c4] },
+  ];
+  deliver(w, data);
+  const parents = shown(w, 'board').querySelector('.board-parents');
+  assert.equal(parents.hidden, false);
+  assert.equal(w.document.querySelector('#sub-umbrellas .sub-count')?.textContent, '1');
+  assert.equal(act(parents, 'umbrella-state').querySelector('button').textContent, 'All (1)');
+  assert.match(parents.textContent, /1 of 5 done/);
+  parents.querySelector('summary').click();
+  const rows = new Map([...parents.querySelectorAll('.board-part')].map((el) => [el.dataset.part, el]));
+  assert.deepEqual([...rows.entries()].map(([id, el]) => [id, el.dataset.state]), [
+    [c1, 'landed'], [c2, 'building'], [c3, 'blocked'], [c4, 'held'], [c5, 'waiting'],
+  ]);
+  assert.match(rows.get(c1).textContent, /First slice/);
+  assert.doesNotMatch(rows.get(c1).textContent, /Not closed yet/);
+  assert.match(rows.get(c2).querySelector('.chip').textContent, /building:/);
+
+  // Blocked card drawer shows card id, not #0.
+  act(rows.get(c3), 'part-drawer').click();
+  const drawer = w.document.querySelector('#overlay-bg > .board-drawer');
+  assert.equal(drawer.dataset.card, c3);
+  assert.match(drawer.querySelector('h2').textContent, new RegExp(`Blocked ${c3}`));
+  assert.doesNotMatch(drawer.querySelector('h2').textContent, /#0/);
+  w.CT_OVERLAYS.close(false);
+
+  // Queue held parts and Retry blocked send card ids.
+  tool(parents, 'Select all').click();
+  assert.equal(act(parents, 'part-release').textContent, 'Queue held parts (1)');
+  assert.equal(act(parents, 'part-retry').textContent, 'Retry blocked (1)');
+  act(parents, 'part-release').click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args]), [['release', [c4]]]);
+  w.posts.length = 0;
+  act(parents, 'part-retry').click();
+  assert.equal(w.posts.length, 0);
+  act(parents, 'part-retry').click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args]), [['retry', [c3]]]);
+});

@@ -28,8 +28,7 @@ routes = importlib.import_module("pylib.control.routes")
 daemon = importlib.import_module("pylib.daemon")
 
 DEFAULTS = os.path.join(CONVEYOR, "lib", "control-defaults.json")
-FACTS = ["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$",
-         "serena=build|review"]
+FACTS = ["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$"]
 EFFORTS = {"claude": ["low", "medium", "high"], "codex": ["low", "medium"], "opencode": ["low"], "antigravity": ["high"]}
 HOSTCLIS = {"claude": None, "codex": ["gpt-x"], "opencode": ["p/m"], "antigravity": ["gem-1"]}
 SEATKEYS = ["clinames=claude codex opencode antigravity", "efforts=" + json.dumps(EFFORTS),

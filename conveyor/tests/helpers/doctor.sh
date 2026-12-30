@@ -24,15 +24,13 @@ doctortpl() {
   { flock 9 && template doctor doctormake 9>&-; } 9>"$FIXTURE.doctor.lock" || fail "the set-up sample was not made"
   DOCTORTPL=$T/$(readlink "$FIXTURE.doctor")
 }
-# Put $G first on PATH, point D and X at <code-dir> (default $D), and leave any host serena off PATH (~1 s per doctor run).
+# Put $G first on PATH and point D and X at <code-dir> (default $D).
 doctorpath() {
   D=${1:-$D}
   case ":$PATH:" in *":$G:"*) ;; *) PATH=$G:$PATH ;; esac
   X=$D/conveyor/conveyor.sh
-  # No serena: the machine's own is no case's, and its --version took about 1 s of each doctor run.
-  ! command -v serena >/dev/null || nocmd serena "$T/$CASE/noserena" || fail "serena was not left out of PATH"
 }
-# Un-setup sample fixture without coderepo copy or dashboard.sh/serena probes: shares immutable $DOCTORTPL/code
+# Un-setup sample fixture without coderepo copy or dashboard.sh probes: shares immutable $DOCTORTPL/code
 # (stripped of dashboard.sh) and $FIXTURE.sample/origin.git, with private writable sample, gh, data, config and claude.
 doctor_sample() {
   doctortpl; samplebase

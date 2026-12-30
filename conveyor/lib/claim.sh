@@ -550,7 +550,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
           { t=$(lintpolicy "$3" "$(git -C "$3" rev-parse HEAD)" "$lp") && [ -n "$t" ]; } || { block "$1" "$2" "$3" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
           # A policy file the card's issue names needs no yes here either (lintcalled(), as in cardready()): it stops only
           # for the others, and names only those. So too one the caller of `land-branch --lint-policy yes` approved (land).
-          lc=$(lintcalled "$6" "$(tail -n +2 <<<"$t")" "$1") || { block "$1" "$2" "$3" "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return 1; }
+          pk=$(lintpackkeys "$3" "$(git -C "$3" rev-parse --path-format=absolute --git-path index)" "$(git -C "$3" rev-parse HEAD)") || pk='lint push.ci'
+          lc=$(lintcalled "$6" "$(tail -n +2 <<<"$t")" "$1" "$pk") || { block "$1" "$2" "$3" "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return 1; }
           if [ "$(jq -r '.other | length' <<<"$lc")" = 0 ]; then
             jq -r --arg c "$1" '(select(.called != []) | "conveyor: card \($c): lint policy: called for by the issue: \(.called | join(", "))"),
               (select(.land != []) | "conveyor: card \($c): lint policy: approved at land-branch: \(.land | join(", "))")' <<<"$lc"

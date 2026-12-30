@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 60
+# timeout: 120
+# takewaitrecover runs 7 full board/install-service calls (5 invoking take wait and installed() hashing), ~25-29 s CPU.
 # Engine cases: the main checkout a command finds from the folder it is called in (MAIN, lib/paths.sh) is never an
 # install folder under VERSIONS: such a command stops and names the folder.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -223,7 +224,6 @@ t_termserviceensure() {
     install() { return 0; }
     default_version_set() { return 0; }
     heldstart() { return 0; }
-    serenasetup() { return 0; }
     leanset() { return 0; }
     hostadd() { return 0; }
     servicerenew() { return 0; }

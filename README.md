@@ -286,14 +286,14 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Models.** In Models & AI on the Rules tab, pick the CLI, model and effort for Builder, Reviewer and Judge across Claude Code, Codex, OpenCode and Antigravity. You can also set the most and the least reviews for a card, set Judge rules, assign separate Claude accounts and turn on Serena code search.
+**Models.** In Models & AI on the Rules tab, pick the CLI, model and effort for Builder, Reviewer and Judge across Claude Code, Codex, OpenCode and Antigravity. You can also set the most and the least reviews for a card, set Judge rules and assign separate Claude accounts.
 
 [Docs](docs/board.md#rules)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/rules-models.png" alt="Models & AI on Rules: the most and least reviews for a card, Minor findings end the reviews, why the last 50 cards stopped reviewing, the Builder, Reviewer and Judge models, Auto-pick models by card group with the models each may use, and the accounts and Serena code search." width="100%">
+<img src="docs/features/rules-models.png" alt="Models & AI on Rules: the most and least reviews for a card, Minor findings end the reviews, why the last 50 cards stopped reviewing, the Builder, Reviewer and Judge models, Auto-pick models by card group with the models each may use, and the Claude accounts." width="100%">
 
 </td>
 </tr>
@@ -459,7 +459,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 - **Lint gates.** Lint runs ratchet past existing warnings and check file length. With the rule Lint check on, a change of lint policy needs your yes, unless the card's issue names the file.
 - **Push modes.** Hold commits for manual push, push on landing, batch pushes after combined tests, or use a rolling pull request.
 - **Issue-free cards.** Run internal card kinds without GitHub issues and file them on GitHub later.
-- **Code search.** Sessions use `ast-grep` for syntax search and optional Serena symbol search.
+- **Code search.** Sessions use `ast-grep` for syntax search.
 - **Parent issues.** Group sub-issues under a parent issue that Conveyor skips and closes once all parts finish.
 - **Benefit checks.** An issue whose `Benefit:` or `Guards:` line says `Not measured` or `No live case` waits for the
   owner's `Benefit approved:` comment or the `benefit-approved` label.

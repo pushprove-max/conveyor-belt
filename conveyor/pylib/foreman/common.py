@@ -65,6 +65,16 @@ def _out(argv, env=None, err=subprocess.DEVNULL):
     return r.stdout.decode("utf-8", "surrogateescape").rstrip("\n") if r.returncode == 0 else None
 
 
+def worktree_protocol_allow(d, gd=None):
+    """Read protocol.allow from <git-dir>/config.worktree without scanning sibling worktrees."""
+    if gd is None:
+        gd = _out(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-dir"])
+    if not gd:
+        return None
+    cfg = os.path.join(gd, "config.worktree")
+    return _out(["git", "-C", d, "config", "--file", cfg, "--get", "protocol.allow"]) if os.path.isfile(cfg) else None
+
+
 def _hostjson():
     """The host file as JSON (ValueError or OSError when it does not read, as jq fails on it)."""
     with open(HOSTF, encoding="utf-8") as f:

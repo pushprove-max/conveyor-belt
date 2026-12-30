@@ -295,7 +295,8 @@ Some pack settings that this site names:
   When the last card ends, the computer can sleep again, even if `serve` waits for work. If the tool cannot keep
   the computer awake, the loop warns once and the cards continue.
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
-  because the pre-push hook stopped its checks at its time limit.
+  because the pre-push hook stopped its checks at its time limit, and between two tries of an idle merge that GitHub
+  refused.
 - `tunables.minFreeDiskGb`: the free disk floor, in GB, of the folder that holds the card worktrees. The default is
   3. Before each pick, the loop reads the free space of that folder. When it is under the floor, no new card starts,
   and the loop's state, `foreman status` and the Board's health say `paused: free disk <n> GB under the <floor> GB
@@ -317,6 +318,8 @@ Some pack settings that this site names:
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
   ([Merge PR](#merge-pr)).
+- `push.ci`: optional list of named GitHub check runs and commit statuses that must pass before Conveyor merges an
+  idle landing pull request or releases a commit ([Remote CI checks](#remote-ci-checks)). Leave it unset to stay local.
 - `lanes.research`: the research lane's `cli` (`claude` by default, or `codex`, `opencode`, `antigravity`), `model`
   (from the builder list for that CLI) and `effort`. `conveyor.sh lane research create` configures all four CLIs with
   read-only tracked files, writable `reports/research/`, `research-file` for held issue filing and Foreman messages,
@@ -1420,7 +1423,7 @@ It counts the items of the Done when section (a section headed Acceptance criter
 same). When the issue has no such section, or the section has no items, it counts the items of an inline `Done when:`
 line instead, split at `; `. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. The defaults are
-6 Done-when items, 8 files, 4 areas and 3,000 characters. When the issue is under
+6 Done-when items, 8 files, 4 areas and 5,000 characters. When the issue is under
 all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
@@ -2824,7 +2827,7 @@ off, Split large issues on, Pick settings off, lint on, Test step on, Stop a car
 tests off, Skip the Test step off, Push after a combined test run on (after 5 landings, `pushbatchtests` set to `linked`). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
-`harmbatch` and `healbatch` are off, `serena` and Never build are empty, and
+`harmbatch` and `healbatch` are off, Never build is empty, and
 reviews are 2 to 3. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
@@ -2840,7 +2843,7 @@ Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, 
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
 `batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `never` (Never build),
-`serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
+`reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 A preset never holds the per-card settings
 (`cards`), `filing`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).
@@ -2972,11 +2975,63 @@ squash or rebase merges. `conveyor.sh doctor` shows a `missing:` line when merge
 on Allow merge commits in the repository's Settings on GitHub. You can also run `gh repo edit --enable-merge-commit`.
 
 When GitHub refuses a merge (a failed check, a conflict), the pull request stays open. The Board shows GitHub's reason
-beside **Merge**, and the Foreman gets the same reason.
+beside **Merge**, and the Foreman gets the same reason. With Merge PR set to `idle`, Conveyor tries the same commit
+again after `tunables.pushRetry` seconds. Repeated refusals on the same commit keep the first alert time so the
+Foreman does not wake again for the same refusal.
 
 The pack's `push.prMerge` sets the rule for the project. `conveyor.sh control pr-merge button|release|idle`, or Merge
 PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control
 pr-merge default` clears it, so the pack's value holds again.
+
+## Remote CI checks
+
+Set `push.ci` in `.conveyor/project.json` to an array of non-empty check names to gate automatic idle merges and
+releases on named GitHub check runs and commit statuses. Leave `push.ci` unset to run local checks only. Do not list
+`conveyor/release-suite` in `push.ci`: Conveyor posts that status itself after the release suite, so gating on it
+would block every release.
+
+Check-run names match exactly, and commit-status contexts match without regard to case. Conveyor groups check runs by
+producer and name, keeps the latest attempt for each producer, and requires every distinct producer and any matching
+commit status to report `success`. `pending`, `queued`, `in_progress`, `skipped`, `neutral`, `cancelled`, `timed_out`,
+`action_required`, missing checks, malformed replies, and API errors never count as green.
+
+On private repositories, fine-grained personal access tokens cannot read GitHub check runs (including on GHES 3.19).
+Use a classic token or OAuth token with `repo` scope, or a GitHub App with `Checks: Read`. When check runs return HTTP
+403 or 404, Conveyor reports `unavailable` and does not fall back to commit statuses alone.
+
+Protect your GitHub check definitions by adding `.github/workflows/` to `lint.policy` in `.conveyor/project.json`.
+Card edits to `push.ci` itself require owner approval under Lint check unless the issue names both
+`.conveyor/project.json` and `push.ci`.
+
+On any machine, run `conveyor.sh control push-ci off` to ignore `push.ci` and run locally without editing
+`.conveyor/project.json`. Run `control push-ci default` to follow `.conveyor/project.json` again, or `control push-ci
+on` when `push.ci` is set. Presets never change `pushCi`, and card sessions and the Foreman cannot run `control
+push-ci`.
+
+Manual `conveyor.sh pr merge` (and the Board's **Merge** button) is never blocked by `push.ci`.
+
+Example workflow for a project using `push.ci: ["Gate"]`:
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps: [uses: actions/checkout@v4, run: npm test]
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: { group: preview, cancel-in-progress: false }
+    steps: [uses: actions/checkout@v4, run: ./scripts/preview.sh]
+  Gate:
+    if: always()
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.build.result }}" = success && test "${{ needs.deploy.result }}" = success
+```
 
 ## Models
 
@@ -3003,28 +3058,6 @@ Each project keeps two settings in `control.json`.
   Use `conveyor.sh control relnotes default` to clear the seat (`null`). Conveyor then looks for a light model on the builder's CLI first.
   `conveyor.sh doctor` warns if this seat cannot start. The warning does not change build readiness.
   If Conveyor finds no light model, the card's release notes step tells you how to set one.
-
-### The rule Serena
-
-The rule **Serena** is off in a new project. It names the card sessions that start with Serena, a code search tool:
-build, fix, test fix, review and judge. Such a session can find a function, and the code that calls it, without
-reading whole files. The prompt of a Claude build, fix or test fix session tells it to load Serena's search tools
-with one ToolSearch call before its first search of code. A Claude review or judge gets Serena's tools at its start,
-so its prompt has no such line, nor has a session on a proxy route whose `toolSearch` is `"false"` (`claudeProxy`). The prompt then names a tool
-for each search: `find_symbol` to find a symbol by name, `find_referencing_symbols` to find each caller of a function,
-and `get_symbols_overview` before it reads a whole file. It sends a search for a file by its name to Glob (or find,
-in a shell), and a search for strings, comments or settings to grep. It can
-use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
-with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
-project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
-Serena's search tools alone. OpenCode sessions get no Serena. Antigravity sessions that the rule names get Serena from
-`.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there or a symbolic link,
-when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it or to a
-folder that holds a symbolic link that git ignores, that session
-starts without Serena. When Serena is not installed on the build machine, the
-sessions start without it, and the log says `Serena rule on, but serena is not installed`. The Rules tab's row in
-Models sets the rule, as does `conveyor.sh control rules serena=build,fix,testfix`; `serena=off` turns it off.
-`conveyor.sh setup --serena yes` installs Serena and turns the rule on ([Setup](setup.md#setup)).
 
 ### Settings for one card
 

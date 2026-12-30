@@ -427,7 +427,7 @@
       spend: figure(todayUsd, '$'),
     };
   }
-  function dock({ control, unpushed, pushing, fullTest, landingPr }) {
+  function dock({ control, unpushed, pushing, fullTest, landingPr, remoteCi, repoUrl }) {
     const mode = control?.mode;
     const pending = unpushed?.length;
     const running = fullTest?.running;
@@ -436,6 +436,7 @@
     return {
       mode, pending,
       mergePr: Number.isInteger(landingPr?.number) && !landingPr.merged ? landingPr.number : null,
+      remoteCi, repoUrl,
       suiteResult: hasSuite ? last.state + ' ' + duration(elapsed) + ' ago' : '',
       suiteEnded: hasSuite ? last.ended : null,
       suiteState: hasSuite ? last.state : '',

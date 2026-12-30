@@ -63,22 +63,32 @@
     }
     if (typeof c.tail === 'string' && c.tail.trim()) body.append(S.ctx.text.termBox(c.tail, { title: 'Command output', card: typeof c.card === 'string' ? c.card : '' }));
   }
+  const targetOf = (c) => {
+    if (!c) return null;
+    if (num(c.issue) !== null && c.issue > 0) return { isIssue: true, id: String(c.issue), ref: `#${c.issue}` };
+    if (typeof c.card === 'string' && c.card) return { isIssue: false, id: c.card, ref: c.card };
+    return null;
+  };
   // The drawer of part p (partState, parts/board-push.js: state, step, card), opened from the button `from`.
   function open(p, from) {
-    const h = S.ctx.h, c = p.card, n = c.issue, [word, panel, go, note] = KINDS[p.state];
+    const h = S.ctx.h, c = p.card, t = targetOf(c), [word, panel, go, note] = KINDS[p.state];
     // The project the part is of, kept as the drawer opens: Retry goes to it even when Back has shown another since.
     const repo = typeof c.repo === 'string' && c.repo ? c.repo : S.d.repo;
     const el = h('div', 'drawer board-drawer');
     el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
-    el.dataset.state = p.state; el.dataset.issue = String(n);
+    el.dataset.state = p.state;
+    if (t.isIssue) el.dataset.issue = t.id; else el.dataset.card = t.id;
     const head = h('header', 'sheet-head'), close = h('button', 'btn btn-quiet', 'Close');
     close.type = 'button'; close.dataset.closeOverlay = '';
-    const title = `${word} #${n} — ${repo}`;
+    const title = `${word} ${t.ref} — ${repo}`;
     el.setAttribute('aria-label', title);
     head.append(h('h2', null, title), close);
     const body = h('div', 'sheet-body'), [chip, dl] = facts(p, c), row = h('div', 'board-drawer-row');
     const step = p.state === 'blocked' ? failedStep(c) : null;
-    row.append(S.ctx.tag(repo), chip, h('span', 'issue', step ? `#${n} · ${step}` : `#${n}`));
+    const refEl = h('span', 'issue');
+    if (t.isIssue) refEl.textContent = step ? `${t.ref} · ${step}` : t.ref;
+    else refEl.append(S.ctx.text.named('card', t.id), ...(step ? [` · ${step}`] : []));
+    row.append(S.ctx.tag(repo), chip, refEl);
     body.append(row, window.DASH_APP.text.fill(h('p', 'board-drawer-title'), c.title || 'untitled', null, new Set(), 'title'));
     if (p.state === 'blocked') blockedBody(body, c);
     if (dl.firstChild) body.append(dl);
@@ -92,9 +102,9 @@
     foot.append(jump);
     // A retry costs a new build: a second click (ctx.twice), as on Needs you.
     if (p.state === 'blocked') {
-      const retry = h('button', 'btn', `Retry #${n}`);
+      const retry = h('button', 'btn', `Retry ${t.ref}`);
       retry.type = 'button'; retry.dataset.act = 'drawer-retry';
-      S.ctx.twice(retry, 'spend', `Click again to retry #${n}`, () => { window.CT_OVERLAYS.close(true); send('retry', [String(n)], null, repo); });
+      S.ctx.twice(retry, 'spend', `Click again to retry ${t.ref}`, () => { window.CT_OVERLAYS.close(true); send('retry', [t.id], null, repo); });
       foot.append(retry);
     }
     el.append(head, body, foot);
@@ -104,7 +114,7 @@
   }
   // Show its card for part p, or null: on a page with no drawers, or for a part with no card in those columns.
   function drawerButton(p) {
-    if (!window.CT_OVERLAYS || !KINDS[p.state] || !p.card || num(p.card.issue) === null) return null;
+    if (!window.CT_OVERLAYS || !KINDS[p.state] || !targetOf(p.card)) return null;
     if (!['building', 'review', 'needs', 'landed'].includes(p.col)) return null;
     const b = S.ctx.h('button', 'btn btn-quiet board-part-card', 'Show its card');
     b.type = 'button'; b.dataset.act = 'part-drawer';

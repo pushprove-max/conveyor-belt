@@ -98,6 +98,16 @@ class TrackerAndForgeContractsTests(unittest.TestCase):
             "release_create",
         }
         self.assertEqual(ForgeBase.__abstractmethods__, frozenset(expected_abstract))
+        # Bug caught: ci_state made abstract (breaking GitLab/AzDO) or silently returning green.
+        from pylib.forge.azdo import AzdoForge
+        from pylib.forge.base import ForgeError
+        from pylib.forge.gitlab import GitLabForge
+        for cls in (GitLabForge, AzdoForge):
+            self.assertIs(cls.ci_state, ForgeBase.ci_state)
+        attrs = {name: (lambda self, *a, **kw: None) for name in expected_abstract}
+        minimal_forge = type("MinimalForge", (ForgeBase,), attrs)()
+        with self.assertRaisesRegex(ForgeError, "remote CI checks are not supported on this forge"):
+            minimal_forge.ci_state("abc123", ["Gate"])
 
     def test_capabilities_for_all_types_and_copy_isolation(self):
         # Bug caught: unknown tracker type accepted, missing capability keys, or callers mutating shared dict.

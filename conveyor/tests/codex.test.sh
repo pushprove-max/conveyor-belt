@@ -139,18 +139,15 @@ EOF
     || fail "apply_patch was not screened file by file: $g"
 }
 
-# The hook's fast path (unguarded, screen.mjs) and Serena's search tools. Bugs: an update_plan or view_image call no
+# The hook's fast path (unguarded, screen.mjs) and flat MCP refusal. Bugs: an update_plan or view_image call no
 # hook and no deny rule covers still spawns guard.sh; a view_image the deny rules cover, or an update_plan a hook's
-# matcher names, is allowed unscreened; a Serena search tool is refused, or runs without the hooks that match it; a
-# Serena tool that writes, or another server's tool, is let through. Invalid data/serena-tools.json cases are in
-# serena-tools.test.sh. The hook is run directly, as Codex runs it, from a copy of the engine's codex/, opencode/,
-# data/serena-tools.json, lib/serena.sh and lib/guardfail.sh (guard.sh's guardname()); a `bash` first on PATH counts
-# each spawn of guard.sh.
+# matcher names, is allowed unscreened; or any MCP tool call (mcp__serena__* or mcp__other__*) is let through.
+# The hook is run directly, as Codex runs it, from a copy of the engine's codex/, opencode/, and lib/guardfail.sh
+# (guard.sh's guardname()); a `bash` first on PATH counts each spawn of guard.sh.
 t_codexfastpath() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
-  d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib" "$e/data"
-  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$SRC/lib/guardfail.sh" "$e/lib/" && cp "$SRC/data/serena-tools.json" "$e/data/" || fail "the engine copy could not be made"
-  mapfile -t SERENAREAD < <(jq -er '.SERENAREAD[]' "$SRC/data/serena-tools.json") && [ "${#SERENAREAD[@]}" -gt 1 ] || fail "data/serena-tools.json has no SERENAREAD of more than one tool"
+  d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib"
+  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/guardfail.sh" "$e/lib/" || fail "the engine copy could not be made"
   gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
   jq -n --argjson b "$(gshook "$d" Bash)" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [$b]}}' > "$d/s.json"
   jq -n --argjson t "$(gshook "$d" 'TodoWrite|mcp__serena__find_symbol')" '{hooks: {PreToolUse: [$t]}}' > "$d/todo.json"
@@ -169,19 +166,18 @@ t_codexfastpath() {
   done
   out=$(call s update_plan '{"plan":[{"step":"x","status":"pending"}]}'; call s view_image '{"path":"a.png"}'
     call s view_image '{"path":"sub/secret.txt"}'; call todo update_plan '{"plan":[]}'; call regex view_image '{"path":"a.png"}'
-    for t in "${SERENAREAD[@]}"; do call s "mcp__serena__$t" '{"name_path":"f"}'; done; call todo mcp__serena__find_symbol '{"name_path":"f"}'
+    call s mcp__serena__find_symbol '{"name_path":"f"}'; call todo mcp__serena__find_symbol '{"name_path":"f"}'
     call s mcp__serena__replace_symbol_body '{"name_path":"f","body":"x"}'; call s mcp__other__find_symbol '{"name_path":"f"}')
   grep -qxF 's update_plan {"plan":[{"step":"x","status":"pending"}]} spawns 0 rc=0 ' <<<"$out" && grep -qxF 's view_image {"path":"a.png"} spawns 0 rc=0 ' <<<"$out" \
     || fail "update_plan, or view_image {path: a.png}, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
   grep -qxF "s view_image {\"path\":\"sub/secret.txt\"} spawns 1 rc=2 conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
     && grep -qxF 'todo update_plan {"plan":[]} spawns 1 rc=2 hooked' <<<"$out" && grep -qxF 'regex view_image {"path":"a.png"} spawns 1 rc=2 hooked' <<<"$out" \
     || fail "view_image {path: sub/secret.txt} under s.json's Read(**/secret.txt), update_plan under todo.json's TodoWrite hook, or view_image under regex.json's .* hook, was not refused through guard.sh: $out"
-  # Each of Serena's search tools, not the first one alone (Bug caught: a hook that reads one name of SERENAREAD).
-  for t in "${SERENAREAD[@]}"; do grep -qxF "s mcp__serena__$t {\"name_path\":\"f\"} spawns 1 rc=0 " <<<"$out" || fail "mcp__serena__$t {name_path: f} was refused under s.json: $out"; done
-  grep -qxF 'todo mcp__serena__find_symbol {"name_path":"f"} spawns 1 rc=2 hooked' <<<"$out" || fail "mcp__serena__find_symbol {name_path: f} was not refused by todo.json's hook on it: $out"
-  grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
+  grep -qF 's mcp__serena__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__serena__find_symbol is not one a card session may use' <<<"$out" \
+    && grep -qF 'todo mcp__serena__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__serena__find_symbol is not one a card session may use' <<<"$out" \
+    && grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
     && grep -qF 's mcp__other__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__other__find_symbol is not one a card session may use' <<<"$out" \
-    || fail "mcp__serena__replace_symbol_body, or mcp__other__find_symbol, was let through: $out"
+    || fail "an MCP tool call was let through by codex/guard.mjs: $out"
 }
 
 # Bugs: a Codex build starts and runs unguarded with a Codex that cannot run hooks headless, or with the guard hook
@@ -402,18 +398,15 @@ t_codexmcpproxy() {
 # $HOME/.agents/skills with --ignore-user-config), reads its features with none of the user's config (bug: a
 # config.toml it could not load made features list fail, and plugins stayed on), its login route keeps a 60 s stream idle limit (the
 # built-in provider waits 300 s), only the project's servers get stand-ins (the home file's are not read, so turning
-# them off would name servers with no command, and Codex would not start), and Serena's settings, by the rule Serena,
-# still come after all of it (bug: an earlier setting would turn Serena off again).
+# them off would name servers with no command, and Codex would not start).
 t_codexiso() {
   isosetup "$MCPTOML"; printf '%s\n' 'plugins       stable  true' 'skill_search  stable  true' 'apps  stable  true' > "$STUB/features"
-  jq -c '.rules.serena = ["review"]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$*" != "start-mcp-server --help" ] || echo "  --agent-interface [tools|repl]"' > "$T/$CASE/bin/serena"; chmod +x "$T/$CASE/bin/serena"
   fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" > "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
   [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the review loaded the user's Codex home"
   local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args" 2>/dev/null)"
-  [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -c mcp_servers.serena.command="'"$T/$CASE/bin/serena"'" -c mcp_servers.serena.args='* ]] \
-    && [[ $a == *' -c mcp_servers.serena.enabled=true -m m '* ]] && [[ $a != *node_repl* && $a != *mcp_servers.web* ]] \
-    || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, and the rule Serena on review, did not start codex apart from the user's config, on a 60 s stream idle limit, with proj off and Serena on after it: $a $(cat "$T/$CASE/run.out")"
+  [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -m m '* ]] \
+    && [[ $a != *node_repl* && $a != *mcp_servers.web* && $a != *mcp_servers.serena* ]] \
+    || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, did not isolate codex with proj off: $a $(cat "$T/$CASE/run.out")"
 }
 # Bug (#2162): the Codex check ran once a session, and a feature Codex has removed or does not list was still given to
 # --disable (Codex refuses an unknown feature, so the session would not start). Sessions read the Codex once, each in

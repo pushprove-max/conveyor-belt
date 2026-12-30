@@ -186,7 +186,65 @@
     if (tip && !tip.hidden) tip.hidden = true;
   }
 
-  function install(state, term, listen, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl) {
+  function scanVisibleLinks(state, term, safeLinkUrl, linkUrlRegex) {
+    if (state.disposed) return;
+    const page = state.win?.DASH_TERM_PAGE;
+    if (!page || typeof page.probeUrl !== 'function') return;
+    const buffer = term?.buffer?.active;
+    if (!buffer || typeof buffer.getLine !== 'function') return;
+    const bufLen = Number(buffer.length) || 0;
+    const viewTop = Math.max(0, Number(buffer.viewportY) || 0);
+    const viewBottom = Math.min(bufLen, viewTop + (Number(term.rows) || 0));
+    if (viewBottom <= viewTop) return;
+    const regex = linkUrlRegex
+      ? new RegExp(linkUrlRegex.source, linkUrlRegex.flags.includes('g') ? linkUrlRegex.flags : `${linkUrlRegex.flags}g`)
+      : null;
+    const oscService = term._core?._oscLinkService;
+    const hasOsc = Boolean(oscService && typeof oscService.getLinkData === 'function');
+    const seenOrigins = new Set();
+    const seenIds = new Set();
+    const winOrigin = state.win?.location?.origin;
+    const maybeProbe = (raw) => {
+      if (!raw || !/^https:\/\//i.test(raw)) return;
+      const href = safeLinkUrl ? safeLinkUrl(raw, state) : null;
+      if (!href) return;
+      let origin;
+      try { origin = new state.win.URL(href).origin; } catch { return; }
+      if (origin === winOrigin || seenOrigins.has(origin)) return;
+      seenOrigins.add(origin);
+      page.probeUrl(href, state.sessionId);
+    };
+    const cols = Number(term.cols) || 0;
+    let y = viewTop;
+    // Walk back to the start of a soft-wrapped line entering the top of the viewport.
+    while (regex && y > 0 && buffer.getLine(y)?.isWrapped) y--;
+    while (y < viewBottom) {
+      let text = '';
+      while (y < bufLen) {
+        const line = buffer.getLine(y);
+        if (!line) { y++; break; }
+        const nextWrapped = y + 1 < bufLen && Boolean(buffer.getLine(y + 1)?.isWrapped);
+        if (regex && typeof line.translateToString === 'function') {
+          text += line.translateToString(!nextWrapped);
+        }
+        if (hasOsc && y >= viewTop && y < viewBottom && typeof line.getCell === 'function') {
+          for (let x = 0; x < cols; x++) {
+            const id = line.getCell(x)?.extended?.urlId;
+            if (!id || seenIds.has(id)) continue;
+            seenIds.add(id);
+            maybeProbe(oscService.getLinkData(id)?.uri);
+          }
+        }
+        y++;
+        if (!nextWrapped) break;
+      }
+      if (regex && text && /https:\/\//i.test(text)) {
+        for (const m of text.matchAll(regex)) maybeProbe(m[0]);
+      }
+    }
+  }
+
+  function install(state, term, listen, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl, linkUrlRegex) {
     const screen = term._core.screenElement;
     if (!screen) return;
     // xterm keeps the first overlapping range. Its service clears the list on disposal.
@@ -200,6 +258,23 @@
     const tip = createTooltip(state);
     let held;
     let replay;
+    let probeTimer = null;
+
+    const clearProbeTimer = () => {
+      if (probeTimer !== null) {
+        if (typeof state.win?.clearTimeout === 'function') state.win.clearTimeout(probeTimer);
+        probeTimer = null;
+      }
+    };
+    const scheduleProbeVisible = () => {
+      if (state.disposed || probeTimer !== null) return;
+      if (typeof state.win?.DASH_TERM_PAGE?.probeUrl !== 'function') return;
+      if (typeof state.win?.setTimeout !== 'function') return;
+      probeTimer = state.win.setTimeout(() => {
+        probeTimer = null;
+        scanVisibleLinks(state, term, safeLinkUrl, linkUrlRegex);
+      }, 0);
+    };
 
     state.getLinkAtEvent = (ev) => {
       if (state.disposed || !ev) return null;
@@ -208,6 +283,7 @@
 
     state.disposables.push({
       dispose() {
+        clearProbeTimer();
         state.getLinkAtEvent = null;
         if (tip && tip.parentNode) tip.parentNode.removeChild(tip);
       },
@@ -218,11 +294,17 @@
         const cur = refresh(term, links._lastMouseEvent);
         if (!cur) hideTooltip(tip);
       }
+      scheduleProbeVisible();
     }));
+    if (typeof term.onScroll === 'function') {
+      state.disposables.push(term.onScroll(scheduleProbeVisible));
+    }
+    scheduleProbeVisible();
 
     listen(state, screen, 'mousemove', (ev) => {
       if (held || ev.buttons || ev.sourceCapabilities?.firesTouchEvents) { hideTooltip(tip); return; }
       const info = resolveLinkInfo(state, refresh(term, ev), safeLinkUrl, terminalFileUrl);
+      if (info && info.href) state.win?.DASH_TERM_PAGE?.probeUrl?.(info.href, state.sessionId);
       if (info) showTooltip(tip, state.win, info.tip, Number(ev.clientX) || 0, Number(ev.clientY) || 0);
       else hideTooltip(tip);
     });

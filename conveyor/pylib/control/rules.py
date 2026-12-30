@@ -26,14 +26,12 @@ WORDS = ("split", "pick", "pushbatchtests", "teststep", "p2followups")
 TESTRULES = ("teststep", "teststeponly", "testskip")
 
 
-def ruleok(x, prefix, serena):
-    """Whether x is a <rule>=<value> control rules takes: prefix is the pack's area prefix, serena the roles that may
-    start with Serena (SERENAROLES)."""
+def ruleok(x, prefix):
+    """Whether x is a <rule>=<value> control rules takes: prefix is the pack's area prefix."""
     if x.startswith("quiet="):
         v = x[6:]
         return v == "off" or quietok(v)
-    roles = "|".join(re.escape(s) for s in serena)
-    if any(re.fullmatch(p, x) for p in (*FORMS, rf"serena=(off|({roles})(,({roles}))*)")):
+    if any(re.fullmatch(p, x) for p in FORMS):
         return True
     return x.startswith(prefix) and re.fullmatch(r"[^= \t\n\r\f\v]+=(on|off)", x[len(prefix):]) is not None
 
@@ -48,8 +46,6 @@ def setrule(c, k, v, prefix):
         r[k] = 0 if v == "off" else int(v)
     elif k in WORDS:
         r[k] = v
-    elif k == "serena":
-        r[k] = [] if v == "off" else sorted(set(v.split(",")))
     elif k == "quiet":
         r[k] = None if v == "off" else v
     elif not k.startswith(prefix):
@@ -66,7 +62,7 @@ def rules(c, a, args, o):
     if not args or o.get("prefix") is None:
         raise Refused(f"conveyor: control {a} takes <rule>=<value>... and the pack's area prefix (prefix=); nothing changed", 2)
     for x in args:
-        if not ruleok(x, o["prefix"], o["serena"]):
+        if not ruleok(x, o["prefix"]):
             if x.startswith("pick="):
                 raise Refused("conveyor: control rules: use pick=off or pick=on", 2)
             raise Refused(f"conveyor: control {a}: {x} is not a rule and a value it takes; nothing changed", 2)

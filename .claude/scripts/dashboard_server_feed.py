@@ -193,6 +193,7 @@ class PartAnswer:
         self.body = self.rev = self.error = None
         self.row_key = None
         self.finished = 0
+        self.built_at = None
         self.busy = False
         try:
             with open(self.path, 'rb') as f:
@@ -206,11 +207,12 @@ class PartAnswer:
             if row['repo'] != repo or not isinstance(row['entries'], list):
                 raise ValueError(f'invalid Self-heals cache for {repo}')
             self.keep_row(cache, heal_key(dict(row, rev=reply['rev'])), row)
+            self.built_at = finished
             return
         data = reply['panels']['tests']['data']
         if data['repo'] != repo or not isinstance(data['tests'], dict):
             raise ValueError(f'invalid Tests cache for {repo}')
-        self.rev, self.body, self.finished = data['testsSource'], body, finished
+        self.rev, self.body, self.finished, self.built_at = data['testsSource'], body, finished, finished
 
     def keep_row(self, cache, key, row):
         # Keep the previous row available until its replacement has reached disk.
@@ -247,13 +249,15 @@ class PartAnswer:
                     raise
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
             error = f'could not read {self.repo} {self.tab}: {exc}'
+        now = time.time()
         with feed.panel_locks[self.repo, self.tab]:
             if not error:
                 if self.tab == 'heals':
                     self.keep_row(feed.panel_cache, heal_key(source), row)
                 else:
                     self.rev, self.body = source['rev'], body
-            self.error, self.busy, self.finished = error, False, time.time()
+                self.built_at = now
+            self.error, self.busy, self.finished = error, False, now
         feed.part_ready(self.repo, self.tab)
 
 
@@ -281,22 +285,25 @@ def answer(feed, tab, source, parts=None, updated=None):
             worker.start()
             kept.busy = True
             kept.error = None
-        retry = 60 if kept.busy else max(1, int(delay) + 1)
-        return body, kept.error if stale else None, retry if stale else 0, kept.path
+        retry = 5 if kept.busy else max(1, int(delay) + 1)
+        return body, kept.error if stale else None, retry if stale else 0, kept.path, kept.built_at if stale and body is not None else None
 
 
 def serve_rows(handler, feed, events, repo, tab, parts, sources):
     updated = events.data.get('updatedAt')
-    path = None
+    path = built_at = None
     if tab == 'tests':
         data = parts['tests']['data']
         source = {'repo': repo, 'repoUrl': data.get('repoUrl'), 'rev': data['testsRev']}
-        body, error, retry, path = answer(feed, tab, source, parts, updated)
+        body, error, retry, path, built_at = answer(feed, tab, source, parts, updated)
     else:
         rows, missing, errors, retry = [], [], [], 0
         for source in sources:
-            row, why, delay, _ = answer(feed, tab, source)
-            retry = max(retry, delay)
+            row, why, delay, _, row_built = answer(feed, tab, source)
+            if delay:
+                retry = delay if not retry else min(retry, delay)
+            if row_built:
+                built_at = row_built if built_at is None else min(built_at, row_built)
             if why:
                 errors.append(why)
             if row is not None:
@@ -308,6 +315,8 @@ def serve_rows(handler, feed, events, repo, tab, parts, sources):
         parts['declined'] = {'error': None, 'data': {'heals': rows, 'healsMissing': missing}}
         body = json.dumps({'panels': parts, 'updatedAt': updated}, separators=(',', ':')).encode() if rows else None
     headers = {'Retry-After': str(retry)} if retry else {}
+    if built_at:
+        headers['X-Built-At'] = str(int(built_at))
     headers['X-Answered-At'] = str(int(time.time()) + 1)
     if error:
         if body is None:
@@ -320,6 +329,7 @@ def serve_rows(handler, feed, events, repo, tab, parts, sources):
         handler.send_response(304)
         # A browser merges these headers into its saved 200, including an earlier retry delay.
         handler.send_header('Retry-After', headers.get('Retry-After', '0'))
+        handler.send_header('X-Built-At', headers.get('X-Built-At', '0'))
         handler.send_header('X-Answered-At', headers['X-Answered-At'])
         return handler.end_headers()
     return handler.send_json(200, body, headers, kept=(path, handler.tag) if path else None)
@@ -527,6 +537,16 @@ class Feed:
             self.stopped = True
             self.cond.notify_all()
 
+    def wake(self):
+        """Wakes run() after a push subscription is added or removed."""
+        with self.cond:
+            self.cond.notify_all()
+
+    @staticmethod
+    def _has_push():
+        import dashboard_server_webpush as _webpush
+        return _webpush.has_subscriptions()
+
     def look(self):
         # The feed's thread, GET /part, bench_tag() and each new feed page look: under one lock, a second look at a
         # new data.js waits for the first and finds it read, so the file is parsed and its version counted once, not
@@ -611,6 +631,8 @@ class Feed:
             self.seen, self.data, self.events, self.read, self.read_scopes = key, data, Events(data, revs, self.revs_run, part_revs), texts, scopes
             self.texts, self.version = self.publish(time.monotonic()), self.version + 1
             self.cond.notify_all()
+        import dashboard_server_webpush as _webpush
+        _webpush.PUSH_SERVICE.on_snapshot(data['panels'])
 
     def publish(self, now):
         """The texts a follower compares, from the last load's: a panel sent less than `gap` seconds ago keeps the text
@@ -645,7 +667,7 @@ class Feed:
         self.look()
         while True:
             with self.cond:
-                self.cond.wait_for(lambda: self.followers or self.stopped or self.heal_sources,
+                self.cond.wait_for(lambda: self.followers or self.stopped or self.heal_sources or self._has_push(),
                                    timeout=1 if self.data is None else None)
                 if self.stopped:
                     return

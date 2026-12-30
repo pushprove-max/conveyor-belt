@@ -485,6 +485,32 @@ class Poll:
                                           waited=any(self.idlerow(x, s) for x in self.cur))
         return r or self.reidle()
 
+    def recheck_remoteci(self):
+        """Recheck freshness for any unreported remoteci:<sha> row against conveyor.sh health before emitting."""
+        s = common_wake.lines_of(R.SEEN)
+        pending = {}
+        for x in self.cur:
+            repo, key, text = f(x, 0), f(x, 1), f(x, 4)
+            if key.startswith("remoteci:") and text != "" and f"{repo}/{key}" not in s:
+                pending.setdefault(repo, set()).add(key.removeprefix("remoteci:"))
+        if not pending:
+            return
+        drop = set()
+        for repo, main in R.RECS:
+            shas = pending.get(repo)
+            if not shas:
+                continue
+            rc, h = R.ask(repo, main, "health", limit=10, err=f"{common.FD}/conveyor-watch-{repo}.err")
+            v = R._last(h) if rc == 0 else None
+            ci = v.get("remoteCi") if isinstance(v, dict) else None
+            live_ok = isinstance(ci, dict) and ci.get("mode") == "on" and ci.get("state") == "red"
+            live_sha = ci.get("sha") if live_ok else None
+            for sha in shas:
+                if not live_ok or live_sha != sha:
+                    drop.add(f"{repo}/remoteci:{sha}")
+        if drop:
+            self.cur = [x for x in self.cur if f"{f(x, 0)}/{f(x, 1)}" not in drop]
+
     def run(self):
         r = self.records()
         if r:
@@ -493,6 +519,7 @@ class Poll:
         r = self.recheckrows()
         if r:
             return r
+        self.recheck_remoteci()
         self.holdlandings()
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
@@ -500,9 +527,9 @@ class Poll:
         if new and ended():
             return 2
         late = self.reminders(new) if new else []
-        # Keep reported newheld: keys of projects temporarily removed from the group so rejoining does not re-wake them.
+        # Keep reported newheld: and remoteci: keys of projects temporarily removed from the group so rejoining does not re-wake them.
         repos = {r for r, _ in R.RECS}
-        kept = [x for x in R.seen_list() if "/" in x and x.split("/", 1)[0] not in repos and x.split("/", 1)[1].startswith("newheld:")]
+        kept = [x for x in R.seen_list() if "/" in x and x.split("/", 1)[0] not in repos and x.split("/", 1)[1].startswith(("newheld:", "remoteci:"))]
         seen_out = list(dict.fromkeys([f"{f(x, 0)}/{f(x, 1)}" for x in self.cur if f(x, 1) != ""] + kept))
         with defer_stop():
             if new and not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):

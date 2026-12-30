@@ -4,11 +4,14 @@ from the Board; a member uses the Board and manages only their own password, MFA
 member every user-management route (403). Each user-management action is audited, with no secret in the line. MFA is
 each user's choice: TOTP per RFC 6238 as authenticator apps read it (SHA-1, 6 digits, 30 s), through pyotp."""
 import base64
+import datetime
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import time
 import unittest
 import urllib.parse
@@ -77,6 +80,82 @@ class Users(unittest.TestCase):
         # page's script stops at its first focus call. The login page's files load with no login; the Board does not.
         paths = ('/focus.js', '/refusals.js', '/login.js', '/index.html')
         self.assertEqual([self.status(None, p) for p in paths], [200, 200, 200, 302])
+
+    def test_manifest_and_icons_public_and_linked(self):
+        # Bug it catches (#4576): manifest/icons return 404 or wrong MIME type, require login, are omitted from
+        # page_files(), or pages fail to link them / block manifest loading via CSP.
+        assets = (
+            ('/manifest.webmanifest', 'application/manifest+json'),
+            ('/icon-180.png', 'image/png'),
+            ('/icon-192.png', 'image/png'),
+            ('/icon-512.png', 'image/png'),
+        )
+        for route, _ in assets:
+            shutil.copy(os.path.join(dh.VIEW, route[1:]), OUT)
+        for jar in (None, self.adm):
+            for route, ctype in assets:
+                r = dh.get(route, jar)
+                self.assertEqual((r.status, r.headers.get_content_type()), (200, ctype), f'{route} logged_in={jar is not None}')
+        manifest = dh.get('/manifest.webmanifest', None).json()
+        self.assertEqual(manifest.get('name'), 'Conveyor')
+        self.assertEqual(manifest.get('short_name'), 'Conveyor')
+        self.assertEqual(manifest.get('display'), 'standalone')
+        self.assertEqual(manifest.get('start_url'), '/')
+        self.assertEqual(manifest.get('scope'), '/')
+        self.assertEqual({i['sizes'] for i in manifest.get('icons', ())}, {'180x180', '192x192', '512x512'})
+        for page, prefix, has_csp in (('index.html', '', True), ('login.html', '', True), ('terminal.html', '/', False)):
+            html = dh.read(os.path.join(dh.VIEW, page))
+            self.assertIn(f'<link rel="manifest" href="{prefix}manifest.webmanifest">', html, page)
+            self.assertIn(f'<link rel="apple-touch-icon" sizes="180x180" href="{prefix}icon-180.png">', html, page)
+            if has_csp:
+                self.assertIn("manifest-src 'self'", html, page)
+        service_sh = os.path.join(os.path.dirname(dh.VIEW), 'scripts', 'dashboard_service.sh')
+        proc = subprocess.run(
+            ['bash', '-c', '. "$1" && (cd "$2" && page_files .)', '_', service_sh, dh.VIEW],
+            check=True, capture_output=True, text=True,
+        )
+        listed = set(proc.stdout.splitlines())
+        for name in ('manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'):
+            self.assertIn(name, listed)
+
+    def test_certificate_requires_server_auth_and_is_served_only_to_signed_in_users(self):
+        # Bug it catches (#4576): cli_make_cert omits extendedKeyUsage=serverAuth (iOS refuses to trust), cert_problem
+        # keeps an old cert without serverAuth, or GET /conveyor.cer leaks the key or serves logged-out callers.
+        tls = os.path.join(dh.A, 'dashboard-tls')
+        cert, key = os.path.join(tls, 'cert.pem'), os.path.join(tls, 'key.pem')
+        os.makedirs(tls, mode=0o700, exist_ok=True)
+        with mock.patch.object(ds, 'TLS', tls), mock.patch.object(ds, 'CERT', cert), mock.patch.object(ds, 'KEY', key), \
+                mock.patch.object(ds._base, 'CERT', cert), mock.patch.object(ds._base, 'KEY', key), \
+                mock.patch.object(ds._auth, 'TLS', tls), mock.patch.object(ds._auth, 'CERT', cert), mock.patch.object(ds._auth, 'KEY', key):
+            # Make an older-style certificate without extendedKeyUsage=serverAuth.
+            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+                            '-pkeyopt', 'ec_param_enc:named_curve', '-nodes', '-days', '825',
+                            '-keyout', key, '-out', cert, '-subj', '/CN=old.local',
+                            '-addext', 'subjectAltName=DNS:old.local,DNS:localhost,IP:127.0.0.1'],
+                           check=True, capture_output=True, text=True)
+            self.assertIn('serverAuth', ds.cert_problem() or '')
+            dh.quiet(ds.cli_make_cert, False)
+            self.assertIsNone(ds.cert_problem())
+            out = subprocess.run(['openssl', 'x509', '-in', cert, '-noout', '-text'], check=True, capture_output=True, text=True).stdout
+            self.assertIn('TLS Web Server Authentication', out)
+            dates = subprocess.run(['openssl', 'x509', '-in', cert, '-noout', '-dates'], check=True, capture_output=True, text=True).stdout
+            nb = datetime.datetime.strptime(re.search(r'notBefore=(.+)', dates).group(1).strip(), '%b %d %H:%M:%S %Y %Z')
+            na = datetime.datetime.strptime(re.search(r'notAfter=(.+)', dates).group(1).strip(), '%b %d %H:%M:%S %Y %Z')
+            self.assertLessEqual((na - nb).days, 825)
+            # Logged-out callers are refused; logged-in callers get only the public cert.
+            self.assertEqual(dh.get('/conveyor.cer', None).status, 401)
+            r = dh.get('/conveyor.cer', self.adm)
+            self.assertEqual((r.status, r.headers.get_content_type()), (200, 'application/x-x509-ca-cert'))
+            self.assertIn('attachment', r.headers.get('Content-Disposition', ''))
+            with open(cert, 'rb') as f:
+                self.assertEqual(r.body, f.read())
+            self.assertNotIn(b'PRIVATE KEY', r.body)
+            # Even if cert.pem were mistakenly replaced with a private key, refuse to serve it.
+            with open(key, 'rb') as src, open(cert, 'wb') as dst:
+                dst.write(src.read())
+            refused = dh.get('/conveyor.cer', self.adm)
+            self.assertEqual(refused.status, 500)
+            self.assertNotIn(b'PRIVATE KEY', refused.body)
 
     def test_signed_out_address_goes_with_the_login(self):
         # Bug: a signed-out Board link (a release's notes: /?project=…&version=…) was sent to a bare /login, so signing

@@ -144,3 +144,34 @@ test('Push & Checks: both recent and aged full-test error headings render backti
   assert.deepEqual(Array.from(muted.querySelectorAll('code'), (c) => c.textContent), ['conveyor/lib/fulltest.sh'], 'aged error heading code span');
   assert.doesNotMatch(muted.textContent, /`/, 'aged error heading has no raw backticks');
 });
+
+// Bug it catches (#4582): agedMark > pushScope > pushBusy > relRed > newestRun > ownRecord/releaseLine > msOf read
+// S.ctx.parse before takePart set S.ctx, so drawing Held & Queued or Pause and stop before Push & Checks failed with
+// "Cannot read properties of null (reading 'parse')".
+const failingPushData = (runs, releaseRun) => {
+  const d = full(), b = d.panels.board.data, o = JSON.parse(JSON.stringify(b));
+  o.repo = 'b'; o.unpushed = []; o.pushing = null;
+  o.pushLast = { ok: false, by: 'full', sha: OLD, check: 'tests', time: iso(T0 - H) };
+  o.fullTest = { command: true, why: null, running: null, last: actionLast({ state: 'passed', sha: OLD, started: iso(T0 - 2 * H), time: iso(T0 - H) }), runs };
+  o.releaseRun = releaseRun;
+  delete o.repos; delete o.others;
+  b.repos = ['sample', 'b']; b.others = { b: o }; d.panels.machine.data.repos = ['sample', 'b'];
+  return d;
+};
+const failedRel = { kind: 'release', version: '1.36.0', sha: RED, step: 'release-prep', state: 'failed',
+  suiteResult: 'failed', since: iso(T0 - 2 * H), ended: iso(T0 - H), files: { failed: ['a.test.sh'] } };
+const failedOwnRun = [line({ kind: 'full test', sha: OLD, started: iso(T0 - 2 * H), time: iso(T0 - H) })];
+for (const [label, runs, rel, view, panelId, selector] of [
+  ['ownRecord', failedOwnRun, null, 'board', 'board', '.board'],
+  ['ownRecord', failedOwnRun, null, 'active', 'board-loop', '.board-top'],
+  ['releaseLine', [], failedRel, 'board', 'board', '.board'],
+  ['releaseLine', [], failedRel, 'active', 'board-loop', '.board-top'],
+]) {
+  test(`${panelId} draws before Push & Checks (${label}, failed release run and failed push)`, () => {
+    const w = v2({ query: `?tab=overview&view=${view}` });
+    deliver(w, failingPushData(runs, rel));
+    const el = shown(w, panelId);
+    assert.ok(el.querySelector(selector), `${label} ${panelId} drew ${selector}`);
+    assert.doesNotMatch(el.textContent, /The Board could not draw|Cannot read properties of null/, `${label} ${panelId} draws without error`);
+  });
+}

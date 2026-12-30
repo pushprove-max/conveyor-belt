@@ -81,7 +81,6 @@ def _rich_fixture():
         standing=["first-test-retry"],
         pushCheck=True,
         lintCommands=[{"run": "ruff", "files": "*.py"}],
-        serena={"installed": True, "path": "/usr/bin/serena", "version": "1.0"},
         accounts=["acct-a"],
         limits=[{"account": "acct-a", "uses": ["build"], "pct": 42, "readAt": AT, "email": "a@example.com"}],
         inFlight=[{"account": "acct-a", "reviewAccount": "acct-b"}],
@@ -673,16 +672,31 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(cu["host"], {"name": "devbox", "version": "1.61.0", "commit": host_sha})
         self.assertEqual(cu["board"], {"version": "1.61.0", "commit": host_sha})
         self.assertEqual(cu["autoSkipReason"], "outside-window")
+        self.assertNotIn("launcherFromHost", cu)
 
     def test_checkout_lost_host_policy_and_check(self):
         conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
         update = {"policy": {"mode": "auto", "channel": "main", "when": "idle"}, "channel": "main",
-                  "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)), "error": None}
+                  "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)),
+                  "latest": {"version": "acb7ad0", "commit": "a" * 40, "publishedAt": None, "url": None, "notes": None},
+                  "defaultVersion": "a" * 40, "error": None}
         conv["records"][0]["snap"]["health"]["machineUpdate"] = update
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        result = self._run_py_panels("full", paths)
-        cu = json.loads(result)["panels"]["health"]["data"]["conveyorUpdate"]
+        cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
         self.assertEqual({key: cu[key] for key in update}, update)
+        self.assertNotIn("launcher", cu)
+        self.assertNotIn("launcherFromHost", cu)
+        launcher = {"path": "~/.local/bin/conveyor", "state": "absent", "target": None}
+        conv["records"][0]["snap"]["health"]["machineUpdate"] = {**update, "launcher": launcher}
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual(cu["launcher"], launcher)
+        self.assertTrue(cu["launcherFromHost"])
+        conv["records"][0]["snap"]["health"]["machineUpdate"] = {**update, "launcher": None}
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertNotIn("launcher", cu)
+        self.assertNotIn("launcherFromHost", cu)
 
     def test_conveyor_update_drift_and_odd_inputs(self):
         """Bug caught: SSH host-vs-Board version/commit drift misreported, checkout mode losing drift, or invalid/symlink
@@ -926,6 +940,52 @@ class SnapshotPanelsTest(unittest.TestCase):
             fifo = os.path.join(self.tmp, "cli-versions.fifo")
             os.mkfifo(fifo)
             self.assertIsNone(snapshot_panels._read_regular_json(fifo, reject_symlink=True))
+
+    def test_remote_ci_projected_separately_and_missing_defaults_to_unknown(self):
+        """Bug caught: panels dropped remoteCi, mixed it into local checkRun/checkRuns, or omitted unknown fallback for older SSH engines."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        ci_red = {"mode": "on", "sha": "b" * 40, "names": ["Gate"], "state": "red",
+                  "reason": "Gate (ci: failure)", "url": "https://github.com/o/r/runs/9", "checks": [], "unpushed": 2}
+        local_cr = {"name": "suite", "done": 1, "all": 2, "counts": {"passed": 1, "failed": 0, "running": 1, "queued": 0, "reused": 0}}
+        snap0 = conv["records"][0]["snap"]
+        snap0["remoteCi"] = ci_red
+        snap0["packPushCi"] = ["Gate"]
+        snap0["ciWorkflowProtected"] = True
+        snap0["control"]["pushCi"] = True
+        snap0["checkRun"] = local_cr
+        # Record 1 simulates an older remote SSH engine omitting remoteCi completely.
+        conv["records"][1]["snap"].pop("remoteCi", None)
+        conv["records"][1]["snap"].get("health", {}).pop("remoteCi", None)
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]
+        # Board keeps local checkRuns separate from remoteCi.
+        self.assertEqual(panels["board"]["data"]["remoteCi"], ci_red)
+        self.assertEqual(panels["board"]["data"]["checkRuns"][0]["name"], "suite")
+        self.assertEqual(panels["board"]["data"]["others"]["p1"]["remoteCi"]["state"], "unknown")
+        # Needs You push failures with an open landing PR carry normalized remoteCi (unknown for older SSH engine).
+        snap0["health"]["landingPr"] = {"number": 418, "url": "https://github.com/o/r/pull/418", "cards": 1}
+        snap0["needsYou"]["blocked"] = [{"card": "c-pf-0", "issue": 0, "push": True, "reason": "hook failed"}]
+        conv["records"][1]["snap"]["health"]["landingPr"] = {"number": 419, "url": "https://github.com/o/r2/pull/419", "cards": 1}
+        conv["records"][1]["snap"]["needsYou"]["blocked"] = [{"card": "c-pf-1", "issue": 0, "push": True, "reason": "hook failed"}]
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]
+        ny_push = {row["card"]: row for row in panels["needs"]["data"]["cards"]["blocked"] if row.get("push")}
+        self.assertEqual(ny_push["c-pf-0"]["remoteCi"], ci_red)
+        self.assertEqual(ny_push["c-pf-1"]["remoteCi"]["state"], "unknown")
+        # Belt push rows carry remoteCi and control.pushCi separately from local checkRun.
+        pushes = {row["repo"]: row for row in panels["belt"]["data"]["pushes"]}
+        self.assertEqual(pushes["p0"]["remoteCi"], ci_red)
+        self.assertEqual(pushes["p0"]["control"]["pushCi"], True)
+        self.assertEqual(pushes["p0"]["checkRun"]["name"], "suite")
+        self.assertEqual(pushes["p1"]["remoteCi"]["state"], "unknown")
+        # Release records carry remoteCi (unknown for older remote SSH engine).
+        rel = {row["repo"]: row for row in panels["release"]["data"]["records"]}
+        self.assertEqual(rel["p0"]["remoteCi"], ci_red)
+        self.assertEqual(rel["p1"]["remoteCi"]["state"], "unknown")
+        # Rules carry remoteCi, packPushCi, and ciWorkflowProtected.
+        rules = panels["rules"]["data"]
+        self.assertEqual((rules["remoteCi"], rules["packPushCi"], rules["ciWorkflowProtected"]), (ci_red, ["Gate"], True))
+        self.assertEqual(rules["others"]["p1"]["remoteCi"]["state"], "unknown")
 
 
 if __name__ == "__main__":

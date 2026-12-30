@@ -26,7 +26,7 @@ TERM_FILE_SSH_TIMEOUT = 30
 TERM_FILE_SANDBOX_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; "
-    "frame-ancestors 'none'; sandbox allow-scripts"
+    "frame-ancestors 'self'; sandbox allow-scripts"
 )
 _TERM_FILE_TEXT_EXTS = frozenset({'.md', '.txt', '.json', '.log', '.sh', '.py', '.js', '.css'})
 _TERM_FILE_TYPES = {
@@ -394,6 +394,8 @@ def _term_file_reply_err(handler, user, status, reason, msg, grant_user=None, se
     extra = {'sessionId': session_id} if session_id is not None else {}
     handler._term_audit(action, user, grant_user or '-', result='refused', status=status, reason=reason, **extra)
     headers = dict(_TERM_FILE_ERR_HEADERS)
+    if action == 'term-file':
+        headers['Content-Security-Policy'] = "frame-ancestors 'self'"
     if extra_headers:
         headers.update(extra_headers)
     return handler.reply(status, msg, headers)
@@ -483,6 +485,8 @@ def term_file_get(handler, path):
     if sandbox_csp:
         headers['Content-Security-Policy'] = TERM_FILE_SANDBOX_CSP
         headers['Referrer-Policy'] = 'no-referrer'
+    else:
+        headers['Content-Security-Policy'] = "frame-ancestors 'self'"
     if _term_file_is_range_type(ctype):
         headers['Accept-Ranges'] = 'bytes'
         mode, total_len, start, end = range_info

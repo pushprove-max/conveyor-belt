@@ -344,7 +344,7 @@
   // details being refreshed in the background (partStale), and live watchers of extra [serverTab, repo] scopes shown
   // on screen outside activeTabs()'s own project (Plan's picker, open Card Inspector, Push & Checks multi-project view).
   const partOut = new Map(), partFailed = new Map(), partStale = new Set(), partWatchers = new Set();
-  const partRetry = new Map();
+  const partRetry = new Map(), partBuiltAt = new Map();
   // A revision can change during the cooldown and then stay still. Only a visible page asks again.
   function retryParts(now) {
     for (const [key, due] of partRetry) {
@@ -440,6 +440,9 @@
         const delay = Number(r.headers?.get?.('Retry-After'));
         if (delay > 0) partRetry.set(k, app.now() + delay * 1000);
         else partRetry.delete(k);
+        const built = Number(r.headers?.get?.('X-Built-At'));
+        if (Number.isFinite(built) && built > 0) partBuiltAt.set(k, built * 1000);
+        else partBuiltAt.delete(k);
         if (r.status === 202) {
           partOut.delete(k);
           return;
@@ -500,8 +503,10 @@
         p.data.testsReadAt = x.updatedAt;
         p.data.refreshError = x.refreshError;
         p.data.testsStale = partRetry.has(`tests ${repo}`);
+        p.data.testsBuiltAt = partBuiltAt.get(`tests ${repo}`) ?? null;
       } else if (id === 'declined') {
         p.data.healsStale = partRetry.has(`heals ${repo}`);
+        p.data.healsBuiltAt = partBuiltAt.get(`heals ${repo}`) ?? null;
         p.data.refreshError = x.refreshError;
       }
       const why = keepOne(id, p.data, repo, true);
@@ -516,7 +521,7 @@
     if (id === 'declined') {
       if (!Array.isArray(p.heals)) return 'the Board sent no Self-heals list';
       if (d && (!own(d, 'heals') || replace)) put({ heals: p.heals, healsMissing: p.healsMissing,
-        healsStale: p.healsStale, refreshError: p.refreshError });
+        healsStale: p.healsStale, healsBuiltAt: p.healsBuiltAt, refreshError: p.refreshError });
       return '';
     }
     if (p.repo !== repo) return `the Board sent the ${id} part of another project`;
@@ -524,7 +529,7 @@
       if (p.testsRev || !own(p, 'tests')) return 'the Board sent no Tests list';
       put({ tests: p.tests, testMap: p.testMap, testActions: p.testActions, testsReadAt: p.testsReadAt,
         testsSource: p.testsSource, testsStale: d.testsRev ? p.testsSource !== d.testsRev : p.testsStale,
-        refreshError: p.refreshError, testsRev: null });
+        testsBuiltAt: p.testsBuiltAt, refreshError: p.refreshError, testsRev: null });
       return '';
     }
     const v = Object.assign({}, p);

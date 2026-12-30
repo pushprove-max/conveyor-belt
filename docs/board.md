@@ -81,12 +81,17 @@ project tag. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
 To merge it, press that button, then **Confirm merge** within five seconds.
+When remote checks are not green, the button tooltip and the confirmation notice show the check status and the note
+"GitHub blocks this only if the check is required there."
 The pane reads `data.js` every 15 seconds if the live feed stops.
 
 On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
 Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
 Press **l** to test and push, **n** to push now, **t** to run the full suite or **g** to merge the pull request.
 When a button asks you to confirm, press it again within five seconds. Press **u** while **Undo** shows.
+When remote checks are not green, the actions tab shows the compact check status chip, a run or commit checks link
+when available, and the note "GitHub blocks this only if the check is required there." beside **Merge the pull request**.
+Manual merge stays enabled.
 
 On **Needs**, choose a card to open or fold it. With focus on that card, press **a** to approve,
 **d** to decline, **r** to retry, **f** to fix, **h** to hold or **c** to close it.
@@ -166,7 +171,15 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane**, **Research lane**
+terminal** to open the **New terminal** dialog. Select a project's heading to collapse or expand the sessions under
+it. The arrow points down when open and right when collapsed. A collapsed heading keeps its place, shows the number of
+sessions after the project name (for example, `api (2)`), and shows an amber dot with the count of sessions waiting
+for you and a lavender dot with the count of sessions that finished a turn and are unread. An open heading shows
+neither. Each dot clears when its session no longer waits or you open the session. Collapse state is saved per project
+in this browser, or kept until the page closes when browser storage is unavailable. Collapsing a project hides its
+rows only: it keeps open sessions running and accepting input, keeps tabs and alerts unchanged, does not auto-expand
+when a session opens or starts, and still lets you move the collapsed project with its handle. The phone session list
+uses the same arrow, counts, indicators, and saved state. Use **Session** to pick **Foreman**, **Fast lane**, **Research lane**
 or **Shell** (default: **Foreman**). For **Foreman**, **Fast lane** and **Research lane**, **CLI** lists only agent
 CLIs (**Claude Code**, **Codex**, **OpenCode** and **Antigravity**). For **Shell**, the second field becomes
 **Where** with **This machine** and **Build host (SSH)** (non-multiplexed SSH: `ControlMaster=no`, `ControlPath=none`),
@@ -235,13 +248,16 @@ shows the host name, **remote** or **local**.
   - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
     With nothing saved, it is **Terminal**. Sessions with no Chat open in Terminal, and `?view=` in the address still
     wins. Changing this choice does not switch open sessions.
-  - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
+  - **Palette** picks **Follow Board**, **Light**, or **Dark**. **Light** uses a cool gray background (`#e6e9ef`)
+    with dark text (`#2b3040`) so pale output stays easy to read. Both **Light** and **Dark** use curated 16-color
     ANSI palettes that keep yellow, cyan, and green legible.
   - **Font size** steps from 8 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
     phones). It scales both the terminal and **Chat** in proportion. Diagrams and the buttons and bars around the
     conversation keep their sizes, and on a touch screen the **Chat** text box stays at least 16 px. With focus in the
     terminal or **Chat**, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
-  - **Contrast** switches between **Standard** and **Enhanced** (`minimumContrastRatio` of `1` or `4.5`).
+  - **Contrast** switches between **Standard** and **Enhanced**. On a dark background, `minimumContrastRatio` is `1`
+    for **Standard** and `4.5` for **Enhanced**. On a light background, it is `4.5` for **Standard** and `7` for
+    **Enhanced**. The ratio updates live when **Palette** or the Board theme changes under **Follow Board**.
   - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
   - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
     changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
@@ -253,9 +269,13 @@ shows the host name, **remote** or **local**.
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
-  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls. When the
-  alternate screen is active and tmux has no lines, History shows `This program keeps its own history` and, for a
-  session that supports Chat, **Open Chat**.
+  alternate screen (`#{alternate_on}`) and tmux still has lines, a notice tells you to use that program's own history
+  controls. When the alternate screen is active, tmux has no lines, and the session supports Chat, the title says
+  **History · Conversation**, a notice says `This CLI keeps no terminal lines, so History shows the conversation.`, and
+  the overlay shows the conversation as plain text with the newest text at the bottom. Select **Load earlier** to add
+  older messages until none remain; the button turns off when no earlier page is left. When the alternate screen is
+  active, tmux has no lines, and the session has no Chat, **History** shows `This program keeps its own history` and
+  hides the search field and the load button.
 - **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
   `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
 - Right-click inside a terminal pane to open only the page's context menu. The page keeps the right-button press and
@@ -308,14 +328,24 @@ shows the host name, **remote** or **local**.
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
 - Hover over a link to see its destination and line number in a tooltip. Click a file path such as `reports/a.md` or
-  `src/a.ts:42` to open the file in a new tab right away. A relative path starts in the current folder of the
-  session's tmux pane. `~/` starts in your home folder on the session's machine. The path must have a slash and a file
-  extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`, the Board passes `line=12`
-  and `#L12` to the session file route. For UTF-8 text files, that route serves a sandboxed, line-numbered HTML view
-  that highlights and scrolls to that line. Without `line`, the route serves raw plain text.
-- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
-  `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
-  `localhost`, or the session's host name. Click any letter of a link, even in older messages
+  `src/a.ts:42` to open the file in a page panel inside the pane, under the Board menu bar. A relative path starts in
+  the current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine. The path
+  must have a slash and a file extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`,
+  the Board passes `line=12` and `#L12` to the session file route. For UTF-8 text files, that route serves a
+  sandboxed, line-numbered HTML view that highlights and scrolls to that line. Without `line`, the route serves raw
+  plain text. HTML, HTM and SVG files stay in their sandbox and cannot read the Board's login cookies.
+- The page panel has **Close** on the left, the file name or site in the middle, and **New tab ↗** on the right. Select
+  **Close** or press `Escape` to go back to the same session, scroll position and typed text while the session stays
+  connected. A second link tapped inside that page opens in the panel; a link the page itself opens in a new tab does
+  so. Pages of the Board that allow framing (such as `/pulse`) open in the panel too.
+- A plain click on an `https:` link opens it in the panel when the site allows framing, inside a frame that blocks it
+  from replacing the Board page. As a link comes into view in Chat or in the terminal, the Board
+  server checks that site once with no cookies or login, a 4 s limit, and public addresses only (also after redirects).
+  Your browser keeps the answer for that site for 7 days. An `http:` link, a site that refuses framing, or a site with
+  no answer yet opens in a new tab with `noopener noreferrer` on the first tap, with no panel and no message.
+  `Ctrl`-click, `Cmd`-click, middle-click and long press keep the browser's normal link actions. Both OSC 8 and
+  plain-text `file://` links open the file from that session's machine in the panel through the Board when the host is
+  empty, `localhost`, or the session's host name. Click any letter of a link, even in older messages
   you scroll back to. If the pointer stays
   on the link until you release the button, the link opens. You can move between rows of a wrapped link even
   while the program redraws it. Drag off the link to select text in tmux. To select
@@ -376,11 +406,15 @@ shows the host name, **remote** or **local**.
   An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
-  Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
+  Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input.
+  When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
+  If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
+  Inside the Board, the Board sends the alert, so each wait gives one alert. When a device has a push subscription, the page skips its own browser notification for the same event, and Conveyor skips pushing a session that is open and visible on that device.
+  If the browser has no notifications or blocks them, **Alerts** still turns on and shows a short notice because alerts inside the Board still work.
   In a separate `/terminal` tab, the alert shows `<session> needs input` and the reason (`permission`, `question`, or `auth`) when reported, without command text. On the Board, the alert also shows the reason when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
-  Click the alert to open that session. The Board and terminal tabs share this setting.
-  If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
+  Click the alert to open that session. The Board and terminal tabs share this setting, and each updates when the other changes.
+  If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off and remove the push subscription when no other alert choice is on.
 - While connected, a program can report its own status with OSC 7501. The rail and split pane header show
   the percentage when the program reports progress. The status bar still shows **Connected**.
   A disconnect, connection error or session exit replaces the activity dot with the connection status.
@@ -411,13 +445,21 @@ shows the host name, **remote** or **local**.
   formulas stay as text. Tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
   count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
-  and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows
-  below the run with a spinner and elapsed time until its result folds in. Empty thoughts and empty system records show
-  no row. Machine messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead
-  of a user bubble. Your bubbles show only what you typed: CLI wrappers around requests, instructions, and context do
-  not show. Uploaded files named in Antigravity request metadata show as picture or file parts when the reader can open
-  them. In Claude Code, slash commands show as `/name args`, shell commands show as `! command`, their output folds into
-  a closed `Command output` line (empty output shows no line), and local-command caveats do not show. Single pictures
+  and any pictures returned by a tool call (marked with a small picture icon on the step line). Every CLI uses the same
+  step kinds (`run`, `read`, `edit`, `search`, `agent`, `other`) and labels (`Read <file>`, `Wrote <file>`,
+  `Edited <file>`, `Searched <text>`, `Started agent <name>`, `Updated the steps`, or a command's description or first
+  line). A Codex `exec` call counts as a command: a single plain-text `tools.exec_command` uses that command as its
+  label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
+  to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
+  result folds in; once its turn ends, it never keeps turning. A step with no output (or only `OK` in Antigravity)
+  shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
+  records show no row. Machine messages (background command completions, agent messages, and hook feedback) appear as a
+  quiet line or a closed fold instead of a user bubble, without raw tags. After a CLI shortens the conversation, one
+  closed `Conversation shortened` line opens to the summary. Your bubbles show only what you typed: CLI wrappers around
+  requests, instructions, and context do not show. Uploaded files named in Antigravity request metadata show as picture
+  or file parts when the reader can open them. In Claude Code, slash commands show as `/name args`, shell commands show
+  as `! command`, their output folds into a closed `Command output` line (empty output shows no line), and
+  local-command caveats do not show. Single pictures
   show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
   high. Pictures stored in the transcript load through `/api/terms/<id>/chat/media` so they keep showing after a
   temporary file is gone, and messages that also name the file show it once. Video and sound files (MP4, WebM, MOV,
@@ -434,28 +476,36 @@ shows the host name, **remote** or **local**.
   touch bar until you select **Term**.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
-  sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
-  paths directly into the prompt.
+  sends them through `/api/terms/<id>/chat/send`. Each picture path is pasted by itself with a trailing space
+  before your text so the CLI attaches it as a picture, and other file paths stay in the text. Between two pastes,
+  Conveyor waits until the pane screen changes, for up to 1 second, before it continues. Uploads in **Terminal** mode
+  still paste paths directly into the prompt.
 - On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
   box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
-  until the transcript has it, then replaces the dimmer bubble with the transcript message. If the send fails, the
+  until a new transcript message ends with its text (including when consecutive sends are combined into one message),
+  then replaces the dimmer bubble with the full transcript message. An accepted message with no match clears after the
+  next turn ends. If the send fails, the
   bubble disappears, your text and files return to the text box (before any new text you typed, on their own lines), and
   the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
-  `POST /api/terms/<id>/chat/stop`). You can queue more than one follow-up message; each row shows in order with
+  `POST /api/terms/<id>/chat/stop`). Right after a send is accepted, Chat treats the agent as working until the Board
+  reports a newer state, for up to 10 seconds, so **Queue** shows right away and a second message goes into the queue.
+  You can queue more than one follow-up message; each row shows in order with
   **Edit** (**Save** or **Cancel**), **Send now** to send that row right away, and **×** to remove it. With more than
   three rows, the queue scrolls inside. **Edit** grows with the text up to 8 lines (then scrolls inside) and puts the
   cursor at the end; on a phone it uses full width with 16 px text and **Save** and **Cancel** below it. When the agent
   settles to idle or done, the first queued message sends once automatically; a message open in **Edit** pauses the
   queue there until **Save** or **Cancel**. While messages wait and the agent is idle, new messages from the text box
   join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
+- A Markdown link to a `file://` address shows its label as a link to that file through the terminal file route, with
+  no address visible.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
   focus is not in another input field. Question text and option descriptions show line breaks, Markdown, and clickable
-  `http(s):` links that open in a new tab; opening a link in an option description does not select the option. In the
+  `http(s):` links that open in the page panel or a new tab by the same link rules; opening a link in an option description does not select the option. In the
   conversation, a Claude question fold uses the heading `Question` and shows the chosen answer under the question once
   you answer. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
@@ -967,20 +1017,25 @@ controls to read about the steps, the count and the pause buttons.
     `Tests page: <file>`. For example, `Fix tests on main for the login page` qualifies. Optimize, Speed up,
     Rewrite as a direct check and Split it wait for a free slot.
     These two show with every project shown too.
-  - **Queue** → **Umbrellas** is the only view that lists each open parent issue in its own row.
-    The row shows the title, a progress bar, the number of parts done out of the total and the current step
-    of each part on the belt. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
-    a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
-    not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as
-    **landed**, **building**, **blocked**, **held**, **queued** or **waiting**. Each done part shows as landed. A part in Held or Queue has
-    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+  - **Queue** → **Umbrellas** is the only view that lists each open parent issue in its own row. It also lists each
+    open issue whose split made parts as cards with no GitHub issue. The row shows the title, a progress bar, the
+    number of parts done out of the total and the current step of each part on the belt. The count of the view and the
+    count on the **Umbrellas** tab include both kinds. A GitHub sub-issue part is done when its issue is closed, or
+    when its card landed and no card of it (a follow-up or a slice) is still open. When some done parts are still open on
+    GitHub, the count says how many: `8 of 9 done, 5 not closed yet`. `/pulse` shows the same count in PICK ORDER. Open
+    the row to see each part as **landed**, **building**, **blocked**, **held**, **queued** or **waiting**. A card part
+    shows its card id and name in place of an issue number, with no **Not closed yet** chip. It is done when it is
+    **landed** or **ended** (and may show **shut** if Conveyor shut it). Each done part shows as landed unless it ended.
+    A GitHub sub-issue part in Held or Queue has **Show its card**. A blocked part is also in Needs you
+    ([Issues](commands.md#issues)).
     When `land-branch` gives the part a new card, the old card leaves Needs you. Its history still shows why it blocked.
     In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
     with the step that failed, its failure, the command output, **Open Needs you** and **Retry #N** (click it two
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
-    time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
+    time, overall time, reviews and cost and **Open Landed Today**. A card part uses its card id in place of `#N` in the
+    drawer and on its retry button. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
   - **Landed Today** shows **In this push** for each landing in a running or failed push. Later landings show
     **Waits for the next push**. After a push succeeds, its landings show **Landed and pushed**.
@@ -1307,16 +1362,41 @@ to get alerts across all tabs, including when the Board tab is in the background
 - **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
 - **Agent waiting for input** (off by default) alerts you when an agent starts to wait for input.
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
-  browser notification to go to that session. The **Alerts** button in `/terminal` shares this setting.
+  browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
-- **Test alert**: sends one sample alert so you can check your browser settings and sound.
+- **Test alert**: sends one sample alert so you can check your browser settings and sound. On a device with a push subscription, it also sends a push through Apple's push service and shows the service's answer.
 
 If more than five alerts arrive in one Board update, the fifth says how many more there are.
 
-When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
-browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
-the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
-Release**, **Live Floor › Push & Checks**, or **Terminal**.
+When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. On an
+iPhone home-screen app (iOS 18.4 or later) or another browser with `window.pushManager`, the same click subscribes the
+device for encrypted Web Push notifications so alerts reach a locked screen without a service worker. Turning
+**Browser notifications** off removes the subscription in the browser and on the Board. When you change any category,
+the Board updates the subscription's choices. Removing a trusted device or user removes its subscriptions too.
+A device with a push subscription skips its own browser notification for the same event, and skips pushes for the
+session open and visible on that device; alerts inside the Board still show. If the Board starts again, the first read
+sets a baseline and sends no alert for states already present. If a push service answers 404 or 410, the Board removes
+that subscription. After any other push error, the Board retries once and then logs the failure. If a step fails when
+you turn alerts on or off, Preferences names the step that failed.
+If the browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
+the page. Browsers without `window.pushManager` keep the in-page notifications. Click a notification to focus the Board
+window and open the matching **Needs you** filter, **Live Floor › Release**, **Live Floor › Push & Checks**, or **Terminal**.
+
+Under **Notifications**, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app on an
+iPhone:
+
+1. Open the Board by its `.local` name.
+2. Select **Get certificate** to download the Board's public certificate.
+3. Install the downloaded profile in Settings.
+4. Turn on full trust in **Settings › General › About › Certificate Trust Settings**.
+5. Add the Board to your home screen.
+6. Open Conveyor from the home screen.
+
+**Get certificate** serves only the public certificate (`application/x-x509-ca-cert`) to a signed-in user. The private
+key is never served. Trust covers this Mac's key, and you can remove the profile in Settings at any time.
+
+If the Board has an older certificate without `serverAuth`, the next start of the Board replaces it so iOS can trust
+it. Each browser will ask about the new certificate once.
 
 The Board and Pulse use a WebSocket for live changes. You can keep several tabs open without making a click
 wait for a free HTTP connection.
@@ -1477,8 +1557,8 @@ Board shortcuts. A badge on a destination counts what to look at there:
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at
   **All projects**.
-- **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
-  **Needs you**.
+- **Telemetry**: the Health checks that show a fault or a warning. The badge is red when at least one check is a
+  fault, and amber when there are only warnings. These checks do not go into **Needs you**.
 - **Rules**: what the Rules panels say needs you.
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
@@ -2312,6 +2392,10 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
   within five minutes, and a card that is still blocked shows as Blocked again.
+- **Remote checks beside Merge PR.** When a push failure row has an open landing pull request and remote checks are not
+  green, Needs you shows the compact check status chip, the check name and short commit SHA, the note "GitHub blocks
+  this only if the check is required there.", and a **View failed run**, **View run**, or **Open commit checks** link
+  when available. **Merge PR #\<number\>** stays enabled and still merges the pull request when you click it.
 - **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
   shows the same source badge, file-change summary, truncation notice, and patch pane with **Copy diff** as the Card
   Inspector **Diff** tab. The Board reads the patch only when you open the fold, reads the latest patch each time you
@@ -2492,17 +2576,23 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   reports Conveyor update status, Health replaces **Dashboard code** with these rows:
   - **Conveyor version**: shows the running version (or build host and Board versions), the machine-wide channel, and
     any active pin, drain, apply step, or block reason. If the Board has no update record, it shows the build
-    machine's policy and last check. A new check updates the Board even when no card runs.
+    machine's policy, last check, `latest` result, and default version. When no `latest` result is present, the row
+    says **Not checked** instead of **Up to date**. When the service runs an older version than the default one, the
+    row names both versions and what it waits for (the belt to be idle, or the quiet window). Under the row, the line
+    says how long ago the last check ran and whether auto-update is on, only notifies, or is off. A new check updates
+    the Board even when no card runs.
     If the policy is missing, you see **Update policy not known**.
     Everyone gets **Versions / Rollback** (or **View details**
     when blocked). Admins also get **Unpin** (when pinned) and **Check now** in the Health Checks heading. Members see **Admin only**.
   - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
     **Sync Board** to match the build host. Members see **Admin only**.
   - **CLI launcher**: shows whether `~/.local/bin/conveyor` is **Synced** (a regular file refreshed on each update),
-    **Homebrew** (a symlink left unchanged), **Not found**, or **Unmanaged** (left unchanged with a warning).
+    **Homebrew** (a symlink left unchanged), **Not found**, or **Unmanaged** (left unchanged with a warning). When
+    the Board has no update record of its own, this row reports the build machine's launcher and names that machine.
+    If the record omits `launcher`, this row does not appear.
   - **Board & Terminal service**: shows the read-only install that the Board and `conveyor-term` run from.
   - **Pinned projects**: lists each project that pins `plugin.commit` in `.conveyor/project.json`. Machine-wide
-    updates leave pinned projects unchanged.
+    updates leave pinned projects unchanged. If the record omits the project list, this row does not appear.
 
   On a checkout Board without update status, **Dashboard code** stays unchanged.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
@@ -2548,7 +2638,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   It is the same list as `conveyor.sh work`.
 - **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
   a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
-  The tab counts only faults and warnings. With none, the tab has no count. Open **N checks fine** to see the folded checks.
+  The **Health Status** tab counts faults and warnings. With none, the tab has no count. The **Telemetry** badge shows
+  faults plus warnings: red when at least one check is a fault, amber when there are only warnings, and none when there
+  are neither. Open **N checks fine** to see the folded checks.
   **Accounts & API Billing Pace** shows one card for each Claude account, even when more than one machine signs in to
   it with the same email, alongside **Codex limit** and **Antigravity limit** when present or used by a seat. A reading
   with no email stays with its own machine and login name. The Claude title is **Claude limit**, or **Claude limit**
@@ -2568,8 +2660,12 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command
-  for that machine. If Conveyor knows no command, the row shows the reason instead.
+  for that machine. For an install inside your home folder, that command omits `sudo`. If Conveyor knows no command, the
+  row shows the reason instead.
   To install a newer version, an admin selects **Update** in the column for the machine that needs it.
+  Conveyor updates native `claude` (`versions/`), `opencode`, standalone `codex` (under `.codex/packages/standalone/` when
+  `codex --help` lists `update`), writable `agy` with an update subcommand, global npm, pnpm or bun packages, and
+  writable Homebrew installs.
   If a card, Foreman or another process uses the CLI, read the warning first. Conveyor also warns you
   when it cannot tell whether the CLI is busy. Select **Update anyway** twice to proceed.
   If a CLI becomes busy or another update starts before you click, Conveyor shows why it refused
@@ -2601,13 +2697,18 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Machine tuning** in any one to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
   and **Slot/lock wait**, each with its time and share. Eight charts follow, in two columns (one on a narrow screen). Pick a lens to see only some of them:
-  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. The Claude readings exclude Antigravity sessions.
+  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. **AI Provider Speed** and **Cache & Context** cover
+  Claude, Codex, OpenCode and Antigravity. They show an OpenCode or Antigravity speed only when the session file gives
+  both the output tokens and the request time. When a CLI ran in the range and gave no reading for a card, that card
+  shows **Not measured:** with the CLI's name. Speed is never estimated from the length of a step. The Claude readings
+  exclude Antigravity sessions.
   Put the pointer on a point of a chart to see its
   time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
   machine charts show the machine's samples. On **Live (5m)**, the machine charts also show the readings the tab got,
   and the AI and pipeline charts show the readings the tab got since you picked the time range or the machine. On the other time ranges, they show one point for each step
   of the range. **Top consumers now** lists the busy work: a row for each card and step, then a row for each process
-  that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
+  that no card owns. An active card shows the step from its record, as **On the Belt** does, and a closed card shows no
+  step. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
   last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
   **Machine tuning** shows the settings of a
   machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The tab shows how long
@@ -2775,7 +2876,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
    held, Split large issues and its limits.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
-   Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
+   Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account and Review account.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Quiet hours and Lanes.
@@ -3124,12 +3225,7 @@ for the capability comparison table.
      To use a light model again, pick **Default** in the CLI menu and press **Save**.
      With **Default**, the Board leaves effort unset. Conveyor uses no effort for Antigravity and **low** for other CLIs.
    - **Automatic model routing**: **Auto-pick models by card group**.
-   - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
-     **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,
-     Review and Judge. A checked session starts with Serena ([The rule Serena](configuration.md#the-rule-serena)).
-     Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
-     the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
-     is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
+   - **Accounts**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
    - **Self-heals**: the models of the two buttons of the Self-heals tab, **Run check now** and **Run
      comment fix**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
      fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
@@ -3257,7 +3353,7 @@ for the capability comparison table.
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.
-   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+   - **Pre-push verification**: **Test before a push**, **Remote checks** and **Batch pushes after combined tests**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
      use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar.
@@ -3439,12 +3535,21 @@ after combined tests** is on, the test files
 changed by its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
 Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
 
-**Test before a push** is a switch per project. On, before each push Conveyor runs the test files changed by the
+**Test before a push** is a switch per project, with buttons **Test before push On** and **Test before push Off**. On, before each push Conveyor runs the test files changed by the
 landings since the last push and those that failed in that push. A file that fails holds the push. Off, a push runs no test first, and the tab says
 "off: a push runs no test first". While **Batch pushes after combined tests** is on, its tests still run before each
 push, and the tab says "off: Batch pushes after combined tests is On, so its tests still run before each push". The switch shows the pack's `push.check` (on in a new project) until you change it
 here. Your change goes in the control record and wins over the pack
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
+
+**Remote checks** appears below **Test before a push** when `.conveyor/project.json` configures `push.ci`. It lists
+each configured check name as a pill and shows a green protection chip when `.github/workflows/` is in
+`lint.policy`, or a warning chip noting it is missing from `lint.policy`. Setup offers to add `.github/workflows/` to `lint.policy` when it finds files there and `push.ci` is configured. An admin can switch
+**Remote checks On** or **Remote checks Off** to store a machine-local override in `control.json` without editing
+`.conveyor/project.json`. Non-admins see the switch disabled. When **Remote checks** is Off, idle merge and Release use
+local tests only on this machine. When **Remote checks** is On and a pushed commit's remote checks fail, Conveyor sends
+one Foreman wake for that repository and full commit SHA. It does not wake on pending, unavailable, or off states, and
+it does not repeat the wake for the same commit if checks move through pending or unavailable and fail again.
 
 **Batch pushes after combined tests** is a switch per project, Off by default. Off, Conveyor pushes each card when it
 lands. On, the cards that land wait until the combined run is due. Then Conveyor runs the tests on main, also when
@@ -3597,7 +3702,7 @@ machine ([Rules presets](configuration.md#rules-presets)).
 
 A preset holds the rules of the Rules tab: Cards at once, Lanes and whether lanes lend themselves, the seats (builder,
 reviewer, judge, Tests, fix and test fix), the Card account and the Review account, Release suite runs on, where new
-issues and a collaborator's new issues start, and the rules of each group, Never build and Serena too. It never holds
+issues and a collaborator's new issues start, and the rules of each group, including Never build. It never holds
 the settings of one card, or the held, released, forced or pinned issues. **Apply** keeps an account that the host
 file does not list, a seat whose CLI is not installed and a devbox for Release suite runs on when this machine has no
 `devbox` command or the account has no devbox of that name. Only an admin changes Release suite runs on: a member's
@@ -3744,9 +3849,9 @@ fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
 skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the filters, says where to change each. It names the rules that skip issues: Build issues and Never build, on the Rules page.
-With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
-as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
-it, and the row of its parent issue shows it as landed. The push closes it.
+With the rule **Auto-push landed cards** off, or while a landed card is in a push, an open issue whose card landed is
+not work to build. All open issues shows it as **Landed, not pushed**, and the count of open issues names it apart.
+"Holds keep N issues back" does not count it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
 wait for you. Held Back shows it after the other issue groups (before **Held cards with no GitHub issue**,
 when there are any), in the group **Landed, open for unmet items**, with the chip
@@ -3807,12 +3912,13 @@ Rows with the same key sort by age in the same direction: newest first in **Asce
 Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
 no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
 
-In **Umbrellas**, press `/` to find a parent by number or title. **Has Blocked** shows parents with a
-blocked part. **Not Closed** shows parents with parts that landed but are still open. The progress bar
-counts these parts as done. Green shows parts that are done, blue shows parts under construction and
-red shows blocked parts. Open a parent to see each part and its state. **Select all visible** checks
-the parts of matching parents, including folded lists. Use **Queue held parts** to release your holds.
-Press **Retry blocked** twice to retry the blocked cards.
+In **Umbrellas**, press `/` to find a parent or split issue by number or title. **Has Blocked** shows rows with a
+blocked part. **Not Closed** shows GitHub parents with parts that landed but are still open. The progress bar
+counts done parts. Green shows parts that are done, blue shows parts under construction and red shows blocked parts.
+Open a row to see each part and its state. A split part with no GitHub issue shows its card id and name.
+**Select all visible** checks the parts of matching rows, including folded lists. Use **Queue held parts** to release
+your holds (or held card parts by card id). Press **Retry blocked** twice to retry the blocked cards (by card id for
+card parts).
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
@@ -4093,6 +4199,17 @@ pull request stays open, and GitHub's reason shows above the push buttons ([Merg
 When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
 it resets at HH:MM", in your Board time zone. Click **Merge the pull request** again after that time.
 
+When `.conveyor/project.json` sets `push.ci`, **Push & Checks** adds a compact **Remote checks** strip inside the
+**Landing PR** card, or in its own row for projects that push directly to `main`. Projects without `push.ci` show no
+strip. Older remote snapshots that omit remote check data show **Unknown**, never **Passed**. The strip shows the state
+chip (**Passed**, **Running**, **Failed**, **Missing**, **Unavailable**, **Off (local only)** or **No push yet**),
+the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **View failed run**,
+**Open commit checks**, or **Change in Rules** when Remote checks is Off. A direct-main project with failed remote
+checks stays visible in the multi-project view. Manual **Merge the pull request** stays clickable in every state. When
+you arm it while remote checks are failed, running, missing or unavailable, an inline warning shows the commit SHA and
+notes that GitHub blocks the merge only if the check is required there. The Board updates the strip automatically when
+the feed refreshes.
+
 ## Release
 
 On Live Floor, **Release** shows one card for each project whose `main` has a `docs/releases/` folder.
@@ -4148,8 +4265,13 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    the passes of the other files, shows its mode. A full test run in progress shows here too. When **Release** is
    enabled (or waits on the coverage map after a passed suite), the step also says what it does: "Uses the suite that
    passed at <time> on <commit>", or "Runs the suite first (about N min)".
+   When `push.ci` is configured and **Remote checks** is On, Step 2 shows the **Remote checks** strip and stops before
+   running the local suite if remote checks failed on the pushed commit.
 3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
-   holds the buttons to run the suite again or to release over the failure.
+   holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, Step 3 shows
+   the **Remote checks** strip for the candidate commit, including an identical-tree landing parent match on a merge
+   commit. Running or failed remote checks refuse the release with a run or commit checks link. **Release without
+   tests** skips both the local full suite and remote checks.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**
@@ -4257,16 +4379,20 @@ found no warnings, when the scan failed or when the project has no release tag.
   When the suite of that version passed on the head of `main`, and `main` did not move after it, Conveyor uses that
   pass and runs `conveyor.sh release <version>` ([Releases](releases.md)). Else Conveyor runs
   `conveyor.sh release-prep <version>`, which runs the whole suite first, and runs `conveyor.sh release <version>` when
-  the suite passes. The second click's text says which of the two occurs. Release anyway and Release without tests, below, also start
-  a release.
-- **Release without tests** acts on the version of the last release run while that run is not released. Otherwise it
-  acts on the version in the box. It does not show when that version is not higher than the newest tag, or when it
-  is the version of the last release run and that run is released. It is off
-  while its request is sent, while the release step of that version runs, and while the last run still gives back its
-  box. The first click reads `Release <version> without
-  tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
-  `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the
-  test suite". See [A release without the test suite](releases.md#a-release-without-the-test-suite).
+  the suite passes. The second click's text says which of the two occurs. When remote checks are set up for the
+  project, step 2 shows a stop notice if `release-prep` refused before the suite for red or pending checks, and step 3
+  shows the candidate's remote check status, any accepted identical-tree landing parent match, and a link to checks
+  when pending or red. A live pending or red check refuses a normal release before the suite runs, with the check link.
+  Release anyway and Release without tests, below, also start a release.
+- **Release without tests** sits in step 3 beside **Release** (and in the version box after a failed suite). It acts
+  on the version of the last release run while that run is not released. Otherwise it acts on the version in the box.
+  It skips both the local full suite and remote checks, and a line below it says so. It does not show when that version
+  is not higher than the newest tag, or when it is the version of the last release run and that run is released. It is
+  off while its request is sent, while the release step of that version runs, and while the last run still gives back
+  its box. The first click reads `Release <version> without tests: click again`. A second click within 5 seconds runs
+  `conveyor.sh release-run skip <version>`, with you as `<who>`. After 5 seconds the button forgets the first click.
+  The head of the panel then says "released without the test suite". See
+  [A release without the test suite](releases.md#a-release-without-the-test-suite).
 - **Release anyway** shows in the version box and step 3 for a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,
@@ -4441,7 +4567,7 @@ issue number, as a link, and the issue title.
 ## Tests page
 
 The Tests page shows the rows from the last read while Conveyor reads new ones.
-If the tests have changed since that read, the top row tells you how old the rows are.
+If the tests have changed since that read, each Tests view shows "Data from <time>. The Board reads the new data now." at the top. The page asks again every 5 seconds while the build runs. The line goes away when the new data comes.
 If the read fails, the Board shows the reason and tries again after a minute while you keep the page open.
 If Conveyor has no rows to show yet, the page says **Reading the tests**.
 
@@ -5569,6 +5695,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - Each view starts with its name, the project and the active count. The line below gives the expiry
   and when the Board read the list. Real bugs never expire. **What is a self-heal?** opens the guide.
   **Rules › Self-heals** opens **Automation & Foreman** for the project in **Show**. Set **Self-heals expiry** there.
+  When the list is from an older revision, the tab shows "Data from <time>. The Board reads the new data now." at the top and asks again every 5 seconds while the build runs. The line goes away when the new data comes.
   When a read fails, the tab keeps the last list and its read time.
 - **Checks & Auto-Fix** actions (`view=tools`): holds **Audit patterns**, **Run check now**, **Run comment fix with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
   With several projects in **Show**, the two tools list the last run and cost for each project. Choose one project to start a run.

@@ -257,8 +257,8 @@ def _policy_ok(a, v):
         return 1 <= n <= 10 and all(quiet_rule_ok(x) if x.startswith('quiet=') else RULE.fullmatch(x) for x in v)
     if a == 'start':  # where the owner's new issues start, or (collaborator) a collaborator's
         return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
-    if a in ('dep-guard', 'push-check'):  # the dependency guard; the run before a push (default: the pack's holds)
-        return v in (['on'], ['off']) or (a == 'push-check' and v == ['default'])
+    if a in ('dep-guard', 'push-check', 'push-ci'):  # the dependency guard; pre-push and remote checks (default: the pack's holds)
+        return v in (['on'], ['off']) or (a in ('push-check', 'push-ci') and v == ['default'])
     if a in ('land-as', 'fix-session', 'build-prompt'):  # Land as: main, one pull request, or default (the pack's holds); Fix session: a review or test fix resumes the build session, or starts fresh; Build prompt: full or lean
         return v in {'land-as': (['main'], ['pr'], ['default']), 'fix-session': (['resume'], ['fresh']), 'build-prompt': (['full'], ['lean'])}[a]
     if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)

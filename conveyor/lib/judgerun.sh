@@ -55,10 +55,9 @@ judgeclaude() { # <worktree> <instructions> <the brief and the findings>
   case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac
   [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } \
     || { echo "the answer form of the judge (schema/judge.schema.json) could not be read" > "$1.rv/failed"; return 1; }
-  serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
-  p=$2$SERENA_SAY$(judgediffsay "$1" "$REVIEW_SAY")
+  p=$2$(judgediffsay "$1" "$REVIEW_SAY")
   cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
-    && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
+    && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" \
       --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${js[@]}" \
       <<<"$(rulesfirst "$1" "$p" "$3")" > "$1.judge.events" 2> "$1.judge.err"
 }
@@ -76,10 +75,10 @@ judgecodex() { # <worktree> <instructions> <the brief and the findings>
     || { rm -f "$1.rv/judge.schema.json"; echo "the answer form of the judge (schema/judge.schema.json) could not be written for Codex" > "$1.rv/failed"; return 1; }
   [ "${CODEX_SB[0]}" = -s ] || { t=$(git -C "$1" write-tree) && printf '%s\n' "$t" > "$1.rv/tree"; } || { echo "the staged change could not be read before the judge" > "$1.rv/failed"; return 1; }
   # The answer file (-o) by its real path, as a review's is (codexreview(), lib/review.sh): Codex refuses a symlink in it.
-  cd "$1" && cxcardargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
-    && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$m" \
+  cd "$1" && cxcardargs && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
+    && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$m" \
       -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$(p_realpath "$1.judge")" - \
-      <<<"$(rulesfirst "$1" "$2$SERENA_SAY" "$3")" > "$1.judge.events" 2> "$1.judge.err"
+      <<<"$(rulesfirst "$1" "$2" "$3")" > "$1.judge.events" 2> "$1.judge.err"
 }
 # The section the review right after the card's test run before its first review (pretest(), lib/cardland.sh: pretold)
 # reads after the trailers and D<n> lines, never part of what a reused review compares (cardreview()'s cseen, lib/card.sh):

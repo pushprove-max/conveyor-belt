@@ -343,7 +343,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .onboard { margin: var(--sp-3) var(--sp-3) 0; padding: var(--sp-4); overflow-x: hidden; }
   .onboard .rules-row { grid-template-columns: minmax(0, 1fr); }
   .onboard button, .onboard select, .onboard input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
-  .onboard label:has(input[type="checkbox"], input[type="radio"]) { min-height: 44px; }  /* a checkbox's or a radio's target is its label (Serena's roles, Release suite runs on) */
+  .onboard label:has(input[type="checkbox"], input[type="radio"]) { min-height: 44px; }  /* a checkbox's or a radio's target is its label (Release suite runs on) */
   .onboard-line { margin: var(--sp-3) var(--sp-3) 0; }
   .onboard-line button { min-height: 44px; }
   .panel-acts { order: 1; flex-basis: 100%; }

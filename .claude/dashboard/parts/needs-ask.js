@@ -154,7 +154,26 @@
       return b;
     };
   }
-  function pushActionButtons(x, button, recommended = true) {
+  function ciWarnEl(x, ctx) {
+    const api = window.DASH_REMOTE_CI;
+    const w = api?.ciWarning?.(x.remoteCi, x.repoUrl);
+    if (!w) return null;
+    const h = ctx.h, wrap = h('div', 'ci-merge-warn');
+    wrap.dataset.ci = w.state;
+    const detail = h('span', 'ci-merge-detail');
+    const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why');
+    api.fillCiWarningDetail(detail, h, w, fill);
+    wrap.append(ctx.chip(w.chip, w.tone), detail);
+    if (w.url && w.linkLabel) {
+      const a = h('a', 'push-sha ci-link', w.linkLabel);
+      a.href = w.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      wrap.append(a);
+    }
+    return wrap;
+  }
+  function pushActionButtons(x, button, recommended = true, ctx = null) {
     const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
     const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
     if (x.fix?.state === 'blocked') {
@@ -167,7 +186,18 @@
       return;
     }
     button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], recommended ? 'rec-btn btn-ok' : 'alt-btn');
-    if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+    if (merge) {
+      const warn = ctx ? ciWarnEl(x, ctx) : null;
+      const btn = button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+      if (warn) {
+        const actions = ctx.h('div', 'ci-merge-actions');
+        const link = warn.querySelector('a.ci-link');
+        if (link) actions.append(link);
+        actions.append(btn);
+        warn.append(actions);
+        return warn;
+      }
+    }
   }
   // Reuse row nodes when a card moves between Needs you groups (e.g. blocked <-> Foreman has it)
   // so open Inspect diff / output folds and keyboard focus survive the move.
@@ -229,7 +259,8 @@
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why');
     if (x.push) {
       const form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
-      pushActionButtons(x, actionButton(h, x, form, submit), false);
+      const warn = pushActionButtons(x, actionButton(h, x, form, submit), false, ctx);
+      if (warn) form.append(warn);
       box.append(form, note);
       return box;
     }
@@ -274,7 +305,7 @@
       const since = window.DASH_APP.needActions.pushOwner(x);
       if (since) head.append(ctx.chip(since, 'info'));
     }
-    pushActionButtons(x, button, true);
+    return pushActionButtons(x, button, true, ctx);
   }
   function heldCardControls(x, h, head, fill, button) {
     head.append(fill(h('span'), x.title), fill(h('span', 'hint'), x.label));
@@ -330,7 +361,8 @@
       button('Keep held', 'hold', [String(issue)], 'alt-btn');
     } else if (push) {
       if (x.fix?.state === 'blocked') li.tabIndex = 0;
-      pushControls(x, ctx, head, fill, button);
+      const warn = pushControls(x, ctx, head, fill, button);
+      if (warn) form.append(warn);
       if (triage) standingControls(x, ctx, sent, form, fill);
     } else {
       head.append(ctx.chip('DEP SHUT', 'warn'), fill(h('span'), `#${issue} ${x.title || 'untitled'} waits on closed #${dependency}`));

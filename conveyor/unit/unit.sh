@@ -12,8 +12,9 @@
 # on the path, so a pylib/ or unittest.py in the caller's folder is never loaded.
 # Usage: unit.sh [<changed file>...]: with no file, every unit file; else the unit files that name a changed file (a
 # Python one: its module or any path in its `# unit:` lines) and each changed unit file, and every unit file when this runner changed. A changed file no
-# unit file names selects none. Each shell case runs in a subshell of its own. Prints `FAIL <unit file> <case>: <why>`
-# for each failed case and one summary line when a case ran; exit 1 when a case failed. The project's checks
+# unit file names selects none. Each shell case runs in a subshell of its own. Prints `-- ok <unit file>` for each unit
+# file whose cases all passed (with at least one non-skipped case), `FAIL <unit file> <case>: <why>` for each failed
+# case and one summary line when a case ran; exit 1 when a case failed. The project's checks
 # (.conveyor/checks.sh) run it first, on the change's files.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -81,9 +82,17 @@ n=0; bad=0
 for u in "${py[@]}"; do
   m=${u#"$SRC"/}; m=${m%.py}
   out=$(cd "$SRC" && PYTHONPATH="$SRC" python3 -S -m unittest "${m//\//.}" 2>&1) && rc=0 || rc=$?
-  r=$(sed -n 's/^Ran \([0-9]*\) tests* in .*/\1/p' <<<"$out")
-  n=$((n + ${r:-0}))
-  [ "$rc" != 0 ] || continue
+  r=0 sk=0
+  if [[ $out =~ (^|$'\n')Ran\ ([0-9]+)\ tests?\ in\ .* ]]; then
+    r=${BASH_REMATCH[2]}
+    skrx=$'\nOK \\([^)]*skipped=([0-9]+)'
+    [[ ${BASH_REMATCH[0]} =~ $skrx ]] && sk=${BASH_REMATCH[1]}
+  fi
+  n=$((n + r))
+  if [ "$rc" = 0 ]; then
+    [ "$r" -gt "$sk" ] && echo "-- ok ${u#"$ROOT"/}"
+    continue
+  fi
   # Each failed or broken case, by its name, with the last line unittest gave for it (the assertion or the error).
   cs=$(sed -nE 's/^(FAIL|ERROR): ([A-Za-z0-9_]+) .*/\2/p' <<<"$out")
   [ -n "$cs" ] || { bad=$((bad + 1)); echo "FAIL ${u#"$ROOT"/}: exit $rc: ${out:-no output}"; continue; }
@@ -98,6 +107,7 @@ for u in "${files[@]}"; do
   while IFS= read -r l || [ -n "$l" ]; do
     [[ $l =~ ^(u_[A-Za-z0-9_]*)\(\)\ \{ ]] && cs+=("${BASH_REMATCH[1]}")
   done < "$u"
+  fbad=0
   for c in "${cs[@]}"; do
     n=$((n + 1))
     out=$( (
@@ -105,9 +115,11 @@ for u in "${files[@]}"; do
       # shellcheck source=/dev/null
       . "$u" && "$c"
     ) 2>&1) && continue
+    fbad=$((fbad + 1))
     bad=$((bad + 1))
     echo "FAIL ${u#"$ROOT"/} $c: ${out:-exited non-zero with no output}"
   done
+  [ "${#cs[@]}" -gt 0 ] && [ "$fbad" = 0 ] && echo "-- ok ${u#"$ROOT"/}"
 done
 echo "unit: $n cases of $((${#files[@]} + ${#py[@]})) unit files, $bad failed, $(((${EPOCHREALTIME/[.,]/} - start) / 1000)) ms"
 [ "$bad" = 0 ]

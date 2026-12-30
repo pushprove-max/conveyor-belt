@@ -26,6 +26,30 @@ t_busycontexttail() {
     fail "wrong last main-session context: $(head -c 500 "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#4588): busy_cards only read .live, so an active card without a .live file showed "unknown step"
+# in Top Consumers Now, and a stale .live could override an active start line from the card's record.
+t_busycardstep() {
+  setup '[]'
+  local d=$T/$CASE/cards
+  mkdir -p "$d"
+  jq -cn '
+    {card:"c1-1",step:"picked"},{card:"c1-1",step:"worktree",pid:42,started:"then"},{card:"c1-1",step:"start",of:"build"},
+    {card:"c1-2",step:"picked"},{card:"c1-2",step:"worktree",pid:42,started:"then"},{card:"c1-2",step:"start",of:"build"},
+    {card:"c1-3",step:"picked"},{card:"c1-3",step:"worktree",pid:42,started:"then"},
+    {card:"c1-4",step:"picked"},{card:"c1-4",step:"worktree",pid:42,started:"then"},{card:"c1-4",step:"start",of:"build"},{card:"c1-4",step:"landed"}' > "$ST/cards.jsonl"
+  echo '{"step":"fix"}' > "$d/c1-2.live"
+  echo '{"step":"test"}' > "$d/c1-3.live"
+  fx_in '. "$HERE/lib/busy.sh" || exit 9
+    p_alive() { return 0; }
+    busy_cards "$CARDS" "$STATE" c1-1 c1-2 c1-3 c1-4'
+  [ "$RC" = 0 ] && jq -e '
+    ."c1-1".step == "build" and ."c1-1".closed == false
+    and ."c1-2".step == "build" and ."c1-2".closed == false
+    and ."c1-3".step == "tests" and ."c1-3".closed == false
+    and ."c1-4".step == null and ."c1-4".closed == true' "$T/$CASE/run.out" >/dev/null \
+    || fail "wrong busy_cards step from record or live file: $(head -c 600 "$T/$CASE/run.out")"
+}
+
 # A short trend window or a tuning marker must not cut a ten-minute warning short.
 t_perfpressure() {
   setup '[]'

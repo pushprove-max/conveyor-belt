@@ -7,6 +7,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_health.py."""
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/healthin.py
 # unit: conveyor/pylib/snapshot/healthrun.py
+# unit: conveyor/pylib/snapshot/records.py
 # unit: conveyor/pylib/dispatch.py
 # unit: conveyor/pylib/snapshot/assemble.py
 import calendar
@@ -706,6 +707,165 @@ class RefreshMode(unittest.TestCase):
         self.assertFalse(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
         after = os.stat(kept)
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
+    def test_old_pushed_card_not_stuck_and_still_in_landing_merged(self):
+        """Bug caught (#4578): indexed() added lone pushed lines of cards over 30 days old into k.cards when
+        landingpr.json had a merge record; ending() leaves a pushed-only card open, so health.stuck reported landed
+        cards as stuck."""
+        import time
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        now = int(time.time())
+        old_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 31 * 86400))
+        old_tag = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now - 31 * 86400))
+        old_card = f"c{old_tag}-ex-1956"
+        stuck_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2 * 86400))
+        stuck_tag = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now - 2 * 86400))
+        stuck_card = f"c{stuck_tag}-ex-2001"
+        base = {"result": "ok", "sha": "", "reason": "", "repo": "ex", "tokens": {"claude": 0, "codex": 0}}
+        old_lines = [
+            json.dumps({**base, "card": old_card, "issue": 1956, "step": "picked", "time": old_at, "title": "old"}, separators=(",", ":")),
+            json.dumps({**base, "card": old_card, "issue": 1956, "step": "landed", "time": old_at, "sha": "a" * 40, "product": True}, separators=(",", ":")),
+            json.dumps({**base, "card": old_card, "issue": 1956, "step": "pushed", "time": old_at, "pr": 41}, separators=(",", ":")),
+        ]
+        stuck_lines = [
+            json.dumps({**base, "card": stuck_card, "issue": 2001, "step": "picked", "time": stuck_at, "title": "stuck"}, separators=(",", ":")),
+            json.dumps({**base, "card": stuck_card, "issue": 2001, "step": "worktree", "time": stuck_at,
+                        "pid": 2 ** 22 + 7, "started": "Mon Jan  1 00:00:00 2001"}, separators=(",", ":")),
+        ]
+        with tempfile.TemporaryDirectory(prefix="snap-old-pushed.") as tmp:
+            main = os.path.join(tmp, "main")
+            cards_dir = os.path.join(tmp, "cards")
+            st = os.path.join(main, "conveyor", "state")
+            cfg = os.path.join(tmp, "cfg")
+            os.makedirs(cards_dir)
+            os.makedirs(cfg)
+            asmfix.write(os.path.join(main, ".conveyor", "project.json"), json.dumps(asmfix.PACK))
+            git = ["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "pack"]):
+                subprocess.run(git + args, check=True, capture_output=True)
+            cards_path = os.path.join(st, "cards.jsonl")
+            asmfix.write(cards_path, "\n".join(old_lines) + "\n")
+            asmfix.write(os.path.join(st, "control.json"), "{}\n")
+            asmfix.write(os.path.join(st, "landingpr.json"),
+                         json.dumps({"number": 42, "merged": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}) + "\n")
+            asmfix.write(os.path.join(st, "clis.json"),
+                         json.dumps({"at": now, "clis": {"claude": ["m"], "codex": ["x"], "opencode": None, "antigravity": None}, "px": False}) + "\n")
+            snapgh = os.path.join(st, "snapgh")
+            asmfix.write(os.path.join(snapgh, "issues"), "[]\n")
+            asmfix.write(os.path.join(snapgh, "gh"), "true\n")
+            asmfix.write(os.path.join(snapgh, "ghreach"), "true\n")
+            asmfix.write(os.path.join(snapgh, "at"), "")
+            os.utime(os.path.join(snapgh, "at"), (now + 3600, now + 3600))
+            env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": cfg, "CONVEYOR_MAIN": main, "CONVEYOR_CARDS": cards_dir}
+            env.pop("CONVEYOR_STDB_SOCK", None)
+            cmd = ["bash", os.path.join(CONVEYOR, "conveyor.sh"), "snapshot"]
+            # Issue #4578 Done-when requires running conveyor.sh snapshot end to end.
+            res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            snap = json.loads(res.stdout)
+            self.assertEqual(snap["health"]["stuck"], [])
+            self.assertIn(old_card, snap["health"]["landingMerged"]["cards"])
+            self.assertIn(1956, snap["health"]["landingMerged"]["issues"])
+            with open(cards_path, "a", encoding="utf-8") as fh:
+                fh.write("\n".join(stuck_lines) + "\n")
+            res2 = subprocess.run(cmd + ["--fresh"], env=env, capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            snap2 = json.loads(res2.stdout)
+            self.assertEqual([x["card"] for x in snap2["health"]["stuck"]], [stuck_card])
+            self.assertIn(old_card, snap2["health"]["landingMerged"]["cards"])
+            self.assertIn(1956, snap2["health"]["landingMerged"]["issues"])
+
+    def test_indexed_cache_hit_keeps_oldpushed_for_landing_merged(self):
+        """Bug caught (#4578): omitting oldpushed from indexed()'s cache[window] names drops older merged PR cards on
+        warm daemon reads."""
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        records = importlib.import_module("pylib.snapshot.records")
+        old_card = "c20261010T010000-ex-1956"
+        lines = [
+            asmfix.line(old_card, 1956, step, "01:00:00", **kw).replace("2026-11-10", "2026-10-10")
+            for step, kw in (("picked", {"title": "old"}), ("landed", {"sha": "a" * 40, "product": True}), ("pushed", {"pr": 41}))
+        ]
+        with tempfile.TemporaryDirectory(prefix="snap-old-cache.") as tmp:
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            asmfix.write(os.path.join(st, "cards.jsonl"), "\n".join(lines) + "\n")
+            asmfix.write(os.path.join(st, "landingpr.json"), '{"number":42,"merged":"2026-11-10T10:00:00Z"}\n')
+            base_args = args + ["panel=base"]
+            rc1, out1, err1 = asmfix.run_in(st, base_args)
+            self.assertEqual(rc1, 0, err1)
+            snap1 = json.loads(out1)
+            self.assertEqual(snap1["health"]["stuck"], [])
+            self.assertEqual(snap1["health"]["landingMerged"]["cards"], [old_card])
+            # Second indexed() call in the same turn cache hits cache[window] (ids is None).
+            f = asmfix.assemble.Facts(st, asmfix.assemble.parse(base_args))
+            config = asmfix.assemble.summary_config(f)
+            k1, rc = records.copy(f, asmfix.ISSUES, io.StringIO(), config)
+            self.assertEqual(rc, 0)
+            self.assertEqual(k1.cards, [])
+            self.assertEqual(len(k1.oldpushed), 1)
+            k2, rc = records.copy(f, asmfix.ISSUES, io.StringIO(), config)
+            self.assertEqual(rc, 0)
+            self.assertEqual(k2.cards, [])
+            self.assertEqual(k2.oldpushed, k1.oldpushed)
+            rc2, out2, err2 = asmfix.run_in(st, base_args)
+            self.assertEqual(rc2, 0, err2)
+            snap2 = json.loads(out2)
+            self.assertEqual(snap2["health"]["stuck"], [])
+            self.assertEqual(snap2["health"]["landingMerged"]["cards"], [old_card])
+
+
+class RemoteCi(unittest.TestCase):
+    def test_remoteci_modes_and_fail_closed_validation(self):
+        """Bug caught: missing, malformed, or green-without-SHA CI feeds reported green, or stale ci files overrode control.pushCi or push.ci."""
+        with tempfile.TemporaryDirectory() as d:
+            gh_dir = os.path.join(d, "gh")
+            os.makedirs(gh_dir)
+            fake_f = mock.Mock(github=gh_dir)
+            ci_file = os.path.join(gh_dir, "ci")
+            good = {"mode": "on", "sha": "a" * 40, "names": ["Gate"], "state": "green",
+                    "reason": "ok", "url": "https://github.com/o/r/runs/1", "checks": [], "unpushed": 1}
+            # Missing feed with push.ci configured -> unknown (never green).
+            fake_f.get.return_value = ["Gate"]
+            self.assertEqual(healthin.remoteci(fake_f, {})["state"], "unknown")
+            # Missing feed with push.ci unset -> unconfigured; with pushCi false -> off; with pushCi true -> unknown.
+            fake_f.get.return_value = None
+            self.assertEqual(healthin.remoteci(fake_f, {}), {"mode": "unconfigured"})
+            self.assertEqual(healthin.remoteci(fake_f, {"pushCi": False}), {"mode": "off"})
+            self.assertEqual(healthin.remoteci(fake_f, {"pushCi": True})["state"], "unknown")
+            # control.pushCi and push.ci take precedence over a stale cached ci file.
+            with open(ci_file, "w", encoding="utf-8") as fh:
+                json.dump(good, fh)
+            fake_f.get.return_value = ["Gate"]
+            self.assertEqual(healthin.remoteci(fake_f, {}), good)
+            self.assertEqual(healthin.remoteci(fake_f, {"pushCi": False}), {"mode": "off"})
+            fake_f.get.return_value = None
+            self.assertEqual(healthin.remoteci(fake_f, {}), {"mode": "unconfigured"})
+            # Stale cached off/unconfigured file contradicts configured push.ci or control.pushCi true -> unknown.
+            fake_f.get.return_value = ["Gate"]
+            for stale in ({"mode": "off"}, {"mode": "unconfigured"}):
+                with open(ci_file, "w", encoding="utf-8") as fh:
+                    json.dump(stale, fh)
+                self.assertEqual(healthin.remoteci(fake_f, {})["state"], "unknown", stale)
+                self.assertEqual(healthin.remoteci(fake_f, {"pushCi": True})["state"], "unknown", stale)
+            # normalize_remote_ci still passes through off/unconfigured verbatim for remote snapshots.
+            self.assertEqual(healthin.normalize_remote_ci({"mode": "off"}), {"mode": "off"})
+            self.assertEqual(healthin.normalize_remote_ci({"mode": "unconfigured"}), {"mode": "unconfigured"})
+            # Corrupt JSON or green without sha -> unavailable, never green.
+            for bad in ("{not json", json.dumps({**good, "sha": ""}), json.dumps({**good, "state": "passed"}),
+                        json.dumps({**good, "unpushed": True})):
+                with open(ci_file, "w", encoding="utf-8") as fh:
+                    fh.write(bad)
+                got = healthin.remoteci(fake_f, {})
+                self.assertEqual(got["state"], "unavailable", bad)
+            self.assertEqual(healthin.normalize_remote_ci(None)["state"], "unknown")
+            self.assertEqual(healthin.normalize_remote_ci({"mode": "bogus"})["state"], "unknown")
+            # Bug caught: normalize_remote_ci dropped a valid identical-tree landingParent or kept one on non-missing/malformed state.
+            lp = {"sha": "b" * 40, "state": "green", "url": "https://github.com/example/app/runs/55", "identicalTree": True}
+            miss = {**good, "state": "missing", "landingParent": lp}
+            self.assertEqual(healthin.normalize_remote_ci(miss)["landingParent"], lp)
+            self.assertNotIn("landingParent", healthin.normalize_remote_ci({**good, "state": "red", "landingParent": lp}))
+            for bad_lp in ({**lp, "identicalTree": False}, {**lp, "state": "red"}, {**lp, "sha": ""}):
+                self.assertNotIn("landingParent", healthin.normalize_remote_ci({**miss, "landingParent": bad_lp}), bad_lp)
 
 
 if __name__ == "__main__":

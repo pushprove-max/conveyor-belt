@@ -21,12 +21,19 @@
       b.classList.toggle('armed', armed?.token === b.dataset.token);
     }
   }
+  function ciWarnOf(v) {
+    return window.DASH_REMOTE_CI?.ciWarning?.(v?.remoteCi, v?.repoUrl) || null;
+  }
   function refreshMerge() {
     merge.hidden = !view?.mergePr;
     merge.disabled = merge.hidden || busy || !defs.has('merge-pr');
     const confirm = !merge.hidden && armed?.token === merge.dataset.token;
     merge.classList.toggle('armed', confirm);
-    if (!merge.hidden) merge.textContent = confirm ? 'Confirm merge' : 'Merge PR #' + view.mergePr;
+    if (!merge.hidden) {
+      merge.textContent = confirm ? 'Confirm merge' : 'Merge PR #' + view.mergePr;
+      const w = ciWarnOf(view);
+      merge.title = w ? window.DASH_REMOTE_CI.ciWarningText(w) : '';
+    } else merge.title = '';
   }
   function disarm() {
     window.clearTimeout(timer);
@@ -84,7 +91,9 @@
       if (def.presses === 2 && (armed?.token !== token || Date.now() >= armed.until)) {
         disarm();
         armed = { token, until: Date.now() + 5000 };
-        const effect = id === 'retry-land' ? ' · Open findings become released follow-ups' : '';
+        const w = id === 'merge-pr' ? ciWarnOf(view) : null;
+        const effect = id === 'retry-land' ? ' · Open findings become released follow-ups'
+          : w ? ` · ${w.chip} · ${w.note}` : '';
         show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + args.join(' ') + effect);
         timer = window.setTimeout(() => { notice.hidden = true; disarm(); }, 5000);
         refresh();
@@ -226,7 +235,27 @@
       } else result = dim(v.suiteResult);
       out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), result)));
     }
-    if (v.mergePr) out.append(line('stack', act('merge-pr', 'Merge the pull request', [String(v.mergePr)])));
+    if (v.mergePr) {
+      const mergeBtn = act('merge-pr', 'Merge the pull request', [String(v.mergePr)]);
+      const w = ciWarnOf(v);
+      if (w) {
+        const box = line('ci-merge-warn');
+        box.dataset.ci = w.state;
+        const detail = h('span', 'ci-merge-detail');
+        window.DASH_REMOTE_CI.fillCiWarningDetail(detail, h, w, (el, s) => text.fill(el, s, v.repoUrl || null));
+        const actions = line('ci-merge-actions');
+        if (w.url && w.linkLabel) {
+          const link = h('a', 'ci-link', w.linkLabel);
+          link.href = w.url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          actions.append(link);
+        }
+        actions.append(mergeBtn);
+        box.append(h('span', 'chip chip-' + w.tone, w.chip), detail, actions);
+        out.append(line('stack', box));
+      } else out.append(line('stack', mergeBtn));
+    }
     const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
     const skip = skipOf(board.releaseRun, '', release?.tag);
     if (skip && !skip.why) out.append(line('stack', act('release-skip', 'Release without tests', [skip.version])));

@@ -322,3 +322,14 @@ t_lintoldrange() {
     lintreport "'"$W"'" "$(git -C "'"$W"'" rev-parse HEAD)"'
   [ "$RC" = 0 ] || fail "conveyor.sh lint failed on the unchanged range-matched complexity finding after the reported one was fixed (exit $RC): $(cat "$T/$CASE/run.out") | old=$(cat "$W.briefs/lint.old" 2>&1)"
 }
+
+# Bug it catches: lintinvoke() left CONVEYOR_STDB_SOCK exported to project lint commands.
+t_lintinvokesocket() {
+  setup '[]'
+  fx_wt : probe.sh '! printenv CONVEYOR_STDB_SOCK'
+  fx_in 'declare -F lintinvoke > /dev/null || . "$HERE/lib/lint.sh"
+    export CONVEYOR_STDB_SOCK=$STUB/loop
+    LINT_LIMIT=30 SLOT_HOME=1 lintinvoke "$FXWT" "" "bash probe.sh" "$STUB/lint.out" &&
+      [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ]'
+  [ "$RC" = 0 ] || fail "lintinvoke leaked CONVEYOR_STDB_SOCK or removed it from the caller: $(cat "$T/$CASE/run.out" "$STUB/lint.out" 2>/dev/null)"
+}

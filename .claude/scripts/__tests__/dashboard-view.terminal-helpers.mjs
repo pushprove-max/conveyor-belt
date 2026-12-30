@@ -289,7 +289,9 @@ export async function bootTerminalPage({
   w.eval(read('terminal-pastebox.js'));
   w.eval(read('terminal-find.js'));
   w.eval(read('terminal-touchbar.js'));
+  w.eval(read('terminal-history.js'));
   w.eval(read('terminal-ui.js'));
+  w.eval(read('terminal-rail.js'));
   w.eval(read('terminal-status.js'));
   w.eval(read('terminal-chrome.js'));
   w.eval(read('terminal-display.js'));
@@ -297,6 +299,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-research-setup.js'));
   w.eval(read('terminal-modals.js'));
   w.eval(read('terminal-pulse.js'));
+  w.eval(read('terminal-page.js'));
   w.eval(read('terminal-split.js'));
   w.eval(read('terminal-exited.js'));
   w.eval(read('terminal-viewport.js'));
@@ -306,6 +309,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-chat-draw.js'));
   w.eval(read('terminal-chat-md.js'));
   w.eval(read('terminal-chat-prompt.js'));
+  w.eval(read('terminal-chat-pending.js'));
   w.eval(read('terminal-chat-composer.js'));
   w.eval(read('terminal-chat-lightbox.js'));
   w.eval(read('terminal-chat.js'));

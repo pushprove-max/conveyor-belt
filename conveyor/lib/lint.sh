@@ -61,11 +61,11 @@ lintindex() { # <worktree> <index file>
   GIT_INDEX_FILE=$2 git -C "$1" add -A 2>/dev/null
 }
 
-# True when the pack's `lint` field in <index>'s tree differs from <base>'s (a pack in neither is no change).
+# True when the pack's `lint` or `push.ci` field in <index>'s tree differs from <base>'s (a pack in neither is no change).
 lintfield() { # <worktree> <index> <base>
   local a b
-  a=$(git -C "$1" show "$3:.conveyor/project.json" 2>/dev/null | jq -c '.lint' 2>/dev/null) || a=bad
-  b=$(GIT_INDEX_FILE=$2 git -C "$1" show ":.conveyor/project.json" 2>/dev/null | jq -c '.lint' 2>/dev/null) || b=bad
+  a=$(git -C "$1" show "$3:.conveyor/project.json" 2>/dev/null | jq -c '{lint, pushCi: .push.ci}' 2>/dev/null) || a=bad
+  b=$(GIT_INDEX_FILE=$2 git -C "$1" show ":.conveyor/project.json" 2>/dev/null | jq -c '{lint, pushCi: .push.ci}' 2>/dev/null) || b=bad
   [ "${a:-null}" != "${b:-null}" ]
 }
 
@@ -242,7 +242,7 @@ lintinvoke() {
   c=${c//\{files\}/"$q"}
   at=$SECONDS
   ( [ -n "$SLOT_HOME" ] || slot_mine || exit 1
-    cd "$wt" && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" "${priority[@]}" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
+    cd "$wt" && unset CONVEYOR_STDB_SOCK && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" "${priority[@]}" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
   LINT_SEC=$((SECONDS - at))
   [ $((SECONDS - at)) -lt "$LINT_LIMIT" ] || { [ $rc != 124 ] && [ $rc != 137 ]; } || LINT_OVER=1
   return $rc

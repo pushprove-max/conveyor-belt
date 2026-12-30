@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
+const HISTORY_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-history.js'), 'utf8');
+const CHAT_RUN_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chat-run.js'), 'utf8');
 const PREFS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'parts', 'ct-term-prefs.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const SETUP_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-research-setup.js'), 'utf8');
@@ -31,8 +33,18 @@ function loadExited() {
 function loadUi() {
   const window = {};
   new Function('window', PREFS_SRC)(window);
+  new Function('window', HISTORY_SRC)(window);
   new Function('window', SRC)(window);
   return window.DASH_TERM_UI;
+}
+
+function loadHistory() {
+  const window = { CT_TERM: { hasControlChar: (s) => /[\x00-\x1f\x7f]/.test(s) } };
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', CHAT_RUN_SRC)(window);
+  new Function('window', HISTORY_SRC)(window);
+  new Function('window', SRC)(window);
+  return window.DASH_TERM_HISTORY;
 }
 
 function loadChrome() {
@@ -265,13 +277,13 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
   assert.equal(darkTheme.yellow, '#f3c46c');
   assert.equal(darkTheme.cyan, '#72d5e8');
   assert.equal(darkTheme.green, '#74dfa3');
-  const lightTheme = ui.buildTermTheme(' #fbfcfe ', ' #171c26 ');
-  assert.equal(lightTheme.background, '#fbfcfe');
-  assert.equal(lightTheme.foreground, '#171c26');
-  assert.equal(lightTheme.cursor, '#171c26');
-  assert.equal(lightTheme.cursorAccent, '#fbfcfe');
-  assert.equal(lightTheme.selectionBackground, '#171c26');
-  assert.equal(lightTheme.selectionForeground, '#fbfcfe');
+  const lightTheme = ui.buildTermTheme(' #e6e9ef ', ' #2b3040 ');
+  assert.equal(lightTheme.background, '#e6e9ef');
+  assert.equal(lightTheme.foreground, '#2b3040');
+  assert.equal(lightTheme.cursor, '#2b3040');
+  assert.equal(lightTheme.cursorAccent, '#e6e9ef');
+  assert.equal(lightTheme.selectionBackground, '#2b3040');
+  assert.equal(lightTheme.selectionForeground, '#e6e9ef');
   assert.equal(lightTheme.yellow, '#8a5a00');
   assert.equal(lightTheme.cyan, '#0e7490');
   assert.equal(lightTheme.green, '#067647');
@@ -1029,4 +1041,100 @@ test('terminal-ws sizing helpers map Auto/Fit/Wide, gate hidden/passive resizes,
   assert.equal(ws.canSendResize({ passive: true }, { hidden: false, visibilityState: 'visible' }), false);
   assert.equal(ws.canSendResize({ passive: false }, { hidden: true, visibilityState: 'hidden' }), false);
   assert.equal(ws.canSendResize({ passive: false }, { hidden: false, visibilityState: 'hidden' }), false);
+});
+
+// Bug it catches (#4591): History conversation mode showed wrong controls or failed to hide search/load
+// for alternate-screen programs without Chat.
+test('historyControlsForMode maps lines, chat, and empty-alt overlay states', () => {
+  const hist = loadHistory();
+  assert.deepEqual(hist.historyControlsForMode('lines', { lineCount: 2000, loaded: true, alternateOn: false }), {
+    title: 'History · Last 2,000 lines',
+    moreText: 'Load 10,000 lines',
+    moreDisabled: false,
+    searchHidden: false,
+    moreHidden: false,
+    noteHidden: true,
+    noteBody: hist.ALT_SCREEN_NOTE,
+  });
+  assert.deepEqual(hist.historyControlsForMode('lines', { lineCount: 10000, loaded: true, alternateOn: true }), {
+    title: 'History · Last 10,000 lines',
+    moreText: '10,000 lines loaded',
+    moreDisabled: true,
+    searchHidden: false,
+    moreHidden: false,
+    noteHidden: false,
+    noteBody: hist.ALT_SCREEN_NOTE,
+  });
+  assert.deepEqual(hist.historyControlsForMode('chat', { loaded: true, hasMore: true, beforeCursor: 'b1', olderLoading: false }), {
+    title: 'History · Conversation',
+    moreText: 'Load earlier',
+    moreDisabled: false,
+    searchHidden: false,
+    moreHidden: false,
+    noteHidden: false,
+    noteBody: hist.CHAT_HISTORY_NOTE,
+  });
+  assert.equal(hist.historyControlsForMode('chat', { loaded: true, hasMore: false, beforeCursor: null, olderLoading: false }).moreDisabled, true);
+  assert.equal(hist.historyControlsForMode('chat', { loaded: true, hasMore: true, beforeCursor: 'b1', olderLoading: true }).moreText, 'Loading…');
+  assert.equal(hist.historyControlsForMode('chat', { loaded: true, hasMore: true, beforeCursor: 'b1', olderLoading: true }).moreDisabled, true);
+  assert.deepEqual(hist.historyControlsForMode('empty-alt', {}), {
+    title: 'History',
+    moreText: 'Load 10,000 lines',
+    moreDisabled: true,
+    searchHidden: true,
+    moreHidden: true,
+    noteHidden: true,
+    noteBody: hist.ALT_SCREEN_NOTE,
+  });
+});
+
+// Bug it catches (#4591, E1): History conversation formatter broke missing timestamps, duplicated Read prefixes,
+// dumped raw Codex JSON/JS/patch input strings on the step line, dropped tool output/pictures,
+// included thinking blocks, or failed to attach image-ref metadata.
+test('formatChatHistoryLines, formatToolStepLine, and formatHistoryEventTime shape plain-text conversation lines', () => {
+  const hist = loadHistory();
+  assert.equal(hist.formatHistoryEventTime(''), '');
+  assert.equal(hist.formatHistoryEventTime('not-a-date'), '');
+  assert.match(hist.formatHistoryEventTime('2026-12-30T14:31:00Z'), /^\d{1,2}:\d{2}\s[AP]M$/);
+  assert.equal(hist.formatToolStepLine({ tool: 'Bash', label: 'Run tests', input: { command: 'npm test\n--watch' } }), 'Bash: npm test --watch');
+  assert.equal(hist.formatToolStepLine({ tool: 'shell', stepKind: 'run', label: 'pwd', input: '{"cmd":"pwd"}' }), 'shell: pwd');
+  assert.equal(hist.formatToolStepLine({ tool: 'shell', stepKind: 'run', label: 'pwd', input: '{broken' }), 'shell: pwd');
+  assert.equal(hist.formatToolStepLine({ tool: 'exec', stepKind: 'run', label: 'Script: exec_command', input: 'await tools.exec_command({ cmd: "ls" });\nawait tools.read_file({ path: "a" });' }), 'exec: Script: exec_command');
+  assert.equal(hist.formatToolStepLine({ tool: 'exec', stepKind: 'run', label: 'Script: exec_command', input: '{"cmd":"await tools.exec_command({ cmd: \\"ls\\" });"}' }), 'exec: Script: exec_command');
+  assert.equal(hist.formatToolStepLine({ tool: 'apply_patch', stepKind: 'edit', label: 'Edited app.py', input: '*** Begin Patch\n*** Update File: /repo/app.py\n@@\n-print(1)\n+print(2)\n*** End Patch' }), 'apply_patch: Edited app.py');
+  assert.equal(hist.formatToolStepLine({ tool: 'apply_patch', stepKind: 'edit', label: 'Edited app.py', input: { command: '*** Begin Patch\n-print(1)\n+print(2)' } }), 'apply_patch: Edited app.py');
+  assert.equal(hist.formatToolStepLine({ tool: 'Read', label: 'Read app.js', input: { file_path: '/a/app.js' } }), 'Read app.js');
+  assert.equal(hist.formatToolStepLine({ tool: 'Edit', label: 'Edited app.js', input: { file_path: '/a/app.js' } }), 'Edited app.js');
+  assert.equal(hist.formatToolStepLine({ tool: '', label: '', input: null }), 'Step');
+
+  const ts = '2026-12-30T14:31:00Z';
+  const expectedTime = hist.formatHistoryEventTime(ts);
+  const lines = hist.formatChatHistoryLines([
+    { id: 'u1', kind: 'user', ts, text: 'Check this [Image: source: /tmp/shot.png]' },
+    { id: 'm1', kind: 'meta', metaType: 'image-ref', images: [{ ref: 'j:1', name: 'shot.png', mime: 'image/png' }] },
+    { id: 'th1', kind: 'thinking', ts, text: 'internal reasoning hidden' },
+    { id: 'a1', kind: 'assistant', ts: '', text: 'Checking <b>now</b>' },
+    { id: 't1', kind: 'tool', ts, tool: 'Bash', label: 'List files', input: { command: 'ls -1' }, output: 'a.js\nb.js', images: [{ ref: 'j:2', name: 'cap.png' }] },
+    { id: 'a2', kind: 'assistant', ts, text: 'Done.', images: [{ ref: 'j:3', name: 'plot.png' }] },
+  ], 'Claude Code');
+
+  assert.deepEqual(lines, [
+    `You · ${expectedTime}`,
+    'Check this',
+    'Picture: shot.png',
+    '',
+    'Claude Code',
+    'Checking <b>now</b>',
+    '',
+    'Bash: ls -1',
+    'a.js',
+    'b.js',
+    'Picture: cap.png',
+    '',
+    `Claude Code · ${expectedTime}`,
+    'Done.',
+    'Picture: plot.png',
+  ]);
+  assert.ok(!lines.join('\n').includes('internal reasoning hidden'));
+  assert.deepEqual(hist.formatChatHistoryLines([], 'Claude Code'), []);
 });

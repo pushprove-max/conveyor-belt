@@ -101,6 +101,103 @@ test('Tests feed replaces a dated read without losing the open row, scroll or fi
   assert.doesNotMatch(w.document.getElementById('updated-at').textContent, /Tests read/);
 });
 
+// Bug it catches (#4586): a kept older-revision Tests reply showed no age line while rebuilding and waited 60s before retrying.
+test('Tests views show built time for a kept older answer, retry in 5s, and clear the line with new data', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer', feed: true });
+  const d = snap(), kept = d.panels.tests;
+  kept.data.testsSource = 'a';
+  d.panels.tests = { error: null, data: { repo: 'sample', repos: ['sample'], others: {}, testsRev: 'b', tests: null } };
+  const builtMs = T0 - 3 * 3600000;
+  let stale = true, asks = 0;
+  const base = w.fetch;
+  w.fetch = (url, opt) => {
+    if (!/^part\?repo=sample&tab=tests/.test(url)) return base(url, opt);
+    asks += 1;
+    const body = stale
+      ? { updatedAt: new Date(builtMs).toISOString(), panels: { tests: kept } }
+      : (() => {
+        const fresh = snap();
+        fresh.panels.tests.data.testsSource = 'b';
+        fresh.panels.tests.data.tests.files.push({ ...kept.data.tests.files[1], file: 'rebuilt.test.sh' });
+        return fresh;
+      })();
+    const hdrs = stale ? { 'Retry-After': '5', 'X-Built-At': String(Math.floor(builtMs / 1000)) } : {};
+    return Promise.resolve({ ok: true, status: 200, headers: { get: (n) => hdrs[n] ?? null }, json: async () => body });
+  };
+  const feed = w.sources[0];
+  feed.readyState = 1;
+  feed.emit('open');
+  feed.emit('snapshot', d);
+  await settle();
+  const want = `Data from ${w.DASH_APP.stamp(builtMs)}. The Board reads the new data now.`;
+  assert.ok(tp(w).textContent.includes(want), `Explorer missing stale line: ${tp(w).textContent.slice(0, 200)}`);
+  assert.doesNotMatch(tp(w).textContent, /could not refresh the tests/);
+  tp(w).querySelector('[data-filter="slower"]').click();
+  assert.ok(tp(w).textContent.includes(want), 'stale line must survive in-panel filter redraw');
+  w.document.querySelector('#subribbon [data-sub="settings"]').click();
+  assert.ok(sp(w).textContent.includes(want), `Test Settings missing stale line: ${sp(w).textContent.slice(0, 200)}`);
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  assert.equal(asks, 1);
+  tick(w, 4000);
+  await settle();
+  assert.equal(asks, 1);
+  stale = false;
+  tick(w, 1000);
+  await settle(); await settle();
+  assert.equal(asks, 2);
+  assert.ok(rowOf(w, 'rebuilt.test.sh'));
+  assert.ok(!tp(w).textContent.includes('The Board reads the new data now.'));
+  w.document.querySelector('#subribbon [data-sub="settings"]').click();
+  assert.ok(!sp(w).textContent.includes('The Board reads the new data now.'));
+});
+
+// Bug it catches (E1, #4586): drawBody removed p.readTime after early returns, leaving a previous project's
+// stale-data line above the loading skeleton, project picker, or draw error.
+test('Tests stale-data line clears on loading skeleton and draw error', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer&project=sample', feed: true });
+  const d = twoProjects(), kept = d.panels.tests;
+  kept.data.testsSource = 'a';
+  kept.data.others = {};
+  d.panels.tests = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, testsRev: 'b', tests: null } };
+  const builtMs = T0 - 3 * 3600000;
+  const base = w.fetch;
+  w.fetch = (url, opt) => {
+    if (/^part\?repo=sample&tab=tests/.test(url)) {
+      const hdrs = { 'Retry-After': '5', 'X-Built-At': String(Math.floor(builtMs / 1000)) };
+      return Promise.resolve({ ok: true, status: 200, headers: { get: (n) => hdrs[n] ?? null },
+        json: async () => ({ updatedAt: new Date(builtMs).toISOString(), panels: { tests: kept } }) });
+    }
+    if (/^part\?repo=widgetshop&tab=tests/.test(url)) {
+      return Promise.resolve({ ok: true, status: 202, headers: { get: (n) => (n === 'Retry-After' ? '5' : null) },
+        json: async () => ({ panels: { tests: { error: null, data: { repo: 'widgetshop', repos: ['sample', 'widgetshop'], testsRev: 'w1', tests: null } } } }) });
+    }
+    return base(url, opt);
+  };
+  const feed = w.sources[0];
+  feed.readyState = 1;
+  feed.emit('open');
+  feed.emit('snapshot', d);
+  await settle();
+  const want = `Data from ${w.DASH_APP.stamp(builtMs)}. The Board reads the new data now.`;
+  assert.ok(tp(w).textContent.includes(want), 'expected stale line on sample before switching away');
+  showAt(w, 'widgetshop');
+  await settle();
+  assert.match(tp(w).textContent, /Reading the tests/);
+  assert.ok(!tp(w).textContent.includes('The Board reads the new data now.'), 'stale line stayed above loading skeleton');
+  showAt(w, 'sample');
+  await settle();
+  assert.ok(tp(w).textContent.includes(want), 'expected stale line back on sample before draw error');
+  const panel = coreOf(w).panels.get('tests'), render = panel.mod.render;
+  panel.mod.render = () => { throw new Error('tests draw failed'); };
+  try {
+    panel.ctx.redraw();
+    assert.ok(tp(w).querySelector('[data-draw-error]'), 'expected draw error block');
+    assert.ok(!tp(w).textContent.includes('The Board reads the new data now.'), 'stale line stayed above draw error');
+  } finally {
+    panel.mod.render = render;
+  }
+});
+
 test('Issue filing keeps the 200 when the reply body is lost and closes the filing form', async () => {
   const w = v2({ query: '?tab=tests&view=explorer' });
   deliver(w, snap({ acts: [TA.rec({ state: 'done', verdict: 'delete' })] }));

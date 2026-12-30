@@ -103,7 +103,7 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # linkFromMain; --worktree-setup <command> writes worktree.setup, the install run in each card worktree, which a
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
-SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -224,7 +224,7 @@ setup() { # as SETUP_USAGE
   local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
@@ -262,7 +262,6 @@ setup() { # as SETUP_USAGE
       --fast-lane) fl=${2-}; [[ $fl == yes || $fl == no ]] || { set -- x; break; } ;;
       --research-lane) rl=${2-}; [[ $rl == yes || $rl == no ]] || { set -- x; break; } ;;
       --link) lk=${2-}; [[ $lk == yes || $lk == no ]] || { set -- x; break; } ;;
-      --serena) se=${2-}; [[ $se == yes || $se == no ]] || { set -- x; break; } ;;
       --lean-settings) lns=${2-}; [[ $lns == yes || $lns == no ]] || { set -- x; break; } ;;
       --auto-allow) aa=${2-}; [[ $aa == yes || $aa == no ]] || { set -- x; break; } ;;
       --matt-skills) mts=${2-}; [[ $mts == yes || $mts == no ]] || { set -- x; break; } ;;
@@ -274,6 +273,7 @@ setup() { # as SETUP_USAGE
       --size-skip) szs+=("${2-}"); [[ -n ${2-} && ${2-} != /* && ${2-} != *\** ]] || { set -- x; break; } ;;
       --lint-ready) lra=${2-}; [[ $lra == yes || $lra == no ]] || { set -- x; break; } ;;
       --lint-shared) lsa=${2-}; [[ $lsa == yes || $lsa == no ]] || { set -- x; break; } ;;
+      --lint-workflows) lwa=${2-}; [[ $lwa == yes || $lwa == no ]] || { set -- x; break; } ;;
       --builder-route) br=${2-}; [[ $br =~ ^(subscription|fallback|proxy|api)$ ]] || { set -- x; break; } ;;
       --reviewer-route) rr=${2-}; [[ $rr =~ ^(subscription|fallback|proxy|api)$ ]] || { set -- x; break; } ;;
       --fallback-route) fr=${2-}; [[ $fr == proxy || $fr == api ]] || { set -- x; break; } ;;
@@ -321,7 +321,7 @@ setup() { # as SETUP_USAGE
       || { echo "conveyor: --tracker-file $tf must hold a JSON object" >&2; return 1; }
   fi
   if [ -n "$bo" ]; then
-    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
+    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no} mts=${mts:-no}
   fi
   if [ -n "$qmode" ]; then
     if [ -z "$bo" ]; then routeask nomodel || return; fi
@@ -432,8 +432,6 @@ setup() { # as SETUP_USAGE
   else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
   heldstart "$([ -n "$bo" ] && echo board-only || :)" ${tswitched:+switch} ${start_held:+start-held} || return 1
-  # With the control record there: Serena installed and the rule Serena set on --serena yes (serenasetup(), lib/serena.sh).
-  serenasetup "$se" || return 1
   # The machine's lean settings on --lean-settings yes|no (leanset(), lib/lean.sh): a settings file it cannot change
   # is named in its lines and does not stop setup.
   { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leanset "$lns" || :
@@ -456,6 +454,7 @@ setup() { # as SETUP_USAGE
   fi
   if [ "$lra" = yes ] && [ -n "$lro" ] && [ "$lro" != '[]' ]; then setupready "$p" "$lro" "$lsa" || return 1; fi
   [ -z "$lc" ] || setuplint "$p" "$lc" "${lfs[@]}" || return 1
+  if [ "$lwa" = yes ] && [ "${_sq_lwo_ok:-0}" = 1 ]; then setupworkflows "$p" || return 1; fi
   if [ "$tpa" = yes ] && [ -n "$tp" ]; then
     tp=$(jq -c 'map(.p)' <<<"$tp") || return 1
     jq --argjson p "$tp" '.tests.patterns = $p' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
@@ -904,6 +903,53 @@ setupready() {
   [ "$pol" = '[]' ] || echo "conveyor: wrote the pack's lint.policy: $(jq -r 'join(", ")' <<<"$pol"); a card that changes one stops for your yes"
   jq -r 'map(select(.entry.complexity) | "\(.tool) \(.entry.complexity | join(", "))") | select(. != [])
     | "conveyor: the rules that measure complexity, which the ready entries do not turn on: \(join("; ")); turn them on in the linter'"'"'s own config"' <<<"$o"
+}
+# setupworkflows <commit>: protect .github/workflows in lint.policy when the user accepts --lint-workflows yes,
+# removing exclusions that hit .github/workflows and verifying protection before confirming.
+setupworkflows() {
+  local p=$1 wf=.github/workflows plan pol removed added
+  plan=$(python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.snapshot.snaptail import _exclude_hits_workflows, _workflow_protected
+with open(sys.argv[2], encoding="utf-8") as fh:
+    pack = json.load(fh)
+if not isinstance(pack, dict):
+    sys.exit("pack is not a JSON object")
+lint = pack.get("lint")
+if lint is None:
+    pol = []
+elif not isinstance(lint, dict):
+    sys.exit("pack lint is not a JSON object")
+else:
+    raw = lint.get("policy")
+    if raw is None:
+        pol = []
+    elif not isinstance(raw, list):
+        sys.exit("pack lint.policy is not a JSON array")
+    else:
+        pol = raw
+removed = [x for x in pol if isinstance(x, str) and _exclude_hits_workflows(x)]
+kept = [x for x in pol if not (isinstance(x, str) and _exclude_hits_workflows(x))]
+added = False
+if not _workflow_protected({"lint.policy": kept}):
+    kept.append(sys.argv[3])
+    added = True
+if not _workflow_protected({"lint.policy": kept}):
+    sys.exit("lint.policy still does not protect " + sys.argv[3])
+print(json.dumps({"policy": kept, "removed": removed, "added": added}))
+' "$HERE" "$PACK" "$wf") || { echo "conveyor: $wf could not be protected in the pack's lint.policy" >&2; return 1; }
+  pol=$(jq -c '.policy' <<<"$plan") && removed=$(jq -r '.removed | join(", ")' <<<"$plan") && added=$(jq -r '.added' <<<"$plan") \
+    || { echo "conveyor: $wf could not be protected in the pack's lint.policy" >&2; return 1; }
+  jq --argjson pol "$pol" '.lint.policy = $pol' "$PACK" > "$PACK.new" \
+    && pinreads "$p" "$PACK.new" && setup_replace_pack \
+    || { rm -f "$PACK.new"; echo "conveyor: $wf could not be added to the pack's lint.policy" >&2; return 1; }
+  [ -z "$removed" ] || echo "conveyor: removed workflow exclusion(s) from the pack's lint.policy: $removed"
+  if [ "$added" = true ]; then
+    echo "conveyor: added $wf to the pack's lint.policy; a card that changes a workflow file stops for your yes"
+  else
+    echo "conveyor: protected $wf in the pack's lint.policy; a card that changes a workflow file stops for your yes"
+  fi
 }
 # The size limit's exempt file, and its place in lint.policy.
 SIZE_EXEMPT=.conveyor/size-exempt.txt
@@ -2142,7 +2188,6 @@ doctor() {
   elif ! conveyorplugin; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: the $AUNAME plugin is not active or installed)"
   elif mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
   else no_build "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
-  ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
   spindoctor # each childless fork of the loop over SPINCPU processor seconds (lib/views.sh): a warning, the loop runs on
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
   ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor && autoallowdoctor; }
@@ -2249,6 +2294,8 @@ doctor() {
   { declare -F relversionwarn >/dev/null || . "${BASH_SOURCE[0]%/*}/relversion.sh"; } && relversionwarn
   # The pack's release.notesStyle, as release-prep and release read it (lib/relstyle.sh): nothing when it is not set.
   { declare -F relstyledoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/relstyle.sh"; } && relstyledoctor || { bad=1; build_bad=1; }
+  # push.ci requires a supported GitHub/GHES forge (cidoctor(), lib/ci.sh): nothing when push.ci is unset.
+  { declare -F cidoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/ci.sh"; } && cidoctor || { bad=1; build_bad=1; }
   # The pack's test-file globs: they must find the project's tests (testcheck()).
   testcheck || { bad=1; build_bad=1; }
   # The Card Spine (test.cardSpine): a file of it git does not track, no card running it, a slow one (spinedoctor()).

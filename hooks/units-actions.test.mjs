@@ -328,3 +328,67 @@ test('actionsEl and fileOf fail closed when capabilities omit act, --from, or fi
   assert.deepEqual(noFromActs, [], `act ran with --from missing: ${JSON.stringify(noFromActs)}`)
   assert.match((await read($noFrom, presses)).said['need:bookstore/c1']?.text ?? '', /cannot check where this row was read/)
 }))
+
+// Bug it catches: Terminal Pulse omitted remote check warnings beside Merge PR, accepted malformed remoteCi as green,
+// or blocked merge-pr when remote checks failed.
+test('Terminal Pulse validates remoteCi strictly, shows failed run warning beside Merge PR, and sends merge-pr', () => keep(async () => {
+  const { actionsOf } = await import('./actions.ts')
+  const { actionsEl } = await import('./units-actions.tsx?case=remote-ci')
+  const sha = 'a3f9c21000000000000000000000000000000001'
+  const runUrl = 'https://github.com/example/app/actions/runs/1002'
+  const base = { landingPr: { number: 418, url: 'https://github.com/example/app/pull/418', cards: 2 } }
+  const red = snapOf({ health: { ...base, remoteCi: { mode: 'on', sha, names: ['ci-gate'], state: 'red', reason: 'failed', url: runUrl, unpushed: 0 } } })
+  const redRow = actionsOf(red, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
+  assert.match(redRow.tail, /Remote checks failed/)
+  assert.match(redRow.tail, /ci-gate failed on a3f9c21\./)
+  assert.match(redRow.tail, /GitHub blocks this only if the check is required there\./)
+  assert.match(redRow.tail, /View failed run: https:\/\/github\.com\/example\/app\/actions\/runs\/1002/)
+
+  const bad = snapOf({ health: { ...base, remoteCi: { mode: 'on', sha: '', names: ['ci-gate'], state: 'green', reason: '', url: '' } } })
+  const badRow = actionsOf(bad, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
+  assert.match(badRow.tail, /Remote checks unavailable/)
+  assert.equal(bad.loops[0].remoteCi.state, 'unavailable')
+
+  const green = snapOf({ health: { ...base, remoteCi: { mode: 'on', sha, names: ['ci-gate'], state: 'green', reason: '', url: runUrl, unpushed: 0 } } })
+  const greenRow = actionsOf(green, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
+  assert.equal(greenRow.tail, '')
+
+  // Bug it catches: Terminal Pulse dropped omitted remoteCi instead of showing unknown for older remote SSH engines.
+  const omitted = snapOf({ health: { ...base } })
+  const omittedRow = actionsOf(omitted, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
+  assert.equal(omitted.loops[0].remoteCi.state, 'unknown')
+  assert.match(omittedRow.tail, /Remote checks unknown/)
+  assert.match(omittedRow.tail, /remote CI status is unavailable\./)
+  assert.match(omittedRow.tail, /GitHub blocks this only if the check is required there\./)
+
+  // Bug it catches: Terminal Pulse dropped repoUrl from units-feed.json wrappers and ignored health.landingPr.url,
+  // so Open commit checks links disappeared for missing/unavailable checks with no direct run URL.
+  const { boardOfFeed, parseStream } = await import('./sources.ts')
+  const feed = parseStream(JSON.stringify({
+    host: 'buildbox', local: false, ssh: 'buildbox', stream: { live: true, heardAt: SNAP.time },
+    records: [{
+      repo: 'bookstore', main: '/w/bookstore', repoUrl: 'https://github.com/example/feed-app',
+      snap: { ...SNAP, health: { ...base, remoteCi: { mode: 'on', sha, names: ['ci-gate'], state: 'missing', reason: 'not reported', url: '', unpushed: 0 } } },
+    }],
+  }))
+  const feedSnap = boardOfFeed(feed, 'bookstore', '/w/bookstore', 'buildbox', { ssh: 'buildbox', main: '/w/bookstore' }).snap
+  const feedRow = actionsOf(feedSnap, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
+  assert.match(feedRow.tail, new RegExp(`Open commit checks: https://github\\.com/example/feed-app/commit/${sha}`))
+
+  const fetchNoRepo = snapOf({ health: { ...base, remoteCi: { mode: 'on', sha, names: ['ci-gate'], state: 'unavailable', reason: 'rate limit', url: '', unpushed: 0 } } })
+  const fetchRow = actionsOf(fetchNoRepo, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
+  assert.match(fetchRow.tail, new RegExp(`Open commit checks: https://github\\.com/example/app/commit/${sha}`))
+
+  const acts = []
+  const { $ } = fakeEngine(acts)
+  const ui = { Box: 'Box', Text: 'Text', Button: 'Button' }
+  const merge = buttonsOf(await actionsEl($, ui, red, NOW, 120, ctx)).find(b => b.props.label === 'Merge the pull request')
+  assert.ok(merge, 'Merge the pull request button must remain available when checks failed')
+  merge.props.onPress()
+  await flush()
+  const confirm = buttonsOf(await actionsEl($, ui, red, NOW, 120, ctx)).find(b => b.props.label.startsWith('Press g again'))
+  assert.ok(confirm, 'first press must arm merge-pr')
+  confirm.props.onPress()
+  for (let i = 0; i < 5; i++) await flush()
+  assert.deepEqual(acts, [['act', 'bookstore', 'merge-pr', '418']])
+}))

@@ -27,7 +27,7 @@
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part; SH: all they
   // give, read at a draw (accountCtl and neverCtl are of rules-rows.js, asked for after this part).
   let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
-    LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, SH;
+    LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, SH;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
@@ -47,7 +47,7 @@
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
     'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'batchsize', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
-    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'flakyheld', 'never', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop']);
+    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'flakyheld', 'never', 'reviewsmax', 'reviewsmin', 'minorstop']);
   // The fix seats: a seat as the others, but one that names a model alone is kept by a save (presetrules(), lib/preset.sh).
   const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
@@ -55,7 +55,7 @@
   // rules.js asks for the part), its group in the editor (a key of SETS, read by groupOf() for a rule no row shows), and its choices ([value, words], or
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
-  // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
+  // area labels (labels), the lanes (lanes), an account (account), the suite machine (machine)
   // or a dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
   // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab.
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
@@ -90,7 +90,6 @@
     ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'], ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
     ['fix', 'Fix seat', "The CLI, model and effort that fix a card's review findings. Default: the card's builder.", 'models', 'seat'], ['testFix', 'Test fix seat', "The CLI, model and effort that fix a card's failed tests. Default: the card's builder.", 'models', 'seat'],
     ['account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', 'models', 'account'], ['reviewAccount', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', 'models', 'account'],
-    ['serena', 'Serena (code search in card sessions)', 'The card sessions that start with Serena. A session starts without it when the build machine has no serena.', 'models', 'roles'],
     ['judgeSkipP01', 'Skip P0/P1', 'Keep all findings when a review has a P0 or P1.', 'models', ON],
     ['judgeOn', 'Judge', 'A judge checks review findings.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'], ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
     ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
@@ -136,7 +135,7 @@
   const nameOf = (k) => (RULE.has(k) ? RULE.get(k)[1] : k);
   // A value in words, as its row's choice says it; a value no choice names, in the words of its rule (SAID).
   const usd = (v) => (v === 0 ? 'Off' : `$${v}`);
-  // The name of a value of a list of [value, name] (a lane's kind, a Serena role), else the value.
+  // The name of a value of a list of [value, name] (a lane's kind), else the value.
   const nameIn = (all, x) => { const y = list(all).find(([k]) => k === x); return y ? y[1] : String(x); };
   // The lanes as the Rules tab names them: Card 1 is the first lane, a lane with no kinds is open.
   const lanesSaid = (v) => { const ls = list(v).map((l) => list(l));
@@ -150,10 +149,9 @@
   }
   const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, dayusd: usd, healsdays: (v) => `${v} days`, batchsize: (v) => SH.batchEntries(v),
     pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${window.DASH_APP.schedule().local(v)} ${window.DASH_APP.timezone().abbr}`),
-    blockrun: (v) => (v === 0 ? 'Off' : plural(v, 'card', 'cards')), lanes: lanesSaid,
-    serena: (v) => (list(v).length ? list(v).map((x) => nameIn(SERENA_ROLES, x)).join(', ') : 'Off') };
+    blockrun: (v) => (v === 0 ? 'Off' : plural(v, 'card', 'cards')), lanes: lanesSaid };
   // The words of a rule a record or a preset does not set, where they are not the pack's setting.
-  const NONE = { lanes: 'All open', laneLend: 'Stays free for them', account: 'Default', reviewAccount: 'Default', never: 'none', serena: 'Off' };
+  const NONE = { lanes: 'All open', laneLend: 'Stays free for them', account: 'Default', reviewAccount: 'Default', never: 'none' };
   const seatSaid = (v) => (v && typeof v === 'object' ? [v.cli, v.model, v.effort].filter(Boolean).join(' ') : 'Default');
   function fmt(k, v) {
     const r = RULE.get(k), ch = r && Array.isArray(r[4]) ? r[4].find(([x]) => same(x, v)) : null;
@@ -779,9 +777,9 @@
     if (Array.isArray(kind)) box.append(...editChoices(k, name, kind, e.set[k], inP, put));
     else if (kind && kind.step) box.append(...editStepper(k, name, kind, e.set[k], inP, put));
     else if (kind === 'seat') box.append(...editSeat(k, name, inP ? e.set[k] : null, put));
-    else if (kind === 'levels' || kind === 'roles') {
-      // Each choice turns its level (or Serena's role) on or off; the list keeps the choices' order.
-      const opts = kind === 'levels' ? ['P0', 'P1', 'P2', 'P3'].map((x) => [x, x]) : SERENA_ROLES, lv = list(e.set[k]);
+    else if (kind === 'levels') {
+      // Each choice turns its level on or off; the list keeps the choices' order.
+      const opts = ['P0', 'P1', 'P2', 'P3'].map((x) => [x, x]), lv = list(e.set[k]);
       box.append(seg(name, ...opts.map(([x, w]) => choice(w, `preset-set-${k}-${x}`, `${name}: ${w}`, inP && lv.includes(x),
         () => put(opts.map(([y]) => y).filter((y) => (y === x) !== lv.includes(y)))))));
     } else if (OWN[kind]) box.append(...OWN[kind](k, name, e, inP, put));
@@ -869,7 +867,7 @@
 
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
-      LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf } = shared); SH = shared;
+      LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf } = shared); SH = shared;
     // A row's keys from the Rules tab's own map (ROWKEYS and ROWKEYS_EXTRA, rules-moves.js), as preset keys.
     ROWS = Object.fromEntries(Object.entries(Object.assign({}, shared.ROWKEYS, shared.ROWKEYS_EXTRA))
       .map(([r, ks]) => [r, ks.map((k) => k.replace(/^rules\./, '')).filter((k) => RULE.has(k))]));

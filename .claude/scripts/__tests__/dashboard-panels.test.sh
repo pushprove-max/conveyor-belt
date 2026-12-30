@@ -428,6 +428,27 @@ echo colliding > "$LDIR/fast/notes.md"
 [ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,true]' ] \
   || fail "untracked notes.md tracked on main must mark resetBlocked true: $(lane_of "$LDIR/fast")"
 
+# Bug it catches (#4587): dashboard.sh lane() counted main..HEAD instead of origin/main..HEAD when origin/main exists,
+# so a lane with no commits of its own reported local main's lag as commits ahead and named an upstream commit as first.
+ODIR=$T/lane-origin-main
+git init -q -b main "$ODIR/main"
+git -C "$ODIR/main" config user.name test && git -C "$ODIR/main" config user.email test@example.com
+git -C "$ODIR/main" commit -q --allow-empty -m "base"
+git -C "$ODIR/main" worktree add -q -b research-lane "$ODIR/research"
+for i in 1 2 3; do git -C "$ODIR/research" commit -q --allow-empty -m "upstream $i"; done
+git -C "$ODIR/main" update-ref refs/remotes/origin/main "$(git -C "$ODIR/research" rev-parse HEAD)"
+got=$(lane_of "$ODIR/research")
+[ "$(jq -c '[.ahead, .subject, .first]' <<<"$got")" = '[0,null,null]' ] \
+  || fail "lane at origin/main with local main 3 commits behind must show 0 ahead: $got"
+git -C "$ODIR/research" commit -q --allow-empty -m "lane work"
+got=$(lane_of "$ODIR/research")
+[ "$(jq -c '[.ahead, .subject, .first]' <<<"$got")" = '[1,"lane work","lane work"]' ] \
+  || fail "lane 1 commit ahead of origin/main must show 1 and name that commit: $got"
+git -C "$ODIR/main" update-ref -d refs/remotes/origin/main
+got=$(lane_of "$ODIR/research")
+[ "$(jq -c '[.ahead, .subject, .first]' <<<"$got")" = '[4,"lane work","upstream 1"]' ] \
+  || fail "lane with no origin/main must count and name first against main: $got"
+
 # Bug it catches (#3649): sourcing the panel builder ran awk even for --work and --check.
 LZ=$T/lazy
 mkdir -p "$LZ/.claude/scripts" "$LZ/conveyor/lib" "$LZ/cfg/conveyor" "$LZ/main" "$LZ/out/cache" "$LZ/bin"

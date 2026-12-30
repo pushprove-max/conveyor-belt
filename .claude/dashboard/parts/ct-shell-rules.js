@@ -213,8 +213,16 @@
 
   // Each destination's badge, {key: [count, tone]} (no key: none), as the mockup counts them: Live Floor, the loops
   // paused (each project not running, and one for the machine paused by you or by the all-projects daily limit); Tests,
-  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's faults; Rules,
-  // what its panels say needs you. f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, rules}.
+  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's
+  // faults and warnings (bad when there is a fault, warn when only warnings); Rules, what its panels say needs you.
+  // f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, healthWarnings, rules}.
+  const healthCounts = (ds) => {
+    const t = Number(ds?.faults), total = Number.isInteger(t) && t > 0 ? t : 0;
+    const f = ds?.faultCount == null || ds.faultCount === '' ? total : Number(ds.faultCount);
+    const faults = Number.isInteger(f) && f >= 0 ? Math.min(f, total) : total;
+    return { faults, warnings: total - faults, total };
+  };
+  const healthSaid = (f, w) => (f > 0 && w > 0 ? `${f} Health ${f === 1 ? 'fault' : 'faults'}, ${w} ${w === 1 ? 'warning' : 'warnings'}` : f > 0 ? `${f} Health ${f === 1 ? 'fault' : 'faults'}` : w > 0 ? `${w} Health ${w === 1 ? 'warning' : 'warnings'}` : '');
   // Active tracked test file on main (not removed by Optimize and not deleted outside Optimize; an older snapshot row
   // with no tracked field stays active) vs a deleted historical file (not removed by Optimize, tracked false).
   const activeTestFile = (x) => Boolean(obj(x) && x.removed !== true && x.tracked !== false);
@@ -228,59 +236,14 @@
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
     put('tests', Array.isArray(f.files) ? files.length : f.warnings, 'warn');
     put('selfheals', f.heals, 'info');
-    put('telemetry', f.faults, 'bad');
+    const hf = num(f.faults) && f.faults > 0 ? f.faults : 0, hw = num(f.healthWarnings) && f.healthWarnings > 0 ? f.healthWarnings : 0;
+    put('telemetry', hf + hw, hf > 0 ? 'bad' : 'warn');
     put('rules', f.rules, 'warn');
     return out;
   }
-  // The figure on each view's tab of dest, {key: text} (no key: none). x: {count(id): the count panel id's head shows,
-  // or null; read(id): part id's data for the project in view, or null; rules(k): the count Rules' own bar gives view k,
-  // or null; faults: Health's faults; money(usd): a dollar figure; one: the project the page is filtered to, or null}.
-  // Benchmarks' Live Run says LIVE or Idle; Rules' Lanes, the cards at once in force. Push & Checks counts the commits landed and not pushed of the project in
-  // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
-  const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
-  // The demo's address rules and tests for Plan, Rules presets, the project wizard and safeControls omit ct-shell-heals.js.
+  // The demo's address rules and tests for Plan, Rules presets, the project wizard and safeControls omit ct-shell-heals.js and ct-shell-figures.js.
   const heals = window.CT_SHELL_HEALS?.(obj);
-  const FIGURES = {
-    live: {
-      active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined'),
-      push: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.unpushed) ? b.unpushed.length : null; },
-      lanes: (x) => {
-        const l = obj(x.read('lanes'));
-        if (!l || !Array.isArray(l.records)) return null;
-        return l.records.filter((r) => obj(r) && (!x.one || r.repo === x.one)).reduce((n, r) => n + lanesOf(r), 0);
-      },
-    },
-    queue: {
-      board: (x) => {
-        const b = obj(x.read('board'));
-        if (!b || !Array.isArray(b.queue) || !Array.isArray(b.held)) return null;
-        return new Set([obj(b.open) && b.open.held, b.held, b.queue, b.waits, b.skipped].flatMap((l) => (Array.isArray(l) ? l : [])).filter((r) => obj(r) && (num(r.issue) || (typeof r.issue === 'string' && r.issue !== ''))).map((r) => r.issue)).size + (Array.isArray(b.cards) ? b.cards.filter((c) => obj(c) && c.held).length : 0) + (obj(b.control) && Array.isArray(b.control.order) && Array.isArray(b.cards) ? new Set(b.control.order.filter((id) => typeof id === 'string' && b.cards.some((c) => obj(c) && !c.held && (c.card === id || (Array.isArray(c.pins) && c.pins.includes(id)))))).size : 0);
-      },
-      issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },
-    },
-    tests: {
-      explorer: (x) => { const t = x.read('tests'); return Array.isArray(t?.tests?.files) ? t.tests.files.filter(activeTestFile).length : t?.testSummary?.active ?? null; },
-      history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
-    },
-    get selfheals() { return heals.figures; },
-    benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
-    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), clis: (x) => x.cliUpdates || null, projects: (x) => x.count('machine') },
-    rules: {
-      projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
-      rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),
-      // Lanes: Cards at once in force (each card at once is a lane), as the mockup says it: "3 cards".
-      lanes: (x) => { const n = x.rules('lanes'); return n === null ? null : `${n} ${n === '1' ? 'card' : 'cards'}`; },
-    },
-  };
-  function subFigures(dest, x) {
-    if (!obj(x) || Array.isArray(x)) throw new TypeError('subFigures expects a figure context');
-    const out = {};
-    Object.entries(FIGURES[dest] || {}).forEach(([k, fn]) => {
-      const v = fn(x);
-      if (v !== null && v !== undefined && v !== '') out[k] = String(v);
-    });
-    return out;
-  }
+  const subFigures = window.CT_SHELL_FIGURES?.({ obj, num, activeTestFile, heals });
   // Health and Machine Pulse show the configured weekly guard even during a five-hour hold.
   function weeklyGuard(repo, projects) {
     const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === repo) : null;
@@ -982,7 +945,7 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
+  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, healthCounts, healthSaid, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };

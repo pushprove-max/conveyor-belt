@@ -37,6 +37,7 @@ import dashboard_server_term as _term
 import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
+import dashboard_server_webpush as _webpush
 import segno
 from dashboard_server_auth import (
     Refused,
@@ -98,7 +99,9 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         '.js': 'text/javascript',
         '.mjs': 'text/javascript',
+        '.png': 'image/png',
         '.wasm': 'application/wasm',
+        '.webmanifest': 'application/manifest+json',
         '.woff2': 'font/woff2',
     }
     # A browser keeps its connection for the page's next file, so the first load is not a TLS handshake a file. Every
@@ -171,6 +174,9 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         # devbox: an admin's choice. Check the box only reads what the saved machine has, so a member may press it.
         if action == 'suite-machine' and not _auth.is_admin(user):
             return 'only an admin changes where the release suite runs'
+        # Turning remote checks on, off, or back to default changes merge and release gates: an admin's.
+        if action == 'push-ci' and not _auth.is_admin(user):
+            return 'only an admin changes remote checks'
         # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
         if action == 'bench' and role_of(read_store(), user) != 'admin':
             return 'only an admin runs benchmarks'
@@ -341,12 +347,16 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.users_get(path)
         if path == '/me/qr':
             return self.mfa_qr()
+        if path == '/conveyor.cer':
+            return self.board_cert()
         if path in ('/api/update', '/api/update/versions'):
             return self.update_get(path)
         if path == '/api/clis':
             return self.clis_get()
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
+        if path.startswith('/api/push/'):
+            return _webpush.handle_get(self, path)
         return super().do_GET()
 
     def logout(self):
@@ -497,6 +507,10 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             shown = change_store(act)
         except Refused as e:
             return self.reply(e.code, str(e))
+        if action in ('revoke', 'remove'):
+            _webpush.prune_removed(user=name, device=device if action == 'revoke' else None)
+        elif action in ('role', 'no-login-here', 'mfa-on', 'mfa-off', 'reset', 'password'):
+            _webpush.wake_sessions()
         audit(user, 'set-password' if action == 'password' else action, name, **({'role': role} if role else {}),
               **({'device': device} if device else {}), **({'on': body['on']} if action == 'no-login-here' else {}))
         print('dashboard: user %s %s by %s from %s' % (action, name, user, self.client_address[0]), file=sys.stderr, flush=True)
@@ -516,6 +530,26 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         self.send_response(200)
         self.send_header('Content-Type', 'image/svg+xml')
         self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def board_cert(self):
+        """GET /conveyor.cer: the Board's public TLS certificate (never the key) for installing on an iPhone."""
+        if not self.authed():
+            return self.reply(401, 'log in to get the certificate')
+        try:
+            with open(_base.CERT, 'rb') as f:
+                body = f.read()
+        except OSError:
+            return self.reply(404, 'no certificate: run dashboard_server.py make-cert')
+        if b'PRIVATE KEY' in body:
+            return self.reply(500, 'certificate file holds a private key; refusing to send it')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-x509-ca-cert')
+        self.send_header('Content-Disposition', 'attachment; filename="conveyor.cer"')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)
@@ -924,4 +958,6 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_post(path)
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
+        if path.startswith('/api/push/'):
+            return _webpush.handle_post(self, path)
         return super().do_POST()  # Terms, then Plans

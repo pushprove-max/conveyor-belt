@@ -56,6 +56,7 @@ _FORGE_OPS = frozenset({
     "merge_commit_allowed",
     "commit_status_get",
     "commit_status_set",
+    "ci_state",
     "release_create",
 })
 

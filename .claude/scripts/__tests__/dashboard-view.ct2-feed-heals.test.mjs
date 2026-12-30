@@ -270,7 +270,7 @@ test('Self-heals explains a cold read and replaces dated rows on the completion 
     const data = rev < 4 ? { heals: [healList('widgetshop', [])], healsMissing: [
       { repo: 'sample', error: rev === 3 ? 'sample offline' : null },
     ] } : { heals: [row] };
-    return Promise.resolve({ ok: true, status: rev === 1 ? 202 : 200, headers: { get: () => rev < 5 ? '60' : null },
+    return Promise.resolve({ ok: true, status: rev === 1 ? 202 : 200, headers: { get: (n) => (n === 'Retry-After' && rev < 5 ? '60' : null) },
       json: async () => ({ panels: { declined: { data } } }) });
   };
   const feed = w.sources[0];
@@ -298,6 +298,40 @@ test('Self-heals explains a cold read and replaces dated rows on the completion 
     assert.equal(page.textContent.includes('read ' + w.DASH_APP.stamp(T0 - HOUR)), rev === 4);
     assert.doesNotMatch(page.textContent, /Reading the self-heals list/);
   }
+});
+
+// Bug it catches (#4586): Self-heals uses the same answer code and must show the stale-data line and retry in 5s.
+test('Self-heals shows built time for a kept older answer, retries in 5s, and clears the line with new data', async () => {
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
+  const first = scopedSnap('sample', 'run-a', { declined: 1 });
+  const base = w.fetch;
+  const builtMs = T0 - 2 * HOUR;
+  let stale = true, asks = 0;
+  w.fetch = (url, opt) => {
+    if (url !== 'part?repo=sample&tab=heals') return base(url, opt);
+    asks += 1;
+    const row = healList('sample', [healEntry('sample', 's1', stale ? '[P2] src/a.js:10 stale row' : '[P2] src/a.js:10 fresh row')]);
+    const hdrs = stale ? { 'Retry-After': '5', 'X-Built-At': String(Math.floor(builtMs / 1000)) } : {};
+    return Promise.resolve({ ok: true, status: 200, headers: { get: (n) => hdrs[n] ?? null },
+      json: async () => ({ panels: { declined: { data: { heals: [row] } } } }) });
+  };
+  const feed = w.sources[0];
+  feed.readyState = 1;
+  feed.emit('open');
+  snap(w, first);
+  await settle();
+  frames(w);
+  const page = panel(w, 'selfheals');
+  const want = `Data from ${w.DASH_APP.stamp(builtMs)}. The Board reads the new data now.`;
+  assert.ok(page.textContent.includes(want), page.textContent.slice(0, 250));
+  assert.equal(asks, 1);
+  stale = false;
+  tick(w, 5000);
+  await settle(); await settle();
+  frames(w);
+  assert.equal(asks, 2);
+  assert.ok(page.textContent.includes('fresh row'));
+  assert.ok(!page.textContent.includes('The Board reads the new data now.'));
 });
 
 // Bug it catches (#3550): applyPanel() replaced declined wholesale without preserving loaded heals on matching heals

@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg;
+    lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -50,6 +50,8 @@
     'heals-fix-fixer': 'each Self-heals step starts on its default model',
     'heals-fix-judge': 'each Self-heals step starts on its default model',
     'heals-fix-second': 'each Self-heals step starts on its default model',
+    pushCi: 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
+    'push-ci': 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'p3fix']);
@@ -67,7 +69,7 @@
   }
   // The rows the setup asks of the record c (the record in force), by their rule: each row the Rules tab draws but
   // one NOT_ASKED names and Always accept (asked with the Judge). A row that sets keys (its data-keys) is asked when one
-  // of them is in the record, whatever its controls (Serena, drawn off while it is not installed, is asked): an engine
+  // of them is in the record, whatever its controls: an engine
   // whose record has none of them lacks the rule. A row that sets none is asked unless its controls are all drawn
   // disabled (for an older engine); with no control at all (Account, with no other account on the host) it is asked:
   // its default button still sets it. The draw is a probe (S.probe): a row starts no check of its own for it (the
@@ -244,8 +246,7 @@
     if (!ks.length || !ks.every((x) => x.startsWith('rules.'))) return null;
     for (const x of ks) {
       const y = x.slice(6), v = src.rules[y];
-      if (y === 'serena') { if (!Array.isArray(v)) return null; args.push(`serena=${serenaArg(v.filter((s) => typeof s === 'string'))}`); }
-      else if (typeof v === 'boolean') args.push(`${y}=${v ? 'on' : 'off'}`);
+      if (typeof v === 'boolean') args.push(`${y}=${v ? 'on' : 'off'}`);
       // Self-heals expiry and the dollar limits go alone, as the server takes them; a dollar limit may be off (null).
       else if (y === 'healsdays') { if (!Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v}`]]); }
       else if (y === 'cardusd' || y === 'issueusd' || y === 'dayusd') { if (v !== null && !Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v || 'off'}`]]); }
@@ -813,7 +814,7 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
+      lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf } = shared);
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap,
     // onbCopyPick and onbSlug for their test (dashboard-logic.rules-prices.test.mjs).

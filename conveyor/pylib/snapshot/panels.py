@@ -71,6 +71,7 @@ from .panels_views import (
     _pause_until,
     _push_failed,
     _queue3,
+    _remote_ci_of,
     _rounds3,
     _rules_of,
     _slots,
@@ -95,7 +96,7 @@ def _collect_live_needs(records):
         for x in snap_b:
             if nw_b is None or g(x, "push") is True or g(x, "card") in nw_b:
                 lp_num = g(r, "snap", "health", "landingPr", "number")
-                item = {**x, "landingPr": g(r, "snap", "health", "landingPr")} if g(x, "push") is True and lp_num else x
+                item = {**x, "landingPr": g(r, "snap", "health", "landingPr"), "remoteCi": _remote_ci_of(r)} if g(x, "push") is True and lp_num else x
                 blocked.append(_skips(_tag(item, r), r))
         if now is not None:
             sw_ids = {g(x, "card") for x in snap_w}
@@ -277,8 +278,8 @@ def _panel_belt(records, cerr, belt, landed, behind):
             "unreachable": g(r, "unreachable") is True,
             "landed": details, "pushing": g(s, "health", "pushing"), "pushError": g(s, "health", "pushError"),
             "fullTest": g(s, "fullTest"),
-            "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge")},
-            "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"),
+            "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge", "pushCi")},
+            "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"), "remoteCi": _remote_ci_of(r),
             "landingMerged": g(s, "health", "landingMerged"),
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
@@ -420,6 +421,7 @@ def _health_record(r):
         "serviceOld": g(h, "serviceOld"), "engineStopped": g(h, "engineStopped"),
         "postCheckError": g(h, "postCheckError"),
         "snapshotBuildP95": g(h, "snapshotBuildP95"),
+        **({"limitsUnread": True} if not isinstance(g(r, "snap", "limits"), list) else {}),
         **({"queueError": h["queueError"]} if g(h, "queueError") else {}),
         **({"restartWait": h["restartWait"]} if g(h, "restartWait") else {}),
         **({"trackerType": h["trackerType"]} if isinstance(h, dict) and "trackerType" in h else {}),
@@ -627,7 +629,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
             "data": {"records": [
                 {"repo": g(r, "repo"), "url": g(r, "repoUrl"), "release": g(r, "snap", "release"),
                  "suites": g(r, "snap", "suites"), "suiteMachine": g(r, "snap", "control", "suiteMachine"),
-                 "suiteMode": g(r, "snap", "control", "suiteMode")}
+                 "suiteMode": g(r, "snap", "control", "suiteMode"), "remoteCi": _remote_ci_of(r)}
                 for r in records
             ]},
         },
@@ -724,7 +726,10 @@ def _conveyor_update(conv, records, inst, cupd, skipped, board_ver, board_root):
         for record in records or []:
             update = g(record, "snap", "health", "machineUpdate")
             if isinstance(update, dict):
-                cupd = {key: update.get(key) for key in ("policy", "channel", "checkedAt", "error")}
+                cupd = {key: update.get(key) for key in ("policy", "channel", "checkedAt", "latest", "defaultVersion", "error")}
+                if isinstance(update.get("launcher"), dict):
+                    cupd["launcher"] = update["launcher"]
+                    cupd["launcherFromHost"] = True
                 break
     return {
         **(cupd if isinstance(cupd, dict) else {}),

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 
+from . import healthin
 from .heals import _id_ok
 from .jqv import (
     add,
@@ -104,18 +105,19 @@ def _account_uses(records, mine):
         ctl = g(r, "snap", "control") or {}
         p = g(r, "repo")
         inflight = each(g(r, "snap", "inFlight"), True)
+        b_cl = g(r, "snap", "modelSettings", "builder", "agent") == "claude"
         cl = g(r, "snap", "modelSettings", "reviewer", "agent") == "claude"
         roles = g(r, "snap", "health", "routes", "subscription", "roles")
         on = roles if roles is not None else ["builder", "reviewer"]
         bs, rs = "builder" in on, "reviewer" in on
-        b = bs and mine(g(ctl, "account"))
+        b = bs and b_cl and mine(g(ctl, "account"))
         ra = g(ctl, "reviewAccount")
         rv = rs and cl and mine(ra if ra is not None else g(ctl, "account"))
         if b:
             u.append(f"cards of {p}: build and fix")
         if rv:
             u.append(f"cards of {p}: reviews")
-        if bs and not b and any(mine(g(f, "account")) for f in inflight):
+        if bs and b_cl and not b and any(mine(g(f, "account")) for f in inflight):
             u.append(f"cards in flight of {p}: build and fix")
         if rs and not rv and any(
             mine(g(f, "reviewAccount")) if g(f, "reviewAccount") is not None else (cl and mine(g(f, "account")))
@@ -221,6 +223,12 @@ def _stays(c):
     if _sliced(c):
         return True
     return g(c, "track", "grown") is not None
+
+
+def _remote_ci_of(rec):
+    s = g(rec, "snap")
+    raw = s.get("remoteCi") if isinstance(s, dict) and "remoteCi" in s else g(s, "health", "remoteCi")
+    return healthin.normalize_remote_ci(raw)
 
 
 def _opt_field(obj, key, default=None):
@@ -337,6 +345,7 @@ def _board_of(rec, host_name):
         "packPrMerge": g(s, "packPrMerge"),
         "releaseRun": rel_run,
         "landingPr": g(s, "health", "landingPr"),
+        "remoteCi": _remote_ci_of(rec),
         "ahead": g(s, "health", "ahead"),
         "pushing": g(s, "health", "pushing"),
         "pushLast": g(s, "health", "pushLast"),
@@ -373,7 +382,6 @@ def _rules_of(rec, host_name, sd0):
         prices_out = None
     pc = g(s, "pushCheck")
     lc = g(s, "lintCommands")
-    ser = g(s, "serena")
     belt = g(s, "belt")
     res = {
         "repo": g(rec, "repo"),
@@ -413,8 +421,10 @@ def _rules_of(rec, host_name, sd0):
         "prices": prices_out,
         "standing": g(s, "standing"),
         "pushCheck": pc if isinstance(pc, bool) else None,
+        "remoteCi": _remote_ci_of(rec),
+        "packPushCi": ppc if isinstance(ppc := g(s, "packPushCi"), list) and all(isinstance(x, str) for x in ppc) else None,
+        "ciWorkflowProtected": g(s, "ciWorkflowProtected") is True,
         "lintCommands": lc if isinstance(lc, list) else None,
-        "serena": ser if isinstance(ser, dict) else None,
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
     }

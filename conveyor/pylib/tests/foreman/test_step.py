@@ -106,26 +106,26 @@ class Turn(unittest.TestCase):
         self.reader.assert_not_called()
 
     def test_reply_needs_stop_checks(self):
-        """An offline host must neither excuse unfinished work nor hold the corrected reply."""
+        """An offline host must neither excuse a progress wake reply nor hold the corrected reply."""
         self.send.return_value = (1, "build.example.com offline")
-        unfinished = event('{"reply":"I haven\'t filed it."}')
-        answers = [unfinished, unfinished, event('{"reply":"Done."}')]
+        progress = event('{"reply":"Still running."}')
+        answers = [progress, progress, event('{"reply":"Idle"}')]
         with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run:
-            self.assertEqual(step.turn(self.driver, "go", self.reader), "a-1")
+            self.assertEqual(step.turn(self.driver, "go", self.reader, wake="Conveyor: acme: idle"), "a-1")
         self.assertEqual(self.send.call_count, 3)
-        self.assertIn("Unfinished work", run.call_args.args[-1])
-        self.reader.assert_called_once_with({"reply": "Done."})
+        self.assertIn("A reply to a wake", run.call_args.args[-1])
+        self.reader.assert_called_once_with({"reply": "Idle"})
 
     def test_stop_retries_profile_and_rechecks_work(self):
-        """A failed send must reach the CLI, and the reply repair must not excuse unfinished work."""
+        """A failed send must reach the CLI, and the reply repair must not excuse a progress wake reply."""
         self.send.side_effect = [(1, "build.example.com offline"), (0, ""), (0, "")]
-        reply = json.dumps([event('{"reply":{"text":"I haven\'t filed it."}}')])
+        reply = json.dumps([event('{"reply":{"text":"Still running."}}')])
         with mock.patch.object(step, "_run", return_value=reply) as paid:
-            self.assertIsNone(step.turn(self.driver, "go", self.reader))
+            self.assertIsNone(step.turn(self.driver, "go", self.reader, wake="Conveyor: acme: idle"))
         self.assertIn("build.example.com offline", paid.call_args_list[1].args[-1])
         self.assertIn("build.example.com offline", self.err.getvalue())
-        self.assertIn("Unfinished work", paid.call_args_list[2].args[-1])
-        self.assertNotIn("I haven't filed it", self.err.getvalue())
+        self.assertIn("A reply to a wake", paid.call_args_list[2].args[-1])
+        self.assertNotIn("Still running", self.err.getvalue())
         self.assertEqual(self.send.call_count, 3)
         self.reader.assert_not_called()
         self.assertIn("pending", self.err.getvalue())

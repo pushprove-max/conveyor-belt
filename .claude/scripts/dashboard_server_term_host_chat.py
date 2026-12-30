@@ -253,6 +253,14 @@ def _term_host_chat_ops(session_id):
         pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
         return meta, pmeta, pinfo.get('screen'), pinfo['now']
 
+    def _capture(target_pane):
+        if not _io.TERM_PANE_ID_RE.fullmatch(target_pane):
+            raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
+        run = _host.term_tmux_host_run(target, remote_sock, ['capture-pane', '-p', '-J', '-t', target_pane])
+        if run.returncode != 0:
+            return None
+        return run.stdout
+
     def _paste(target_pane, buf_name, payload):
         if not _io.TERM_PANE_ID_RE.fullmatch(target_pane) or not _io.TERM_CHAT_BUF_RE.fullmatch(buf_name):
             raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
@@ -287,21 +295,21 @@ def _term_host_chat_ops(session_id):
         run = _host._term_run_isolated_ssh(argv, _host.TERM_SSH_TIMEOUT, 'remote conveyor-term chat key')
         _host._term_host_check_rc(run, session_id, target, 'could not deliver remote chat keystroke', cached_sock=remote_sock)
 
-    return _io, _inspect, _inspect_prompt, _paste, _send_keys
+    return _io, _inspect, _inspect_prompt, _capture, _paste, _send_keys
 
 
 def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
     """Send chat input to a remote build-host session via the shared transactional runner."""
-    io_mod, inspect_fn, _, paste_fn, send_keys_fn = _term_host_chat_ops(session_id)
+    io_mod, inspect_fn, _, capture_fn, paste_fn, send_keys_fn = _term_host_chat_ops(session_id)
     return io_mod._chat_send_with(
         session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
-        inspect_fn=inspect_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
+        inspect_fn=inspect_fn, capture_fn=capture_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
     )
 
 
 def term_host_chat_stop(session_id, actor, *, pane_id=None):
     """Cancel pending Enter and send Stop keystroke to a remote build-host session."""
-    io_mod, inspect_fn, _, _, send_keys_fn = _term_host_chat_ops(session_id)
+    io_mod, inspect_fn, _, _, _, send_keys_fn = _term_host_chat_ops(session_id)
     return io_mod._chat_stop_with(
         session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, send_keys_fn=send_keys_fn,
     )
@@ -309,7 +317,7 @@ def term_host_chat_stop(session_id, actor, *, pane_id=None):
 
 def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
     """Verify active prompt and revision on a remote build-host session, deliver mapped keys, and consume it."""
-    io_mod, _, inspect_prompt_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
+    io_mod, _, inspect_prompt_fn, _, _, send_keys_fn = _term_host_chat_ops(session_id)
 
     def _deliver_and_consume(target_pane, specs, pid, prev):
         send_keys_fn(target_pane, specs, consume_prompt=(pid, prev))

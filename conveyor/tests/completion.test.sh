@@ -116,7 +116,7 @@ t_completionstatic() {
     # Control actions, preset subcommands, lane subcommands, and login CLIs
     for tok in pause resume stop cap lanes guard guard-5h atonce suite-mode fix-session build-prompt tests-from \
       suite-machine hold release refresh now adopt filing order unpin rules model reviewer judge tests fix test-fix \
-      account review-account start dep-guard flakyheld land-as pr-merge push-check force depends onboarded card heals; do
+      account review-account start dep-guard flakyheld land-as pr-merge push-check push-ci force depends onboarded card heals; do
       grep -qE "^[[:space:]]*(local )?control_actions=.*(^|[[:space:](\"])${tok}([[:space:])\"]|\$)" <<<"$out" \
         || fail "completion $shell missing control action '$tok'"
     done

@@ -228,8 +228,6 @@
 #   tab; null when the pack cannot be read.
 # pushCheck: the pack's push.check (true or false), whether the run before a push runs when the control record's
 #   pushCheck is null, for the Rules tab; null when the pack cannot be read.
-# serena: the serena on this machine, {installed, path, version} (serenastatus(), lib/serena.sh), for the Rules tab's
-#   rule Serena; kept while the file serena is stays the same (serenakey()).
 # lintCommands: the pack's lint.commands, each {run, files}, listed read-only beside the rule Lint check on the Rules
 #   tab; [] when the pack sets none, null when the pack cannot be read.
 # waitWake: the pack's foreman.waitWake (default 10), the minutes a card waits for main to change, or on another card,
@@ -528,7 +526,7 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw rv hd cache check=null policy=null update
+  local k cb bw rv hd cache check=null policy=null launcher dv update
   if ! p_absent "$HOST"; then
     policy=$(selfupdate_policy snapshot) || policy=null
   fi
@@ -536,8 +534,14 @@ snapfacts() {
   if ! p_absent "$cache"; then
     check=$(_su_cache_read "$cache") || check='{"error":"Could not read a valid update-check.json"}'
   fi
-  update=$(jq -cn --argjson policy "$policy" --argjson check "$check" '
-    {policy: $policy, channel: ($check.channel // $policy.channel), checkedAt: $check.checkedAt, error: $check.error}') || return 1
+  launcher=$(_su_launcher_json) || return 1
+  dv=$(_su_default_ver)
+  update=$(jq -cn --argjson policy "$policy" --argjson check "$check" --argjson launcher "$launcher" --arg dv "$dv" --arg home "${HOME%/}" '
+    {policy: $policy, channel: ($check.channel // $policy.channel), checkedAt: $check.checkedAt,
+      latest: $check.latest, error: $check.error,
+      defaultVersion: (if $dv != "" then $dv else null end),
+      launcher: ($launcher | if $home != "" and (.path | type == "string") and (.path | startswith($home + "/"))
+        then .path = "~" + .path[($home | length):] else . end)}') || return 1
   hd=$(jq -ce '.heals' <<<"$MODELDEFAULTS") || return 1
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1

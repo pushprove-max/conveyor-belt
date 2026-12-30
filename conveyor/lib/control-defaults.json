@@ -61,7 +61,6 @@
     "nightly": false,
     "p2followups": "queue",
     "quiet": null,
-    "serena": [],
     "never": []
   },
   "model": {
@@ -97,6 +96,7 @@
   "forced": [],
   "released": {},
   "pushCheck": null,
+  "pushCi": null,
   "signin": null,
   "landAs": null,
   "prMerge": null,

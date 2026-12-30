@@ -43,7 +43,7 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
     [ -n "$r" ] || return 0
   elif [[ -z $normal || $r != 1 ]]; then
     r=''
-    local hash patch='' prev='' old tree prior cmd
+    local hash patch='' prev='' old tree prior cmd fit=''
     hash=$(git hash-object --stdin <<<"$cc") || { echo "the check command could not be hashed"; return 2; }
     # cardpatch covers only the index. Never carry unstaged changes across a fit.
     if [[ -n $normal && $t == "$(git -C "$1" write-tree)" ]] && declare -F cardpatch >/dev/null; then
@@ -57,9 +57,9 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
           cmp -s "$d/pass" <(printf '%s\n' "$prev"); then
         if [[ $old == "$h" && $tree == "$t" ]]; then return 0; fi
         if [[ $old != "$h" && -n $patch ]] && checkfit "$1" "$old" "$h" "$cc"; then
-          cp "$d/$old-$tree.out" "$k.out" && echo 0 > "$k.rc" ||
+          cp "$d/$old-$tree.out" "$k.out" && : > "$k.fit" && echo 0 > "$k.rc" ||
             { echo "the result of the checks could not be kept in $d"; return 2; }
-          r=0
+          r=0; fit=1
         fi
       fi
     fi
@@ -68,7 +68,7 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
       p_nice priority
       declare -F loadfactor >/dev/null || . "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 2
       lf=$(loadfactor) || { echo "the load factor for the checks could not be read"; return 2; }
-      out=$(cd "$1" && CONVEYOR_LOAD_FACTOR=$lf "${priority[@]}" bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+      out=$(cd "$1" && unset CONVEYOR_STDB_SOCK && CONVEYOR_LOAD_FACTOR=$lf "${priority[@]}" bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
       if [ "$r" != 0 ]; then
         while IFS= read -r line; do
           [[ $line == 'FAIL '* ]] || continue
@@ -78,14 +78,14 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
         if [[ $r == 124 || ( -n $failures && -z $mixed ) ]]; then
           why="The checks ran again: ${failures:-exit 124}"
           first=${out:0:20000}$'\n'$why$'\n'
-          out=$(cd "$1" && CONVEYOR_LOAD_FACTOR=$lf bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+          out=$(cd "$1" && unset CONVEYOR_STDB_SOCK && CONVEYOR_LOAD_FACTOR=$lf bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
         fi
       fi
       out=$first${out:0:20000}
       if [ "${2:-}" = post ] && [ "$r" -ge 126 ]; then echo "test.checkCommand stopped (exit $r): $out"; return 2; fi
       [ $r = 0 ] || r=1
       # Keep each recovery once, on the cache miss.
-      mkdir -p "$d" && printf '%s\n' "$out" > "$k.out" &&
+      mkdir -p "$d" && printf '%s\n' "$out" > "$k.out" && rm -f "$k.fit" &&
         { [ "$r" != 0 ] || [ -z "$why" ] || printf '%s\n' "$why" >> "$d/retries"; } &&
         echo $r > "$k.rc" || { echo "the result of the checks could not be kept in $d"; return 2; }
     fi
@@ -104,3 +104,27 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
 # and .rc (tests()): a test command that runs the same checks can reuse the result for its tree. A copy that fails
 # leaves the run without them; it never fails.
 checkskept() { [ ! -d "$1.checks" ] || cp -R "$1.checks" "$1.testlog/checks" 2>/dev/null || :; } # <worktree>
+# Take files off TEST_FILES that test.checkCommand already passed (`-- ok <file>`) on this exact commit, tree and
+# command, without adding them to the test cache or .rerun so no other card or later step reuses the pass.
+# A result copied by checkfit() from an earlier commit (<key>.fit) is not trusted here.
+# Sets chkpass and cpw (tests() locals) and writes <worktree>.testlog/checks-passed for testrec() and passlist().
+checkspass() { # <worktree>
+  local cc d=$1.checks h tr hash old tree prior cmd
+  [ -z "${mw:-}" ] && [ -f "$d/pass" ] && [ ! -L "$d/pass" ] || return 0
+  packget test.checkCommand cc 2>/dev/null && [ -n "$cc" ] || return 0
+  h=${b:-$(git -C "$1" rev-parse HEAD 2>/dev/null)} || return 0
+  tr=$(treeof "$1" 2>/dev/null) || return 0
+  hash=$(git hash-object --stdin <<<"$cc" 2>/dev/null) || return 0
+  IFS=$'\t' read -r old tree prior cmd < "$d/pass" || return 0
+  [[ $old == "$h" && $tree == "$tr" && $cmd == "$hash" ]] || return 0
+  [[ ! -e $d/$h-$tr.fit && -f $d/$h-$tr.rc && ! -L $d/$h-$tr.rc && $(<"$d/$h-$tr.rc") == 0 && -f $d/$h-$tr.out && ! -L $d/$h-$tr.out ]] || return 0
+  chkpass=$(awk 'NR == FNR { if ($0 != "") want[$0] = 1; next }
+    { sub(/\r$/, "") }
+    /^-- ok / { f = substr($0, 7); if ((f in want) && !seen[f]++) print f }' \
+    <(printf '%s\n' "$TEST_FILES") "$d/$h-$tr.out") || return 0
+  [ -n "$chkpass" ] || return 0
+  TEST_FILES=$(awk 'NR == FNR { skip[$0] = 1; next } $0 != "" && !($0 in skip)' \
+    <(printf '%s\n' "$chkpass") <(printf '%s\n' "$TEST_FILES"))
+  cpw=$(awk '{ printf "TESTRUN why\t%s\tpassed in the checks\n", $0 }' <<<"$chkpass")
+  printf '%s\n' "$cpw" > "$1.testlog/checks-passed" || return 1
+}

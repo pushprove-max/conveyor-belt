@@ -243,3 +243,12 @@ test('notAbove and skipOf: a CLI release tag with a seven-digit part still block
   assert.equal(skipOf(done, '1.17.0', 'v1.1700000.0'), null, 'lower version than seven-digit tag is not offered');
   assert.equal(skipOf(done, '2.0.0', 'v1.1700000.0').why, '', 'higher version than seven-digit tag is offered');
 });
+
+// Bug it catches: remote CI refusal messages mentioning "suite" or "moved" on release were misrouted to Step 2
+// instead of Step 3, while pre-suite release-prep refusals must stay on Step 2.
+test('stepOf: routes pre-suite remote CI refusals to Step 2 and release remote CI refusals to Step 3', () => {
+  const { stepOf } = g.mod.rules;
+  assert.equal(stepOf('refused before the suite; remote CI is red: ci-gate failed (https://github.com/example/app/actions/runs/1)', { step: 'release-prep' }, []), 1);
+  assert.equal(stepOf('refused before the suite; remote CI on a3f9c2100000 is pending: ci-gate running (https://github.com/example/app/actions/runs/2); pause picks, wait for checks to pass, and run release again (the passed suite is reused when the head has not moved)', { step: 'release-prep' }, []), 1);
+  assert.equal(stepOf('remote CI on a3f9c2100000 is pending: ci-gate running (https://github.com/example/app/actions/runs/2); pause picks, wait for checks to pass, and run release again (the passed suite is reused when the head has not moved)', { step: 'release' }, []), 2);
+});

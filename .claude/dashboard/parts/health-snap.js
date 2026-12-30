@@ -32,7 +32,7 @@
     const faults = levels.filter((n) => n === 0).length;
     const warnings = levels.filter((n) => n === 1).length;
     const fine = levels.length - faults - warnings;
-    return { badge: faults + warnings,
+    return { faults, badge: faults + warnings,
       heading: `Health Checks (${faults} fault${faults === 1 ? '' : 's'} · ${warnings} warning${warnings === 1 ? '' : 's'} · ${fine} fine)` };
   }
 

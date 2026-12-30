@@ -12,7 +12,6 @@
 // refused, as is any call when the guards cannot run: never run unguarded.
 // Usage: node guard.mjs <the card's settings file> <worktree> < <the call>
 import { readFileSync, writeSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { abs, laneTool, patchcalls, screen, unguarded } from "../opencode/screen.mjs"
 
 const [settings, dir] = process.argv.slice(2)
@@ -24,50 +23,10 @@ const no = (why) => { writeSync(2, String(why).trim() + "\n"); process.exit(2) }
 // Codex runs no hook for write_stdin (keys sent to a command already running), so this file never sees it: session.sh
 // runs commands without a terminal (--disable unified_exec_tty), their input closed, so Codex refuses any keys sent to
 // one and the tool can only wait for output.
-// serenaread handles Serena's search tools separately.
 const TOOLS = {
   Bash: ["Bash", (a) => ({ command: a.command, description: a.description, timeout: a.timeout })],
   update_plan: ["TodoWrite", (a) => ({ todos: a.plan })],
   view_image: ["Read", (a, d) => ({ file_path: abs(d, a.path) })],
-}
-
-// The MCP tools a card session may call: mcp__serena__<tool> for each tool of SERENAREAD, Serena's search tools, read
-// from its shared validated JSON source ../data/serena-tools.json (shared with ../lib/serena.sh). Every other MCP tool
-// writes, runs a command or changes Serena, and is refused; so is every MCP call when that JSON cannot be read or
-// fails validation.
-const SERENATOOLS = fileURLToPath(new URL("../data/serena-tools.json", import.meta.url))
-const TOOL_RE = /^[a-z_]+$/
-
-const checktoollist = (obj, key, src) => {
-  const list = obj[key]
-  if (!Array.isArray(list) || list.length === 0) no(`conveyor: ${key} in ${src} must be a nonempty JSON array, so no MCP tool may be used: refused`)
-  const seen = new Set()
-  for (let i = 0; i < list.length; i++) {
-    const t = list[i]
-    if (typeof t !== "string" || !TOOL_RE.test(t)) no(`conveyor: ${key}[${i}] in ${src} is not a permitted tool name (${JSON.stringify(t)}), so no MCP tool may be used: refused`)
-    if (seen.has(t)) no(`conveyor: ${key}[${i}] in ${src} repeats tool ${t}, so no MCP tool may be used: refused`)
-    seen.add(t)
-  }
-  return seen
-}
-
-const serenaread = () => {
-  let raw, data
-  try { raw = readFileSync(SERENATOOLS, "utf8") } catch (e) {
-    no(`conveyor: the Serena tool list ${SERENATOOLS} cannot be read (${e.code || e.message}), so no MCP tool may be used: refused`)
-  }
-  try { data = JSON.parse(raw) } catch (e) {
-    no(`conveyor: the Serena tool list ${SERENATOOLS} is not valid JSON (${e.message}), so no MCP tool may be used: refused`)
-  }
-  if (data === null || typeof data !== "object" || Array.isArray(data))
-    no(`conveyor: the Serena tool list ${SERENATOOLS} must be a JSON object, so no MCP tool may be used: refused`)
-  const keys = Object.keys(data).sort()
-  if (keys.length !== 2 || keys[0] !== "SERENAREAD" || keys[1] !== "SERENAWRITE")
-    no(`conveyor: the Serena tool list ${SERENATOOLS} must contain only SERENAREAD and SERENAWRITE (got ${keys.join(",") || "none"}), so no MCP tool may be used: refused`)
-  const read = checktoollist(data, "SERENAREAD", SERENATOOLS)
-  const write = checktoollist(data, "SERENAWRITE", SERENATOOLS)
-  for (const t of read) if (write.has(t)) no(`conveyor: tool ${t} in ${SERENATOOLS} appears in both SERENAREAD and SERENAWRITE, so no MCP tool may be used: refused`)
-  return [...read].map((t) => `mcp__serena__${t}`)
 }
 
 try {
@@ -88,8 +47,7 @@ try {
   let map = Object.hasOwn(TOOLS, tool) && TOOLS[tool]
   if (!map && laneTool(settings, tool, (tool === "request_user_input" || tool === "request_user_input_async") &&
     (call.agent_id || call.parent_session_id || call.source === "subagent"))) process.exit(0)
-  if (typeof tool === "string" && tool.startsWith("mcp__") && serenaread().includes(tool)) map = [tool, (a) => a]
-  if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${[...Object.keys(TOOLS), "apply_patch"].join(", ")}, and of MCP tools only Serena's search tools): refused`)
+  if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${[...Object.keys(TOOLS), "apply_patch"].join(", ")}, and no MCP tools): refused`)
   const input = map[1](args, cwd)
   // An update_plan or view_image call no hook and no deny rule of the settings can touch is allowed with no spawn of guard.sh.
   if (unguarded(settings, dir, map[0], input)) process.exit(0)

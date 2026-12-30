@@ -509,3 +509,99 @@ for bad in ("s3cr3t", "qsecret99", "tok_abc123"):
 assert "[REDACTED]" in t and len(t.encode("utf-8")) <= 4096, f"missing redaction or oversized: {t!r}"
 ' <<<"$out" || fail "outputTail sanitization failed: $(jq -c '.history[0].outputTail' <<<"$out")"
 }
+
+# Bug caught: macOS Claude under versions/<v> failed on read-only app bundle dir, standalone Codex was rejected as
+# unsupported even when `codex --help` listed `update`, and non-writable installs inside $HOME suggested sudo.
+t_cliupmaclayouts() {
+  local d=$T/$CASE out cl_bin cl_vdir cx_sdir cx_vdir
+  _cu_env "$d"
+  cl_vdir="$HOME/.local/share/claude/versions"
+  cl_bin="$cl_vdir/2.1.334/claude.app/Contents/MacOS"
+  cx_sdir="$HOME/.codex/packages/standalone"
+  cx_vdir="$cx_sdir/0.171.0"
+  mkdir -p "$HOME/.local/bin" "$cl_bin" "$cx_vdir"
+  printf '2.1.334\n' > "$d/v.claude"
+  printf '0.171.0\n' > "$d/v.codex"
+  _cu_make_cli "$cl_bin/claude" claude "$d/v.claude" '-p --output-format --resume' "printf '2.1.340\n' > '$d/v.claude'"
+  ln -sf "$cl_bin/claude" "$HOME/.local/bin/claude"
+  _cu_make_cli "$cx_vdir/codex" codex "$d/v.codex" $'  update  Update codex\nexec' "printf '0.172.0\n' > '$d/v.codex'"
+  ln -sf "$cx_vdir/codex" "$HOME/.local/bin/codex"
+  local p="$HOME/.local/bin:$d/tools:$PATH"
+  if [ "$(id -u)" != 0 ]; then
+    chmod 555 "$cl_bin" "$cx_vdir"
+    trap 'chmod 755 "$cl_bin" "$cx_vdir" "$cl_vdir" "$cx_sdir" 2>/dev/null || :' RETURN
+  fi
+  out=$(PATH="$p" _cu_run clis status --json) || fail "mac layouts status failed: $out"
+  jq -e '.clis.claude.method == "native" and .clis.claude.canUpdate == true and .clis.claude.manualCommand == null
+    and .clis.codex.method == "native" and .clis.codex.canUpdate == true and .clis.codex.manualCommand == null' <<<"$out" >/dev/null \
+    || fail "claude versions or standalone codex not updatable: $out"
+  # Both native updaters run through clis update and finish done.
+  PATH="$p" _cu_run clis update claude --force --json >/dev/null || fail "claude versions update did not start"
+  PATH="$p" _cu_wait_worker "$d" || fail "claude versions worker did not finish"
+  jq -e '.worker.state == "done" and .worker.toVersion == "2.1.340"' <<<"$(PATH="$p" _cu_run clis status --json)" >/dev/null \
+    || fail "claude versions worker failed: $(PATH="$p" _cu_run clis status --json)"
+  PATH="$p" _cu_run clis update codex --force --json >/dev/null || fail "standalone codex update did not start"
+  PATH="$p" _cu_wait_worker "$d" || fail "standalone codex worker did not finish"
+  grep -q -- "$HOME/.local/bin/codex update" "$d/v.codex.log" || fail "standalone codex did not run update: $(cat "$d/v.codex.log" 2>&1)"
+  jq -e '.worker.state == "done" and .worker.toVersion == "0.172.0"' <<<"$(PATH="$p" _cu_run clis status --json)" >/dev/null \
+    || fail "standalone codex worker failed: $(PATH="$p" _cu_run clis status --json)"
+  # Standalone codex without `update` (including only `upgrade`) stays manual with the existing reason.
+  if [ "$(id -u)" != 0 ]; then chmod 755 "$cx_vdir"; fi
+  _cu_make_cli "$cx_vdir/codex" codex "$d/v.codex" $'  upgrade  Upgrade codex\nexec'
+  if [ "$(id -u)" != 0 ]; then chmod 555 "$cx_vdir"; fi
+  out=$(PATH="$p" _cu_run clis status --json) || fail "standalone codex no-update status failed: $out"
+  jq -e '.clis.codex.method == "manual" and .clis.codex.canUpdate == false
+    and .clis.codex.manualReason == "no supported updater or package manager detected for codex"
+    and .clis.codex.manualCommand == null' <<<"$out" >/dev/null || fail "standalone codex without update wrong: $out"
+  # Non-writable installs inside $HOME must never suggest sudo.
+  if [ "$(id -u)" != 0 ]; then
+    chmod 755 "$cx_vdir"
+    _cu_make_cli "$cx_vdir/codex" codex "$d/v.codex" $'  update  Update codex\nexec'
+    chmod 555 "$cl_vdir" "$cx_sdir"
+    out=$(PATH="$p" _cu_run clis status --json) || fail "read-only home native status failed: $out"
+    jq -e '.clis.claude.method == "manual" and (.clis.claude.manualCommand | test("^sudo") | not)
+      and (.clis.claude.manualReason | contains("sudo") | not)
+      and .clis.codex.method == "manual" and (.clis.codex.manualCommand | test("^sudo") | not)
+      and (.clis.codex.manualReason | contains("sudo") | not)' <<<"$out" >/dev/null \
+      || fail "read-only home native suggested sudo: $out"
+    local hp="$HOME/.pkgs"
+    mkdir -p "$hp/npm/lib/node_modules/@openai/codex/bin" "$hp/pnpm/global/5/node_modules/@openai/codex/bin" \
+      "$hp/bun/install/global/node_modules/@opencode/cli/bin" "$d/hbin"
+    printf '{"name":"@openai/codex"}\n' > "$hp/npm/lib/node_modules/@openai/codex/package.json"
+    _cu_make_cli "$hp/npm/lib/node_modules/@openai/codex/bin/codex" codex "$d/v.codex" 'exec'
+    ln -sf "$hp/npm/lib/node_modules/@openai/codex/bin/codex" "$d/hbin/codex"
+    _cu_make_pkgmgr "$d/tools/npm" npm "$d/hnpm.log" "$d/v.codex" 0.2.0
+    printf '{"name":"@openai/codex"}\n' > "$hp/pnpm/global/5/node_modules/@openai/codex/package.json"
+    _cu_make_cli "$hp/pnpm/global/5/node_modules/@openai/codex/bin/codex" codex "$d/v.codex" 'exec'
+    _cu_make_pkgmgr "$d/tools/pnpm" pnpm "$d/hpnpm.log" "$d/v.codex" 0.2.0
+    _cu_make_cli "$hp/bun/install/global/node_modules/@opencode/cli/bin/opencode" opencode "$d/v.codex" 'run'
+    ln -sf "$hp/bun/install/global/node_modules/@opencode/cli/bin/opencode" "$d/hbin/opencode"
+    _cu_make_pkgmgr "$d/tools/bun" bun "$d/hbun.log" "$d/v.codex" 2.5.0
+    mkdir -p "$HOME/lib/node_modules/@openai/codex/bin" "$HOME/Cellar/codex/0.171.0/bin"
+    printf '{"name":"@openai/codex"}\n' > "$HOME/lib/node_modules/@openai/codex/package.json"
+    _cu_make_cli "$HOME/lib/node_modules/@openai/codex/bin/codex" codex "$d/v.codex" 'exec'
+    _cu_make_cli "$HOME/Cellar/codex/0.171.0/bin/codex" codex "$d/v.codex" 'exec'
+    _cu_make_pkgmgr "$d/tools/brew" brew "$d/hbrew.log" "$d/v.codex" 0.2.0
+    chmod 555 "$hp/npm/lib/node_modules" "$hp/pnpm/global" "$hp/bun/install/global" "$HOME/lib/node_modules" "$HOME/Cellar"
+    trap 'chmod 755 "$cl_bin" "$cx_vdir" "$cl_vdir" "$cx_sdir" "$hp/npm/lib/node_modules" "$hp/pnpm/global" "$hp/bun/install/global" "$HOME/lib/node_modules" "$HOME/Cellar" 2>/dev/null || :' RETURN
+    out=$(PATH="$d/hbin:$d/tools:$PATH" _cu_run clis status --json) || fail "read-only home pkgmgr status failed: $out"
+    jq -e '.clis.codex.method == "manual" and (.clis.codex.manualCommand | test("^sudo") | not)
+      and .clis.opencode.method == "manual" and (.clis.opencode.manualCommand | test("^sudo") | not)' <<<"$out" >/dev/null \
+      || fail "read-only home npm/bun suggested sudo: $out"
+    ln -sf "$hp/pnpm/global/5/node_modules/@openai/codex/bin/codex" "$d/hbin/codex"
+    out=$(PATH="$d/hbin:$d/tools:$PATH" _cu_run clis status --json) || fail "read-only home pnpm status failed: $out"
+    jq -e '.clis.codex.method == "manual" and (.clis.codex.manualCommand | test("^sudo") | not)' <<<"$out" >/dev/null \
+      || fail "read-only home pnpm suggested sudo: $out"
+    # Bug caught (E1): prefix equal to $HOME itself must omit sudo for npm and Homebrew.
+    ln -sf "$HOME/lib/node_modules/@openai/codex/bin/codex" "$d/hbin/codex"
+    out=$(PATH="$d/hbin:$d/tools:$PATH" _cu_run clis status --json) || fail "read-only HOME npm status failed: $out"
+    jq -e '.clis.codex.method == "manual" and (.clis.codex.manualReason | contains("sudo") | not) and (.clis.codex.manualCommand | test("^sudo") | not)' <<<"$out" >/dev/null \
+      || fail "read-only HOME npm prefix suggested sudo: $out"
+    ln -sf "$HOME/Cellar/codex/0.171.0/bin/codex" "$d/hbin/codex"
+    out=$(PATH="$d/hbin:$d/tools:$PATH" _cu_run clis status --json) || fail "read-only HOME brew status failed: $out"
+    jq -e '.clis.codex.method == "manual" and (.clis.codex.manualReason | contains("sudo") | not) and (.clis.codex.manualCommand | test("^sudo") | not)' <<<"$out" >/dev/null \
+      || fail "read-only HOME brew prefix suggested sudo: $out"
+    chmod 755 "$cl_bin" "$cx_vdir" "$cl_vdir" "$cx_sdir" "$hp/npm/lib/node_modules" "$hp/pnpm/global" "$hp/bun/install/global" "$HOME/lib/node_modules" "$HOME/Cellar"
+    trap - RETURN
+  fi
+}

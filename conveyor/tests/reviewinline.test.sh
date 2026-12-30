@@ -9,11 +9,10 @@ t_reviewinline() {
   local w=$T/$CASE/w p diff limit
   git init -q "$w" || fail "cannot make the review worktree"
   # shellcheck disable=SC2034 # read by review.sh
-  local TRYFOLD='' ACCT='' SERENA_SAY='' REVIEW_SAY='You have no shell'
+  local TRYFOLD='' ACCT='' REVIEW_SAY='You have no shell'
   . "$SRC/lib/review.sh"
   acctenv() { :; }
   reviewtools() { :; }
-  serenaargs() { :; }
   # Capture the assembled prompt in the command substitution before the CLI starts.
   syssplit() { printf '%s' "$1"; exit 0; }
   inlineprompt() {

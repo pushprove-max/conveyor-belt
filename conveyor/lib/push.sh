@@ -4,6 +4,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 . "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge(), agypurge() and cardacctdir(), which tidy() calls
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # dwopen(), which landone() calls (lib/claim.sh), and dwkept(), which pushone() calls
 . "${BASH_SOURCE[0]%/*}/shotfind.sh" || return 1 # shotfind(), which keepshots(), beforeshots(), mockup.sh and review.sh call
+. "${BASH_SOURCE[0]%/*}/ci.sh" || return 1 # cicheck(), cireleaseprep(), cireleasegate(), cidoctor()
 # The main checkout's dependencies: a link for each path of the pack's linkFromMain that main has as a folder,
 # its parent folders made first when the worktree has none.
 # A link is not a folder, so an ignore rule with a trailing slash lets `git add -A` stage it: the exclude file (git
@@ -709,8 +710,9 @@ prcarried() { # <n, 0 for one not opened yet>
   echo "$car"
 }
 # The landing pull request as the Board and the Foreman see it (health's landingPr), in $LANDPR: {number, url (null
-# when GitHub gave none), merge ({time, by, sha, result: merged or refused, reason}: the last merge asked of it, else
-# null), merged (when it was merged, here or on GitHub (prsync()), else null), closed (when GitHub showed it not open, merged or closed there, prsync(); else
+# when GitHub gave none), merge ({time, lastTried, by, sha, result: merged or refused, reason}: the last merge asked
+# of it, else null; on a refusal matching the previous sha and by, time stays the first refusal's while lastTried moves),
+# merged (when it was merged, here or on GitHub (prsync()), else null), closed (when GitHub showed it not open, merged or closed there, prsync(); else
 # null), carried (the cards of another one closed unmerged that it holds, as the last push or sync found them, prcarried())}. A pull request of another number
 # starts the file anew.
 prstate() { # <number> <jq filter, with $t the time> [jq arguments]
@@ -840,6 +842,7 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # no pull request is open (for button: and $LANDPR names none merged), or with <n> the open one is not <n>; 1: refused,
 # or it could not be asked; 3: merged, but main, the engine or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
+# Exit 4: remote CI (push.ci) held a non-button, non-RELSKIP merge (no $LANDPR refusal written).
 prmerge() { # <who> [<n> [<zone> [<tested head>]]]
   local lk rc
   { exec {lk}>>"$LANDPR.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the pull request lock could not be taken; nothing merged" >&2; return 1; }
@@ -880,6 +883,16 @@ mergeone() { # <who> [<n> [<zone> [<tested head>]]]
     echo "conveyor: pull request #$n moved from tested commit $4 to $sha; nothing merged" >&2
     return 1
   fi
+  if [ "$1" != button ] && ! { [ "$1" = release ] && [ -n "${RELSKIP:-}" ]; }; then
+    local ci_rc=0 ci
+    cienabled || ci_rc=$?
+    if [ "$ci_rc" = 2 ]; then
+      echo "conveyor: CI held merge of pull request #$n on ${sha:0:12}: remote CI configuration could not be read" >&2; return 4
+    elif [ "$ci_rc" = 0 ]; then
+      ci=$(cicheck "$sha")
+      [ "$(jq -r .state <<<"$ci")" = green ] || { echo "conveyor: CI held merge of pull request #$n on ${sha:0:12}: $(cisay "$ci")" >&2; return 4; }
+    fi
+  fi
   # One $LANDPR does not name (reopened, or opened on GitHub, since the last push or sync) has its carried cards worked
   # out before the merge, while origin's default branch still lacks them: after it, their issues are closed too.
   [ "$n" = "$(jq -r 'objects | .number' "$LANDPR" 2>/dev/null)" ] || { c=$(prcarried "$n") && prstate "$n" '.carried = $c' --argjson c "$c"; } \
@@ -888,7 +901,8 @@ mergeone() { # <who> [<n> [<zone> [<tested head>]]]
   [ "$mc" != 4 ] || return 0
   if [ "$mc" != 0 ]; then
     ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
-    prstate "$n" '.merge = {time: $t, by: $w, sha: $s, result: "refused", reason: $r}' --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
+    prstate "$n" '.merge = {time: (if .merge.result == "refused" and .merge.sha == $s and .merge.by == $w and (.merge.time | type) == "string" and .merge.time != "" then .merge.time else $t end), lastTried: $t, by: $w, sha: $s, result: "refused", reason: $r}' \
+      --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
     echo "conveyor: GitHub refused the merge of pull request #$n, which stays open: ${out:0:600}" >&2; return 1
   fi
   prtestedclear
@@ -980,13 +994,27 @@ prff() { # <origin's default branch, fetched>
 # open, no push is owed (owed()), and the push run (pushtests()) passes on the commit LANDING holds: the test files
 # changed by its landings (those since origin's default branch, fetched now) and those that failed before the last merge attempt, each alone, once a commit
 # ($PUSHED.prtested). A run that fails goes to the main-fix card as a push's does and holds the merge until main moves
-# (checkheld()); a merge GitHub refused is not asked again of the same commit. The rule and the belt are read again
+# (checkheld()); a merge GitHub refused is tried again after PUSH_RETRY seconds. The rule and the belt are read again
 # after that run, which takes minutes, and once more just before GitHub's merge (mergecall()): a card the loop picked
 # meanwhile, or the rule changed, holds the merge.
 # Nothing merges while a release run is under way (relhold(), below): the next idle look tries again.
 idlemerge() {
-  local lk rc hk
+  local lk rc hk sha st ci_rc=0 ci
   idlenow || return 0
+  if cienabled; then
+    sha=$(pushed) && [ -n "$sha" ] || return 0
+    if [[ ${PUSH_RETRY:-} =~ ^[1-9][0-9]*$ ]]; then
+      st=$(_idle_prstate "$sha") || return 0
+      [ "$st" != skip ] && [ "$st" != wait ] || return 0
+      if [ "$st" = go ]; then
+        ci=$(cicheck "$sha")
+        [ "$(jq -r .state <<<"$ci")" = green ] || return 0
+      fi
+    fi
+  else
+    ci_rc=$?
+    [ "$ci_rc" = 1 ] || return 1
+  fi
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || return 1
   holdtake; rc=$?
   [ $rc = 0 ] || { exec {lk}>&-; [ $rc = 1 ]; return; }
@@ -1025,9 +1053,28 @@ idlequeue() {
 idlecard() {
   stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
 }
+# Return the idle merge state from $LANDPR for <sha>: go, wait, skip, or bad:<raw>. Returns 1 when absent/unreadable.
+_idle_prstate() { # <sha>
+  jq -r --arg s "$1" --arg t "$(clock)" --argjson r "$PUSH_RETRY" '
+    if type != "object" or .merged != null or .closed != null then "skip"
+    elif .merge.result == "refused" and .merge.sha == $s then
+      (if .merge.lastTried != null then .merge.lastTried else .merge.time end) as $raw
+      | (if ($raw | type) == "string" then (try ($raw | fromdate) catch null) else null end) as $lt
+      | if $lt == null then "bad:\($raw)"
+        elif ($t | fromdate) - $lt < $r then "wait"
+        else "go" end
+    else "go" end' "$LANDPR" 2>/dev/null
+}
 idleone() {
-  local sha c n x
-  sha=$(pushed) && [ -n "$sha" ] && jq -e --arg s "$sha" '.merged == null and .closed == null and (.merge.result == "refused" and .merge.sha == $s | not)' "$LANDPR" > /dev/null 2>&1 || return 0
+  local sha c n x st rc=0
+  sha=$(pushed) && [ -n "$sha" ] || return 0
+  [[ ${PUSH_RETRY:-} =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: Merge PR idle: PUSH_RETRY is missing or invalid (${PUSH_RETRY:-unset})" >&2; return 1; }
+  st=$(_idle_prstate "$sha") || return 0
+  case $st in
+    go) ;;
+    bad:*) echo "conveyor: Merge PR idle: unreadable merge refusal timestamp in $LANDPR (${st#bad:})" >&2; return 1 ;;
+    *) return 0 ;;
+  esac
   owed >/dev/null && return 0
   [ "$?" = 1 ] || return 1
   checkheld && return 0
@@ -1037,7 +1084,7 @@ idleone() {
   x=$(prfetch) || { echo "conveyor: Merge PR idle: $x" >&2; return 1; }
   PUSHTESTED=$PUSHED.prtested pushtests "$c" "$n" "$sha" "$x" || return 1
   idlenow || return 0
-  prmerge idle "" "" "$sha"
+  prmerge idle "" "" "$sha" || { rc=$?; [ "$rc" = 4 ] && return 0; return "$rc"; }
 }
 # The push record of push()'s push (pproc, its process; else this shell's) of <commit>, since now, at <stage>, with
 # started, when the push began (pstart; else now), which a new stage leaves as it was, and base, the commits the remote
@@ -1209,11 +1256,27 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
   fi
   [ "$count" != 0 ] || { echo "$sha"; return 0; }
   if [ "${3:-}" = idle ]; then
+    local ci_rc=0 ci
+    cienabled || ci_rc=$?
+    if [ "$ci_rc" = 2 ]; then
+      echo "conveyor: release-prep: the landing pull request #$n is held because remote CI configuration could not be read" >&2
+      return 2
+    elif [ "$ci_rc" = 0 ]; then
+      ci=$(cicheck "$head")
+      if [ "$(jq -r .state <<<"$ci")" != green ]; then
+        echo "conveyor: release-prep: the landing pull request #$n is held by remote CI on ${head:0:12}: $(cisay "$ci")" >&2
+        return 2
+      fi
+    fi
     if card=$(idlecard) && read -r c i <<<"$card" && IDLENOREL=1 idlenow \
       && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && IDLENOREL=1 idlenow; then
       IDLENOREL=1 prmerge idle "$n" "" "$head" >&2 || rc=$?
       if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && sha=$(prfetch) && git merge-base --is-ancestor "$head" "$sha"; then
         echo "$sha"; return 0
+      fi
+      if [ "$rc" = 4 ]; then
+        echo "conveyor: release-prep: the landing pull request #$n is held by remote CI on ${head:0:12}; wait for checks to pass and run release-prep again" >&2
+        return 2
       fi
     fi
   fi
@@ -1559,6 +1622,8 @@ pushworker() {
   local input msg=start partial='' marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
   local pushstep previous='' turnrc
   local deadline='' restartlimit='' heldwhy='' pushturnat=$EPOCHSECONDS
+  # Keep the loop's record socket in the shell for stdb/checkred, not in push, deps, lint or hook subprocesses.
+  export -n CONVEYOR_STDB_SOCK
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
@@ -1683,7 +1748,7 @@ shotbasesweep() {
 tidy() { # <worktree> [keep]
   rm -f "$1.awake" "$1.plan.md" "$1.lintfiles"
   [ -z "${kwp:-}" ] || warmoff "${1##*/}" # the card's keep-warm ping (kwp, lib/claudelast.sh) ends and its warm line is written before its <worktree>.warm goes below
-  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".warm.live "$1".warm.again "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.agybase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait "$1".lintstop "$1".pushgate.ok "$1".pushgate.ok.tmp; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".docskept "$1".docsadvice "$1".bugproved; rm -rf "$1".attachments.d "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
+  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".warm.live "$1".warm.again "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.agybase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait "$1".lintstop "$1".pushgate.ok "$1".pushgate.ok.tmp; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".docskept "$1".docsadvice "$1".bugproved; rm -rf "$1".attachments.d "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
 # The project's screenshots of a blocked change, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names. With no images there,
 # keepshots() runs the project's command if set. Each is copied to <kept>/shots named by
@@ -2171,8 +2236,8 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     [ -e "$k/shots" ] || [ -z "${from:-}" ] || [ -z "${fromk:-}" ] || keptshots "$fromk" "$from" "$k" "$1"
     [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"
   fi
-  [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
-  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
+  [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
+  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
   # Its reason counted toward a repeat issue (repeatfile(), lib/repeats.sh), in the background: the block does not wait
   # on GitHub. Not with the records' lock (9) or the loop's run lock (8), which it would hold after this process ends.
   repeatfile "$1" "$2" "$reason" </dev/null >/dev/null 8>&- 9>&- &

@@ -1,19 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's serena (serenastatus() and serenakey(), lib/serena.sh, kept as snappart() keeps it) and bench
-(board.json of `conveyor.sh bench swe` with the versions now: swe_versionsnow(), swe_solokey() and swe_solomodel(),
-bench/swe.sh), each as the shell makes it; the comments there say what each field holds. The engine's source is the
-benchsource key (CONVEYOR_BENCH_SOURCE), else this checkout's origin."""
+"""The snapshot's bench (board.json of `conveyor.sh bench swe` with the versions now: swe_versionsnow(), swe_solokey()
+and swe_solomodel(), bench/swe.sh), as the shell makes it; the comments there say what each field holds. The engine's
+source is the benchsource key (CONVEYOR_BENCH_SOURCE), else this checkout's origin."""
 import os
 import re
-import subprocess
 
 from . import hostcli
 from .acts import Bad, values
 from .facts import readtext, writeatomic
 from .jqv import enc, jcmp, ltrimstr, sort_by, sub, test, todate, tonumber, tostring
-from .parts import git, keptpart
+from .parts import git
 
-# lib/serena.sh
 
 def filekey(p):
     """p_filekey (lib/portable.sh) of the file p with no path: its size, mtime, ctime and inode; "" when it is not
@@ -23,36 +20,6 @@ def filekey(p):
     except OSError:
         return ""
     return f"{s.st_size} {s.st_mtime_ns // 10 ** 9}.{s.st_mtime_ns % 10 ** 9:09d} {s.st_ctime_ns // 10 ** 9}.{s.st_ctime_ns % 10 ** 9:09d} {s.st_ino}"
-
-
-def serenakey(p):
-    """serenakey(): the serena on PATH and p_filekey of the file it leads to."""
-    if not p:
-        return "serena  "
-    r = os.path.realpath(p)
-    fk = filekey(r)
-    return f"serena {p} {fk} {r}" if fk else f"serena {p} "
-
-
-def serenastatus(p):
-    """serenastatus(): {installed, path, version}; version the first line `serena --version` prints in 10 seconds."""
-    v = ""
-    if p:
-        try:
-            out = subprocess.run([p, "--version"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False).stdout
-        except subprocess.TimeoutExpired as e:
-            out = e.stdout or b""  # what it printed before the limit, as $() keeps it
-        except OSError:
-            out = b""
-        v = out.decode("utf-8", "replace").rstrip("\n").split("\n")[0]
-    return {"installed": p != "", "path": p or None, "version": v or None}
-
-
-def serena(f):
-    """serena: the serena on the caller's PATH now (f.which: the daemon has not the caller's PATH), kept while the
-    file it leads to stays the same."""
-    p = f.which("serena") or ""
-    return keptpart(f, "serena", serenakey(p), lambda: serenastatus(p))
 
 
 # bench/swe.sh
@@ -233,5 +200,5 @@ def bench(f, h):
 
 
 def parts(f, h):
-    """{serena, bench} now (h: the host's CLIs and seats, hostcli.Host)."""
-    return {"serena": serena(f), "bench": bench(f, h)}
+    """{bench} now (h: the host's CLIs and seats, hostcli.Host)."""
+    return {"bench": bench(f, h)}

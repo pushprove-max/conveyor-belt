@@ -86,27 +86,52 @@ busy_procs() { # <records> <self>
 }
 
 # The cards <ids...> of the project whose cards folder is <cards> and card records <records file>, as one JSON object
-# by id: {issue (null for a main-red fix card, issue 0), step (the live record's, while open), closed, context (an open
-# card's, busy_context; null for a closed one)}. A card the records do not name is closed.
+# by id: {issue (null for a main-red fix card, issue 0), step (an open card's step from its record or live file, as On
+# the Belt derives it; null for a closed one), closed, context (an open card's, busy_context; null for a closed one)}.
+# A card the records do not name is closed.
 busy_cards() { # <cards> <records file> <id>...
-  local id e p t k u has_u o='{}' s x c=$1 rd=$2 row
+  local id e p t k has_u bs bf rs u lv stepdefs o='{}' s x c=$1 rd=$2 row
   shift 2
   [ $# -gt 0 ] || { echo '{}'; return 0; }
+  stepdefs=$(sed -n '/^def stepname:/p; /^def lateststart:/,/;$/p' "${BASH_SOURCE[0]%/*}/../jq/rows.jq")
   while IFS= read -r row; do
-    IFS=$'\x1f' read -r id e p t k has_u u <<<"$row"
-    s=null x=null; [ "$e" = false ] && [ -n "$p" ] && p_alive "$p" "$t" && { s=$(jq -c '.step | strings' "$c/$id.live" 2>/dev/null); s=${s:-null}; x=$(busy_context "$c" "$id"); e=false; } || e=true
+    IFS=$'\x1f' read -r id e p t k has_u bs bf rs u <<<"$row"
+    s=null x=null
+    if [ "$e" = false ] && [ -n "$p" ] && p_alive "$p" "$t"; then
+      if [ "$bf" = false ] && [ -n "$bs" ]; then
+        s=$bs
+      else
+        lv=$(jq -r "$stepdefs"'.step | stepname // empty' "$c/$id.live" 2>/dev/null)
+        s=${lv:-${bs:-$rs}}
+      fi
+      [ -n "$s" ] && s=$(jq -cn --arg s "$s" '$s') || s=null
+      x=$(busy_context "$c" "$id")
+      e=false
+    else
+      e=true
+    fi
     o=$(jq -c --arg k "$id" --argjson s "$s" --argjson e "$e" --argjson x "$x" --arg ik "$k" --argjson hu "$has_u" --arg iu "$u" '
       ($k | capture("-(?<n>[0-9]+)$").n | tonumber | if . == 0 then null else . end) as $n
       | .[$k] = {issue: $n, step: $s, closed: $e, context: $x}
         + (if $ik != "" then {issueKey: $ik} elif $n != null then {issueKey: "#\($n)"} else {} end)
         + (if $hu then {issueUrl: (if $iu != "" then $iu else null end)} else {} end)' <<<"$o")
-  done < <(jq -rn '$ARGS.positional as $ids
+  done < <(jq -rn "$stepdefs"'
+      def stepline: lateststart // (map(select(.step | IN("brief", "build", "decision", "fix", "rebase", "review", "test", "picked"))) | last);
+      def stepof($l): if $l == null then null elif $l.step == "start" then $l.of | stepname elif $l.step == "picked" then "brief" elif $l.step == "brief" then "build" elif $l.step == "decision" then "decision" elif $l.step | IN("build", "fix", "rebase") then "review"
+        elif $l.step == "test" then (if $l.result == "fail" then "fix" elif $l.result == "held" then "tests" elif $l.before == "review" then "review" else "landing" end)
+        elif $l.result == "GO" then "tests" elif $l.result == "NO-GO" then "fix" else "review" end;
+      $ARGS.positional as $ids
       | reduce (inputs | objects | select((.card | type) == "string" and (.card as $c | $ids | index($c)))) as $r ({};
-          .[$r.card] |= ((. // {ended: false, hasUrl: false}) | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
+          .[$r.card] |= ((. // {ended: false, hasUrl: false, log: []}) | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
+            | if ($r.step == "start" or ($r.step | IN("decision", "brief", "rebase", "picked", "blocked")) or ($r.step | stepname)) then .log += [$r] else . end
             | if $r.step == "worktree" and ($r.pid | type) == "number" then .pid = $r.pid | .started = ($r.started // "") else . end
             | if ($r.key | type) == "string" and $r.key != "" then .key = $r.key else . end
             | if ($r | has("url")) then .hasUrl = true | .url = (if ($r.url | type) == "string" then $r.url else "" end) else . end))
-      | . as $k | $ids[] | [., (if $k[.] then $k[.].ended else true end), ($k[.].pid // ""), ($k[.].started // ""), ($k[.].key // ""), ($k[.].hasUrl // false), ($k[.].url // "")] | map(tostring) | join("\u001f")' --args "$@" < "$rd" 2>/dev/null)
+      | . as $k | $ids[]
+      | (if $k[.] then $k[.].log | lateststart else null end) as $b
+      | (if $k[.] then $k[.].log | stepline | stepof(.) else null end) as $rs
+      | [., (if $k[.] then $k[.].ended else true end), ($k[.].pid // ""), ($k[.].started // ""), ($k[.].key // ""), ($k[.].hasUrl // false), ($b.of | stepname // ""), (if $b then $b.finished else "" end), ($rs // ""), ($k[.].url // "")]
+      | map(tostring) | join("\u001f")' --args "$@" < "$rd" 2>/dev/null)
   echo "$o"
 }
 

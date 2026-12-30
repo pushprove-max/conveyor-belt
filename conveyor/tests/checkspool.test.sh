@@ -172,3 +172,88 @@ t_checkspooltraced() {
   grep -qxF 'L inner.sh' "$d/posix" && grep -qxF 'B inner.sh' "$d/posix.calls" \
     || fail "tracer source wrapper did not trace posix dot inner.sh"
 }
+
+# Bug (#4592): a unit test file that passed in checks.sh ran a second time in the same Test step, or was skipped even
+# when the tree changed after checks, when checkfit copied output from an earlier commit, or when checkCommand printed
+# no `-- ok` line. Also verify a retry of another failing file keeps the check-passed why line and writes no cache entry,
+# and that checks-passed alone or beside an empty runner log does not make voidrun() treat a startup failure as a result.
+t_checkspass() {
+  local h
+  setup '[]'
+  packcopy .conveyor/checks.sh conveyor/unit/unit.sh
+  mkdir -p "$R/conveyor/pylib/tests" "$R/conveyor/tests" "$R/bin" || fail "cannot make fixture folders"
+  : > "$R/conveyor/pylib/__init__.py" && : > "$R/conveyor/pylib/u.py" \
+    && printf '%s\n' 'import unittest' 'class U(unittest.TestCase):' '    def test_u(self): self.assertEqual(1, 1)' \
+      > "$R/conveyor/pylib/tests/test_u.py" \
+    && printf '%s\n' 'echo ok' > "$R/conveyor/tests/other.test.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' 'f=$1; echo "$f" >> "$STUB/ran"' \
+      'if [ "$f" = conveyor/tests/other.test.sh ] && [ -e "$STUB/failonce" ]; then rm -f "$STUB/failonce"; echo "FAIL [o]: boom"; exit 1; fi' \
+      'echo "ok ${f##*/}"' > "$R/bin/runfile.sh" \
+    && chmod +x "$R/bin/runfile.sh" \
+    && git -C "$R" add -f conveyor/pylib conveyor/tests bin/runfile.sh || fail "cannot stage unit fixture"
+  tune --arg c 'bash .conveyor/checks.sh' --arg f "STUB=$STUB bash bin/runfile.sh" \
+    '.test.checkCommand = $c | .test.fileCommand = $f | .test.cache = "manifest" | .tests.patterns = ["conveyor/pylib/tests/", "conveyor/tests/"]'
+  fx_wt 'printf "\n" >> conveyor/pylib/tests/test_u.py'
+
+  # D1: single changed unit test file passes in checks.sh, is skipped in tests(), recorded in why and passed.units,
+  # and leaves no entry in the test cache or .rerun.
+  fx_in "treecheck \"$FXWT\" && tests \"$FXWT\" && testrec \"$FXWT\" 0 0 > \"$FXWT.rec\""
+  h=$(git -C "$FXWT" rev-parse HEAD)
+  [ "$RC" = 0 ] && [ ! -s "$STUB/ran" ] \
+    && grep -qxF -- '-- ok conveyor/pylib/tests/test_u.py' "$FXWT.checks/$h"-*.out \
+    && jq -e '.ended == "passed" and .why["conveyor/pylib/tests/test_u.py"] == ["passed in the checks"] and (.ran // []) == []' "$FXWT.rec" >/dev/null \
+    && jq -e '.units == ["conveyor/pylib/tests/test_u.py"]' "$FXWT.passed" >/dev/null \
+    && [ ! -e "$ST/testcache/v1" ] && [ ! -e "$FXWT.rerun" ] \
+    || fail "D1 failed: rc=$RC ran=$(cat "$STUB/ran" 2>/dev/null) test=$(cat "$FXWT.test" 2>/dev/null) rec=$(cat "$FXWT.rec" 2>/dev/null) passed=$(cat "$FXWT.passed" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+
+  # Multi-file with a retry: other.test.sh (a Spine file, not staged by the card so stagedfails() does not block
+  # testagain()) fails once and retries; test_u.py must never run in either attempt, and testrec() must still name
+  # test_u.py under why while passlist() records both files.
+  : > "$STUB/ran"; touch "$STUB/failonce"
+  tune '.test.cardSpine = ["conveyor/tests/other.test.sh"]'
+  fx_in "treecheck \"$FXWT\" && tests \"$FXWT\" && testrec \"$FXWT\" 0 0 > \"$FXWT.rec\""
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/ran")" = $'conveyor/tests/other.test.sh\nconveyor/tests/other.test.sh' ] \
+    && jq -e '.ended == "passed" and .why["conveyor/pylib/tests/test_u.py"] == ["passed in the checks"] and .ran == ["conveyor/tests/other.test.sh"]' "$FXWT.rec" >/dev/null \
+    && jq -e '(.units | sort) == ["conveyor/pylib/tests/test_u.py", "conveyor/tests/other.test.sh"]' "$FXWT.passed" >/dev/null \
+    || fail "retry case failed: rc=$RC ran=$(cat "$STUB/ran" 2>/dev/null) test=$(cat "$FXWT.test" 2>/dev/null) rec=$(cat "$FXWT.rec" 2>/dev/null) passed=$(cat "$FXWT.passed" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+  tune '.test.cardSpine = []'
+
+  # D2: unstaged change after checks alters treeof(), so test_u.py must run in the list.
+  : > "$STUB/ran"; rm -f "$FXWT.rerun"
+  fx_in "treecheck \"$FXWT\" && echo drift >> \"$FXWT/a.txt\" && tests \"$FXWT\" && testrec \"$FXWT\" 0 0 > \"$FXWT.rec\""
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/ran")" = conveyor/pylib/tests/test_u.py ] \
+    && jq -e '(.why["conveyor/pylib/tests/test_u.py"] // null) == null and .ran == ["conveyor/pylib/tests/test_u.py"]' "$FXWT.rec" >/dev/null \
+    || fail "D2 unstaged drift failed: rc=$RC ran=$(cat "$STUB/ran" 2>/dev/null) test=$(cat "$FXWT.test" 2>/dev/null) rec=$(cat "$FXWT.rec" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+
+  # D2: checkfit() copies an earlier commit's check output (<key>.fit), so checkspass() must still run test_u.py.
+  git -C "$FXWT" checkout -q HEAD -- a.txt || fail "cannot restore a.txt"
+  : > "$STUB/ran"; rm -f "$FXWT.rerun"
+  echo mainmove > "$R/b.txt" && git -C "$R" add b.txt && git -C "$R" commit -qm "unrelated main move" || fail "cannot move main"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'treecheck "$FXWT" && git -C "$FXWT" diff --cached --binary HEAD > "$FXWT.p" && git -C "$FXWT" reset -q --hard main && git -C "$FXWT" apply --index "$FXWT.p" && treecheck "$FXWT" && [ -e "$FXWT.checks/$(git -C "$FXWT" rev-parse HEAD)-$(treeof "$FXWT").fit" ] && tests "$FXWT" && testrec "$FXWT" 0 0 > "$FXWT.rec"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/ran")" = conveyor/pylib/tests/test_u.py ] \
+    && jq -e '(.why["conveyor/pylib/tests/test_u.py"] // null) == null and .ran == ["conveyor/pylib/tests/test_u.py"]' "$FXWT.rec" >/dev/null \
+    || fail "D2 checkfit failed: rc=$RC ran=$(cat "$STUB/ran" 2>/dev/null) test=$(cat "$FXWT.test" 2>/dev/null) rec=$(cat "$FXWT.rec" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+
+  # D3: check command printing no `-- ok` line leaves the list unchanged and runs test_u.py.
+  : > "$STUB/ran"; rm -f "$FXWT.rerun"
+  tune '.test.checkCommand = "echo all good"'
+  fx_in "treecheck \"$FXWT\" && tests \"$FXWT\" && testrec \"$FXWT\" 0 0 > \"$FXWT.rec\""
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/ran")" = conveyor/pylib/tests/test_u.py ] \
+    && jq -e '(.why["conveyor/pylib/tests/test_u.py"] // null) == null and .ran == ["conveyor/pylib/tests/test_u.py"]' "$FXWT.rec" >/dev/null \
+    || fail "D3 no -- ok failed: rc=$RC ran=$(cat "$STUB/ran" 2>/dev/null) test=$(cat "$FXWT.test" 2>/dev/null) rec=$(cat "$FXWT.rec" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+
+  # Bug (#4592 E1): checks-passed is loop-written, not a runner log. If testonce() fails before fileeach() logs to
+  # files, or a runner writes an empty log file and exits 1, voidrun() must still report the run as void.
+  : > "$STUB/ran"; rm -f "$FXWT.rerun"
+  tune '.test.checkCommand = "bash .conveyor/checks.sh" | .test.cardSpine = ["conveyor/tests/other.test.sh"]'
+  fx_in "treecheck \"$FXWT\" && testtmpenv() { echo 'no tmp'; return 1; } && { tests \"$FXWT\"; rc=\$?; echo \"\$rc\" > \"$T/$CASE/vrc1\"; voidrun \"$FXWT\" \"\$rc\" > \"$T/$CASE/void1\"; }"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/vrc1")" = 1 ] && [ -s "$FXWT.testlog/checks-passed" ] && [ ! -e "$FXWT.testlog/files" ] \
+    && grep -qF 'the run named no test that failed, only the test command' "$T/$CASE/void1" \
+    || fail "E1 checks-passed without runner log was not void: rc=$RC vrc=$(cat "$T/$CASE/vrc1" 2>/dev/null) void=$(cat "$T/$CASE/void1" 2>/dev/null) test=$(cat "$FXWT.test" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+  : > "$FXWT.testlog/files"
+  fx_in "voidrun \"$FXWT\" 1 > \"$T/$CASE/void2\""
+  [ "$RC" = 0 ] && grep -qF "the runner's logs name no test it ran" "$T/$CASE/void2" \
+    || fail "E1 checks-passed with empty runner log was not void: rc=$RC void=$(cat "$T/$CASE/void2" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+  tune '.test.cardSpine = []'
+}

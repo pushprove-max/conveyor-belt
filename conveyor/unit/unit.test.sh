@@ -44,6 +44,9 @@ cases=$(awk '/^u_[A-Za-z0-9_]*\(\) \{/ { n++ } END { print n }' \
   "$HERE/portable.unit.sh" "$HERE/slots.unit.sh" "$HERE/views.unit.sh")
 PATH="$T/bin:$PATH" TMPDIR=$T/tmp unit conveyor/lib/portable.sh conveyor/lib/slots.sh conveyor/lib/views.sh
 grep -q "^unit: $cases cases of 3 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ ! -e "$T/git.calls" ] \
+  && grep -qx -- '-- ok conveyor/unit/portable.unit.sh' "$T/out" \
+  && grep -qx -- '-- ok conveyor/unit/slots.unit.sh' "$T/out" \
+  && grep -qx -- '-- ok conveyor/unit/views.unit.sh' "$T/out" \
   && echo "ok - changes to portable.sh, slots.sh and views.sh run all three real shell unit files outside Git" \
   || no "unit.sh portable/slots/views: exit $(cat "$T/rc"), git calls: $(cat "$T/git.calls" 2>/dev/null): $(cat "$T/out")"
 [ -z "$(ls -A "$T/tmp")" ] && echo "ok - real shell unit cases leave no temporary folder in TMPDIR" \
@@ -61,6 +64,7 @@ PATH="$T/countbin:$PATH" unit conveyor/lib/pack.sh
 py=$(grep -c '^    def test_' "${HERE%/unit}/pylib/tests/test_fastfit.py")
 unit conveyor/pylib/fastfit.py
 grep -q "^unit: $py cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && grep -qx -- '-- ok conveyor/pylib/tests/test_fastfit.py' "$T/out" \
   && echo "ok - a change to pylib/fastfit.py runs test_fastfit.py's cases" \
   || no "unit.sh conveyor/pylib/fastfit.py (expected $py cases of test_fastfit.py): exit $(cat "$T/rc"): $(cat "$T/out")"
 
@@ -92,6 +96,10 @@ mkdir -p "$T/eng/conveyor/unit" "$T/eng/conveyor/pylib/tests/foreman" "$T/eng/co
 : > "$T/sel.calls"
 PATH="$T/countbin:$PATH" TMPDIR=$T/engtmp engunit conveyor/lib/stray.sh conveyor/unit/unit.sh
 grep -q '^unit: 5 cases of 4 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && grep -qx -- '-- ok conveyor/unit/alpha.unit.sh' "$T/out" \
+  && grep -qx -- '-- ok conveyor/unit/beta.unit.sh' "$T/out" \
+  && grep -qx -- '-- ok conveyor/pylib/tests/test_ok.py' "$T/out" \
+  && grep -qx -- '-- ok conveyor/pylib/tests/foreman/test_fm.py' "$T/out" \
   && [ -z "$(ls -A "$T/engtmp")" ] && ! grep -qx 'awk' "$T/sel.calls" && ! grep -qx 'grep' "$T/sel.calls" \
   && (( $(wc -l < "$T/sel.calls") <= 2 )) \
   && echo "ok - a change to unit.sh short-circuits selection and runs every unit file with isolation and temp cleanup" \
@@ -158,6 +166,7 @@ grep -Eq '^unit: 1 cases of 1 unit files, 0 failed, [1-9][0-9]{3,} ms$' "$T/out"
 engunit conveyor/pylib/bad.py
 [ "$(cat "$T/rc")" = 1 ] && grep -qx 'FAIL conveyor/pylib/tests/test_bad.py test_off: AssertionError: 1 != 2' "$T/out" \
   && grep -qx "FAIL conveyor/pylib/tests/test_bad.py test_raises: KeyError: 'k'" "$T/out" \
+  && ! grep -q '^-- ok ' "$T/out" \
   && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
   && echo "ok - a failed and a raising Python case are named, and the runner exits 1" \
   || no "unit.sh conveyor/pylib/bad.py: exit $(cat "$T/rc"): $(cat "$T/out")"
@@ -176,7 +185,29 @@ engunit conveyor/pylib/stray.py
 engunit conveyor/lib/bad.sh
 [ "$(cat "$T/rc")" = 1 ] && grep -qx 'FAIL conveyor/unit/bad.unit.sh u_fail: boom' "$T/out" \
   && grep -qx 'FAIL conveyor/unit/bad.unit.sh u_nonzero: exited non-zero with no output' "$T/out" \
+  && ! grep -q '^-- ok ' "$T/out" \
   && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
   && echo "ok - failed shell unit cases are named and the runner exits 1" \
   || no "unit.sh conveyor/lib/bad.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: unit.sh printed `-- ok` for a file with 0 cases or all skipped cases, letting the Test step skip a zero-case
+# test file instead of catching it with zerotests.sh.
+printf '%s\n' '# unit: conveyor/lib/empty.sh' > "$T/eng/conveyor/unit/empty.unit.sh" \
+  && printf '%s\n' 'import unittest' 'class E(unittest.TestCase): pass' > "$T/eng/conveyor/pylib/tests/test_empty.py" \
+  && printf '%s\n' 'import unittest' 'class S(unittest.TestCase):' '    @unittest.skip("off")' \
+    '    def test_s(self): pass' > "$T/eng/conveyor/pylib/tests/test_allskip.py" \
+  && printf '%s\n' 'import unittest' 'class P(unittest.TestCase):' '    @unittest.skip("off")' \
+    '    def test_s(self): pass' '    def test_ok(self): pass' > "$T/eng/conveyor/pylib/tests/test_partskip.py" \
+  || no "the empty/skip unit fixtures could not be made"
+engunit conveyor/unit/empty.unit.sh conveyor/pylib/tests/test_allskip.py conveyor/pylib/tests/test_partskip.py
+[ "$(cat "$T/rc")" = 0 ] \
+  && ! grep -qx -- '-- ok conveyor/unit/empty.unit.sh' "$T/out" \
+  && ! grep -qx -- '-- ok conveyor/pylib/tests/test_allskip.py' "$T/out" \
+  && grep -qx -- '-- ok conveyor/pylib/tests/test_partskip.py' "$T/out" \
+  && echo "ok - unit.sh emits -- ok only when at least one non-skipped case passed" \
+  || no "unit.sh empty/skip files: exit $(cat "$T/rc"): $(cat "$T/out")"
+engunit conveyor/pylib/tests/test_empty.py
+[ "$(cat "$T/rc")" = 1 ] && ! grep -q '^-- ok ' "$T/out" \
+  && echo "ok - a 0-case Python unit file fails without emitting -- ok" \
+  || no "unit.sh test_empty.py: exit $(cat "$T/rc"): $(cat "$T/out")"
 exit $rc

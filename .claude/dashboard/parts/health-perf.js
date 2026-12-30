@@ -126,10 +126,10 @@
     const attrs = { preserveAspectRatio: 'none', 'aria-label': `${label}: ${have.length ? have.map(f).join(', ') : 'no readings yet'}` };
     return line(vals, attrs) || s('svg', { viewBox: '0 0 100 28', class: 'spark', role: 'img', ...attrs });
   }
-  const CLIS = [['claude', 'Claude'], ['codex', 'Codex']];
-  // The CLI with the most sessions in the reading (Claude on a tie), or null with none.
-  const main = (d) => CLIS.map(([k]) => k).filter((k) => obj(d.ai[k])).sort((a, b) => (Number(d.ai[b].sessions) || 0) - (Number(d.ai[a].sessions) || 0))[0] || null;
-  const ofMain = (d, key) => { const k = main(d); return k ? d.ai[k][key] : null; };
+  const CLIS = [['claude', 'Claude'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['antigravity', 'Antigravity']];
+  // The CLI with the most sessions in the reading (Claude on a tie), or null with none; prefers CLIs that have key.
+  const main = (d, key) => CLIS.map(([k]) => k).filter((k) => obj(d.ai[k]) && (!key || num(d.ai[k][key]))).sort((a, b) => (Number(d.ai[b].sessions) || 0) - (Number(d.ai[a].sessions) || 0))[0] || null;
+  const ofMain = (d, key) => { const k = main(d, key); return k ? d.ai[k][key] : null; };
   const pair = (u) => (obj(u) && (num(u.used) || num(u.total)) ? `${f(u.used)} / ${f(u.total)} GB` : NONE);
   const retries = (r) => (obj(r) ? ['429', '529'].map((c) => `${c}: ${f(r[c])}`).join(', ') : NONE);
   // The AI and pipeline readings over time, each {ai, pipeline} with its time t (seconds since 1970): on Live, the
@@ -150,15 +150,21 @@
     const pts = host(d), P = (fn) => pts.map(fn), G = (fn) => got(d).map(fn).filter(num);
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, pipe = d.pipeline;
     const tmp = obj(d.tmpfsGB), slots = obj(pipe.testSlots) ? pipe.testSlots : null;
-    const ai = (fn) => CLIS.filter(([k]) => obj(d.ai[k])).map(([k, name]) => `${name}: ${fn(d.ai[k])}`);
+    const ai = (has, fn) => {
+      const present = CLIS.filter(([k]) => obj(d.ai[k]));
+      const lines = present.filter(([k]) => has(d.ai[k])).map(([k, name]) => `${name}: ${fn(d.ai[k])}`);
+      const unmeasured = present.filter(([k]) => !has(d.ai[k])).map(([, name]) => name);
+      if (unmeasured.length) lines.push(`Not measured: ${unmeasured.join(', ')}`);
+      return lines;
+    };
     return [
       ['cpu', 'CPU & forks/s', u(sum(cpu.user, cpu.sys), '%'), [`${u(d.forksPerSec, ' forks/s')}`, `${u(cpu.iowait, '%')} I/O wait`], P((p) => sum(p.usr, p.sys))],
       ['mem', tmp ? 'Memory & /tmp' : 'Memory & Swap', pair(d.ramGB), [`${tmp ? '/tmp' : 'Swap'} ${pair(tmp ? d.tmpfsGB : d.swapGB)}`], P((p) => p.ram)],
       ['disk', 'Disk I/O', u(sum(disk.readMBps, disk.writeMBps), ' MB/s'), [`${u(disk.readMBps, ' MB/s')} read, ${u(disk.writeMBps, ' MB/s')} write`, `${u(disk.freePct, '%')} free`], P((p) => sum(p.rd, p.wr))],
       ['ai', 'AI Provider Speed', u(ofMain(d, 'outputTokPerSec'), ' tok/s'),
-        ai((c) => `${u(c.outputTokPerSec, ' tok/s')}, TTFT ${u(c.ttftSec, ' s')}, retries ${retries(c.retries)}`), G((x) => ofMain(x, 'outputTokPerSec'))],
+        ai((c) => num(c.outputTokPerSec) || num(c.ttftSec), (c) => `${u(c.outputTokPerSec, ' tok/s')}, TTFT ${u(c.ttftSec, ' s')}${obj(c.retries) ? `, retries ${retries(c.retries)}` : ''}`), G((x) => ofMain(x, 'outputTokPerSec'))],
       ['cache', 'Cache & Context', u(ofMain(d, 'cacheHitPct'), '% hit'),
-        ai((c) => `${u(c.cacheHitPct, '% hit')}, peak ${u(c.peakContextTokens, ' tokens')}, ${u(c.autoCompactions, ' compactions')}`), G((x) => ofMain(x, 'cacheHitPct'))],
+        ai((c) => num(c.cacheHitPct) || num(c.peakContextTokens) || num(c.autoCompactions), (c) => `${u(c.cacheHitPct, '% hit')}, peak ${u(c.peakContextTokens, ' tokens')}${num(c.autoCompactions) ? `, ${u(c.autoCompactions, ' compactions')}` : ''}`), G((x) => ofMain(x, 'cacheHitPct'))],
       ['slots', 'Hooks & Test Slots', u(pipe.hookMs, ' ms'), ['median hook time', `Test slots ${slots ? `${f(slots.active)} / ${f(slots.max)}` : NONE}`, `Slot wait ${u(pipe.slotWaitSec, ' s')}`],
         G((x) => x.pipeline.hookMs)],
     ];
@@ -397,5 +403,5 @@
     box.append(grid, callouts(ctx, S.data, button, tune), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
-  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el, records) => view(ctx, el, shared, records), leave, stop, wake, anomalies, waits }));
+  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el, records) => view(ctx, el, shared, records), leave, stop, wake, anomalies, waits, tiles }));
 })();

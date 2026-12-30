@@ -3,6 +3,7 @@
 // mobile passive attach, cursor polling, safe-DOM Markdown/diffs/diagrams, and inline images/lightbox.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,7 +199,7 @@ test('mobile 390px Chat shows compact toggle, hides touch bar, and attaches pass
 test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden, refreshes on return, and merges/resets', async () => {
   const session = sessionRow({ id: 'ct-poll', agentState: 'working', chatSupported: true });
   const replies = [
-    { cursor: 'c1', reset: false, events: [{ id: 't1', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'a.js' }, status: 'pending' }] },
+    { cursor: 'c1', reset: false, events: [{ id: 't1', kind: 'tool', rev: 1, tool: 'read_file', stepKind: 'read', label: 'Read a.js', input: { Path: 'a.js' }, status: 'pending' }] },
     // Bug E2: incremental rev-2 tool completion omits tool/input (matching _merge_tool_event); merge must preserve rev-1 metadata.
     { cursor: 'c2', reset: false, events: [{ id: 't1', kind: 'tool', rev: 2, tool: '', input: null, output: 'ok', status: 'ok' }] },
     { cursor: 'c3', reset: true, events: [{ id: 'm1', kind: 'assistant', rev: 1, text: 'reset transcript' }] },
@@ -272,13 +273,15 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
       text: "Check '/tmp/conveyor-term-uploads/ct-md/my shot.png'",
     },
     { id: 'th1', kind: 'thinking', rev: 1, durationSec: 5, text: 'Comparing transcript formats\nline two' },
-    { id: 'tl1', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'src/a.js' }, status: 'ok' },
-    { id: 'tl2', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'src/b.js' }, status: 'ok' },
+    { id: 'tl1', kind: 'tool', rev: 1, tool: 'read_file', stepKind: 'read', label: 'Read a.js', input: { Path: 'src/a.js' }, status: 'ok' },
+    { id: 'tl2', kind: 'tool', rev: 1, tool: 'read_file', stepKind: 'read', label: 'Read b.js', input: { Path: 'src/b.js' }, status: 'ok' },
     {
       id: 'tl3',
       kind: 'tool',
       rev: 1,
       tool: 'edit_file',
+      stepKind: 'edit',
+      label: 'Edited a.js',
       input: { Path: 'src/a.js', Target: 'oldLine()', Replacement: 'newLine()\nextraLine()' },
       status: 'ok',
     },
@@ -288,6 +291,8 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
       kind: 'tool',
       rev: 1,
       tool: 'apply_patch',
+      stepKind: 'edit',
+      label: 'Edited p.js',
       input: '*** Begin Patch\n*** Update File: src/p.js\n@@\n-before\n+after1\n+after2\n*** End Patch',
       status: 'ok',
     },
@@ -296,10 +301,12 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
       kind: 'tool',
       rev: 1,
       tool: 'MultiEdit',
+      stepKind: 'edit',
+      label: 'Edited m.js',
       input: { file_path: 'src/m.js', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p\nq', new_string: 'r' }] },
       status: 'ok',
     },
-    { id: 'tl4', kind: 'tool', rev: 1, tool: 'run_command', input: { CommandLine: 'npm test' }, output: 'ok', status: 'ok' },
+    { id: 'tl4', kind: 'tool', rev: 1, tool: 'run_command', stepKind: 'run', label: 'npm test', input: { CommandLine: 'npm test' }, output: 'ok', status: 'ok' },
     {
       id: 'a1',
       kind: 'assistant',
@@ -1107,13 +1114,13 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     { id: 'u2', kind: 'user', rev: 1, text: 'Why did <task-notification> show up?' },
     { id: 'm-empty', kind: 'meta', rev: 1, metaType: 'system', text: '' },
     { id: 'a1', kind: 'assistant', rev: 1, text: 'Checking now.' },
-    { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
-    { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
+    { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Search tags', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
+    { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Check hooks', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
     { id: 'th-empty', kind: 'thinking', rev: 1, text: '   ' },
     { id: 'a-blank', kind: 'assistant', rev: 1, text: '\n\n' },
-    { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
-    { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
-    { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
+    { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Inspect images', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
+    { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Verify fail', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
+    { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', stepKind: 'run', label: 'Run unit tests', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
     { id: 'm-notif', kind: 'meta', rev: 1, metaType: 'task-notification', text: 'Background command "Prep" completed (exit code 0)' },
     { id: 'm-hook', kind: 'meta', rev: 1, metaType: 'hook', text: 'Stop hook feedback', detail: 'Fix lint finding' },
     { id: 'a2', kind: 'assistant', rev: 1, text: 'Done.' },
@@ -1709,6 +1716,11 @@ test('composer grows to 8 lines, caps at 40% visualViewport and scrolls, keeps t
     assert.equal(input.style.height, '', 'after send, box returns to first height');
     assert.equal(input.style.overflowY, 'hidden');
 
+    // Emit a newer idle state after the accepted send so Cmd+Enter sends instead of queuing.
+    page.sockets[0].open();
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
+
     // Desktop Enter sends and Shift+Enter does not; Ctrl+Enter and Cmd+Enter also send; Stop shows (Esc).
     assert.equal(input.getAttribute('enterkeyhint'), null);
     assert.equal(doc.querySelector('.chat-stop-btn').textContent, 'Stop (Esc)');
@@ -1797,6 +1809,11 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     await settle();
     assert.deepEqual(sent, [{ text: 'first\nsecond', attachments: [], paneId: '%8' }]);
 
+    // Emit a newer idle state (working -> idle) so Ctrl+Enter sends instead of queuing.
+    page.adapters[0].emitProgramStatus({ state: 'working', label: 'working' });
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
+
     // Ctrl+Enter sends on touch even with IME guard intact.
     input.value = 'ctrl\nmsg';
     input.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -1809,6 +1826,11 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     await settle();
     assert.equal(ctrlEnter.defaultPrevented, true);
     assert.deepEqual(sent[1], { text: 'ctrl\nmsg', attachments: [], paneId: '%8' });
+
+    // Emit a newer idle state (working -> idle) so Cmd+Enter sends instead of queuing.
+    page.adapters[0].emitProgramStatus({ state: 'working', label: 'working' });
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
 
     // Cmd+Enter also sends on touch.
     input.value = 'cmd\nmsg';
@@ -2471,7 +2493,9 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
     // Poll with empty events keeps pending bubble and schedules 500 ms polls (capped at 20).
     let fastPolls = 0;
     for (let i = 0; i < 24; i += 1) {
-      const pending = timers.timers.find((t) => !t.cleared && !t.ran);
+      const pending = timers.timers
+        .filter((t) => !t.cleared && !t.ran)
+        .sort((a, b) => a.ms - b.ms)[0];
       if (!pending) break;
       if (pending.ms === 500) fastPolls += 1;
       timers.flush(pending.ms);
@@ -2481,6 +2505,11 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
     assert.equal(fastPolls, 20, 'fast polling must cap at 20 polls (10 s) when message does not arrive');
     const lastTimer = [...timers.timers].reverse().find((t) => !t.cleared && !t.ran);
     assert.equal(lastTimer.ms, 5000, 'after 20 fast polls, normal idle poll pace must resume');
+
+    // In real time, 20 x 0.5 s fast polls plus 4 x 5 s idle polls exceeds the 10 s post-send working window.
+    for (const t of timers.timers) {
+      if (!t.cleared && !t.ran && t.ms === 10000) { t.ran = true; t.fn(); }
+    }
 
     // Now the matching message arrives with CLI wrappers; it replaces the pending bubble with never two.
     emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: '<system-reminder>meta</system-reminder>\nok' }];
@@ -2903,6 +2932,934 @@ test('height changes keep tail-follow pinned even with a 1 px upward scroll even
     roCb();
     assert.equal(stream.dataset.tailFollow, '0');
     assert.equal(st, 500, 'scrolled-up reader must keep their place on resize');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4571 D1): userEventMatchesPending checked strict equality, so a CLI prefix
+// (like terminal query garbage or a Term draft) left both the transcript bubble with its picture
+// and the dimmer pending bubble.
+test('prefixed user event with picture replaces pending bubble, respects knownUserIds, order, and media-only sends', async () => {
+  const prefix = '?62;4;9;22c>0;276;0c?2026;2$y';
+  let pollN = 0;
+  let emitNext = [];
+  const sessions = [sessionRow({ id: 'ct-pfx', cli: 'claude', label: 'pfx', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        if (pollN === 1) {
+          return jsonResp({
+            source: 'claude', paneId: '%1', cursor: 'c1', reset: false,
+            events: [{ id: 'u0', kind: 'user', rev: 1, text: `${prefix}check this` }],
+          });
+        }
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      w.DASH_TERM_UPLOAD = {
+        MAX_UPLOAD_FILES: 20,
+        stageChatFiles: async (_id, files, opts) => {
+          opts.onStage(files.map((f) => ({ path: `/tmp/up/${f.name}`, name: f.name, type: f.type, size: f.size })), [], false);
+        },
+      };
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-pfx"]').click();
+    await settle();
+    await settle();
+
+    // Stage image and send "check this"; prior u0 (already prefixed) must not match.
+    const fileInput = doc.querySelector('.chat-attach-input');
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [new w.File(['x'], 'shot.png', { type: 'image/png' })] });
+    fileInput.dispatchEvent(new w.Event('change'));
+    await settle();
+    const input = doc.querySelector('.chat-input');
+    input.value = 'check this';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'prior u0 logged before send must not match');
+
+    // New user event with prefix + picture replaces the pending bubble and keeps the full prefixed text.
+    emitNext = [{
+      id: 'u1', kind: 'user', rev: 1,
+      text: `${prefix}check this\n[Image: source: /tmp/up/shot.png]`,
+      images: [{ ref: 'r1', mime: 'image/png', name: 'shot.png' }],
+    }];
+    // Trigger poll by clicking Send? Wait: use fake timers or direct reconcile check.
+    // Re-check through real pending API with the exact DOM-created state by advancing the poll via visibility toggle.
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'prefixed user event must clear pending bubble');
+    const bubbles = [...doc.querySelectorAll('.chat-ububble')];
+    assert.equal(bubbles.length, 2, 'must leave u0 and one transcript bubble u1');
+    assert.equal(bubbles[1].dataset.evId, 'u1');
+    assert.ok(bubbles[1].querySelector('img'), 'u1 must keep its picture');
+    assert.ok(bubbles[1].textContent.includes(`${prefix}check this`), 'u1 must keep the full logged text including prefix');
+
+    // Pure rule checks: media-only with prefix, in-order matching, and single consumption.
+    const P = w.DASH_TERM_CHAT_PENDING;
+    assert.equal(
+      P.userEventMatchesPending(
+        { id: 'm1', kind: 'user', text: `${prefix}\n'/tmp/up/only.png'` },
+        { text: '', attachments: [{ path: '/tmp/up/only.png' }] },
+      ),
+      true,
+      'media-only send must match prefixed event containing its uploaded path',
+    );
+    assert.equal(
+      P.userEventMatchesPending(
+        { id: 'm2', kind: 'user', text: 'unrelated text', images: [{ ref: 'r2', mime: 'image/png' }] },
+        { text: '', attachments: [{ path: '/tmp/up/only.png' }] },
+      ),
+      false,
+      'media-only send must not match an unrelated message with a different image',
+    );
+
+    const chat = {
+      events: [
+        { id: 'e0', kind: 'user', text: 'beta' },
+        { id: 'e1', kind: 'user', text: 'alpha' },
+      ],
+      pending: [
+        { id: 'p1', text: 'alpha', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'beta', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(chat), true);
+    assert.deepEqual(Array.from(chat.pending, (p) => p.id), ['p2'], 'beta must not match before alpha consumes e1 in order');
+    assert.equal(chat.pending[0].knownUserIds.has('e0'), true, 'events before matched e1 must be marked known on later sends');
+    assert.equal(chat.pending[0].knownUserIds.has('e1'), true, 'consumed event id must be marked known on remaining sends');
+    // Second poll with no new events must not match p2 against e0 out of order.
+    assert.equal(P.reconcilePending(chat), false, 'later poll must not clear p2 against earlier e0');
+    assert.deepEqual(Array.from(chat.pending, (p) => p.id), ['p2'], 'p2 must remain pending until a user event after e1 arrives');
+    chat.events.push({ id: 'e2', kind: 'user', text: 'beta' });
+    assert.equal(P.reconcilePending(chat), true, 'new event after e1 must clear p2');
+    assert.equal(chat.pending.length, 0);
+
+    // An unmatched send before a matched send keeps earlier unconsumed events eligible, while later sends do not.
+    const midChat = {
+      events: [
+        { id: 'e0', kind: 'user', text: 'beta' },
+        { id: 'e1', kind: 'user', text: 'alpha' },
+      ],
+      pending: [
+        { id: 'p0', text: 'missing', attachments: [], knownUserIds: new Set() },
+        { id: 'p1', text: 'alpha', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'beta', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(midChat), true);
+    assert.deepEqual(Array.from(midChat.pending, (p) => p.id), ['p0', 'p2']);
+    assert.equal(midChat.pending[0].knownUserIds.has('e0'), false, 'earlier unmatched send may still match earlier unconsumed e0');
+    assert.equal(midChat.pending[0].knownUserIds.has('e1'), true, 'earlier unmatched send must not steal consumed e1');
+    assert.equal(midChat.pending[1].knownUserIds.has('e0'), true, 'later send must not match e0 before p1 match e1');
+    assert.equal(midChat.pending[1].knownUserIds.has('e1'), true, 'later send must not reuse consumed e1');
+    assert.equal(P.reconcilePending(midChat), false, 'later poll must not clear p2 out of order');
+    assert.deepEqual(Array.from(midChat.pending, (p) => p.id), ['p0', 'p2']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4571 D3): reconcilePending matched only one pending send per user event, so when
+// the CLI joined two or more consecutive sends into one event, earlier pending bubbles stayed stuck.
+test('combined consecutive sends clear all matching pending bubbles without over-clearing or crossing knownUserIds', async () => {
+  let emitNext = [];
+  let pollN = 0;
+  const sessions = [sessionRow({ id: 'ct-comb', cli: 'claude', label: 'comb', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const pollNow = async () => {
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      await settle();
+      await settle();
+    };
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-comb"]').click();
+    await settle();
+    await settle();
+
+    // Send two messages before poll delivers them joined into one event with a prefix.
+    const input = doc.querySelector('.chat-input');
+    for (const msg of ['first', 'second']) {
+      input.value = msg;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+    }
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2);
+
+    emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: 'draft first\nsecond' }];
+    await pollNow();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'combined event must clear both pending bubbles');
+    assert.equal(doc.querySelectorAll('.chat-ububble').length, 1);
+
+    // Pure rule checks for 3-send combine with attachments, duplicate ok/ok, and knownUserIds boundary.
+    const P = w.DASH_TERM_CHAT_PENDING;
+    const threeChat = {
+      events: [{ id: 'e3', kind: 'user', text: "one\n'/tmp/up/a.png'\ntwo three\n'/tmp/up/c.png'" }],
+      pending: [
+        { id: 'p1', text: 'one', attachments: [{ path: '/tmp/up/a.png' }], knownUserIds: new Set() },
+        { id: 'p2', text: 'two', attachments: [], knownUserIds: new Set() },
+        { id: 'p3', text: 'three', attachments: [{ path: '/tmp/up/c.png' }], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(threeChat), true);
+    assert.equal(threeChat.pending.length, 0, 'three consecutive sends in one event must all clear');
+    assert.equal(threeChat.fastPollUntil, 0);
+
+    const dupOne = {
+      events: [{ id: 'd1', kind: 'user', text: 'ok' }],
+      pending: [
+        { id: 'p1', text: 'ok', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'ok', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(dupOne), true);
+    assert.deepEqual(Array.from(dupOne.pending, (p) => p.id), ['p2'], 'single "ok" must clear only one of two duplicate pending sends');
+
+    const dupBoth = {
+      events: [{ id: 'd2', kind: 'user', text: 'ok\nok' }],
+      pending: [
+        { id: 'p1', text: 'ok', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'ok', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(dupBoth), true);
+    assert.equal(dupBoth.pending.length, 0, 'combined "ok\\nok" must clear both duplicate pending sends');
+
+    const boundary = {
+      events: [{ id: 'old', kind: 'user', text: 'pre\npost' }],
+      pending: [
+        { id: 'p1', text: 'pre', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'post', attachments: [], knownUserIds: new Set(['old']) },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(boundary), false, 'event known to p2 must not combine p1 and p2');
+    assert.equal(boundary.pending.length, 2);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4571 D4): an accepted send with no transcript match stayed dimmed forever
+// instead of clearing after the next agent turn ends and post-turn reconciliation runs.
+test('unmatched accepted bubble clears after next turn ends and post-turn poll reconciles (including queued dispatch and in-flight send)', async () => {
+  let pollN = 0;
+  let emitNext = [];
+  let deferSend = false;
+  let resolveSend = null;
+  let deferPoll = false;
+  let resolvePoll = null;
+  const sessions = [sessionRow({ id: 'ct-exp', cli: 'claude', label: 'exp', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        const out = emitNext;
+        emitNext = [];
+        const resp = jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+        if (deferPoll) {
+          deferPoll = false;
+          return new Promise((res) => { resolvePoll = () => res(resp); });
+        }
+        return resp;
+      }],
+      onSend: () => {
+        if (deferSend) {
+          deferSend = false;
+          return new Promise((res) => { resolveSend = () => res(jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' })); });
+        }
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-exp"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const sendText = (text) => {
+      const input = doc.querySelector('.chat-input');
+      input.value = text;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+    };
+    const pollNow = async () => {
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      await settle();
+      await settle();
+    };
+
+    // Subcase A: in-flight (not yet accepted) send is not cleared when a turn ends before acceptance.
+    deferSend = true;
+    sendText('inflight');
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'unaccepted send must not clear on turn end');
+
+    // Accept after that turn ended -> stays until the NEXT turn ends.
+    resolveSend();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'send accepted after turn end must stay while idle');
+
+    // Subcase B: next turn starts (still visible) then ends with no match -> clears after post-turn poll.
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'accepted send must stay while turn is working');
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'unmatched accepted send must clear after next turn ends');
+
+    // Subcase C: matching event delivered in the post-turn poll replaces the pending bubble instead of dropping it.
+    sendText('arrives-at-end');
+    await settle();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: 'arrives-at-end' }];
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u1"]').length, 1, 'event delivered with turn end must reconcile');
+
+    // Subcase D: turn end while a poll is already in flight waits for a fresh post-turn poll before clearing.
+    sendText('late');
+    await settle();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    deferPoll = true;
+    await pollNow();
+    const resolveStalePoll = resolvePoll;
+    resolvePoll = null;
+    assert.ok(resolveStalePoll, 'deferred poll must be in flight');
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    emitNext = [{ id: 'u2', kind: 'user', rev: 1, text: 'late' }];
+    deferPoll = true;
+    resolveStalePoll();
+    await settle();
+    await settle();
+    const resolvePostTurnPoll = resolvePoll;
+    resolvePoll = null;
+    assert.ok(resolvePostTurnPoll, 'post-turn poll must be in flight after stale poll finishes');
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'pending bubble must stay visible after stale poll finishes');
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u2"]').length, 0, 'u2 must not appear before post-turn poll completes');
+    resolvePostTurnPoll();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u2"]').length, 1, 'must wait for post-turn poll before clearing');
+
+    // Subcase E: unmatched accepted bubble clears even when a queued follow-up dispatches on the same turn ending.
+    sendText('ghost');
+    await settle();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    sendText('next-queued');
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-queue-row').length, 1);
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    const pendingBubbles = [...doc.querySelectorAll('.chat-ububble-pending')];
+    assert.equal(pendingBubbles.length, 1, 'ghost must clear while newly dispatched next-queued stays pending');
+    assert.match(pendingBubbles[0].textContent, /next-queued/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4572): renderer guessed step kinds/labels from tool names, kept spinning when turnEnded was true,
+// showed fallback raw input when output was empty, or omitted code on Codex Script steps.
+test('Chat renderer uses reader stepKind/label directly, stops spinner when turn ended, and opens Codex Script to code', async () => {
+  const events = [
+    { id: 'u1', kind: 'user', rev: 1, text: 'Fix the build' },
+    { id: 't-read', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'read', label: 'Read app.py', status: 'ok', output: '' },
+    { id: 't-search', kind: 'tool', rev: 2, tool: 'custom', stepKind: 'search', label: 'Searched needle', status: 'ok', output: 'line 1' },
+    { id: 't-agent', kind: 'tool', rev: 2, tool: 'custom', stepKind: 'agent', label: 'Started agent Reviewer', status: 'ok', output: '' },
+    {
+      id: 't-script',
+      kind: 'tool',
+      rev: 2,
+      tool: 'exec',
+      stepKind: 'run',
+      label: 'Script: read_file, exec_command',
+      input: 'await tools.read_file({ path: "a" });\nawait tools.exec_command({ cmd: "ls" });',
+      output: 'ok-out',
+      status: 'ok',
+    },
+    { id: 't-end', kind: 'tool', rev: 1, tool: 'run_command', stepKind: 'run', label: 'echo hi', status: 'pending', output: null },
+    { id: 'm-cp', kind: 'meta', rev: 1, metaType: 'compacted', text: 'Conversation shortened', detail: 'Earlier checks passed.' },
+  ];
+  const session = sessionRow({ id: 'ct-4572', agentState: 'idle', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4572"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    // Renderer trusts reader stepKind (not tool='Bash') and never spins when turnEnded (idle).
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'ended turn must not spin');
+    const fold = stream.querySelector('details.chat-run-fold');
+    assert.equal(
+      fold.querySelector('.chat-run-label').textContent,
+      'Read 1 file, ran 2 commands, searched once, started 1 agent',
+    );
+    const steps = [...fold.querySelectorAll('.chat-step')];
+    assert.deepEqual(
+      steps.map((s) => s.querySelector('.chat-step-label').textContent),
+      ['Read app.py', 'Searched needle', 'Started agent Reviewer', 'Script: read_file, exec_command', 'echo hi'],
+    );
+    assert.equal(steps[0].querySelector('pre'), null, 'empty output must not render fallback input');
+    assert.equal(steps[4].querySelector('pre'), null, 'ended step with no output must render no output box');
+    const scriptPres = [...steps[3].querySelectorAll('pre')].map((p) => p.textContent);
+    assert.equal(scriptPres.length, 2, 'Codex Script step opens to code plus output');
+    assert.match(scriptPres[0], /tools\.exec_command/);
+    assert.equal(scriptPres[1], 'ok-out');
+    const cpFold = stream.querySelector('details.chat-meta-fold');
+    assert.equal(cpFold.open, false);
+    assert.equal(cpFold.querySelector('summary').textContent, 'Conversation shortened');
+    assert.equal(cpFold.querySelector('pre').textContent, 'Earlier checks passed.');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4572 E1/E5/E7): live turn completion and dead sessions left pending steps spinning,
+// question cards branched on AskUserQuestion, and OpenCode/Antigravity edit diffs returned null.
+test('Live turnEnd and dead session stop spinner, question cards share one heading, and edit diffs match all CLIs', async () => {
+  const events = [
+    { id: 't1', kind: 'tool', rev: 1, tool: 'run_command', stepKind: 'run', label: 'npm test', status: 'pending', output: null },
+    { id: 'p-cl', kind: 'prompt', rev: 1, promptId: 'pc', tool: 'AskUserQuestion', text: 'Q1?' },
+    { id: 'p-cx', kind: 'prompt', rev: 1, promptId: 'px', tool: 'request_user_input', text: 'Q2?' },
+    { id: 'p-oc', kind: 'prompt', rev: 1, promptId: 'po', tool: 'question', text: 'Q3?' },
+    { id: 'p-ag', kind: 'prompt', rev: 1, promptId: 'pa', tool: 'ask_question', text: 'Q4?' },
+    { id: 'e-oc', kind: 'tool', rev: 2, tool: 'edit', stepKind: 'edit', label: 'Edited a.js', status: 'ok',
+      input: { filePath: '/repo/a.js', oldString: 'old1', newString: 'new1' }, output: '' },
+    { id: 'e-ag', kind: 'tool', rev: 2, tool: 'replace_file_content', stepKind: 'edit', label: 'Edited b.js', status: 'ok',
+      input: { TargetFile: '/repo/b.js', TargetContent: 'old2', ReplacementContent: 'new2' }, output: '' },
+    { id: 'e-agm', kind: 'tool', rev: 2, tool: 'multi_replace_file_content', stepKind: 'edit', label: 'Edited c.js', status: 'ok',
+      input: { TargetFile: '/repo/c.js', ReplacementChunks: [{ TargetContent: 'old3', ReplacementContent: 'new3' }] }, output: '' },
+    { id: 'e-ocp', kind: 'tool', rev: 2, tool: 'patch', stepKind: 'edit', label: 'Edited d.js', status: 'ok',
+      input: { patchText: '*** Update File: d.js\n@@\n-old4\n+new4' }, output: '' },
+  ];
+  const session = sessionRow({ id: 'ct-4572-live', agentState: 'working', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4572-live"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    const stream = doc.querySelector('.chat-stream');
+    // Initially working: t1 spins.
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 1);
+
+    // E5: all four CLIs share the exact heading "Question".
+    const headings = [...stream.querySelectorAll('.chat-prompt .chat-fold-sum')].map((el) => el.textContent);
+    assert.deepEqual(headings, ['Question', 'Question', 'Question', 'Question']);
+
+    // E7: OpenCode oldString/newString, Antigravity TargetContent/ReplacementContent, ReplacementChunks, and patchText render diffs.
+    const md = w.DASH_TERM_CHAT_MD;
+    for (const ev of events.slice(5)) {
+      const diff = md.extractTextDiff(ev);
+      assert.ok(diff && diff.added === 1 && diff.removed === 1, `expected diff for ${ev.id}`);
+    }
+
+    // E1: transition working -> idle with no new events stops the spinner via syncAgentState + groupSig.
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    await settle();
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'idle turn must stop spinner immediately');
+
+    // E1: dead session helper reports turnEnded true even when resolveSessionAgentStatus returns null.
+    assert.equal(w.DASH_TERM_CHAT_RUN.isTurnEnded({ dead: true }, { status: 'exited' }, null), true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D3): a multiline Claude message wrapped in <pasted_content id="..."> stayed
+// tagged in the transcript and left its dimmer pending sent bubble behind.
+test('normalized multiline Claude transcript replaces matching pending sent bubble', async () => {
+  const multiline = 'line 1\nline 2\nline 3';
+  let pollN = 0;
+  let emitNext = [];
+  const sessions = [sessionRow({ id: 'ct-paste', cli: 'claude', label: 'paste', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-paste"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    input.value = multiline;
+    input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'sent multiline message starts pending');
+
+    // Normalize a real Claude 2.1.358 <pasted_content> record through dashboard_server_term_chat_norm.py.
+    const scriptsDir = path.join(HERE, '..');
+    const rawRec = {
+      type: 'user',
+      uuid: 'p1',
+      message: {
+        content: `<pasted_content id="6b5e">${multiline}</pasted_content id="6b5e">`,
+      },
+    };
+    const normEvents = JSON.parse(execFileSync('python3', [
+      '-c',
+      'import json, sys, tempfile\n'
+      + 'from pathlib import Path\n'
+      + 'sys.path.insert(0, sys.argv[1])\n'
+      + 'import dashboard_server_term_chat_norm as norm\n'
+      + 'rec = json.loads(sys.stdin.read())\n'
+      + 'with tempfile.TemporaryDirectory() as td:\n'
+      + '    proj = Path(td) / "projects" / "-tmp-repo"\n'
+      + '    proj.mkdir(parents=True)\n'
+      + '    fp = proj / "pasted.jsonl"\n'
+      + '    fp.write_text(json.dumps(rec) + "\\n", encoding="utf-8")\n'
+      + '    res = norm.read_chat_from_meta(\n'
+      + '        "ct-paste",\n'
+      + '        {"paneId": "%1", "kind": "lane-fast", "cli": "claude",\n'
+      + '         "agentSessionId": "pasted", "transcriptPath": str(fp)},\n'
+      + '        claude_roots=[td],\n'
+      + '    )\n'
+      + 'sys.stdout.write(json.dumps(res["events"]))\n',
+      scriptsDir,
+    ], { input: JSON.stringify(rawRec), encoding: 'utf8' }));
+    emitNext = normEvents;
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+    doc.dispatchEvent(new page.w.Event('visibilitychange'));
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+    doc.dispatchEvent(new page.w.Event('visibilitychange'));
+    await settle();
+    await settle();
+
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'normalized multiline event must clear pending bubble');
+    const bubbles = [...doc.querySelectorAll('.chat-ububble')];
+    assert.equal(bubbles.length, 1, 'must leave one transcript bubble');
+    assert.equal(bubbles[0].dataset.evId, 'p1:0');
+    assert.ok(bubbles[0].textContent.includes('line 1') && bubbles[0].textContent.includes('line 3'));
+    assert.equal(bubbles[0].textContent.includes('pasted_content'), false, 'must not show pasted_content tags');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D4): Markdown file:// links passed {} to safeLinkUrl so they fell through
+// to plain text showing the full file:// address instead of a link through the terminal file route.
+test('Markdown file:// links render label through terminal file route without showing the address', async () => {
+  const sessions = [sessionRow({ id: 'ct-file', cli: 'antigravity', label: 'agy', host: 'my-host.local', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions,
+      chatReplies: [{
+        source: 'antigravity',
+        paneId: '%1',
+        cursor: 'c1',
+        reset: false,
+        events: [{
+          id: 'a1',
+          kind: 'assistant',
+          rev: 1,
+          text: 'See [notes.txt](file:///tmp/notes.txt) and [spec.pdf](file:///tmp/spec.pdf).\n\n| File |\n| --- |\n| [notes.txt](file:///tmp/notes.txt) |',
+        }],
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-file"]').click();
+    await settle();
+    await settle();
+    const stream = doc.querySelector('.chat-stream');
+    const links = [...stream.querySelectorAll('a.chat-file-link[data-file-link="1"]:not(.chat-media-open)')];
+    assert.equal(links.length, 2, 'paragraph and table cell must both render file links');
+    for (const a of links) {
+      assert.equal(a.textContent, 'notes.txt');
+      assert.equal(a.getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fnotes.txt');
+    }
+    const pdfCard = stream.querySelector('.chat-media-card.is-pdf');
+    assert.ok(pdfCard, 'file:// PDF link must render a PDF media card');
+    assert.match(pdfCard.textContent, /spec\.pdf/);
+    assert.equal(pdfCard.querySelector('a.chat-media-open').getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fspec.pdf');
+    assert.equal(stream.textContent.includes('file://'), false, 'visible text must not contain raw file:// address');
+
+    // Host check: matching sessionHost links; different host stays plain text.
+    const md = w.DASH_TERM_CHAT_MD;
+    const okHost = md.renderMarkdown(doc, '[notes.txt](file://my-host.local/tmp/notes.txt)', { sessionId: 'ct-file', sessionHost: 'my-host.local' });
+    const okLink = okHost.querySelector('a.chat-file-link[data-file-link="1"]');
+    assert.ok(okLink);
+    assert.equal(okLink.textContent, 'notes.txt');
+    assert.equal(okLink.getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fnotes.txt');
+    assert.equal(okHost.textContent.includes('file://'), false);
+
+    const badHost = md.renderMarkdown(doc, '[notes.txt](file://other-host.local/tmp/notes.txt)', { sessionId: 'ct-file', sessionHost: 'my-host.local' });
+    assert.equal(badHost.querySelector('a'), null);
+    assert.match(badHost.textContent, /notes\.txt \(file:\/\/other-host\.local\/tmp\/notes\.txt\)/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D5): after Send was accepted while agentState was still idle,
+// the button stayed Send until the next /api/terms?state=1 poll and a second message was sent immediately.
+test('accepted send immediately swaps Send to Queue and queues a second submission before the next state poll', async () => {
+  const sent = [];
+  let statePolls = 0;
+  let timers;
+  const sessions = [sessionRow({ id: 'ct-imm', cli: 'claude', label: 'imm', agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:05Z' })];
+  const baseRouter = makeInteractiveChatRouter({
+    sessions,
+    chatReplies: [{ source: 'claude', paneId: '%2', cursor: 'c1', reset: false, events: [] }],
+    onSend: (_url, body) => {
+      sent.push(body);
+      return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%2' });
+    },
+  });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms?state=1') {
+        statePolls += 1;
+        return jsonResp({ unlocked: true, sessions });
+      }
+      return baseRouter(url, opts);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-imm"]').click();
+    await settle();
+    await settle();
+    // Mark socket connected so entry.status === 'connected' (healthy === true), matching a live Chat tab.
+    page.sockets[0].open();
+    await settle();
+    const submitBtn = doc.querySelector('.chat-submit-btn');
+    const stopBtn = doc.querySelector('.chat-stop-btn');
+    const input = doc.querySelector('.chat-input');
+    assert.equal(submitBtn.textContent, 'Send');
+    assert.equal(stopBtn.hidden, true);
+    assert.equal(statePolls, 0);
+
+    input.value = 'first message';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    submitBtn.click();
+    await settle();
+    await settle();
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text, 'first message');
+    assert.equal(statePolls, 0, 'no state poll has fired yet');
+    assert.equal(submitBtn.textContent, 'Queue', 'button must swap to Queue right after accepted send');
+    assert.equal(stopBtn.hidden, false, 'Stop button must show during temporary working state');
+
+    input.value = 'second message';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    submitBtn.click();
+    await settle();
+    await settle();
+
+    assert.equal(sent.length, 1, 'second submission before next state poll must enter the queue');
+    assert.equal(doc.querySelector('.chat-queue').hidden, false);
+    assert.match(doc.querySelector('.chat-queue-text').textContent, /second message/);
+
+    // Connected chat poll (500 ms) and Edit->Cancel must not auto-send the queued follow-up during sendWorking.
+    timers.flush(500);
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1, '500 ms chat poll on a connected tab must not auto-send queued message');
+    doc.querySelector('.chat-queue-edit').click();
+    doc.querySelector('.chat-queue-edit-cancel').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1, 'exiting queue edit during sendWorking must not auto-send queued message');
+    assert.equal(doc.querySelector('.chat-queue').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D5): stale pre-send state cleared temporary working state, a newer Board state
+// with the same agentState failed to take precedence, or the 10 s expiry failed / falsely fired turn-end logic.
+test('temporary post-send working state ignores pre-send reports, yields to newer Board state, and expires at 10 seconds', async () => {
+  const sent = [];
+  let failSend = false;
+  let clock;
+  const startMs = Date.parse('2026-12-30T14:00:10.000Z');
+  let polledSession = sessionRow({
+    id: 'ct-clk',
+    cli: 'claude',
+    label: 'clk',
+    agentState: 'idle',
+    agentUpdatedAt: '2026-12-30T14:00:05Z',
+  });
+  const baseRouter = makeInteractiveChatRouter({
+    sessions: [polledSession],
+    chatReplies: [{ source: 'claude', paneId: '%3', cursor: 'c1', reset: false, events: [] }],
+    onSend: (_url, body) => {
+      if (failSend) return jsonResp({ ok: false, submitted: false, reason: 'busy' });
+      sent.push(body);
+      return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%3' });
+    },
+  });
+
+  function installFakeClock(w, initialMs) {
+    let now = initialMs;
+    let nextId = 1;
+    const tasks = [];
+    w.Date.now = () => now;
+    w.setTimeout = (fn, ms = 0) => {
+      const id = nextId++;
+      tasks.push({ id, fn, due: now + Number(ms), interval: 0, cleared: false });
+      return id;
+    };
+    w.clearTimeout = (id) => {
+      const rec = tasks.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    w.setInterval = (fn, ms = 0) => {
+      const step = Math.max(1, Number(ms));
+      const id = nextId++;
+      tasks.push({ id, fn, due: now + step, interval: step, cleared: false });
+      return id;
+    };
+    w.clearInterval = (id) => {
+      const rec = tasks.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    return {
+      get now() { return now; },
+      async advance(ms) {
+        const target = now + ms;
+        while (true) {
+          let earliest = null;
+          for (const t of tasks) {
+            if (t.cleared || t.due > target) continue;
+            if (!earliest || t.due < earliest.due) earliest = t;
+          }
+          if (!earliest) break;
+          now = earliest.due;
+          if (earliest.interval > 0) earliest.due += earliest.interval;
+          else earliest.cleared = true;
+          earliest.fn();
+          await settle();
+          await settle();
+        }
+        now = target;
+        await settle();
+        await settle();
+      },
+    };
+  }
+
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms?state=1') {
+        return jsonResp({ unlocked: true, sessions: [{ ...polledSession }] });
+      }
+      return baseRouter(url, opts);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      clock = installFakeClock(w, startMs);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-clk"]').click();
+    await settle();
+    await settle();
+    // Mark socket connected so entry.status === 'connected' (healthy === true), matching a live Chat tab.
+    page.sockets[0].open();
+    await settle();
+    const submitBtn = doc.querySelector('.chat-submit-btn');
+    const stopBtn = doc.querySelector('.chat-stop-btn');
+    const input = doc.querySelector('.chat-input');
+    const sendText = async (text) => {
+      input.value = text;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      submitBtn.click();
+      await settle();
+      await settle();
+    };
+
+    // Advance 2s to 14:00:12.000Z so the 5s state polls (at :15Z and :20Z) both fall inside the 10s window.
+    await clock.advance(2000);
+    await sendText('one');
+    assert.equal(submitBtn.textContent, 'Queue');
+    assert.equal(stopBtn.hidden, false);
+
+    // State report from before the send (14:00:11Z) cannot clear temporary working state.
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:11Z' };
+    await clock.advance(3000); // 14:00:15Z poll
+    assert.equal(submitBtn.textContent, 'Queue', 'pre-send report must not clear working state');
+    assert.equal(stopBtn.hidden, false);
+
+    // Same-second report (14:00:12Z) also cannot prove it is newer than the send.
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:12Z' };
+    await clock.advance(5000); // 14:00:20Z poll
+    assert.equal(submitBtn.textContent, 'Queue', 'same-second report must not clear working state');
+    assert.equal(stopBtn.hidden, false);
+
+    // Wait remaining 2s to 14:00:22Z (10s after 'one'): temporary working state expires.
+    await clock.advance(2000);
+    assert.equal(stopBtn.hidden, true, 'temporary working state must expire after 10 seconds');
+    assert.equal(submitBtn.textContent, 'Send', 'button must revert to Send when temporary state expires');
+
+    // Send 'two' at 14:00:22Z, queue 'three', then deliver a newer idle report (14:00:23Z) at 14:00:25Z.
+    await sendText('two');
+    assert.equal(submitBtn.textContent, 'Queue');
+    assert.equal(stopBtn.hidden, false);
+    await sendText('three');
+    assert.equal(sent.length, 2);
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:23Z' };
+    await clock.advance(3000); // 14:00:25Z poll
+    assert.equal(stopBtn.hidden, true, 'newer idle Board state must clear temporary working state');
+    assert.equal(submitBtn.textContent, 'Queue', 'button stays Queue while a follow-up remains queued');
+    doc.querySelector('.chat-queue-cancel').click();
+    assert.equal(submitBtn.textContent, 'Send');
+
+    // Failed send must not activate temporary working state.
+    failSend = true;
+    await sendText('fail-me');
+    assert.equal(submitBtn.textContent, 'Send');
+    assert.equal(stopBtn.hidden, true);
+    failSend = false;
+
+    // Expiry check at 14:00:25Z: send 'four', queue 'five', keep reports stale; expires at exactly 10 s.
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:23Z' };
+    await sendText('four');
+    assert.equal(submitBtn.textContent, 'Queue');
+    assert.equal(stopBtn.hidden, false);
+    await sendText('five');
+    assert.equal(sent.length, 3);
+    await clock.advance(9999);
+    assert.equal(stopBtn.hidden, false, 'temporary working state must remain active at 9,999 ms');
+    await clock.advance(1);
+    assert.equal(stopBtn.hidden, true, 'temporary working state must expire at 10,000 ms');
+    assert.equal(sent.length, 3, 'expiry must not falsely trigger auto-send of queued follow-up');
+    await clock.advance(5000);
+    assert.equal(sent.length, 3, 'stale idle poll after 10 s expiry must not falsely auto-send queued follow-up');
+    assert.ok(doc.querySelector('.chat-ububble-pending'), 'expiry must not clear unmatched pending bubble');
+    doc.querySelector('.chat-queue-cancel').click();
+    assert.equal(submitBtn.textContent, 'Send', 'button reverts to Send after expiry with empty queue');
   } finally {
     page.close();
   }

@@ -6,9 +6,10 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
-    num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
+    num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
+    offLine, newer, rulesLand, rulesCheck, rulesCi,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -269,7 +270,7 @@
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesTestChecks(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesSeats(el, d); rulesJudge(el, c, d);
-    rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
+    rulesAccounts(el, c); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesCi(el, c); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
     rulesPick(el, d, r); rulesReviews(el, r, c); rulesP3Fix(el, r); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
   }
@@ -520,11 +521,9 @@
     // Your new issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
   }
-  // Wait for the issues it depends on, Auto-push landed cards and Approve visible changes: the words under each name say what
-  // it does, whichever choice is set; what Off means shows beside the switch only while Off is set. An engine that
-  // does not know one (its record has no depGuard, rules.push or rules.visible) is sent neither choice.
-  const offLine = (on, text) => (on ? null : S.ctx.h('span', 'board-from rules-off', `off: ${text}`));
-  const newer = (known) => (known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor'));
+  // Wait for the issues it depends on and Auto-push landed cards: the words under each name say what it does, whichever
+  // choice is set; what Off means shows beside the switch only while Off is set. An engine that does not know one (its
+  // record has no depGuard or rules.push) is sent neither choice.
   function rulesGates(el, c, r) {
     // Wait for the issues it depends on: On (a record without it reads as On) never picks an issue while one it depends on is open; Off
     // lets "Queue anyway" force one.
@@ -543,44 +542,6 @@
     pOn.disabled = pOff.disabled = !pushKnown;
     el.append(row('push', ...ROWCOPY.push,
       seg(pushName, pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
-  }
-  function rulesLand(el, c) {
-    const h = S.ctx.h;
-    // Send landed cards to: Main pushes main to the default branch; Pull request pushes it to conveyor/landing and keeps one pull
-    // request open into the default branch. The record's value, else the pack's (landNow).
-    const land = landNow(c), landK = landKnown();
-    const lMain = choice('Main', 'land-as-main', 'Send landed cards to:main', land === 'main', () => { if (land !== 'main') send('land-as', ['main'], null, ['land-as', ['pr']]); });
-    const lPr = choice('Pull request', 'land-as-pr', 'Send landed cards to:one pull request', land === 'pr', () => { if (land !== 'pr') send('land-as', ['pr'], null, ['land-as', ['main']]); });
-    lMain.disabled = lPr.disabled = !landK;
-    el.append(row('land-as', 'Send landed cards to', 'where the push sends the cards that landed',
-      seg('Send landed cards to', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
-    // Merge pull request: who merges that pull request. Button (the default): only you, with Merge the pull request on the Overview tab; Release:
-    // the release merges it before it tags; Idle: Conveyor merges it when nothing is on the belt and nothing can be
-    // picked, once the test files changed by its cards succeed. The record's value, else the pack's (prNow).
-    const pm = prNow(c), pmK = prKnown();
-    const pms = [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle']].map(([v, t]) =>
-      choice(t, `pr-merge-${v}`, `Merge pull request: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
-    pms.forEach((b) => { b.disabled = !pmK; });
-    el.append(row('pr-merge', 'Merge pull request', 'who merges the pull request of Send landed cards to',
-      seg('Merge pull request', ...pms), pmK ? S.ctx.text.measure('Merged', PRMERGE[pm]) : newer(pmK)));
-  }
-  function rulesCheck(el, c, r) {
-    // Test before a push: On (the default of a new pack) runs the test files changed by the landings since the last
-    // push and those that failed in that push before each push, and a file that fails holds it; Off pushes with no test first, but not while Batch pushes after combined tests is On,
-    // whose run still comes first (and the line says so). The pack's push.check sets it until a change here, which the control record keeps over the pack.
-    const checkOn = pushCheckOn(c), checkKnown = typeof S.d.pushCheck === 'boolean';
-    const cOn = choice('On', 'push-check-on', 'Test before a push: on', checkOn, () => { if (!checkOn) send('push-check', ['on']); });
-    const cOff = choice('Off', 'push-check-off', 'Test before a push: off', !checkOn, () => { if (checkOn) send('push-check', ['off']); });
-    cOn.disabled = cOff.disabled = !checkKnown;
-    el.append(row('push-check', 'Test before a push', 'the test files changed by the landings and those that failed in the last push run before each push, and one that fails holds the push',
-      seg('Test before a push', cOn, cOff), checkKnown ? offLine(checkOn, r.pushbatch === true ? 'Batch pushes after combined tests is On, so its tests still run before each push' : 'a push runs no test first') : newer(checkKnown)));
-    // Off still holds the review to the issue's visible change and approval conditions.
-    const yesOn = r.visible !== false, yesKnown = typeof r.visible === 'boolean';
-    const yOn = choice('On', 'visible-on', 'Approve visible changes: on', yesOn, () => { if (!yesOn) send('rules', ['visible=on'], null, ['rules', ['visible=off']]); });
-    const yOff = choice('Off', 'visible-off', 'Approve visible changes: off', !yesOn, () => { if (yesOn) send('rules', ['visible=off'], null, ['rules', ['visible=on']]); });
-    yOn.disabled = yOff.disabled = !yesKnown;
-    el.append(row('visible', 'Approve visible changes', 'a change customers or staff will see waits for your yes',
-      seg('Approve visible changes', yOn, yOff), yesKnown ? offLine(yesOn, 'a change still waits for your yes if it differs from what the issue or your approval specifies') : newer(yesKnown)));
   }
   function rulesLint(el, r) {
     const h = S.ctx.h;
@@ -987,10 +948,11 @@
   }
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
-      num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
+      num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
+      offLine, newer, rulesLand, rulesCheck, rulesCi,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
     // the models from the catalog here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).

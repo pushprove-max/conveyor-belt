@@ -1,0 +1,215 @@
+{
+  "cleanText": [
+    { "name": "strips control chars and backticks and truncates with ellipsis", "input": "Fix `rm\n-rf\tfoo` now", "max": 16, "expected": "Fix rm -rf foo…" },
+    { "name": "non-string returns empty", "input": 42, "max": 140, "expected": "" },
+    { "name": "whitespace only returns empty", "input": "  \n\t ", "max": 140, "expected": "" }
+  ],
+  "normalizePrefs": [
+    {
+      "name": "rejects invalid types and keeps valid booleans",
+      "input": { "enabled": "yes", "sound": true, "events": { "needs": false, "idle": "1" } },
+      "expected": { "enabled": false, "events": { "needs": false, "suite": true, "idle": false, "terminal": false }, "sound": true }
+    }
+  ],
+  "diff": [
+    {
+      "name": "baseline null prev emits nothing",
+      "prev": null,
+      "next": {
+        "needs": { "data": { "cards": { "blocked": [{ "repo": "alpha", "card": "c1", "issue": 11, "title": "Broken" }], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "belt": { "data": { "cards": [], "pushes": [] } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": true, "suite": true, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": [],
+      "expectedTargets": []
+    },
+    {
+      "name": "needs items emit deduplicated keys and cap at MAX_BATCH",
+      "prev": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "belt": { "data": { "cards": [], "pushes": [] } },
+        "release": { "data": { "records": [] } },
+        "landed": { "data": { "day": "2026-12-20", "count": 0, "cards": [] } },
+        "board": { "data": { "queue": [] } }
+      },
+      "next": {
+        "needs": {
+          "data": {
+            "cards": {
+              "blocked": [
+                { "repo": "alpha", "card": "c-blk", "issue": 10, "title": "Review failed" },
+                { "repo": "alpha", "card": "c-psh", "issue": 11, "title": "Push rejected", "push": true }
+              ],
+              "asks": [{ "repo": "alpha", "card": "c-ask", "issue": 12, "title": "Pick layout" }],
+              "waiting": [{ "repo": "beta", "card": "c-wait", "issue": 13, "title": "Visible change" }],
+              "before": [{ "repo": "beta", "issue": 14, "title": "Before build" }],
+              "pipeline": [{ "repo": "beta", "issue": 15, "title": "Pipeline edit" }]
+            },
+            "tests": [{ "repo": "alpha", "issue": 16 }]
+          }
+        },
+        "belt": { "data": { "cards": [], "pushes": [] } },
+        "release": { "data": { "records": [] } },
+        "landed": { "data": { "day": "2026-12-20", "count": 0, "cards": [] } },
+        "board": { "data": { "queue": [] } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": true, "suite": true, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": [
+        "alpha:blocked:c-blk:blocked",
+        "alpha:push:c-psh:failed",
+        "alpha:ask:c-ask:asked",
+        "beta:waiting:c-wait:approval",
+        "beta:before:14:approval"
+      ],
+      "expectedLastBodySuffix": " and 2 more",
+      "expectedTargets": [
+        { "kind": "dock", "filter": "blocked" },
+        { "kind": "view", "dest": "live", "sub": "push" },
+        { "kind": "dock", "filter": "asks" },
+        { "kind": "dock", "filter": "held" },
+        { "kind": "dock", "filter": "held" }
+      ]
+    },
+    {
+      "name": "suite transitions emit once and skip release/belt duplicates",
+      "prev": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "release": {
+          "data": {
+            "records": [
+              { "repo": "alpha", "suites": [{ "kind": "release", "version": "2.1.0", "state": "running", "ended": null }, { "kind": "full test", "sha": "abcdef1234", "state": "running", "ended": null }] },
+              { "repo": "beta", "suites": [{ "kind": "release", "version": "1.0.0", "state": "running", "ended": null }] }
+            ]
+          }
+        },
+        "belt": {
+          "data": {
+            "cards": [],
+            "pushes": [
+              { "repo": "alpha", "suite": "running", "lastPushAt": "2026-12-20T01:00:00Z" },
+              { "repo": "gamma", "suite": "running", "lastPushAt": "2026-12-20T01:00:00Z" }
+            ]
+          }
+        }
+      },
+      "next": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "release": {
+          "data": {
+            "records": [
+              { "repo": "alpha", "suites": [{ "kind": "release", "version": "2.1.0", "state": "passed", "ended": "2026-12-20T01:10:00Z" }, { "kind": "full test", "sha": "abcdef1234", "state": "flaky", "ended": "2026-12-20T01:10:00Z" }] },
+              { "repo": "beta", "suites": [{ "kind": "release", "version": "1.0.0", "state": "failed", "ended": "2026-12-20T01:10:00Z" }] }
+            ]
+          }
+        },
+        "belt": {
+          "data": {
+            "cards": [],
+            "pushes": [
+              { "repo": "alpha", "suite": "flaky", "lastPushAt": "2026-12-20T01:10:00Z" },
+              { "repo": "gamma", "suite": "failed", "lastPushAt": "2026-12-20T01:10:00Z" }
+            ]
+          }
+        }
+      },
+      "prefs": { "enabled": true, "events": { "needs": true, "suite": true, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": [
+        "alpha:release:2.1.0-2026-12-20T01-10-00Z:passed",
+        "alpha:fulltest:abcdef1-2026-12-20T01-10-00Z:flaky",
+        "beta:release:1.0.0-2026-12-20T01-10-00Z:failed",
+        "gamma:fulltest:2026-12-20T01-10-00Z:failed"
+      ],
+      "expectedTargets": [
+        { "kind": "view", "dest": "live", "sub": "release" },
+        { "kind": "view", "dest": "live", "sub": "push" },
+        { "kind": "view", "dest": "live", "sub": "release" },
+        { "kind": "view", "dest": "live", "sub": "push" }
+      ]
+    },
+    {
+      "name": "belt idle fires on active >= 1 to 0 with confirmed empty queue",
+      "prev": {
+        "belt": { "data": { "cards": [{ "repo": "alpha", "card": "c1", "landed": false }], "pushes": [] } },
+        "board": { "data": { "queue": [] } }
+      },
+      "next": {
+        "belt": { "data": { "cards": [{ "repo": "alpha", "card": "c1", "landed": true }], "pushes": [] } },
+        "board": { "data": { "queue": [] } },
+        "landed": { "data": { "day": "2026-12-20", "count": 3, "cards": [] } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": ["all:idle:belt:idle"],
+      "expectedTargets": [{ "kind": "view", "dest": "live", "sub": "active" }]
+    },
+    {
+      "name": "belt idle suppressed when another repo queue is missing",
+      "prev": {
+        "belt": { "data": { "cards": [{ "repo": "alpha", "card": "c1", "landed": false }], "pushes": [] } },
+        "board": { "data": { "queue": [] } }
+      },
+      "next": {
+        "belt": { "data": { "cards": [], "pushes": [] } },
+        "board": { "data": { "repo": "alpha", "repos": ["alpha", "beta"], "queue": [], "others": {} } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": [],
+      "expectedTargets": []
+    },
+    {
+      "name": "disabled category suppresses events",
+      "prev": {
+        "belt": { "data": { "cards": [{ "repo": "alpha", "card": "c1", "landed": false }], "pushes": [{ "repo": "alpha", "suite": "running" }] } }
+      },
+      "next": {
+        "needs": { "data": { "cards": { "blocked": [{ "repo": "alpha", "card": "c2", "issue": 2, "title": "Blocked" }], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "belt": { "data": { "cards": [], "pushes": [{ "repo": "alpha", "suite": "passed", "lastPushAt": "t1" }] } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": true, "idle": false, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": ["alpha:fulltest:t1:passed"],
+      "expectedTargets": [{ "kind": "view", "dest": "live", "sub": "push" }]
+    }
+  ],
+  "terminalDiff": [
+    {
+      "name": "null prev emits nothing",
+      "prev": null,
+      "next": [{ "id": "a", "agentState": "waiting", "label": "a" }],
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
+      "seen": [],
+      "active": null,
+      "expectedKeys": [],
+      "expectedBodies": []
+    },
+    {
+      "name": "skips active session, dead session, and seen key while stripping backticks",
+      "prev": [],
+      "next": [
+        { "id": "a", "agentState": "waiting", "label": "a\n`shell`" },
+        { "id": "b", "agentState": "waiting", "label": "b" },
+        { "id": "c", "agentState": "waiting", "dead": true, "label": "c" },
+        { "id": "d", "agentState": "waiting", "agentUpdatedAt": "t1", "label": "d" }
+      ],
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
+      "seen": ["conveyor-term-waiting:d:t1"],
+      "active": "b",
+      "expectedKeys": ["conveyor-term-waiting:a"],
+      "expectedBodies": ["a shell"]
+    },
+    {
+      "name": "terminal toggle off emits nothing",
+      "prev": [],
+      "next": [{ "id": "a", "agentState": "waiting", "label": "a" }],
+      "prefs": { "enabled": true, "events": { "needs": true, "suite": true, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "active": null,
+      "expectedKeys": [],
+      "expectedBodies": []
+    }
+  ]
+}

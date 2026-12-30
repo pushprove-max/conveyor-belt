@@ -369,3 +369,92 @@ test('Health redraws the weekly guard mark when a machine panel event changes th
   frames(w);
   assert.deepEqual(ticks(), ['90%']);
 });
+
+// Bug it catches (#4580): the Telemetry badge showed red for warning-only checks and said "faults", and failed to
+// update aria-label when the fault/warning split changed at the same total count.
+test('Telemetry badge is amber for warnings only, red with a fault, hidden with none, and updates spoken counts', () => {
+  const w = telemetryPage('health'), d = full();
+  deliver(w, d);
+  const btn = w.document.querySelector('#nav-telemetry'), badge = btn.querySelector('.nav-badge');
+  assert.equal(badge.hidden, true);
+  // 0 faults, 2 warnings: low disk and an unpushed card.
+  const warnOnly = structuredClone(d);
+  warnOnly.panels.health.data.records[0].diskFreeKb = 1024;
+  warnOnly.panels.health.data.records[0].unpushed = [{ card: 'c1', since: iso(T0 - 60000) }];
+  next(w, warnOnly);
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, '2');
+  assert.ok(badge.classList.contains('warn'));
+  assert.ok(!badge.classList.contains('bad'));
+  assert.equal(btn.getAttribute('aria-label'), 'Telemetry: 2 Health warnings');
+  // 1 fault, 1 warning: host unreachable and low disk.
+  const mixed = structuredClone(d);
+  mixed.panels.health.data.host.reachable = false;
+  mixed.panels.health.data.records[0].diskFreeKb = 1024;
+  next(w, mixed);
+  assert.equal(badge.textContent, '2');
+  assert.ok(badge.classList.contains('bad'));
+  assert.ok(!badge.classList.contains('warn'));
+  assert.equal(btn.getAttribute('aria-label'), 'Telemetry: 1 Health fault, 1 warning');
+  // 2 faults, 0 warnings (same total and tone): aria-label still updates.
+  const twoFaults = structuredClone(d);
+  twoFaults.panels.health.data.host.reachable = false;
+  twoFaults.panels.health.data.records[0].loop = false;
+  twoFaults.panels.health.data.records[0].state = 'running';
+  next(w, twoFaults);
+  assert.equal(badge.textContent, '2');
+  assert.ok(badge.classList.contains('bad'));
+  assert.equal(btn.getAttribute('aria-label'), 'Telemetry: 2 Health faults');
+  // Clear all warnings and faults.
+  next(w, d);
+  assert.equal(badge.hidden, true);
+});
+
+// Bug it catches (#4580): Health Status showed "Usage limit: Not read" when limits was an empty list (no Claude seats),
+// and hid "Not read" when real panels.py output gave d.limits = [] with limitsUnread: true on a shown record.
+test('Health Status hides Usage limit Not read for empty limits list and shows it for limitsUnread, null, missing or limitError', () => {
+  const w = telemetryPage('health'), d = full();
+  const usageRow = () => panel(w, 'health').querySelector('dt[data-check="Usage limit"]')?.closest('.checks') || null;
+  const empty = structuredClone(d);
+  empty.panels.health.data.limits = [];
+  empty.panels.health.data.limitError = null;
+  deliver(w, empty);
+  assert.equal(usageRow(), null);
+  // Real panels.py shape: d.limits is [] whenever records is not null, and a record with null/missing limits sets limitsUnread.
+  const unreadRec = structuredClone(d);
+  unreadRec.panels.health.data.limits = [];
+  unreadRec.panels.health.data.limitError = null;
+  unreadRec.panels.health.data.records[0].limitsUnread = true;
+  next(w, unreadRec);
+  assert.match(usageRow().textContent, /Not read.*no reading/);
+  // Null or missing d.limits still shows the row (for example when records is null).
+  const unread = structuredClone(d);
+  unread.panels.health.data.records = null;
+  unread.panels.health.data.limits = null;
+  unread.panels.health.data.limitError = null;
+  next(w, unread);
+  assert.match(usageRow().textContent, /Not read.*no reading/);
+  const missing = structuredClone(d);
+  missing.panels.health.data.records = null;
+  delete missing.panels.health.data.limits;
+  missing.panels.health.data.limitError = null;
+  next(w, missing);
+  assert.match(usageRow().textContent, /Not read.*no reading/);
+  const err = structuredClone(d);
+  err.panels.health.data.limits = [];
+  err.panels.health.data.limitError = 'rate limited (429)';
+  next(w, err);
+  assert.match(usageRow().textContent, /Not read.*usage server asked for a pause/);
+  // Multi-project: Show filtered to a project with limitsUnread: true shows "Not read" even when another project has a limit.
+  const two = structuredClone(d);
+  two.panels.machine.data.repos = ['sample', 'other'];
+  two.panels.machine.data.projects.push({ ...two.panels.machine.data.projects[0], repo: 'other' });
+  two.panels.health.data.records.push({ ...two.panels.health.data.records[0], repo: 'other', limitsUnread: true });
+  two.panels.health.data.limitError = null;
+  const wf = telemetryPage('health', { query: '?tab=overview&view=health&project=other' });
+  deliver(wf, two);
+  assert.match(panel(wf, 'health').querySelector('dt[data-check="Usage limit"]')?.closest('.checks')?.textContent || '', /Not read.*no reading/);
+  const wOk = telemetryPage('health', { query: '?tab=overview&view=health&project=sample' });
+  deliver(wOk, two);
+  assert.equal(panel(wOk, 'health').querySelector('dt[data-check="Usage limit"]'), null);
+});

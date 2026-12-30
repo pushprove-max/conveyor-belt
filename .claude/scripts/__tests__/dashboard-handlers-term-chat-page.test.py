@@ -203,7 +203,7 @@ class TerminalChatPagingTests(unittest.TestCase):
         cx_file.write_text(_jsonl(cx_recs), encoding='utf-8')
         cx_meta = {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'cx9', 'transcriptPath': str(cx_file)}
         collect_all(lambda tail, before: ds._term_chat.read_chat_from_meta(
-            'ct-x', cx_meta, tail=tail, before=before, codex_root=cx_root), 21)
+            'ct-x', cx_meta, tail=tail, before=before, codex_root=cx_root), 20)
         # Verify mismatched session_meta is still rejected on before load.
         first_cx = ds._term_chat.read_chat_from_meta('ct-x', cx_meta, tail=True, codex_root=cx_root)
         bad_cx = dict(cx_meta, agentSessionId='wrong')

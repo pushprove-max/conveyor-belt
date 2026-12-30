@@ -254,3 +254,25 @@ test('cleanText removes code formatting and normalizePrefs/samePrefs reject inva
   assert.equal(R.samePrefs({ enabled: true, sound: false, events: { needs: true, suite: false, idle: true } }, { enabled: true, sound: false, events: { needs: true, suite: false, idle: true } }), true);
   assert.equal(R.samePrefs({ enabled: true, sound: false }, { enabled: true, sound: true }), false);
 });
+
+// Bug it catches: JS notification rules diverging from dashboard_server_webpush_rules.py on shared fixture cases.
+test('shared notify-rules-cases.json matches CT_NOTIFY_RULES outputs', () => {
+  const cases = JSON.parse(readFileSync(new URL('./notify-rules-cases.json', import.meta.url), 'utf8'));
+  for (const c of cases.cleanText) {
+    assert.equal(R.cleanText(c.input, c.max), c.expected, c.name);
+  }
+  for (const c of cases.normalizePrefs) {
+    assert.deepEqual(plain(R.normalizePrefs(c.input)), c.expected, c.name);
+  }
+  for (const c of cases.diff) {
+    const got = plain(R.diff(c.prev, c.next, c.prefs, new Set(c.seen)));
+    assert.deepEqual(got.map((e) => e.key), c.expectedKeys, c.name);
+    assert.deepEqual(got.map((e) => e.target), c.expectedTargets, c.name);
+    if (c.expectedLastBodySuffix) assert.ok(got.at(-1).body.endsWith(c.expectedLastBodySuffix), c.name);
+  }
+  for (const c of cases.terminalDiff) {
+    const got = plain(R.terminalDiff(c.prev, c.next, c.prefs, new Set(c.seen), c.active));
+    assert.deepEqual(got.map((e) => e.key), c.expectedKeys, c.name);
+    assert.deepEqual(got.map((e) => e.body), c.expectedBodies, c.name);
+  }
+});

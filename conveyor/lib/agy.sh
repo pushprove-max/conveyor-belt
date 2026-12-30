@@ -222,8 +222,7 @@ agyready() { # <worktree> [readonly [refused tool file] | --settings <settings f
 antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p no='' kn='' refused=''
   s=$(agyready "$1" readonly "$1.rv/refused") || { echo "the reviewer is the Antigravity model $4, and its session cannot start: $s; or set another reviewer (conveyor.sh control reviewer)"; return 1; }
-  serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
-  p=$(noshell "$1" "$2" "$3$SERENA_SAY" "$(agysay)" noagents) || { echo "$p"; return 1; }
+  p=$(noshell "$1" "$2" "$3" "$(agysay)" noagents) || { echo "$p"; return 1; }
   sec=$SECONDS
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$(rulesfirst "$1" "$p" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" antigravity "$5" antigravity; rc=$?; sec=$((SECONDS - sec))
@@ -264,9 +263,8 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
-  serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   # Told of the file of the staged change only when the message does not hold it whole (judgediffsay(), lib/judgerun.sh).
-  p=$2$SERENA_SAY; [ -z "${JUDGEINLINE:-}" ] || p+=$'\n\n'"$(agysay)."; p+=$(judgediffsay "$1" "$(agysay)")
+  p=$2; [ -z "${JUDGEINLINE:-}" ] || p+=$'\n\n'"$(agysay)."; p+=$(judgediffsay "$1" "$(agysay)")
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$(rulesfirst "$1" "$p" "$3")" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
   [ ! -s "$1.rv/refused" ] || refused=$(<"$1.rv/refused")
   rm -rf "$1.rv"

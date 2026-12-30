@@ -9,17 +9,28 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh" # snapsamenow()
 
-# Bug it catches: remote Boards lost the machine policy and last failed check in transit.
+# Bug it catches: remote Boards lost the machine policy, last failed check, latest check target, defaultVersion, or CLI launcher state in transit.
 t_snapmachineupdate() {
   setup '[]'
-  local config=$T/$CASE/xdg cache=$T/$CASE/cache
-  mkdir -p "$config/conveyor" "$cache/conveyor"
+  local config=$T/$CASE/xdg cache=$T/$CASE/cache data=$T/$CASE/data home=$T/$CASE/home sha
+  sha=$(printf 'a%.0s' {1..40})
+  mkdir -p "$config/conveyor" "$cache/conveyor" "$data/conveyor" "$home"
   jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}], updates: {mode:"notify", channel:"main"}}' \
     > "$config/conveyor/host.json" || fail "no host"
   echo '{"channel":"main","checkedAt":"2026-12-28T09:20:00Z","error":"check failed"}' > "$cache/conveyor/update-check.json"
-  XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache snapfresh | jq -e '.health.machineUpdate |
+  HOME=$home XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache XDG_DATA_HOME=$data snapfresh | jq -e '.health.machineUpdate |
     .policy.mode == "notify" and .policy.channel == "main" and .channel == "main" and
-    .checkedAt == "2026-12-28T09:20:00Z" and .error == "check failed"' >/dev/null || fail "snapshot lost the machine update"
+    .checkedAt == "2026-12-28T09:20:00Z" and .latest == null and .defaultVersion == null and .error == "check failed" and
+    .launcher.state == "absent" and .launcher.path == "~/.local/bin/conveyor" and .launcher.target == null' >/dev/null \
+    || fail "snapshot lost the machine update or absent launcher"
+  mkdir -p "$home/.local/bin" && : > "$home/.local/bin/conveyor" \
+    && printf 'versions/%s/\n' "$sha" > "$data/conveyor/default-version" || fail "could not create launcher or default-version"
+  jq -cn --arg c "$sha" '{channel:"main",checkedAt:"2026-12-28T09:30:00Z",latest:{version:"aaaaaaa",commit:$c,publishedAt:null,url:null,notes:null},error:null}' \
+    > "$cache/conveyor/update-check.json" || fail "could not write update check with latest"
+  HOME=$home XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache XDG_DATA_HOME=$data snapfresh | jq -e --arg c "$sha" '.health.machineUpdate |
+    .latest.commit == $c and .latest.version == "aaaaaaa" and .defaultVersion == $c and
+    .launcher.state == "user-managed" and .launcher.path == "~/.local/bin/conveyor" and .launcher.target == null' >/dev/null \
+    || fail "snapshot missed latest, defaultVersion, or the user-managed launcher"
 }
 
 # Bug it catches: an idle snapshot kept the old check after self-update published a new one.
@@ -34,6 +45,28 @@ t_snapcheckrefresh() {
   loop snapshot >/dev/null && jq -e '.health.machineUpdate |
     .checkedAt == "2026-12-28T09:20:00Z" and .error == "check failed"' "$ST/snapshot.json" >/dev/null \
     || fail "the kept snapshot missed the first update check"
+}
+
+# Bug it catches (#4584 E3): snapinputs() watched update-check.json but omitted DEFAULT_VERSION, so an idle snapshot
+# served a stale health.machineUpdate.defaultVersion after default-version changed.
+t_snapdefaultverrefresh() {
+  setup '[]'
+  export XDG_DATA_HOME=$T/$CASE/data
+  local dv=$XDG_DATA_HOME/conveyor/default-version sha1 sha2 tmp t
+  sha1=$(printf 'a%.0s' {1..40})
+  sha2=$(printf 'b%.0s' {1..40})
+  mkdir -p "${dv%/*}" && printf 'versions/%s/\n' "$sha1" > "$dv" || fail "could not write initial default-version"
+  loop snapshot --fresh >/dev/null || fail "no kept snapshot"
+  jq -e --arg c "$sha1" '.health.machineUpdate.defaultVersion == $c' "$ST/snapshot.json" >/dev/null \
+    || fail "initial snapshot missed defaultVersion"
+  echo 1 > "$ST/snapshot.json.rest" || fail "could not expire the build rest"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) + 5))
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "could not set snapshot mtime"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) + 10))
+  tmp=$(mktemp "$dv.XXXXXX") && printf 'versions/%s/\n' "$sha2" > "$tmp" && touch -t "$t" "$tmp" && mv -f -- "$tmp" "$dv" \
+    || fail "could not replace default-version"
+  loop snapshot >/dev/null && jq -e --arg c "$sha2" '.health.machineUpdate.defaultVersion == $c' "$ST/snapshot.json" >/dev/null \
+    || fail "the kept snapshot kept a stale defaultVersion after default-version changed"
 }
 
 # Bug it catches: the shell serves the compact writer's record for full and single-panel requests too.

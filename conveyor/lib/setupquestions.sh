@@ -36,11 +36,12 @@ SETUP_QUESTIONS=(
   '{"id":"test-map","flag":"--test-map","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":true,"when":"test_map","prompt":"Make the test map?"}'
   '{"id":"lint-ready","flag":"--lint-ready","kind":"choice","choices":["yes","no"],"default":"yes","required":true,"safeDefault":true,"when":"lint_ready","prompt":"Write ready lint entries?"}'
   '{"id":"lint-shared","flag":"--lint-shared","kind":"choice","choices":["yes","no"],"default":"yes","required":true,"safeDefault":true,"when":"lint_shared","prompt":"Put pyproject.toml in lint.policy?"}'
+  '{"id":"lint-workflows","flag":"--lint-workflows","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":false,"when":"lint_workflows","prompt":"Put .github/workflows in lint.policy so a card that changes CI workflows stops for your yes?"}'
   '{"id":"owner","flag":"--owner","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Owner name (whose yes a visible change needs)","need":"--owner <whose yes a visible change needs>"}'
   '{"id":"product","flag":"--product","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Product path prefixes (comma-separated, e.g. src/)","need":"--product <a path prefix of product code> (one for each)"}'
   '{"id":"test","flag":"--test","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Test command (runs a change'\''s tests)","need":"--test <the command that runs a change'\''s tests>"}'
 )
-SETUP_Q_WHENS='["always","no_pack","need_lint_files","need_size_files","matt_skills","route_key","route_role","route_fallback","route_proxy","route_proxy_key","link","test_patterns","file_command","spine","spine_files","test_map","lint_ready","lint_shared"]'
+SETUP_Q_WHENS='["always","no_pack","need_lint_files","need_size_files","matt_skills","route_key","route_role","route_fallback","route_proxy","route_proxy_key","link","test_patterns","file_command","spine","spine_files","test_map","lint_ready","lint_shared","lint_workflows"]'
 
 # Strict allowlist validator for SETUP_QUESTIONS. Rejects malformed JSON, unknown keys, unknown `when`,
 # invalid flag/kind/choices/default, or missing prompt, naming the 1-based row number.
@@ -266,6 +267,31 @@ setup_q_eval_lint() { # <lint_ready|lint_shared>
   _sq_show=1
 }
 
+setup_q_eval_lint_workflows() {
+  local wfs protected
+  _sq_show=0
+  _sq_lwo_ok=0
+  [ -z "$bo" ] && [ -e "$PACK" ] || return 0
+  jq -e '.push.ci | arrays and length > 0 and all(type == "string" and length > 0)' "$PACK" >/dev/null 2>&1 || return 0
+  wfs=$(git -C "$MAIN" ls-files --cached --others --exclude-standard -- .github/workflows) || return 1
+  [ -n "$wfs" ] || return 0
+  protected=$(python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.snapshot.snaptail import _workflow_protected
+with open(sys.argv[2], encoding="utf-8") as fh:
+    pack = json.load(fh)
+lint = pack.get("lint") if isinstance(pack, dict) else None
+pol = lint.get("policy") if isinstance(lint, dict) else None
+print("yes" if _workflow_protected({"lint.policy": pol}) else "no")
+' "$HERE" "$PACK") || return 1
+  [ "$protected" = no ] || return 0
+  _sq_lwo_ok=1
+  _sq_text="the repository has workflow files under .github/workflows and push.ci is set: put .github/workflows in the pack's lint.policy so a card that changes a workflow file stops for your yes?"
+  _sq_need="--lint-workflows <yes or no: $_sq_text>"
+  _sq_show=1
+}
+
 # Evaluates the current row's `_sq_when` in setup()'s scope. Sets `_sq_show`, and updates `_sq_text`, `_sq_need`,
 # and `_sq_detected` for dynamic questions.
 setup_q_eval() {
@@ -292,6 +318,7 @@ setup_q_eval() {
     test_map) setup_q_eval_test_map ;;
     lint_ready) setup_q_eval_lint lint_ready ;;
     lint_shared) setup_q_eval_lint lint_shared ;;
+    lint_workflows) setup_q_eval_lint_workflows ;;
     *) echo "conveyor: unknown setup question condition: $_sq_when" >&2; return 1 ;;
   esac
 }
@@ -322,6 +349,7 @@ setup_q_cli_detected() { # <flag>
     --test-map) [ -z "$tma" ] || _sq_detected=$(jq -cn --arg v "$tma" '$v') ;;
     --lint-ready) [ -z "$lra" ] || _sq_detected=$(jq -cn --arg v "$lra" '$v') ;;
     --lint-shared) [ -z "$lsa" ] || _sq_detected=$(jq -cn --arg v "$lsa" '$v') ;;
+    --lint-workflows) [ -z "$lwa" ] || _sq_detected=$(jq -cn --arg v "$lwa" '$v') ;;
     --owner) [ -z "$owner" ] || _sq_detected=$(jq -cn --arg v "$owner" '$v') ;;
     --product) [ ${#prods[@]} = 0 ] || _sq_detected=$(jq -cn '$ARGS.positional' --args "${prods[@]}") ;;
     --test) [ -z "$test" ] || _sq_detected=$(jq -cn --arg v "$test" '$v') ;;
@@ -357,6 +385,7 @@ setup_q_answered() { # <flag>
     --test-map) [ -n "$tma" ] ;;
     --lint-ready) [ -n "$lra" ] ;;
     --lint-shared) [ -n "$lsa" ] ;;
+    --lint-workflows) [ -n "$lwa" ] ;;
     --owner) [ -n "$owner" ] ;;
     --product) [ ${#prods[@]} -gt 0 ] ;;
     --test) [ -n "$test" ] ;;
@@ -396,6 +425,7 @@ setup_q_prompt_one() {
     --test-map) _sqp_var=tma ;;
     --lint-ready) _sqp_var=lra ;;
     --lint-shared) _sqp_var=lsa ;;
+    --lint-workflows) _sqp_var=lwa ;;
   esac
   case $_sq_kind in
     text)
@@ -416,7 +446,7 @@ setup_q_in_phase() { # <phase> <when>
     project) [ "$2" = no_pack ] ;;
     early) case $2 in always|need_lint_files|need_size_files|matt_skills) return 0 ;; *) return 1 ;; esac ;;
     route) case $2 in route_key|route_role|route_fallback|route_proxy|route_proxy_key) return 0 ;; *) return 1 ;; esac ;;
-    late) case $2 in link|test_patterns|file_command|spine|spine_files|test_map|lint_ready|lint_shared) return 0 ;; *) return 1 ;; esac ;;
+    late) case $2 in link|test_patterns|file_command|spine|spine_files|test_map|lint_ready|lint_shared|lint_workflows) return 0 ;; *) return 1 ;; esac ;;
     *) return 1 ;;
   esac
 }

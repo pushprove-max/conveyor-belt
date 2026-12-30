@@ -158,14 +158,21 @@ def defaults(path):
     return d
 
 
-def old_picks(record):
-    """Include the applied preset and both sets of values available through Undo."""
+def rule_maps(record):
+    """Rules objects in record, its applied preset, and both sets of values available through Undo."""
     for path in ((), ("preset", "set"), ("preset", "was"), ("preset", "was", "preset", "set")):
         obj = record
         for key in (*path, "rules"):
             obj = obj.get(key) if isinstance(obj, dict) else None
-        if isinstance(obj, dict) and obj.get("pick") == "shadow":
+        if isinstance(obj, dict):
             yield obj
+
+
+def old_picks(record):
+    """Include the applied preset and both sets of values available through Undo."""
+    for rules in rule_maps(record):
+        if rules.get("pick") == "shadow":
+            yield rules
 
 
 def read(path, d, facts):
@@ -193,8 +200,10 @@ def parse(raw, path, d, facts):
         if isinstance(r.get("rules"), dict):
             r["rules"].pop("hiddenauthor", None)
             r["rules"].pop("overlap", None)
-        for rules in old_picks(r):
-            rules["pick"] = "off"
+        for rules in rule_maps(r):
+            rules.pop("serena", None)
+            if rules.get("pick") == "shadow":
+                rules["pick"] = "off"
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)

@@ -480,3 +480,123 @@ t_relmergepush() {
   grep -qF "could not be pushed: this release's merge of pull request #7 moved origin/main to ${m:0:12}" <<<"$out" \
     || fail "the push's refusal does not name the release's merge of #7: $out"
 }
+
+# Issue 4562. Bugs it catches: (a) idleone() suppressed a refused commit forever, or reused .merge.time for the retry
+# cooldown (causing a retry every idle turn once the first cooldown elapsed) or changed .merge.time when .merge.reason
+# changed (duplicate Foreman wakes); (b) idlemerge() did not merge the same SHA after cooldown once the refusal cleared;
+# (c) an older $LANDPR record without .merge.lastTried stopped honoring the cooldown; changing by kept the old wake time;
+# missing/invalid PUSH_RETRY or an unreadable refusal timestamp failed silently.
+t_pridlerefuse() {
+  local sha lp t0=1800000000 ts0 ts1 ts2 ts3 tsb snap out wake keys=()
+  setup '[]'; la_prstub
+  tune '.push.landAs = "pr" | .push.prMerge = "idle" | .tunables.pushRetry = 600'
+  la_land 1; la_eng push c1 1 || fail "the push failed"
+  sha=$(git -C "$R" rev-parse HEAD)
+  lp=$(la_rec eval 'echo "$LANDPR"')
+  ts0=$(jq -rn --argjson t "$t0" '$t | todate')
+  ts1=$(jq -rn --argjson t "$((t0 + 600))" '$t | todate')
+  ts2=$(jq -rn --argjson t "$((t0 + 1200))" '$t | todate')
+  ts3=$(jq -rn --argjson t "$((t0 + 1800))" '$t | todate')
+  tsb=$(jq -rn --argjson t "$((t0 + 1201))" '$t | todate')
+  # Run the real Foreman watcher wake query (watch_record.problems / watch_jq.problems) on health.
+  wake() {
+    PYTHONPATH="$SRC" python3 -S - "$SRC/../.claude/scripts/dashboard_needs.json" "$((t0 + 1))" "$(loop health)" <<'PY'
+import sys
+from pylib.foreman import watch_jq, watch_record
+watch_record.PROBLEMS = watch_jq.problems()
+rc, out = watch_record.problems(
+    sys.argv[3], "--argjson", "push", "600", "--argjson", "now", sys.argv[2], "--argjson", "poll", "60",
+    "--argjson", "await", "[]", "--argjson", "kept", "[]", "--argjson", "owed", "[]",
+    "--argjson", "hist", "null", "--slurpfile", "kinds", sys.argv[1], health=True)
+if rc != 0:
+    sys.exit(rc)
+print("\n".join(l.split("\t", 1)[0] for l in out if l.startswith("prmerge:")))
+PY
+  }
+  # (a) Three consecutive refusals on the same SHA with changing reasons obey two cooldowns and keep .merge.time fixed.
+  printf 'rate limit resets in 20m\n' > "$STUB/merge-refuse"
+  out=$(CONVEYOR_NOW="$t0" la_eng eval 'cd "$R" && idlemerge' 2>&1) && fail "first refused merge succeeded: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 1 ] && [ "$(jq -c '[.merge.time, .merge.lastTried, .merge.by, .merge.result, .merge.reason]' "$lp")" = "[\"$ts0\",\"$ts0\",\"idle\",\"refused\",\"rate limit resets in 20m\"]" ] \
+    || fail "first refusal state wrong: $(cat "$lp"); calls: $(cat "$STUB/pr-calls")"
+  keys+=("$(wake)") || fail "wake query 1 failed"
+  snap=$(cat "$lp")
+  out=$(CONVEYOR_NOW="$((t0 + 599))" la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "cooldown skip 1 failed: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 1 ] && [ "$(cat "$lp")" = "$snap" ] \
+    || fail "retried before first cooldown or mutated LANDPR: $(cat "$lp"); calls: $(cat "$STUB/pr-calls")"
+  printf 'rate limit resets in 10m\n' > "$STUB/merge-refuse"
+  out=$(CONVEYOR_NOW="$((t0 + 600))" la_eng eval 'cd "$R" && idlemerge' 2>&1) && fail "second refused merge succeeded: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 2 ] && [ "$(jq -c '[.merge.time, .merge.lastTried, .merge.reason]' "$lp")" = "[\"$ts0\",\"$ts1\",\"rate limit resets in 10m\"]" ] \
+    || fail "second refusal did not keep .merge.time or update .merge.lastTried: $(cat "$lp")"
+  keys+=("$(wake)") || fail "wake query 2 failed"
+  snap=$(cat "$lp")
+  out=$(CONVEYOR_NOW="$((t0 + 1199))" la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "cooldown skip 2 failed: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 2 ] && [ "$(cat "$lp")" = "$snap" ] \
+    || fail "retried before second cooldown or mutated LANDPR: $(cat "$lp"); calls: $(cat "$STUB/pr-calls")"
+  printf 'checks pending\n' > "$STUB/merge-refuse"
+  out=$(CONVEYOR_NOW="$((t0 + 1200))" la_eng eval 'cd "$R" && idlemerge' 2>&1) && fail "third refused merge succeeded: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 3 ] && [ "$(jq -c '[.merge.time, .merge.lastTried, .merge.reason]' "$lp")" = "[\"$ts0\",\"$ts2\",\"checks pending\"]" ] \
+    || fail "third refusal did not keep .merge.time or update .merge.lastTried: $(cat "$lp")"
+  keys+=("$(wake)") || fail "wake query 3 failed"
+  [ "${keys[0]}" = "prmerge:7:$ts0" ] && [ "${keys[1]}" = "${keys[0]}" ] && [ "${keys[2]}" = "${keys[0]}" ] \
+    || fail "Foreman wake keys changed across consecutive refusals: ${keys[*]}"
+  # Changing by resets both .merge.time and .merge.lastTried.
+  out=$(CONVEYOR_NOW="$((t0 + 1201))" la_eng eval 'cd "$R" && prmerge button' 2>&1) && fail "button refused merge succeeded: $out"
+  [ "$(jq -c '[.merge.time, .merge.lastTried, .merge.by]' "$lp")" = "[\"$tsb\",\"$tsb\",\"button\"]" ] \
+    || fail "changing by did not reset .merge.time and .merge.lastTried: $(cat "$lp")"
+  # (c) Legacy $LANDPR without .merge.lastTried falls back to .merge.time.
+  jq --arg t "$ts2" '.merge |= (del(.lastTried) | .by = "idle" | .time = $t)' "$lp" > "$lp.new" && mv -f "$lp.new" "$lp"
+  snap=$(cat "$lp")
+  out=$(CONVEYOR_NOW="$((t0 + 1799))" la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "legacy cooldown skip failed: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 4 ] && [ "$(cat "$lp")" = "$snap" ] \
+    || fail "legacy record retried before cooldown or mutated LANDPR: $(cat "$lp"); calls: $(cat "$STUB/pr-calls")"
+  out=$(CONVEYOR_NOW="$((t0 + 1800))" la_eng eval 'cd "$R" && idlemerge' 2>&1) && fail "legacy post-cooldown refusal succeeded: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 5 ] && [ "$(jq -c '[.merge.time, .merge.lastTried]' "$lp")" = "[\"$ts2\",\"$ts3\"]" ] \
+    || fail "legacy retry did not keep .merge.time and record .merge.lastTried: $(cat "$lp")"
+  # (b) After cooldown from .merge.lastTried with refusal cleared, idlemerge merges the same SHA.
+  rm -f "$STUB/merge-refuse"
+  out=$(CONVEYOR_NOW="$((t0 + 2399))" la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "pre-success cooldown skip failed: $out"
+  [ "$(grep -c '^pr merge' "$STUB/pr-calls")" = 5 ] && [ "$(la_prst 7)" = OPEN ] \
+    || fail "merged before lastTried cooldown elapsed: $(cat "$STUB/pr-calls")"
+  out=$(CONVEYOR_NOW="$((t0 + 2400))" la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge after cooldown failed: $out"
+  [ "$(la_prst 7)" = MERGED ] && [ "$(jq -c '[.merge.result, .merge.sha, .merge.by, .merged]' "$lp")" = "[\"merged\",\"$sha\",\"idle\",\"$(jq -rn --argjson t "$((t0 + 2400))" '$t | todate')\"]" ] \
+    || fail "idlemerge did not merge same SHA after cooldown: $(cat "$lp"); calls: $(cat "$STUB/pr-calls")"
+  # Unreadable refusal timestamp and invalid PUSH_RETRY fail loudly instead of silently retrying or suppressing.
+  jq --arg s "$sha" '.merged = null | .closed = null | .merge = {time: "not-a-date", by: "idle", sha: $s, result: "refused", reason: "x"}' "$lp" > "$lp.new" && mv -f "$lp.new" "$lp"
+  out=$(CONVEYOR_NOW="$((t0 + 3000))" la_eng eval 'cd "$R" && idlemerge' 2>&1); [ $? = 1 ] && [[ $out == *"unreadable merge refusal timestamp"* ]] \
+    || fail "unreadable refusal timestamp did not fail loudly: $out"
+  out=$(CONVEYOR_NOW="$((t0 + 3000))" la_eng eval 'cd "$R" && PUSH_RETRY=bad idleone' 2>&1); [ $? = 1 ] && [[ $out == *"PUSH_RETRY is missing or invalid"* ]] \
+    || fail "invalid PUSH_RETRY did not fail loudly: $out"
+}
+
+# Bug caught: idlemerge ignored pending push.ci, wasted pushtests, wrote a LANDPR refusal, polled check-runs on merged/closed/absent LANDPR, or blocked button.
+t_prpushci() {
+  local sha out
+  setup '[]'; la_prstub
+  tune '.push.landAs = "pr" | .push.prMerge = "idle" | .push.ci = ["Gate"] | .push.check = true'
+  printf '#!/usr/bin/env bash\n[[ " $* " == *" remote get-url -- "* ]] && { echo https://github.com/o/r.git; exit 0; }\nexec %q "$@"\n' "$(type -P git)" > "$STUB/git" && chmod +x "$STUB/git"
+  printf '%s\n' '#!/usr/bin/env bash' 'if [[ "$1 $2 $3" == "api -i repos/"*"/check-runs"* ]]; then echo "$3" >> "$STUB/ci-calls"; echo "HTTP/2 200"; echo; jq -cn --arg s "$(cat "$STUB/ci-status" 2>/dev/null || echo in_progress)" --arg c "$(cat "$STUB/ci-conc" 2>/dev/null)" "{total_count:1,check_runs:[{id:1,name:\"Gate\",status:\$s,conclusion:(if \$c==\"\" then null else \$c end),app:{slug:\"ci\",id:1}}]}"; exit 0; fi' 'if [[ "$1 $2 $3" == "api -i repos/"*"/statuses"* ]]; then echo "HTTP/2 200"; echo; echo "[]"; exit 0; fi' 'exec "$STUB/gh.pr" "$@"' > "$STUB/gh.ci" # stub: serve check-runs/statuses for ci_state
+  mv "$STUB/gh" "$STUB/gh.pr" && mv "$STUB/gh.ci" "$STUB/gh" && chmod +x "$STUB/gh"
+  echo 'echo ran >> "$STUB/ran-tests"' > "$STUB/test-cmd"
+  la_land 1; la_eng push c1 1 || fail "push failed"; sha=$(git -C "$R" rev-parse HEAD)
+  echo in_progress > "$STUB/ci-status"; : > "$STUB/ci-conc"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "pending idlemerge failed: $out"
+  [ "$(la_prst 7)" = OPEN ] && [ ! -e "$STUB/ran-tests" ] && [ "$(jq -r '.merge // "none"' "$ST/landingpr.json")" = none ] || fail "pending idlemerge ran tests, refused, or merged: $out"
+  echo completed > "$STUB/ci-status"; echo success > "$STUB/ci-conc"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "green idlemerge failed: $out"
+  [ "$(la_prst 7)" = MERGED ] || fail "green idlemerge did not merge: $out"
+  # After merge, closed, or absent $LANDPR, idlemerge must not call check-runs on upkeep ticks.
+  : > "$STUB/ci-calls"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "merged idlemerge failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "idlemerge queried check-runs on merged PR: $(cat "$STUB/ci-calls")"
+  jq '.merged = null | .closed = "2026-01-01T00:00:00Z"' "$ST/landingpr.json" > "$ST/landingpr.json.new" && mv -f "$ST/landingpr.json.new" "$ST/landingpr.json"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "closed idlemerge failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "idlemerge queried check-runs on closed PR: $(cat "$STUB/ci-calls")"
+  rm -f "$ST/landingpr.json"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "absent LANDPR idlemerge failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "idlemerge queried check-runs with absent LANDPR: $(cat "$STUB/ci-calls")"
+  # Manual prmerge button stays allowed on red CI even under prMerge: idle.
+  la_land 2; la_eng push c2 2 || fail "push 2 failed"
+  echo completed > "$STUB/ci-status"; echo failure > "$STUB/ci-conc"
+  out=$(la_eng eval 'cd "$R" && prmerge button' 2>&1) || fail "manual button merge was blocked by red CI: $out"
+  [ "$(la_prst 8)" = MERGED ] || fail "manual button merge did not merge PR 8: $out"
+}

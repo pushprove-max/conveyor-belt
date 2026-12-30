@@ -13,7 +13,7 @@
   // tiles is one of them: renew keeps a part where it was, so a tile that turned dim (a new part) would put the next
   // tile of the old one's kind out of today's order.
   const NEST = ['details, summary, ul, ol, .board-push, .board-bar, .board-bar > .board-acts, .board-limits, .board-push > .board-ctl',
-    '[data-push="merge"], .board-push-list, .board-push-last, .failed-box, .failed-list, .board-checkrun, .board-checkrun > .board-ctl, .board-split, .fact-row',
+    '[data-push="merge"], .merge-head, .merge-actions, .board-push-list, .board-push-last, .failed-box, .failed-list, .board-checkrun, .board-checkrun > .board-ctl, .board-split, .fact-row',
     '.board-sort-group, .board-smart-chip',
     '.board-inspector-pane, .board-inspector, .board-insp-body, .board-insp-section, .board-insp-deps, .board-insp-acts'].join(', ');
   // A row's key: the id its data gives it (a card's issue or id, a part, a project, an action, a failed case or a check

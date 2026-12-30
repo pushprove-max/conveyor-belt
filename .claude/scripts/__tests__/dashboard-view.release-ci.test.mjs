@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom tests for Live Floor -> Release remote checks (panels/release.js, parts/board-push-view.js):
+// Step 2 pre-suite red stop notice, Step 3 candidate status (pending, red, identical-tree landing parent,
+// unconfigured, unknown), non-https link safety, two-click Release action, and Release without tests copy/skip.
+import assert from 'node:assert/strict';
+import { deliver, full, cases, act, settle } from './dashboard-view.helpers.mjs';
+import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const PARENT_SHA = 'a3f9c21000000000000000000000000000000001';
+const MERGE_SHA = '91d0b44000000000000000000000000000000002';
+const RUN_URL = 'https://github.com/example/app/actions/runs/1002';
+const GREEN_URL = 'https://github.com/example/app/actions/runs/1003';
+const T = '2026-12-30T10:00:00Z';
+
+const ci = (o = {}) => ({
+  mode: 'on', sha: PARENT_SHA, names: ['ci-gate'], state: 'red',
+  reason: 'ci-gate failed', url: RUN_URL, checks: [], unpushed: 0, ...o,
+});
+
+function showRelease(mutate) {
+  const d = full();
+  const r = d.panels.release.data.records[0];
+  r.url = 'https://github.com/example/app';
+  Object.assign(r.release, { releases: true, tag: 'v1.23.0', next: '1.24.0', head: PARENT_SHA, written: ['1.24.0'], drafts: [] });
+  r.suites = [];
+  mutate(r, d);
+  const w = telemetryPage('release');
+  deliver(w, d);
+  return { w, p: () => w.document.getElementById('panel-release') };
+}
+
+// Bug caught: Release Step 2 did not display the pre-suite red stop notice or duplicated raw refusal lines.
+test('Release Step 2: shows Stopped chip, pre-suite red stop notice, remote checks strip, and View failed run link', () => {
+  const { p } = showRelease((r) => {
+    r.remoteCi = ci({ state: 'red', url: RUN_URL });
+    r.suites = [{
+      kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: T, state: 'refused', sha: null, machine: null,
+      reasons: [`refused before the suite; remote CI is red: ci-gate failed (${RUN_URL})`],
+    }];
+  });
+  const s2 = p().querySelector('[data-step="full-suite"]');
+  assert.ok(s2);
+  assert.equal(s2.dataset.state, 'failed');
+  assert.match(s2.querySelector('.section-head .chip').textContent, /Stopped/);
+  const note = s2.querySelector('.bad-note');
+  assert.ok(note);
+  assert.match(note.textContent, /Release prep stopped before running the suite\. Remote check ci-gate failed on a3f9c21\./);
+  const strip = s2.querySelector('.ci-strip');
+  assert.ok(strip);
+  assert.equal(strip.dataset.ci, 'red');
+  assert.match(strip.textContent, /turn Remote checks off in Rules/);
+  const link = strip.querySelector('a.ci-link');
+  assert.equal(link.textContent, 'View failed run');
+  assert.equal(link.getAttribute('href'), RUN_URL);
+  assert.equal(s2.querySelector('.release-reasons'), null, 'raw CI refusal is not duplicated');
+});
+
+// Bug caught: Release Step 3 hid identical-tree landing parent acceptance, dropped check links on pending/red,
+// rendered extra chrome for unconfigured projects, or showed Passed on unknown SSH snapshots.
+test('Release Step 3: shows candidate remote check states, identical-tree landing parent, and link safety', () => {
+  // Identical-tree landing parent match
+  const lp = showRelease((r) => {
+    r.release.head = MERGE_SHA;
+    r.remoteCi = ci({
+      sha: MERGE_SHA, state: 'missing', url: '',
+      landingParent: { sha: PARENT_SHA, state: 'green', url: GREEN_URL, identicalTree: true },
+    });
+    r.suites = [{ kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: T, state: 'passed', sha: MERGE_SHA, moved: false, machine: null }];
+  });
+  const lpStrip = lp.p().querySelector('[data-step="release"] .ci-strip');
+  assert.ok(lpStrip);
+  assert.equal(lpStrip.dataset.ci, 'green');
+  assert.match(lpStrip.textContent, /ci-gate passed on landing parent a3f9c21 \(identical tree to merge commit 91d0b44\)\./);
+  assert.equal(lpStrip.querySelector('a.ci-link').getAttribute('href'), GREEN_URL);
+  assert.equal(lpStrip.querySelector('a.ci-link').textContent, 'View run');
+
+  // Pending with empty URL falls back to commit checks page
+  const pend = showRelease((r) => {
+    r.remoteCi = ci({ state: 'pending', url: '' });
+    r.suites = [{ kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: T, state: 'passed', sha: PARENT_SHA, moved: false, machine: null }];
+  });
+  const s3Pend = pend.p().querySelector('[data-step="release"]');
+  assert.match(s3Pend.querySelector('.section-head .chip').textContent, /Waiting on checks/);
+  assert.match(s3Pend.querySelector('.info-note').textContent, /Not released\. Remote check ci-gate is still running on a3f9c21\./);
+  assert.equal(s3Pend.querySelector('.ci-strip a.ci-link').getAttribute('href'), `https://github.com/example/app/commit/${PARENT_SHA}`);
+
+  // Non-https URL on pending is rejected
+  const bad = showRelease((r) => {
+    r.remoteCi = ci({ state: 'pending', url: 'javascript:alert(1)' });
+  });
+  assert.equal(bad.p().querySelector('[data-step="release"] a.ci-link'), null);
+
+  // Unconfigured renders no remote checks strip
+  const unc = showRelease((r) => { r.remoteCi = { mode: 'unconfigured' }; });
+  assert.equal(unc.p().querySelector('.ci-strip'), null);
+
+  // Unknown snapshot shows Unknown, never Passed
+  const unk = showRelease((r) => { r.remoteCi = { mode: 'unknown', state: 'unknown', reason: 'remote CI status is unavailable' }; });
+  const unkStrip = unk.p().querySelector('[data-step="release"] .ci-strip');
+  assert.equal(unkStrip.dataset.ci, 'unknown');
+  assert.match(unkStrip.textContent, /Unknown/);
+  assert.doesNotMatch(unkStrip.textContent, /Passed/);
+});
+
+// Bug caught: Release button stopped sending the existing release-run command on pending checks, or Release without tests
+// omitted the disclosure that it skips both local full suite and remote checks.
+test('Release Step 3: two-click Release stays clickable and Release without tests sends skip with full disclosure', async () => {
+  const { w, p } = showRelease((r) => {
+    r.remoteCi = ci({ state: 'pending', url: RUN_URL });
+    r.suites = [{ kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: T, state: 'passed', sha: PARENT_SHA, moved: false, machine: null }];
+  });
+  const s3 = p().querySelector('[data-step="release"]');
+  const relBtn = s3.querySelector('button[data-act="release"]');
+  assert.equal(relBtn.disabled, false, 'Release button stays clickable on pending remote checks');
+  assert.equal(relBtn.textContent, 'Release 1.24.0');
+  assert.match(s3.querySelector('.release-skip-note').textContent, /Release without tests skips both the local full suite and remote checks\./);
+  assert.ok(s3.querySelector('button[data-act="release-skip"]'), 'Release without tests sits inside Step 3');
+
+  relBtn.click();
+  await settle();
+  assert.equal(w.posts.length, 0);
+  relBtn.click();
+  await settle();
+  assert.equal(w.posts.length, 1);
+  assert.equal(w.posts[0].body.action, 'release-run');
+  assert.deepEqual(w.posts[0].body.args, ['1.24.0']);
+
+  const skipBtn = act(p(), 'release-skip');
+  skipBtn.click();
+  await settle();
+  skipBtn.click();
+  await settle();
+  assert.equal(w.posts.length, 2);
+  assert.equal(w.posts[1].body.action, 'release-run');
+  assert.deepEqual(w.posts[1].body.args, ['skip', '1.24.0']);
+});

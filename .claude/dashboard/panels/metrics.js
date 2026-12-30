@@ -18,7 +18,7 @@
   // A rate (cards per running hour) with two decimals; shared with parts/metrics-rates.js through its kit.
   const rate = (v) => (num(v) ? v.toFixed(2) : NONE);
   // Recent cards and reviewer model labels (parts/metrics-rates.js, window.DASH_METRICS_RULES).
-  const { modelSaid, builderSaid, leadSaid, runsOf, safety } = window.DASH_METRICS_RULES;
+  const { modelSaid, builderSaid, leadSaid, runsOf, safety, avg } = window.DASH_METRICS_RULES;
   const tokens = (v) => (!num(v) ? NONE : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v));
   const open = new Set();  // the cards whose detail is open: a redraw keeps them open
   let picked = null;       // the Conveyor whose tab is open, by repo
@@ -131,7 +131,7 @@
         if (!m.length) return NONE;
         const all = h('div', 'metric-models');
         m.forEach(([k, v]) => all.append(facts(lead(ctx.modelName(k)), ...(v.checks
-          ? [N(v.checks, 'Safety checks'), M('Cost', v.usd === null ? 'no price' : money(v.usd)), M('Tokens', tokens(v.tokens))]
+          ? [N(avg(v.checks), 'Safety checks'), M('Cost', v.usd === null ? 'no price' : money(v.usd)), M('Tokens', tokens(v.tokens))]
           : spent(v)))));
         return all;
       };
@@ -142,7 +142,7 @@
         ['Lead time (opened to landed)', (t) => { const s = spread(t && t.leadSec); return s ? facts(...s) : NONE; }],
         ['Cycle time (picked to landed)', (t) => { const s = spread(t && t.cycleSec); return s ? facts(...s) : NONE; }],
         ['Passed first review', (t) => pct(t && t.firstReviewPass), FIRST_TIP],
-        ['Findings per card', (t) => (t && num(t.findingsPerCard) ? String(t.findingsPerCard) : NONE)],
+        ['Findings per card', (t) => (t && avg(t.findingsPerCard) !== null ? avg(t.findingsPerCard) : NONE)],
         ['Follow-up rate', (t) => pct(t && t.followupRate)],
         ['Block rate', (t) => (t && num(t.blockRate) ? facts(M('Block rate', pct(t.blockRate), '%'), ...blocks(t)) : NONE)],
         ['Rebuild rate', (t) => pct(t && t.rebuildRate)],

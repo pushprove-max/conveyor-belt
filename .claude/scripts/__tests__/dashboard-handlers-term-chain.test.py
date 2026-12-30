@@ -156,10 +156,10 @@ class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
         for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js',
-                     'terminal-find.js', 'terminal-touchbar.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js',
+                     'terminal-find.js', 'terminal-touchbar.js', 'terminal-history.js', 'terminal-ui.js', 'terminal-rail.js', 'terminal-status.js', 'terminal-chrome.js',
                      'terminal-display.js', 'terminal-context.js',
-                     'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
-                     'terminal-chat-run.js', 'terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-composer.js', 'terminal-chat-lightbox.js', 'terminal-chat.js',
+                     'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-page.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
+                     'terminal-chat-run.js', 'terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-pending.js', 'terminal-chat-composer.js', 'terminal-chat-lightbox.js', 'terminal-chat.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)

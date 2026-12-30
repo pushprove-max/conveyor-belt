@@ -355,3 +355,24 @@ t_lintyesmainmoved() {
   # a.test is a file lint reads (*.test): the lint pass from before the stop no longer stands, and lint runs again.
   grep -q '^lint ' <<<"$(yeslines)" || fail "the approved card kept its lint pass though main changed a.test, a file lint reads: $(yeslines | tr '\n' '|')"
 }
+
+# Bug caught: card edits to push.ci in .conveyor/project.json bypassed Lint check approval.
+t_lintcalledpushci() {
+  calledsetup 'Update settings.' "jq '.push.ci = [\"Gate\"]' .conveyor/project.json > p.new && mv p.new .conveyor/project.json"
+  readygate
+  [ "$(readied)" = "$STOPPED .conveyor/project.json" ] \
+    || fail "an unauthorized push.ci edit did not stop for approval: $(cat "$T/$CASE/run.out")"
+  # Mentioning .conveyor/project.json and push.ci in one body frees a push.ci-only edit.
+  jq '.[0].body = "Update .conveyor/project.json to add push.ci."' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"
+  readygate
+  [ "$(readied)" = ready ] && grep -qxF 'conveyor: card c7: lint policy: called for by the issue: .conveyor/project.json' "$T/$CASE/run.out" \
+    || fail "a push.ci edit named in the issue stopped for approval: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: editing both lint and push.ci bypassed approval when the issue body named only push.ci.
+t_lintcalledpushciboth() {
+  calledsetup 'Update .conveyor/project.json to add push.ci.' "jq '.push.ci = [\"Gate\"] | .lint.policy += [\"x.cfg\"]' .conveyor/project.json > p.new && mv p.new .conveyor/project.json"
+  readygate
+  [ "$(readied)" = "$STOPPED .conveyor/project.json" ] \
+    || fail "editing both lint and push.ci bypassed approval when only push.ci was named: $(cat "$T/$CASE/run.out")"
+}

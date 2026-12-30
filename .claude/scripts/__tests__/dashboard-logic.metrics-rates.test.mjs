@@ -114,3 +114,13 @@ test('runsOf returns the restarted-card summary only when runs > 1 and thisRun i
     review: '5s', fix: '4s', test: '6s', tokens: '1200t', reviews: 2, fixes: 1, testRuns: 3,
   });
 });
+
+// Bug it catches (#4588): Metrics printed average safety-check counts unrounded (e.g. "9.1948 checks").
+test('avg rounds average counts to one decimal place and keeps non-numbers null', () => {
+  const { avg } = ctx.window.DASH_METRICS_RULES;
+  assert.equal(avg(9.1948), '9.2');
+  assert.equal(avg(3), '3.0');
+  assert.equal(avg(0), '0.0');
+  assert.equal(avg(null), null);
+  assert.equal(avg('9.1948'), null);
+});

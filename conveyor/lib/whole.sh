@@ -27,7 +27,7 @@ the code with your tools. Do not run tests or builds and change nothing. Answer 
 message. Report each finding on one line: `[P0|P1|P2|P3] file:line what. Proof: <proof>`. Write no other line: any
 other line is read as a finding. Last line, exactly: `VERDICT: GO` when you report nothing, otherwise `VERDICT: NO-GO`.'
 # The stored mockup's copy in the review's worktree: a reviewer with no shell reads no file outside it (ocrun(),
-# lib/review.sh). It is ignored (excludeadd(), lib/serena.sh) and not staged: the review, its second try and the judge
+# lib/review.sh). It is ignored (excludeadd(), lib/control.sh) and not staged: the review, its second try and the judge
 # each put the worktree back after their run (git restore, then git clean -fdq, which keeps ignored files), so the copy
 # stays while `git diff --cached` stays empty (no mockup diff sent to the reviewer or judge).
 WRMOCK=.conveyor-whole-mockup.html

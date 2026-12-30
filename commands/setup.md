@@ -1,5 +1,5 @@
 ---
-description: Set up Conveyor Belt in this project (the pack, the plugin releases or main it follows or the commit it pins, its install, the Board's virtualenv, the labels, the Card Spine question with a first list it proposes, Serena for card sessions if wanted, the host file's record), then check this machine with conveyor doctor, offer to write a missing CLAUDE.md or AGENTS.md, and start Conveyor and the Board as this machine's services if wanted; with --foreman, also set up Foreman mode; with --survey, ask whether to file a first test-speed survey
+description: Set up Conveyor Belt in this project (the pack, the plugin releases or main it follows or the commit it pins, its install, the Board's virtualenv, the labels, the Card Spine question with a first list it proposes, the host file's record), then check this machine with conveyor doctor, offer to write a missing CLAUDE.md or AGENTS.md, and start Conveyor and the Board as this machine's services if wanted; with --foreman, also set up Foreman mode; with --survey, ask whether to file a first test-speed survey
 argument-hint: "[--tracker-file <file>] [--foreman] [--pin] [--survey]"
 allowed-tools: Bash, AskUserQuestion, Read, Glob, Grep, Write
 ---
@@ -35,20 +35,12 @@ pathspec and `--size-skip <folder>` once per folder, each quoted for the shell, 
 Show setup's line for the size entry: it names the exempt file `.conveyor/size-exempt.txt`, which step 3 commits
 with the pack.
 
-When `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" control` fails, or prints a record whose `rules.serena` is empty
-or missing, ask the user "Use Serena for code search in card sessions? Setup installs it when it is missing." (yes /
-no) before step 1, and add `--serena yes` or `--serena no`, as answered, to each run of step 1's setup command. Show
-setup's lines for it: with yes it installs Serena with `uv tool install serena-agent` when Serena is missing, then sets
-the rule Serena to build, fix and testfix; with no `uv`, or with uv's folder not on PATH, its line says what to do and
-the rule stays off. Card sessions always start Serena with its web dashboard off; do not change
-`~/.serena/serena_config.yml` yourself: the next question covers its web dashboard.
-
 When the file `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/lean-settings.json` is not there, ask the user "Turn off
 Claude Code's prompt suggestions and away summaries, and cap skill descriptions at 400 characters, in your Claude
-settings on this machine, and turn off Serena's web dashboard in your Serena config?" (yes (Recommended) / no) before
+settings on this machine?" (yes (Recommended) / no) before
 step 1, and add `--lean-settings yes` or `--lean-settings no`, as answered, to each run of step 1's setup command.
 Show setup's lines for it: the settings it wrote or took away, the answer it saved, and a `Claude settings not
-changed` line when the user's settings file is not valid JSON. Do not edit either file yourself.
+changed` line when the user's settings file is not valid JSON. Do not edit the settings file yourself.
 
 When the file `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/auto-allow.json` is not there, ask the user "Let Claude
 Code's auto mode run Conveyor's commands (conveyor.sh, foreman.sh, shim.sh) without blocking them, in your Claude

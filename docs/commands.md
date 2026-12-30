@@ -571,7 +571,7 @@ Tests:
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
-  ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
+  ([Merge PR](configuration.md#merge-pr)). Manual `pr merge` is never blocked by `push.ci`. It fails with GitHub's reason when GitHub refuses the merge. When no pull
   request is open and the last one is merged, it says `pull request #<n> is already merged (<time>, by <who>)` and
   does not fail. `<who>` is the Merge button, the loop, the release, or GitHub when it was merged on GitHub.
   `pr merge <n>` merges only pull request `<n>`. When a different pull request is open, it merges nothing and fails.
@@ -1626,10 +1626,9 @@ Setup and the engine:
   ([Lanes](lanes.md)). If the project has no pack and no tests, use `--no-tests` in place of `--product` and `--test`.
   `--spine yes|no|later` answers the Card Spine question, and `--spine-files <test file>`, once
   for each file, gives the list on yes ([Setup's Spine question](configuration.md#setups-spine-question)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
-  and `--worktree-setup <command>` installs them in each card's worktree instead. `--serena yes` installs Serena when
-  it is not installed and turns on the rule Serena ([The rule Serena](configuration.md#the-rule-serena)).
-  `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries, caps skill descriptions at
-  400 characters and turns off Serena's web dashboard on this machine, or takes these settings away
+  and `--worktree-setup <command>` installs them in each card's worktree instead.
+  `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries and caps skill descriptions at
+  400 characters on this machine, or takes these settings away
   ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--auto-allow yes|no` adds one Conveyor allow
   sentence to `autoMode.allow` in Claude Code's user settings on this machine, or removes it
   ([Setup](setup.md#setup)). Given alone, it changes only this setting. `--matt-skills yes|no` answers if setup
@@ -1699,9 +1698,12 @@ Setup and the engine:
   cache expires. Pass `--force` to refresh before expiry (limited to once every 60 seconds). Unmanaged `agy` stays
   `latest-unknown` with no copyable command.
 - `clis update <cli> [--force] [--json]` starts a detached update for one CLI without pausing unrelated projects. It
-  updates native installs (`claude`, `opencode`, and writable `agy` installs that advertise an update subcommand),
-  prefix-pinned global npm, pnpm, or bun packages, and writable Homebrew installs. Installs that need `sudo`, use a
-  system package manager, or have no known installer stay `manual` and exit 2. It exits 3 when active cards or local
+  updates native installs (`claude`, `opencode`, standalone `codex` under `.codex/packages/standalone/` when
+  `codex --help` lists `update`, and writable `agy` installs that advertise an update subcommand), prefix-pinned
+  global npm, pnpm, or bun packages, and writable Homebrew installs. For a `claude` link to `versions/<v>`, it checks
+  that the `versions` folder and the link folder are writable. For standalone `codex`, it checks that the `standalone`
+  folder is writable. Installs that are not writable, use a system package manager, or have no known installer stay
+  `manual` and exit 2. A manual command omits `sudo` for an install inside the user's home folder. It exits 3 when active cards or local
   CLI processes use that CLI, or when process inspection fails, unless you pass `--force`. It exits 4 if another CLI
   update holds the host lock. After the update, it checks that the same resolved path reports the new version, runs
   `clis --smoke <cli>`, refreshes the CLI model list, and keeps up to 50 sanitized history entries (newest first).
@@ -1737,7 +1739,7 @@ Reading the belt:
   used more than 5 minutes of processor time: `pid`, `ageSec` (the seconds since it started) and `cpuSec` (its
   processor time in seconds). Such a fork spun on a core, and may spin still. `conveyor.sh doctor` shows a `warning:` line for each one,
   with its pid, its age, its processor time and the `kill` command that stops it.
-- `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
+- `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, cached remote CI status when configured or disabled, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts, including `remoteCi`.
   If a snapshot build failed or the card records are newer, `status` shows the age of the saved snapshot.
   The text lists only active cards on the belt. The JSON keeps landed cards on the belt and gives the build error in
   `snapshotFailed.error` if the build failed.
@@ -1849,7 +1851,7 @@ GitHub and releases:
   head of `main` and `main` did not move after it, else `release-prep`, then `release` when the suite passes.
   `release-run prep <version>` is its **Draft notes** and **Run suite**: `release-prep` alone, which releases nothing.
   `release-run anyway <version> --by <who>` is its **Release anyway**: `release --anyway` alone.
-  `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite
+  `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite and no remote CI checks
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
   stops the run only when the run is of that version.

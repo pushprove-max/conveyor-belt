@@ -146,7 +146,7 @@ test('a quiet revision after a cold read retries only when Tests is visible and 
     ...await okJson({ panels: { tests: { data: asks.length === 1 ? { ...data, testsRev: 'a', tests: null }
       : { ...data, tests: { files: ['fresh'] } } } } }),
     status: asks.length === 1 ? 202 : 200,
-    headers: { get: () => asks.length === 1 ? '60' : null },
+    headers: { get: (n) => (n === 'Retry-After' && asks.length === 1 ? '60' : null) },
   }) });
   core.now = () => 100;
   core.last = { cut: true, panels: { tests: { data: { ...data, testsRev: 'a', tests: null } } } };
@@ -163,12 +163,45 @@ test('a quiet revision after a cold read retries only when Tests is visible and 
   assert.equal(core.last.panels.tests.data.tests.files[0], 'fresh');
 });
 
+// Bug it catches (#4586): X-Built-At was ignored and builds waited 60s before retrying, so stale Tests and
+// Self-heals replies had no built time and did not clear on fresh or 202 replies.
+test('X-Built-At is stored in ms, retried after 5s, and cleared on 0, missing, or 202 replies', async () => {
+  const data = { repo: 'sample', repos: ['sample'] };
+  const builtSec = 1767051420;
+  const replies = [
+    { status: 200, headers: { 'Retry-After': '5', 'X-Built-At': String(builtSec) }, body: { panels: { tests: { data: { ...data, testsSource: 'a', tests: { files: ['old'] } } } } } },
+    { status: 202, headers: { 'Retry-After': '5' }, body: { panels: { tests: { data: { ...data, testsRev: 'b', tests: null } } } } },
+    { status: 200, headers: { 'Retry-After': '0', 'X-Built-At': '0' }, body: { panels: { tests: { data: { ...data, testsSource: 'b', tests: { files: ['fresh'] } } } } } },
+  ];
+  let idx = 0;
+  const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: async () => {
+    const r = replies[idx++];
+    return { ...await okJson(r.body), status: r.status, headers: { get: (n) => r.headers[n] ?? null } };
+  } });
+  core.now = () => 1000;
+  core.last = { cut: true, panels: { tests: { data: { ...data, testsRev: 'b', tests: null } } } };
+  core.askParts();
+  await tick();
+  assert.equal(core.last.panels.tests.data.testsStale, true);
+  assert.equal(core.last.panels.tests.data.testsBuiltAt, builtSec * 1000);
+  core.retryParts(5999);
+  assert.equal(asks.length, 1);
+  core.retryParts(6000);
+  await tick();
+  assert.equal(asks.length, 2);
+  core.retryParts(11000);
+  await tick();
+  assert.equal(core.last.panels.tests.data.testsStale, false);
+  assert.equal(core.last.panels.tests.data.testsBuiltAt, null);
+  assert.equal(core.last.panels.tests.data.tests.files[0], 'fresh');
+});
+
 test('a failed Tests read retries without another feed event and reports the error beside kept rows', async () => {
   const data = { repo: 'sample', repos: ['sample'] };
   const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: async () => ({
     ...await (asks.length === 1 ? errResp(502, 'timeout') : okJson({ refreshError: 'refresh timed out',
       panels: { tests: { data: { ...data, testsSource: 'a', tests: { files: ['old'] } } } } })),
-    headers: { get: () => '60' },
+    headers: { get: (n) => (n === 'Retry-After' ? '60' : null) },
   }) });
   core.now = () => 0;
   core.last = { cut: true, panels: { tests: { data: { ...data, testsRev: 'b', tests: null } } } };

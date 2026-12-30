@@ -72,6 +72,8 @@ def write_term_policy(policy):
     _term_grants._term_write_json_atomic(TERM_POLICY, policy)
     with TERM_POLICY_LOCK:
         TERM_POLICY_CACHE[:] = [None, None]
+    import dashboard_server_webpush as _webpush
+    _webpush.wake_sessions()
 
 
 def _term_parse_port(port_s):

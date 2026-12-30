@@ -311,16 +311,8 @@ issue. Its card measures every test file alone and names the slow ones (The firs
 the answer (`test.firstSurvey`). Without `--survey`, setup files no survey. It keeps an answer that the pack already
 has, and saves no when the pack has none.
 
-Setup also asks "Use Serena for code search in card sessions?". Serena lets a card session find a function and the
-code that calls it without reading whole files ([The rule Serena](configuration.md#the-rule-serena)). With yes
-(`setup --serena yes`), setup installs Serena with `uv tool install serena-agent` when it is not installed, then sets
-the rule Serena to build, fix and test fix sessions. When `uv` is not installed, setup shows the command that installs
-Serena and does not set the rule. When the folder that uv puts Serena in is not on PATH, setup says so and does not
-set the rule. With no, setup changes nothing. This answer does not change Serena's own settings file. Card sessions
-always start Serena with its web dashboard off. `conveyor.sh doctor` shows where Serena is installed and its version.
-
 Setup also asks "Turn off Claude Code's prompt suggestions and away summaries, and cap skill descriptions at 400
-characters, in your Claude settings on this machine, and turn off Serena's web dashboard in your Serena config?". The
+characters, in your Claude settings on this machine?". The
 answer is for this machine, not for one project. With yes (`setup --lean-settings yes`), setup adds these settings to
 your Claude Code settings file, `~/.claude/settings.json` (or `settings.json` in `$CLAUDE_CONFIG_DIR`):
 
@@ -334,20 +326,17 @@ your Claude Code settings file, `~/.claude/settings.json` (or `settings.json` in
 Setup adds a setting only when your file does not have it, and it does not change a value that you set. Before it
 changes the file, it copies the file to `settings.json.conveyor-<UTC time>.bak`. If a copy with that name is there,
 setup keeps it and uses `settings.json.conveyor-<UTC time>.<n>.bak`. When the file is not valid JSON,
-setup does not change it and shows `Claude settings not changed: <path> is not valid JSON`. When
-`~/.serena/serena_config.yml` (or `serena_config.yml` in `$SERENA_HOME`) has the line `web_dashboard: true`, setup
-changes that line to `web_dashboard: false`. Before it does, it copies the file to
-`serena_config.yml.conveyor-<UTC time>.bak`. Card sessions do not read these files: the settings change only your
-own Claude Code and Serena sessions.
+setup does not change it and shows `Claude settings not changed: <path> is not valid JSON`. Card sessions do not read
+this file: the settings change only your own Claude Code sessions.
 
 After you answer yes, each time Conveyor installs a new version on this machine, it adds each of these settings that
 it did not add before. After you answer no, or when you did not answer, it adds none. It does not add a setting
 again after you remove it. To undo them, run `conveyor.sh setup --lean-settings no` in your project's checkout.
 Given alone, `--lean-settings` changes only these settings. It removes each setting that still has the value that
-Conveyor wrote, and sets Serena's line back to `web_dashboard: true` while it is still `false`. An update adds the
+Conveyor wrote (and if an older record named `serena:web_dashboard`, sets Serena's `web_dashboard` line back to `true`
+while it is still `false`). An update adds the
 Claude Code settings to the `settings.json` of the `CLAUDE_CONFIG_DIR` that is set when it runs, so each Claude Code
-folder that you use gets them. The undo removes them from each Claude settings file that Conveyor changed. The
-updates and the undo use the Serena config that Conveyor changed first, also after you change `SERENA_HOME`. When
+folder that you use gets them. The undo removes them from each Claude settings file that Conveyor changed. When
 you point a settings link at another file, the undo uses the file that Conveyor changed. A setting that you changed stays as it is. When you put a link in place of
 a file that Conveyor changed, Conveyor cannot know which file it changed. The updates and the undo then change no
 file and show the record, the file name and the file the link goes to. Conveyor keeps the record in
@@ -357,8 +346,7 @@ its `added` list names a setting, a version of Conveyor from before the record h
 know which files it changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
 in that case, remove only the settings that still hold the value Conveyor wrote (above) from the files Conveyor
 changed: the ones in `added`, and each file's list in `conveyor/lean-profiles.json` if it is there. A setting that
-you changed since then stays. When `added` names `serena:web_dashboard` and Serena's line is
-`web_dashboard: false`, set it back to `web_dashboard: true`. Keep your other changes in that file.
+you changed since then stays. Keep your other changes in that file.
 Then remove `conveyor/lean-settings.json`, and `conveyor/lean-profiles.json` if it is there. When `added` is empty,
 Conveyor still reads `conveyor/lean-profiles.json` if it is there, so an undo still removes the settings listed
 there and updates keep them recorded for those folders. Only when `added` is empty and `conveyor/lean-profiles.json`

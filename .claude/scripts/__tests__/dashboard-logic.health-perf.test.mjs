@@ -9,7 +9,7 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/parts/health-perf.js', import.meta.url), 'utf8');
 const parts = {};
 vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } }, document: { addEventListener() {} } });
-const { anomalies, waits } = parts['health-perf']({});
+const { anomalies, waits, tiles } = parts['health-perf']({});
 const reading = (more) => ({ ai: {}, pipeline: {}, ...more });
 
 // Bug it catches: 2.26 / 5.65 * 100 is 39.99999999999999 in floating point, so a /tmp at exactly the 40% limit was
@@ -50,6 +50,19 @@ test('Health counts every fine check in the heading but only faults and warnings
   assert.equal(mixed.heading, 'Health Checks (1 fault · 2 warnings · 2 fine)');
   assert.equal(mixed.badge, 3);
   assert.equal(counts([2]).badge, 0);
+});
+
+// Bug it catches (#4580): counts() collapsed faults and warnings into one number with no separate fault count,
+// so warning-only Health checks showed a red Telemetry badge.
+test('counts returns faults separately from the combined badge count', () => {
+  const warns = counts([1, 1, 2]);
+  assert.deepEqual([warns.faults, warns.badge], [0, 2]);
+  const mixed = counts([0, 1, 2]);
+  assert.deepEqual([mixed.faults, mixed.badge], [1, 2]);
+  const fine = counts([2, 2]);
+  assert.deepEqual([fine.faults, fine.badge], [0, 0]);
+  const empty = counts([]);
+  assert.deepEqual([empty.faults, empty.badge], [0, 0]);
 });
 
 // Bug it catches (#4510): accounts() grouped by machine, so one email signed in on both machines produced two cards
@@ -286,5 +299,24 @@ test('Health cliCards keeps Codex limit unlabeled for one account and labels bot
     { cli: 'codex', account: 'b@example.com', week: { pct: 42 } },
   ]);
   assert.deepEqual(Array.from(two, (c) => c.title), ['Codex limit (a@example.com)', 'Codex limit (b@example.com)']);
+});
+
+// Bug it catches (#4588): Performance ignored Antigravity sessions with no times instead of showing
+// "Not measured: Antigravity", and let an unmeasured CLI with more sessions blank out Codex's headline figures.
+test('Performance tiles show Codex figures and name unmeasured CLIs', () => {
+  const list = tiles(reading({
+    ai: {
+      codex: { sessions: 1, outputTokPerSec: 42.5, ttftSec: 1.2, retries: { 429: 0, 529: 0 }, cacheHitPct: 75, peakContextTokens: 8000, autoCompactions: 0 },
+      antigravity: { sessions: 3 },
+    },
+    trend: { points: [] },
+    series: { points: [] },
+    since: '2026-12-30T00:00:00Z',
+  }));
+  const byKey = new Map(Array.from(list, (t) => [t[0], t]));
+  assert.equal(byKey.get('ai')[2], '42.5 tok/s');
+  assert.deepEqual(Array.from(byKey.get('ai')[3]), ['Codex: 42.5 tok/s, TTFT 1.2 s, retries 429: 0, 529: 0', 'Not measured: Antigravity']);
+  assert.equal(byKey.get('cache')[2], '75% hit');
+  assert.deepEqual(Array.from(byKey.get('cache')[3]), ['Codex: 75% hit, peak 8000 tokens, 0 compactions', 'Not measured: Antigravity']);
 });
 

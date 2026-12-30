@@ -160,6 +160,7 @@ PROBLEM = (
     ("whole:7\t", snap(needsYou={"whole": [{"issue": 7, "title": "The whole-feature review of #7 did not run: r"}]})),
     ("pick:7\t", snap(needsYou={"pick": [{"issue": 7, "title": "t"}]})),
     ("asks:7:c1\t", snap(needsYou={"asks": [{"issue": 7, "card": "c1", "question": "q"}]})),
+    (f"remoteci:{'a' * 40}\tremote checks failed", snap(remoteCi={"mode": "on", "sha": "a" * 40, "names": ["ci-gate"], "state": "red", "reason": "failed", "url": "https://github.com/example/app/actions/runs/1", "checks": [], "unpushed": 0})),
 )
 # One bash for every PROBLEM snapshot, as the watcher's poll reads one: the key and kind of each row of the real
 # PROBLEMS (watch_jq.problems(), as the watcher makes it) under the watcher's arguments, its $idle idle.py's verdict

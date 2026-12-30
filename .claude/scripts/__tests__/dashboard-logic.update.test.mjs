@@ -6,9 +6,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/update-rules.js', import.meta.url), 'utf8');
+const versionsSrc = readFileSync(new URL('../../dashboard/parts/update-versions.js', import.meta.url), 'utf8');
 const scopeSrc = readFileSync(new URL('../../dashboard/parts/update-scope.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_APP: { schedule: () => ({ local: (s) => s === '03:00-05:00' ? '8:30 AM-10:30 AM' : assert.fail(s), abbr: 'IST' }) } } };
 vm.runInNewContext(src, ctx);
+vm.runInNewContext(versionsSrc, ctx);
 vm.runInNewContext(scopeSrc, ctx);
 const R = ctx.window.UPDATE_RULES;
 const plain = (x) => JSON.parse(JSON.stringify(x));
@@ -422,10 +424,61 @@ test('healthChecksOf covers update states, drift, launcher modes, pinned project
 
   const absentLauncher = plain(R.healthChecksOf(baseCu({ launcher: { path: '$HOME/.local/bin/conveyor', state: 'absent', target: null } }), { me: ADMIN }));
   assert.equal(absentLauncher[1].chip.label, 'Not found');
+  assert.match(absentLauncher[1].text, /`\$HOME\/\.local\/bin\/conveyor` does not exist on this machine\./);
 
   const otherLauncher = plain(R.healthChecksOf(baseCu({ launcher: { path: '$HOME/.local/bin/conveyor', state: 'other', target: null } }), { me: ADMIN }));
   assert.equal(otherLauncher[1].chip.label, 'Unmanaged');
   assert.equal(otherLauncher[1].chip.tone, 'warn');
+
+  // Bug it catches: checkout Boards showing "Not read" / "Pinned projects: None" when launcher or projects are absent,
+  // or saying "this machine" / exposing a home path when the launcher came from the build machine.
+  const hostBase = {
+    policy: { mode: 'notify', channel: 'main', when: 'idle' },
+    channel: 'main',
+    checkedAt: '2026-12-20T12:00:00Z',
+    error: null,
+    skipped: null,
+    drift: false,
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: null },
+  };
+  const noLauncherNoProjects = plain(R.healthChecksOf(hostBase, { me: ADMIN }));
+  assert.deepEqual(noLauncherNoProjects.map((r) => r.label), ['Conveyor version', 'Board & Terminal service']);
+
+  const hostAbsent = plain(R.healthChecksOf({
+    ...hostBase,
+    launcherFromHost: true,
+    launcher: { path: '/home/dev/.local/bin/conveyor', state: 'absent', target: null },
+  }, { me: ADMIN }));
+  assert.deepEqual(hostAbsent.map((r) => r.label), ['Conveyor version', 'CLI launcher', 'Board & Terminal service']);
+  assert.equal(hostAbsent[1].chip.label, 'Not found');
+  assert.equal(hostAbsent[1].text, '`~/.local/bin/conveyor` does not exist on build-linux. It is optional.');
+
+  const hostMacSynced = plain(R.healthChecksOf({
+    ...hostBase,
+    launcherFromHost: true,
+    launcher: { path: '/Users/dev/.local/bin/conveyor', state: 'user-managed', target: null },
+  }, { me: ADMIN }));
+  assert.equal(hostMacSynced[1].chip.label, 'Synced');
+  assert.equal(hostMacSynced[1].text, '`~/.local/bin/conveyor` is a regular file on build-linux (refreshed on each Conveyor update).');
+
+  const hostBrew = plain(R.healthChecksOf({
+    ...hostBase,
+    launcherFromHost: true,
+    launcher: { path: '/opt/homebrew/bin/conveyor', state: 'homebrew', target: '../Cellar/conveyor/1.61.0/bin/conveyor' },
+  }, { me: ADMIN }));
+  assert.equal(hostBrew[1].chip.label, 'Homebrew');
+  assert.equal(hostBrew[1].text, '`/opt/homebrew/bin/conveyor` is a symlink to `../Cellar/conveyor/1.61.0/bin/conveyor` on build-linux. Conveyor leaves it unchanged.');
+
+  const hostOtherNoName = plain(R.healthChecksOf({
+    ...hostBase,
+    host: { name: '', version: '1.61.0', commit: SHA_OLD },
+    launcherFromHost: true,
+    launcher: { path: '$HOME/.local/bin/conveyor', state: 'other', target: null },
+  }, { me: ADMIN }));
+  assert.equal(hostOtherNoName[1].chip.label, 'Unmanaged');
+  assert.match(hostOtherNoName[1].text, /`~\/\.local\/bin\/conveyor` is not a regular file or symlink on the build host\./);
+  assert.match(hostOtherNoName[1].next, /on the build host/);
 
   const pinnedCu = baseCu({
     pin: { version: '1.60.0', commit: SHA_PIN, at: '2026-12-20T11:00:00Z', by: 'owner', reason: 'Hold' },
@@ -613,4 +666,56 @@ test('healthChecksOf surfaces machine-restart warnings and clears them once the 
     worker: mrWorker,
   }), { me: ADMIN }));
   assert.equal(stoppedStale.some((r) => r.key === 'machine-restart'), true);
+});
+
+// Bug it catches (#4584): missing latest reported Up to date instead of Not checked, dropped Check failed on error,
+// hid a service running older than defaultVersion, or interpolated raw policy modes ("Auto-update is auto.").
+test('missing latest reports Not checked, older service names both versions and idle wait, and mode text is plain English', () => {
+  const noLat = baseCu({ latest: null, policy: { mode: 'auto', channel: 'main', when: 'idle' } });
+  assert.equal(R.stateOf(noLat), 'unchecked');
+  assert.equal(R.bannerOf(noLat, { me: ADMIN }).visible, false);
+  assert.equal(R.pulseBlockOf(noLat, { me: ADMIN, checkedAgo: '31 min ago' }).verChip.label, 'Not checked');
+  assert.equal(R.rulesStatusChipOf(noLat).label, 'Not checked');
+  assert.equal(R.paletteEntriesOf(noLat, { me: MEMBER })[0].hint, 'Not checked');
+  const [noLatRow] = plain(R.healthChecksOf(noLat, { me: ADMIN, checkedAgo: '31 min ago' }));
+  assert.equal(noLatRow.chip.label, 'Not checked');
+  assert.equal(noLatRow.chip.tone, 'quiet');
+  assert.equal(noLatRow.next, 'Checked 31 min ago. Auto-update is on.');
+
+  const failedNoLat = baseCu({ latest: null, error: 'rate limited', policy: { mode: 'notify', channel: 'main', when: 'idle' } });
+  assert.equal(R.healthChecksOf(failedNoLat, { me: ADMIN })[0].chip.label, 'Check failed');
+  assert.equal(R.pulseBlockOf(failedNoLat, { me: ADMIN }).verChip.label, 'Check failed');
+  assert.equal(R.rulesStatusChipOf(failedNoLat).label, 'Check failed');
+
+  const notifyNoLat = baseCu({ latest: null, policy: { mode: 'notify', channel: 'main', when: 'idle' } });
+  assert.equal(R.healthChecksOf(notifyNoLat, { me: ADMIN, checkedAgo: '5 min ago' })[0].next, 'Checked 5 min ago. Auto-update only notifies.');
+  const offNoLat = baseCu({ latest: null, policy: { mode: 'off', channel: 'main', when: 'idle' } });
+  assert.equal(R.healthChecksOf(offNoLat, { me: ADMIN, checkedAgo: '5 min ago' })[0].next, 'Checked 5 min ago. Auto-update is off.');
+  assert.equal(R.pulseBlockOf(offNoLat, { me: ADMIN }).verChip.label, 'Not checked');
+  assert.equal(R.paletteEntriesOf(offNoLat, { me: MEMBER })[0].hint, 'Not checked');
+  assert.equal(R.rulesStatusChipOf(offNoLat).label, 'Not checked');
+
+  const hostOnlyBehind = {
+    policy: { mode: 'auto', channel: 'main', when: 'idle' },
+    channel: 'main',
+    checkedAt: '2026-12-30T14:00:00Z',
+    latest: { version: 'bbbbbbb', commit: SHA_NEW },
+    defaultVersion: SHA_NEW,
+    error: null,
+    skipped: null,
+    drift: false,
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: null },
+  };
+  const [behindRow] = plain(R.healthChecksOf(hostOnlyBehind, { me: ADMIN, checkedAgo: '31 min ago' }));
+  assert.equal(behindRow.chip.label, 'Update available');
+  assert.match(behindRow.text, /Service runs `aaaaaaa`; default is `bbbbbbb` \(waits for the belt to be idle\)/);
+  assert.doesNotMatch(behindRow.text, /`bbbbbbb` is out/);
+  assert.equal(behindRow.next, 'Auto-update is on (when idle). Checked 31 min ago.');
+  assert.doesNotMatch(behindRow.next, /Auto-update is auto/);
+
+  const notifyAvail = { ...hostOnlyBehind, policy: { mode: 'notify', channel: 'main', when: 'idle' } };
+  assert.equal(R.healthChecksOf(notifyAvail, { me: ADMIN, checkedAgo: '31 min ago' })[0].next, 'Auto-update only notifies. Checked 31 min ago.');
+  const windowBehind = { ...hostOnlyBehind, policy: { mode: 'auto', channel: 'main', when: 'window', windowUtc: '03:00-05:00' } };
+  assert.match(R.healthChecksOf(windowBehind, { me: ADMIN, checkedAgo: '31 min ago' })[0].text, /waits for quiet window `8:30 AM-10:30 AM IST`/);
 });

@@ -77,7 +77,10 @@ pack=$top/.conveyor/project.json
 # never moved to newer main has a pack of its own, but an old one (no plugin commit or follow): a lane reads the main
 # checkout's pack always, which the loop and the Foreman read. Bug (issue 1907): its start and guards were off there.
 # A card's worktree keeps its own pack.
-if [ -n "$top" ] && { [ -n "${CONVEYOR_LANE:-}" ] || [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ]; }; then
+if [ -n "$top" ] && { [ -n "${CONVEYOR_LANE:-}" ] \
+  || { gd=$(git -C "$top" rev-parse --path-format=absolute --git-dir 2>/dev/null) \
+    && [ -f "$gd/config.worktree" ] \
+    && [ "$(git -C "$top" config --file "$gd/config.worktree" --get protocol.allow 2>/dev/null)" = never ]; }; }; then
   pack=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && pack=${pack%/.git}/.conveyor/project.json
 fi
 if [ -n "${CONVEYOR_HOOK:-}" ]; then

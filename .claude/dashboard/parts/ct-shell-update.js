@@ -171,7 +171,8 @@
   }
 
   function checkedAgoOf(app, cu) {
-    return agoOf(app, cu && cu.checkedAt);
+    const ago = agoOf(app, cu && cu.checkedAt);
+    return ago ? `${ago} ago` : '';
   }
 
   function pinAgoOf(app, R, cu) {

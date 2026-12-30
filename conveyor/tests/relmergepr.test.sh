@@ -407,3 +407,30 @@ t_relprepreasons() {
     $w
   ]' "$run" > /dev/null || fail "relend .reasons kept a filtered line or dropped a kept line: $(jq -c .reasons "$run")"
 }
+
+# Bug caught: under prMerge: idle with pending push.ci, relbranch ran pushtests or told the owner to run pr merge.
+t_relprepcipending() {
+  local out
+  la_relpr; tune '.push.prMerge = "idle" | .push.check = true | .push.ci = ["Gate"]'
+  printf '#!/usr/bin/env bash\n[[ " $* " == *" remote get-url -- "* ]] && { echo https://github.com/o/r.git; exit 0; }\nexec %q "$@"\n' "$(type -P git)" > "$STUB/git" && chmod +x "$STUB/git"
+  mv "$STUB/gh" "$STUB/gh.pr"
+  # stub: serve pending check-run with URL for forge.ci_state
+  cat > "$STUB/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1 $2 $3" == "api -i repos/"*"/check-runs"* ]]; then
+  printf 'HTTP/2 200\r\n\r\n{"total_count":1,"check_runs":[{"id":1,"name":"Gate","status":"in_progress","conclusion":null,"app":{"slug":"ci","id":1},"html_url":"https://github.com/o/r/runs/77"}]}\n'
+  exit 0
+fi
+if [[ "$1 $2 $3" == "api -i repos/"*"/statuses"* ]]; then
+  printf 'HTTP/2 200\r\n\r\n[]\n'
+  exit 0
+fi
+exec "$STUB/gh.pr" "$@"
+EOF
+  chmod +x "$STUB/gh"
+  echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/linked"' > "$STUB/test-cmd"
+  out=$(relpreprun 2>&1); [ $? = 1 ] && [ ! -e "$STUB/linked" ] && [ ! -e "$STUB/full-at" ] \
+    && grep -qF 'Gate' <<<"$out" && grep -qF 'https://github.com/o/r/runs/77' <<<"$out" \
+    && ! grep -qF 'conveyor.sh pr merge' <<<"$out" \
+    || fail "relbranch did not stop before pushtests without suggesting manual pr merge: $out"
+}

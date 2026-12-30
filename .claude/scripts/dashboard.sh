@@ -367,17 +367,18 @@ lane_reset_blocked() { # <worktree>
 }
 
 # One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, resetBlocked, run}. ahead is the commits it
-# has that main does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
+# has that origin/main (or main, when the checkout has no origin/main) does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
 # branch that names no issue); dirty counts its files with an uncommitted change, new files too, tracked those of
 # them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh), and
 # resetBlocked is true when an untracked or ignored file collides with a path main tracks (checkout -B refuses it).
 # run is the session updated last across all four CLIs. A folder that is not there is {present: false}.
 lane() { # <worktree>
-  local d=$1 br ahead=null subj='' first='' dirty=null tracked=null rb=false st f g c cwd run=null
+  local d=$1 br base=main ahead=null subj='' first='' dirty=null tracked=null rb=false st f g c cwd run=null
   [ -e "$d/.git" ] || { echo '{"present":false}'; return 0; }
   br=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null) || br=''
-  if ahead=$(git -C "$d" rev-list --count main..HEAD 2>/dev/null); then
-    [ "$ahead" = 0 ] || { subj=$(git -C "$d" log -1 --format=%s 2>/dev/null); first=$(git -C "$d" log --reverse --format=%s main..HEAD 2>/dev/null | head -n 1); }
+  if git -C "$d" show-ref -q --verify refs/remotes/origin/main 2>/dev/null; then base=refs/remotes/origin/main; fi
+  if ahead=$(git -C "$d" rev-list --count "$base..HEAD" 2>/dev/null); then
+    [ "$ahead" = 0 ] || { subj=$(git -C "$d" log -1 --format=%s 2>/dev/null); IFS= read -r first < <(git -C "$d" log --reverse --format=%s "$base..HEAD" 2>/dev/null) || first=''; }
     ! lane_reset_blocked "$d" || rb=true
   else ahead=null; fi
   st=$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)

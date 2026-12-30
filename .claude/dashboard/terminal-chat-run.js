@@ -4,14 +4,14 @@
 (() => {
   'use strict';
 
-  const READ_TOOLS = new Set(['read', 'read_file', 'view_file', 'glob', 'grep', 'ls', 'list_dir', 'find_by_name', 'grep_search']);
-  const EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'edit_file', 'write_file', 'replace_in_file', 'multi_replace_file_content', 'write_to_file', 'apply_patch']);
-  const RUN_TOOLS = new Set(['bash', 'shell', 'run_command', 'exec_command', 'act', 'request']);
+  const VALID_STEP_KINDS = new Set(['run', 'read', 'edit', 'search', 'agent', 'other']);
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const STEP_ICONS = {
     run: 'M3 4l4 4-4 4M9 12h4',
     edit: 'M3 13l1-3 7-7 2 2-7 7z',
     read: 'M4 2h6l3 3v9H4zM10 2v3h3',
+    search: 'M7 3a4 4 0 1 0 2.5 7.1L13 13.5',
+    agent: 'M8 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM3 13.5c0-2.5 2.2-4 5-4s5 1.5 5 4',
     think: 'M8 2a4 4 0 0 0-2 7v2h4V9a4 4 0 0 0-2-7zM6.5 14h3',
     image: 'M2.5 3.5h11v9h-11zM5.5 6.5a1 1 0 1 0 0-0.01M3 11l3-3 2.5 2.5L11 8l2 3',
     more: 'M6 4l4 4-4 4',
@@ -26,9 +26,8 @@
     return el;
   }
 
-  function baseName(p) {
-    const parts = String(p || '').split('/');
-    return parts[parts.length - 1] || String(p || '');
+  function stepKindOf(ev) {
+    return ev && VALID_STEP_KINDS.has(ev.stepKind) ? ev.stepKind : 'other';
   }
 
   function svgIcon(doc, kind, cls) {
@@ -96,23 +95,21 @@
     if (typeof obj.old_str === 'string' && typeof obj.new_str === 'string') {
       return diffFromPair(obj.old_str, obj.new_str);
     }
+    if (typeof obj.oldString === 'string' && typeof obj.newString === 'string') {
+      return diffFromPair(obj.oldString, obj.newString);
+    }
     if (typeof obj.Target === 'string' && typeof obj.Replacement === 'string') {
       return diffFromPair(obj.Target, obj.Replacement);
+    }
+    if (typeof obj.TargetContent === 'string' && typeof obj.ReplacementContent === 'string') {
+      return diffFromPair(obj.TargetContent, obj.ReplacementContent);
     }
     return null;
   }
 
-  function classifyTool(toolName) {
-    const low = String(toolName || '').trim().toLowerCase();
-    if (READ_TOOLS.has(low)) return 'read';
-    if (EDIT_TOOLS.has(low)) return 'edit';
-    if (RUN_TOOLS.has(low)) return 'run';
-    return 'other';
-  }
-
   function extractTextDiff(ev) {
     const inp = ev && ev.input;
-    const isEditTool = classifyTool(ev && ev.tool) === 'edit';
+    const isEditTool = stepKindOf(ev) === 'edit';
     if (typeof inp === 'string' && (hasPatchMarker(inp) || (isEditTool && isPatchLike(inp)))) {
       const parsed = parseDiffLines(inp);
       if (parsed.added || parsed.removed) return parsed;
@@ -121,7 +118,8 @@
       const single = diffFromEditObj(inp);
       if (single) return single;
       const editList = Array.isArray(inp.edits) && inp.edits.length ? inp.edits
-        : (Array.isArray(inp.Edits) && inp.Edits.length ? inp.Edits : null);
+        : (Array.isArray(inp.Edits) && inp.Edits.length ? inp.Edits
+          : (Array.isArray(inp.ReplacementChunks) && inp.ReplacementChunks.length ? inp.ReplacementChunks : null));
       if (editList) {
         const lines = [];
         let added = 0;
@@ -138,7 +136,8 @@
       if (typeof inp.patch === 'string' && inp.patch.trim()) return parseDiffLines(inp.patch);
       if (typeof inp.diff === 'string' && inp.diff.trim()) return parseDiffLines(inp.diff);
       const patchText = typeof inp.input === 'string' ? inp.input
-        : (typeof inp.command === 'string' ? inp.command : '');
+        : (typeof inp.patchText === 'string' ? inp.patchText
+          : (typeof inp.command === 'string' ? inp.command : ''));
       if (patchText && (hasPatchMarker(patchText) || (isEditTool && isPatchLike(patchText)))) {
         const parsed = parseDiffLines(patchText);
         if (parsed.added || parsed.removed) return parsed;
@@ -152,32 +151,8 @@
     return null;
   }
 
-  function parseToolInput(inp) {
-    if (inp && typeof inp === 'object') return inp;
-    if (typeof inp === 'string' && inp.trim().startsWith('{')) {
-      try {
-        const parsed = JSON.parse(inp);
-        if (parsed && typeof parsed === 'object') return parsed;
-      } catch { /* raw string input */ }
-    }
-    return null;
-  }
-
   function oneLine(text, max = 120) {
     return String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
-  }
-
-  function toolTarget(ev) {
-    const inp = ev && ev.input;
-    const obj = parseToolInput(inp);
-    if (!obj) return typeof inp === 'string' ? oneLine(inp) : '';
-    return oneLine(obj.file_path || obj.Path || obj.path || obj.TargetFile || obj.CommandLine || obj.command || obj.cmd || obj.query || obj.pattern || '');
-  }
-
-  function patchFileName(inp) {
-    const text = typeof inp === 'string' ? inp : (inp && typeof inp.input === 'string' ? inp.input : (inp && typeof inp.patch === 'string' ? inp.patch : ''));
-    const m = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/m.exec(text);
-    return m ? baseName(m[1].trim()) : '';
   }
 
   function stepLabel(ev) {
@@ -185,31 +160,14 @@
       const first = String(ev.text || '').split('\n').find((l) => l.trim()) || '';
       return `Thought — ${oneLine(first, 72)}`;
     }
-    const kind = classifyTool(ev && ev.tool);
-    const obj = parseToolInput(ev && ev.input);
-    if (kind === 'run') {
-      const desc = obj && (obj.description || obj.Description || obj.summary);
-      if (typeof desc === 'string' && desc.trim()) return oneLine(desc);
-      const cmd = obj ? (obj.command || obj.CommandLine || obj.cmd) : (typeof (ev && ev.input) === 'string' ? ev.input : '');
-      return oneLine(cmd) || String((ev && ev.tool) || 'command');
-    }
-    if (kind === 'read') {
-      const fp = obj && (obj.file_path || obj.Path || obj.path || obj.target_file || obj.SearchPath || obj.DirectoryPath);
-      const low = String((ev && ev.tool) || '').toLowerCase();
-      if (low === 'read' || low === 'read_file' || low === 'view_file') {
-        return `Read ${fp ? baseName(fp) : 'file'}`;
-      }
-      const extra = fp ? baseName(fp) : oneLine(obj && (obj.pattern || obj.query));
-      return extra ? `${ev.tool} ${extra}` : String((ev && ev.tool) || 'read');
-    }
-    if (kind === 'edit') {
-      const verb = /^(?:write|write_file|write_to_file)$/i.test(String((ev && ev.tool) || '')) ? 'Wrote' : 'Edited';
-      const fp = (obj && (obj.file_path || obj.Path || obj.path || obj.TargetFile)) || '';
-      const name = fp ? baseName(fp) : patchFileName(ev && ev.input);
-      return `${verb} ${name || 'file'}`;
-    }
-    const tgt = toolTarget(ev);
-    return tgt ? `${(ev && ev.tool) || 'tool'} ${tgt}` : String((ev && ev.tool) || 'tool');
+    if (ev && typeof ev.label === 'string' && ev.label.trim()) return ev.label.trim();
+    return String((ev && ev.tool) || 'Step');
+  }
+
+  function isScriptStep(ev) {
+    const lbl = ev && typeof ev.label === 'string' ? ev.label : '';
+    return (lbl === 'Script' || lbl.startsWith('Script:'))
+      && typeof (ev && ev.input) === 'string' && Boolean(ev.input.trim());
   }
 
   function formatDuration(sec) {
@@ -227,7 +185,7 @@
   }
 
   function computeToolSummary(events) {
-    const counts = { read: 0, edit: 0, run: 0, other: 0, think: 0 };
+    const counts = { read: 0, edit: 0, run: 0, search: 0, agent: 0, other: 0, think: 0 };
     let failed = 0;
     let added = 0;
     let removed = 0;
@@ -239,7 +197,7 @@
       if (ev.kind === 'thinking') {
         if (String(ev.text || '').trim()) counts.think += 1;
       } else {
-        counts[classifyTool(ev.tool)] += 1;
+        counts[stepKindOf(ev)] += 1;
         if (ev.status === 'error' || ev.isError) failed += 1;
         const d = extractTextDiff(ev);
         if (d) { added += d.added; removed += d.removed; }
@@ -258,6 +216,8 @@
     if (counts.read) parts.push(`read ${plural(counts.read, 'file')}`);
     if (counts.edit) parts.push(`edited ${plural(counts.edit, 'file')}`);
     if (counts.run) parts.push(`ran ${plural(counts.run, 'command')}`);
+    if (counts.search) parts.push(counts.search === 1 ? 'searched once' : `searched ${counts.search} times`);
+    if (counts.agent) parts.push(`started ${plural(counts.agent, 'agent')}`);
     if (counts.other) parts.push(`${plural(counts.other, 'tool call')}`);
     if (counts.think) parts.push(counts.think === 1 ? 'thought once' : counts.think === 2 ? 'thought twice' : `thought ${counts.think} times`);
     const joined = parts.join(', ');
@@ -267,14 +227,14 @@
 
   function renderStepEl(doc, ev, opts = {}) {
     const isThinking = ev.kind === 'thinking';
-    const isPending = !isThinking && ev.status === 'pending';
+    const isPending = !isThinking && ev.status === 'pending' && !opts.turnEnded;
     const isError = !isThinking && (ev.status === 'error' || ev.isError);
     const details = h(doc, 'details', isPending ? 'chat-step is-now' : 'chat-step');
     if (ev.id) details.dataset.stepId = ev.id;
     if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) details.open = true;
 
     const summary = h(doc, 'summary', 'chat-step-sum');
-    const iconKind = isPending ? 'now' : (isThinking ? 'think' : classifyTool(ev.tool));
+    const iconKind = isPending ? 'now' : (isThinking ? 'think' : stepKindOf(ev));
     summary.append(svgIcon(doc, iconKind, 'chat-step-icon'));
     summary.append(h(doc, 'span', 'chat-step-label', stepLabel(ev)));
 
@@ -308,11 +268,13 @@
       details.append(h(doc, 'pre', 'chat-thinking-text', String(ev.text || '')));
     } else if (diff) {
       details.append(buildDiffEl(doc, diff));
-    } else if (typeof ev.output === 'string' && ev.output.trim()) {
-      details.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
-    } else if (!stepImgs) {
-      const tgt = toolTarget(ev);
-      if (tgt) details.append(h(doc, 'pre', 'chat-tool-out', tgt));
+    } else {
+      if (isScriptStep(ev)) {
+        details.append(h(doc, 'pre', 'chat-tool-out', ev.input.slice(0, 4000)));
+      }
+      if (typeof ev.output === 'string' && ev.output.trim()) {
+        details.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
+      }
     }
     if (stepImgs) {
       const renderPics = opts.renderImages || (window.DASH_TERM_CHAT_MD && window.DASH_TERM_CHAT_MD.renderMediaPics);
@@ -337,7 +299,7 @@
     const completed = [];
     const active = [];
     for (const ev of visible) {
-      if (ev.kind === 'tool' && ev.status === 'pending') active.push(ev);
+      if (ev.kind === 'tool' && ev.status === 'pending' && !opts.turnEnded) active.push(ev);
       else completed.push(ev);
     }
     if (completed.length) {
@@ -530,7 +492,279 @@
     return empty;
   }
 
+  function isTurnEnded(session, entry, agent) {
+    if ((session && session.dead) || (entry && (entry.status === 'ended' || entry.status === 'exited'))) return true;
+    return Boolean(agent && (agent.state === 'idle' || agent.state === 'done'));
+  }
+
+  const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+  const VIDEO_EXT_RE = /\.(?:mp4|webm|mov)$/i;
+  const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg)$/i;
+  const PDF_EXT_RE = /\.pdf$/i;
+  const DOC_EXT_RE = /\.(?:pdf|zip|tar|gz|tgz|7z|rar|dmg|pkg|bin|docx?|xlsx?|pptx?|csv)$/i;
+  const MEDIA_ICONS = {
+    pdf: 'M4 2h6l3 3v9H4zM10 2v3h3M6 9h4M6 11.5h3',
+    video: 'M2.5 4h8v8h-8zM10.5 6.5l3-1.5v6l-3-1.5',
+    audio: 'M3 6.5h2.5L9 3.5v9L5.5 9.5H3zM11 6a2.5 2.5 0 0 1 0 4',
+    file: 'M4 2h6l3 3v9H4zM10 2v3h3',
+  };
+  const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
+  const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;
+  const BARE_ABS_IMG_RE = /(?:^|[\s(])(\/[^\s"'<>()]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s),.;:!?])/gi;
+
+  function hasNoScheme(cleaned) {
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleaned);
+  }
+
+  function matchesLocalExt(raw, re) {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    return Boolean(trimmed && !window.CT_TERM.hasControlChar(trimmed) && hasNoScheme(trimmed) && re.test(trimmed));
+  }
+
+  function isImagePath(raw) {
+    return matchesLocalExt(raw, IMAGE_EXT_RE);
+  }
+
+  function isVideoPath(raw) {
+    return matchesLocalExt(raw, VIDEO_EXT_RE);
+  }
+
+  function isAudioPath(raw) {
+    return matchesLocalExt(raw, AUDIO_EXT_RE);
+  }
+
+  function isPdfPath(raw) {
+    return matchesLocalExt(raw, PDF_EXT_RE);
+  }
+
+  function mediaKindForPath(raw) {
+    if (isImagePath(raw)) return 'image';
+    if (isVideoPath(raw)) return 'video';
+    if (isAudioPath(raw)) return 'audio';
+    if (isPdfPath(raw)) return 'pdf';
+    if (matchesLocalExt(raw, DOC_EXT_RE)) return 'file';
+    return null;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return '';
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KiB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+
+  function normImgExt(mimeOrPath) {
+    const s = String(mimeOrPath || '').toLowerCase();
+    if (s.includes('png') || s.endsWith('.png')) return 'png';
+    if (s.includes('jpeg') || s.includes('jpg') || s.endsWith('.jpg') || s.endsWith('.jpeg')) return 'jpg';
+    if (s.includes('gif') || s.endsWith('.gif')) return 'gif';
+    if (s.includes('webp') || s.endsWith('.webp')) return 'webp';
+    if (s.endsWith('.svg')) return 'svg';
+    return '';
+  }
+
+  function kindSvg(doc, kind, cls) {
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    if (cls) svg.setAttribute('class', cls);
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', MEDIA_ICONS[kind] || MEDIA_ICONS.file);
+    svg.append(p);
+    return svg;
+  }
+
+  function baseName(p) {
+    const parts = String(p || '').split('/');
+    return parts[parts.length - 1] || String(p || '');
+  }
+
+  function unescapeSingleQuoted(inner) {
+    return inner.replaceAll("'\\''", "'");
+  }
+
+  function extractUploadedImages(ev) {
+    const refItems = [];
+    const pathItems = [];
+    const seenRef = new Set();
+    const seenPath = new Set();
+    const pushRef = (item) => {
+      if (!item || typeof item.ref !== 'string' || !item.ref.trim() || seenRef.has(item.ref)) return;
+      seenRef.add(item.ref);
+      refItems.push({
+        ref: item.ref,
+        mime: typeof item.mime === 'string' ? item.mime : '',
+        size: Number.isFinite(item.size) ? item.size : null,
+        name: typeof item.name === 'string' ? item.name : '',
+        alt: (typeof item.name === 'string' && item.name) ? item.name : 'Image',
+        tooLarge: Boolean(item.tooLarge),
+        ext: normImgExt(item.mime || item.name),
+      });
+    };
+    const pushPath = (rawPath, alt, size) => {
+      if (!isImagePath(rawPath) || seenPath.has(rawPath)) return;
+      seenPath.add(rawPath);
+      pathItems.push({
+        path: rawPath,
+        alt: alt || baseName(rawPath),
+        size: Number.isFinite(size) ? size : null,
+        ext: normImgExt(rawPath),
+      });
+    };
+    const arrays = [ev && ev.attachments, ev && ev.images];
+    for (const arr of arrays) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        if (typeof item === 'string') pushPath(item, '', null);
+        else if (item && typeof item === 'object') {
+          if (typeof item.ref === 'string' && item.ref) pushRef(item);
+          else if (typeof item.path === 'string') {
+            pushPath(item.path, typeof item.name === 'string' ? item.name : '', item.size);
+          }
+        }
+      }
+    }
+    const text = typeof (ev && ev.text) === 'string' ? ev.text : '';
+    for (const m of text.matchAll(IMAGE_REF_RE)) {
+      pushPath(m[1].trim(), '', null);
+    }
+    for (const m of text.matchAll(QUOTED_ABS_PATH_RE)) {
+      const p = unescapeSingleQuoted(m[1]);
+      if (isImagePath(p)) pushPath(p, '', null);
+    }
+    for (const m of text.matchAll(BARE_ABS_IMG_RE)) {
+      pushPath(m[1], '', null);
+    }
+    if (!refItems.length) return pathItems;
+    // Deduplicate path copies of a pasted picture already present as a transcript ref.
+    const usedPathIdx = new Set();
+    for (const r of refItems) {
+      if (r.name) {
+        const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && p.alt === r.name);
+        if (matchIdx >= 0) usedPathIdx.add(matchIdx);
+      }
+    }
+    for (const r of refItems) {
+      if (r.name) continue;
+      const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && (!r.ext || p.ext === r.ext));
+      if (matchIdx >= 0) {
+        usedPathIdx.add(matchIdx);
+        r.alt = pathItems[matchIdx].alt;
+      }
+    }
+    const out = refItems.slice();
+    for (let i = 0; i < pathItems.length; i += 1) {
+      if (!usedPathIdx.has(i)) out.push(pathItems[i]);
+    }
+    return out;
+  }
+
+  function dedupedImageSets(imgs) {
+    const paths = new Set();
+    const names = new Set();
+    for (const im of imgs) {
+      if (!im) continue;
+      if (im.path) paths.add(im.path);
+      if (im.ref && im.alt && im.alt !== 'Image') names.add(im.alt);
+    }
+    return { paths, names };
+  }
+
+  function shouldSkipImage(filePath, opts) {
+    if (!filePath) return false;
+    if (opts.skipImagePaths && opts.skipImagePaths.has(filePath)) return true;
+    if (opts.skipImageNames && opts.skipImageNames.has(baseName(filePath))) return true;
+    return false;
+  }
+
+  function extractAttachedFiles(ev) {
+    const out = [];
+    const seen = new Set();
+    for (const arr of [ev && ev.attachments, ev && ev.files]) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        const rawPath = typeof item === 'string' ? item : (item && typeof item === 'object' ? item.path : null);
+        if (!rawPath || typeof rawPath !== 'string' || !hasNoScheme(rawPath.trim()) || isImagePath(rawPath) || seen.has(rawPath)) continue;
+        seen.add(rawPath);
+        const name = (item && typeof item === 'object' && typeof item.name === 'string' && item.name) || baseName(rawPath);
+        const size = (item && typeof item === 'object' && Number.isFinite(item.size)) ? item.size : null;
+        out.push({ path: rawPath, name, size, kind: mediaKindForPath(rawPath) || 'file' });
+      }
+    }
+    return out;
+  }
+
+  function mergeChatEvents(existing, incoming, reset) {
+    if (reset) return Array.isArray(incoming) ? incoming.slice() : [];
+    const list = Array.isArray(existing) ? existing.slice() : [];
+    if (!Array.isArray(incoming) || !incoming.length) return list;
+    const byId = new Map();
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].id) byId.set(list[i].id, i);
+    }
+    for (const ev of incoming) {
+      if (!ev || typeof ev !== 'object') continue;
+      if (ev.id && byId.has(ev.id)) {
+        const idx = byId.get(ev.id);
+        const prev = list[idx];
+        const prevRev = Number.isFinite(prev.rev) ? prev.rev : 0;
+        const nextRev = Number.isFinite(ev.rev) ? ev.rev : 0;
+        if (nextRev >= prevRev) {
+          if (ev.kind === 'tool' && prev.kind === 'tool') {
+            const startTs = prev.ts || ev.ts;
+            let durationSec = Number.isFinite(ev.durationSec) && ev.durationSec >= 0 ? ev.durationSec
+              : (Number.isFinite(prev.durationSec) && prev.durationSec >= 0 ? prev.durationSec : undefined);
+            const finishedNow = prev.status === 'pending' && (ev.status === 'ok' || ev.status === 'error');
+            if (durationSec === undefined && finishedNow && prev.ts && ev.ts) {
+              const t0 = Date.parse(prev.ts);
+              const t1 = Date.parse(ev.ts);
+              if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
+                durationSec = Math.round(t1 - t0) / 1000;
+              }
+            }
+            const merged = Object.assign({}, prev, ev, {
+              tool: ev.tool || prev.tool || '',
+              stepKind: ev.tool ? (ev.stepKind || prev.stepKind || 'other') : (prev.stepKind || ev.stepKind || 'other'),
+              label: ev.tool ? (ev.label || prev.label || '') : (prev.label || ev.label || ''),
+              input: ev.input !== null && ev.input !== undefined ? ev.input : prev.input,
+              callId: ev.callId || prev.callId,
+              ts: startTs,
+              output: ev.output !== null && ev.output !== undefined ? ev.output : prev.output,
+              text: typeof ev.output === 'string' ? ev.output : (ev.text || prev.text || ''),
+            });
+            const prevImgs = Array.isArray(prev.images) ? prev.images : [];
+            const nextImgs = Array.isArray(ev.images) ? ev.images : [];
+            if (prevImgs.length || nextImgs.length) {
+              const seen = new Set();
+              const combined = [];
+              for (const im of [...prevImgs, ...nextImgs]) {
+                if (!im || typeof im !== 'object') continue;
+                const key = im.ref ? `r:${im.ref}` : `p:${im.path || ''}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                combined.push(im);
+              }
+              merged.images = combined;
+            }
+            if (durationSec !== undefined) merged.durationSec = durationSec;
+            else delete merged.durationSec;
+            list[idx] = merged;
+          } else {
+            list[idx] = ev;
+          }
+        }
+      } else {
+        if (ev.id) byId.set(ev.id, list.length);
+        list.push(ev);
+      }
+    }
+    return list;
+  }
+
   window.DASH_TERM_CHAT_RUN = Object.freeze({
+    isTurnEnded,
     parseDiffLines,
     buildDiffEl,
     extractTextDiff,
@@ -544,5 +778,19 @@
     captureScrollAnchor,
     restoreScrollAnchor,
     buildEmptyEl,
+    IMAGE_EXT_RE,
+    isImagePath,
+    isVideoPath,
+    isAudioPath,
+    isPdfPath,
+    mediaKindForPath,
+    formatBytes,
+    kindSvg,
+    baseName,
+    extractUploadedImages,
+    dedupedImageSets,
+    shouldSkipImage,
+    extractAttachedFiles,
+    mergeChatEvents,
   });
 })();

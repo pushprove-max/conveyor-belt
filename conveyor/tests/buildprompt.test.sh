@@ -9,16 +9,13 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# shellcheck source=conveyor/tests/helpers/serena.sh
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
-# Issue 7, the rule Serena on for build and fix sessions with a stub serena on PATH (so a session that keeps Serena
-# shows it in its arguments), the builder model m, and card c7's worktree ($FXWT).
+# Issue 7, the builder model m, and card c7's worktree ($FXWT).
 bpsetup() {
-  serenacase '["build", "fix"]' serena; seatset model m; fx_wt : b.txt one
+  setup "[$(issue 7 2026-01-01)]"; seatset model m; fx_wt : b.txt one
   issue 7 2026-01-01 > "$T/$CASE/issue7"
 }
 # One session on c7's worktree as card() runs it, with CARDCTL the control record changed by the jq filter <filter>:
@@ -42,16 +39,14 @@ bprun() { # <name> <filter> [<step> <seat> [<brief file> <args file>]]
 bprec() { [ "$(cat "$T/$CASE/$1.bp")" = "$2" ] || fail "the $1 step line's buildPrompt is '$(cat "$T/$CASE/$1.bp")', not $2"; }
 
 # Bug it catches: a control record with buildPrompt full, or with no such key (each record before the rule), changed
-# a Claude build's start: its prompt (the full card rules), its arguments (all tools, Serena) or its settings.
+# a Claude build's start: its prompt (the full card rules), its arguments (all tools, no MCP config) or its settings.
 t_buildpromptfull() {
   bpsetup
   bprun absent 'del(.buildPrompt)'; bprun full '.buildPrompt = "full"'; bprec absent full; bprec full full
-  # The tools it may not use: BUILDNOTOOLS, then each of Serena's write tools (SERENAWRITE, lib/serena.sh), as before:
-  # the whole list, so a full build that lost any Serena restriction fails here.
-  fx_in 'printf "%s" "$BUILDNOTOOLS$(printf ",mcp__serena__%s" "${SERENAWRITE[@]}")" > "$T/$CASE/notools"'
-  local nt; nt=$(cat "$T/$CASE/notools"); [[ $nt == ?*,mcp__serena__?* ]] || fail "BUILDNOTOOLS or SERENAWRITE could not be read (exit $RC): $nt"
+  fx_in 'printf "%s" "$BUILDNOTOOLS" > "$T/$CASE/notools"'
+  local nt; nt=$(cat "$T/$CASE/notools"); [ -n "$nt" ] || fail "BUILDNOTOOLS could not be read (exit $RC): $nt"
   [ "$(grep -o -- '--disallowedTools [^ ]*' "$T/$CASE/absent.args")" = "--disallowedTools $nt" ] \
-    && [ "$(sed -E 's/--disallowedTools [^ ]+/--disallowedTools D/' "$T/$CASE/absent.args")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools D --setting-sources  --strict-mcp-config --settings WT.settings --mcp-config WT.mcp.json --output-format stream-json --verbose" ] \
+    && [ "$(sed -E 's/--disallowedTools [^ ]+/--disallowedTools D/' "$T/$CASE/absent.args")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools D --setting-sources  --strict-mcp-config --settings WT.settings --output-format stream-json --verbose" ] \
     || fail "a build with no buildPrompt key was not launched as before: $(cat "$T/$CASE/absent.args")"
   cmp -s "$T/$CASE/absent.args" "$T/$CASE/full.args" && cmp -s "$T/$CASE/absent.settings" "$T/$CASE/full.settings" \
     || fail "buildPrompt full launched otherwise than no key: $(cat "$T/$CASE/full.args")"
@@ -126,14 +121,14 @@ t_buildpromptswitch() {
 # The lines of card-core.md, not empty, that card-lean.md does not have, in $T/$CASE/coreonly.
 bpcoreonly() { grep -vxF -f "$SRC/rules/card-lean.md" "$SRC/rules/card-core.md" | grep -v '^[[:space:]]*$' > "$T/$CASE/coreonly"; [ -s "$T/$CASE/coreonly" ] || fail "card-core.md has no line card-lean.md lacks"; }
 # The <name> session started lean: its arguments give the tools LEANTOOLS, the text of lean-system.md as its system
-# prompt and no Serena, and its prompt holds the short rules (with <TESTSTEP or no>) and no line of the core rules that
+# prompt and no MCP config, and its prompt holds the short rules (with <TESTSTEP or no>) and no line of the core rules that
 # card-lean.md does not have.
 bplean() { # <name> [teststep]
   local nt; nt=$(sed -n 's/^BUILDNOTOOLS=//p' "$SRC/lib/session.sh")
   # Bugs it catches too: a lean session kept the default tools (Grep, Glob and more), or lost Read, which Edit needs
   # before it changes a file.
   grep -qF -- ' --tools Bash,Read,Edit,Write ' "$T/$CASE/$1.args" && grep -qF -- "--disallowedTools $nt " "$T/$CASE/$1.args" \
-    && ! grep -qiE -- '--mcp-config|serena|--resume' "$T/$CASE/$1.args" || fail "the $1 session was not launched lean, with no Serena: $(cat "$T/$CASE/$1.args")"
+    && ! grep -qiE -- '--mcp-config|--resume' "$T/$CASE/$1.args" || fail "the $1 session was not launched lean, with no MCP config: $(cat "$T/$CASE/$1.args")"
   # Bug it catches too: a lean session started without the card's settings file (its guard hooks): the settings
   # cmp in t_buildpromptlean reads the file cardsettings() made, not the claude call.
   grep -qF -- ' --settings WT.settings ' "$T/$CASE/$1.args" || fail "the $1 session was not given the card settings file WT.settings: $(cat "$T/$CASE/$1.args")"
@@ -187,7 +182,7 @@ t_buildpromptagy() {
   bpcli antigravity brief1 calls
 }
 
-# Bug it catches: with buildPrompt lean, a Claude build still got the full card rules, all tools or Serena; or the
+# Bug it catches: with buildPrompt lean, a Claude build still got the full card rules, all tools or MCP config; or the
 # card's settings and hooks changed with it; or the card prompt a review and the judge read lost the full rules.
 t_buildpromptlean() {
   bpsetup; bpcoreonly
@@ -216,7 +211,7 @@ t_buildpromptlean() {
     || fail "the lean session's keep-warm ping did not resume it with its tools and system prompt (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>/dev/null)"
 }
 # Bug it catches: a fix round of a card built lean that starts a fresh session (fixSession fresh) started with the full
-# rules, all tools or Serena; or, with the rule Only the Test step runs tests on, the lean rules kept their own-test rule.
+# rules, all tools or MCP config; or, with the rule Only the Test step runs tests on, the lean rules kept their own-test rule.
 t_buildpromptfix() {
   bpsetup; bpcoreonly
   loop control fix-session fresh > /dev/null || fail "control fix-session fresh was refused"

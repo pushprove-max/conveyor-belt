@@ -180,8 +180,6 @@ The card builds in a fresh git worktree. Claude build, fix and review sessions s
 builds, fixes, reviews and judge calls. It links your login there. Your personal instructions, hooks, plugins and
 skills stay in your own home. A fix that resumes an older thread still uses the home where that thread started.
 On Codex with `--ignore-user-config`, Conveyor retries a stream that sends nothing for 60 seconds.
-The one MCP server a card session can get is Serena, a code search tool, when the
-rule Serena names the session ([The rule Serena](configuration.md#the-rule-serena)).
 
 For each Codex step, the card record shows how many approval checks Codex ran and what it checked.
 If Codex runs more than one check per four commands, Conveyor adds the step and the most common reason
@@ -261,8 +259,7 @@ With `lean`, each build, fix and rebuild gets the short rules from
 `conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules, the pack's `.conveyor/card-rules.md`,
 `ruleFiles`, the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
 
-Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only, without
-Serena. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks
+Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks
 stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
 is in the full rules. A card reads the key from the control record that it started on, so a change applies to cards
 that start after it. A fix that continues the build session keeps that start, and so does the keep-warm request to that
@@ -1265,8 +1262,7 @@ and missing commit trailers. Some of these checks run before the review, some in
 Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix
 gets only its own part of the prompt.
 A Claude fix continues the last session only when the fix has the same
-tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
-not get the Serena line again. In all other
+tools and route as that session had. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, with the whole brief, and its line shows `resumeLost: true`.
 
@@ -1293,7 +1289,7 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
 With Fix session at `resume`, Conveyor keeps the card's last Claude session in the prompt cache for the fix
 from the end of the build through the checks, review and judge. Before a session of the card starts again (a
 fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` or `testFix` seat could continue that session (the same CLI, model and account), and the session has had no
-answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
+answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools
 and route as the session had. It also uses the session's effort when the record gives it. When the route changed after the session's last
 try started, Conveyor sends no request, and the `warm` line shows `failed` with that reason. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The

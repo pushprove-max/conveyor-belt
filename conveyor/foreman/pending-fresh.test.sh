@@ -227,7 +227,51 @@ t_termread() {
   [ -s "$wake" ] || fail "waiter processed health after TERM and removed the wake"
 }
 
-cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain noloop termread)
+# Bug caught: pending_fresh relayed a stale "remote checks failed on <sha>" wake after health.remoteCi turned
+# green/pending/off or moved to a newer SHA, or dropped it when still red or when health lacked remoteCi.
+t_remoteci() {
+fixture remoteci
+local sha1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa sha2=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+local rci="alpha: remote checks failed on $sha1 (ci-gate): failed (https://github.com/example/app/actions/runs/1)"
+local bl='alpha: #7 is blocked since 2026-12-08T09:58:00Z: tests failed'
+# Still red on exact SHA -> kept
+jq -n --arg s "$sha1" '{loop: true, blocked: [], waiting: [], remoteCi: {mode: "on", state: "red", sha: $s}}' > "$T/health"
+local out; out=$(fresh "Conveyor: alpha: remote checks failed" "$rci")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: remote checks failed" "$rci")" ] \
+  || fail "remoteci wake still red on same SHA was dropped or altered: $out"
+# Turned green / pending / off / different SHA -> dropped
+for h in \
+  "{\"loop\":true,\"blocked\":[],\"waiting\":[],\"remoteCi\":{\"mode\":\"on\",\"state\":\"green\",\"sha\":\"$sha1\"}}" \
+  "{\"loop\":true,\"blocked\":[],\"waiting\":[],\"remoteCi\":{\"mode\":\"on\",\"state\":\"pending\",\"sha\":\"$sha1\"}}" \
+  "{\"loop\":true,\"blocked\":[],\"waiting\":[],\"remoteCi\":{\"mode\":\"off\"}}" \
+  "{\"loop\":true,\"blocked\":[],\"waiting\":[],\"remoteCi\":{\"mode\":\"on\",\"state\":\"red\",\"sha\":\"$sha2\"}}"; do
+  echo "$h" > "$T/health"
+  out=$(fresh "Conveyor: alpha: remote checks failed" "$rci")
+  [ -z "$out" ] || fail "stale remoteci wake was kept for health=$h: $out"
+done
+# Header cleanup alongside kept blocked line
+jq -n --arg s "$sha1" '{loop: true, blocked: [{card: "c7", issue: 7, since: "2026-12-08T09:58:00Z", reason: "tests failed"}], waiting: [], remoteCi: {mode: "on", state: "green", sha: $s}}' > "$T/health"
+out=$(fresh "Conveyor: alpha: blocked: #7; remote checks failed" "$bl" "$rci")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: blocked: #7" "$bl")" ] \
+  || fail "remoteci line and header segment were not stripped cleanly alongside kept blocked #7: $out"
+# Bug caught (E2): stale rci entry (ref=null, id=null) was not excluded from blocked header reduction and stripped "null" from a kept ref.
+local blnull='alpha: Handle null config is blocked since 2026-12-08T09:58:00Z: tests failed'
+jq -n --arg s "$sha1" '{loop: true, blocked: [{card: "c8", name: "Handle null config", since: "2026-12-08T09:58:00Z", reason: "tests failed"}], waiting: [], remoteCi: {mode: "on", state: "green", sha: $s}}' > "$T/health"
+out=$(fresh "Conveyor: alpha: blocked: Handle null config; remote checks failed" "$blnull" "$rci")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: blocked: Handle null config" "$blnull")" ] \
+  || fail "stale remoteci corrupted kept blocked ref containing 'null': $out"
+# Kept when remoteCi is absent or health fails to read
+echo '{"loop": true, "blocked": [], "waiting": []}' > "$T/health"
+out=$(fresh "Conveyor: alpha: remote checks failed" "$rci")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: remote checks failed" "$rci")" ] \
+  || fail "remoteci wake was dropped when health omitted remoteCi: $out"
+export CONVEYOR_FOREMAN_ASK='exit 1'
+out=$(fresh "Conveyor: alpha: remote checks failed" "$rci")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: remote checks failed" "$rci")" ] \
+  || fail "remoteci wake was dropped when health failed to read: $out"
+}
+
+cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain noloop remoteci termread)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

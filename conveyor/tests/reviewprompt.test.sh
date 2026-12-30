@@ -10,7 +10,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 
 # Declining the only finding used to block immediately without asking again for the missing hold.
 t_dwpromoted() {
@@ -550,9 +549,9 @@ t_truststop() {
     || fail "stopped c7-7 7 on a review whose c7-7.trust says it got the checklist: its line lacks trust: true: $(st 'select(.step == "review")') $(cat "$T/$CASE/run.out")"
 }
 
-# Diff paths used to split the shared rules and instructions from Serena and AGENTS.md.
+# Diff paths must stay after the shared rules, instructions and AGENTS.md.
 t_reviewrulesfirst() {
-  agysetup '[]'; serenaon '["review"]' serena; fx_wt : b.txt one
+  agysetup '[]'; fx_wt : b.txt one
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" || fail "c8's worktree could not be made"
   echo "$GO" > "$STUB/opencode-answer"
   echo "$GO" > "$STUB/review.1"
@@ -586,7 +585,6 @@ EOF
       [ "$cli" != codex ] || continue
       before=${p%%"$CARDS/$c.rv/"*}
       [[ $before != "$p" && $before == "$prefix$ins"* ]] &&
-        [[ $cli == opencode || $before == *"$SERENATIP"* ]] &&
         [[ $cli == antigravity || $before == *"$agents"* ]] || {
           echo "$cli review of $c lost the worktree path or put it before the static sections"
           exit 1

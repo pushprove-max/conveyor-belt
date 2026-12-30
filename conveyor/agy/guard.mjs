@@ -20,8 +20,8 @@
 // oversized prompt file <worktree>.in/prompt.md (agyexec(), lib/agy.sh) when neither folder nor file is a symbolic
 // link, as is a command (run_command) that is one search the
 // read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, log or grep, with only
-// the flags it lists and its paths and folder in the worktree or <worktree>.rv, as is an MCP call of a tool of the
-// Serena Conveyor gave the session (./mcp.mjs). Only a session with an answer form can submit it with finish.
+// the flags it lists and its paths and folder in the worktree or <worktree>.rv. Outside Research, MCP calls are
+// refused (./mcp.mjs). Only a session with an answer form can submit it with finish.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
 // The same answer in-process: decide() (its tests call it, one Node for many calls).
 import { execFileSync } from "node:child_process"
@@ -276,11 +276,7 @@ export const decide = (settings, dir, read) => { try {
   if (!map && laneTool(settings, tool, tool === "ask_question" &&
     (call.parentConversationId || [call.rootConversationId, process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID]
       .some((root) => root && root !== call.conversationId)))) yes()
-  if (ismcp(tool)) {
-    const why = mcpwhy(tool, args, dir)
-    if (!why) yes()
-    no(`conveyor: ${why}`)
-  }
+  if (ismcp(tool)) no(`conveyor: ${mcpwhy(tool, args)}`)
   if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}): refused`)
   // A command run in another folder (its Cwd) is screened from that folder, as Claude Code's cwd.
   const cwd = abs(dir, tool === "run_command" && typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : dir)

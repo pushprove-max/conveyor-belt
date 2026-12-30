@@ -363,3 +363,259 @@ test('background snapshot/panel updates fire toast, browser notification, and ch
   await settle();
   assert.equal(stub.created.length, 3);
 });
+
+// Bug it catches (#4576): Preferences omits iPhone setup steps, Get certificate link, or trust/removal note,
+// or updateHint() inserts the hint below Set up on iPhone.
+test('Preferences shows Set up on iPhone steps and Get certificate link at 390px', async () => {
+  const w = v2({ width: 390 });
+  installNotifyStub(w, 'denied');
+  $(w, '#customize-open').click();
+  await settle();
+
+  const box = $(w, '.notify-iphone');
+  assert.ok(box, 'Set up on iPhone box renders inside Preferences');
+  assert.equal($(w, '.notify-iphone-title')?.textContent, 'Set up on iPhone');
+  const steps = [...box.querySelectorAll('.notify-iphone-steps li')].map((li) => li.textContent);
+  assert.equal(steps.length, 6);
+  assert.match(steps[0], /\.local/);
+  assert.match(steps[1], /Get certificate/);
+  assert.match(steps[2], /Settings/);
+  assert.match(steps[3], /Settings > General > About > Certificate Trust Settings/);
+  assert.match(steps[4], /home screen/i);
+  assert.match(steps[5], /home screen/i);
+  const code = box.querySelector('.notify-iphone-steps li code');
+  assert.equal(code?.textContent, '.local', '.local renders as a code span without backticks');
+  assert.ok(!steps.some((s) => s.includes('`')), 'no raw backticks in rendered steps');
+  const certLink = $(w, '#iphone-cert');
+  assert.equal(certLink?.tagName, 'A');
+  assert.equal(certLink?.getAttribute('href'), '/conveyor.cer');
+  assert.equal(certLink?.textContent, 'Get certificate');
+  const note = $(w, '.notify-iphone-note')?.textContent || '';
+  assert.match(note, /this Mac's key/);
+  assert.match(note, /remove the profile/i);
+
+  // When Notifications is enabled later and updateHint() creates #notify-hint, it must stay above .notify-iphone.
+  const enabled = $(w, '#notify-enabled');
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  $(w, '#customize-open').click();
+  $(w, '#customize-open').click();
+  await settle();
+  const kids = [...$(w, '.notify-prefs').children];
+  const hintIdx = kids.findIndex((el) => el.id === 'notify-hint');
+  const iphoneIdx = kids.findIndex((el) => el.classList.contains('notify-iphone'));
+  assert.ok(hintIdx >= 0 && iphoneIdx > hintIdx, 'notify-hint stays above Set up on iPhone');
+});
+
+function installPushStub(w, overrides = {}) {
+  const calls = [];
+  let sub = overrides.initialSub || null;
+  const endpoint = 'https://web.push.apple.com/test-sub-1';
+  const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+  const makeSub = () => ({
+    endpoint,
+    toJSON: () => ({ endpoint, keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+    unsubscribe: async () => {
+      calls.push(['unsubscribe']);
+      if (overrides.failUnsub) throw new Error(overrides.failUnsub);
+      sub = null;
+      return true;
+    },
+  });
+  w.pushManager = {
+    getSubscription: async () => sub,
+    subscribe: async (opts) => {
+      calls.push(['subscribe', opts]);
+      if (overrides.failSubscribe) throw new Error(overrides.failSubscribe);
+      sub = makeSub();
+      return sub;
+    },
+  };
+  const origFetch = w.fetch;
+  w.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('/api/push/')) {
+      const body = init?.body ? JSON.parse(init.body) : null;
+      calls.push([u, body]);
+      if (overrides.fetch) return overrides.fetch(u, body);
+      if (u === '/api/push/key') return { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+      if (u === '/api/push/test') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, status: 201, message: 'Created' }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    }
+    return origFetch ? origFetch(url, init) : { ok: false, status: 404, text: async () => '' };
+  };
+  return { calls, getSub: () => sub };
+}
+
+// Bug it catches (#4577): pushManager subscribe/prefs/unsubscribe, duplicate local Notification suppression,
+// Test alert showing push service answer, or step-named errors failing.
+test('pushManager subscribes on enable, syncs prefs, suppresses local duplicates, shows Test alert reply, and unsubscribes on disable', async () => {
+  const d0 = full();
+  d0.panels.needs.data.cards.blocked = [];
+  const w = live({}, d0);
+  const stub = installNotifyStub(w, 'default');
+  const push = installPushStub(w);
+  $(w, '#customize-open').click();
+  await settle();
+
+  const enabled = $(w, '#notify-enabled');
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(stub.requested(), 1);
+  assert.ok(push.calls.some(([k]) => k === 'subscribe'));
+  const subCall = push.calls.find(([k]) => k === '/api/push/subscribe');
+  assert.ok(subCall, 'posts subscription to /api/push/subscribe');
+  assert.equal(subCall[1].prefs.enabled, true);
+
+  // Changing a category posts updated prefs to /api/push/prefs.
+  $(w, '#notify-idle').checked = true;
+  $(w, '#notify-idle').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  const prefsCall = push.calls.find(([k]) => k === '/api/push/prefs');
+  assert.equal(prefsCall[1].prefs.events.idle, true);
+
+  // With an active push subscription, new events show the in-Board toast without a duplicate local Notification.
+  const d1 = clone(d0);
+  d1.panels.needs.data.cards.blocked = [{ repo: 'sample', card: 'c9', issue: 99, title: 'Fix blocked', reason: 'test failed', since: '2026-12-20T01:00:00Z' }];
+  w.sources[0].emit('panel', { id: 'needs', part: d1.panels.needs, updatedAt: '2026-12-20T01:05:00Z' });
+  await settle();
+  assert.equal(stub.created.length, 0, 'skips local Notification when push subscription is active');
+  assert.match($(w, '#toast-stack').textContent, /Card blocked/);
+
+  // Test alert calls /api/push/test and shows the push service's reply.
+  $(w, '#notify-test').click();
+  await settle();
+  assert.ok(push.calls.some(([k]) => k === '/api/push/test'));
+  assert.match($(w, '#notify-hint').textContent, /201.*Created/);
+
+  // Turning off unsubscribes in the browser and removes on the server.
+  enabled.checked = false;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(push.calls.some(([k]) => k === 'unsubscribe'));
+  assert.ok(push.calls.some(([k]) => k === '/api/push/unsubscribe'));
+
+  // Failure names the step that failed.
+  installPushStub(w, { failSubscribe: 'push blocked' });
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.match($(w, '#notify-hint').textContent, /Could not subscribe to push notifications/i);
+});
+
+// Bug it catches (#4577, E2): ct-notify.js wrote localStorage before pushManager.subscribe() or sub.unsubscribe()
+// finished, so a sibling /terminal tab listening on storage hydrated the stale subscription state.
+test('ct-notify defers localStorage write until pushManager subscribe and unsubscribe finish', async () => {
+  const w = v2();
+  installNotifyStub(w, 'granted');
+  let sub = null;
+  let resolveSub;
+  let resolveUnsub;
+  const endpoint = 'https://web.push.apple.com/race-sub-1';
+  const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+  w.pushManager = {
+    getSubscription: async () => sub,
+    subscribe: () => new Promise((resolve) => {
+      resolveSub = () => {
+        sub = {
+          endpoint,
+          toJSON: () => ({ endpoint, keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+          unsubscribe: () => new Promise((res) => {
+            resolveUnsub = () => { sub = null; res(true); };
+          }),
+        };
+        resolve(sub);
+      };
+    }),
+  };
+  w.fetch = async (url) => {
+    const u = String(url);
+    if (u === '/api/push/key') return { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  $(w, '#customize-open').click();
+  await settle();
+
+  const enabled = $(w, '#notify-enabled');
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(JSON.parse(w.localStorage.getItem(layoutKey) || '{}').notify?.enabled ?? false, false,
+    'localStorage must not flip enabled before subscribe resolves');
+
+  resolveSub();
+  await settle();
+  assert.equal(JSON.parse(w.localStorage.getItem(layoutKey)).notify.enabled, true);
+
+  $(w, '#notify-enabled').checked = false;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(JSON.parse(w.localStorage.getItem(layoutKey)).notify.enabled, true,
+    'localStorage must not flip disabled before unsubscribe resolves');
+
+  resolveUnsub();
+  await settle();
+  assert.equal(JSON.parse(w.localStorage.getItem(layoutKey)).notify.enabled, false);
+});
+
+// Bug it catches (#4577, E3): sendTest() kept a dead browser subscription after Apple 410 (re-hydrating on Preferences
+// open and suppressing local alerts) and labeled a plain-text Board 404 as a push service reply.
+test('sendTest unsubscribes browser on service 410 and labels Board 404 separately', async () => {
+  const d0 = full();
+  d0.panels.needs.data.cards.blocked = [];
+  const store = { [layoutKey]: JSON.stringify({ notify: { enabled: true, events: { needs: true, suite: true, idle: false, terminal: false } } }) };
+  const w = live({ store }, d0);
+  const stub = installNotifyStub(w, 'granted');
+  let mode = 'board-404';
+  const push = installPushStub(w, {
+    fetch: async (u) => {
+      if (u === '/api/push/key') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' }) };
+      }
+      if (u === '/api/push/test' && mode === 'board-404') {
+        return { ok: false, status: 404, text: async () => 'no push subscription for this device' };
+      }
+      if (u === '/api/push/test' && mode === 'apple-410') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: false, status: 410, message: 'Gone' }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    },
+  });
+  $(w, '#customize-open').click();
+  await settle();
+
+  // First subscribe so pushSub is active.
+  $(w, '#notify-enabled').checked = false;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  $(w, '#notify-enabled').checked = true;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(push.getSub());
+
+  // Board plain-text 404 must not say "Push service answered 404".
+  $(w, '#notify-test').click();
+  await settle();
+  const boardHint = $(w, '#notify-hint').textContent;
+  assert.doesNotMatch(boardHint, /Push service answered/i);
+  assert.match(boardHint, /Could not send test push \(404\): no push subscription for this device/);
+
+  // Service 410 must call sub.unsubscribe() so reopening Preferences stays unsubscribed and local alerts fire.
+  mode = 'apple-410';
+  $(w, '#notify-test').click();
+  await settle();
+  assert.match($(w, '#notify-hint').textContent, /Push service answered 410: Gone\. Subscription removed\./);
+  assert.equal(push.getSub(), null, 'browser subscription must be unsubscribed after service 410');
+  assert.ok(push.calls.some(([k]) => k === 'unsubscribe'));
+
+  $(w, '#customize-open').click();
+  $(w, '#customize-open').click();
+  await settle();
+  const d1 = clone(d0);
+  d1.panels.needs.data.cards.blocked = [{ repo: 'sample', card: 'c42', issue: 42, title: 'After 410', reason: 'fail', since: '2026-12-20T01:00:00Z' }];
+  w.sources[0].emit('panel', { id: 'needs', part: d1.panels.needs, updatedAt: '2026-12-20T01:05:00Z' });
+  await settle();
+  assert.equal(stub.created.length, 1, 'local Notification resumes once dead push subscription is unsubscribed');
+});

@@ -181,6 +181,8 @@
   // state 'error' when the panel threw.
   function drawBody(p, part, { state, message, raw }) {
     const mod = p.mod;
+    p.readTime?.remove();
+    p.readTime = null;
     // A new part or Save/Cancel must get to draw. Keep the live controls that
     // emptyInPlace clears so a second throw can put them back with their handlers.
     const previousError = failedDraft(p);
@@ -217,8 +219,14 @@
       // An empty panel is given its data too: what it says under its tick may need it (Needs you's retried pushes).
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
       else mod.render(p.body, data, p.ctx);
-      p.readTime?.remove();
-      if (mod.id === 'selfheals' && data?.healsStale) {
+      const viewed = partOf(mod.id) === 'tests' ? project(data) : data;
+      const isStale = mod.id === 'selfheals' ? viewed?.healsStale : partOf(mod.id) === 'tests' ? viewed?.testsStale : false;
+      const builtAt = mod.id === 'selfheals' ? viewed?.healsBuiltAt : partOf(mod.id) === 'tests' ? viewed?.testsBuiltAt : null;
+      if (isStale && !viewed?.refreshError && Number.isFinite(builtAt) && builtAt > 0) {
+        p.readTime = h('p', 'tests-fact help-line', `Data from ${stamp(builtAt)}. The Board reads the new data now.`);
+        p.readTime.setAttribute('role', 'status');
+        p.body.before(p.readTime);
+      } else if (mod.id === 'selfheals' && data?.healsStale) {
         const reads = data.heals.map((row) => {
           const at = parse(row.readAt);
           return `${row.repo} · ${at === null ? 'read time unknown' : 'read ' + stamp(at)}`;

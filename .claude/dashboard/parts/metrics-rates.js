@@ -79,7 +79,8 @@
       .filter(([, x]) => x?.checks && x.usd === null).map(([id, x]) => ({ id, ...x, share: null }));
     return [...READ().models(W, Math.max(1, 6 - checks.length)), ...checks];
   }
-  window.DASH_METRICS_RULES = { resetWhy, guardRows, modelSaid, builderOf, builderSaid, leadSaid, runsOf, safety, modelRows };
+  const avg = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(1) : null);
+  window.DASH_METRICS_RULES = { resetWhy, guardRows, modelSaid, builderOf, builderSaid, leadSaid, runsOf, safety, modelRows, avg };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
   const h = (...a) => C.h(...a);
@@ -301,7 +302,7 @@
       const th = document.createDocumentFragment();
       th.append(x.id === null ? 'other' : C.modelName(x.id), h('br'), h('span', 'tile-sub', x.steps.join(', ') || K.NONE));
       const checks = W.totals?.perLanded?.byModel?.[x.id]?.checks;
-      if (checks) th.append(h('span', 'tile-sub', ` · ${checks} checks`));
+      if (checks) th.append(h('span', 'tile-sub', ` · ${avg(checks)} checks`));
       return [th, x.usd === null ? 'no price' : money(x.usd, x.estimate), K.tokens(x.tokens), x.share === null ? K.NONE : K.pct(x.share)];
     })));
   }
@@ -337,7 +338,7 @@
   // ---- 8. Quality and rework ----
   function quality(W, P) {
     const T = obj(W.totals) || {}, PT = obj(obj(W.prev) && W.prev.totals) || {};
-    const fix1 = (v) => (num(v) ? v.toFixed(1) : K.NONE);
+    const fix1 = (v) => avg(v) ?? K.NONE;
     const q = [['Passed first review', 'firstReviewPass', 'up', K.pct], ['Rebuild rate', 'rebuildRate', 'down', K.pct], ['Follow-up rate', 'followupRate', 'down', K.pct],
       ['Findings per card', 'findingsPerCard', 'down', fix1]];
     const t = h('table', 'metrics-table metrics-quality'), body = h('tbody');

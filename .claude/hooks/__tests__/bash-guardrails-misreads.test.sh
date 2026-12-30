@@ -9,7 +9,7 @@ set -u
 HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
 T=$(mktemp -d)
 sid=guard-${T##*/}
-trap 'rm -rf "$T"; rm -f "/tmp/claude-caller-hunt-$sid" "/tmp/claude-serena-tracker-$sid"' EXIT
+trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/p/.claude" "$T/p/conveyor" "$T/p/docs"
 echo code > "$T/p/conveyor/conveyor.sh"; : > "$T/p/docs/cards.md"; : > "$T/p/.claude/keep.sh"
 git init -q "$T/p" && git -C "$T/p" add -A # tracked top-level folders, the code the write guard protects: .claude, conveyor
@@ -58,13 +58,6 @@ check 2 "sed -i 's/a/b/' conveyor/conveyor.sh" 'a real -i word still writes conv
 check 0 "printf '%s\\n' alpha | grep -F \$'alpha\\n-r'" 'the -r line is inside the pattern, so grep reads stdin alone'
 check 2 "printf '%s\\n' alpha | grep -rF alpha" 'a real -r word searches the working folder'
 mkdir "$T/p/.conveyor"
-# A bounded symbol search lost its one hint, and the session could disable it by hand.
-echo '{"mcpServers":{"serena":{}}}' > "$T/.claude.json"
-echo refs:fooBar > "/tmp/claude-serena-tracker-$sid"
-check 0 "rg '\\bfooBar\\b' conveyor/" 'word boundaries must not change the tracked symbol'
-check 0 'rg otherCall conveyor/' 'missing Serena caller hint' find_referencing_symbols
-check 0 'rg otherCall conveyor/' 'repeated Serena hint'
-check 2 "touch /tmp/claude-serena-down-$sid" 'hand-written marker disables Serena'
 pack="$T/p/.conveyor/project.json"
 aws='aws sts get-caller-identity'
 split='env -S "aws sts get-caller-identity"'

@@ -168,8 +168,7 @@
 #           from a snapshot without them), standing (the snapshot's: the pack's auto.standing, the standing kinds
 #           of routine yes that are on; null from a snapshot without it), pushCheck (the snapshot's: the pack's
 #           push.check, true or false; null from a snapshot without it), lintCommands (the snapshot's: the pack's
-#           lint commands, each {run, files}; null from a snapshot without them), serena (the snapshot's: the serena
-#           on the build machine, {installed, path, version}; null from a snapshot without it), open (as the Board's: every held issue
+#           lint commands, each {run, files}; null from a snapshot without them), open (as the Board's: every held issue
 #           with its labels and reasons, and every open issue) and readAt (when the build of the record's snapshot
 #           began: by this machine's clock from the live feed, else the host's snapshotAt less the host's clock lead (an
 #           ssh read, dashboard.sh's conveyor()); older than updatedAt when

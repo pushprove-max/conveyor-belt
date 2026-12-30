@@ -121,7 +121,21 @@ def slicecards(s, n):
             st = "shut"
         else:
             st = "waiting"
-        out.append({"card": d, "state": st})
+        item = {"card": d, "state": st}
+        if now != d:
+            item["now"] = now
+        row = next((c for c in reversed(s.c) if c.get("card") == now and isinstance(c.get("title"), str) and c["title"]), None)
+        if row is None:
+            row = next((c for c in reversed(s.c) if jin(c.get("card"), each(e.get("all"))) and isinstance(c.get("title"), str) and c["title"]), None)
+        title = row["title"][:200] if row else None
+        if not title:
+            q = next((x for x in each(alt(g(s.i, "tt", "queued"), []))
+                      if isinstance(x, dict) and any(y in (x.get("id"), x.get("card"), *each(alt(x.get("was"), []))) for y in (d, now))
+                      and isinstance(x.get("title"), str) and x["title"]), None)
+            title = q["title"][:200] if q else None
+        if title:
+            item["title"] = title
+        out.append(item)
     return out
 
 

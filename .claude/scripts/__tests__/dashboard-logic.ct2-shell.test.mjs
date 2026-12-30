@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const ctx = { window: { DASH_BENCH_PAGES: [] }, URL };  // the Benchmarks views come from panels/index.js, loaded before it
-for (const file of ['ct-shell-heals.js', 'ct-shell-rules.js']) {
+for (const file of ['ct-shell-heals.js', 'ct-shell-figures.js', 'ct-shell-rules.js']) {
   vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx);
 }
 const CT = ctx.window.CT_SHELL;
@@ -594,4 +594,35 @@ test('dockSections places foremanHas last with quiet tone and dockShows shows it
   assert.equal(CT.dockFilter('blocked', zero, 1), 'blocked');
   assert.equal(CT.dockFilter('blocked', zero, 0), 'all');
   assert.equal(CT.dockFilter('asks', zero, 1), 'all');
+});
+
+// Bug it catches (#4580): badges() always gave telemetry the tone 'bad' and could not distinguish Health warnings from
+// faults (or keep Tests warnings separate from Health warnings), and screen-reader text always called them faults.
+test('badges, healthCounts and healthSaid distinguish Health warnings from faults', () => {
+  assert.deepEqual(plain(CT.badges({ faults: 0, healthWarnings: 2, warnings: 3 }).telemetry), [2, 'warn']);
+  assert.deepEqual(plain(CT.badges({ faults: 0, healthWarnings: 2, warnings: 3 }).tests), [3, 'warn']);
+  assert.deepEqual(plain(CT.badges({ faults: 1, healthWarnings: 1 }).telemetry), [2, 'bad']);
+  assert.deepEqual(plain(CT.badges({ faults: 2 }).telemetry), [2, 'bad']);
+  assert.equal(CT.badges({ faults: 0, healthWarnings: 0 }).telemetry, undefined);
+  assert.deepEqual(plain(CT.healthCounts({ faults: '2', faultCount: '0' })), { faults: 0, warnings: 2, total: 2 });
+  assert.deepEqual(plain(CT.healthCounts({ faults: '2', faultCount: '1' })), { faults: 1, warnings: 1, total: 2 });
+  assert.deepEqual(plain(CT.healthCounts({ faults: '2' })), { faults: 2, warnings: 0, total: 2 });
+  assert.deepEqual(plain(CT.healthCounts({ faults: '0', faultCount: '0' })), { faults: 0, warnings: 0, total: 0 });
+  assert.deepEqual(plain(CT.healthCounts({ faults: '1.5', faultCount: '0' })), { faults: 0, warnings: 0, total: 0 });
+  assert.equal(CT.healthSaid(0, 1), '1 Health warning');
+  assert.equal(CT.healthSaid(0, 2), '2 Health warnings');
+  assert.equal(CT.healthSaid(1, 0), '1 Health fault');
+  assert.equal(CT.healthSaid(2, 0), '2 Health faults');
+  assert.equal(CT.healthSaid(1, 1), '1 Health fault, 1 warning');
+  assert.equal(CT.healthSaid(2, 3), '2 Health faults, 3 warnings');
+  assert.equal(CT.healthSaid(0, 0), '');
+});
+
+// Bug it catches (#4583): FIGURES.queue had no umbrellas count, so the Umbrellas tab omitted both GitHub parents and
+// split-into-cards issues from open.held[].sliceCards.
+test('subFigures queue.umbrellas counts GitHub parents and deduplicated split-into-cards issues', () => {
+  const read = (board) => (id) => (id === 'board' ? board : null);
+  assert.equal(CT.subFigures('queue', { read: read({ open: { umbrellas: [{ issue: 40 }], held: [{ issue: 40, sliceCards: [{ card: 'a' }] }, { issue: 4564, sliceCards: [{ card: 'b' }] }, { issue: 4565, sliceCards: [] }, { issue: 4566 }] } }), count: () => null }).umbrellas, '2');
+  assert.equal(CT.subFigures('queue', { read: read({ open: { umbrellas: null, held: [{ issue: 4564, sliceCards: [{ card: 'b' }] }] } }), count: () => null }).umbrellas, '1');
+  assert.equal(CT.subFigures('queue', { read: read({ open: { umbrellas: null, held: null } }), count: () => null }).umbrellas, undefined);
 });

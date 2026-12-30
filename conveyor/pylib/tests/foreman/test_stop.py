@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Foreman's reply Stop hook (pylib/foreman/stop.py): which deferrals undone_hit() refuses, and which wake lines
+"""The Foreman's reply Stop hook (pylib/foreman/stop.py): owner replies, progress wake replies, and which wake lines
 unreported() (pylib/foreman/unreported.py) still holds when the build host does not read. Run by conveyor/unit/unit.sh
 when stop.py or unreported.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
 python3 conveyor/pylib/tests/foreman/test_stop.py."""
@@ -39,132 +39,46 @@ watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 MINE = common.mine  # the real reader, for a case whose setUp mocks it
 
 
-class Undone(unittest.TestCase):
-    def test_a_reason_for_the_deferred_work_lets_the_stop_pass(self):
-        # Bug caught, each: a deferral that gives the owner's reason in the same sentence was refused: the reason after
-        # "but only because" or after ";" was split from it, a "since" whose subject is the work itself, or "which"
-        # right after the work, was no reason, and an inch mark (5") cancelled the "When" before it.
-        for r in ("I haven't filed the follow-up, but only because it needs your approval.",
-                  "I haven't sent it; it needs your yes.",
-                  "I haven't sent the release notice since sending the notice needs your approval.",
-                  "I haven't filed the follow-up, which needs your approval.",
-                  "I haven't filed the follow-up, which is your call.",
-                  'When the 5" pipe arrives, I\'ll file the report.'):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
+class ReplyChecks(unittest.TestCase):
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        for name, value in (("FD", self.t), ("PENDING", self.t + "/pending")):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("mine", []), ("plugin_home", False)):
+            p = mock.patch.object(common, name, mock.Mock(return_value=value))
+            p.start()
+            self.addCleanup(p.stop)
 
-    def test_an_offer_in_a_compact_list_or_a_single_quote_with_a_comma_is_quoted_text(self):
-        # Bug caught, each: a closing quote followed by "," and the next quote did not close, so the quoted "want me to"
-        # of a list stayed in; a single quote with ", " inside, though it closes after "?", stayed in too. Both
-        # replies name a phrase and leave no work undone, and the stop refused them.
-        for r in ('The hook checks ["want me to","shall I"].',
-                  "The hook checks ['want me to','shall I'].",
-                  "The hook matches 'Yes, but want me to file it?' in this reply."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
+    def run_reply(self, uuid, opening, reply_text, wake=None):
+        if wake is not None:
+            with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
+                f.write(wake + "\n")
+        path = self.t + "/t.jsonl"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "uuid": uuid, "isMeta": wake is not None,
+                                "message": {"content": opening}}) + "\n"
+                    + json.dumps({"type": "assistant",
+                                  "message": {"content": [{"type": "text", "text": reply_text}]}}) + "\n")
+        hook = stop.Hook(json.dumps({"transcript_path": path}))
+        hook.block = mock.Mock(side_effect=SystemExit)
+        try:
+            stop.reply(hook)
+        except SystemExit:
+            return hook.block.call_args[0][0]
+        return ""
 
-    def test_a_single_quote_with_a_comma_and_no_sentence_end_is_quoted_text(self):
-        # Bug caught (self-heals he8aed0539248, h93a2dc5cc149): a single quote with ", " inside that closes with no
-        # sentence end before its mark stayed in, including when its last word ends in s, x or z (standalone or last in
-        # a compact list), so the stop refused a reply that only names the phrase. One whose mark may be a possessive's
-        # before a noun ("owners' notes?", "owners' in-progress notes?") still stays in.
-        for r in ("The hook matches 'Yes, but want me to file it' in this reply.",
-                  "The hook matches 'Yes, but want me to file the changes' in this reply.",
-                  "The hook matches 'Yes, but want me to file the box' in this reply.",
-                  "The hook matches 'Yes, but want me to file the quiz'.",
-                  "The hook matches 'Yes, but want me to file the changes'",
-                  "The hook checks ['x','Yes, but want me to file the changes']."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
-        for r in ("I read 'the docs, want me to update the owners' notes?",
-                  "I read 'the docs, want me to update the owners' in-progress notes?"):
-            with self.subTest(reply=r):
-                self.assertNotEqual(stop.undone_hit(r), "")
+    def test_owner_reply_with_unfinished_phrases_passes(self):
+        # Bug caught (#4594): undone_hit() refused replies with phrases like "haven't filed" or "I'll file" even when
+        # answering the owner and leaving the decision to them.
+        self.assertEqual(self.run_reply("u1", "Should we file it?", "I haven't filed it. I'll file it if you say so."), "")
 
-    def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
-        # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
-        # quote left in excuse the deferral: a wait on #7 is no reason to leave this follow-up, and a "when" or
-        # "because" after a quote that did not come out may be quoted text.
-        for r, hit in (("I haven't filed the follow-up, but #7 waits for your yes.", "haven't filed"),
-                       ("I haven't filed the follow-up; #7 waits for your yes.", "haven't filed"),
-                       ("I haven't filed the follow-up, and #7, which waits for your yes, is still open.", "haven't filed"),
-                       ("I haven't filed the follow-up since your last message.", "haven't filed"),
-                       ('I haven\'t filed it "because it needs your yes.', "haven't filed"),
-                       ('"When the queue empties, I\'ll file the report.', "I'll file")):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), hit)
-
-    def test_a_reason_for_one_task_does_not_excuse_a_task_joined_by_alongside(self):
-        # Bug caught: a work of any words but "and" or "or" ("notices alongside the report") passed as one task, so the
-        # report's approval, after "since" or "which", excused the notices too.
-        for r in ("I haven't sent notices alongside the report since sending the report needs your approval.",
-                  "I haven't sent notices alongside the report, which needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "haven't sent")
-
-    def test_a_reason_for_another_action_on_the_same_work_does_not_excuse_it(self):
-        # Bug caught: the "since" check compared only the work, so approval for sending excused the unfixed notice.
-        r = ("I haven't fixed the final quarterly release notice since sending the final quarterly release notice needs"
-             " your approval.")
-        self.assertEqual(stop.undone_hit(r), "haven't fixed")
-
-    def test_a_reason_naming_a_long_task_whole_still_excuses_it(self):
-        # Bug caught: the one-task check above refusing a reason that names the same long work again in full or in
-        # short, or a "which" after a work of three words (a word limit), or counting the verb of "I still need to
-        # send ..." as a word of the work.
-        for r in (("I haven't sent the quarterly release notice for the acme team since sending the quarterly release"
-                   " notice for the acme team needs your approval."),
-                  "I haven't sent the quarterly release notice since sending the notice needs your approval.",
-                  "I haven't sent the quarterly release notice, which needs your approval.",
-                  "I still need to send the release notice, which needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
-
-    def test_a_reason_for_a_task_named_inside_another_does_not_excuse_it(self):
-        # Bug caught: "that" was dropped as an article and the "since" object matched the work's last words, so approval
-        # for the notice the report mentions excused the unsent report.
-        for r in ("I haven't sent the report that mentions the notice since sending the notice needs your approval.",
-                  "I haven't sent the report that mentions the notice, which needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "haven't sent")
-
-    def test_a_reason_for_a_task_after_a_participle_or_in_addition_to_does_not_excuse_both(self):
-        # Bug caught: a participle ("mentioning") or "in addition to" was in no word set, so the head ran past it and
-        # approval for the notice, after "since" or "which", excused the unsent report too.
-        for r in ("I haven't sent the report mentioning the notice since sending the notice needs your approval.",
-                  "I haven't sent the report mentioning the notice, which needs your approval.",
-                  ("I haven't sent the release notice in addition to the test report since sending the release notice"
-                   " needs your approval."),
-                  "I haven't sent the release notice in addition to the test report, which needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "haven't sent")
-
-    def test_a_reason_for_a_task_after_a_particle_still_excuses_it(self):
-        # Bug caught: "out" after the verb was read as a preposition that ends the head, so the head was empty and no
-        # reason could name the notice: a valid approval reason was refused.
-        for r in ("I haven't sent out the notice since sending the notice needs your approval.",
-                  "I haven't sent out the notice since sending out the notice needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
-
-    def test_a_task_with_an_ing_word_is_named_only_whole_or_from_the_ing_word(self):
-        # Bug caught: an -ing word ended the head, so "the release" was read as the head of "the release testing report"
-        # and its approval excused the unsent report. Only the whole task or the words from the -ing word name it.
-        for r, hit in (("I haven't sent the release testing report since sending the release needs your approval.",
-                        "haven't sent"),
-                       ("I haven't sent the release testing report since sending the testing report needs your approval.",
-                        "")):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), hit)
-
-    def test_a_reason_for_a_described_task_or_a_subject_task_still_excuses_it(self):
-        # Bug caught: a preposition that describes the task ("for QA") counted as a second task, and a deferral whose
-        # work is the sentence's subject ("The follow-up is not filed yet") had no work, so valid reasons were refused.
-        for r in ("I haven't sent the notice for QA, which needs your approval.",
-                  "I haven't sent the notice for QA since sending the notice needs your approval.",
-                  "The follow-up is not filed yet since filing the follow-up needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
+    def test_wake_reply_reporting_only_progress_is_refused(self):
+        # Guards (#4594 D3): removing undone_hit() must leave the wake progress reply check active.
+        wake = "Conveyor: acme: idle"
+        self.assertIn("A reply to a wake", self.run_reply("u2", wake, "Still running 1 of 2 tests.", wake=wake))
 
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
