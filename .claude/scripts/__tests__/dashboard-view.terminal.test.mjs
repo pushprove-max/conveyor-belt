@@ -7371,6 +7371,8 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
       splitRatio: 50,
       splitOrientation: 'horizontal',
       mobileSizing: 'auto',
+      viewMode: 'terminal',
+      chatByCli: {},
     });
     assert.equal(adapters[0].prefsCalls.at(-1).cursorStyle, 'bar');
     assert.equal(adapters[0].prefsCalls.at(-1).fontSize, 16);
