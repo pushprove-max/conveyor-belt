@@ -324,7 +324,7 @@ in its `Depends on:` lines, and a card that a rule keeps out (a label set to nev
 a review follow-up). The message says which.
 
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files changed by the
-landings since the last push and those that failed in that push run before a push (`pushCheck` in the record). A record that does not set it, as a new
+landings since the last push, those that failed in that push, and (for cards without an issue that left their tests to the push) the test files linked to their changes run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
 after a combined test run (`pushbatch`) is on: then the run before the push still runs.
 

@@ -249,7 +249,7 @@
     const fOff = choice('Off', 'failfast-off', `${name}: off`, !on, () => { if (on) send('rules', ['failfast=off'], null, ['rules', ['failfast=on']]); });
     fOn.disabled = fOff.disabled = !known;
     const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : on ? null : h('span', 'board-from rules-off', "off: a card's test step runs every case it selects");
-    el.append(row('failfast', name, "a card's test step ends at its first failed case and names the test files it did not run; a release runs every case",
+    el.append(row('failfast', name, "a card's test step ends at its first failed case and names the test files it did not run, except while main is red, for a main-red fix card, after GO, or after a last review with no P0 or P1; a release runs every case",
       seg(name, fOn, fOff), note));
   }
   // The host's reasons for refusing testskip=on with teststeponly=on (TESTSKIPBAD) and teststep=solo with
@@ -314,7 +314,7 @@
   // Off (the default), each card is pushed when it lands; On, the cards that land wait until the run is due, then the
   // tests run on main and they are pushed together once those pass. When it starts is rules.pushbatchwhen: a number
   // of landings (After N landings) or a UTC time of day (At, HH:MM); which tests is rules.pushbatchtests: the files
-  // changed by the landings or failed in the last push (Changed files) or every test file (All files). A record without them is drawn disabled.
+  // changed by the landings, failed in the last push, or linked to deferred cards without an issue (Changed files), or every test file (All files). A record without them is drawn disabled.
   const BATCH_AT = /^([01]\d|2[0-3]):[0-5]\d$/;
   function rulesPushBatch(el, r) {
     const h = S.ctx.h, on = r.pushbatch === true, known = typeof r.pushbatch === 'boolean', name = 'Batch pushes after combined tests';

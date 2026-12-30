@@ -763,7 +763,9 @@ between batches.
 
 After the files pass, Conveyor runs lint if enabled, the project checks and `test.checkCommand` once on the batch.
 This run replaces the separate checks after landing. The checks use the last pushed commit as their base.
-If a check fails, Conveyor records the landings and the failure for a main-fix card. The push waits until main changes.
+If a check fails, Conveyor records the landings and the failure for a main-fix card. The push waits until main
+changes and each fix card closes or lands. A blocked fix card for a batch check keeps holding the push until it
+closes or lands, because a later landing only clears a hold when it changes a failed test file or a linked file.
 If the checks cannot run, Conveyor tries the push again later. Turning off batching releases a batch check hold
 only if no landing in the push still needs its deferred checks.
 Push landed and Push anyway run the batch checks on the commit the full suite tested, without repeating the tests.
@@ -2963,7 +2965,7 @@ before you try again.
   a failed release waits on its fix cards, unrelated queued work does not hold the merge. Before its suite,
   `release-prep` holds the merge while a ready card with no GitHub issue waits to start, even though the release limit
   is on, or when the queue or those cards cannot be read. When Test before a push or Push
-  after a combined test run is on, Conveyor first runs the test files the cards changed and those that failed on the last merge attempt (every test file with `pushbatchtests` `all`), each one alone, on the head of
+  after a combined test run is on, Conveyor first runs the test files the cards changed, those that failed on the last merge attempt, and (for cards without an issue that left their tests to the push) the test files linked to their changes (every test file with `pushbatchtests` `all`), each one alone, on the head of
   `conveyor/landing`. With Push after a combined test run on, the batch checks also apply.
   Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
   before a push. This run needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form

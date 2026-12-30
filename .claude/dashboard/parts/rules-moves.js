@@ -83,7 +83,7 @@
   // When the run of Batch pushes after combined tests starts (rules.pushbatchwhen), and which tests it runs (rules.pushbatchtests).
   const BATCH_WORDS = {
     pushbatchwhen: (o) => `combined test run ${/^\d+$/.test(o) ? `after ${o} landings` : `at ${window.DASH_APP.schedule().label(o)}`}`,
-    pushbatchtests: (o) => `combined test run on ${o === 'all' ? 'every test file' : 'changed and failed test files'}`,
+    pushbatchtests: (o) => `combined test run on ${o === 'all' ? 'every test file' : 'changed, failed, and (for cards without an issue left to the push) linked test files'}`,
   };
   const HEALS_CLIS = new Set(['claude', 'codex', 'opencode', 'antigravity']);
   const healsWords = (a) => {

@@ -66,7 +66,7 @@
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
     ['suiteAtOnce', 'Test files at once', 'Test files a parallel release suite runs together, and the slot limit for Run full test suite and Push landed.', 'testing', { step: [1, 999], from: 2 }], ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
     ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'],
-    ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
+    ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case, except while main is red, for main-red fix cards, after GO, or after a last review with no P0 or P1.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
     // The record keeps rules.testskip (true skips the step), shown the other way round, as on the Rules tab.
     ['testskip', 'Run the Test step', "A card's Test step runs the tests of its change.", 'testing', [[false, 'On', 'Off'], [true, 'Off', 'On']]],
     ['P0', 'Build P0 issues', 'P0 issues are picked.', 'queue', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'queue', ON], ['P2', 'Build P2 issues', 'P2 issues are picked.', 'queue', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'queue', ON],
@@ -83,9 +83,9 @@
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
     ['batchsize', null, null, 'automation', []], ['harmbatch', null, null, 'automation', ON], ['healbatch', null, null, 'automation', ON],
     ['push', null, null, 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
-    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'Changed and failed test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
+    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'Changed, failed, and (for cards without an issue left to the push) linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a local time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
-    ['pushbatchtests', 'Combined run tests', 'Changed and failed test files, or all of them.', 'landing', [['linked', 'Changed'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
+    ['pushbatchtests', 'Combined run tests', 'Changed and failed test files (plus linked tests for cards without an issue left to the push), or all of them.', 'landing', [['linked', 'Changed'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
     ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON], ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'], ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
     ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'], ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
     ['fix', 'Fix seat', "The CLI, model and effort that fix a card's review findings. Default: the card's builder.", 'models', 'seat'], ['testFix', 'Test fix seat', "The CLI, model and effort that fix a card's failed tests. Default: the card's builder.", 'models', 'seat'],
@@ -569,7 +569,7 @@
     // before a push is said only while Test before a push is On after it (not a row cleared, nor the pack's setting).
     const after = (k) => { const x = on.find((y) => y.key === k); return x ? x.after : at(rec, k); };
     const solo = "After this, a card has no Test step, but the fix card of a red main keeps its own. A card lands on its session's own test runs";
-    if (after('teststep') === 'solo') el.append(h('p', 'rules-would', after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and changed and failed test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`));
+    if (after('teststep') === 'solo') el.append(h('p', 'rules-would', after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and changed, failed, and (for cards without an issue left to the push) linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`));
     el.append(applyActs(p, on.length, d), usedLine(p));
     return el;
   }

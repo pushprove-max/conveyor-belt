@@ -306,7 +306,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   the root issue's limit also keeps the raise and gives back any local review follow-up stopped at the dollar limit
   (or leaves queued, running or otherwise blocked follow-ups in place). The value is a whole number of dollars
   from 1 to 100000. It replaces `cardusd` and
-  `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
+  `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. When you retry
+  a split part by its issue number, it checks and raises the shared limit of its parent issue. The raise stays
   until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue
   spent, says that amount, and changes nothing. See [Dollar limits](configuration.md#dollar-limits).
 - `conveyor.sh unblock <issue> --hold` takes a blocked card off the belt and holds its issue. Its kept work stays.
@@ -558,7 +559,7 @@ Tests:
   stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
   `told to end: no child found`) and says when they have ended.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
-  files changed by the landings and those that failed in the last push run first when `push.check` or Push after a combined test run is on, then the project's
+  files changed by the landings and those that failed in the last push run first when `push.check` or Push after a combined test run is on (plus linked test files for cards without an issue that left their tests to the push), then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
   the commit runs instead,
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
