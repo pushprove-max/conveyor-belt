@@ -7,10 +7,13 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/board-push.js', import.meta.url), 'utf8');
 const parts = {};
+// parse: app.js's (DASH_APP.parse and ctx.parse: a time as ms, null for none), which newestRun and runHolds order by.
+const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
 const dash = {
   core: (init) => init({ bind: () => {} }),
   part: (name, fn) => { parts[name] = fn; },
   use: (name) => parts[name]?.(),
+  parse,
 };
 const ctx = { window: { DASH_APP: dash } };
 vm.runInNewContext(src, ctx);
@@ -25,8 +28,6 @@ const failedTests = parts['failed-tests']();
 dash.use = (name) => (name === 'failed-tests' ? failedTests : undefined);
 // num: panels/board.js's, which partsDone reads.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-// parse: app.js's (ctx.parse: a time as ms, null for none), which newestRun orders by.
-const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
 const { lastHead, newestRun, partsDone, suiteSummary } = parts['board-push']({ S: { ctx: { parse, dur: (s) => `duration(${s})` } }, num });
 
 test('Last full test run never attributes old failures or reused files to a newer release', () => {
@@ -331,4 +332,22 @@ test('sliceState: a part its parent counts built is landed on the parent\'s card
   const raw = { held: [{ issue: 75, title: 't75', reasons: [{ kind: 'label' }] }] };
   assert.equal(sliceState(75, raw, 40).state, 'landed');
   assert.equal(sliceState(75, raw, 41).state, 'held', 'another parent does not count it built');
+});
+
+// Bug it catches (#4582): msOf (via pushScope > pushBusy > newestRun > ownRecord/releaseLine) and runHolds/canAnyway
+// read S.ctx.parse, which is null before a draw sets S.ctx.
+test('pushScope, pushBusy, newestRun, runHolds and canAnyway work when S.ctx is null', () => {
+  const { pushScope, pushBusy, newestRun, runHolds, canAnyway } = parts['board-push']({ S: { ctx: null }, num, issues: list });
+  const run = { kind: 'full test', sha: 'aaa', started: at(9), time: at(11), state: 'failed', red: [] };
+  const last = act({ id: '0123456789ab', state: 'passed', sha: 'aaa', started: at(9), time: at(10) });
+  const rel = { kind: 'release', step: 'release-prep', version: '1.0.0', sha: 'ccc', suiteResult: 'failed', since: at(11), ended: at(12), files: { failed: ['x.test.sh'] } };
+  const bOwn = { repo: 'b', unpushed: [], fullTest: { last, runs: [run] } };
+  const bRel = { repo: 'b', unpushed: [], fullTest: { last, runs: [] }, releaseRun: rel };
+  const whole = (b) => ({ repo: 'a', repos: ['a', 'b'], unpushed: [{ issue: 7 }], others: { b } });
+  assert.equal(newestRun(bOwn.fullTest, null).last, last);
+  assert.equal(pushBusy(bOwn), false, 'ownRecord path runs without S.ctx');
+  assert.equal(pushBusy(bRel), true, 'releaseLine path runs without S.ctx');
+  assert.deepEqual(Array.from(pushScope(whole(bRel), whole(bRel), null).recs, (d) => d.repo), ['a', 'b']);
+  assert.equal(runHolds(act({ sha: 'merge' }), [{ sha: 'land', since: at(8) }]), true);
+  assert.equal(canAnyway(act({ id: '0123456789ab' }), { command: true, running: null }, [{ sha: 'aaa', since: at(8) }]), true);
 });

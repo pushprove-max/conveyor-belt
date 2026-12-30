@@ -978,6 +978,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, machineTone, MACHINE_LIMIT, parseStamp,
+    timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, machineTone, MACHINE_LIMIT, parse, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

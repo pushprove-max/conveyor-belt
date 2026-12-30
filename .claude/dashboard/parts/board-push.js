@@ -173,8 +173,8 @@
   // started (x.started, falling back to x.time when absent), so none can be in the commit the run checked out. A landing
   // that is the run's commit, or that landed before that cutoff, can be in it; a time not known counts as can.
   const runHolds = (x, un) => {
-    const at = S.ctx.parse(x.started) ?? S.ctx.parse(x.time);
-    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || at === null || !(S.ctx.parse(u.since) > at)));
+    const parse = window.DASH_APP.parse, at = parse(x.started) ?? parse(x.time);
+    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || at === null || !(parse(u.since) > at)));
   };
   // Whether red run x can be pushed over (Push anyway): a failed action run with a 12-hex id, landed commits in un
   // that its commit can hold (runHolds), a configured full test command and no run under way.
@@ -567,9 +567,9 @@
     return last.sha === r.sha && (Object.hasOwn(last, 'started') ? last.started === r.started : at >= msOf(r.started) && at <= msOf(r.time));
   }
   // redOf: the failed files of a release's record x (files.failed), [] with none. msOf: a time as a number to order by
-  // (the Board's parse), -Infinity for none.
+  // (DASH_APP.parse), -Infinity for none.
   const redOf = (x) => (isObj(x.files) && Array.isArray(x.files.failed) ? x.files.failed : []);
-  const msOf = (x) => S.ctx.parse(x) ?? -Infinity;
+  const msOf = (x) => window.DASH_APP.parse(x) ?? -Infinity;
   // newestRun() with no line of suite-runs.jsonl: the release's suite that ended (rel) as a line when it started after
   // last ended (its shown time: a release-prep's end, or a release's since, as a release's end is the cut's), else last.
   function releaseLine(rel, last) {
