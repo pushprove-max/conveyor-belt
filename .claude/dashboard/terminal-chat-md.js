@@ -682,7 +682,10 @@
     const files = extractAttachedFiles(ev);
     let text = String((ev && ev.text) || '');
     if (imgs.length) {
-      text = text.replace(/[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image\s*#\d+\])[ \t]*/gi, (m) => (/^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : ''));
+      text = text.replace(/[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image(?:\s*#|\s+)([1-9]\d*)\])[ \t]*/gi, (m, num) => {
+        if (num && Number(num) > imgs.length) return m;
+        return /^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : '';
+      });
     }
     text = text.replace(/\n{3,}/g, '\n\n').trim();
     if (imgs.length) {

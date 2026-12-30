@@ -2579,6 +2579,21 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
       norm('<system-reminder>sys</system-reminder>\nhello\n/tmp/up/a.png\n[Image #1]', [{ path: '/tmp/up/a.png' }]),
       'hello',
     );
+    // Bug (#4600 D2): pending send matching missed OpenCode [Image 1] markers without '#'.
+    assert.equal(
+      norm('[Image 1] hello', [{ path: '/tmp/up/a.png' }]),
+      'hello',
+    );
+    // Bug (#4600 D2-D3): user bubbles left [Image 1] or stripped [Image 2] with 1 image, and meta errors lacked is-error.
+    const md = w.DASH_TERM_CHAT_MD;
+    const b1 = md.renderUserBubble(doc, { id: 'u-oc1', kind: 'user', text: '[Image 1] [Image 2] look', images: [{ ref: 'o:1', mime: 'image/png', size: 10 }] });
+    assert.equal(b1.querySelector('.chat-utext').textContent.trim(), '[Image 2] look');
+    const b0 = md.renderUserBubble(doc, { id: 'u-oc0', kind: 'user', text: '[Image 1] literal' });
+    assert.equal(b0.querySelector('.chat-utext').textContent.trim(), '[Image 1] literal');
+    const errFrag = md.renderEventGroups(doc, [{ id: 'i1:0', kind: 'meta', metaType: 'error', text: 'This model is not available in your country' }]);
+    const errEl = errFrag.querySelector('.chat-meta.is-error');
+    assert.ok(errEl, 'error meta event must render with .chat-meta.is-error');
+    assert.equal(errEl.textContent, 'This model is not available in your country');
   } finally {
     page.close();
   }

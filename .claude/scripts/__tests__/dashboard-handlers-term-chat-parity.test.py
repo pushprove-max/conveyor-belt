@@ -708,6 +708,201 @@ class TerminalChatParityTests(unittest.TestCase):
             ],
         )
 
+    def test_codex_image_tags_opencode_image_markers_and_opencode_idle_error(self):
+        # Bug (#4600 D1-D3): Codex 0.179.0 <image name=... path="..."> wrapper parts leaked into user text
+        # and drew a second picture, OpenCode 2.5.1 [Image 1] stayed in user text, and failed OpenCode idle
+        # rows dropped error.message so refused turns showed nothing.
+        png_b64 = (
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+            '+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        )
+        # 1. Codex 4-part user message with embedded picture, orphan path fallback, dup path, unsafe path,
+        # lone </image>, picture-only user message, marker count check, and event_msg + response_item dedup.
+        cdx_evs = ds._term_chat_norm._normalize_codex(_raw([
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/codex-clipboard-x.png">'},
+                {'type': 'input_image', 'image_url': f'data:image/png;base64,{png_b64}'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1] describe this'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': '[Image #1] describe this'}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/orphan.png">'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/orphan.png">'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1] missing inline'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/../evil.png">'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1] keep marker'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'literal </image> and [Image #1]'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': '[Image #1] second order'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/second.png">'},
+                {'type': 'input_image', 'image_url': f'data:image/png;base64,{png_b64}'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1] second order'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/pic-only.png">'},
+                {'type': 'input_image', 'image_url': f'data:image/png;base64,{png_b64}'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1]'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': '[Image #1]'}},
+        ]), [])
+        self.assertEqual([e['kind'] for e in cdx_evs], ['user'] * 6)
+        self.assertEqual(cdx_evs[0]['text'], 'describe this')
+        self.assertEqual(len(cdx_evs[0]['images']), 1)
+        self.assertIn('ref', cdx_evs[0]['images'][0])
+        self.assertNotIn('path', cdx_evs[0]['images'][0])
+        self.assertEqual(cdx_evs[1]['text'], 'missing inline')
+        self.assertEqual(cdx_evs[1]['images'], [{'path': '/tmp/orphan.png', 'name': 'orphan.png'}])
+        self.assertEqual(cdx_evs[2]['text'], '[Image #1] keep marker')
+        self.assertNotIn('images', cdx_evs[2])
+        self.assertEqual(cdx_evs[3]['text'], 'literal </image> and [Image #1]')
+        self.assertEqual(cdx_evs[4]['text'], 'second order')
+        self.assertEqual(len(cdx_evs[4]['images']), 1)
+        self.assertIn('ref', cdx_evs[4]['images'][0])
+        self.assertEqual(cdx_evs[5]['text'], '')
+        self.assertEqual(len(cdx_evs[5]['images']), 1)
+        self.assertIn('ref', cdx_evs[5]['images'][0])
+
+        # Bug (#4600 E1): event_msg marker-only user_message with images skipped seen_ev/ev_aliases and merged onto
+        # the preceding user message; deduped event_msg with images skipped stripping markers from response_item text.
+        e1_evs = ds._term_chat_norm._normalize_codex(_raw([
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'earlier'}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': '[Image #1]',
+                                              'images': [f'data:image/png;base64,{png_b64}']}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/e1a.png">'},
+                {'type': 'input_image', 'image_url': f'data:image/png;base64,{png_b64}'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1]'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'before tag'}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message',
+                                              'message': '<image name=[Image #1] path="/tmp/e1b.png"></image> [Image #1]'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/e1b.png">'},
+                {'type': 'input_image', 'image_url': f'data:image/png;base64,{png_b64}'},
+                {'type': 'input_text', 'text': '</image>'},
+                {'type': 'input_text', 'text': '[Image #1]'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': '[Image #1] hi'},
+            ]}},
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': '[Image #1] hi',
+                                              'images': [f'data:image/png;base64,{png_b64}']}},
+        ]), [])
+        self.assertEqual([(e['kind'], e['text']) for e in e1_evs], [
+            ('user', 'earlier'),
+            ('user', ''),
+            ('user', 'before tag'),
+            ('user', ''),
+            ('user', 'hi'),
+        ])
+        self.assertNotIn('images', e1_evs[0])
+        self.assertTrue(e1_evs[1].get('images'))
+        self.assertNotIn('images', e1_evs[2])
+        self.assertEqual(len(e1_evs[3]['images']), 1)
+        self.assertIn('ref', e1_evs[3]['images'][0])
+        self.assertNotIn('path', e1_evs[3]['images'][0])
+        self.assertEqual(len(e1_evs[4]['images']), 1)
+        self.assertIn('ref', e1_evs[4]['images'][0])
+
+        # 2. OpenCode 2.5.1 [Image n] marker stripping and failed idle row error event.
+        oc_root = self.tmp / 'opencode-4600'
+        oc_root.mkdir()
+        oc_db = oc_root / 'opencode.db'
+        with closing(sqlite3.connect(oc_db)) as db:
+            db.execute(
+                'CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INT, '
+                'time_created INT, time_updated INT, data TEXT)'
+            )
+            db.execute(
+                'CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INT, type TEXT, '
+                'call_id TEXT, time_updated INT, data TEXT)'
+            )
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'u1', 'ses-4600', 'user', 1, 1000, 1000,
+                json.dumps({'text': '[Image 1] check this', 'files': [
+                    {'mime': 'image/png', 'filename': 'a.png', 'url': f'data:image/png;base64,{png_b64}'},
+                ]}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'u2', 'ses-4600', 'user', 2, 2000, 2000,
+                json.dumps({'text': '[Image 1] literal tag'}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'u3', 'ses-4600', 'user', 3, 3000, 3000,
+                json.dumps({'text': '[Image 1] txt only', 'files': [{'path': '/tmp/notes.txt', 'name': 'notes.txt'}]}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'u4', 'ses-4600', 'user', 4, 4000, 4000,
+                json.dumps({'text': '[Image 1] [Image 2] one pic', 'files': [
+                    {'mime': 'image/png', 'filename': 'b.png', 'url': f'data:image/png;base64,{png_b64}'},
+                ]}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'a1', 'ses-4600', 'assistant', 5, 5000, 5000, '{}',
+            ))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
+                'a1', 'ses-4600', 0, 'tool', 'call-1', 5000,
+                json.dumps({'tool': 'bash', 'state': {'status': 'running', 'input': {'command': 'echo hi'}}}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'i1', 'ses-4600', 'idle', 6, 6000, 6000,
+                json.dumps({'outcome': 'failed', 'error': {'message': 'This model is not available in your country'}}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'i2', 'ses-4600', 'idle', 7, 7000, 7000,
+                json.dumps({'outcome': 'completed'}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'i3', 'ses-4600', 'idle', 8, 8000, 8000,
+                json.dumps({'outcome': 'failed', 'error': {'message': '   '}}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'i4', 'ses-4600', 'idle', 9, 9000, 9000,
+                json.dumps({'outcome': 'failed', 'error': 'not a dict'}),
+            ))
+            db.commit()
+        oc_res = ds._term_chat_norm.read_chat_from_meta(
+            'ct-oc4600',
+            {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-4600'},
+            opencode_root=oc_root,
+        )
+        self.assertEqual(
+            [(e['id'], e['kind'], e.get('metaType'), e['text']) for e in oc_res['events']],
+            [
+                ('u1:0', 'user', None, 'check this'),
+                ('u2:0', 'user', None, '[Image 1] literal tag'),
+                ('u3:0', 'user', None, '[Image 1] txt only'),
+                ('u4:0', 'user', None, '[Image 2] one pic'),
+                ('a1:0', 'tool', None, 'bash'),
+                ('i1:0', 'meta', 'error', 'This model is not available in your country'),
+            ],
+        )
+        self.assertEqual(len(oc_res['events'][0]['images']), 1)
+        self.assertNotIn('images', oc_res['events'][1])
+        self.assertNotIn('images', oc_res['events'][2])
+        self.assertEqual(oc_res['events'][4]['status'], 'ok')
+
 
 if __name__ == '__main__':
     unittest.main()

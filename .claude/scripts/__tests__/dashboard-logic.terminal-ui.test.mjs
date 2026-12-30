@@ -1137,4 +1137,22 @@ test('formatChatHistoryLines, formatToolStepLine, and formatHistoryEventTime sha
   ]);
   assert.ok(!lines.join('\n').includes('internal reasoning hidden'));
   assert.deepEqual(hist.formatChatHistoryLines([], 'Claude Code'), []);
+
+  // Bug (#4600 D2-D3): History left [Image 1] in user messages with pictures, stripped markers beyond image count,
+  // or hid failed OpenCode idle error meta lines.
+  const imgLines = hist.formatChatHistoryLines([
+    { id: 'u2', kind: 'user', ts, text: '[Image 1] [Image 2] look', images: [{ ref: 'o:1', name: 'pic.png' }] },
+    { id: 'u3', kind: 'user', ts, text: '[Image 1] literal' },
+    { id: 'e1', kind: 'meta', metaType: 'error', ts, text: 'This model is not available in your country' },
+  ], 'OpenCode');
+  assert.deepEqual(imgLines, [
+    `You · ${expectedTime}`,
+    '[Image 2] look',
+    'Picture: pic.png',
+    '',
+    `You · ${expectedTime}`,
+    '[Image 1] literal',
+    '',
+    'This model is not available in your country',
+  ]);
 });

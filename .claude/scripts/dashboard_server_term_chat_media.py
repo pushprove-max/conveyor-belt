@@ -21,6 +21,7 @@ _B64_BYTES = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 _WS_BYTES = frozenset(b' \t\r\n')
 _DATA_URI_HEAD_RE = re.compile(rb'^data:(image/(?:png|jpeg|jpg|gif|webp));base64,', re.IGNORECASE)
 _IMAGE_DIMS_LINE_RE = re.compile(r'^[ \t]*\[Image:[^\r\n\]]*\bMultiply coordinates by\b[^\r\n\]]*\][ \t]*$', re.IGNORECASE)
+_IMAGE_MARKER_RE = re.compile(r'[ \t]*\[Image(?:\s*#|\s+)([1-9]\d*)\][ \t]*', re.IGNORECASE)
 _IMG_PATH_RE = re.compile(r'^(?:/|~/)|\.(?:png|jpe?g|gif|webp|svg)$', re.IGNORECASE)
 _STRIP_CHUNK = 64 * 1024
 _READ_IMG_LINE_CAP = 96 * 1024 * 1024
@@ -33,6 +34,26 @@ def strip_image_dims_lines(text):
     lines = text.splitlines()
     kept = [ln for ln in lines if not _IMAGE_DIMS_LINE_RE.match(ln)]
     return text if len(kept) == len(lines) else re.sub(r'\n{3,}', '\n\n', '\n'.join(kept))
+
+
+def strip_image_markers(text, image_count):
+    """Remove Codex/OpenCode [Image #n] and [Image n] markers when image_count >= n."""
+    if not isinstance(text, str) or not text or image_count <= 0 or '[image' not in text.lower():
+        return text
+    removed = False
+
+    def _repl(m):
+        nonlocal removed
+        if int(m.group(1)) > image_count:
+            return m.group(0)
+        removed = True
+        tok = m.group(0)
+        return ' ' if tok[0] in ' \t' and tok[-1] in ' \t' else ''
+
+    out = _IMAGE_MARKER_RE.sub(_repl, text)
+    if not removed:
+        return text
+    return re.sub(r'\n{3,}', '\n\n', out).strip()
 
 
 def image_path_obj(raw):
