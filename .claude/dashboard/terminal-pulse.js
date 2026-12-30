@@ -65,7 +65,6 @@
       pulsePane: byId('pulse-pane'),
       btnPulseAll: byId('btn-pulse-all'),
       btnPulseRepo: byId('btn-pulse-repo'),
-      pulseOpenLink: byId('pulse-open-link'),
       btnPulseClose: byId('btn-pulse-close'),
       pulseNotice: byId('pulse-notice'),
       pulseAuth: byId('pulse-auth'),
@@ -239,7 +238,6 @@
     els.btnPulseRepo.setAttribute('aria-pressed', String(!isAll));
     els.btnPulseRepo.disabled = !repo;
     els.btnPulseRepo.title = repo ? `Show Pulse for ${repo}` : 'Open a repo terminal to filter Pulse';
-    els.pulseOpenLink.href = pulse.scope === 'repo' ? pulseUrlForScope('repo', repo || pulse.pinnedRepo) : '/pulse';
   }
 
   function syncLayout(ctx) {

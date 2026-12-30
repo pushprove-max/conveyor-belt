@@ -510,8 +510,9 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
   sheet, and disables input outside the sheet until closed.
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
-- Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
-  to the active terminal, or to the **Pulse** button on phones and touch screens when **KB** is off.
+- Changing the light or dark theme updates the dock immediately. Choose **Close Pulse** (or **Pulse**) to close the
+  pane, remove the iframe, and restore focus to the active terminal, or to the **Pulse** button on phones and touch
+  screens when **KB** is off.
 
 ### Mermaid diagrams
 

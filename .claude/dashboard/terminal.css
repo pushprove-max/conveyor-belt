@@ -1662,8 +1662,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .pulse-scope-btn.active { background: var(--info-bg); color: var(--info); }
 .pulse-scope-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .pulse-dock-acts { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.pulse-open-link { text-decoration: none; height: 22px; padding: 0 6px; font-size: 11px; }
-.pulse-close-btn { height: 22px; padding: 0 6px; font-size: 12px; }
+.pulse-close-btn { height: 22px; padding: 0 6px; font-size: 11px; }
 .pulse-notice {
   padding: 6px 10px;
   font-size: 11.5px;

@@ -291,7 +291,7 @@ test('session expiry after mount shows Sign in again on blocked frame load, wind
   }
 });
 
-// Bug it catches (#3718, D2): scope toggle failed to encode repo into /pulse?project=<repo> or update Open Pulse,
+// Bug it catches (#3718, D2): scope toggle failed to encode repo into /pulse?project=<repo>,
 // or remounted the iframe automatically when switching terminal tabs instead of on click only.
 test('scope switches between /pulse and /pulse?project=<encoded repo> on click only', async () => {
   const sessions = [
@@ -303,7 +303,6 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
     const { doc, sockets } = page;
     const btnRepo = doc.getElementById('btn-pulse-repo');
     const btnAll = doc.getElementById('btn-pulse-all');
-    const openLink = doc.getElementById('pulse-open-link');
 
     assert.equal(btnRepo.disabled, true);
     doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
@@ -316,17 +315,13 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
     await settle();
     await settle();
     assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
-    assert.equal(openLink.getAttribute('href'), '/pulse');
-    assert.equal(openLink.getAttribute('target'), '_blank');
-    assert.match(openLink.getAttribute('rel') || '', /noopener/);
 
-    // Switch to This repo -> remounts with encoded repo query and updates Open Pulse link.
+    // Switch to This repo -> remounts with encoded repo query.
     btnRepo.click();
     await settle();
     await settle();
     const repoIframe = doc.querySelector('#pulse-frame-host iframe');
     assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Fmy%20repo');
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Fmy%20repo');
 
     // Switching terminal tab does NOT remount the iframe.
     doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
@@ -347,7 +342,6 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
     await settle();
     await settle();
     assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
-    assert.equal(openLink.getAttribute('href'), '/pulse');
   } finally {
     page.close();
   }
@@ -737,47 +731,50 @@ test('/login iframe load does not stay trapped on non-401 and stops after one re
   }
 });
 
-// Bug it catches (#3765, D3): in repo scope, switching active terminal tabs left #pulse-open-link pointing at the old repo.
-test('pulse-open-link refreshes in repo scope on active tab switch without remounting the iframe', async () => {
-  const sessions = [
-    { id: 's-1', kind: 'shell-local', repo: 'org/alpha', label: 'alpha' },
-    { id: 's-2', kind: 'shell-local', repo: 'web beta', label: 'beta' },
-    { id: 's-3', kind: 'shell-local', repo: '', label: 'no repo' },
-  ];
-  const page = await bootPulsePage({ width: 1280, sessions });
+// Bug it catches (#4548): the Pulse panel head still showed a redundant Open Pulse link and an unlabelled × close button.
+test('Pulse panel head omits Open Pulse, labels Close Pulse, and returns focus to Pulse on phone close', async () => {
+  const sessions = [{ id: 's-mob', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
+  const page = await bootPulsePage({ width: 390, sessions });
   try {
-    const { doc, sockets } = page;
-    const openLink = doc.getElementById('pulse-open-link');
+    const { w, doc, sockets } = page;
+    const btnPulse = doc.getElementById('btn-pulse');
+    const pulsePane = doc.getElementById('pulse-pane');
 
-    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    doc.getElementById('btn-rail').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-mob"]').click();
     await settle();
     await settle();
     sockets[0].open();
-    doc.getElementById('btn-pulse').click();
-    await settle();
-    await settle();
-    doc.getElementById('btn-pulse-repo').click();
-    await settle();
-    await settle();
-    const repoIframe = doc.querySelector('#pulse-frame-host iframe');
-    assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Falpha');
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Falpha');
 
-    // Switching to s-2 updates the Open Pulse link to web beta while keeping the iframe on org/alpha.
-    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    btnPulse.click();
     await settle();
     await settle();
-    sockets[1].open();
-    assert.equal(doc.querySelector('#pulse-frame-host iframe'), repoIframe);
-    assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Falpha');
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=web%20beta');
 
-    // Switching to a repo-less session keeps the pinned repo link so Open Pulse still matches the mounted iframe.
-    doc.querySelector('#srail-list .sitem[data-session-id="s-3"]').click();
+    const head = pulsePane.querySelector('.pulse-dock-bar');
+    const closeBtn = doc.getElementById('btn-pulse-close');
+    const scope = head.querySelector('.pulse-scope');
+    assert.equal(doc.getElementById('pulse-open-link'), null);
+    assert.doesNotMatch(head.textContent, /Open Pulse/i);
+    assert.equal(closeBtn.textContent.trim(), 'Close Pulse');
+    assert.equal(closeBtn.getAttribute('aria-label'), 'Close Pulse');
+    assert.equal(closeBtn.getAttribute('title'), 'Close Pulse');
+    assert.ok(scope.contains(doc.getElementById('btn-pulse-all')));
+    assert.ok(scope.contains(doc.getElementById('btn-pulse-repo')));
+    assert.equal(head.firstElementChild, scope);
+    assert.ok(head.lastElementChild.contains(closeBtn));
+
+    // CSS rule check: jsdom does not compute stylesheet flex wrapping, so check terminal.css directly.
+    const sheet = read('terminal.css');
+    assert.doesNotMatch(sheet, /\.pulse-open-link\b/);
+    assert.match(sheet, /\.pulse-close-btn\s*\{[^}]*font-size:\s*11px/);
+
+    closeBtn.click();
     await settle();
-    await settle();
-    sockets[2].open();
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Falpha');
+    assert.equal(pulsePane.hidden, true);
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(doc.activeElement, btnPulse);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-pulse-1')).open, false);
   } finally {
     page.close();
   }
