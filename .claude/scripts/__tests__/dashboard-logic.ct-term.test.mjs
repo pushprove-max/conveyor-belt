@@ -2986,3 +2986,40 @@ test('real vendored xterm.js keeps touch selection and overlay when preserveTouc
     env.cleanup();
   }
 });
+
+// Bug it catches (#4501): vendored xterm.js _reflowSmaller lacked a h>=0 guard in its circular-buffer
+// insertion loop, so narrowing a full scrollback buffer wrapped negative indices and overwrote the active prompt.
+test('real vendored xterm.js reflow guard prevents negative buffer indices and preserves the active prompt', async () => {
+  const env = makeRealXtermEnv();
+  const { window, host } = env;
+  try {
+    const term = new window.Terminal({ cols: 40, rows: 4, scrollback: 2 });
+    term.open(host);
+    const lines = term._core._bufferService.buffer.lines;
+    const origSet = lines.set.bind(lines);
+    const negIndices = [];
+    lines.set = (idx, val) => {
+      if (idx < 0) negIndices.push(idx);
+      return origSet(idx, val);
+    };
+    const payload = `roll\r\n${'A'.repeat(24)}\r\nx0\r\nx1\r\nx2\r\nx3\r\nPROMPT>`;
+    await new Promise((resolve) => { term.write(payload, resolve); });
+    const promptBefore = term.buffer.active
+      .getLine(term.buffer.active.baseY + term.buffer.active.cursorY)
+      .translateToString(true);
+    assert.equal(promptBefore, 'PROMPT>');
+    assert.equal(lines.length, lines.maxLength);
+    assert.ok(lines._startIndex > 0, 'scrollback must have rolled over so negative indices wrap into the buffer');
+
+    term.resize(8, 4);
+
+    const promptAfter = term.buffer.active
+      .getLine(term.buffer.active.baseY + term.buffer.active.cursorY)
+      .translateToString(true);
+    assert.deepEqual(negIndices, [], 'reflow must not call lines.set with a negative index');
+    assert.equal(promptAfter, 'PROMPT>', 'active prompt must not be overwritten during narrow reflow');
+    term.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
