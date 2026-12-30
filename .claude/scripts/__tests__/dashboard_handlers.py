@@ -393,7 +393,7 @@ case $1 in
   health) printf '{"waiting":[{"card":"%s","issue":%s}],"before":[{"issue":%s}]}\n' "$(cat "F/waiting-card" 2>/dev/null || echo c1)" "$(cat "F/waiting" 2>/dev/null || echo 0)" "$(cat "F/before" 2>/dev/null || echo 0)" ;;
   control) echo '{"mode":"run"}' ;;
   state-dir) echo "F/state" ;;  # the host's state folder, where the Release panel's notes are saved
-  retry) echo "conveyor: issue #$2 can be picked again" ;;
+  retry) [ "$3" != --notes ] || [ "$4" != - ] || cat > "F/conveyor-stdin"; echo "conveyor: issue #$2 can be picked again" ;;
   # pr merge <n>: merged, as prmerge() says it; with F/pr-after, merged but a follow-up failed (its exit 3);
   # with F/pr-stall-before or F/pr-stall, stalls before or after printing the merged line (killed by timeout).
   pr) [ ! -e "F/pr-stall-before" ] || sleep 5  # watchdog: real timeout kill before merge finishes

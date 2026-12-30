@@ -112,7 +112,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     fi
   fi
   case $ends in
-    none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
+    none) if retrynotes_check_none "$1" "$k" "${a[@]}"; then return 0; fi
+      if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
         [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; $(freshsay "$1" "$l"); nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
       else [ "$k" = '.issue == $n' ] || { partrestore "$1"; f=$?; [ "$f" != 0 ] || { [ -n "${2:-}" ] || { echo "conveyor: $what can be picked again; its old lines are in $RETRIED"; partback "$1"; return 0; }; retry "$1" "${@:2}"; return; }; [ "$f" = 2 ] || echo "conveyor: $what has no card; nothing to retry" >&2; return 1; } # a split part whose entry a shut took off gets it back from its split line (partrestore(), lib/partwait.sh)
@@ -130,6 +131,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # (#585). The card's process is the pid (with its start time) of its last worktree line (cardsending(), lib/partwait.sh).
   ends=$(cardsending <<<"$l" | while IFS=$'\t' read -r _ p; do printf ' %s' "$p"; done) || return 1
   [ -z "$ends" ] || { echo "conveyor: $what has a blocked card whose process is still ending (pid$ends); nothing changed: retry once it has ended" >&2; return 1; }
+  # Validate retry notes and --patch before any state mutation (issuesdrop, healstake, branchback, --fresh).
+  retrynotes_check "$l" || return 1
   # The retry command can follow an edit that the loop's own read has not seen yet.
   [ -z "${RETRYBY:-}" ] || [ "$k" != '.issue == $n' ] || issuesdrop "[$n]" retry || return 1
   [ -z "${2:-}" ] || d=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$n
@@ -143,12 +146,13 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     ends=$({ printf '%s\n' "$l"; stdb ask lines retried; } | jq -r --arg n "$n" --arg was "$([ "$k" = '.issue == $n' ] || resumewas "$n")" \
       'select(.step == "blocked" and ((.issue | tostring) == $n or .card == $n or (.card | IN($was | split("\n")[])))) | .card' | sort -u) || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
     for c in $ends; do
-      for f in "$ST/kept/$c" "$CARDS/$c.review"; do
+      for f in "$ST/kept/$c" "$CARDS/$c.review" "$CARDS/$c.notes.json"; do
         [ -e "$f" ] && [ "$f" != "$ST/$BACKKEPT" ] || continue
         mkdir -p "$d" && mv "$f" "$d/" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; echo "conveyor: $f could not be moved to $d; $what is still blocked" >&2; return 1; }
       done
     done
   fi
+  retrynotes_apply "$l" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
   # The blocked line carries when the owner gave the card back (retriedAt): the wait ends there, not at the next pick. The blocked line of card SAIDCARD carries the owner's answers in SAIDFILE as ownerSaid (ownerdecided(), commands/retry.sh; saidbody(), lib/lane.sh). A card whose kept patch branchback() made from its branch (BACKKEPT) is marked branchPatch (branchmark(), lib/lane.sh). A field it adds goes in RETRYTAGS (lib/lane.sh) too.
   MOVETAG='(if $bk != "" and .step == "blocked" then (if (.kept // "") == "" then .kept = $bk else . end) | .branchPatch = true else . end) | if .step == "blocked" and .retriedAt == null then . + {retriedAt: $at} + (if $why == "" then {} else {retriedWhy: $why} end) + (if $by == "" then {} else {retriedBy: $by} end) + (if .card == $sc and ($sd[0] // []) != [] then {ownerSaid: $sd[0]} else {} end) else . end' \
     moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYREC:-${RETRYBY:-}}" --arg bk "$BACKKEPT" --arg sc "${SAIDCARD:-}" --slurpfile sd "${SAIDFILE:-/dev/null}" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
@@ -157,6 +161,10 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   [ -z "${OWNERLAND:-}" ] || { echo "conveyor: $what is queued to land its kept patch and release open findings as follow-ups"; return 0; }
   [ "$k" = '.issue == $n' ] || return 0
   p=$(prior "$n"); ends=$(jq -r 'select(.kept != "") | "\(.kept)/\(.card).patch"' <<<"$p")
+  if [ -n "$(jq -r '.notes // ""' <<<"$p")" ]; then
+    [ -n "$ends" ] && [ -s "$ends" ] && echo "conveyor: its next card starts from the kept patch $ends with owner retry feedback: one session, then review" || echo "conveyor: its next card runs a build session with owner retry feedback, then review"
+    return 0
+  fi
   [ -n "$ends" ] && [ -s "$ends" ] || return 0
   # A patch stopped for the owner's yes: what card() does with it, by the issue as its next card reads it (keptway()), and by the
   # check card() makes after it: with the rule "visible changes need the owner's yes" off, nothing waits for the yes,
@@ -337,58 +345,7 @@ resumewas() { # <card>
   [ ! -e "$MAINRED" ] || jq -r --arg c "$1" '.reds[] | select(.card == $c and .branchCard != null)
     | .branchCard as $b | .was | index($b) as $i | select($i != null) | .[$i:][]' "$MAINRED"
 }
-# The kept work of the issue's blocked cards that `retry` gave back, as {card, kept, reason, by, review}: the last card
-# that holds a kept patch (card is "" when none does), who gave it back (its retriedBy; "" when a later card was given back since), and the last kept review, which may be a later card's.
-# Nothing when there is neither. Not simply the last blocked card: a retry that blocks before it takes up the kept
-# work (its worktree could not be made, its dependencies not linked) keeps nothing, and the work is still there.
-# A review that block() could not move into the kept folder is still beside the card's worktree, whether or not the
-# line names a folder: it is read there, before the kept folder, since it is there only when the move failed.
-# Of issue 0 (no issue), only the cards named count. With none named, there is nothing.
-prior() { # <issue> [cards of issue 0, one a line]
-  local l k c patch='' rev='' last=''
-  [ "$1" != 0 ] || [ -n "${2:-}" ] || return 0
-  while IFS= read -r l; do
-    k=$(jq -r .kept <<<"$l"); c=$(jq -r .card <<<"$l"); last=$c
-    [ -z "$k" ] || [ ! -f "$k/$c.patch" ] || [ ! -s "$k/$c.patch" ] || patch=$l
-    if [ -f "$CARDS/$c.review" ] && [ -s "$CARDS/$c.review" ]; then rev=$CARDS/$c.review
-    elif [ -n "$k" ] && [ -f "$k/$c.review" ] && [ -s "$k/$c.review" ]; then rev=$k/$c.review; fi
-  done < <(jq -c --argjson n "$1" --arg st "$ST" --arg cs "${2:-}" '($cs | split("\n") | map(select(. != ""))) as $cs | select(.issue == $n and .step == "blocked" and ($n != 0 or (.card | IN($cs[]))))
-    | {card, kept: (.kept // "" | if . == "" then . else $st + "/" + . end), reason, by: (.retriedBy // "")}' < <(stdb ask issue retried "$1" 2>/dev/null) 2>/dev/null)
-  [ -n "$patch$rev" ] || return 0
-  jq -cn --argjson p "${patch:-null}" --arg r "$rev" --arg l "$last" '{card: ($p.card // ""), kept: ($p.kept // ""), reason: ($p.reason // ""), by: (if $p.card == $l then $p.by // "" else "" end), review: $r}'
-}
-# Whether the kept patch of prior() ($1) is one card() would land with no build and no review: its card stopped for
-# the owner's yes (YES or LINTYES) after a review of that patch (the kept review is that card's own) that gave a
-# verdict and met the visibility requirement.
-yeskept() { # <prior json>
-  local from was rev vrule=on
-  yesrule "${CARDCTL:-}" || vrule=off
-  from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
-  [ -n "$from" ] && [[ $was == "$YES"* || $was == "$LINTYES"* ]] && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } \
-    && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && [ -n "$(cardvisible "$rev" any)" ]
-}
-# Whether the kept patch of prior() ($1) is one card() takes up at its tests, with no build and no review: its card blocked
-# in its Test step (tests failed again after their fix rounds or the same way as before an earlier one, attempts.sh testrepeatwhy(), or no result 3 times in a row) after its own review's verdict. Not one that blocked in its tests before its first review (its last test line marked before "review", cardland.sh pretest()): the review it kept is one it carried, another patch's.
-testkept() { # <prior json> <issue>
-  local from was rev
-  from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
-  [ -n "$from" ] && { [[ $was == "the changed tests failed again after their "* ]] || [[ $was == "the changed tests failed again $(testrepeatwhy)"* ]] || [[ $was == "the changed tests gave no result 3 times in a row"* ]]; } \
-    && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && stdb ask issue retried "$2" 2>/dev/null | jq -se --arg c "$from" '[.[] | select(.card == $c and .step == "test")] | last | .before != "review"' > /dev/null
-}
-# How the next card takes up such a kept patch, from the issue as it is now ($1, its json) and the issue as the
-# review of that patch read it (the .body file its card kept when it stopped for the yes, on a landing conflict or in its Test step, $2). Approval lines aside:
-# land: the body is the one the review read and an approval line has come since; wait: no approval line has come, and
-# a card stopped for the yes stops again, a card blocked in its Test step starts at its tests (no build and no review); review: the body changed, or cannot be compared, with the
-# same section of what customers or staff will see, so the patch is built on and reviewed against the issue as it
-# is now; build: that section changed, so the issue asks for another change and the card is built from nothing.
-keptway() { # <issue json> <kept body file>
-  local was
-  was=$(jq -ce 'objects' "$2" 2>/dev/null) || { echo review; return 0; }
-  jq -rn --argjson now "$1" --argjson was "$was" "$SEE"'
-    def asks: [.body // "" | splits("\r?\n") | select(startswith("Visible change approved:") | not) | sub("\\s+\\z"; "") | select(. != "")];
-    if ($now | section) != ($was | section) then "build" elif ($now | asks) != ($was | asks) then "review"
-    elif ($now | approvals) > ($was | approvals) then "land" else "wait" end'
-}
+# Kept-work resume readers (prior(), yeskept(), testkept(), keptway()) and retry-notes helpers live in lib/retrynotes.sh.
 # The findings shared by build, review and judge: the review beside the worktree (the
 # blocked card's last one, put there by card()) and the finding of every follow-up withdrawn for the issue.
 # Every finding is carried, none cut: when they are too many for a brief (a prompt must not grow without bound), the
@@ -993,4 +950,4 @@ asked() {
   fi
   issuesave "$began"
 }
-. "${BASH_SOURCE[0]%/*}/issuesave.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/issuesave.sh" && . "${BASH_SOURCE[0]%/*}/retrynotes.sh" || return 1

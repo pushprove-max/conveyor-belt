@@ -1759,8 +1759,9 @@ If the build machine refuses the dismiss, the row comes back with the reason.
 
 **Custom instructions**
 
-Choose **Custom…**, type up to 500 characters and choose **Run**. For a blocked card, **Run** posts your comment on the issue
-and retries the card. Blocked cards without an issue have no **Custom…** button.
+Choose **Custom…**, type up to 500 characters and choose **Run**. For a blocked card, **Run** sends your note privately
+with `retry --notes -` and forces a build session. It posts on the issue only when you pass `--public` to `comment-retry`.
+Blocked cards without an issue have no **Custom…** button.
 For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
 Keep your answer on one line. The Board accepts joined emoji and treats tabs and nonbreaking spaces as ordinary spaces.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
@@ -2289,8 +2290,9 @@ When the data does not come, they say why.
 ## Needs you
 
 Through `POST /control`, you can retry a card from scratch, raise an issue's dollar limit ($1 to $10,000) and retry it,
-or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
-If the comment fails, the card stays put. A `comment-retry` note can have up to 2,500 characters across multiple
+or retry without a decision. With `comment-retry`, the Board sends your note privately to the next builder with
+`retry --notes -` and forces a build session. Pass `--public` to also post your note on the issue first.
+If that comment fails, the card stays put. A `comment-retry` note can have up to 2,500 characters across multiple
 lines. A written decision can have up to 500 characters on one line.
 A number alone selects an option. Send it with `--asked` and the time of the question.
 You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.

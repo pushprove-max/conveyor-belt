@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh history diff <card id>` (commands/history.sh): returns one card's unified diff as compact JSON
-# `{card, source, files: [{path, added, removed}], diff, truncated, totalBytes}`, read-only.
+# `{card, source, files: [{path, added, removed}], diff, truncated, totalBytes, patchSha}`, read-only.
 # Priority order: live worktree `$CARDS/<card>`, regular non-symlink kept patch `$ST/kept/<card>/<card>.patch`,
 # landed commit `.sha` in `$MAIN`, else `source: "none"`.
 CARDDIFF_CAP=262144 # 256 KiB
@@ -37,14 +37,15 @@ print("true" if trunc else "false")
 
 # Read regular non-symlink kept patch `$ST/kept/<card>/<card>.patch` via pylib.nofollow (dir_fd + O_NOFOLLOW |
 # O_NONBLOCK from `$ST` down), so a symlink swapped in cannot escape and a FIFO cannot block. Writes full numstat to
-# <numstat file> and at most CARDDIFF_CAP raw bytes of the patch to <diff file>, printing totalBytes.
+# <numstat file> and at most CARDDIFF_CAP raw bytes of the patch to <diff file>, printing "<totalBytes> <patchSha>"
+# where patchSha is the full pre-truncation Git blob digest (matching lib/push.sh).
 # Exit 0 ok, 3 symlink component, 4 absent or empty regular file, 5 non-regular/FIFO/non-dir, 6 invalid patch.
 carddiff_kept() { # <card> <numstat file> <diff file>
   python3 -IS -c '
 import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 from pylib import nofollow
-cap, st_dir, card, nspath, dpath = int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+cap, st_dir, card, nspath, dpath, main_dir = int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
 fd_p = None
 try:
     try:
@@ -71,6 +72,12 @@ try:
     with open(nspath, "wb") as nf:
         nf.write(res.stdout)
     os.lseek(fd_p, 0, os.SEEK_SET)
+    hres = subprocess.run(["git", "--no-optional-locks", "-C", main_dir, "hash-object", "--stdin"], stdin=fd_p, capture_output=True, text=True)
+    if hres.returncode != 0:
+        sys.stderr.write(hres.stderr)
+        sys.exit(1)
+    patch_sha = hres.stdout.strip()
+    os.lseek(fd_p, 0, os.SEEK_SET)
     rem = cap if total > cap else total
     with open(dpath, "wb") as df:
         while rem > 0:
@@ -79,11 +86,11 @@ try:
                 break
             df.write(chunk)
             rem -= len(chunk)
-    print(total)
+    print(f"{total} {patch_sha}")
 finally:
     if fd_p is not None:
         os.close(fd_p)
-' "${CODE:-$HERE}" "$CARDDIFF_CAP" "$ST" "$1" "$2" "$3"
+' "${CODE:-$HERE}" "$CARDDIFF_CAP" "$ST" "$1" "$2" "$3" "$MAIN"
 }
 
 # Resolve base commit for a clean live worktree: last valid .base in cardlines, regular non-symlink kept .base, else
@@ -135,7 +142,7 @@ carddiff_untracked() { # <worktree> <list file> <diff file> <numstat file>
 }
 
 # Parse NUL-delimited git numstat output and emit compact JSON payload.
-carddiff_emit() { # <card> <source> <numstat file> <diff file> <total bytes> <truncated: true|false>
+carddiff_emit() { # <card> <source> <numstat file> <diff file> <total bytes> <truncated: true|false> <patchSha>
   jq -Rsc '
     split("\u0000")
     | reduce .[] as $rec ({out: [], skip: 0, pend: null};
@@ -154,8 +161,8 @@ carddiff_emit() { # <card> <source> <numstat file> <diff file> <total bytes> <tr
         end)
     | .out' "$3" > "$3.json" || return 1
   jq -cn --arg card "$1" --arg source "$2" --slurpfile files "$3.json" --rawfile diff "$4" \
-    --argjson truncated "$6" --argjson totalBytes "$5" \
-    '{card: $card, source: $source, files: $files[0], diff: $diff, truncated: $truncated, totalBytes: $totalBytes}'
+    --argjson truncated "$6" --argjson totalBytes "$5" --arg patchSha "$7" \
+    '{card: $card, source: $source, files: $files[0], diff: $diff, truncated: $truncated, totalBytes: $totalBytes, patchSha: $patchSha}'
 }
 
 # Return 0 if live worktree produced a diff, 1 to fall through, 2 on hard error.
@@ -183,7 +190,7 @@ carddiff_worktree() { # <card> <worktree> <diff file> <numstat file> <untracked 
 
 # `conveyor.sh history diff <card id>`
 carddiff() { # <card id>
-  local c=${1:-} work src=none total=0 trunc=false sha='' krc=0
+  local c=${1:-} work src=none total=0 trunc=false sha='' psha='' kout='' krc=0
   [[ $c =~ $CARDIDRE ]] || { echo "conveyor: history diff: invalid card id: $c" >&2; return 2; }
   work=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-diff.XXXXXX") || return 1
   local raw=$work/raw cut=$work/cut ns=$work/ns ut=$work/ut
@@ -194,9 +201,9 @@ carddiff() { # <card id>
   elif [ "$krc" = 2 ]; then
     rm -rf "$work"; return 1
   else
-    total=$(carddiff_kept "$c" "$ns" "$raw"); krc=$?
+    kout=$(carddiff_kept "$c" "$ns" "$raw"); krc=$?
     case $krc in
-      0) src=kept ;;
+      0) read -r total psha <<<"$kout"; src=kept ;;
       4) total=0 ;;
       3) echo "conveyor: history diff: refusing symlink kept patch: $ST/kept/$c/$c.patch" >&2; rm -rf "$work"; return 1 ;;
       5) echo "conveyor: history diff: refusing non-regular kept patch: $ST/kept/$c/$c.patch" >&2; rm -rf "$work"; return 1 ;;
@@ -216,14 +223,16 @@ carddiff() { # <card id>
   fi
   if [ "$src" = none ]; then
     rm -rf "$work"
-    jq -cn --arg card "$c" '{card: $card, source: "none", files: [], diff: "", truncated: false, totalBytes: 0}'
+    jq -cn --arg card "$c" '{card: $card, source: "none", files: [], diff: "", truncated: false, totalBytes: 0, patchSha: ""}'
     return 0
   fi
   if [ "$src" != kept ]; then
     total=$(p_stat "$raw") && total=${total%% *} || { echo "conveyor: history diff: could not stat diff" >&2; rm -rf "$work"; return 1; }
+    psha=$(git --no-optional-locks -C "$MAIN" hash-object --stdin < "$raw") \
+      || { echo "conveyor: history diff: could not hash diff" >&2; rm -rf "$work"; return 1; }
   fi
   trunc=$(carddiff_cut "$raw" "$cut" "$CARDDIFF_CAP" "$total") || { rm -rf "$work"; return 1; }
-  carddiff_emit "$c" "$src" "$ns" "$cut" "$total" "$trunc"; krc=$?
+  carddiff_emit "$c" "$src" "$ns" "$cut" "$total" "$trunc" "$psha"; krc=$?
   rm -rf "$work"
   return "$krc"
 }

@@ -190,7 +190,7 @@ CMD_ARG=${1:-}
 cmd run run.sh 'run [--only <issue>[,<issue>...]] [max-cards]'
 cmd serve serve.sh 'serve'
 cmd land-branch land-branch.sh 'land-branch <branch> [--lint-policy yes]'
-cmd retry retry.sh 'retry <issue | card id> [--fresh] [--no-decision] | retry <issue | card id> --land | retry <issue> --usd <dollars>'
+cmd retry retry.sh 'retry <issue | card id> [--fresh] [--no-decision] [--notes - [--patch <sha>]] | retry <issue | card id> --land | retry <issue> --usd <dollars>'
 cmd shut shut.sh 'shut <issue [--closed | --covered <commit>] | card id [--done | --moved | --covered <commit>]>'
 cmd unblock unblock.sh 'unblock <issue> --hold'
 cmd parts parts.sh 'parts <parent> <issue>... | parts <parent> --new <title> <body> <title> <body>...'

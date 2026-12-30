@@ -496,6 +496,7 @@ cardbuild() {
     # A main-red fix card (its entry in the main-red record names it, with no push block: redfix.sh pushred(), whose check its cases passing does not make pass)
     # whose cases all pass on main, in their one run (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
+    [ ! -s "$wt.notes.json" ] || { t=$(retrynotes_brief "$wt.notes.json") || { block "$c" "$n" "$wt" "build: could not read owner retry feedback in $wt.notes.json"; return; }; more+=$'\n\n'"$t"; }
     more+=$(startbrief "$wt" "$issue" "${slicej:-}" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last dependency check before the build session, gives the card back for a Depends on line its issue got after the pick
     plan=$(planneed "$issue" "$n" "${from:-}" "$c") || { block "$c" "$n" "$wt" "build: the engine could not read the issue's size. Check the project pack and retry."; return; }
     local wct; redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: keep them out of sprompt, which fixes also read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone
@@ -503,6 +504,7 @@ cardbuild() {
     local buildissue=$issue REDFAILED=''
     [ "$n" != 0 ] || redbrief "$c" "$n" "$br" # askowner may have added a decision to the card body
     causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return # checked() starts the keep-warm ping (warmon(), lib/claudelast.sh) that keeps the build's session warm through the checks below and in cardreview(); each repair among them ends it (began()) and starts it again (its own checked())
+    retrynotes_drop_if_changed "$wt"
     cardproof || return
   elif [ -z "$br" ] && [ -n "${dwtest:-}" ]; then
     # An unmet-only Done-when retry (mode=review; dwtest=1) blocked in checked() before proof ran, so run it now without a build session.
@@ -752,10 +754,11 @@ cardfix() {
 # beside the worktree that come with the kept patch (review, rerun, keptat, linted for an owner's yes, trailers, covered, stabilised, assumed, docskept, docsadvice, bugproved, outside, effects, rounds). It fails, with the
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
 resumeplan() {
-  local prev d t rev='' kw='' crev='[]' yk='' m3='' tried='' mg='' kv # m3: the kept patch was merged three ways onto main (keptmerge()); tried: that merge was tried for a card that would go on to a session; mg: merged for a card that would land with no review or whose loop had finished, kv: its kept review's verdict; yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
+  local prev d t rev='' pnotes='' kw='' crev='[]' yk='' m3='' tried='' mg='' kv # m3: the kept patch was merged three ways onto main (keptmerge()); tried: that merge was tried for a card that would go on to a session; mg: merged for a card that would land with no review or whose loop had finished, kv: its kept review's verdict; yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; pnotes: carried owner retry notes.json path; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
   if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") && [ -n "$prev" ]; then
-    from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev")
+    from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev"); pnotes=$(jq -r '.notes // ""' <<<"$prev")
     [ -z "$rev" ] || cp "$rev" "$wt.review"
+    [ -z "$pnotes" ] || [ ! -s "$pnotes" ] || { cp "$pnotes" "$wt.notes.json" 2>/dev/null || { err="worktree: could not copy owner retry feedback from $pnotes"; return 1; }; }
     rland=$(jq -r '.by // ""' <<<"$prev")
     [[ $rland =~ ^(owner|review)-land$ ]] && { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ "$(verdict "$wt.review")" != none ] || rland=''
     if [ -n "$from" ]; then
@@ -813,6 +816,16 @@ resumeplan() {
     || { mode=review; note="reviewing the kept patch of card $from: is its visible change part of the yes of #$(jq -r .from <<<"$inh")? No build"; }
   [ "$mode" != port ] || [ -z "$yk" ] || [ -z "$fin" ] || { [ "$kw" != review ] && { [ -z "$issue" ] || ! conditional "$issue"; } && { [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ]; } && { [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ]; }; } || { fin='' finend='{}'; note="the kept patch of card $from no longer applies to main: one session brings it onto main, then review"; } # The port of an approved kept patch (yk) has one review of it alone only where that patch would land unreviewed: a body changed since its review (keptway() review), a yes with a condition, a held section the kept review did not match or an inherited yes with no kept "part" (as above) give it the full loop (fin empty).
   [ -z "$mg" ] || if [ "$mode" = land ]; then mode=merge; tland=''; note="merged the kept patch of card $from onto main: no session, one review of the merged change"; elif [ "$mode" != merge ]; then fin='' finend='{}'; fi # a kept patch merged three ways (mg) never lands unreviewed: one still land after the checks above gets the one review of the merged change (merge), then its tests (not tland: no start at the tests); one sent to a review or a session by them, or built from nothing, goes round the full loop (no fin)
+  if [ -s "$wt.notes.json" ]; then
+    case $mode in
+      land|review|merge)
+        mode=session fin='' finend='{}' tland='' dwtest='' mg='' rland=''
+        note="resumed from the kept patch of card $from with owner retry feedback: one session, then review"
+        [ -z "$m3" ] || note="merged the kept patch of card $from onto main with owner retry feedback: one session, then review" ;;
+      port) [ -z "$fin" ] || { fin='' finend='{}' rland=''; note="the kept patch of card $from no longer applies to main: one session brings it onto main with owner retry feedback, then review"; } ;;
+      session) fin='' finend='{}' tland='' dwtest='' mg='' rland='' ;;
+    esac
+  fi
   if [ -n "${rland:-}" ] && [[ $mode =~ ^(land|port|merge|review|session)$ ]]; then
     if [ "$(verdict "$wt.review")" = NO-GO ]; then rlrev=$(<"$wt.review"); fi
     if [ "$rland" = review-land ]; then rlfind=${was#the fix for }; rlfind=${rlfind% did not hold after *}; fi

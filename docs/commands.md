@@ -137,7 +137,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   review findings to file, `retry` changes nothing if git no longer has the branch commit that the card was picked at
   or the commit it landed. A split part landed by hand reads its part entry instead, and a branch card blocked only on
   the filed list skips that check. If filing fails again, `retry` says why and leaves the card blocked.
-  It changes nothing with `--fresh` or `--usd`, or when the card has review findings
+  It changes nothing with `--fresh`, `--usd` or `--notes`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   This filing-only retry leaves a held issue held.
   If a main-red fix landed but Conveyor could not release the remaining cases, `retry` shows the reason and
@@ -291,6 +291,14 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   If the patch no longer applies to main, Conveyor reviews the merge. It keeps your
   approval of visible changes and lint policy changes. The Test step uses saved passes. A failed test blocks
   the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
+- `conveyor.sh retry <issue | card id> --notes - [--patch <sha>]` sends private retry feedback as JSON on stdin
+  (`{card, patch, notes}` with `kind` `diff`, `pin`, `box` or `text`) and gives a blocked card back. It stores the
+  notes privately in the state folder under `kept/<card>/<card>.notes.json` and posts no public comment. The payload
+  is limited to 65,536 bytes. Non-`text` notes require `--patch <sha>`, and `retry` refuses a stale patch or a wrong
+  card without changing state. Sending identical notes again returns success without changing state or releasing a
+  hold. You cannot combine `--notes` with `--fresh` or `--land`. When notes are present, the next card skips `land`,
+  `review` and `merge` resume shortcuts, runs a build session with the notes quoted as data, and then runs a normal
+  review. Those notes do not approve a visible change, a lint policy change or a pipeline change.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.

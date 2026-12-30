@@ -40,7 +40,8 @@
 # named by its number of up to 9 digits (the keys ctlcheck(), lib/control.sh, reads: a longer one would make the control
 # record unreadable); USDRAISE holds it for retryagain(), FRESH the --fresh of the other form, and NODECISION its
 # --no-decision (ownerdecided(), below), each given once at most, in either order.
-USDRAISE='' FRESH='' NODECISION='' OWNERLAND=''
+USDRAISE='' FRESH='' NODECISION='' OWNERLAND='' NOTESARG='' NOTESFILE='' NOTESPATCH='' NOTESIDEM=''
+trap 'rm -f "${NOTESFILE:-}" "${SAIDFILE:-}"' EXIT
 if [ "${3:-}" = --land ]; then
   [ $# = 3 ] && [[ $2 =~ ^([1-9][0-9]{0,8}|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] \
     || { echo "usage: conveyor.sh retry <issue | card id> --land" >&2; exit 2; }
@@ -51,8 +52,43 @@ elif [ "${3:-}" = --usd ]; then
   USDRAISE=$4
 else
   argok=1; [[ ${2:-} =~ ^([0-9]+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || argok=''
-  for o in "${@:3}"; do case $o in --fresh) [ -z "$FRESH" ] || argok=''; FRESH=fresh ;; --no-decision) [ -z "$NODECISION" ] || argok=''; NODECISION=1 ;; *) argok='' ;; esac; done
-  [ -n "$argok" ] || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] | retry <issue | card id> --land | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
+  ai=3
+  while [ "$ai" -le $# ]; do
+    o=${!ai}
+    case $o in
+      --fresh) [ -z "$FRESH" ] || argok=''; FRESH=fresh ;;
+      --no-decision) [ -z "$NODECISION" ] || argok=''; NODECISION=1 ;;
+      --notes)
+        ai=$((ai + 1))
+        if [ -z "$NOTESARG" ] && [ "$ai" -le $# ] && [ "${!ai}" = - ]; then NOTESARG=1; else argok=''; fi ;;
+      --patch)
+        ai=$((ai + 1))
+        if [ -z "$NOTESPATCH" ] && [ "$ai" -le $# ] && [[ ${!ai} =~ ^[0-9a-f]{40,64}$ ]]; then NOTESPATCH=${!ai}; else argok=''; fi ;;
+      *) argok='' ;;
+    esac
+    ai=$((ai + 1))
+  done
+  if [ -n "$NOTESARG$NOTESPATCH" ] && { [ -z "$NOTESARG" ] || [ -n "$FRESH" ]; }; then
+    echo "usage: conveyor.sh retry <issue | card id> --notes - [--patch <sha>]; --notes cannot be combined with --fresh or --land, and --patch requires --notes -; nothing changed" >&2
+    exit 2
+  fi
+  [ -n "$argok" ] || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] [--notes - [--patch <sha>]] | retry <issue | card id> --land | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
+  if [ -n "$NOTESARG" ]; then
+    NOTESFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; nothing changed" >&2; exit 1; }
+    python3 -S -c '
+import sys
+cap = 65536
+data = sys.stdin.buffer.read(cap + 1)
+if not data:
+    sys.stderr.write("conveyor: --notes - received empty input; nothing changed\n")
+    sys.exit(2)
+if len(data) > cap:
+    sys.stderr.write(f"conveyor: --notes - input exceeds {cap} bytes; nothing changed\n")
+    sys.exit(2)
+with open(sys.argv[1], "wb") as f:
+    f.write(data)
+' "$NOTESFILE" || exit 2
+  fi
 fi
 # A card whose last blocked line's reason (after its "<step>: ") starts with ASKSOWNER or NEEDSOWNER (lib/records.sh):
 # its session changed nothing and asks the owner, or waits for the owner's decision. Given back with no decision kept
@@ -365,7 +401,7 @@ refiling() { # <issue | card id>
   for o in "$CARDS/$c.outside" "$ST/kept/$c/$c.outside"; do
     [ ! -s "$o" ] || { echo "conveyor: card $c landed, but the findings outside its change in $o were not filed either, so retry does not end it; file them by hand, remove that file and retry it again; nothing changed" >&2; return 1; }
   done
-  [ -z "$FRESH$USDRAISE" ] || { echo "conveyor: card $c landed and its filing failed, so there is no card to give back: --fresh and --usd do not apply; retry it without them; nothing changed" >&2; return 1; }
+  [ -z "$FRESH$USDRAISE$NOTESFILE" ] || { echo "conveyor: card $c landed and its filing failed, so there is no card to give back: --fresh, --usd and --notes do not apply; retry it without them; nothing changed" >&2; return 1; }
   [ "$f" != file ] || return 4
   fa=$(askedfiled "$c" "$n") || { echo "conveyor: card $c landed, and its filing step failed again: $fa; nothing changed" >&2; return 1; }
   [ "$fa" = '[]' ] || jq -se --arg c "$c" --argjson a "$fa" 'any(.[]; .card == $c and .step == "filed" and .asked == $a)' <<<"$l" > /dev/null 2>&1 \
@@ -538,7 +574,7 @@ retryagain() { # <issue | card id> [fresh]
     oldusd=$(ctl | jq -r --arg n "$USDISSUE" '.usdraise[$n]') && usdraise "$USDISSUE" "$USDRAISE" \
       || { echo "conveyor: could not save the dollar limit of issue #$USDISSUE in the control record" >&2; return 1; }
   fi
-  u=1; [ -n "$OWNERLAND" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
+  u=1; [ -n "$OWNERLAND$NOTESFILE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
   if [ "$u" = 1 ] && [ -n "$USDRAISE" ] && [[ $1 =~ ^[0-9]+$ ]] && [ "$aw" != back ]; then
     local _el _ee
     _el=$(stdb ask issue cards "$1" && endedrecs | jq -c --argjson n "$1" 'select(.issue == $n)') || _el=''
@@ -561,6 +597,7 @@ retryagain() { # <issue | card id> [fresh]
       || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; fi
   [ -z "$USDRAISE" ] || echo "conveyor: the dollar limit of issue #$USDISSUE is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"
   [ -z "$USDONLY" ] || { echo "conveyor: no card was given back. ${USDONLYMSG:-A card of issue #$1 is in the queue or on the belt}"; return 0; }
+  [ -z "$NOTESIDEM" ] || return 0
   # A card given back of an issue not held can be picked now: the retry wakes the loop (wakeloop(), lib/control.sh),
   # its lines written. A held one wakes it only when its hold is released below (control()). Bug: the loop slept on.
   # A card with no GitHub issue held by its card id (retryheld()) wakes nothing either.
