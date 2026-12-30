@@ -51,6 +51,66 @@ test('/pulse groups each Foreman fault with its project and keeps a single Forem
   } finally { w.close(); }
 });
 
+// Bug it catches (#4616): paused projects rendered in a separate trailing loop as "<repo> paused" below all Foreman
+// lines instead of on each project's own Foreman line.
+test('/pulse shows each paused project on its Foreman line or its own line when no Foreman covers it', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    startPulse(w);
+    const css = w.document.createElement('style');
+    css.textContent = read('units.css');
+    w.document.head.append(css);
+    const rule = selector => [...css.sheet.cssRules].find(r => r.selectorText === selector)?.style;
+    assert.equal(rule('.strip, .strip .inline')?.flexWrap, 'wrap');
+    assert.equal(rule('.strip, .strip .inline')?.rowGap, '4px');
+    assert.equal(rule('.strip .inline > .tag')?.flex, '0 0 auto');
+    assert.equal(rule('.strip .inline > .tag')?.whiteSpace, 'nowrap');
+
+    const labels = el => Array.from(el.children, child => child.textContent);
+    const data = full();
+    const { machine } = data.panels;
+    machine.data.projects.push({ repo: 'other', mode: 'pause', state: 'paused', used: 0, cap: 2 });
+    machine.data.foremen[0].waiter = { state: 'listening' };
+    machine.data.foremen.push({ projects: ['other'], held: true, waiter: { state: 'listening' } });
+    // Two Foremen, second project paused: tag sits on the second line only, with follow-ups and bugs kept intact.
+    machine.data.foremen[0].pluginBugs = 1;
+    deliver(w, data);
+    const strip = w.document.querySelector('.strip');
+    assert.deepEqual(Array.from(strip.querySelectorAll('.foreman'), labels), [
+      ['sample', 'Foreman listening'],
+      ['other', 'Foreman listening', 'Paused'],
+    ]);
+    assert.equal(strip.querySelectorAll('.foreman')[1].querySelectorAll('.tag.warn')[0]?.textContent, 'Paused');
+    assert.equal((strip.textContent.match(/paused/gi) || []).length, 1);
+    assert.match(strip.textContent, /follow-ups 1 \(/);
+    assert.deepEqual([...strip.querySelectorAll('button')].map(b => b.textContent), ['! 1 bug']);
+
+    // One Foreman covering two projects (with a duplicate entry): tag names the paused project once.
+    machine.data.foremen = [{ projects: ['sample', 'other', 'other'], held: true, waiter: { state: 'listening' } }];
+    next(w, data);
+    const shared = labels(w.document.querySelector('.strip .grow'));
+    assert.deepEqual(shared.slice(0, 2), ['Foreman listening', 'other paused']);
+    assert.equal(w.document.querySelectorAll('.strip .foreman').length, 0);
+    assert.equal((w.document.querySelector('.strip').textContent.match(/paused/gi) || []).length, 1);
+
+    // Paused project with no Foreman line gets its own line beside another Foreman.
+    machine.data.foremen = [{ projects: ['sample'], held: true, waiter: { state: 'listening' } }];
+    next(w, data);
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.strip .foreman'), labels), [
+      ['other', 'Paused'],
+    ]);
+    assert.equal(w.document.querySelector('.strip .foreman .tag.warn')?.textContent, 'Paused');
+
+    // With no Foremen at all, the paused project still gets its own line after "No Foreman data".
+    machine.data.foremen = [];
+    next(w, data);
+    assert.equal(w.document.querySelector('.strip .grow > :first-child')?.textContent, 'No Foreman data');
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.strip .foreman'), labels), [
+      ['other', 'Paused'],
+    ]);
+  } finally { w.close(); }
+});
+
 // Bug it catches (#3622): degraded or expired Foreman delivery rendered manual Copy wake and Copy terminal command
 // buttons in both /pulse and the Board's Machine panel, and appended .foreman-waiting into /pulse's status strip.
 for (const pulse of [false, true]) {
