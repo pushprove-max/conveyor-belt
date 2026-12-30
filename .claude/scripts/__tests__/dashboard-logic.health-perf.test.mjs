@@ -52,6 +52,19 @@ test('Health counts every fine check in the heading but only faults and warnings
   assert.equal(counts([2]).badge, 0);
 });
 
+// Bug it catches (#4580): counts() collapsed faults and warnings into one number with no separate fault count,
+// so warning-only Health checks showed a red Telemetry badge.
+test('counts returns faults separately from the combined badge count', () => {
+  const warns = counts([1, 1, 2]);
+  assert.deepEqual([warns.faults, warns.badge], [0, 2]);
+  const mixed = counts([0, 1, 2]);
+  assert.deepEqual([mixed.faults, mixed.badge], [1, 2]);
+  const fine = counts([2, 2]);
+  assert.deepEqual([fine.faults, fine.badge], [0, 0]);
+  const empty = counts([]);
+  assert.deepEqual([empty.faults, empty.badge], [0, 0]);
+});
+
 // Bug it catches (#4510): accounts() grouped by machine, so one email signed in on both machines produced two cards
 // instead of one shared limit with both machines' uses and the newest reading.
 test('Health merges one email across machines with both uses and matches a no-email limit on its own machine', () => {

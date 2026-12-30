@@ -1528,8 +1528,8 @@ Board shortcuts. A badge on a destination counts what to look at there:
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at
   **All projects**.
-- **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
-  **Needs you**.
+- **Telemetry**: the Health checks that show a fault or a warning. The badge is red when at least one check is a
+  fault, and amber when there are only warnings. These checks do not go into **Needs you**.
 - **Rules**: what the Rules panels say needs you.
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
@@ -2601,7 +2601,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   It is the same list as `conveyor.sh work`.
 - **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
   a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
-  The tab counts only faults and warnings. With none, the tab has no count. Open **N checks fine** to see the folded checks.
+  The **Health Status** tab counts faults and warnings. With none, the tab has no count. The **Telemetry** badge shows
+  faults plus warnings: red when at least one check is a fault, amber when there are only warnings, and none when there
+  are neither. Open **N checks fine** to see the folded checks.
   **Accounts & API Billing Pace** shows one card for each Claude account, even when more than one machine signs in to
   it with the same email, alongside **Codex limit** and **Antigravity limit** when present or used by a seat. A reading
   with no email stays with its own machine and login name. The Claude title is **Claude limit**, or **Claude limit**

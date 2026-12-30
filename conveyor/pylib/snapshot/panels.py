@@ -421,6 +421,7 @@ def _health_record(r):
         "serviceOld": g(h, "serviceOld"), "engineStopped": g(h, "engineStopped"),
         "postCheckError": g(h, "postCheckError"),
         "snapshotBuildP95": g(h, "snapshotBuildP95"),
+        **({"limitsUnread": True} if not isinstance(g(r, "snap", "limits"), list) else {}),
         **({"queueError": h["queueError"]} if g(h, "queueError") else {}),
         **({"restartWait": h["restartWait"]} if g(h, "restartWait") else {}),
         **({"trackerType": h["trackerType"]} if isinstance(h, dict) and "trackerType" in h else {}),

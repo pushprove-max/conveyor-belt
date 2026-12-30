@@ -263,6 +263,6 @@
     window.DASH_APP.use('health-clis', {}).leave();
   }
   window.DASH_APP.part('health-tuning', () => ({ tabbed, bar, wake: (el) => perf().wake(el), away, bare: (ctx, el, said) => {
-    ctx.patch(el, tabbed(ctx, [said], el)); el.dataset.faults = '0'; delete el.dataset.snapOldAt;
+    ctx.patch(el, tabbed(ctx, [said], el)); el.dataset.faults = '0'; el.dataset.faultCount = '0'; delete el.dataset.snapOldAt;
   } }));
 })();

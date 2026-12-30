@@ -976,6 +976,24 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual((rules["remoteCi"], rules["packPushCi"], rules["ciWorkflowProtected"]), (ci_red, ["Gate"], True))
         self.assertEqual(rules["others"]["p1"]["remoteCi"]["state"], "unknown")
 
+    def test_health_marks_null_or_missing_record_limits_unread_without_marking_empty_list(self):
+        """Bug caught (#4580): _panel_health collapsed null/missing record limits into d.limits = [], so Health could not tell them from []."""
+        missing = _snap()
+        missing.pop("limits", None)
+        records = [
+            {"repo": "read-empty", "snap": _snap(limits=[])},
+            {"repo": "read-null", "snap": _snap(limits=None)},
+            {"repo": "read-missing", "snap": missing},
+            {"repo": "read-one", "snap": _snap(limits=[{"account": None, "uses": ["build"], "pct": 12, "readAt": AT, "email": "a@example.com"}])},
+        ]
+        health = snapshot_panels._panel_health({"host": "h", "local": True}, records, None, {}, {}, None, None, None)["data"]
+        self.assertEqual([r.get("limitsUnread") for r in health["records"]], [None, True, True, None])
+        self.assertEqual([x["repo"] for x in health["limits"]], ["read-one"])
+        # records=None still produces limits=None so Health shows "Not read".
+        none_health = snapshot_panels._panel_health({"host": "h", "local": True}, None, None, {}, {}, None, None, None)["data"]
+        self.assertIsNone(none_health["records"])
+        self.assertIsNone(none_health["limits"])
+
 
 if __name__ == "__main__":
     unittest.main()

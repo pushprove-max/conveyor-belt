@@ -213,8 +213,16 @@
 
   // Each destination's badge, {key: [count, tone]} (no key: none), as the mockup counts them: Live Floor, the loops
   // paused (each project not running, and one for the machine paused by you or by the all-projects daily limit); Tests,
-  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's faults; Rules,
-  // what its panels say needs you. f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, rules}.
+  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's
+  // faults and warnings (bad when there is a fault, warn when only warnings); Rules, what its panels say needs you.
+  // f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, healthWarnings, rules}.
+  const healthCounts = (ds) => {
+    const t = Number(ds?.faults), total = Number.isInteger(t) && t > 0 ? t : 0;
+    const f = ds?.faultCount == null || ds.faultCount === '' ? total : Number(ds.faultCount);
+    const faults = Number.isInteger(f) && f >= 0 ? Math.min(f, total) : total;
+    return { faults, warnings: total - faults, total };
+  };
+  const healthSaid = (f, w) => (f > 0 && w > 0 ? `${f} Health ${f === 1 ? 'fault' : 'faults'}, ${w} ${w === 1 ? 'warning' : 'warnings'}` : f > 0 ? `${f} Health ${f === 1 ? 'fault' : 'faults'}` : w > 0 ? `${w} Health ${w === 1 ? 'warning' : 'warnings'}` : '');
   // Active tracked test file on main (not removed by Optimize and not deleted outside Optimize; an older snapshot row
   // with no tracked field stays active) vs a deleted historical file (not removed by Optimize, tracked false).
   const activeTestFile = (x) => Boolean(obj(x) && x.removed !== true && x.tracked !== false);
@@ -228,7 +236,8 @@
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
     put('tests', Array.isArray(f.files) ? files.length : f.warnings, 'warn');
     put('selfheals', f.heals, 'info');
-    put('telemetry', f.faults, 'bad');
+    const hf = num(f.faults) && f.faults > 0 ? f.faults : 0, hw = num(f.healthWarnings) && f.healthWarnings > 0 ? f.healthWarnings : 0;
+    put('telemetry', hf + hw, hf > 0 ? 'bad' : 'warn');
     put('rules', f.rules, 'warn');
     return out;
   }
@@ -982,7 +991,7 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
+  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, healthCounts, healthSaid, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };

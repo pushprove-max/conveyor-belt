@@ -2,7 +2,7 @@
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
 // record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, by the Board's clock, or null), snapshotEvery (the seconds after snapshotAt that the live feed reads it again, or null), snapshotBuildP95 (the p95 of a snapshot build's seconds on its host, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushing ({stale} while a push is in progress | null), pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
 // usage limits: only the newest Codex reading from either machine and, with billing "api", the api block (the week's dollars against the weekly cap) show here), limitError,
-// limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
+// limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it; per-record limitsUnread: true when a record's snapshot limits is null or missing),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
 // usedFor: [what it is used for] | null, cards (a card runs on it; null: not known), others (the Rules tab can move its work to another account)}]} | null,
 // stream: {live, heardAt, since, error, rebuilding?} | null (Conveyor's live stream; its age is alive.js's), update: {checkedAt, head, error, ahead, moved: {from, to, at,
@@ -437,9 +437,10 @@ window.DASH_APP.panel({
         !lim || d.host.local !== true || r.steered !== true ? null : today === null ? `the session logs give no cost today for ${r.repo}`
           : `${ctx.money(today)} spent today on ${r.repo} on this machine, from the session logs`);
     });
+    const limitsUnread = !Array.isArray(d.limits) || (Array.isArray(d.records) && d.records.some((r) => r && r.limitsUnread === true));
     if (d.limitError && !api && (!lim || !viaApi.length || viaApi.length < d.records.length))
       check('Usage limit', ctx.chip('Not read', 'warn'), error(d.limitError)).next = 'The Board tries again when it refreshes usage.';
-    else if (!hasLimits && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
+    else if (!hasLimits && !api && !viaApi.length && limitsUnread) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
     // Every Claude account read, on this machine and on the Conveyor host, each with its own figures and what it is
     // used for. The email is shown here only.
     const acc = d.accounts && typeof d.accounts === 'object' ? d.accounts : null;
@@ -626,6 +627,7 @@ window.DASH_APP.panel({
     out.push(work);
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, here, d.cliVersions, d.records));
     el.dataset.faults = String(totals.badge);
+    el.dataset.faultCount = String(totals.faults);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;
