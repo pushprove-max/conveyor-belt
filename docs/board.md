@@ -425,13 +425,21 @@ shows the host name, **remote** or **local**.
   formulas stay as text. Tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
   count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
-  and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows
-  below the run with a spinner and elapsed time until its result folds in. Empty thoughts and empty system records show
-  no row. Machine messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead
-  of a user bubble. Your bubbles show only what you typed: CLI wrappers around requests, instructions, and context do
-  not show. Uploaded files named in Antigravity request metadata show as picture or file parts when the reader can open
-  them. In Claude Code, slash commands show as `/name args`, shell commands show as `! command`, their output folds into
-  a closed `Command output` line (empty output shows no line), and local-command caveats do not show. Single pictures
+  and any pictures returned by a tool call (marked with a small picture icon on the step line). Every CLI uses the same
+  step kinds (`run`, `read`, `edit`, `search`, `agent`, `other`) and labels (`Read <file>`, `Wrote <file>`,
+  `Edited <file>`, `Searched <text>`, `Started agent <name>`, `Updated the steps`, or a command's description or first
+  line). A Codex `exec` call counts as a command: a single plain-text `tools.exec_command` uses that command as its
+  label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
+  to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
+  result folds in; once its turn ends, it never keeps turning. A step with no output (or only `OK` in Antigravity)
+  shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
+  records show no row. Machine messages (background command completions, agent messages, and hook feedback) appear as a
+  quiet line or a closed fold instead of a user bubble, without raw tags. After a CLI shortens the conversation, one
+  closed `Conversation shortened` line opens to the summary. Your bubbles show only what you typed: CLI wrappers around
+  requests, instructions, and context do not show. Uploaded files named in Antigravity request metadata show as picture
+  or file parts when the reader can open them. In Claude Code, slash commands show as `/name args`, shell commands show
+  as `! command`, their output folds into a closed `Command output` line (empty output shows no line), and
+  local-command caveats do not show. Single pictures
   show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
   high. Pictures stored in the transcript load through `/api/terms/<id>/chat/media` so they keep showing after a
   temporary file is gone, and messages that also name the file show it once. Video and sound files (MP4, WebM, MOV,

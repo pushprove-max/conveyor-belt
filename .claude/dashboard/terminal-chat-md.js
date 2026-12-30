@@ -905,7 +905,9 @@
       if (!run.length) return;
       const runEl = renderToolGroup(doc, run, opts);
       const rKey = `run:${(run[0] && run[0].id) || run.length}`;
-      tagGroup(runEl, rKey, run.map(sigOf).join('||'));
+      const teSig = run.some((item) => item && item.kind === 'tool' && item.status === 'pending')
+        ? `|te:${opts.turnEnded ? 1 : 0}` : '';
+      tagGroup(runEl, rKey, `${run.map(sigOf).join('||')}${teSig}`);
       frag.append(runEl);
       run = [];
     };
@@ -941,7 +943,7 @@
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
         if (ev.id) fold.dataset.evId = ev.id;
         fold.open = true;
-        const heading = ev.tool === 'AskUserQuestion' ? 'Question' : `Prompt · ${ev.tool || 'input'}`;
+        const heading = 'Question';
         fold.append(h(doc, 'summary', 'chat-fold-sum', heading));
         const body = h(doc, 'div', 'chat-fold-body');
         body.append(renderMarkdown(doc, String(ev.text || ''), opts));

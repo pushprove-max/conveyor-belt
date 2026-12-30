@@ -8,12 +8,16 @@ import json
 import os
 import re
 import stat
-from datetime import UTC, datetime
 from pathlib import Path
 
 from dashboard_server_term_chat_media import image_path_obj as _image_path_obj
 from dashboard_server_term_chat_media import (
     strip_image_dims_lines as _strip_image_dims_lines,
+)
+from dashboard_server_term_chat_step import (
+    _iso_sec,
+    step_kind_and_label,
+    strip_codex_startup_blocks,
 )
 
 TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
@@ -31,15 +35,6 @@ _UPLOAD_LINE_RE = re.compile(r'\bupload(?:ed|s)?\b', re.IGNORECASE)
 _UPLOAD_CONT_RE = re.compile(r'^\s*(?:(?:[-*]|\d+[.)])\s+|(?:/|~/|[\'"`]))')
 _QUOTED_LOCAL_PATH_RE = re.compile(r'''(['"`])((?:/|~/)[^'"`\r\n]+?)\1''')
 _BARE_LOCAL_PATH_RE = re.compile(r'(?:^|[\s:(,])((?:/|~/)\S+)')
-_CODEX_OPEN_RE = re.compile(
-    r'# AGENTS\.md instructions for [^\r\n]*\r?\n[ \t\r\n]*<(INSTRUCTIONS)\b[^>]*>'
-    r'|<(environment_context|user_instructions)\b[^>]*>',
-    re.IGNORECASE,
-)
-_CODEX_TAG_RES = {
-    tag: re.compile(rf'(?:<{tag}\b[^>]*>|</{tag}>)', re.IGNORECASE)
-    for tag in ('instructions', 'environment_context', 'user_instructions')
-}
 _CLAUDE_WRAP_TAGS = (
     'local-command-caveat', 'command-name', 'command-message', 'command-args',
     'bash-input', 'local-command-stdout', 'bash-stdout', 'bash-stderr',
@@ -52,18 +47,6 @@ _TASK_ID_TAG_RE = re.compile(r'<(task-id|tool-use-id|output-file)\b[^>]*>[\s\S]*
 _SUMMARY_TAG_RE = re.compile(r'<summary\b[^>]*>([\s\S]*?)</summary>', re.IGNORECASE)
 _TAG_RE = re.compile(r'</?[A-Za-z][A-Za-z0-9_:-]*(?:\s[^<>]*)?>')
 _HOOK_HEAD_RE = re.compile(r'^([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
-
-
-def _iso_sec(value):
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return value / 1000.0 if value > 1e11 else float(value)
-    if isinstance(value, str) and value:
-        try:
-            dt = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
-            return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
-        except ValueError:
-            return None
-    return None
 
 
 def _tool_output_text(content):
@@ -170,12 +153,20 @@ def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=
             ev['tool'] = tool
         if tool_input is not None and ev.get('input') is None:
             ev['input'] = tool_input
+        if tool or tool_input is not None:
+            sk, lbl = step_kind_and_label(ev.get('tool') or '', ev.get('input'))
+            if tool or not ev.get('stepKind') or ev.get('stepKind') == 'other':
+                ev['stepKind'] = sk
+            if tool or not ev.get('label'):
+                ev['label'] = lbl
         if ts and not ev.get('ts'):
             ev['ts'] = ts
         return ev
+    sk, lbl = step_kind_and_label(tool or '', tool_input)
     ev = {
         'id': bid, 'kind': 'tool', 'rev': rev if rev is not None else (2 if output is not None else 1),
         'role': 'assistant', 'ts': ts, 'callId': call_id, 'tool': tool or '',
+        'stepKind': sk, 'label': lbl,
         'input': tool_input, 'output': output, 'isError': bool(is_error),
         'status': status or (('error' if is_error else 'ok') if output is not None else 'pending'),
         'text': output if isinstance(output, str) else (tool or ''),
@@ -372,21 +363,7 @@ def _parse_antigravity_user(text):
 
 def _strip_codex_wrappers(text):
     """Strip consecutive closed Codex instruction/context blocks from the start of text."""
-    pos = 0
-    while pos < len(text):
-        while pos < len(text) and text[pos].isspace():
-            pos += 1
-        if pos == len(text):
-            return ''
-        m = _CODEX_OPEN_RE.match(text, pos)
-        if not m or m.group(0).endswith('/>'):
-            break
-        tag = (m.group(1) or m.group(2)).lower()
-        end = _match_balanced_end(text, m.end(), _CODEX_TAG_RES[tag])
-        if end is None:
-            break
-        pos = end
-    return text[pos:].strip()
+    return strip_codex_startup_blocks(text, _match_balanced_end)
 
 
 def _parse_claude_wrappers(text):
@@ -856,7 +833,8 @@ def _read_jsonl_forward(fd, st, offset, max_line_bytes, strip_fn):
 
 def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_tok, tail, before_tok, *,
                      max_bytes, max_line_bytes, head_bytes, tail_events,
-                     strip_fn, encode_fn, decode_fn, head_hash_fn, header_check=None):
+                     strip_fn, encode_fn, decode_fn, head_hash_fn, header_check=None,
+                     context_fn=None):
     fd, st = open_validated_regular(tpath, roots)
     try:
         new_hl = min(st.st_size, head_bytes)
@@ -873,6 +851,9 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             cur = decode_fn(cursor_tok)
             if _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, is_before=False):
                 records, oversized, _, line_start = _read_jsonl_forward(fd, st, cur['off'], max_line_bytes, strip_fn)
+                if context_fn is not None and records and cur['off'] > 0:
+                    context_fn(lambda end, n: _read_jsonl_lines_before(fd, end, n, max_line_bytes, strip_fn),
+                               cur['off'], records)
                 events = norm_fn(records, oversized, None)
                 live_cur = encode_fn(dict(base_cur, off=line_start))
                 return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events, max_bytes=max_bytes)
@@ -889,9 +870,6 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
                                       max_bytes=max_bytes, make_before=mk_b)
         if mode == 'tail':
             end_off = _scan_jsonl_complete_eof(fd, st.st_size)
-            live_cur = encode_fn(dict(base_cur, off=end_off))
-        else:
-            live_cur = ''
         win_end, win_recs, win_over, line_ends = end_off, [], [], {}
         batch = max(tail_events + 1, 250)
         full_events, events, origins = [], [], {}
@@ -909,6 +887,7 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             if len(events) > tail_events or win_end == 0:
                 break
             batch = min(batch * 2, 4096)
+        live_cur = encode_fn(dict(base_cur, off=end_off)) if mode == 'tail' else ''
         base_cut = max(0, len(events) - tail_events)
         has_more = base_cut > 0 or win_end > 0
         kept = events[base_cut:]

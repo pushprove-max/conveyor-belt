@@ -258,6 +258,7 @@ class TerminalChatTests(unittest.TestCase):
             db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m2', 'ses_1', 2, 'tool', 'tc1', 2100, json.dumps({'tool': 'shell', 'state': {'status': 'completed', 'output': 'ok'}})))
             db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m2', 'ses_1', 3, 'tool', 'tq1', 2200, json.dumps({'tool': 'question', 'state': {'title': 'Pick?'}})))
             db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m2', 'ses_1', 4, 'step-finish', None, 2200, json.dumps({'reason': 'stop'})))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m2', 'ses_1', 5, 'compaction', None, 2250, json.dumps({'summary': 'Earlier notes'})))
             db.commit()
 
         # Verify read-only SQLite URI blocks writes and keep WAL open while reading.
@@ -266,6 +267,10 @@ class TerminalChatTests(unittest.TestCase):
         meta = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses_1'}
         res1 = ds._term_chat.read_chat_from_meta('ct-3', meta, opencode_root=oroot)
         self.assertEqual({e['kind'] for e in res1['events']}, {'user', 'assistant', 'thinking', 'tool', 'prompt', 'meta'})
+        metas = [e for e in res1['events'] if e['kind'] == 'meta']
+        self.assertEqual([(m['metaType'], m['text'], m.get('detail')) for m in metas], [
+            ('compacted', 'Conversation shortened', 'Earlier notes'),
+        ])
         by_id = {e['id']: e for e in res1['events']}
         self.assertEqual((by_id['m2:1']['text'], by_id['m2:1']['rev']), ('hel', 2000))
 

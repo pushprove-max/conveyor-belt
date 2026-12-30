@@ -198,7 +198,7 @@ test('mobile 390px Chat shows compact toggle, hides touch bar, and attaches pass
 test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden, refreshes on return, and merges/resets', async () => {
   const session = sessionRow({ id: 'ct-poll', agentState: 'working', chatSupported: true });
   const replies = [
-    { cursor: 'c1', reset: false, events: [{ id: 't1', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'a.js' }, status: 'pending' }] },
+    { cursor: 'c1', reset: false, events: [{ id: 't1', kind: 'tool', rev: 1, tool: 'read_file', stepKind: 'read', label: 'Read a.js', input: { Path: 'a.js' }, status: 'pending' }] },
     // Bug E2: incremental rev-2 tool completion omits tool/input (matching _merge_tool_event); merge must preserve rev-1 metadata.
     { cursor: 'c2', reset: false, events: [{ id: 't1', kind: 'tool', rev: 2, tool: '', input: null, output: 'ok', status: 'ok' }] },
     { cursor: 'c3', reset: true, events: [{ id: 'm1', kind: 'assistant', rev: 1, text: 'reset transcript' }] },
@@ -272,13 +272,15 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
       text: "Check '/tmp/conveyor-term-uploads/ct-md/my shot.png'",
     },
     { id: 'th1', kind: 'thinking', rev: 1, durationSec: 5, text: 'Comparing transcript formats\nline two' },
-    { id: 'tl1', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'src/a.js' }, status: 'ok' },
-    { id: 'tl2', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'src/b.js' }, status: 'ok' },
+    { id: 'tl1', kind: 'tool', rev: 1, tool: 'read_file', stepKind: 'read', label: 'Read a.js', input: { Path: 'src/a.js' }, status: 'ok' },
+    { id: 'tl2', kind: 'tool', rev: 1, tool: 'read_file', stepKind: 'read', label: 'Read b.js', input: { Path: 'src/b.js' }, status: 'ok' },
     {
       id: 'tl3',
       kind: 'tool',
       rev: 1,
       tool: 'edit_file',
+      stepKind: 'edit',
+      label: 'Edited a.js',
       input: { Path: 'src/a.js', Target: 'oldLine()', Replacement: 'newLine()\nextraLine()' },
       status: 'ok',
     },
@@ -288,6 +290,8 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
       kind: 'tool',
       rev: 1,
       tool: 'apply_patch',
+      stepKind: 'edit',
+      label: 'Edited p.js',
       input: '*** Begin Patch\n*** Update File: src/p.js\n@@\n-before\n+after1\n+after2\n*** End Patch',
       status: 'ok',
     },
@@ -296,10 +300,12 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
       kind: 'tool',
       rev: 1,
       tool: 'MultiEdit',
+      stepKind: 'edit',
+      label: 'Edited m.js',
       input: { file_path: 'src/m.js', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p\nq', new_string: 'r' }] },
       status: 'ok',
     },
-    { id: 'tl4', kind: 'tool', rev: 1, tool: 'run_command', input: { CommandLine: 'npm test' }, output: 'ok', status: 'ok' },
+    { id: 'tl4', kind: 'tool', rev: 1, tool: 'run_command', stepKind: 'run', label: 'npm test', input: { CommandLine: 'npm test' }, output: 'ok', status: 'ok' },
     {
       id: 'a1',
       kind: 'assistant',
@@ -1107,13 +1113,13 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     { id: 'u2', kind: 'user', rev: 1, text: 'Why did <task-notification> show up?' },
     { id: 'm-empty', kind: 'meta', rev: 1, metaType: 'system', text: '' },
     { id: 'a1', kind: 'assistant', rev: 1, text: 'Checking now.' },
-    { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
-    { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
+    { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Search tags', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
+    { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Check hooks', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
     { id: 'th-empty', kind: 'thinking', rev: 1, text: '   ' },
     { id: 'a-blank', kind: 'assistant', rev: 1, text: '\n\n' },
-    { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
-    { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
-    { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
+    { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Inspect images', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
+    { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Verify fail', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
+    { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', stepKind: 'run', label: 'Run unit tests', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
     { id: 'm-notif', kind: 'meta', rev: 1, metaType: 'task-notification', text: 'Background command "Prep" completed (exit code 0)' },
     { id: 'm-hook', kind: 'meta', rev: 1, metaType: 'hook', text: 'Stop hook feedback', detail: 'Fix lint finding' },
     { id: 'a2', kind: 'assistant', rev: 1, text: 'Done.' },
@@ -3303,6 +3309,133 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     const pendingBubbles = [...doc.querySelectorAll('.chat-ububble-pending')];
     assert.equal(pendingBubbles.length, 1, 'ghost must clear while newly dispatched next-queued stays pending');
     assert.match(pendingBubbles[0].textContent, /next-queued/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4572): renderer guessed step kinds/labels from tool names, kept spinning when turnEnded was true,
+// showed fallback raw input when output was empty, or omitted code on Codex Script steps.
+test('Chat renderer uses reader stepKind/label directly, stops spinner when turn ended, and opens Codex Script to code', async () => {
+  const events = [
+    { id: 'u1', kind: 'user', rev: 1, text: 'Fix the build' },
+    { id: 't-read', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'read', label: 'Read app.py', status: 'ok', output: '' },
+    { id: 't-search', kind: 'tool', rev: 2, tool: 'custom', stepKind: 'search', label: 'Searched needle', status: 'ok', output: 'line 1' },
+    { id: 't-agent', kind: 'tool', rev: 2, tool: 'custom', stepKind: 'agent', label: 'Started agent Reviewer', status: 'ok', output: '' },
+    {
+      id: 't-script',
+      kind: 'tool',
+      rev: 2,
+      tool: 'exec',
+      stepKind: 'run',
+      label: 'Script: read_file, exec_command',
+      input: 'await tools.read_file({ path: "a" });\nawait tools.exec_command({ cmd: "ls" });',
+      output: 'ok-out',
+      status: 'ok',
+    },
+    { id: 't-end', kind: 'tool', rev: 1, tool: 'run_command', stepKind: 'run', label: 'echo hi', status: 'pending', output: null },
+    { id: 'm-cp', kind: 'meta', rev: 1, metaType: 'compacted', text: 'Conversation shortened', detail: 'Earlier checks passed.' },
+  ];
+  const session = sessionRow({ id: 'ct-4572', agentState: 'idle', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4572"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    // Renderer trusts reader stepKind (not tool='Bash') and never spins when turnEnded (idle).
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'ended turn must not spin');
+    const fold = stream.querySelector('details.chat-run-fold');
+    assert.equal(
+      fold.querySelector('.chat-run-label').textContent,
+      'Read 1 file, ran 2 commands, searched once, started 1 agent',
+    );
+    const steps = [...fold.querySelectorAll('.chat-step')];
+    assert.deepEqual(
+      steps.map((s) => s.querySelector('.chat-step-label').textContent),
+      ['Read app.py', 'Searched needle', 'Started agent Reviewer', 'Script: read_file, exec_command', 'echo hi'],
+    );
+    assert.equal(steps[0].querySelector('pre'), null, 'empty output must not render fallback input');
+    assert.equal(steps[4].querySelector('pre'), null, 'ended step with no output must render no output box');
+    const scriptPres = [...steps[3].querySelectorAll('pre')].map((p) => p.textContent);
+    assert.equal(scriptPres.length, 2, 'Codex Script step opens to code plus output');
+    assert.match(scriptPres[0], /tools\.exec_command/);
+    assert.equal(scriptPres[1], 'ok-out');
+    const cpFold = stream.querySelector('details.chat-meta-fold');
+    assert.equal(cpFold.open, false);
+    assert.equal(cpFold.querySelector('summary').textContent, 'Conversation shortened');
+    assert.equal(cpFold.querySelector('pre').textContent, 'Earlier checks passed.');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4572 E1/E5/E7): live turn completion and dead sessions left pending steps spinning,
+// question cards branched on AskUserQuestion, and OpenCode/Antigravity edit diffs returned null.
+test('Live turnEnd and dead session stop spinner, question cards share one heading, and edit diffs match all CLIs', async () => {
+  const events = [
+    { id: 't1', kind: 'tool', rev: 1, tool: 'run_command', stepKind: 'run', label: 'npm test', status: 'pending', output: null },
+    { id: 'p-cl', kind: 'prompt', rev: 1, promptId: 'pc', tool: 'AskUserQuestion', text: 'Q1?' },
+    { id: 'p-cx', kind: 'prompt', rev: 1, promptId: 'px', tool: 'request_user_input', text: 'Q2?' },
+    { id: 'p-oc', kind: 'prompt', rev: 1, promptId: 'po', tool: 'question', text: 'Q3?' },
+    { id: 'p-ag', kind: 'prompt', rev: 1, promptId: 'pa', tool: 'ask_question', text: 'Q4?' },
+    { id: 'e-oc', kind: 'tool', rev: 2, tool: 'edit', stepKind: 'edit', label: 'Edited a.js', status: 'ok',
+      input: { filePath: '/repo/a.js', oldString: 'old1', newString: 'new1' }, output: '' },
+    { id: 'e-ag', kind: 'tool', rev: 2, tool: 'replace_file_content', stepKind: 'edit', label: 'Edited b.js', status: 'ok',
+      input: { TargetFile: '/repo/b.js', TargetContent: 'old2', ReplacementContent: 'new2' }, output: '' },
+    { id: 'e-agm', kind: 'tool', rev: 2, tool: 'multi_replace_file_content', stepKind: 'edit', label: 'Edited c.js', status: 'ok',
+      input: { TargetFile: '/repo/c.js', ReplacementChunks: [{ TargetContent: 'old3', ReplacementContent: 'new3' }] }, output: '' },
+    { id: 'e-ocp', kind: 'tool', rev: 2, tool: 'patch', stepKind: 'edit', label: 'Edited d.js', status: 'ok',
+      input: { patchText: '*** Update File: d.js\n@@\n-old4\n+new4' }, output: '' },
+  ];
+  const session = sessionRow({ id: 'ct-4572-live', agentState: 'working', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4572-live"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    const stream = doc.querySelector('.chat-stream');
+    // Initially working: t1 spins.
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 1);
+
+    // E5: all four CLIs share the exact heading "Question".
+    const headings = [...stream.querySelectorAll('.chat-prompt .chat-fold-sum')].map((el) => el.textContent);
+    assert.deepEqual(headings, ['Question', 'Question', 'Question', 'Question']);
+
+    // E7: OpenCode oldString/newString, Antigravity TargetContent/ReplacementContent, ReplacementChunks, and patchText render diffs.
+    const md = w.DASH_TERM_CHAT_MD;
+    for (const ev of events.slice(5)) {
+      const diff = md.extractTextDiff(ev);
+      assert.ok(diff && diff.added === 1 && diff.removed === 1, `expected diff for ${ev.id}`);
+    }
+
+    // E1: transition working -> idle with no new events stops the spinner via syncAgentState + groupSig.
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    await settle();
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'idle turn must stop spinner immediately');
+
+    // E1: dead session helper reports turnEnded true even when resolveSessionAgentStatus returns null.
+    assert.equal(w.DASH_TERM_CHAT_RUN.isTurnEnded({ dead: true }, { status: 'exited' }, null), true);
   } finally {
     page.close();
   }

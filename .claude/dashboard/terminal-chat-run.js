@@ -4,14 +4,14 @@
 (() => {
   'use strict';
 
-  const READ_TOOLS = new Set(['read', 'read_file', 'view_file', 'glob', 'grep', 'ls', 'list_dir', 'find_by_name', 'grep_search']);
-  const EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'edit_file', 'write_file', 'replace_in_file', 'multi_replace_file_content', 'write_to_file', 'apply_patch']);
-  const RUN_TOOLS = new Set(['bash', 'shell', 'run_command', 'exec_command', 'act', 'request']);
+  const VALID_STEP_KINDS = new Set(['run', 'read', 'edit', 'search', 'agent', 'other']);
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const STEP_ICONS = {
     run: 'M3 4l4 4-4 4M9 12h4',
     edit: 'M3 13l1-3 7-7 2 2-7 7z',
     read: 'M4 2h6l3 3v9H4zM10 2v3h3',
+    search: 'M7 3a4 4 0 1 0 2.5 7.1L13 13.5',
+    agent: 'M8 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM3 13.5c0-2.5 2.2-4 5-4s5 1.5 5 4',
     think: 'M8 2a4 4 0 0 0-2 7v2h4V9a4 4 0 0 0-2-7zM6.5 14h3',
     image: 'M2.5 3.5h11v9h-11zM5.5 6.5a1 1 0 1 0 0-0.01M3 11l3-3 2.5 2.5L11 8l2 3',
     more: 'M6 4l4 4-4 4',
@@ -26,9 +26,8 @@
     return el;
   }
 
-  function baseName(p) {
-    const parts = String(p || '').split('/');
-    return parts[parts.length - 1] || String(p || '');
+  function stepKindOf(ev) {
+    return ev && VALID_STEP_KINDS.has(ev.stepKind) ? ev.stepKind : 'other';
   }
 
   function svgIcon(doc, kind, cls) {
@@ -96,23 +95,21 @@
     if (typeof obj.old_str === 'string' && typeof obj.new_str === 'string') {
       return diffFromPair(obj.old_str, obj.new_str);
     }
+    if (typeof obj.oldString === 'string' && typeof obj.newString === 'string') {
+      return diffFromPair(obj.oldString, obj.newString);
+    }
     if (typeof obj.Target === 'string' && typeof obj.Replacement === 'string') {
       return diffFromPair(obj.Target, obj.Replacement);
+    }
+    if (typeof obj.TargetContent === 'string' && typeof obj.ReplacementContent === 'string') {
+      return diffFromPair(obj.TargetContent, obj.ReplacementContent);
     }
     return null;
   }
 
-  function classifyTool(toolName) {
-    const low = String(toolName || '').trim().toLowerCase();
-    if (READ_TOOLS.has(low)) return 'read';
-    if (EDIT_TOOLS.has(low)) return 'edit';
-    if (RUN_TOOLS.has(low)) return 'run';
-    return 'other';
-  }
-
   function extractTextDiff(ev) {
     const inp = ev && ev.input;
-    const isEditTool = classifyTool(ev && ev.tool) === 'edit';
+    const isEditTool = stepKindOf(ev) === 'edit';
     if (typeof inp === 'string' && (hasPatchMarker(inp) || (isEditTool && isPatchLike(inp)))) {
       const parsed = parseDiffLines(inp);
       if (parsed.added || parsed.removed) return parsed;
@@ -121,7 +118,8 @@
       const single = diffFromEditObj(inp);
       if (single) return single;
       const editList = Array.isArray(inp.edits) && inp.edits.length ? inp.edits
-        : (Array.isArray(inp.Edits) && inp.Edits.length ? inp.Edits : null);
+        : (Array.isArray(inp.Edits) && inp.Edits.length ? inp.Edits
+          : (Array.isArray(inp.ReplacementChunks) && inp.ReplacementChunks.length ? inp.ReplacementChunks : null));
       if (editList) {
         const lines = [];
         let added = 0;
@@ -138,7 +136,8 @@
       if (typeof inp.patch === 'string' && inp.patch.trim()) return parseDiffLines(inp.patch);
       if (typeof inp.diff === 'string' && inp.diff.trim()) return parseDiffLines(inp.diff);
       const patchText = typeof inp.input === 'string' ? inp.input
-        : (typeof inp.command === 'string' ? inp.command : '');
+        : (typeof inp.patchText === 'string' ? inp.patchText
+          : (typeof inp.command === 'string' ? inp.command : ''));
       if (patchText && (hasPatchMarker(patchText) || (isEditTool && isPatchLike(patchText)))) {
         const parsed = parseDiffLines(patchText);
         if (parsed.added || parsed.removed) return parsed;
@@ -152,32 +151,8 @@
     return null;
   }
 
-  function parseToolInput(inp) {
-    if (inp && typeof inp === 'object') return inp;
-    if (typeof inp === 'string' && inp.trim().startsWith('{')) {
-      try {
-        const parsed = JSON.parse(inp);
-        if (parsed && typeof parsed === 'object') return parsed;
-      } catch { /* raw string input */ }
-    }
-    return null;
-  }
-
   function oneLine(text, max = 120) {
     return String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
-  }
-
-  function toolTarget(ev) {
-    const inp = ev && ev.input;
-    const obj = parseToolInput(inp);
-    if (!obj) return typeof inp === 'string' ? oneLine(inp) : '';
-    return oneLine(obj.file_path || obj.Path || obj.path || obj.TargetFile || obj.CommandLine || obj.command || obj.cmd || obj.query || obj.pattern || '');
-  }
-
-  function patchFileName(inp) {
-    const text = typeof inp === 'string' ? inp : (inp && typeof inp.input === 'string' ? inp.input : (inp && typeof inp.patch === 'string' ? inp.patch : ''));
-    const m = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/m.exec(text);
-    return m ? baseName(m[1].trim()) : '';
   }
 
   function stepLabel(ev) {
@@ -185,31 +160,14 @@
       const first = String(ev.text || '').split('\n').find((l) => l.trim()) || '';
       return `Thought — ${oneLine(first, 72)}`;
     }
-    const kind = classifyTool(ev && ev.tool);
-    const obj = parseToolInput(ev && ev.input);
-    if (kind === 'run') {
-      const desc = obj && (obj.description || obj.Description || obj.summary);
-      if (typeof desc === 'string' && desc.trim()) return oneLine(desc);
-      const cmd = obj ? (obj.command || obj.CommandLine || obj.cmd) : (typeof (ev && ev.input) === 'string' ? ev.input : '');
-      return oneLine(cmd) || String((ev && ev.tool) || 'command');
-    }
-    if (kind === 'read') {
-      const fp = obj && (obj.file_path || obj.Path || obj.path || obj.target_file || obj.SearchPath || obj.DirectoryPath);
-      const low = String((ev && ev.tool) || '').toLowerCase();
-      if (low === 'read' || low === 'read_file' || low === 'view_file') {
-        return `Read ${fp ? baseName(fp) : 'file'}`;
-      }
-      const extra = fp ? baseName(fp) : oneLine(obj && (obj.pattern || obj.query));
-      return extra ? `${ev.tool} ${extra}` : String((ev && ev.tool) || 'read');
-    }
-    if (kind === 'edit') {
-      const verb = /^(?:write|write_file|write_to_file)$/i.test(String((ev && ev.tool) || '')) ? 'Wrote' : 'Edited';
-      const fp = (obj && (obj.file_path || obj.Path || obj.path || obj.TargetFile)) || '';
-      const name = fp ? baseName(fp) : patchFileName(ev && ev.input);
-      return `${verb} ${name || 'file'}`;
-    }
-    const tgt = toolTarget(ev);
-    return tgt ? `${(ev && ev.tool) || 'tool'} ${tgt}` : String((ev && ev.tool) || 'tool');
+    if (ev && typeof ev.label === 'string' && ev.label.trim()) return ev.label.trim();
+    return String((ev && ev.tool) || 'Step');
+  }
+
+  function isScriptStep(ev) {
+    const lbl = ev && typeof ev.label === 'string' ? ev.label : '';
+    return (lbl === 'Script' || lbl.startsWith('Script:'))
+      && typeof (ev && ev.input) === 'string' && Boolean(ev.input.trim());
   }
 
   function formatDuration(sec) {
@@ -227,7 +185,7 @@
   }
 
   function computeToolSummary(events) {
-    const counts = { read: 0, edit: 0, run: 0, other: 0, think: 0 };
+    const counts = { read: 0, edit: 0, run: 0, search: 0, agent: 0, other: 0, think: 0 };
     let failed = 0;
     let added = 0;
     let removed = 0;
@@ -239,7 +197,7 @@
       if (ev.kind === 'thinking') {
         if (String(ev.text || '').trim()) counts.think += 1;
       } else {
-        counts[classifyTool(ev.tool)] += 1;
+        counts[stepKindOf(ev)] += 1;
         if (ev.status === 'error' || ev.isError) failed += 1;
         const d = extractTextDiff(ev);
         if (d) { added += d.added; removed += d.removed; }
@@ -258,6 +216,8 @@
     if (counts.read) parts.push(`read ${plural(counts.read, 'file')}`);
     if (counts.edit) parts.push(`edited ${plural(counts.edit, 'file')}`);
     if (counts.run) parts.push(`ran ${plural(counts.run, 'command')}`);
+    if (counts.search) parts.push(counts.search === 1 ? 'searched once' : `searched ${counts.search} times`);
+    if (counts.agent) parts.push(`started ${plural(counts.agent, 'agent')}`);
     if (counts.other) parts.push(`${plural(counts.other, 'tool call')}`);
     if (counts.think) parts.push(counts.think === 1 ? 'thought once' : counts.think === 2 ? 'thought twice' : `thought ${counts.think} times`);
     const joined = parts.join(', ');
@@ -267,14 +227,14 @@
 
   function renderStepEl(doc, ev, opts = {}) {
     const isThinking = ev.kind === 'thinking';
-    const isPending = !isThinking && ev.status === 'pending';
+    const isPending = !isThinking && ev.status === 'pending' && !opts.turnEnded;
     const isError = !isThinking && (ev.status === 'error' || ev.isError);
     const details = h(doc, 'details', isPending ? 'chat-step is-now' : 'chat-step');
     if (ev.id) details.dataset.stepId = ev.id;
     if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) details.open = true;
 
     const summary = h(doc, 'summary', 'chat-step-sum');
-    const iconKind = isPending ? 'now' : (isThinking ? 'think' : classifyTool(ev.tool));
+    const iconKind = isPending ? 'now' : (isThinking ? 'think' : stepKindOf(ev));
     summary.append(svgIcon(doc, iconKind, 'chat-step-icon'));
     summary.append(h(doc, 'span', 'chat-step-label', stepLabel(ev)));
 
@@ -308,11 +268,13 @@
       details.append(h(doc, 'pre', 'chat-thinking-text', String(ev.text || '')));
     } else if (diff) {
       details.append(buildDiffEl(doc, diff));
-    } else if (typeof ev.output === 'string' && ev.output.trim()) {
-      details.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
-    } else if (!stepImgs) {
-      const tgt = toolTarget(ev);
-      if (tgt) details.append(h(doc, 'pre', 'chat-tool-out', tgt));
+    } else {
+      if (isScriptStep(ev)) {
+        details.append(h(doc, 'pre', 'chat-tool-out', ev.input.slice(0, 4000)));
+      }
+      if (typeof ev.output === 'string' && ev.output.trim()) {
+        details.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
+      }
     }
     if (stepImgs) {
       const renderPics = opts.renderImages || (window.DASH_TERM_CHAT_MD && window.DASH_TERM_CHAT_MD.renderMediaPics);
@@ -337,7 +299,7 @@
     const completed = [];
     const active = [];
     for (const ev of visible) {
-      if (ev.kind === 'tool' && ev.status === 'pending') active.push(ev);
+      if (ev.kind === 'tool' && ev.status === 'pending' && !opts.turnEnded) active.push(ev);
       else completed.push(ev);
     }
     if (completed.length) {
@@ -530,7 +492,13 @@
     return empty;
   }
 
+  function isTurnEnded(session, entry, agent) {
+    if ((session && session.dead) || (entry && (entry.status === 'ended' || entry.status === 'exited'))) return true;
+    return Boolean(agent && (agent.state === 'idle' || agent.state === 'done'));
+  }
+
   window.DASH_TERM_CHAT_RUN = Object.freeze({
+    isTurnEnded,
     parseDiffLines,
     buildDiffEl,
     extractTextDiff,

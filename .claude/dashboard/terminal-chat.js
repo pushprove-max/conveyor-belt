@@ -69,6 +69,8 @@
             }
             const merged = Object.assign({}, prev, ev, {
               tool: ev.tool || prev.tool || '',
+              stepKind: ev.tool ? (ev.stepKind || prev.stepKind || 'other') : (prev.stepKind || ev.stepKind || 'other'),
+              label: ev.tool ? (ev.label || prev.label || '') : (prev.label || ev.label || ''),
               input: ev.input !== null && ev.input !== undefined ? ev.input : prev.input,
               callId: ev.callId || prev.callId,
               ts: startTs,
@@ -190,6 +192,10 @@
     function agentStateOf(entry) {
       const agent = agentStatusOf(entry);
       return agent ? agent.state : null;
+    }
+
+    function isTurnEnded(entry) {
+      return chatRunApi().isTurnEnded(sessionOf(entry.id), entry, agentStatusOf(entry));
     }
 
     function pollIntervalFor(entry) {
@@ -525,11 +531,9 @@
         return;
       }
       const statusEl = pageStatusElFor(entry);
-      const mdOpts = {
-        sessionId: entry.id,
-        onOpenLightbox: openLightbox,
-        openKeys,
-      };
+      const turnEnded = isTurnEnded(entry);
+      chat.lastTurnEnded = turnEnded;
+      const mdOpts = { sessionId: entry.id, onOpenLightbox: openLightbox, openKeys, turnEnded };
       const frag = chat.events.length
         ? window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts)
         : document.createDocumentFragment();
@@ -736,8 +740,8 @@
         const expiredRemoved = window.DASH_TERM_CHAT_PENDING
           ? window.DASH_TERM_CHAT_PENDING.clearExpiredPending(chat, seq)
           : false;
-        const changed = isReset || pendingRemoved || expiredRemoved || (Array.isArray(data.events) && data.events.length > 0)
-          || (!chat.events.length && !chat.pending.length);
+        const changed = isReset || pendingRemoved || expiredRemoved || Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)
+          || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
@@ -919,7 +923,12 @@
       syncEntrySurface,
       syncToggles,
       syncAll,
-      syncAgentState: (entry) => { if (composer && entry) composer.syncAgentState(entry); },
+      syncAgentState: (entry) => {
+        if (!entry) return;
+        if (composer) composer.syncAgentState(entry);
+        const chat = entry.chat;
+        if (chat && chat.loadedOnce && !entry.disposed && state.tabs.get(entry.id) === entry && state.unlocked && !state.unloading && isChatOpen(entry) && Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)) renderChat(entry);
+      },
       stageChatFiles: (id, files) => {
         const entry = state.tabs.get(id);
         if (composer && entry) return composer.stageFiles(entry, files);
