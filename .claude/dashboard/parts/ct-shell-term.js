@@ -85,7 +85,8 @@
     ctx.app().setHidden(ctx.byId('term-view'), !isTerm);
     const strip = ctx.byId('kpi-strip'), wasHidden = strip.hidden;
     ctx.app().setHidden(strip, isTerm || waitTerm);
-    ctx.app().setHidden(ctx.byId('workspace'), isTerm || waitTerm);
+    ctx.app().setHidden(ctx.byId('main-col'), isTerm || waitTerm);
+    ctx.app().setHidden(ctx.byId('workspace'), !isTerm && waitTerm);
     // Once fitted, the figures can take less than the available room. Only refit here on reveal.
     if (wasHidden && !strip.hidden) ctx.app().refit(true);
     syncVvWatch(ctx, isTerm);

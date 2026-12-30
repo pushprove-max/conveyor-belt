@@ -105,6 +105,18 @@ test('dockMove: entry to Plan folds and keeps the state, a move in Plan keeps n\
   assert.deepEqual(plain(CT.dockMove({ open: false, kept: null, at: 'live' }, 'tests')), { open: false, kept: null, at: 'tests' });
 });
 
+// Bug it catches (#4626): Needs you opened by itself on entry to Terminal (or when moving from Plan with the dock open).
+test('dockMove: entry to Terminal folds and keeps the state, switching between Plan and Terminal folds, leaving restores it', () => {
+  const into = CT.dockMove({ open: true, kept: null, at: 'live' }, 'terminal');
+  assert.deepEqual(plain(into), { open: false, kept: true, at: 'terminal' });
+  const shown = { ...plain(into), open: true };  // Needs you opened on Terminal
+  assert.deepEqual(plain(CT.dockMove(shown, 'terminal')), { open: true, kept: true, at: 'terminal' });
+  assert.deepEqual(plain(CT.dockMove(shown, 'plan')), { open: false, kept: true, at: 'plan' });
+  assert.deepEqual(plain(CT.dockMove({ open: true, kept: false, at: 'plan' }, 'terminal')), { open: false, kept: false, at: 'terminal' });
+  assert.deepEqual(plain(CT.dockMove(into, 'live')), { open: true, kept: null, at: 'live' });
+  assert.deepEqual(plain(CT.dockMove({ open: true, kept: false, at: 'terminal' }, 'queue')), { open: false, kept: null, at: 'queue' });
+});
+
 // Bug it catches: Machine Pulse offering Resume for a project whose record says run, or Pause for a paused one, or
 // trusting a stale running state over the record's own mode.
 test('projectAct: the record\'s mode decides Pause or Resume, else its state', () => {

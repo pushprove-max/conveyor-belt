@@ -48,7 +48,9 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
   assert.equal(wOn.document.documentElement.dataset.ctDest, 'terminal');
   assert.equal($(wOn, '#term-view').hidden, false);
   assert.equal($(wOn, '#kpi-strip').hidden, true);
-  assert.equal($(wOn, '#workspace').hidden, true);
+  assert.equal($(wOn, '#workspace').hidden, false);
+  assert.equal($(wOn, '#main-col').hidden, true);
+  assert.equal($(wOn, '#action-dock').hidden, true);
 
   const frame = $(wOn, '#term-frame');
   assert.ok(frame, 'terminal iframe created on default open');
@@ -61,6 +63,7 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
     $(wOn, `#${id}`).click();
     assert.equal($(wOn, '#term-view').hidden, true, `${id} hides #term-view`);
     assert.equal($(wOn, '#workspace').hidden, false, `${id} shows #workspace`);
+    assert.equal($(wOn, '#main-col').hidden, false, `${id} shows #main-col`);
     assert.equal($(wOn, '#term-frame'), frame, `${id} keeps #term-frame mounted`);
   }
   $(wOn, '#nav-terminal').click();
@@ -429,7 +432,7 @@ test('onKey ignores shortcuts while #term-frame holds focus on Terminal and work
   key(w, '2', frame);
   key(w, 'n', w.document.body);
   assert.equal(w.document.documentElement.dataset.ctDest, 'terminal', '1-9 ignored while iframe focused');
-  assert.equal($(w, '#action-dock').hidden, false, 'n ignored while iframe focused');
+  assert.equal($(w, '#action-dock').hidden, true, 'n ignored while iframe focused');
 
   w.dispatchEvent(new w.MessageEvent('message', {
     origin: w.location.origin,
