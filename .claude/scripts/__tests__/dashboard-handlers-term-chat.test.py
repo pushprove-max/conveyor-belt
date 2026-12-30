@@ -461,6 +461,126 @@ class TerminalChatTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 ds._term_chat.open_validated_regular(bad, roots)
 
+    def test_remote_chat_exact_4mib_response_succeeds_without_trailing_newline(self):
+        # Bug (F1): _remote_main printed a trailing newline after exact 4 MiB JSON, causing
+        # term_host_capture_chat to fail len(stdout) > TERM_HISTORY_MAX_BYTES with HTTP 502.
+        fdir = self.tmp / 'foreman-big'
+        fdir.mkdir()
+        (fdir / 'turns.jsonl').write_text(_jsonl([
+            {'seq': 1, 'kind': 'owner', 'turn': 1, 'mark': 'm1', 'data': {'text': 'a' * (5 * 1024 * 1024)}},
+        ]), encoding='utf-8')
+        pane_line = f'%9\tforeman\trepo\tcodex\tm1\t\t{fdir}\tcodex\tm1\t/tmp\t0'
+        opts = {'sessionId': 'host-ct-9', 'foremanRoots': [str(fdir)]}
+        norm_path = os.path.join(dh.ROOT, '.claude', 'scripts', 'dashboard_server_term_chat_norm.py')
+        rem = subprocess.run(
+            [sys.executable, '-IS', norm_path, pane_line, json.dumps(opts)],
+            capture_output=True, text=True, check=True,
+        )
+        raw_bytes = rem.stdout.encode('utf-8')
+        self.assertEqual(len(raw_bytes), ds._term_chat.TERM_CHAT_MAX_BYTES)
+        self.assertFalse(raw_bytes.endswith(b'\n'))
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[str(fdir)]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', return_value=rem):
+            got = ds._term_host.term_host_capture_chat('host-ct-9')
+        self.assertEqual((got['source'], got['truncated'], len(got['events'])), ('foreman', True, 1))
+        # One byte past the 4 MiB cap must still be rejected with HTTP 502.
+        over = subprocess.CompletedProcess(['ssh'], 0, rem.stdout + ' ', '')
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[str(fdir)]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', return_value=over), \
+                self.assertRaises(ds.Refused) as ctx:
+            ds._term_host.term_host_capture_chat('host-ct-9')
+        self.assertEqual(ctx.exception.code, 502)
+
+    def test_untrusted_agent_session_id_does_not_probe_outside_roots(self):
+        # Bug (F2): _find_agy_transcript and Claude discovery probed untrusted @conveyor_agent_session
+        # paths outside allowed roots with os.path.lexists before open_validated_regular (existence oracle).
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        aroot = self.tmp / 'agy'
+        aroot.mkdir()
+        croot = self.tmp / 'claude' / 'projects'
+        cdir = croot / '-tmp-repo'
+        cdir.mkdir(parents=True)
+        existing_probe = self.tmp / 'probe-exists.jsonl'
+        existing_probe.write_text('{}\n', encoding='utf-8')
+        missing_probe = self.tmp / 'probe-missing.jsonl'
+        agy_exists_sid = str(existing_probe)[:-len('.jsonl')]
+        agy_missing_sid = str(missing_probe)[:-len('.jsonl')]
+        cl_exists_sid = os.path.relpath(str(existing_probe)[:-len('.jsonl')], start=str(cdir))
+        cl_missing_sid = os.path.relpath(str(missing_probe)[:-len('.jsonl')], start=str(cdir))
+        self.assertTrue(os.path.isabs(agy_exists_sid))
+        self.assertTrue(cl_exists_sid.startswith('..'))
+
+        # Direct _find_agy_transcript call must reject untrusted session ids without calling lexists.
+        with mock.patch('os.path.lexists', side_effect=AssertionError('lexists must not be called')):
+            self.assertIsNone(ds._term_chat_norm._find_agy_transcript([str(aroot)], agy_exists_sid))
+            self.assertIsNone(ds._term_chat_norm._find_agy_transcript([str(aroot)], agy_missing_sid))
+
+        # HTTP endpoint must return identical status/body whether the outside probe file exists or not.
+        lane_run = mock.Mock(antigravity_folders=lambda home, now: [aroot], rollouts=lambda root: [])
+        wi = mock.Mock(
+            config_dir=lambda: str(self.tmp / 'claude'),
+            transcripts=lambda sid, project_dir=None: [os.path.join(str(cdir), f'{sid}.jsonl')],
+        )
+        responses = []
+        with mock.patch('os.path.lexists', side_effect=AssertionError('lexists must not be called')), \
+                mock.patch.object(ds._term_chat, '_lane_run_mod', return_value=lane_run), \
+                mock.patch.object(ds._term_chat, '_watch_idle_mod', return_value=wi):
+            for kind, cli, sid in (
+                ('lane-research', 'antigravity', agy_exists_sid),
+                ('lane-research', 'antigravity', agy_missing_sid),
+                ('lane-fast', 'claude', cl_exists_sid),
+                ('lane-fast', 'claude', cl_missing_sid),
+            ):
+                pane = f'%4\t{kind}\trepo\t{cli}\t{sid}\t\t\t\t\t/tmp/repo\t0\n'
+                with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane)):
+                    r = dh.get('/api/terms/ct-1/chat', jar)
+                responses.append((cli, r.status, r.text))
+        self.assertEqual(responses[0][1:], responses[1][1:])
+        self.assertEqual(responses[2][1:], responses[3][1:])
+        self.assertEqual((responses[0][1], responses[2][1]), (400, 400))
+
+        # Bad Claude session id must never invoke claude_candidates_fn (which can glob outside roots).
+        cand_fn = mock.Mock(side_effect=AssertionError('claude_candidates_fn must not be called'))
+        cl_meta = {'paneId': '%4', 'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': cl_exists_sid,
+                   'cwd': '/tmp/repo'}
+        with self.assertRaisesRegex(ValueError, 'invalid transcript path'):
+            ds._term_chat.read_chat_from_meta('ct-1', cl_meta, claude_roots=[str(croot)],
+                                              claude_candidates_fn=cand_fn)
+        cand_fn.assert_not_called()
+
+        # Candidate returned outside roots with a valid session id must still be rejected without lexists.
+        valid_meta = dict(cl_meta, agentSessionId='valid-id')
+        with mock.patch('os.path.lexists', side_effect=AssertionError('lexists must not be called')):
+            for probe in (existing_probe, missing_probe):
+                with self.assertRaisesRegex(ValueError, 'outside allowed roots'):
+                    ds._term_chat.read_chat_from_meta(
+                        'ct-1', valid_meta, claude_roots=[str(croot)],
+                        claude_candidates_fn=lambda sid, cwd, p=str(probe): [p],
+                    )
+
+        # Intermediate directory symlink inside allowed root must not be followed (no existence oracle).
+        # On Linux, O_NOFOLLOW | O_DIRECTORY raises ENOTDIR for a symlinked directory; assert identical errors.
+        sym_dir = croot / '-tmp-sym'
+        os.symlink(self.tmp, sym_dir)
+        sym_meta = {'paneId': '%4', 'kind': 'lane-fast', 'cli': 'claude', 'cwd': '/tmp/sym'}
+        sym_msgs = []
+        with mock.patch('os.path.lexists', side_effect=AssertionError('lexists must not be called')):
+            for sid in ('probe-exists', 'probe-missing'):
+                with self.assertRaises(ValueError) as ctx:
+                    ds._term_chat.read_chat_from_meta(
+                        'ct-1', dict(sym_meta, agentSessionId=sid), claude_roots=[str(croot)],
+                    )
+                sym_msgs.append(str(ctx.exception))
+        self.assertEqual(sym_msgs[0], sym_msgs[1])
+        self.assertRegex(sym_msgs[0], r'symlink|Not a directory')
+
 
 class TerminalChatTransportTests(unittest.TestCase):
     def setUp(self):

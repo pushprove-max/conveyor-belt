@@ -804,18 +804,38 @@ def _find_codex_rollout(root, session_id, rollout_iter=None):
     return None
 
 
+def _safe_session_id(session_id):
+    if not isinstance(session_id, str) or not session_id or session_id in ('.', '..'):
+        return False
+    if '/' in session_id or '\\' in session_id:
+        return False
+    return not any(ord(c) < 0x20 or ord(c) == 0x7F for c in session_id)
+
+
+def _first_in_roots(cands, roots):
+    for cand in cands:
+        try:
+            fd, _ = open_validated_regular(cand, roots)
+        except FileNotFoundError:
+            continue
+        os.close(fd)
+        return cand
+    return None
+
+
 def _find_agy_transcript(roots, session_id):
-    if not session_id:
+    if not _safe_session_id(session_id):
         return None
-    for root in roots:
+    cands = [
+        cand
+        for root in roots
         for cand in (
             os.path.join(root, 'brain', session_id, '.system_generated', 'logs', 'transcript.jsonl'),
             os.path.join(root, 'conversations', f'{session_id}.jsonl'),
             os.path.join(root, f'{session_id}.jsonl'),
-        ):
-            if os.path.lexists(cand):
-                return cand
-    return None
+        )
+    ]
+    return _first_in_roots(cands, roots)
 
 
 def _parse_pane_meta(stdout):
@@ -862,13 +882,15 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
         if not tpath:
             if not agent_sid:
                 raise FileNotFoundError('missing Claude session id')
+            if not _safe_session_id(agent_sid):
+                raise ValueError('invalid transcript path')
             if claude_candidates_fn is not None:
                 cands = claude_candidates_fn(agent_sid, meta.get('cwd'))
             else:
                 enc = re.sub(r'[^A-Za-z0-9]', '-', meta.get('cwd') or '')
                 cands = [os.path.join(roots[0], enc, f'{agent_sid}.jsonl')] if len(enc) <= 200 else sorted(
                     glob.glob(f'{glob.escape(roots[0])}/{enc[:200]}-*/{glob.escape(agent_sid + ".jsonl")}'))
-            tpath = next((c for c in cands if os.path.lexists(c)), None)
+            tpath = _first_in_roots(cands, roots)
         if not tpath:
             raise FileNotFoundError('Claude transcript not found')
         records, oversized, new_cur, reset = _read_jsonl_incremental(tpath, roots, 'claude', agent_sid or tpath, cursor, tail)
@@ -897,7 +919,11 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
         return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
     if source == 'antigravity':
         roots = list(agy_roots) if agy_roots is not None else _default_agy_roots(home, time.time())
-        tpath = meta.get('transcriptPath') or _find_agy_transcript(roots, agent_sid)
+        tpath = meta.get('transcriptPath')
+        if not tpath:
+            if agent_sid and not _safe_session_id(agent_sid):
+                raise ValueError('invalid transcript path')
+            tpath = _find_agy_transcript(roots, agent_sid)
         if not tpath:
             raise FileNotFoundError('Antigravity transcript not found')
         records, oversized, new_cur, reset = _read_jsonl_incremental(tpath, roots, 'antigravity', agent_sid or tpath, cursor, tail)
@@ -932,7 +958,7 @@ def _remote_main():
     except (ValueError, sqlite3.Error, OSError) as exc:
         print(json.dumps({'error': 'invalid', 'message': str(exc)}))
         return 0
-    print(json.dumps(res, separators=(',', ':')))
+    sys.stdout.write(json.dumps(res, separators=(',', ':')))
     return 0
 
 
