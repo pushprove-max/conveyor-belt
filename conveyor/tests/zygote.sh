@@ -355,6 +355,14 @@ plain_src_re = re.compile(
     r'(^|[;&|]\s*|\|\|\s*|&&\s*)(\.\s+"?(?:\$HERE|\$CODE|\$\{BASH_SOURCE\[0\]%/\*\})/(?:lib/)?([A-Za-z0-9_.-]+\.sh)"?)'
 )
 
+def repl_decl(m):
+    tgt = m.group(3)
+    if tgt in fn_only:
+        return ":"
+    if tgt in seen_r:
+        return f". {shlex.quote(os.path.join(pd_lib, tgt))}"
+    return m.group(2)
+
 def rewrite_top(name, top):
     out = []
     key = name.replace("'", "")
@@ -362,13 +370,6 @@ def rewrite_top(name, top):
         s = line.lstrip()
         if not s or s.startswith("#"):
             continue
-        def repl_decl(m):
-            tgt = m.group(3)
-            if tgt in fn_only:
-                return ":"
-            if tgt in seen_r:
-                return f". {shlex.quote(os.path.join(pd_lib, tgt))}"
-            return m.group(2)
         if decl_src_re.search(line):
             line = decl_src_re.sub(repl_decl, line)
         if plain_src_re.search(line) and line[0] not in " \t":
@@ -458,7 +459,10 @@ src_lib_re = re.compile(r'(^|[;&| \t{])(\.[ \t]+"?\$HERE/lib/([A-Za-z0-9_.-]+\.s
 cmd_dir = os.path.join(src, "commands")
 pd_cmd = os.path.join(pd, "commands")
 os.makedirs(pd_cmd, exist_ok=True)
-loop_cmds = {"run.sh", "control.sh", "state-dir.sh", "snapshot.sh", "snapshot-inputs.sh", "check.sh", "cards.sh", "health.sh"}
+loop_cmds = {
+    "run.sh", "control.sh", "state-dir.sh", "snapshot.sh", "snapshot-inputs.sh", "check.sh", "cards.sh", "health.sh",
+    "plan.sh", "parts.sh", "retry.sh", "shut.sh", "preset.sh", "heals.sh", "status.sh",
+}
 
 def rewrite_cmd_lines(text, is_snapshot=False):
     out = []
@@ -467,6 +471,8 @@ def rewrite_cmd_lines(text, is_snapshot=False):
         if not s or s.startswith("#"):
             out.append(line)
             continue
+        if decl_src_re.search(line):
+            line = decl_src_re.sub(repl_decl, line)
         def repl_lib(m):
             tgt = m.group(3)
             if tgt in fn_only:

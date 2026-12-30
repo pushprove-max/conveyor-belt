@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of planfile.test.sh, the filing of a plan, and of its sibling plan tests (pf_setup, pf_setup_plain,
-# pf_bodies, pf_put, pf_batch_write, pf_batch_put, pf_batch, pf_plain, pf_round, pf_nowrite, pf_journal): each file
-# that uses them sources this file.
+# pf_bodies, pf_put, pf_batch_write, pf_batch_put, pf_batch, pf_plain, pf_round, pf_preflight_batches, pf_exit,
+# pf_nowrite, pf_journal): each file that uses them sources this file.
 # shellcheck disable=SC2034 # PFID and the PFB bodies are read by the case file that sources this file
 
 # <template name> <make function>: each case gets a fresh main and its own copy of the cached plan and case files.
@@ -151,6 +151,87 @@ pf_round() {
       > "$tmp" && chmod 600 "$tmp" \
     && mv -f "$tmp" "$d/reviews/1/round.json" \
     || { rm -f "$tmp"; fail "the round could not be written"; }
+}
+# [--id <id>] ([--mockup <name> <file>] <label> <exit> <batch-file> [<want>...] --)...: in one fx_in engine load, store
+# each optional mockup and each batch with prvartifact(), run pfpreflight() in a subshell, require its exact exit code
+# and every fixed-string <want>, and verify nothing was written to GitHub or kept in filing/.
+pf_preflight_batches() {
+  local id=${PFID:-} label exit_code file w q batches=0
+  local -a wants=()
+  # shellcheck disable=SC2016 # expanded in fx_in
+  local cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" || exit 9
+_pf_mk() {
+  local id=$1 name=$2 file=$3 out
+  out=$(prvartifact "$id" mockup "$name" "$file" 2>&1) || { echo "mockup [$name]: could not store ($file): $out"; return 1; }
+}
+_pf_chk() {
+  local id=$1 label=$2 want=$3 file=$4 out rc=0 w
+  shift 4
+  out=$(prvartifact "$id" decision batch "$file" 2>&1) || { echo "batch [$label]: could not store ($file): $out"; return 1; }
+  out=$( ( pfpreflight "$id" ) 2>&1 ) || rc=$?
+  if [ "$rc" != "$want" ]; then
+    echo "batch [$label]: expected exit $want, got $rc: $out"
+    return 1
+  fi
+  for w in "$@"; do
+    if ! grep -qF -- "$w" <<<"$out"; then
+      echo "batch [$label]: missing expected text: $w"
+      echo "output: $out"
+      return 1
+    fi
+  done
+  [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/subs" ] && [ ! -e "$PLANS/$id/filing" ] \
+    || { echo "batch [$label]: wrote to GitHub or kept a filing: $(cat "$STUB/filed" "$STUB/subs" 2>/dev/null)"; return 1; }
+}'
+  if [ "${1:-}" = --id ]; then
+    [ $# -ge 2 ] || fail "pf_preflight_batches takes [--id <id>] ([--mockup <name> <file>] <label> <exit> <batch-file> [<want>...] --)..."
+    id=$2; shift 2
+  fi
+  [ -n "$id" ] || fail "pf_preflight_batches needs a plan id (PFID or --id <id>)"
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --mockup ]; then
+      [ $# -ge 4 ] && [ -n "$2" ] && [ -f "$3" ] \
+        || fail "pf_preflight_batches: --mockup takes <name> <existing file> before a batch"
+      printf -v q '\n_pf_mk %q %q %q || exit 1' "$id" "$2" "$3"
+      cmd+=$q
+      shift 3
+      continue
+    fi
+    [ $# -ge 4 ] || fail "pf_preflight_batches: batch needs <label> <exit> <batch-file> [<want>...] --"
+    label=$1; exit_code=$2; file=$3; shift 3
+    [ -n "$label" ] || fail "pf_preflight_batches: batch label cannot be empty"
+    [[ $exit_code =~ ^[0-9]+$ ]] || fail "pf_preflight_batches: batch [$label]: exit code must be a non-negative integer, got '$exit_code'"
+    [ -f "$file" ] || fail "pf_preflight_batches: batch [$label]: missing batch file $file"
+    wants=()
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+      [ -n "$1" ] || fail "pf_preflight_batches: batch [$label]: expected text cannot be empty"
+      wants+=("$1")
+      shift
+    done
+    [ "${1:-}" = -- ] || fail "pf_preflight_batches: batch [$label]: missing closing --"
+    shift
+    printf -v q '\n_pf_chk %q %q %q %q' "$id" "$label" "$exit_code" "$file"
+    cmd+=$q
+    for w in "${wants[@]}"; do
+      printf -v q ' %q' "$w"
+      cmd+=$q
+    done
+    cmd+=' || exit 1'
+    batches=$((batches + 1))
+  done
+  [ "$batches" -gt 0 ] || fail "pf_preflight_batches needs at least one batch"
+  fx_in "$cmd"
+  [ "$RC" = 0 ] || fail "preflight check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# <exit> <out file> <command...>: run command capturing combined output and require the exact exit code.
+pf_exit() {
+  local want=$1 out=$2 rc=0
+  shift 2
+  "$@" > "$out" 2>&1 || rc=$?
+  if [ "$rc" != "$want" ]; then
+    printf '\n[expected exit %s, got %s]\n' "$want" "$rc" >> "$out"
+    return 1
+  fi
 }
 # <why>: the case fails when anything was written to GitHub (an issue filed, a part attached) or a filing was kept.
 pf_nowrite() {

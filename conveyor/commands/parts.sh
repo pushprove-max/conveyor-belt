@@ -8,16 +8,16 @@
 # Foreman's filing of the issues of an approved plan (planissues()), which it runs as `foreman.sh ask <project>
 # planissues ...`; with --check, its checks alone (`conveyor.sh plan preflight`), with --filed, the rest of a filing
 # that stopped (`conveyor.sh plan file`, commands/plan-file.sh).
-. "$HERE/lib/prompts.sh" || exit 1
-. "$HERE/lib/control.sh" || exit 1
-. "$HERE/lib/issues.sh" || exit 1
-. "$HERE/lib/pick.sh" || exit 1
-. "$HERE/lib/run.sh" || exit 1
-. "$HERE/lib/machine.sh" || exit 1
-. "$HERE/lib/install.sh" || exit 1
-. "$HERE/lib/slices.sh" || exit 1
-. "$HERE/lib/issueform.sh" || exit 1
-. "$HERE/commands/mockup.sh" || exit 1
+declare -F names >/dev/null || . "$HERE/lib/prompts.sh" || exit 1
+declare -F control >/dev/null || . "$HERE/lib/control.sh" || exit 1
+declare -F gh_write >/dev/null || . "$HERE/lib/issues.sh" || exit 1
+declare -F cardheld >/dev/null || . "$HERE/lib/pick.sh" || exit 1
+declare -F run >/dev/null || . "$HERE/lib/run.sh" || exit 1
+declare -F hostset >/dev/null || . "$HERE/lib/machine.sh" || exit 1
+declare -F installed >/dev/null || . "$HERE/lib/install.sh" || exit 1
+declare -F attachparts >/dev/null || . "$HERE/lib/slices.sh" || exit 1
+declare -F issueform >/dev/null || . "$HERE/lib/issueform.sh" || exit 1
+declare -F mockupnot >/dev/null || . "$HERE/commands/mockup.sh" || exit 1
 collect=''
 [ "$1" != draftissues ] || collect=1
 # heldissues <usage> <parent | -> <tail> <title> <body> [<title> <body>]...: the one check and filing of newparts()

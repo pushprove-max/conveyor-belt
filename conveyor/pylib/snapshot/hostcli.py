@@ -19,7 +19,7 @@ from ..control.jq import Fails
 from ..views import enc
 from . import healthin, records
 from .facts import PackError, readjson, readtext, writeatomic
-from .jqv import fromdate_or, isnum, loads, todate
+from .jqv import fromdate_or, isnum, iso_time, loads, todate
 
 
 class Host:
@@ -382,7 +382,7 @@ def guardlast(f, acct, mode="guard"):
         last = loads(lines[-1])
     except ValueError:
         return None
-    t = fromdate_or(last.get("time"))
+    t = reset_time(last.get("time"))
     old = f.tun("limitOld")
     now = time.time()
     if t is None or old is None:
@@ -474,7 +474,8 @@ def _ask(f, acct, lim):
             return
         if not isnum(pct):
             return
-        o = {"time": todate(time.time()), "pct": pct, **({"account": acct} if acct else {})}
+        ev_at = reset_time(body.get("readAt"))
+        o = {"time": iso_time(ev_at) if ev_at is not None else todate(time.time()), "pct": pct, **({"account": acct} if acct else {})}
         if isinstance(seven.get("resets_at"), str):
             o["resetsAt"] = seven["resets_at"]
         five = body.get("five_hour") if isinstance(body.get("five_hour"), dict) else {}

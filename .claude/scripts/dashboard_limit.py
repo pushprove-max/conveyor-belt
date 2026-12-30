@@ -54,6 +54,7 @@ if _HERE not in sys.path:
 # requests, and requests loads usage in full before pricing defines its tables and copies _BUILTINS.
 # The snapshot keys its prices by the text of all four files.
 import dashboard_limit_pricing as _pricing
+import dashboard_limit_probes as _probes
 import dashboard_limit_requests as _requests
 import dashboard_limit_usage as _usage
 from dashboard_limit_pricing import (  # noqa: F401
@@ -87,10 +88,15 @@ from dashboard_limit_pricing import (  # noqa: F401
     work_cost,
     write_rate,
 )
+from dashboard_limit_probes import (  # noqa: F401
+    card_rate_limit,
+    parse_rate_limit_event,
+)
 from dashboard_limit_requests import (  # noqa: F401
     ANTIGRAVITY_TIMEOUT,
     CARD_DIR,
     CODEX_TAIL,
+    CODEX_TIMEOUT,
     antigravity,
     api_week,
     billing,
@@ -108,6 +114,7 @@ from dashboard_limit_requests import (  # noqa: F401
     gone,
     model_calls,
     parse_antigravity_usage,
+    parse_codex_rate_limits,
     request_cache_scope,
     requests,
     reuses,
@@ -135,6 +142,7 @@ from dashboard_limit_usage import (  # noqa: F401
     fetch,
     in_backoff,
     iso,
+    merge_codex_accounts,
     metadata,
     note,
     pace,
@@ -147,6 +155,7 @@ from dashboard_limit_usage import (  # noqa: F401
     request_key,
     request_row,
     shared_reading,
+    tail_lines,
     token,
     usage,
 )
@@ -154,7 +163,7 @@ from dashboard_limit_usage import (  # noqa: F401
 _LIVE = {"_BUILD_CACHES": _requests}
 _OWNERS = {}
 _ns = globals()
-for _mod in (_usage, _pricing, _requests):
+for _mod in (_usage, _pricing, _probes, _requests):
     for _name, _val in vars(_mod).items():
         if _name.startswith("__"):
             continue
@@ -200,8 +209,10 @@ def cached_usage(status, usage_path):
     if status in ("fresh", "stale"):
         try:
             with open(usage_path) as f:
-                # Reused readings keep the same whole-second timestamp as their history row.
-                return json.load(f), int(os.fstat(f.fileno()).st_mtime)
+                data = json.load(f)
+                # Prefer the reading's own readAt (e.g. a Claude card rate_limit_event), else the file's mtime.
+                ev_at = _usage.epoch(data.get("readAt")) if isinstance(data, dict) else None
+                return data, ev_at if ev_at is not None else os.fstat(f.fileno()).st_mtime
         except (OSError, ValueError):
             return None, None
     return None, None
@@ -233,7 +244,15 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     if from_host:
         usage_data = dict(host_read["body"], account=active)
         read_at = host_read["bodyAt"]
-    at = min(read_at, int(now)) if read_at is not None else None
+    event_account = (usage_data or {}).get("account") if isinstance((usage_data or {}).get("account"), dict) else active
+    event_folder = event_account.get("folder") if isinstance(event_account.get("folder"), str) else active.get("folder")
+    if event_folder:
+        ev_body, ev_at = _probes.card_rate_limit(event_folder, now, email=event_account.get("email"))
+        if ev_body is not None and ev_at > (read_at or 0):
+            usage_data = dict(ev_body, account=event_account)
+            read_at = ev_at
+            from_host = False
+    at = min(int(read_at), int(now)) if read_at is not None else None
     seven = (usage_data or {}).get("seven_day") or {}
     five = (usage_data or {}).get("five_hour") or {}
     # The account the reading was made for (fetch() writes it); history is kept and drawn per account.
@@ -263,7 +282,7 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     out.update({
         "account": account,
         # Keep the source time even when the snapshot is reused.
-        "readAt": _usage.iso(read_at) if live else None,
+        "readAt": _usage.iso_precise(read_at) if live else None,
         "windowStart": _usage.iso(start) if live else None,
         "resetsAt": _usage.iso(reset) if live else None,
         "fiveHour": {"start": _usage.iso(five_reset - _usage.FIVE_HOURS), "end": _usage.iso(five_reset), "usedPct": five_used}
@@ -273,18 +292,27 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
         "cost": _pricing.cost(reqs, used, start, now) if reqs is not None else None,
         "cacheWritePct24h": _requests.cache_write_pct(loaded, now),
         "cacheWrites24h": _requests.cache_writes(loaded, now, places),
-        "codex": _requests.codex(sessions, now),
+        "codex": _requests.codex(sessions, now, cache_dir=_usage.accounts_cache()),
     })
     if from_host:
         # A failed local fetch does not mean the selected reading is missing.
         out["fromHost"] = True
         if reset is None:
             # The guard can report a percent without a reset. No pace can be inferred.
-            out.update(usedPct=used, readAt=_usage.iso(read_at))
-    cx = readings.get("codex")
-    if cx and _usage.epoch(cx["readAt"]) > (_usage.epoch(out["codex"]["readAt"]) or 0):
+            out.update(usedPct=used, readAt=_usage.iso_precise(read_at))
+    local_cx = out["codex"]
+    if not local_cx.get("subscription") and local_cx.get("readAt"):
+        local_cx["subscription"] = _requests.codex_subscription(sessions)
+    host_cxs = readings.get("codexAccounts")
+    if not isinstance(host_cxs, list):
+        host_cxs = [readings["codex"]] if readings.get("codex") else []
+    merged_cx = _usage.merge_codex_accounts([local_cx], host_cxs, now)
+    out["codexAccounts"] = merged_cx
+    if merged_cx:
+        cx = dict(merged_cx[0])
+        if cx.get("subscription") is None:
+            cx["subscription"] = _requests.codex_subscription(sessions) if cx.get("readAt") == local_cx.get("readAt") else True
         out["codex"] = cx
-        cx.update(_usage.pace(cx["usedPct"], _usage.epoch(cx["resetsAt"]), now), subscription=True)
     else:
         out["codex"]["subscription"] = _requests.codex_subscription(sessions)
     out["codex"]["history"] = _requests.codex_history(cache_dir, out["codex"], now)

@@ -156,10 +156,10 @@ t_opencodeguardv2() {
     || fail "the OpenCode 2.x build did not run standalone and archived: $(cat "$STUB/oc-run")"
   grep -qx 'refused shell: BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "OpenCode 2.x's plugin did not refuse the call shell {command: node --max-old-space-size=8192 --test a.test.js} with the guard's message: $g"
-  grep -qxF "allowed shell: ( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" <<<"$g" \
+  [[ $'\n'$g$'\n' == *$'\n'"allowed shell: exec < /dev/null"$'\n'"( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )"$'\n'* ]] \
     || fail "the call shell {command: rg two} was not run as the guard rewrote it: $g"
-  grep -qx 'allowed shell: cat a.txt' <<<"$g" && grep -q '^refused subagent: conveyor: the tool subagent is not one a card session may use' <<<"$g" \
-    || fail "the call shell {command: cat a.txt} was refused, or subagent {prompt: x} let through: $g"
+  [[ $'\n'$g$'\n' == *$'\n'"allowed shell: exec < /dev/null"$'\n'"cat a.txt"$'\n'* ]] && grep -q '^refused subagent: conveyor: the tool subagent is not one a card session may use' <<<"$g" \
+    || fail "the call shell {command: cat a.txt} was refused or lacked exec < /dev/null, or subagent {prompt: x} let through: $g"
   grep -qx "refused write: BLOCKED: adding a new dependency ('leftpad' in NEW file $T/$CASE/cards/$c/package.json) requires the owner's explicit approval first." <<<"$g" \
     && grep -qx 'allowed patch: \*\*\* Update File: a.txt' <<<"$g" \
     || fail "write {path: package.json} with a new dependency was not refused as a Write of that file, or the patch of a.txt was refused: $g"

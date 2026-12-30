@@ -30,7 +30,7 @@ const ctx = { window: { DASH_BENCH_PAGES: [], DASH_APP: { part: (name, fn) => { 
 for (const file of ['ct-shell-rules', 'health-snap']) {
   vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}.js`, import.meta.url), 'utf8'), ctx);
 }
-const { oldMs, installedCode, guardRow, counts, accounts, accountTitle, accountErrors } = parts['health-snap']();
+const { oldMs, installedCode, guardRow, counts, accounts, accountTitle, accountErrors, cliCards } = parts['health-snap']();
 
 test('Performance rounds long waits into minutes and seconds without losing a zero or an isolated percentile', () => {
   const app = { bind: (fn) => fn() };
@@ -275,5 +275,16 @@ test('Health keeps implicit default separate from an account literally named def
   assert.equal(byEmail.get('other@example.com').errors.length, 0);
   assert.equal(byEmail.get('work@example.com').usedPct, 68);
   assert.equal(byEmail.get('work@example.com').errors[0].error, 'HTTP 401');
+});
+
+// Bug it catches (#4511 D5): Health cliCards omitted account names when two Codex accounts are present.
+test('Health cliCards keeps Codex limit unlabeled for one account and labels both for two accounts', () => {
+  const one = cliCards([{ cli: 'codex', account: 'a@example.com', week: { pct: 35 } }]);
+  assert.deepEqual(Array.from(one, (c) => c.title), ['Codex limit']);
+  const two = cliCards([
+    { cli: 'codex', account: 'a@example.com', week: { pct: 35 } },
+    { cli: 'codex', account: 'b@example.com', week: { pct: 42 } },
+  ]);
+  assert.deepEqual(Array.from(two, (c) => c.title), ['Codex limit (a@example.com)', 'Codex limit (b@example.com)']);
 });
 

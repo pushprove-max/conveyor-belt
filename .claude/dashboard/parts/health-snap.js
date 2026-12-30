@@ -149,10 +149,12 @@
   };
   const cliCards = (rows) => {
     const list = (Array.isArray(rows) ? rows : []).filter((r) => r && (r.cli === 'codex' || r.cli === 'antigravity'));
+    const cxCount = list.filter((r) => r.cli === 'codex').length;
     const agCount = list.filter((r) => r.cli === 'antigravity').length;
     return list.map((r) => ({
       cli: r.cli,
-      title: r.cli === 'codex' ? 'Codex limit' : agCount > 1 && r.group ? `Antigravity limit (${r.group})` : 'Antigravity limit',
+      title: r.cli === 'codex' ? (cxCount > 1 && r.account ? `Codex limit (${r.account})` : 'Codex limit')
+        : agCount > 1 && r.group ? `Antigravity limit (${r.group})` : 'Antigravity limit',
       pct: typeof r.week?.pct === 'number' && Number.isFinite(r.week.pct) ? Math.round(r.week.pct) : null,
       fiveHourPct: typeof r.five?.pct === 'number' && Number.isFinite(r.five.pct) ? Math.round(r.five.pct) : null,
       resetsAt: r.week?.reset || null, readAt: r.readAt || null, error: r.error || null,

@@ -430,7 +430,10 @@ for LINE in "${COMMAND_SEGS[@]}"; do
       SEARCH_RUN="if __cv_o=\$(mktemp \"\${TMPDIR:-/tmp}/outbrief.XXXXXX\"); then { ${CAPPED% }; } > \"\$__cv_o\" 2>&1; $(shq "$WR_OB") \"\$__cv_o\" \"\$?\"; else $SEARCH_RUN; fi"
       SEARCH_CUT="shortened by outbrief.sh"
     fi
-    jq -cn --arg c "( set -o pipefail; $SEARCH_RUN )" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \
+    SEARCH_CMD="( set -o pipefail; $SEARCH_RUN )"
+    # Close stdin for card commands so a tool without a file never waits on a terminal (#4536).
+    [ -z "${CONVEYOR_CARD:-}" ] || SEARCH_CMD=$'exec < /dev/null\n'"$SEARCH_CMD"
+    jq -cn --arg c "$SEARCH_CMD" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \
       --arg r "$TOOL over an unbounded path ($BAD) was rewritten to search the checkout root with the output $SEARCH_CUT" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecisionReason: $r, updatedInput: ($ti + {command: $c})}}'
     exit 0

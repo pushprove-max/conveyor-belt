@@ -9,7 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The case helpers: pf_setup, pf_setup_plain, pf_put, pf_batch_put, pf_batch, pf_round, pf_nowrite and pf_journal.
+# The case helpers: pf_setup, pf_setup_plain, pf_put, pf_batch_put, pf_batch, pf_round, pf_preflight_batches, pf_nowrite and pf_journal.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
 # Bug it catches: plan issues were checked only as each was filed, so a batch was refused part way, with its first
@@ -19,7 +19,7 @@ t_planpreflight() {
   pf_setup
   cp "$ST/plans/$PFID/reviews/1/round.json" "$T/$CASE/r0" || fail "the cached review round could not be kept"
   pf_round '[{"id": "F1", "seat": 1, "severity": "P0", "title": "no CSP", "disposition": null}]'
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'the P0 finding F1 of review round 1 is open' "$T/$CASE/out" \
+  pf_exit 2 "$T/$CASE/out" loop plan preflight "$PFID" && grep -q 'the P0 finding F1 of review round 1 is open' "$T/$CASE/out" \
     || fail "an open P0 did not refuse the preflight: $(cat "$T/$CASE/out")"
   pf_nowrite "the preflight with an open P0"
   mv -f "$T/$CASE/r0" "$ST/plans/$PFID/reviews/1/round.json" || fail "the cached review round could not be restored"
@@ -28,27 +28,23 @@ t_planpreflight() {
   pf_nowrite "the preflight of a good batch"
   # Bug it catches: issue 3 reads the plan batch issue 2 writes, and no part tested the two together: each passed its
   # own tests and the whole showed an empty stage. With no Chain bullet in the last issue, the filing is refused.
-  pf_batch_put "$PFB2" "${PFB3%%$'\n\n## Chain'*}"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -qF "no test joins the plan batch from part 2 to part 3: add it to the last part's \`## Chain\`" "$T/$CASE/out" \
-    || fail "a part-written data name with no Chain bullet in the last issue did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of a batch with no Chain bullet"
-  pf_batch_put "${PFB2/'## Cause'/'## Why'}" "$PFB3"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no "## Cause" section' "$T/$CASE/out" \
-    || fail "an issue with no Cause did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of an issue with no Cause"
-  pf_batch_put "$PFB2" "${PFB3/M1-5/M1-x5}"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '"M1-x5" is not M<a>-<b> or M<a>' "$T/$CASE/out" \
-    || fail "a Mockup lines range that is not M<a>-<b> did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of a bad range"
-  pf_batch_put "$PFB2" "${PFB3/M1-5/M1-2}"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: <button>Start</button>' "$T/$CASE/out" \
-    || fail "the button no body builds did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of a mockup control no body builds"
+  pf_batch_write "$PFB2" "${PFB3%%$'\n\n## Chain'*}" && mv "$T/$CASE/batch.json" "$T/$CASE/b-nochain.json" || fail "write b-nochain"
+  pf_batch_write "${PFB2/'## Cause'/'## Why'}" "$PFB3" && mv "$T/$CASE/batch.json" "$T/$CASE/b-nocause.json" || fail "write b-nocause"
+  pf_batch_write "$PFB2" "${PFB3/M1-5/M1-x5}" && mv "$T/$CASE/batch.json" "$T/$CASE/b-badrange.json" || fail "write b-badrange"
+  pf_batch_write "$PFB2" "${PFB3/M1-5/M1-2}" && mv "$T/$CASE/batch.json" "$T/$CASE/b-nobutton.json" || fail "write b-nobutton"
   # The umbrella is not built, so a range on @1 alone gave no child the mockup: the Start button's child got none.
-  pf_batch_put "$PFB2" "$PFB3N" '.issues[0].body += "\n\nMockup lines: M1-5"'
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@1, the umbrella, has a "Mockup lines:" line' "$T/$CASE/out" \
-    || fail "a Mockup lines line on the umbrella alone did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of a mockup range on the umbrella"
+  pf_batch_write "$PFB2" "$PFB3N" '.issues[0].body += "\n\nMockup lines: M1-5"' && mv "$T/$CASE/batch.json" "$T/$CASE/b-umbrella.json" || fail "write b-umbrella"
+  pf_preflight_batches \
+    "no Chain bullet" 2 "$T/$CASE/b-nochain.json" \
+      "no test joins the plan batch from part 2 to part 3: add it to the last part's \`## Chain\`" -- \
+    "no Cause" 2 "$T/$CASE/b-nocause.json" \
+      'issue 2 has no "## Cause" section' -- \
+    "bad range" 2 "$T/$CASE/b-badrange.json" \
+      '"M1-x5" is not M<a>-<b> or M<a>' -- \
+    "mockup control no body builds" 1 "$T/$CASE/b-nobutton.json" \
+      'mockup line 3: <button>Start</button>' -- \
+    "mockup range on umbrella" 2 "$T/$CASE/b-umbrella.json" \
+      '@1, the umbrella, has a "Mockup lines:" line' --
 }
 
 # Bug it catches: planissues --mockup checked only that a control drawn by the mockup was in some issue's "Mockup lines:"
@@ -58,15 +54,15 @@ t_planpreflight() {
 t_planmockuplabels() {
   pf_setup
   pf_batch_put "$PFB2" "${PFB3/$'## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n'/}"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 \
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" \
     && grep -q 'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
     && grep -q '1 control(s) that the mockup .* are the label of no "## Controls" bullet of that issue; nothing filed' "$T/$CASE/out" \
     || fail "a mockup issue with no Controls bullet for its Start button did not stop the filing: $(cat "$T/$CASE/out")"
   pf_nowrite "the filing of a mockup control with no Controls bullet"
-  pf_batch_put "$PFB2" "${PFB3/'- "Start": starts'/'- "start": starts'}"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: "Start" is the label of no' "$T/$CASE/out" \
-    || fail "a Controls bullet \"start\" covered the button \"Start\": $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of a mockup control with no Controls bullet"
+  pf_batch_write "$PFB2" "${PFB3/'- "Start": starts'/'- "start": starts'}" && mv "$T/$CASE/batch.json" "$T/$CASE/b-lower.json" || fail "write b-lower"
+  pf_preflight_batches \
+    'lowercase "start" Controls bullet' 1 "$T/$CASE/b-lower.json" \
+      'mockup line 3: "Start" is the label of no' --
 }
 
 # Bug it catches: plan preflight and plan file run planissues directly, and its heldcheck made no mockup Controls check
@@ -75,12 +71,12 @@ t_planmockuplabels() {
 # bullet that no Done-when bullet clicks, passed.
 t_planmockupactions() {
   pf_setup
-  pf_batch_put "${PFB2/'## Done when'/$'Mockup lines: M4-5\n\n## Done when'}" "$PFB3"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2: Not run: this issue builds mockup lines, and has no "## Controls" section' "$T/$CASE/out" \
-    || fail "an issue with Mockup lines and no Controls section did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of an issue with Mockup lines and no Controls section"
+  pf_batch_write "${PFB2/'## Done when'/$'Mockup lines: M4-5\n\n## Done when'}" "$PFB3" && mv "$T/$CASE/batch.json" "$T/$CASE/b-nocontrols.json" || fail "write b-nocontrols"
+  pf_preflight_batches \
+    "Mockup lines with no Controls section" 2 "$T/$CASE/b-nocontrols.json" \
+      'issue 2: Not run: this issue builds mockup lines, and has no "## Controls" section' --
   pf_batch_put "$PFB2" "${PFB3/'- A test clicks "Start" and sees the first step.'/'- A test sees the first step.'}"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 3: Not run: the "## Controls" section names "Start", and no "## Done when" bullet operates it' "$T/$CASE/out" \
+  pf_exit 2 "$T/$CASE/out" loop plan file "$PFID" && grep -q 'issue 3: Not run: the "## Controls" section names "Start", and no "## Done when" bullet operates it' "$T/$CASE/out" \
     || fail "a Controls bullet that no Done-when bullet clicks did not stop the filing: $(cat "$T/$CASE/out")"
   pf_nowrite "the filing of a Controls bullet that no Done-when bullet clicks"
 }
@@ -97,34 +93,32 @@ t_planmockupread() {
   pf_setup
   printf '%s\n' '<html>' '<body>' '<button title="Start > first step"><span title="Example: </button>">Start</span></button>' \
     '<button>' '  &#83;top</button>' '<select><option title="Not selected here">All</option><option selected label="My issues">Mine</option></select>' \
-    '<p>The plan has not started.</p>' '</body></html>' > "$T/$CASE/ui.html"
-  pf_put mockup ui "$T/$CASE/ui.html"
-  ok=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-8\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n\n## Data\n- the plan\'s steps (M1-M8): written by #12; read again: page load only\n\n## Done when\n- A test clicks "Start" and sees the first step.\n- A test clicks "Stop" and sees no step.'
-  pf_batch_put "${PFB2/'## Done when'/$'```\nMockup lines: M3\n```\n\n## Done when'}" "$ok"
-  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
-    || fail "a batch with a bullet for each control, and a fenced Mockup lines example, did not pass: $(cat "$T/$CASE/out")"
+    '<p>The plan has not started.</p>' '</body></html>' > "$T/$CASE/ui1.html"
   # A script can change a control's label when it runs, so its source text is not the label it shows ("Restart" here,
   # from the text "Start"): the same bodies, with a "Start" bullet, must be refused.
-  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>const label = "Restart"; document.body.innerHTML = "<button>Start</button>".replace("Start", "Restart") + `<a>${label}</a>`;</script>' \
-    '</body></html>'; } > "$T/$CASE/ui2.html" && mv "$T/$CASE/ui2.html" "$T/$CASE/ui.html" || fail "the mockup could not be written again"
-  pf_put mockup ui "$T/$CASE/ui.html"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
-    && grep -qF 'mockup line 7: "Start" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
-    && grep -qF 'mockup line 7: "${label}" is drawn by a script, which can change its label when it runs' "$T/$CASE/out" \
-    || fail "a script control that shows Restart passed on the Start bullet of its source text: $(cat "$T/$CASE/out")"
+  { head -n 6 "$T/$CASE/ui1.html" && printf '%s\n' '<script>const label = "Restart"; document.body.innerHTML = "<button>Start</button>".replace("Start", "Restart") + `<a>${label}</a>`;</script>' \
+    '</body></html>'; } > "$T/$CASE/ui2.html" || fail "the second mockup could not be written"
   # A script button with no source text was dropped as an icon, yet the script gives it the text "Restart" when it runs.
-  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>document.body.innerHTML = "<button></button>".replace("><", ">Restart<");</script>' \
-    '</body></html>'; } > "$T/$CASE/ui2.html" && mv "$T/$CASE/ui2.html" "$T/$CASE/ui.html" || fail "the mockup could not be written a third time"
-  pf_put mockup ui "$T/$CASE/ui.html"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
-    && grep -qF 'mockup line 7: "" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
-    || fail "a script button with no source text, that shows Restart when the script runs, passed the preflight: $(cat "$T/$CASE/out")"
-  pf_batch_put "$PFB2" "${ok/$'- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n'/$'- "Mine": no action\n'}"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
-    && grep -q 'mockup line 4: "Stop" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
-    && grep -q 'mockup line 6: "My issues" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
-    || fail "a button whose text is in a span with a tooltip, or on the next line as an entity, or a select whose shown option has a label attribute, with no Controls bullet did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_nowrite "the preflight of a mockup control with no Controls bullet"
+  { head -n 6 "$T/$CASE/ui1.html" && printf '%s\n' '<script>document.body.innerHTML = "<button></button>".replace("><", ">Restart<");</script>' \
+    '</body></html>'; } > "$T/$CASE/ui3.html" || fail "the third mockup could not be written"
+  ok=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-8\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n\n## Data\n- the plan\'s steps (M1-M8): written by #12; read again: page load only\n\n## Done when\n- A test clicks "Start" and sees the first step.\n- A test clicks "Stop" and sees no step.'
+  pf_batch_write "${PFB2/'## Done when'/$'```\nMockup lines: M3\n```\n\n## Done when'}" "$ok" && mv "$T/$CASE/batch.json" "$T/$CASE/b-ok.json" || fail "write b-ok"
+  pf_batch_write "$PFB2" "${ok/$'- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n'/$'- "Mine": no action\n'}" && mv "$T/$CASE/batch.json" "$T/$CASE/b-mine.json" || fail "write b-mine"
+  pf_preflight_batches \
+    --mockup ui "$T/$CASE/ui1.html" \
+    "fenced Mockup lines example" 0 "$T/$CASE/b-ok.json" \
+      "plan $PFID passes each check of its filing; nothing filed" -- \
+    --mockup ui "$T/$CASE/ui2.html" \
+    "script rewrites Start and label" 1 "$T/$CASE/b-ok.json" \
+      'mockup line 7: "Start" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' \
+      'mockup line 7: "${label}" is drawn by a script, which can change its label when it runs' -- \
+    --mockup ui "$T/$CASE/ui3.html" \
+    "script empty button" 1 "$T/$CASE/b-ok.json" \
+      'mockup line 7: "" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' -- \
+    "missing Controls bullets" 1 "$T/$CASE/b-mine.json" \
+      'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' \
+      'mockup line 4: "Stop" is the label of no "## Controls" bullet of issue 3' \
+      'mockup line 6: "My issues" is the label of no "## Controls" bullet of issue 3' --
 }
 
 # Bug it catches: planissues refused a `Depends on:` line with an @<k> and issues of another repository that the pick
@@ -139,10 +133,10 @@ t_plandepslabels() {
     && grep -q 'issues pass each check' "$T/$CASE/out" \
     || fail "a Depends on line with @1, other/repo#600 and other #601 did not pass: $(cat "$T/$CASE/out")"
   # Bug it catches: `other/repo #600` passed, and the pick read its #600 as an issue of this repository.
-  ! loop planissues "$T/$CASE/plan.md" --check A "$b1" B "$b2"$'\n\nDepends on: @1, other/repo #600' > "$T/$CASE/out" 2>&1 \
+  pf_exit 2 "$T/$CASE/out" loop planissues "$T/$CASE/plan.md" --check A "$b1" B "$b2"$'\n\nDepends on: @1, other/repo #600' \
     && grep -qF 'issue 2: the line "Depends on: @1, other/repo #600" is not a list of @<k> and issues' "$T/$CASE/out" \
     || fail "a Depends on line with other/repo #600 was not refused naming the line: $(cat "$T/$CASE/out")"
-  ! loop planissues "$T/$CASE/plan.md" --check A "$b1"$'\n\nLabels: one\n  Labels: two' B "$b2" > "$T/$CASE/out" 2>&1 \
+  pf_exit 2 "$T/$CASE/out" loop planissues "$T/$CASE/plan.md" --check A "$b1"$'\n\nLabels: one\n  Labels: two' B "$b2" \
     && grep -qF 'issue 1 has 2 lines that start with "Labels:", not one: "Labels: one", "  Labels: two"' "$T/$CASE/out" \
     || fail "two Labels lines were not refused naming each line: $(cat "$T/$CASE/out")"
 }
@@ -155,7 +149,7 @@ t_planfencedline() {
   setup '[]'
   printf '%s\n' '# Plan' '' '- Store the batch.' > "$T/$CASE/plan.md"
   local b=$'## Cause\nStore the batch.\n\nBenefit: no batch is lost.\n\n## Done when\n~~~\n## Example\n~~~\n- The batch is kept.' h d=$ST/plans/0123456789ab
-  ! loop planissues "$T/$CASE/plan.md" --check A "$b" > "$T/$CASE/out" 2>&1 \
+  pf_exit 2 "$T/$CASE/out" loop planissues "$T/$CASE/plan.md" --check A "$b" \
     && grep -qF "conveyor: issue 1: Not run: line 8 of this issue's body is in a fenced code block" "$T/$CASE/out" \
     || fail "a fenced ## Example before the bullet was not refused naming line 8: $(cat "$T/$CASE/out")"
   # A batch of 11 frozen by a filing that stopped once @1 was filed as #100101: its journal and batch written here, as
@@ -179,36 +173,39 @@ t_planpreflightmore() {
   pf_setup_plain
   # A public repository for the whole case: the first visibility read is kept for an hour (privmode()).
   echo PUBLIC > "$STUB/visibility"
-  pf_batch_put "$PFB2"$'\n\nSeen in '"$H/user/notes.txt." "$PFB3"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags home path' "$T/$CASE/out" \
-    || fail "a home path in a public repository did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_batch_write "$PFB2"$'\n\nSeen in '"$H/user/notes.txt." "$PFB3" && mv "$T/$CASE/batch.json" "$T/$CASE/b-home.json" || fail "write b-home"
   # A title of 201 characters is filed cut to 200: the cut drops the last "m" of its example.com address, so the
   # domain left is no longer an example domain and gh_write flags it after @1 is on GitHub, so the preflight checks
   # the title as it is filed.
-  pf_batch_put "$PFB2" "$PFB3" ".issues[1].title = \"$(printf 'x%.0s' {1..184}) user@example.com\""
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags email' "$T/$CASE/out" \
-    || fail "a title whose cut to 200 characters leaves an address did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_batch_put "${PFB2/'Benefit: no batch is lost.'/}" "$PFB3"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no line "Benefit: ' "$T/$CASE/out" \
-    || fail "an issue with no Benefit line did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_batch_write "$PFB2" "$PFB3" ".issues[1].title = \"$(printf 'x%.0s' {1..184}) user@example.com\"" && mv "$T/$CASE/batch.json" "$T/$CASE/b-email.json" || fail "write b-email"
+  pf_batch_write "${PFB2/'Benefit: no batch is lost.'/}" "$PFB3" && mv "$T/$CASE/batch.json" "$T/$CASE/b-benefit.json" || fail "write b-benefit"
   # A child over the split threshold used to block preflight.
-  pf_batch_put "$PFB2"$'\n- One.\n- Two.\n- Three.\n- Four.' "$PFB3"
-  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "preflight refused a large child: $(cat "$T/$CASE/out")"
-  pf_batch_put "$PFB2" "${PFB3/M1-5/M1-x5}" 'del(.mockup) | .plan = "plain"'
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 3 has a "Mockup lines:" line, so the plan has a mockup' "$T/$CASE/out" \
-    || fail "a Mockup lines line in a batch with no mockup did not refuse the preflight: $(cat "$T/$CASE/out")"
-  pf_batch_put "$PFB2" "$PFB3" '., {}'
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'is not one JSON object' "$T/$CASE/out" \
-    || fail "a batch with a second JSON value did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_batch_write "$PFB2"$'\n- One.\n- Two.\n- Three.\n- Four.' "$PFB3" && mv "$T/$CASE/batch.json" "$T/$CASE/b-large.json" || fail "write b-large"
+  pf_batch_write "$PFB2" "${PFB3/M1-5/M1-x5}" 'del(.mockup) | .plan = "plain"' && mv "$T/$CASE/batch.json" "$T/$CASE/b-nomock.json" || fail "write b-nomock"
+  pf_batch_write "$PFB2" "$PFB3" '., {}' && mv "$T/$CASE/batch.json" "$T/$CASE/b-twojson.json" || fail "write b-twojson"
   # Bug it catches: a fenced "Mockup lines:" example in a batch with no mockup was read as a range, and refused.
-  pf_batch_put "$PFB2"$'\n\n```\nMockup lines: M3\n```' "$PFB3N" 'del(.mockup) | .plan = "plain"'
-  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "a fenced Mockup lines example in a batch with no mockup refused the preflight: $(cat "$T/$CASE/out")"
+  pf_batch_write "$PFB2"$'\n\n```\nMockup lines: M3\n```' "$PFB3N" 'del(.mockup) | .plan = "plain"' && mv "$T/$CASE/batch.json" "$T/$CASE/b-fenced.json" || fail "write b-fenced"
+  pf_preflight_batches \
+    "home path in public repo" 2 "$T/$CASE/b-home.json" \
+      'privacy: issue 2: the check flags home path' -- \
+    "title cut to 200 leaves email" 2 "$T/$CASE/b-email.json" \
+      'privacy: issue 2: the check flags email' -- \
+    "no Benefit line" 2 "$T/$CASE/b-benefit.json" \
+      'issue 2 has no line "Benefit: ' -- \
+    "large child" 0 "$T/$CASE/b-large.json" \
+      "plan $PFID passes each check of its filing; nothing filed" -- \
+    "Mockup lines with no mockup" 2 "$T/$CASE/b-nomock.json" \
+      'issue 3 has a "Mockup lines:" line, so the plan has a mockup' -- \
+    "second JSON value" 2 "$T/$CASE/b-twojson.json" \
+      'is not one JSON object' -- \
+    "fenced Mockup lines with no mockup" 0 "$T/$CASE/b-fenced.json" \
+      "plan $PFID passes each check of its filing; nothing filed" --
   # Bug it catches: a repository gh cannot read refused the preflight with a line that named plan file.
   echo 'x y' > "$STUB/default-repo"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '^conveyor: plan preflight: the repository gh files issues in could not be read' "$T/$CASE/out" \
+  pf_exit 1 "$T/$CASE/out" loop plan preflight "$PFID" && grep -q '^conveyor: plan preflight: the repository gh files issues in could not be read' "$T/$CASE/out" \
     || fail "a repository gh cannot read did not refuse the preflight with its own command named: $(cat "$T/$CASE/out")"
   rm -f "$STUB/default-repo"
-  pf_nowrite "the preflight of these batches"
+  pf_nowrite "the preflight of a repository gh cannot read"
 }
 
 # Bug it catches: a plan's batch was filed flat, with no child attached to the umbrella, no UI child given its approved
@@ -222,7 +219,7 @@ t_planfile() {
   # the belt skipped that issue once released. It must stop, then go on when plan file is run again.
   echo '[ "$n" != 100103 ] || [ ! -e "$STUB/edit-fail" ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
   touch "$STUB/edit-fail"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@3 (#100103) could not be held with its .* label taken off' "$T/$CASE/out" \
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" && grep -q '@3 (#100103) could not be held with its .* label taken off' "$T/$CASE/out" \
     && [ "$(pf_journal '[.state, [.issues[] | .ready]]')" = '["stopped",[true,true,false]]' ] && [ ! -e "$STUB/subs" ] \
     || fail "a filing with the built label still on #100103 did not stop before it attached a child: $(cat "$T/$CASE/out"; pf_journal .)"
   rm -f "$STUB/edit-fail"
@@ -274,7 +271,7 @@ t_planfencedmockup() {
     || fail "plan list gave a child whose only Mockup lines line is fenced as a UI child, or not the line outside the list item's fence: $x"
   # The filing stops at the label edit of #100103, before any mockup is stored.
   echo '[ "$n" != 100103 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.state, [.issues[].ui]]')" = '["stopped",[false,false,true]]' ] \
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" && [ "$(pf_journal '[.state, [.issues[].ui]]')" = '["stopped",[false,false,true]]' ] \
     || fail "the filing did not stop at the label edit of #100103 with a journal of UI children [false,false,true]: $(cat "$T/$CASE/out"; pf_journal .)"
   rm -f "$STUB/edit-cmd"
   # Bug it catches: a journal that older code stopped holds ui true for @2; plan file resumed from it and stored the
@@ -293,13 +290,13 @@ t_planfiletimeout() {
   pf_setup_plain
   # stub: the second create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100102 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "Plan batch store", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
   grep -q "@1 reconciled: https://github.com/o/r/issues/100101" "$T/$CASE/out" && grep -q '@2 ambiguous: .*"Plan batch store"' "$T/$CASE/out" \
     && grep -q '@3 not filed' "$T/$CASE/out" || fail "the stop did not report @1 reconciled, @2 ambiguous and @3 not filed: $(cat "$T/$CASE/out")"
   [ "$(pf_journal '[.state, [.issues[] | .state, .url]]')" = '["stopped",["filed","https://github.com/o/r/issues/100101","ambiguous",null,"unfiled",null]]' ] \
     || fail "the journal does not hold the stop: $(pf_journal .)"
   rm -f "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'nothing is filed again' "$T/$CASE/out2" \
+  pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" && grep -q 'nothing is filed again' "$T/$CASE/out2" \
     && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ ! -e "$STUB/subs" ] || fail "a second plan file replayed the batch: $(cat "$T/$CASE/out2" "$STUB/filed")"
   # GitHub holds @2 as plan file filed it (its body with the plan's line), and #100150, an issue of o/r that is not of
   # this batch. --found took #100150 as @2 with no look at it, then held it and took its built label off.
@@ -307,13 +304,13 @@ t_planfiletimeout() {
   pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
   jq -cn --arg b "$PFB2"$'\n\n'"$pl" --arg c "$(jq -r .created "$ST/plans/$PFID/filing/journal.json")" '[{number: 100102, title: "Plan batch store", body: $b, labels: [{name: "awaiting-deploy"}], createdAt: $c},
     {number: 100150, title: "Another issue", body: "Not of this plan.", labels: [{name: "awaiting-deploy"}]}]' > "$STUB/issues.json"
-  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100150 > "$T/$CASE/out3" 2>&1 && grep -q '#100150 is not @2' "$T/$CASE/out3" \
+  pf_exit 2 "$T/$CASE/out3" loop plan file "$PFID" --found https://github.com/o/r/issues/100150 && grep -q '#100150 is not @2' "$T/$CASE/out3" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100150)' "$ST/control.json" > /dev/null \
     || fail "a --found link of an issue that is not @2 was taken: $(cat "$T/$CASE/out3"; pf_journal .)"
   # A link of another repository named this repository's issue of that number: it was held, its label taken off and
   # recorded as @2. Only a link of the repository gh filed @1 in (o/r, its link) is taken, though the pack remote
   # (../origin) is not o/r: the check of the pack remote refused the link GitHub gave for @2.
-  ! loop plan file "$PFID" --found https://github.com/another/repo/issues/100102 > "$T/$CASE/out3" 2>&1 \
+  pf_exit 2 "$T/$CASE/out3" loop plan file "$PFID" --found https://github.com/another/repo/issues/100102 \
     && grep -q 'takes the link of an issue of https://github.com/o/r' "$T/$CASE/out3" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100102)' "$ST/control.json" > /dev/null \
     || fail "a --found link of another repository was taken: $(cat "$T/$CASE/out3"; pf_journal .)"
@@ -342,7 +339,7 @@ t_planfilerepo() {
   : > "$STUB/repo-used"
   # stub: the first and second creates reach GitHub, then end as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
-  ! GH_REPO=x/y loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+  GH_REPO=x/y pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
   # GitHub holds @1 and @2 as plan file filed them, opened after its journal was made, as --found checks each link
   # against its issue; and #100090, the umbrella of an earlier filing of this plan in x/y (its journal since removed):
@@ -353,7 +350,7 @@ t_planfilerepo() {
     {number: 100102, title: "Plan batch store", body: $b2, labels: [], createdAt: $c},
     {number: 100090, title: "Plan stepper", body: $b1, labels: [], createdAt: ($c | fromdateiso8601 - 3600 | todate)}]' > "$STUB/issues.json"
   # Bug it catches: --found took the earlier filing's umbrella as @1, as its title and body are the same, then held it.
-  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100090 > "$T/$CASE/out2" 2>&1 && grep -q '#100090 is not @1: it was opened at .*, before this filing began' "$T/$CASE/out2" \
+  GH_REPO=x/y pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100090 && grep -q '#100090 is not @1: it was opened at .*, before this filing began' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100090)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took an issue of an earlier filing, opened before this one began, as @1: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Plan 0123456789ac has the same plan artifact and umbrella but other children. Its filing in x/y began 30 seconds
@@ -373,14 +370,14 @@ t_planfilerepo() {
     && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "the other plans' filings could not be written"
   # Bug it catches (the issue's proof): #100095, the same umbrella text opened after plan 0123456789ac's filing began,
   # may be that filing's umbrella: --found took it as @1, then held it and took its built label off.
-  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
+  GH_REPO=x/y pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100095 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100095)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches: plan 0123456789ad records #100096 (opened before plan 0123456789ac's filing began) as its own, but
   # its frozen title is not ours. Moving it to Trash must not free its number for --found.
   printf '{"id":"0123456789ad","state":"done","planRev":1}\n' > "${p%/filing}/plan.json"
   loop plan delete 0123456789ad --rev 1 || fail "could not trash the filed plan"
-  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100096 > "$T/$CASE/out2" 2>&1 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
+  GH_REPO=x/y pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100096 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100096)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an issue another plan's filing records as its own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches (the issue's proof): plan 0123456789ae froze another umbrella title and the same body. Its filing in
@@ -394,12 +391,12 @@ t_planfilerepo() {
       | .batchDigest = "'"$(p_sha256 < "$e/batch.json")"'"' > "$e/journal.json" \
     && jq -c '(.[0].createdAt | fromdateiso8601) as $c | . + [.[0] + {number: 100089, createdAt: ($c + 20 | todate), renames: [{from: "Plan stepper draft", to: .[0].title}]}]' "$STUB/issues.json" > "$T/$CASE/i" \
     && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "plan 0123456789ae's filing could not be written"
-  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100089 > "$T/$CASE/out2" 2>&1 && grep -q '#100089 is not @1: it was opened as "Plan stepper draft"' "$T/$CASE/out2" \
+  GH_REPO=x/y pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100089 && grep -q '#100089 is not @1: it was opened as "Plan stepper draft"' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100089)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 a renamed umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches: #100101 was opened before plan 0123456789ac's filing began, so it is none of its issues, but its
   # ambiguous umbrella of the same text refused #100101 too, and neither plan could be settled first.
-  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
+  GH_REPO=x/y pf_exit 1 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100101 \
     && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
     || fail "--found refused the link of the repository gh filed @1 in (x/y, its GH_REPO), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
   # GH_REPO is unset now, so gh's own pick is o/r: the filing goes on in x/y, the repository of its journal.
@@ -420,7 +417,7 @@ t_planfoundtwins() {
   echo x/y > "$STUB/default-repo"
   # stub: each create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo 'jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124' > "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
   # Plan 0123456789ac: the same batch, its filing begun 30 seconds after ours, its umbrella ambiguous too. #100080, an
   # older umbrella of the same text, opened before both filings began, counts for neither; its renames are no list,
@@ -436,11 +433,11 @@ t_planfoundtwins() {
     || fail "the other plan's filing could not be written"
   # Bug it catches: #100097, opened as "Plan stepper draft" and renamed to ours, is another filing's issue, not one left
   # for plan 0123456789ac, but --found counted it as that spare and took #100095.
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
+  pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100095 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] || fail "--found counted a spare renamed to our title: $(cat "$T/$CASE/out2"; pf_journal .)"
   # #100097 opened with our title: it is the spare, so #100095 is taken.
   jq -c 'map(if .number == 100097 then del(.renames) else . end)' "$STUB/issues.json" > "$T/$CASE/i" && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "the spare could not be written"
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 \
+  pf_exit 1 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/x/y/issues/100095 \
     && [ "$(pf_journal '[.issues[] | .state, .number]')" = '["filed",100095,"ambiguous",null,"unfiled",null]' ] \
     || fail "--found refused an umbrella though GitHub holds another for the other plan's ambiguous one, or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
 }
@@ -454,7 +451,7 @@ t_planfileoldrepo() {
   echo x/y > "$STUB/default-repo"
   # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
   # The journal as one made before the upgrade (no repo); gh's default is now o/r.
   jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
@@ -468,14 +465,14 @@ t_planfileoldrepo() {
   # The refusal tells the owner to remove the journal and file again only when @1 is in no repository: told so for a
   # wrong link, the owner files a second umbrella beside the one GitHub has. Bug: the case read only two strings that
   # such advice holds too.
-  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
+  pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/o/r/issues/100101 \
     && grep -q 'records no repository' "$T/$CASE/out2" && grep -q 'planissues .*--filed' "$T/$CASE/out2" \
     && [ "$(grep -o 'remove ' "$T/$CASE/out2" | wc -l)" = 1 ] && grep -q 'Only if @1 is in no repository, remove [^ ]*/journal\.json and run plan file' "$T/$CASE/out2" \
     || fail "--found took a link for a journal that records no repository, or its refusal says to remove the journal for another case: $(cat "$T/$CASE/out2"; pf_journal .)"
   cmp -s "$T/$CASE/j0" "$ST/plans/$PFID/filing/journal.json" && [ ! -s "$STUB/repo-used" ] \
     || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
   # Bug it catches: plan file with no flag told the owner to run --found, which refuses each link of this journal.
-  ! loop plan file "$PFID" > "$T/$CASE/out3" 2>&1 && grep -q 'records no repository' "$T/$CASE/out3" && ! grep -q -- '--found <its link>' "$T/$CASE/out3" \
+  pf_exit 2 "$T/$CASE/out3" loop plan file "$PFID" && grep -q 'records no repository' "$T/$CASE/out3" && ! grep -q -- '--found <its link>' "$T/$CASE/out3" \
     || fail "the stopped filing of a journal with no repository advised --found: $(cat "$T/$CASE/out3")"
 }
 
@@ -487,11 +484,11 @@ t_planfileoldrepomockup() {
   pf_setup
   # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
   jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
   rm -f "$STUB/create-cmd"
-  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
+  pf_exit 2 "$T/$CASE/out2" loop plan file "$PFID" --found https://github.com/o/r/issues/100101 \
     && a=$(sed -n 's/.* with GH_REPO=<its repository> conveyor\.sh \(planissues .*\) and each title and body of .*/\1/p' "$T/$CASE/out2") && [ -n "$a" ] \
     || fail "--found gave no planissues advice for a journal that records no repository: $(cat "$T/$CASE/out2")"
   read -ra w <<<"${a/<its number>/100101}"
@@ -531,7 +528,7 @@ t_planlistfiling() {
     || fail "plan list did not give the batch in order with its bodies as filed, the engine's reading of each, and no filing: $x"
   # stub: the second create ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
+  pf_exit 1 "$T/$CASE/out" loop plan file "$PFID" || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
   pf_batch_put "$PFB2" "$PFB3"
   x=$(loop plan list | jq -c --arg b "${b3/@1/#100101}"$'\n\n'"$pl" '.[0] | [.batch[2].body == $b, .filing.state, .filing.running, [.filing.issues[] | .state, .number, .ready, .mockup]]')
   [ "$x" = '[true,"stopped",false,["filed",100101,false,false,"ambiguous",null,false,false,"unfiled",null,false,false]]' ] \

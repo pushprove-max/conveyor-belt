@@ -16,6 +16,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revivecase.sh"
 
 kdocs() { jq -rc "$1" "$ST/docsdrift.jsonl" 2>/dev/null; } # <jq filter>: of each line of the docs list
 # What afterreview() decides for card c8's review (judgeone 8) as card() calls it, with the verdict judged() left,
@@ -427,7 +428,7 @@ t_kindsdocs() {
 # Bug (issue 1563): with no GitHub issue, a docs sweep card (or a batch card) was filed under its list's lock, and
 # tcadd() took the Tests page record's lock after it; the pick holds that lock while it retries a card, which takes the
 # list's (healstake()), so each waited for the other. The case holds the docs list's lock, waits for the running `heals
-# docs` to wait at it (lockwaits: the event, not a time), then finds the record's lock held: the order a process takes
+# docs` to wait at it (rv_lockwaits: the event, not a time), then finds the record's lock held: the order a process takes
 # two locks in shows only while it waits on the second, so no call of one function can show it.
 t_kindslock() {
   local h pid rc held=1
@@ -435,8 +436,9 @@ t_kindslock() {
   loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
   jq -cn '{id: "d00000000000a", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:9 an old word. Proof: docs/board.md:9", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   mkdir -p "$ST/testactions"; exec {h}>>"$ST/docsdrift.jsonl.lock"; flock "$h"
-  ( exec {h}>&-; loop heals docs area:board ) > "$T/$CASE/docs.out" 2>&1 & pid=$!
-  wait_until 'lockwaits "$pid" || ! kill -0 "$pid" 2>/dev/null' && ! flock -n "$ST/testactions/cards.json.lock" true && held=0
+  # No Zygote (ZYG_LOOP empty): rv_lockwaits checks $pid and its descendants, not a Zygote fork.
+  ( exec {h}>&-; ZYG_LOOP='' loop heals docs area:board ) > "$T/$CASE/docs.out" 2>&1 & pid=$!
+  wait_until 'rv_lockwaits "$pid" || ! kill -0 "$pid" 2>/dev/null' && ! flock -n "$ST/testactions/cards.json.lock" true && held=0
   flock -u "$h"; exec {h}>&-; wait_until '! kill -0 "$pid" 2>/dev/null' || kill "$pid"; wait "$pid"; rc=$?
   [ "$held" = 0 ] || fail "heals docs waited for the docs list's lock before it held the Tests page record's, so a pick that retries a card meanwhile leaves both waiting: $(cat "$T/$CASE/docs.out")"
   [ "$rc" = 0 ] && [ "$(kdocs .batched)" = "$(jq -r '.cards[0].id' "$ST/testactions/cards.json" 2>&1)" ] \

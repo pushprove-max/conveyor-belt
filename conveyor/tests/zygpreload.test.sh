@@ -97,13 +97,16 @@ t_zygpreloadonce() {
 }
 
 # Bug caught: an accelerated `loop` call discards preloaded functions and reloads unchanged function-only libraries
-# (including nested sources like cardland.sh -> claimflag.sh) instead of reusing the slot Zygote's preload.
+# (including nested sources like cardland.sh -> claimflag.sh) instead of reusing the slot Zygote's preload, or drops
+# exported case functions when building the preload request so child shells cannot run them (`declare -fx <args>`
+# mutates the caller shell and prints nothing).
 t_zygpreloadloop() {
   shaccel_host && command -v strace >/dev/null || return 0
-  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc
+  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc e_out e_rc
   copy_engine "$eng" || fail "could not copy engine"
   ln -s "$SRC/../.claude" "$T/$CASE/.claude" || fail "could not link .claude"
   zp_add_probe "$eng" run.sh cards.sh
+  printf '\n[ -z "${ZP_EXP_CHECK:-}" ] || bash -c "zp_exp_probe" || exit 97\n' >> "$eng/commands/state-dir.sh"
   setup '[]'
   zp_start_traced "$eng"
   [ -f "$ZP_SOCK.preload/conveyor.sh" ] || { zp_stop_traced; fail "preload did not generate conveyor.sh"; }
@@ -117,6 +120,13 @@ t_zygpreloadloop() {
     CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
     loop cards 2>&1
   ) || { zp_stop_traced; fail "second loop cards failed: $c2 (log: $(cat "$ZP_LOG"))"; }
+  e_out=$(
+    . "$SRC/tools/sh-accel/load.sh" || exit 9
+    zp_exp_probe() { echo exp-ok; }
+    export -f zp_exp_probe
+    CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
+    ZP_EXP_CHECK=1 loop state-dir 2>&1
+  ); e_rc=$?
   r_out=$(
     . "$SRC/tools/sh-accel/load.sh" || exit 9
     CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
@@ -126,6 +136,8 @@ t_zygpreloadloop() {
   zp_stop_traced
   [[ $c1 != *"state.py:"* && $c1 != *"dashboard_limit_pricing.py"* && $c2 != *"state.py:"* && $c2 != *"dashboard_limit_pricing.py"* ]] \
     || fail "loop cards hit missing pricing file or state.py error: c1=[$c1] c2=[$c2]"
+  [ "$e_rc" = 0 ] && [[ $e_out == *exp-ok* ]] \
+    || fail "exported function zp_exp_probe was missing in child shell of preloaded loop: rc=$e_rc out=[$e_out]"
   [ "$r_rc" = 2 ] && [[ $r_out == *"usage: conveyor.sh run"* ]] \
     || fail "loop run --only bad did not reach run.sh usage check: rc=$r_rc out=[$r_out]"
   opens=$(grep -c 'fnonlyprobe\.sh", O_RDONLY' "$ZP_TRACE" | tr -d ' ')

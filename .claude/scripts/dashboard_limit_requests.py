@@ -3,6 +3,7 @@
 # the billing, the API week and the cache writes.
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import sys
 from datetime import datetime, timedelta
 
 import dashboard_limit_pricing as _pricing
+import dashboard_limit_probes as _probes
 import dashboard_limit_usage as _usage
 
 
@@ -235,55 +237,167 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
 
 
 CODEX_TAIL = 262144  # a session file is read 256 KB at a time from its end: token_count events are frequent
-
-
-def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+CODEX_TIMEOUT = _probes.CODEX_TIMEOUT
+ANTIGRAVITY_TIMEOUT = _probes.ANTIGRAVITY_TIMEOUT
+parse_codex_rate_limits = _probes.parse_codex_rate_limits
+parse_antigravity_usage = _probes.parse_antigravity_usage
+_ag_fresh = _probes.ag_fresh
+_live_ag_groups = _usage.live_ag_groups
+_ag_response = _probes.ag_response
 
 
 def _codex_last(f, now):
-    """The last 7-day reading in f not past its reset, or None.
-
-    Read backward CODEX_TAIL bytes at a time, each byte once: one read when the
-    tail holds a reading, the windows before it only on a miss.
-    """
-    stop = f.seek(0, os.SEEK_END)
-    carry = b""  # the cut start of the window after this one: the end of this window's last line
-    while stop > 0:
-        start = max(0, stop - CODEX_TAIL)
-        f.seek(start)
-        lines = (f.read(stop - start) + carry).split(b"\n")
-        carry = lines.pop(0) if start > 0 else b""
-        for line in reversed(lines):
-            if b'"rate_limits"' not in line:
-                continue
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            p = r.get("payload") if isinstance(r, dict) else None
-            limits = p.get("rate_limits") if isinstance(p, dict) else None
-            p = limits.get("primary") if isinstance(limits, dict) else None
-            # A reading past its reset is no reading (pace() nulls it): the search goes on.
-            if isinstance(p, dict) and p.get("window_minutes") == 10080 and _num(p.get("used_percent")) \
-                    and _num(p.get("resets_at")) and p["resets_at"] > now:
-                return (p["used_percent"], p["resets_at"], _usage.epoch(r.get("timestamp")), limits.get("secondary"))
-        stop = start
+    """The last 7-day reading in f not past its reset, or None. Read backward CODEX_TAIL bytes at a time."""
+    for line in _usage.tail_lines(f, CODEX_TAIL):
+        if b'"rate_limits"' not in line:
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        p = r.get("payload") if isinstance(r, dict) else None
+        limits = p.get("rate_limits") if isinstance(p, dict) else None
+        if not isinstance(limits, dict):
+            continue
+        week, five = _probes.pick_codex_windows(limits.get("primary"), limits.get("secondary"),
+                                                "window_minutes", "used_percent", "resets_at", now)
+        if week is not None:
+            return (week[0], week[1], _usage.epoch(r.get("timestamp")), five)
     return None
 
 
-def codex(sessions_dir, now, *, home=None):
-    """Codex's last 7-day primary reading and its optional 5-hour secondary window.
+_UNSET = object()
 
-    Newest session files first, each read backward from its end until a reading
-    is found. Every key is None with no reading or past its
-    reset (as pace() does), never 0. The reading is only as fresh as Codex's last
-    call, so readAt is the event's own time.
+
+def _codex_cred_store(codex_home):
+    """Return cli_auth_credentials_store from config.toml, 'absent' if missing, or None when unreadable."""
+    try:
+        import tomllib  # 3.11+; on the Mac's system python3 (3.9) the login store stays unknown
+        with open(os.path.join(codex_home, "config.toml"), "rb") as f:
+            cfg = tomllib.load(f)
+    except FileNotFoundError:
+        return "absent"
+    except (ImportError, OSError, ValueError):
+        return None
+    if "cli_auth_credentials_store" not in cfg:
+        return "absent"
+    store = cfg["cli_auth_credentials_store"]
+    return store if isinstance(store, str) else None
+
+
+def _codex_auth_sig(codex_home):
+    """Hash of non-secret Codex login identity fields in auth.json, or None when absent or non-identifying."""
+    try:
+        with open(os.path.join(codex_home, "auth.json")) as f:
+            a = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(a, dict):
+        return None
+    mode = a.get("auth_mode") if isinstance(a.get("auth_mode"), str) else ""
+    tok = a.get("tokens") if isinstance(a.get("tokens"), dict) else {}
+    aid = tok.get("account_id") if isinstance(tok.get("account_id"), str) else ""
+    has_key = bool(a.get("OPENAI_API_KEY"))
+    if not aid and mode != "apikey" and not (has_key and not tok):
+        return None
+    return hashlib.sha256(f"{mode}\0{aid}\0{int(has_key)}".encode()).hexdigest()[:16]
+
+
+def _codex_needs_account_check(codex_home, auth_sig):
+    if auth_sig is not None:
+        return False
+    store = _codex_cred_store(codex_home)
+    return store in ("keyring", "auto", None) or os.path.exists(os.path.join(codex_home, "auth.json"))
+
+
+def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
+    """Query `codex app-server` at most once per ACCOUNT_TTL per codex_home login under a file lock.
+
+    When `binary` is explicitly None (e.g. a snapshot whose caller PATH lacks codex), skip probing.
+    """
+    if binary is None:
+        return None
+    codex_bin = shutil.which("codex") if binary is _UNSET else shutil.which(binary)
+    if not codex_bin:
+        return None
+    key = hashlib.sha256(os.path.realpath(codex_home).encode()).hexdigest()[:8]
+    path = os.path.join(cache_dir, f"codex-limit-{key}.json")
+    auth_sig = _codex_auth_sig(codex_home)
+    check_keyring = _codex_needs_account_check(codex_home, auth_sig)
+
+    def _hit(kept):
+        if not _probes.ag_fresh(kept, now):
+            return None
+        if auth_sig is not None:
+            if kept.get("authSig") == auth_sig:
+                return {**_probes.live_codex_entry(kept, now), "_sameAuth": True}
+            return None
+        if not check_keyring or kept.get("error") or not isinstance(kept.get("account"), str):
+            return {**_probes.live_codex_entry(kept, now), "_sameAuth": False}
+        return None
+
+    kept = _read_ag_cache(path)
+    hit = _hit(kept)
+    if hit is not None:
+        return hit
+    os.makedirs(cache_dir, exist_ok=True)
+    with open(path + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kept = _read_ag_cache(path)
+        hit = _hit(kept)
+        if hit is not None:
+            return hit
+        cached_acct = None
+        if check_keyring and _probes.ag_fresh(kept, now) and not kept.get("error") and isinstance(kept.get("account"), str):
+            cached_acct = (kept["account"], kept.get("accountId"))
+        same_auth = auth_sig is not None and kept.get("authSig") == auth_sig
+        started_at = _probes.time.time()
+        payload, reason = _probes.codex_app_server(codex_bin, codex_home, CODEX_TIMEOUT, cached_account=cached_acct)
+        if payload is not None and payload.get("matched"):
+            return {**_probes.live_codex_entry(kept, now), "_sameAuth": True}
+        answered_at = int(_probes.time.time())
+        if payload is not None:
+            try:
+                week, five = _probes.parse_codex_rate_limits(payload["result"], answered_at)
+            except (ValueError, TypeError) as e:
+                payload, reason = None, f"invalid output: {e}"
+        if payload is not None:
+            entry = {
+                "at": started_at, "authSig": auth_sig, "readAt": _usage.iso(answered_at),
+                "account": payload["account"], "accountId": payload["accountId"],
+                "week": {"usedPct": week[0], "resetsAt": _usage.iso(week[1])} if week else None,
+                "fiveHour": {"usedPct": five[0], "end": _usage.iso(five[1])} if five else None,
+                "error": None,
+            }
+            same_auth = True
+        else:
+            prev = kept if same_auth else {}
+            entry = {
+                "at": started_at, "authSig": auth_sig,
+                "readAt": prev.get("readAt") if isinstance(prev.get("readAt"), str) else None,
+                "account": prev.get("account") if isinstance(prev.get("account"), str) else None,
+                "accountId": prev.get("accountId") if isinstance(prev.get("accountId"), str) else None,
+                "week": prev.get("week") if isinstance(prev.get("week"), dict) else None,
+                "fiveHour": prev.get("fiveHour") if isinstance(prev.get("fiveHour"), dict) else None,
+                "error": reason,
+            }
+        tmp = f"{path}.{os.getpid()}"
+        with _usage.private_open(tmp) as f:
+            json.dump(entry, f)
+        os.replace(tmp, path)
+    return {**_probes.live_codex_entry(entry, now), "_sameAuth": same_auth}
+
+
+def codex(sessions_dir, now, *, home=None, cache_dir=None, binary=_UNSET):
+    """Codex's 7-day reading (and optional 5-hour window) from `codex app-server` or session files.
+
+    The newest live reading by source time wins. When the app server fails, the session reading is kept with
+    its own time beside `error`. When login identity is verified unchanged, a known account stays attached so
+    a newer session reading or failed refresh never hides that account.
     """
     out = dict(_usage.pace(None, None, now), windowStart=None, resetsAt=None, readAt=None)
     if not sessions_dir:
         return out
-    # As in requests(): a deleted path is gone, one that cannot be read may hold the newest reading.
     files, unread = [], []
     for folder in codex_sources(sessions_dir, home):
         for root, _, names in os.walk(folder, onerror=lambda e: isinstance(e, FileNotFoundError) or unread.append(e)):
@@ -298,11 +412,8 @@ def codex(sessions_dir, now, *, home=None):
                         unread.append(e)
     best = None
     for i, (mtime, path) in enumerate(sorted(files, reverse=True)):
-        # Past the ten newest, only a file modified inside the window can hold a reading not yet reset.
         if i >= 10 and mtime < now - _usage.WEEK:
             break
-        # The newest reading by its own time wins: a resumed old session has the newest file and
-        # an old reading. A file not written since the best reading cannot hold a newer one.
         if best and (best[2] is None or mtime < best[2]):
             break
         try:
@@ -323,10 +434,39 @@ def codex(sessions_dir, now, *, home=None):
         live = out["usedPct"] is not None
         out.update(windowStart=_usage.iso(reset - _usage.WEEK) if live else None, resetsAt=_usage.iso(reset) if live else None,
                    readAt=_usage.iso(at) if live and at is not None else None)
-        if isinstance(five, dict) and five.get("window_minutes") == _usage.FIVE_HOURS // 60 and _num(five.get("used_percent")) \
-                and _num(five.get("resets_at")) and five["resets_at"] > now:
-            out["fiveHour"] = {"usedPct": five["used_percent"], "end": _usage.iso(five["resets_at"])}
-    return out
+        if five is not None:
+            out["fiveHour"] = {"usedPct": five[0], "end": _usage.iso(five[1])}
+    cdir = cache_dir if cache_dir is not None else _usage.accounts_cache(home)
+    codex_home = os.path.dirname(os.path.abspath(sessions_dir))
+    app = _codex_cached_read(cdir, codex_home, now, binary=binary)
+    if app is None:
+        return out
+    same_auth = bool(app.pop("_sameAuth", False))
+    app_live = bool(app.get("readAt") and (app.get("usedPct") is not None or "fiveHour" in app))
+    sess_live = bool(out.get("readAt") and (out.get("usedPct") is not None or "fiveHour" in out))
+
+    def _keep_account(row):
+        if same_auth and app.get("account") and not row.get("account"):
+            row["account"] = app["account"]
+            if app.get("accountId") and not row.get("accountId"):
+                row["accountId"] = app["accountId"]
+        return row
+
+    if app.get("error"):
+        if sess_live:
+            out["error"] = app["error"]
+            return _keep_account(out)
+        if app_live:
+            return app
+        out["error"] = app["error"]
+        return _keep_account(out)
+    if app_live and sess_live:
+        if (_usage.epoch(out["readAt"]) or 0) > (_usage.epoch(app["readAt"]) or 0):
+            return _keep_account(out)
+        return app
+    if app_live:
+        return app
+    return _keep_account(out)
 
 
 def codex_subscription(sessions_dir):
@@ -352,15 +492,10 @@ def codex_subscription(sessions_dir):
         with open(os.path.join(home, "auth.json")) as f:
             a = json.load(f)
     except FileNotFoundError:
-        try:
-            import tomllib  # 3.11+; on the Mac's system python3 (3.9) the login type stays unknown
-            with open(os.path.join(home, "config.toml"), "rb") as f:
-                cfg = tomllib.load(f)
-        except FileNotFoundError:
+        store = _codex_cred_store(home)
+        if store == "absent":
             return False
-        except (ImportError, OSError, ValueError):
-            return None
-        return None if cfg.get("cli_auth_credentials_store") in ("keyring", "auto") else False
+        return None if store in ("keyring", "auto", None) else False
     except (OSError, ValueError):
         return None
     if not isinstance(a, dict):
@@ -382,56 +517,6 @@ def codex_history(cache_dir, cx, now):
     return [{"at": _usage.iso(a), "pct": p} for a, p in rows if start <= a <= now]
 
 
-ANTIGRAVITY_TIMEOUT = 20
-
-
-def parse_antigravity_usage(raw, now=None):
-    """Parse `agy -p /usage --output-format json` output into a list of group dicts, or raise ValueError."""
-    data = json.loads(raw) if isinstance(raw, str) else raw
-    cmd = data.get("command") if isinstance(data, dict) else None
-    cdata = cmd.get("data") if isinstance(cmd, dict) else None
-    groups_raw = cdata.get("groups") if isinstance(cdata, dict) else None
-    if not isinstance(groups_raw, list):
-        raise TypeError("missing command.data.groups")
-    groups = []
-    for grp in groups_raw:
-        if not isinstance(grp, dict) or not isinstance(grp.get("name"), str) or not grp["name"].strip():
-            raise ValueError("invalid usage group")
-        buckets = grp.get("buckets")
-        if not isinstance(buckets, list):
-            raise TypeError("missing group buckets")
-        week_pct = week_reset = five_pct = five_reset = None
-        for b in buckets:
-            if not isinstance(b, dict):
-                raise TypeError("invalid usage bucket")
-            win = b.get("window")
-            if win not in ("weekly", "5h"):
-                continue
-            frac = b.get("remaining_fraction")
-            if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not (0.0 <= frac <= 1.0):
-                raise ValueError(f"invalid remaining_fraction for {win}")
-            reset = b.get("reset_time")
-            reset_s = reset if isinstance(reset, str) and reset else None
-            if reset_s is not None and now is not None:
-                ep = _usage.epoch(reset_s)
-                if ep is None:
-                    raise ValueError(f"invalid reset_time for {win}")
-                if ep <= now:
-                    continue
-            used = round((1.0 - float(frac)) * 100.0, 2)
-            if win == "weekly":
-                week_pct, week_reset = used, reset_s
-            else:
-                five_pct, five_reset = used, reset_s
-        groups.append({
-            "name": grp["name"].strip(),
-            "usedPct": week_pct,
-            "resetsAt": week_reset,
-            "fiveHour": {"usedPct": five_pct, "end": five_reset} if five_pct is not None else None,
-        })
-    return groups
-
-
 def _read_ag_cache(path):
     try:
         with open(path) as f:
@@ -441,46 +526,36 @@ def _read_ag_cache(path):
         return {}
 
 
-def _ag_fresh(kept, now):
-    at = kept.get("at")
-    # Allow a small negative delta when another caller started slightly later and wrote the cache under the lock.
-    return isinstance(at, (int, float)) and -ANTIGRAVITY_TIMEOUT <= now - at < _usage.ACCOUNT_TTL
-
-
-def _ag_response(kept, now):
-    return {"readAt": kept.get("readAt"), "groups": _usage.live_ag_groups(kept.get("groups"), now),
-            "installed": True, "error": kept.get("error")}
-
-
 def antigravity(cache_dir, now, *, binary=None):
-    """Read Antigravity quota via `agy -p /usage --output-format json`, cached for ACCOUNT_TTL (5 min).
+    """Read Antigravity quota via version-gated `agy`, cached for ACCOUNT_TTL (5 min).
 
-    Serializes concurrent callers (e.g. live snapshots of two projects) under an exclusive file lock so `agy` runs
-    at most once per window. Returns None when `agy` is not installed. Keeps the previous valid groups/readAt beside
-    `error` on failure.
+    Uses `agy usage --output-format json` from 1.5.22, `agy -p /usage --output-format json` from 1.1.11 to 1.5.21,
+    and refuses older versions. Never passes `--disable-slash-commands`. Always sets AGY_CLI_DISABLE_AUTO_UPDATE=true.
     """
     agy_bin = shutil.which(binary) if binary else shutil.which("agy")
     if not agy_bin:
         return None
     path = os.path.join(cache_dir, "antigravity-limit.json")
     kept = _read_ag_cache(path)
-    if _ag_fresh(kept, now):
-        return _ag_response(kept, now)
+    if _probes.ag_fresh(kept, now):
+        return _probes.ag_response(kept, now)
     os.makedirs(cache_dir, exist_ok=True)
     with open(path + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         kept = _read_ag_cache(path)
-        if _ag_fresh(kept, now):
-            return _ag_response(kept, now)
+        if _probes.ag_fresh(kept, now):
+            return _probes.ag_response(kept, now)
         groups = reason = None
+        env = {**os.environ, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
         try:
-            r = subprocess.run([agy_bin, "-p", "/usage", "--output-format", "json"],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               timeout=ANTIGRAVITY_TIMEOUT, check=False)
-            if r.returncode != 0:
-                reason = f"exit {r.returncode}"
-            else:
-                groups = parse_antigravity_usage(r.stdout, now)
+            cmd, reason = _probes.agy_command(agy_bin, env, ANTIGRAVITY_TIMEOUT)
+            if cmd is not None:
+                r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=ANTIGRAVITY_TIMEOUT, check=False, env=env)
+                if r.returncode != 0:
+                    reason = f"exit {r.returncode}"
+                else:
+                    groups = _probes.parse_antigravity_usage(r.stdout, now)
         except subprocess.TimeoutExpired:
             reason = "timeout"
         except OSError as e:
@@ -497,7 +572,7 @@ def antigravity(cache_dir, now, *, binary=None):
         with _usage.private_open(tmp) as f:
             json.dump(entry, f)
         os.replace(tmp, path)
-    return _ag_response(entry, now)
+    return _probes.ag_response(entry, now)
 
 
 def billing(cache_dir):
@@ -513,7 +588,7 @@ def billing(cache_dir):
     if not isinstance(b, dict) or b.get("billing") != "api":
         return "subscription", None
     lim = b.get("weeklyLimitUsd")
-    return "api", lim if _num(lim) and lim > 0 else None
+    return "api", lim if _usage._num(lim) and lim > 0 else None
 
 
 def codex_row(r, model, tier):

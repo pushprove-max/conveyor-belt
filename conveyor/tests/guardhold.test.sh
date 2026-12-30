@@ -229,3 +229,41 @@ t_guardhealth() {
   h=$(loop health) || fail "health failed: $h"
   [ "$(jq -c '[.state, .guard.said]' <<<"$h")" = '["running",null]' ] || fail "reading 30 under guard 50: the guard line stayed: $(jq -c '[.state, .guard]' <<<"$h")"
 }
+
+# Bug it catches (#4511 E14, E16, E18): reading() and hostcli._ask() stamped a card event's reading with now instead of
+# its readAt, or dropped fractional seconds from readAt.
+t_guardreadat() {
+  local want
+  setup "[]"
+  tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
+  loop control guard 50 >/dev/null || fail "guard 50 was refused"
+  want=$(jq -rn 'now - 120 | floor | todate | sub("Z$"; ".26Z")')
+  jq -cn --arg t "$want" '{readAt:$t,seven_day:{utilization:51,resets_at:"2030-01-07T00:00:00Z"}}' > "$STUB/limit"
+  loop health >/dev/null || fail "health failed"
+  snapfresh >/dev/null || fail "snapshot failed"
+  jq -se --arg t "$want" 'length == 2 and all(.[]; .time == $t and .pct == 51)' "$ST/limit.jsonl" >/dev/null \
+    || fail "reading did not preserve fractional readAt ($want): $(cat "$ST/limit.jsonl")"
+}
+
+# Bug it catches (#4511 E19): cardopen() added accountSig and reviewAccountSig to worktree lines before CardRecord in
+# pylib/schema.py listed them, so state.py append refused the line and blocked every card with a logged-in Claude email.
+t_cardopenacctsig() {
+  local bsig rsig
+  reviewacctsetup "[$(issue 5 2026-01-01)]"
+  ctl review-account second >/dev/null || fail "review-account second was refused"
+  echo '{"oauthAccount":{"emailAddress":"Build@Example.com"}}' > "$T/$CASE/acct1/.claude.json"
+  echo '{"oauthAccount":{"emailAddress":"Review@Example.com"}}' > "$T/$CASE/acct2/.claude.json"
+  bsig=$(printf '%s' 'build@example.com' | sha256sum | cut -c1-16)
+  rsig=$(printf '%s' 'review@example.com' | sha256sum | cut -c1-16)
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cardissueof() { echo "{\"number\":5,\"title\":\"t\",\"labels\":[],\"milestone\":null,\"body\":\"b\"}"; }
+    visplan() { :; }; slicepre() { SLICEP=""; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }
+    splitcheck() { :; }; modelpick() { :; }; testlinks() { :; }; deps() { return 1; }; block() { echo "block: $4"; }
+    c=c20261230T000001-repo-5 n=5 wt=$T/$CASE/wt br="" tip="" mode=off from="" note="" vrule=off rv="" sf="" ib="" inh="" mline="" yfile="" ybase=""
+    cardopen'
+  jq -e --arg bs "$bsig" --arg rs "$rsig" 'select(.step == "worktree" and .account == "first" and .reviewAccount == "second" and .accountSig == $bs and .reviewAccountSig == $rs)' \
+    "$ST/cards.jsonl" >/dev/null || fail "worktree line missing accountSig/reviewAccountSig: out=$(cat "$T/$CASE/run.out") cards=$(cat "$ST/cards.jsonl")"
+  ! grep -qi 'example\.com' "$ST/cards.jsonl" || fail "worktree line leaked raw email address: $(cat "$ST/cards.jsonl")"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib import schema; bad = schema.check(open(sys.argv[2], "rb").read().splitlines()); assert not bad, bad' \
+    "$SRC" "$ST/cards.jsonl" || fail "schema.check refused worktree line with accountSig/reviewAccountSig"
+}

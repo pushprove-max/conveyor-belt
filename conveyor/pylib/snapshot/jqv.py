@@ -12,6 +12,7 @@ import functools
 import math
 import re
 import time
+from datetime import datetime, timedelta, timezone
 
 from ..cardruns import isnum
 from ..rowsview import (
@@ -33,7 +34,7 @@ from ..rowsview import (
 from ..views import Num, enc, jqfloat, loads
 
 __all__ = ["JqError", "add", "alt", "capture", "cut", "day", "each", "enc", "endswith", "floor", "fromdate",
-           "fromdate_or", "g", "group_by", "gsub", "isnum", "jadd", "jcmp", "jdiv", "jin", "jlen", "jmax", "jmin",
+           "fromdate_or", "g", "group_by", "gsub", "isnum", "iso_epoch", "iso_time", "jadd", "jcmp", "jdiv", "jin", "jlen", "jmax", "jmin",
            "jround", "jtype", "key", "loads", "local", "localmidnight", "ltrimstr", "max_by", "min_by", "num", "opt", "r4", "rx", "sort_by",
            "startswith", "sub", "test", "todate", "tonumber", "tostring", "truth", "unique", "unique_by", "walk"]
 
@@ -104,6 +105,23 @@ def fromdate_or(v, d=None):
         return fromdate(v)
     except JqError:
         return d
+
+
+def iso_epoch(s, dt=None):
+    """Parse an ISO-8601 timestamp (trailing Z, numeric offsets, fractional seconds) to epoch seconds, or None."""
+    try:
+        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return (datetime if dt is None else dt).fromisoformat(s).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def iso_time(t):
+    """Format epoch seconds as UTC ISO-8601, keeping fractional precision when non-zero."""
+    s = datetime.fromtimestamp(t, timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%S.%f")
+    return s.rstrip("0").rstrip(".") + "Z"
 
 
 def jround(v):

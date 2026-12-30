@@ -622,6 +622,8 @@ class CardRecord(Shape):
     repo: AStr = ABSENT
     account: AStr = ABSENT
     reviewAccount: AStr = ABSENT
+    accountSig: AStr = ABSENT
+    reviewAccountSig: AStr = ABSENT
     engine: AStr = ABSENT
     stalls: ANum = ABSENT
     judge: ADict = ABSENT

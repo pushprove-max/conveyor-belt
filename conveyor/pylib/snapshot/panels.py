@@ -37,6 +37,7 @@ from .jqv import (
     truth,
 )
 from .panels_hist import (
+    _codex_limit_summary,
     _health_limit,
     _issue_key,
     _landed_cards,
@@ -49,6 +50,7 @@ from .panels_hist import (
     _tag,
     _total,
     build_history_panels,
+    iso_epoch,
 )
 from .panels_views import (
     _accounts_of,
@@ -836,7 +838,7 @@ def _claude_limit_rows(doc):
             if by_login["error"] and not by_email["error"]:
                 by_email["error"] = by_login["error"]
             if isnum(by_login["usedPct"]) and (
-                by_email["usedPct"] is None or fromdate_or(by_login["readAt"], 0) > fromdate_or(by_email["readAt"], 0)
+                by_email["usedPct"] is None or (iso_epoch(by_login["readAt"]) or 0) > (iso_epoch(by_email["readAt"]) or 0)
             ):
                 by_email.update(usedPct=by_login["usedPct"], readAt=by_login["readAt"], reading=by_login["reading"] or "fresh")
                 if by_login["resetsAt"]:
@@ -860,7 +862,7 @@ def _claude_limit_rows(doc):
             cur["error"] = err
         at = item.get("readAt") if isinstance(item.get("readAt"), str) else None
         pct = item.get("pct") if is_limit else item.get("usedPct")
-        if isnum(pct) and (cur["usedPct"] is None or fromdate_or(at, 0) > fromdate_or(cur["readAt"], 0)):
+        if isnum(pct) and (cur["usedPct"] is None or (iso_epoch(at) or 0) > (iso_epoch(cur["readAt"]) or 0)):
             cur.update(usedPct=pct, readAt=at, reading="fresh")
             if not is_limit and isinstance(item.get("resetsAt"), str):
                 cur["resetsAt"] = item["resetsAt"]
@@ -909,11 +911,7 @@ def limit_summary(doc):
             }
             for r in claude_rows
         ]
-    cx = hl.get("codex") if isinstance(hl, dict) else None
-    if isinstance(cx, dict) and (isnum(cx.get("usedPct")) or cx.get("readAt")):
-        out["codex"] = {k: cx.get(k) for k in ("usedPct", "resetsAt", "readAt", "fiveHour")}
-    elif _seat_uses_cli(doc, "codex"):
-        out["codex"] = {"usedPct": None, "resetsAt": None, "readAt": None, "fiveHour": None}
+    _codex_limit_summary(out, hl, _seat_uses_cli(doc, "codex"))
     ag = hl.get("antigravity") if isinstance(hl, dict) else None
     if isinstance(ag, dict):
         ag_non_gemini = _ag_uses_non_gemini(doc)

@@ -238,7 +238,7 @@ def cached_usage(host):
                 return {
                     "seven_day": {"utilization": row["pct"], "resets_at": row.get("resetsAt")},
                     "five_hour": {"utilization": row.get("fiveHourPct"), "resets_at": row.get("fiveHourResetsAt")},
-                }, epoch(row.get("time"))
+                }, usage.epoch(row.get("time"))
     return {}, None
 
 

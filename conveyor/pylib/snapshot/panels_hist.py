@@ -7,7 +7,6 @@ import calendar
 import math
 import socket
 import time
-from datetime import datetime
 
 from .heals import healof
 from .jqv import (
@@ -20,6 +19,7 @@ from .jqv import (
     g,
     group_by,
     isnum,
+    iso_epoch,
     jcmp,
     jround,
     jtype,
@@ -562,17 +562,6 @@ def _d7_of(r):
     return d7 if isinstance(d7, dict) else {}
 
 
-def iso_epoch(s, dt=None):
-    """Parse an ISO-8601 timestamp (trailing Z, numeric offsets, fractional seconds) to epoch seconds, or None."""
-    try:
-        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        return (datetime if dt is None else dt).fromisoformat(s).timestamp()
-    except (AttributeError, ValueError):
-        return None
-
-
 def live_ag_groups(groups, nowt):
     """Drop Antigravity weekly or five-hour buckets whose reset time has passed (or cannot be parsed)."""
     if not isinstance(groups, list):
@@ -607,6 +596,33 @@ def _health_limit(lim_obj, nowt):
     if nowt is not None and isinstance(ag, dict) and "groups" in ag:
         out["antigravity"] = {**ag, "groups": live_ag_groups(ag.get("groups"), nowt)}
     return out
+
+
+def _codex_row_present(cx):
+    return isinstance(cx, dict) and (isnum(cx.get("usedPct")) or cx.get("readAt") or (isinstance(cx.get("error"), str) and cx["error"]))
+
+
+def _codex_summary_row(cx):
+    row = {k: cx.get(k) for k in ("usedPct", "resetsAt", "readAt", "fiveHour")}
+    if isinstance(cx.get("account"), str) and cx["account"]:
+        row["account"] = cx["account"]
+    if isinstance(cx.get("error"), str) and cx["error"]:
+        row["error"] = cx["error"]
+    return row
+
+
+def _codex_limit_summary(out, hl, has_seat):
+    cx = hl.get("codex") if isinstance(hl, dict) else None
+    cx_accts = hl.get("codexAccounts") if isinstance(hl, dict) else None
+    rows = [_codex_summary_row(r) for r in cx_accts if _codex_row_present(r)] if isinstance(cx_accts, list) else []
+    if rows:
+        out["codexAccounts"] = rows
+    if _codex_row_present(cx):
+        out["codex"] = _codex_summary_row(cx)
+    elif rows:
+        out["codex"] = dict(rows[0])
+    elif has_seat:
+        out["codex"] = {"usedPct": None, "resetsAt": None, "readAt": None, "fiveHour": None}
 
 
 def _limit_history(lim_obj, nowt):

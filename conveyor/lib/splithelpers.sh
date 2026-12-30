@@ -41,7 +41,7 @@ BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | te
 # fence after a list marker) as text, and a slice note the owner quoted in that block as the issue's own. A body the
 # reader refuses (HTML, a lone CR) is read by its loose read (code 2, pylib/fences.py), which reads an HTML block as
 # GitHub shows it and still knows headings and list items; the refusal, which names the line, goes to stderr.
-. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # unfenced(), the one fence reader
+declare -F unfenced >/dev/null || . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # unfenced(), the one fence reader
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 ownbodied() { # <issues json>
   local ts m

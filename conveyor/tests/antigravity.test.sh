@@ -89,7 +89,7 @@ EOF
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
   # The guards, call by call: the input each was given, then the hook's answer.
   g=$(cat "$STUB/agy-guard")
-  [ "$(grep -c '^run_command	$' <<<"$g")" = 1 ] || fail "the allowed command (cat a.txt) was refused, or more than one command was let through: $g"
+  [ "$(grep -cxF $'run_command\t{"decision":"auto_approve","overwrite":{"CommandLine":"exec < /dev/null\\ncat a.txt"}}' <<<"$g")" = 1 ] || fail "the allowed command (cat a.txt) was refused, or not given exec < /dev/null: $g"
   [ "$(grep -c '^replace_file_content	$' <<<"$g")" = 1 ] || fail "an allowed edit of a.txt was refused: $g"
   grep -qF 'preplan	{"decision":"deny","reason":"BLOCKED (plan-before-edit): there is no plan yet,' <<<"$g" \
     || fail "the call replace_file_content {TargetFile: a.txt} before writing the plan was not refused by plan-before-edit: $g"
@@ -97,7 +97,7 @@ EOF
     || fail "the call run_command {CommandLine: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   # A rewrite is given back for agy to run (overwrite), never refused: a guard that counts a command's runs as it
   # rewrites it (test-changed.sh) would refuse the retry of a refused one as a second run.
-  grep -qF "run_command	{\"decision\":\"auto_approve\",\"overwrite\":{\"CommandLine\":\"( set -o pipefail; { 'rg' 'two' '$wt'; }" <<<"$g" \
+  grep -qF "run_command	{\"decision\":\"auto_approve\",\"overwrite\":{\"CommandLine\":\"exec < /dev/null\\n( set -o pipefail; { 'rg' 'two' '$wt'; }" <<<"$g" \
     || fail "the call run_command {CommandLine: rg two} was let through unbounded, or not given back rewritten (overwrite): $g"
   grep -qxF 'run_command	{"decision":"deny","reason":"conveyor: this call names .agents/, which holds the card'"'"'s guard hook (.agents/hooks.json): refused"}' <<<"$g" \
     || fail "the call run_command {CommandLine: rm .agents/hooks.json} was let through: $g"

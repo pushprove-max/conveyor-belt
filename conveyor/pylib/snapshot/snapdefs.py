@@ -18,6 +18,7 @@ from .jqv import (
     g,
     group_by,
     isnum,
+    iso_epoch,
     jadd,
     jcmp,
     jround,
@@ -305,12 +306,13 @@ class Snap:
         pu = med([c["usd"] for c in self.all0 if c.get("step") == "landed" and c.get("usd") is not None])
         seg = []
         for r in self.i["lim"]:
-            if fromdate(r.get("time")) >= fromdate(h.get("time")) - 7 * 86400:
+            rt = iso_epoch(r.get("time"))
+            if rt is not None and rt >= fromdate(h.get("time")) - 7 * 86400:
                 seg = [r] if seg and jcmp(r.get("pct"), seg[-1].get("pct")) < 0 else [*seg, r]
         per = None
         if len(seg) >= 2:
-            a, b = seg[0].get("time"), seg[-1].get("time")
-            n = sum(1 for c in self.c if g(c, "x", "endAt") is not None and jcmp(c["x"]["endAt"], a) >= 0 and jcmp(c["x"]["endAt"], b) <= 0)
+            a, b = iso_epoch(seg[0].get("time")), iso_epoch(seg[-1].get("time"))
+            n = sum(1 for c in self.c if (et := iso_epoch(g(c, "x", "endAt"))) is not None and a <= et <= b)
             if n != 0 and jcmp(seg[-1].get("pct"), seg[0].get("pct")) > 0:
                 per = (seg[-1]["pct"] - seg[0]["pct"]) / n
         gd, p = g(h, "guard", "at"), g(h, "guard", "reading")

@@ -20,6 +20,15 @@ spec.loader.exec_module(limit)
 MIDWEEK_NOW = int(limit.epoch("2027-01-21T15:00:00Z"))
 
 
+def _fake_agy_run(version, usage_fn):
+    """Build a subprocess.run fake answering `--version` with `version` and delegating usage calls."""
+    def fake_run(cmd, *args, **kwargs):
+        if cmd[1:] == ["--version"]:
+            return mock.Mock(returncode=0, stdout=version)
+        return usage_fn(cmd, *args, **kwargs)
+    return fake_run
+
+
 class AntigravityUsage(unittest.TestCase):
     def test_parse_antigravity_usage_converts_remaining_to_used_and_rejects_bad_shapes(self):
         # Bug it catches (#4510): agy reports remaining_fraction; 0.9545 and 0.9392 must yield 5% and 6% used (rounded).
@@ -51,18 +60,21 @@ class AntigravityUsage(unittest.TestCase):
             raw = json.dumps({"command": {"data": {"groups": [
                 {"name": "Gemini Models", "buckets": [{"window": "weekly", "remaining_fraction": 0.9545, "reset_time": limit.iso(MIDWEEK_NOW + limit.DAY)}]}
             ]}}})
-            run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=raw))
+            state = {"rc": 0, "stdout": raw}
+            run = mock.Mock(side_effect=_fake_agy_run("1.6.5", lambda cmd, **kw: mock.Mock(returncode=state["rc"], stdout=state["stdout"])))
             with mock.patch.object(limit._requests.shutil, "which", return_value="/bin/agy"), \
                     mock.patch.object(limit._requests.subprocess, "run", run):
                 first = limit.antigravity(tmp, MIDWEEK_NOW)
                 second = limit.antigravity(tmp, MIDWEEK_NOW + 60)
-                self.assertEqual(run.call_count, 1)
+                usage_calls = [c for c in run.call_args_list if c.args[0][1:] != ["--version"]]
+                self.assertEqual(len(usage_calls), 1)
                 self.assertEqual((round(first["groups"][0]["usedPct"]), first["error"]), (5, None))
                 self.assertEqual(second["readAt"], first["readAt"])
-                self.assertEqual(run.call_args.kwargs["timeout"], 20)
-                run.return_value = mock.Mock(returncode=1, stdout="")
+                self.assertEqual(usage_calls[0].kwargs["timeout"], 20)
+                state.update(rc=1, stdout="")
                 failed = limit.antigravity(tmp, MIDWEEK_NOW + limit.ACCOUNT_TTL + 1)
-                self.assertEqual(run.call_count, 2)
+                usage_calls = [c for c in run.call_args_list if c.args[0][1:] != ["--version"]]
+                self.assertEqual(len(usage_calls), 2)
                 self.assertEqual(failed["error"], "exit 1")
                 self.assertEqual(round(failed["groups"][0]["usedPct"]), 5)
                 self.assertEqual(failed["readAt"], first["readAt"])
@@ -98,7 +110,7 @@ class AntigravityUsage(unittest.TestCase):
                     looked.set()  # The second caller has seen the old cache before the first one writes.
                 return kept
 
-            def fake_run(*args, **kwargs):
+            def fake_run(cmd, *args, **kwargs):
                 entered.set()
                 assert release.wait(timeout=5), "first caller was not released"
                 return mock.Mock(returncode=0, stdout=raw)
@@ -106,7 +118,7 @@ class AntigravityUsage(unittest.TestCase):
             def worker(key, now):
                 results[key] = limit.antigravity(tmp, now)
 
-            run = mock.Mock(side_effect=fake_run)
+            run = mock.Mock(side_effect=_fake_agy_run("1.6.5", fake_run))
             with mock.patch.object(limit._requests.shutil, "which", return_value="/bin/agy"), \
                     mock.patch.object(limit._requests, "_read_ag_cache", read), \
                     mock.patch.object(limit._requests.subprocess, "run", run):
@@ -119,7 +131,8 @@ class AntigravityUsage(unittest.TestCase):
                 release.set()
                 t1.join(timeout=5)
                 t2.join(timeout=5)
-            self.assertEqual(run.call_count, 1)
+            usage_calls = [c for c in run.call_args_list if c.args[0][1:] != ["--version"]]
+            self.assertEqual(len(usage_calls), 1)
             self.assertEqual(results["first"], results["second"])
             self.assertEqual(round(results["second"]["groups"][0]["usedPct"]), 5)
 
@@ -159,8 +172,9 @@ class AntigravityUsage(unittest.TestCase):
             raw = json.dumps({"command": {"data": {"groups": [
                 {"name": "Gemini Models", "buckets": [{"window": "weekly", "remaining_fraction": 0.95, "reset_time": limit.iso(MIDWEEK_NOW + limit.DAY)}]}
             ]}}})
-            run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=raw))
-            env = {"XDG_CACHE_HOME": str(xdg_cache), "PP_LIMIT_READINGS": str(readings)}
+            run = mock.Mock(side_effect=_fake_agy_run("1.6.5", lambda cmd, **kw: mock.Mock(returncode=0, stdout=raw)))
+            env = {"XDG_CACHE_HOME": str(xdg_cache), "PP_LIMIT_READINGS": str(readings),
+                   "PP_HOST": "", "CONVEYOR_MAIN": "", "CONVEYOR_CARDS": ""}
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), \
                     mock.patch.object(limit._requests.shutil, "which", return_value="/bin/agy"), \
@@ -175,7 +189,8 @@ class AntigravityUsage(unittest.TestCase):
                 rc = limit.build("not-measured", str(Path(tmp, "missing")), MIDWEEK_NOW, str(project_cache), tmp)
                 self.assertEqual(rc, 0)
                 snap_ag = limit.antigravity(limit.accounts_cache(tmp), MIDWEEK_NOW + 60, binary="/bin/agy")
-            self.assertEqual(run.call_count, 1)
+            usage_calls = [c for c in run.call_args_list if c.args[0][1:] != ["--version"]]
+            self.assertEqual(len(usage_calls), 1)
             self.assertEqual(round(json.loads(out.getvalue())["antigravity"]["groups"][0]["usedPct"]), 5)
             self.assertEqual(snap_ag["readAt"], json.loads(out.getvalue())["antigravity"]["readAt"])
             self.assertFalse((project_cache / "antigravity-limit.json").exists())
