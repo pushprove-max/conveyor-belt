@@ -10,9 +10,6 @@
   'use strict';
 
   const SCROLLBACK_LINES = 10000;
-  const CHUNK_BYTES = 16 * 1024;
-  const HIGH_WATER_BYTES = 256 * 1024;
-  const LOW_WATER_BYTES = 64 * 1024;
   const MIN_COLS = 2;
   const MAX_COLS = 500;
   const MIN_ROWS = 1;
@@ -28,6 +25,10 @@
   const TERM_PREFS = window.CT_TERM_PREFS;
   const TERM_OSC52 = window.CT_TERM_OSC52;
   const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
+  const TERM_QUEUE = window.CT_TERM_QUEUE;
+  const CHUNK_BYTES = TERM_QUEUE.CHUNK_BYTES;
+  const HIGH_WATER_BYTES = TERM_QUEUE.HIGH_WATER_BYTES;
+  const LOW_WATER_BYTES = TERM_QUEUE.LOW_WATER_BYTES;
   const TERM_SEARCH = window.CT_TERM_SEARCH;
   const TERM_WEBGL = window.CT_TERM_WEBGL;
   const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
@@ -162,113 +163,16 @@
     for (const cb of listeners) cb(payload);
   }
 
-  function emitBackpressure(state, next) {
-    if (state.backpressured === next) return;
-    state.backpressured = next;
-    if (typeof state.onBackpressure === 'function') state.onBackpressure(next);
-  }
-
-  function isRenderPaused(state) {
-    return state.manualPaused || state.hiddenPaused || state.surfaceHidden;
-  }
-
-  function settleChunk(state, entry) {
-    if (!entry || entry.settled || state.disposed) return;
-    entry.settled = true;
-    state.inFlightEntries.delete(entry);
-    state.pendingBytes = Math.max(0, state.pendingBytes - entry.chunk.byteLength);
-    if (state.backpressured && state.pendingBytes <= LOW_WATER_BYTES) {
-      emitBackpressure(state, false);
-    }
-    if (entry.onDone) entry.onDone();
-  }
-
-  function dispatchOneChunk(state) {
-    const entry = state.queue.shift();
-    if (!entry) return false;
-    // Browsers throttle write callbacks in hidden tabs or covered Chat panes; omit the callback so draining never stalls.
-    if (state.hiddenPaused || state.surfaceHidden) {
-      state.inWrite = true;
-      try {
-        state.term.write(entry.chunk);
-      } finally {
-        state.inWrite = false;
-      }
-      settleChunk(state, entry);
-      return true;
-    }
-    let syncDone = false;
-    let inThisCall = true;
-    state.inFlightEntries.add(entry);
-    state.inWrite = true;
-    try {
-      state.term.write(entry.chunk, () => {
-        if (inThisCall) {
-          syncDone = true;
-          return;
-        }
-        settleChunk(state, entry);
-        if (!state.flushing) flushQueue(state);
-      });
-    } catch (err) {
-      state.inFlightEntries.delete(entry);
-      throw err;
-    } finally {
-      inThisCall = false;
-      state.inWrite = false;
-    }
-    if (syncDone) settleChunk(state, entry);
-    return true;
-  }
-
-  function flushQueue(state) {
-    if (state.flushing || state.disposed || !state.term) return;
-    state.flushing = true;
-    try {
-      while (!state.manualPaused && state.queue.length > 0 && !state.disposed) {
-        if (!dispatchOneChunk(state)) break;
-      }
-    } finally {
-      state.flushing = false;
-    }
-  }
-
-  function enqueueChunks(state, bytes, onDone) {
-    if (bytes.byteLength === 0) {
-      if (typeof onDone === 'function') onDone();
-      return;
-    }
-    for (let offset = 0; offset < bytes.byteLength; offset += CHUNK_BYTES) {
-      const end = Math.min(bytes.byteLength, offset + CHUNK_BYTES);
-      const isLast = end === bytes.byteLength;
-      const chunk = bytes.subarray(offset, end);
-      state.queue.push({ chunk, onDone: isLast && typeof onDone === 'function' ? onDone : null, settled: false });
-      state.pendingBytes += chunk.byteLength;
-    }
-    if (!state.backpressured && state.pendingBytes >= HIGH_WATER_BYTES) {
-      emitBackpressure(state, true);
-    }
-  }
-
-  function syncPause(state) {
-    if (state.disposed || !state.term) return;
-    if (isRenderPaused(state)) {
-      if ((state.hiddenPaused || state.surfaceHidden) && state.inFlightEntries.size > 0) {
-        for (const entry of Array.from(state.inFlightEntries)) {
-          settleChunk(state, entry);
-        }
-      }
-      if (!state.manualPaused) flushQueue(state);
-      return;
-    }
-    flushQueue(state);
-  }
-
   function handleIncomingData(state, data) {
     if (state.disposed) return;
     const isUser = state.pendingUserInput || state.inPaste;
     state.pendingUserInput = false;
-    notifySet(isUser ? state.inputListeners : state.replyListeners, data);
+    if (isUser) {
+      notifySet(state.inputListeners, data);
+      return;
+    }
+    if (!TERM_QUEUE.shouldAllowReply(state)) return;
+    notifySet(state.replyListeners, data);
   }
 
   function installCustomKeys(state, term) {
@@ -459,6 +363,7 @@
     }
     const sub = coreService.onUserInput(() => { state.pendingUserInput = true; });
     if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    TERM_QUEUE.installWriteGenHook(state, term);
     if (typeof term.onData === 'function') {
       const sub = term.onData((data) => handleIncomingData(state, data));
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
@@ -506,7 +411,7 @@
     state.hiddenPaused = state.doc.visibilityState === 'hidden';
     const onVisibility = () => {
       state.hiddenPaused = state.doc.visibilityState === 'hidden';
-      syncPause(state);
+      TERM_QUEUE.syncPause(state);
       TERM_WEBGL.syncVisibility(state);
     };
     trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
@@ -902,6 +807,7 @@
       searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
+      writeGen: 0, activeWrite: null, chunkMeta: new WeakMap(),
       pendingUserInput: false, inputMode: '', followPaused: false, copyMode: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, sgrMouse: false, modifyOtherKeys: 0,
@@ -918,11 +824,11 @@
     return {
       mount: (el, opts) => mountAdapter(state, el, opts),
       get renderer() { return state.webglAddon ? 'webgl' : 'dom'; },
-      write: (bytes, onDone) => {
+      write: (bytes, onDone, opts) => {
         if (state.disposed) return false;
         if (!state.mounted || !state.term) throw new Error('Terminal adapter is not mounted');
-        enqueueChunks(state, normalizeBytes(bytes, state.win, state.encode), onDone);
-        flushQueue(state);
+        TERM_QUEUE.enqueueChunks(state, normalizeBytes(bytes, state.win, state.encode), onDone, opts);
+        TERM_QUEUE.flushQueue(state);
         return !state.backpressured;
       },
       onUserInput: (cb) => addListener(state, state.inputListeners, cb),
@@ -947,7 +853,7 @@
       setVisible: (visible) => TERM_WEBGL.setVisible(state, visible),
       setSurfaceHidden: (hidden) => {
         TERM_WEBGL.setSurfaceHidden(state, hidden);
-        syncPause(state);
+        TERM_QUEUE.syncPause(state);
       },
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
@@ -964,12 +870,12 @@
       clearScrollback: () => { if (!state.disposed && state.term?.clear) state.term.clear(); },
       resetTerminalModes: () => TERM_PREFS.resetTerminalModes(state),
       getLinkAtEvent: (ev) => (state.getLinkAtEvent ? state.getLinkAtEvent(ev) : null),
-      beginAttach: () => { if (!state.disposed && state.osc52) state.osc52.suppress(); },
+      beginAttach: () => TERM_QUEUE.beginAttach(state),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       blur: () => blurAdapter(state),
-      pause: () => { state.manualPaused = true; syncPause(state); },
-      resume: () => { state.manualPaused = false; syncPause(state); },
+      pause: () => { state.manualPaused = true; TERM_QUEUE.syncPause(state); },
+      resume: () => { state.manualPaused = false; TERM_QUEUE.syncPause(state); },
       dispose: () => disposeAdapter(state),
     };
   }

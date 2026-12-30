@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term.js'].map((file) =>
+const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term-queue.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
@@ -4060,6 +4060,130 @@ test('CT_TERM exposes cursor metrics, cursor/scroll listeners, and scrollToBotto
     assert.equal(cursorHits, cursorBeforeDispose);
     assert.equal(scrollHits, scrollBeforeDispose);
     assert.equal(latestHits, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4566): while hidden or in Chat, five replaced sockets left tmux DA/DECRQM queries
+// inside xterm.js's async WriteBuffer so all six sets of replies fired on the sixth socket, or
+// replay writes ({ suppressReplies: true }) emitted replies.
+test('drops xterm-buffered replies from earlier sockets and from suppressReplies writes', async () => {
+  const env = makeRealXtermEnv();
+  const { window } = env;
+  try {
+    let mountedTerm = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(options) {
+        super(options);
+        mountedTerm = this;
+      }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, Terminal: SpyTerminal });
+    const replies = [];
+    const inputs = [];
+    adapter.onTermReply((d) => replies.push(d));
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(window.document.getElementById('host'), {
+      cols: 80,
+      rows: 24,
+      surfaceHidden: true,
+    });
+    const queries = `${ESC}[c${ESC}[>c${ESC}[?2026$p`;
+    const enc = new TextEncoder();
+    const waitParsed = () => new Promise((resolve) => {
+      const sub = mountedTerm.onWriteParsed(() => {
+        if (mountedTerm._core._writeBuffer._writeBuffer.length === 0) {
+          sub.dispose();
+          resolve();
+        }
+      });
+    });
+
+    const parsedAll = waitParsed();
+    for (let i = 0; i < 5; i += 1) {
+      adapter.beginAttach();
+      adapter.write(enc.encode(queries));
+    }
+    const currentGen = adapter.beginAttach();
+    assert.equal(currentGen, 6);
+    adapter.write(enc.encode(queries));
+    await parsedAll;
+
+    assert.equal(replies.length, 3, 'only the sixth socket queries should emit replies');
+    assert.match(replies[0], /^\u001b\[\?[0-9;]+c$/);
+    assert.match(replies[1], /^\u001b\[>[0-9;]+c$/);
+    assert.match(replies[2], /^\u001b\[\?2026;[0-4]\$y$/);
+    assert.deepEqual(inputs, []);
+
+    // A later query on the same present socket still gets its answer (no count limit or text filter).
+    const parsedSame = waitParsed();
+    adapter.write(enc.encode(queries));
+    await parsedSame;
+    assert.equal(replies.length, 6);
+
+    // Exited-session / replay output suppresses replies even on the present generation.
+    const parsedReplay = waitParsed();
+    adapter.write(enc.encode(queries), undefined, { suppressReplies: true });
+    await parsedReplay;
+    assert.equal(replies.length, 6);
+
+    // Typed and pasted reply-like text on the current socket is never dropped.
+    assert.equal(adapter.paste('?62;4;9;22c'), true);
+    assert.deepEqual(inputs, ['?62;4;9;22c']);
+
+    const origAction = mountedTerm._core._writeBuffer._action;
+    adapter.dispose();
+    assert.notEqual(mountedTerm._core._writeBuffer._action, origAction, 'dispose must restore xterm WriteBuffer._action');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4566): beginAttach did not drop queued output from earlier sockets, left backpressure
+// stuck, fired stale in-flight onDone callbacks, or dropped user input during a stale write.
+test('beginAttach drops stale queued output, clears backpressure, skips stale onDone, and keeps user input', async () => {
+  const env = makeEnv();
+  try {
+    const bp = [];
+    const inputs = [];
+    const replies = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
+    adapter.onUserInput((d) => inputs.push(d));
+    adapter.onTermReply((d) => replies.push(d));
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+
+    // Queue 272 KiB (above 256 KiB high-water) while paused on generation 1.
+    assert.equal(adapter.beginAttach(), 1);
+    adapter.pause();
+    let staleQueuedDone = 0;
+    assert.equal(adapter.write(new Uint8Array(272 * 1024), () => { staleQueuedDone += 1; }), false);
+    assert.deepEqual(bp, [true]);
+
+    // Replacing the socket drops the queued chunks and relieves backpressure immediately.
+    assert.equal(adapter.beginAttach(), 2);
+    assert.deepEqual(bp, [true, false]);
+    adapter.resume();
+    assert.equal(term.writes.length, 0, 'dropped chunks from generation 1 must never reach term.write');
+    assert.equal(staleQueuedDone, 0);
+
+    // An in-flight chunk from generation 2 settles pendingBytes after gen 3 starts, without calling stale onDone.
+    let inFlightDone = 0;
+    adapter.write(new Uint8Array(16 * 1024), () => { inFlightDone += 1; });
+    assert.equal(term.writeCallbacks.length, 1);
+    assert.equal(adapter.beginAttach(), 3);
+    term.writeCallbacks.shift()();
+    assert.equal(inFlightDone, 0);
+
+    // Sync reply emitted during a stale write is dropped, while user input during that write is kept.
+    term.writeReply = `${ESC}[?1;2c`;
+    adapter.write(new Uint8Array(20 * 1024), undefined, { suppressReplies: true });
+    assert.deepEqual(replies, []);
+    term.writeReply = null;
+    term.emitUserInput('typed-during-reconnect');
+    assert.deepEqual(inputs, ['typed-during-reconnect']);
+    adapter.dispose();
   } finally {
     env.cleanup();
   }
