@@ -162,24 +162,25 @@ its process ended without a result in its fix step; its exit status is not known
 # Bugs: the loop takes up a card whose process still runs (a card of another process: a land-branch, or a loop's that
 # outlived it), or misses a card whose worktree is gone too. #7's process runs: its lines, its worktree and a new
 # file there are left as they are, and its issue is not picked. #8's process is gone and so is its worktree: it is
-# blocked with nothing kept, and its issue is picked again, built from the start and landed.
+# blocked with nothing kept, and its issue is given back to drypick().
 t_gonealive() {
-  local alive ended s out c w=c20260101T000000-t-7
-  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; rv_nopush; echo "$GO" > "$STUB/review.1"
+  local alive ended s p w=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   sleep 600 & alive=$!; sleep 0 & ended=$!; wait $ended # sleep: stand-ins for two cards' processes, one alive and one ended
   s=$(p_started $alive)
   gonecard $w 7 $alive "$s"; gonecard c20260101T000000-t-8 8 $ended "$s"
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/$w" && echo mine > "$T/$CASE/cards/$w/u.txt" || fail "no worktree for #7"
-  # loop: only a whole run takes #8 from revive() through a build from the start to landing; its card ends the run's wait
-  out=$(loop run 2>&1) || { kill $alive; fail "run exited non-zero: $out"; }
+  fx_in 'revive ""; rc=$?; drypick "$STUB/issues.json" "$ST" > "$T/$CASE/pick.out"; echo $? > "$T/$CASE/pick.rc"; exit "$rc"'
   kill $alive; wait $alive 2>/dev/null
+  [ "$RC" = 0 ] || fail "revive() exited non-zero ($RC): $(cat "$T/$CASE/run.out")"
   [ "$(st "select(.card == \"$w\") | .step" | tr '\n' ' ')" = "picked worktree start " ] && [ "$(cat "$T/$CASE/cards/$w/u.txt")" = mine ] \
-    && [ -z "$(st "select(.issue == 7 and .card != \"$w\")")" ] && ! grep -qF "$w" <<<"$out" \
-    || fail "the card whose process runs was touched or its issue picked: $(st 'select(.issue == 7)') $out"
-  [ "$(jq -r 'select(.card == "c20260101T000000-t-8" and .step == "blocked") | [.reason, .kept] | @tsv' "$ST/retried.jsonl")" \
-    = "its process was gone: the machine or the loop stopped"$'\t' ] || fail "#8 was not blocked with nothing kept and given back: $(st 'select(.issue == 8)')"
-  c=$(st 'select(.issue == 8 and .step == "landed") | .card')
-  [ -n "$c" ] && [ "$(st "select(.card == \"$c\" and .step == \"worktree\") | .reason")" = "" ] || fail "#8 was not built again from the start: $(st 'select(.issue == 8)') $out"
+    && [ -z "$(st "select(.issue == 7 and .card != \"$w\")")" ] && ! grep -qF "$w" "$T/$CASE/run.out" \
+    || fail "the card whose process runs was touched or its issue picked: $(st 'select(.issue == 7)') $(cat "$T/$CASE/run.out")"
+  grep -qF "card c20260101T000000-t-8 had an open record and its process was gone; it is blocked, its work kept, and issue #8 is given back" "$T/$CASE/run.out" \
+    || fail "revive() did not say it took up #8: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r 'select(.card == "c20260101T000000-t-8" and .step == "blocked") | [.reason, .kept, .retriedAt != null] | @tsv' "$ST/retried.jsonl")" \
+    = "its process was gone: the machine or the loop stopped"$'\t'$'\t'true ] || fail "#8 was not blocked with nothing kept and given back: $(st 'select(.issue == 8)') $(cat "$ST/retried.jsonl" 2>&1)"
+  [ "$(cat "$T/$CASE/pick.rc" 2>/dev/null)" = 0 ] && p=$(cat "$T/$CASE/pick.out") && [ "$p" = 8 ] || fail "#8 was not given back to the pick instead of #7 (pick: '$p')"
 }
 
 # Bug (#3039): a restart stopped three cards; revive() blocked each with GONE, blockstep() counted the three, and the
@@ -221,23 +222,23 @@ t_gonerun() {
 
 # Bug (#466): a card whose process is gone, with no loop running to block it, was open for good: `retry` refused it
 # ("still open") and nothing on the owner's side freed it. retry ends it as a block does, its change kept, then gives
-# the issue back, and the next card of #7, stopped in its review, is built from that kept work.
+# the issue back, and pick() takes #7 again (resuming from that kept work is t_gonetest's).
 t_retrygone() {
-  local ended out c=c20260101T000000-t-7 c2
-  setup "[$(issue 7 2026-01-01)]"; rv_nopush; echo "$GO" > "$STUB/review.1"; echo : > "$STUB/build"
+  local ended out c=c20260101T000000-t-7 c2 n again
+  setup "[$(issue 7 2026-01-01)]"
   sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
   gonecard $c 7 $ended "$(date)" review; wtchange $c
   out=$(loopstdb retry 7 2>&1) || fail "retry of #7, its card's process gone, exited non-zero: $out"
   grep -qF "card $c was open with its process gone; it is blocked, its work kept" <<<"$out" && grep -qF 'issue #7 can be picked again' <<<"$out" \
     || fail "retry did not say it ended the card and gave #7 back: $out"
-  [ "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | [.reason, .kept] | @tsv' "$ST/retried.jsonl")" = "its process was gone: the machine or the loop stopped"$'\t'"kept/$c" ] \
+  [ "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | [.reason, .kept, .retriedAt != null] | @tsv' "$ST/retried.jsonl")" \
+    = "its process was gone: the machine or the loop stopped"$'\t'"kept/$c"$'\t'true ] \
     && [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3)" = a.txt ] || fail "the card was not blocked with its work kept: $(cat "$ST/retried.jsonl" 2>&1)"
-  # loop: only a whole run takes the card retry gave back from its kept patch through a session to landing
-  out=$(loop run 1 2>&1) || fail "the run after the retry exited non-zero: $out"
-  c2=$(st 'select(.issue == 7 and .step == "picked") | .card')
-  [ -n "$c2" ] && [ "$(st 'select(.step == "worktree") | .reason')" = "resumed from the kept patch of card $c: one session, then review" ] \
-    && [ "$(st 'select(.step == "landed") | .card')" = "$c2" ] && [ "$(git -C "$R" show main:a.txt | tr '\n' ' ')" = "one two " ] \
-    || fail "#7 was not picked again from the kept work and landed with it: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $out"
+  fx_in 'locked pick "" "" "$(cat "$STUB/issues.json")" > "$T/$CASE/pick.out"'
+  read -r c2 n again < "$T/$CASE/pick.out"
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$c" ] && [ "$n" = 7 ] && [ "$again" = true ] \
+    && [ "$(st "select(.card == \"$c2\" and .step == \"picked\") | .issue")" = 7 ] \
+    || fail "#7 was not picked again after retry (exit $RC, pick: '$(cat "$T/$CASE/pick.out" 2>/dev/null)'): $(cat "$T/$CASE/run.out") $(st 'select(.issue == 7)')"
 }
 
 # A sleeping host used to make a quiet build look abandoned on the first check after wake.
