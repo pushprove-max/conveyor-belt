@@ -870,7 +870,7 @@ test('per-pane tail-follow stays pinned through streaming and image loads, detac
 });
 
 // Bug it catches (E1/E2/E3): renderQueue() wiped unsaved edits and stole focus on polls/typing;
-// syncAgentState() dropped wasWorking while editing or disconnected so follow-ups never auto-sent;
+// syncAgentState() sent queued follow-ups during reconnect or dropped wasWorking while editing, errored, or reconnecting;
 // capture-phase Escape ignored isComposing and sent /chat/stop or closed queue edit mode.
 test('queue edit survives polls/input, auto-sends after settle during edit or disconnect, and ignores IME Escape', async () => {
   const sent = [];
@@ -948,25 +948,36 @@ test('queue edit survives polls/input, auto-sends after settle during edit or di
     assert.equal(sent.length, 1, 'saving queue edit after settle must auto-send once');
     assert.equal(sent[0].text, 'Edited unsaved');
 
-    // E2 (disconnect): queue while working, drop socket, settle while disconnected, reconnect -> sends once.
+    // E2 (disconnect/error): queue while working, poll during WS error and 1006 reconnect, then reconnect -> sends once.
+    const chatPollCount = () => page.calls.filter((c) => String(c.url).includes('/chat?')).length;
+    const sbarState = doc.getElementById('sbar-state');
     adapters[0].emitProgramStatus({ state: 'working' });
     await settle();
     input.value = 'After reconnect';
     input.dispatchEvent(new w.Event('input', { bubbles: true }));
     doc.querySelector('.chat-submit-btn').click();
     await settle();
+    sockets[0].dispatchEvent(new Event('error'));
+    assert.equal(sbarState.textContent, 'Error', 'WS error must move entry into error state');
+    const pollsBeforeError = chatPollCount();
+    timers.flush(5000);
+    await settle();
+    await settle();
+    assert.ok(chatPollCount() > pollsBeforeError, 'idle poll must run syncAgentState while errored');
+    assert.equal(sent.length, 1, 'must not auto-send while errored');
     sockets[0].close(1006, 'drop');
+    assert.equal(sbarState.textContent, 'Reconnecting…', '1006 drop while unlocked must enter reconnecting state');
     session.agentState = 'done';
-    timers.flush(1500);
     await settle();
     await settle();
-    assert.equal(sent.length, 1, 'must not auto-send while disconnected');
-    if (sockets.length < 2) {
-      timers.flush(30000);
-      await settle();
-      await settle();
-    }
+    const pollsBeforeDrop = chatPollCount();
+    timers.flush(5000);
+    await settle();
+    await settle();
+    assert.ok(chatPollCount() > pollsBeforeDrop, 'idle poll must run syncAgentState while reconnecting');
     assert.ok(sockets[1], 'reconnect timer must open a replacement socket');
+    assert.equal(sockets[1].readyState, 0, 'replacement socket must still be connecting before open()');
+    assert.equal(sent.length, 1, 'must not auto-send while reconnecting before replacement socket opens');
     sockets[1].open();
     adapters[0].emitProgramStatus({ state: 'done' });
     await settle();

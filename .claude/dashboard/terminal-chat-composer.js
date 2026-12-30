@@ -610,7 +610,8 @@
       const c = entry.chat.composer;
       const st = agentStateOf(entry);
       const working = isWorkingState(st);
-      const canSettleSend = c.wasWorking && isSettledState(st) && entry.status !== 'disconnected' && entry.status !== 'error';
+      const canSettleSend = c.wasWorking && isSettledState(st)
+        && entry.status !== 'disconnected' && entry.status !== 'error' && entry.status !== 'connecting';
       if (canSettleSend && c.queued && !c.queued.editing && !c.sendingQueued && !c.sending && isSessionWritable(entry)) {
         c.wasWorking = false;
         dispatchQueued(entry);
