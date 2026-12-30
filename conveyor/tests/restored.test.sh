@@ -493,6 +493,25 @@ t_boardterminalrules() {
   [ "$RC" = 0 ] || fail "Board terminal card rules: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: cards editing usage limit readers got no limit-readings area rule.
+t_limitreadingsrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the limit reader area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/limit-readings.md") && [ -n "$expected" ] || exit 1
+    for path in .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_pricing.py \
+      .claude/scripts/dashboard_limit_probes.py .claude/scripts/dashboard_limit_requests.py \
+      .claude/scripts/dashboard_limit_usage.py; do
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive limit-readings.md"; exit 1; }
+    done
+    snap=$(cardrules "{\"title\":\"Edit conveyor/pylib/snapshot/panels_hist.py\"}") &&
+      state=$(cat "$MAIN/.conveyor/rules/records-state.md") &&
+      [[ $snap == *"$state"* && $snap != *"$expected"* ]] ||
+      { echo "panels_hist.py did not keep records-state.md without limit-readings.md"; exit 1; }'
+  [ "$RC" = 0 ] || fail "Limit reader card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no
 # file there, so an issue that quotes a log's tests/test_b.py got the area rule of conveyor/tests/*, though main has no
 # conveyor/tests/test_b.py. A path that names a file under the cut folders (panels/board.js) still gets its rule.
