@@ -361,4 +361,82 @@ jq -cn --arg c 'grep -rn x .' --arg d "$T/p" --arg sid "$sid" '{tool_input: {com
 if [ "$rc_dot" = 2 ] && grep -qF 'unbounded path: .' "$T/err"; then echo 'ok   #4046 grep -rn x . blocked'
 elif [ "$rc_dot" = 0 ] && jq -e '.hookSpecificOutput.permissionDecisionReason | contains("unbounded path (.)")' "$T/out" >/dev/null; then echo 'ok   #4046 grep -rn x . rewritten as unbounded'
 else echo "FAIL #4046 grep -rn x . (exit $rc_dot, out: $(cat "$T/out"), err: $(cat "$T/err"))"; FAIL=1; fi
+# Bug (#4536): a card command with no file operand waited forever on a terminal or open pipe stdin.
+echo '{}' > "$pack"
+printf 'from-file\n' > "$T/stdin.txt"
+# Run <cmd> with stdin kept open as a pipe and as a PTY; fail if it blocks past 5 s or exits non-zero.
+check_open_stdin() { # <label> <wrapped-command> <want-rc>
+  python3 - "$1" "$2" "$3" "$T/p" "$T" <<'PY'
+import os, pty, subprocess, sys
+label, cmd, want_rc, cwd, tmp = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+env = {**os.environ, "TMPDIR": tmp, "CONVEYOR_BRIEFS": tmp}
+for kind in ("pipe", "pty"):
+    if kind == "pipe":
+        r, w = os.pipe()
+        extra = {}
+    else:
+        w, r = pty.openpty()
+        extra = {"start_new_session": True}
+    try:
+        p = subprocess.run(["bash", "-c", cmd], cwd=cwd, env=env, stdin=r, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, **extra)
+    except subprocess.TimeoutExpired:
+        print(f"FAIL #4536 {label} ({kind} stdin): command hung waiting for input")
+        sys.exit(1)
+    finally:
+        os.close(r)
+        os.close(w)
+    if p.returncode != want_rc:
+        print(f"FAIL #4536 {label} ({kind} stdin): exit {p.returncode}, wanted {want_rc}, out={p.stdout!r}, err={p.stderr!r}")
+        sys.exit(1)
+PY
+}
+tail_cmd='tail -n 20 $(ls /nothing 2>/dev/null) || true'
+for mode in wrapped whole nopack; do
+  [ "$mode" = nopack ] && rm -f "$pack" || echo '{}' > "$pack"
+  whole=0; [ "$mode" = whole ] && whole=1
+  if run_hook "$tail_cmd" CONVEYOR_CARD=c1 CONVEYOR_WHOLE="$whole" CONVEYOR_DEADLINE='' &&
+    wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' "$T/out") &&
+    [[ $wrapped == $'exec < /dev/null\n'* ]] &&
+    jq -e '(.hookSpecificOutput.additionalContext // "") == "" and (.hookSpecificOutput.permissionDecisionReason // "") == ""' "$T/out" >/dev/null &&
+    check_open_stdin "tail $mode" "$wrapped" 0; then
+    echo "ok   #4536 tail $mode ends immediately on pipe and pty"
+  else echo "FAIL #4536 tail $mode (out: $(cat "$T/out"), err: $(cat "$T/err"))"; FAIL=1; fi
+done
+echo '{}' > "$pack"
+check_io() { # <whole> <cmd> <want>
+  local got='' wrapped
+  if run_hook "$2" CONVEYOR_CARD=c1 CONVEYOR_WHOLE="$1" CONVEYOR_DEADLINE='' &&
+    wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' "$T/out") &&
+    [[ $wrapped == $'exec < /dev/null\n'* ]] &&
+    got=$(cd "$T/p" && TMPDIR="$T" CONVEYOR_BRIEFS="$T" bash -c "$wrapped") &&
+    [ "$got" = "$3" ]; then
+    echo "ok   #4536 whole=$1 $2"
+  else echo "FAIL #4536 whole=$1 $2 (got: ${got-}, want: $3, out: $(cat "$T/out"))"; FAIL=1; fi
+}
+for whole in 0 1; do
+  check_io "$whole" "printf 'a\n' | cat" a
+  check_io "$whole" "$(printf "cat <<'X'\nhello\nX")" hello
+  check_io "$whole" "cat < '$T/stdin.txt'" from-file
+done
+# Unwrapped cd (CONVEYOR_WHOLE=1) still leaves the shell in docs.
+if run_hook 'cd docs' CONVEYOR_CARD=c1 CONVEYOR_WHOLE=1 CONVEYOR_DEADLINE='' &&
+  wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' "$T/out") &&
+  [[ $wrapped == $'exec < /dev/null\n'* ]] &&
+  (cd "$T/p" && eval "$wrapped" && [[ $PWD == "$T/p/docs" ]]); then
+  echo 'ok   #4536 unwrapped cd docs keeps cwd'
+else echo "FAIL #4536 unwrapped cd docs (out: $(cat "$T/out"))"; FAIL=1; fi
+# Early search.sh rewrite (rg -f - with no pack) also starts with exec < /dev/null and ends immediately on open stdin.
+rm -f "$pack"
+if run_hook 'rg -f -' CONVEYOR_CARD=c1 CONVEYOR_WHOLE=0 CONVEYOR_DEADLINE='' &&
+  wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' "$T/out") &&
+  [[ $wrapped == $'exec < /dev/null\n( set -o pipefail;'* ]] &&
+  check_open_stdin 'rg -f -' "$wrapped" 1; then
+  echo 'ok   #4536 search rewrite closes stdin'
+else echo "FAIL #4536 search rewrite (out: $(cat "$T/out"), err: $(cat "$T/err"))"; FAIL=1; fi
+echo '{}' > "$pack"
+# Outside a card session, commands are not rewritten with exec < /dev/null.
+if run_hook "cat '$T/stdin.txt'" CONVEYOR_CARD='' CONVEYOR_DEADLINE='' &&
+  ! grep -qF 'exec < /dev/null' "$T/out"; then
+  echo 'ok   #4536 non-card session unchanged'
+else echo "FAIL #4536 non-card session was rewritten (out: $(cat "$T/out"))"; FAIL=1; fi
 exit $FAIL

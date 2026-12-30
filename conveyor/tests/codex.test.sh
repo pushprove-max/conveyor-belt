@@ -128,11 +128,12 @@ EOF
   g=$(cat "$STUB/cx-guard")
   grep -qx 'Bash rc=2 out= err=BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "the call Bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
-  grep -qxF "Bash rc=0 out=$(jq -cn --arg c "( set -o pipefail; { 'rg' 'two' '$wt'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
+  grep -qxF "Bash rc=0 out=$(jq -cn --arg c $'exec < /dev/null\n'"( set -o pipefail; { 'rg' 'two' '$wt'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: {command: $c}}}') err=" <<<"$g" \
     || fail "an unbounded search was not rewritten as the guard rewrites it: $g"
-  grep -qx 'Bash rc=0 out= err=' <<<"$g" && grep -q '^spawn_agent rc=2 out= err=conveyor: the tool spawn_agent is not one a card session may use' <<<"$g" \
-    || fail "an allowed command was refused, or a subagent let through: $g"
+  grep -qxF "Bash rc=0 out=$(jq -cn --arg c $'exec < /dev/null\ncat a.txt' \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: {command: $c}}}') err=" <<<"$g" && grep -q '^spawn_agent rc=2 out= err=conveyor: the tool spawn_agent is not one a card session may use' <<<"$g" \
+    || fail "an allowed command was refused or lacked exec < /dev/null, or a subagent let through: $g"
   grep -qx 'apply_patch rc=0 out= err=' <<<"$g" \
     && grep -qx "apply_patch rc=2 out= err=BLOCKED: adding a new dependency ('leftpad' in NEW file $wt/package.json) requires the owner's explicit approval first." <<<"$g" \
     || fail "apply_patch was not screened file by file: $g"

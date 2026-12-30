@@ -348,4 +348,6 @@ Instead: stop running tests; report what you found and what is not verified." >&
 Instead: name the cases or test files you changed since it ran." >&2; guard_refuse changed-already-ran; }
   fi
 fi
+# Close stdin for card commands so a tool without a file never waits on a terminal (#4536).
+[ -z "${CONVEYOR_CARD:-}" ] || CMD=$'exec < /dev/null\n'"$CMD"
 return 0

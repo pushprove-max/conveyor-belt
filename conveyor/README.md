@@ -2131,6 +2131,11 @@ cannot read `env`'s options or `env -S` text: an unknown or ambiguous `env` opti
 rewrite `env`'s options, and unreadable `env -S` text refuses it and tells you to write the command without `-S`, even
 when cases or files are named.
 
+Every command in a card session starts with `exec < /dev/null`, so a command with no file argument does not wait on a
+terminal or an open pipe. This applies to each agent program and also to commands that the guard does not shorten.
+Pipes, here-documents and `<` redirections inside the command still supply input to their own commands. The exit code,
+output and working folder do not change, and the guard adds no refusal or message.
+
 ### The session test budget
 
 A card's build or fix session has a test-time budget: the pack's `test.sessionBudget`, in CPU seconds (default
