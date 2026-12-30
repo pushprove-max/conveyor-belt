@@ -56,6 +56,7 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
       w.eval(read('parts/ct-term-search.js'));
       w.eval(read('parts/ct-term-links.js'));
       w.eval(read('parts/ct-term-prefs.js'));
+      w.eval(read('parts/ct-term-webgl.js'));
       w.eval(read('parts/ct-term.js'));
     },
   });
@@ -70,6 +71,62 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
     await settle();
     await settle();
     assert.equal(activations, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504): switching desktop tabs failed to notify the adapter of visibility changes,
+// preventing idle WebGL disposal and reveal reattachment, or closed the WebSocket when recycling WebGL.
+test('switching desktop tabs recycles hidden WebGL after 30 s and reattaches on reveal without closing WebSocket', async () => {
+  let timers;
+  let activations = 0;
+  let disposals = 0;
+  const page = await bootLayoutPage({
+    sessions: ['first', 'second'].map(id => ({ id, kind: 'shell-local', label: id })),
+    setup(w) {
+      timers = installFakeTimers(w);
+      w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+      w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+      w.requestAnimationFrame = () => 1;
+      w.cancelAnimationFrame = () => {};
+      w.eval(read('vendor/xterm/xterm.js'));
+      w.WebglAddon = { WebglAddon: class {
+        activate() { activations += 1; }
+        dispose() { disposals += 1; }
+      } };
+      w.eval(read('parts/ct-term-osc52.js'));
+      w.eval(read('parts/ct-term-search.js'));
+      w.eval(read('parts/ct-term-links.js'));
+      w.eval(read('parts/ct-term-prefs.js'));
+      w.eval(read('parts/ct-term-webgl.js'));
+      w.eval(read('parts/ct-term.js'));
+    },
+  });
+  try {
+    page.doc.querySelector('#srail-list [data-session-id="first"]').click();
+    await settle();
+    await settle();
+    page.sockets[0].open();
+    assert.equal(activations, 1);
+    assert.equal(disposals, 0);
+
+    page.doc.querySelector('#srail-list [data-session-id="second"]').click();
+    await settle();
+    await settle();
+    assert.equal(activations, 2);
+    assert.equal(disposals, 0);
+
+    timers.flush(30_000);
+    assert.equal(disposals, 1, 'hidden first tab must release WebGL after 30 s');
+    assert.equal(page.sockets[0].readyState, 1, 'WebSocket must stay open after WebGL disposal');
+
+    page.doc.querySelector('#srail-list [data-session-id="first"]').click();
+    await settle();
+    await settle();
+    assert.equal(activations, 3, 'revealing first tab must reattach WebGL');
+    assert.equal(page.sockets[0].readyState, 1);
+    assert.equal(page.sockets.length, 2, 'reveal must not reopen a new WebSocket');
   } finally {
     page.close();
   }

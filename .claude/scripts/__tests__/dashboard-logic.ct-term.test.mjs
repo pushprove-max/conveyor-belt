@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term.js'].map((file) =>
+const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
@@ -2115,6 +2115,213 @@ test('WebglAddon onContextLoss disposes addon and listener once and does not dou
     assert.equal(webgls[0].disposeCalls, 1);
     assert.equal(webgls.length, 1);
     assert.equal(env.terms[0].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+function makeSpyWebglClass(instances, opts = {}) {
+  return class SpyWebglAddon {
+    constructor() {
+      this.id = instances.length;
+      this.activated = false;
+      this.disposeCalls = 0;
+      this.subDisposed = 0;
+      this.lossListeners = new Set();
+      this.fireLoss = null;
+      instances.push(this);
+      if (opts.shouldThrow && opts.shouldThrow(this.id)) throw new Error('webgl retry failed');
+    }
+    onContextLoss(cb) {
+      this.lossListeners.add(cb);
+      this.fireLoss = cb;
+      return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+    }
+    activate(t) {
+      this.activated = Boolean(t);
+      if (opts.throwOnActivate && opts.throwOnActivate(this.id)) throw new Error('webgl activate failed');
+    }
+    dispose() { this.disposeCalls += 1; }
+  };
+}
+
+function fireByDelay(env, ms) {
+  let count = 0;
+  for (const [id, entry] of Array.from(env.timers.entries())) {
+    if (entry.ms === ms) {
+      env.timers.delete(id);
+      entry.fn();
+      count += 1;
+    }
+  }
+  return count;
+}
+
+// Bug it catches (#4504): hidden desktop tabs kept WebGL contexts past 30 s, failed to cancel eviction
+// on early reveal, or lost scrollback / failed to reattach WebGL when revealed or on visibilitychange.
+test('hidden desktop tab disposes WebGL after 30 s, cancels on early reveal, and reattaches preserving terminal', async () => {
+  const env = makeEnv();
+  try {
+    const webgls = [];
+    const WebglAddon = makeSpyWebglClass(webgls);
+    const adapter = env.makeAdapter({ WebglAddon });
+    await adapter.mount(env.host);
+    fireByDelay(env, 1000); // Drain OSC 52 attach suppression timer so remaining timers are WebGL only.
+    const term = env.terms[0];
+    adapter.write('keep scrollback');
+    assert.equal(adapter.renderer, 'webgl');
+
+    adapter.setVisible(false);
+    assert.equal(webgls[0].disposeCalls, 0);
+    assert.deepEqual([...env.timers.values()].map((t) => t.ms), [30_000]);
+
+    // Revealing before 30 s cancels the idle timer and keeps the existing context alive.
+    adapter.setVisible(true);
+    assert.equal(env.timers.size, 0);
+    assert.equal(webgls.length, 1);
+
+    // Hiding for 30 s disposes WebGL without disposing the terminal or clearing scrollback.
+    adapter.setVisible(false);
+    assert.equal(fireByDelay(env, 30_000), 1);
+    assert.equal(adapter.renderer, 'dom');
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(term.disposed, false);
+    assert.equal(term.writes.length, 1);
+
+    // Revealing reattaches a fresh WebGL addon on the same terminal instance.
+    adapter.setVisible(true);
+    assert.equal(adapter.renderer, 'webgl');
+    assert.equal(webgls.length, 2);
+    assert.equal(env.terms.length, 1);
+
+    // Document visibilitychange hidden -> 30 s -> visible follows the same recycle cycle.
+    env.setVisibility('hidden');
+    assert.equal(fireByDelay(env, 30_000), 1);
+    assert.equal(adapter.renderer, 'dom');
+    assert.equal(webgls[1].disposeCalls, 1);
+    env.setVisibility('visible');
+    assert.equal(adapter.renderer, 'webgl');
+    assert.equal(webgls.length, 3);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4504): opening more than 4 desktop tabs did not evict the least recently used hidden
+// WebGL context first, or evicted a visible tab / stale recency order after a reveal.
+test('LRU eviction releases the least recently used hidden WebGL context above 4 and spares visible tabs', async () => {
+  const env = makeEnv();
+  try {
+    const webgls = [];
+    const WebglAddon = makeSpyWebglClass(webgls);
+    const tabs = [];
+    for (let i = 0; i < 4; i += 1) {
+      const a = env.makeAdapter({ WebglAddon });
+      await a.mount(env.host);
+      a.setVisible(false);
+      tabs.push(a);
+    }
+    assert.equal(tabs.filter((a) => a.renderer === 'webgl').length, 4);
+
+    // Refresh tab 0 then return to tab 3 so tab 1 becomes the least recently used hidden context.
+    // Switching the browser tab hidden and visible within 30 s must not scramble hidden LRU order.
+    tabs[0].setVisible(true);
+    tabs[3].setVisible(true);
+    tabs[0].setVisible(false);
+    env.setVisibility('hidden');
+    env.setVisibility('visible');
+
+    const tab4 = env.makeAdapter({ WebglAddon });
+    await tab4.mount(env.host);
+    tabs.push(tab4);
+    assert.equal(tabs[1].renderer, 'dom', 'oldest hidden tab 1 must be evicted first');
+    assert.equal(tabs[0].renderer, 'webgl', 'recently revealed tab 0 must stay warm');
+    assert.equal(tabs[2].renderer, 'webgl');
+    assert.equal(tabs[3].renderer, 'webgl');
+    assert.equal(tabs[4].renderer, 'webgl');
+
+    // Revealing tab 1 reattaches it by evicting the next LRU hidden tab (tab 2), never visible tab 4.
+    tabs[1].setVisible(true);
+    assert.equal(tabs[1].renderer, 'webgl');
+    assert.equal(tabs[2].renderer, 'dom');
+    assert.equal(tabs[4].renderer, 'webgl');
+
+    // Coarse-pointer (webgl: false) never constructs WebglAddon even when revealed.
+    const coarse = env.makeAdapter({ WebglAddon });
+    const beforeCount = webgls.length;
+    await coarse.mount(env.host, { webgl: false });
+    coarse.setVisible(false);
+    coarse.setVisible(true);
+    assert.equal(coarse.renderer, 'dom');
+    assert.equal(webgls.length, beforeCount);
+
+    for (const a of tabs) a.dispose();
+    coarse.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4504): onContextLoss retried immediately or more than once, or failed to fall back
+// permanently to DOM when the retry threw or the replacement context was lost.
+test('onContextLoss retries once after 100 ms and latches DOM on retry throw or second loss', async () => {
+  const env = makeEnv();
+  try {
+    // Case 1: retry succeeds after 100 ms, then a second loss latches DOM permanently.
+    const webgls = [];
+    const a1 = env.makeAdapter({ WebglAddon: makeSpyWebglClass(webgls) });
+    await a1.mount(env.host);
+    fireByDelay(env, 1000); // Drain OSC 52 attach suppression timer so remaining timers are WebGL only.
+    webgls[0].fireLoss();
+    assert.equal(a1.renderer, 'dom');
+    assert.equal(webgls.length, 1);
+    assert.deepEqual([...env.timers.values()].map((t) => t.ms), [100]);
+    assert.equal(fireByDelay(env, 100), 1);
+    assert.equal(a1.renderer, 'webgl');
+    assert.equal(webgls.length, 2);
+
+    webgls[1].fireLoss();
+    assert.equal(a1.renderer, 'dom');
+    assert.equal(env.timers.size, 0, 'second loss must not schedule another retry');
+    a1.setVisible(false);
+    a1.setVisible(true);
+    assert.equal(a1.renderer, 'dom', 'latched DOM fallback must persist across reveal');
+    assert.equal(webgls.length, 2);
+    a1.dispose();
+
+    // Case 2: retry constructor throws -> latched DOM fallback persists across reveal.
+    const failWebgls = [];
+    const a2 = env.makeAdapter({ WebglAddon: makeSpyWebglClass(failWebgls, { shouldThrow: (id) => id === 1 }) });
+    await a2.mount(env.host);
+    failWebgls[0].fireLoss();
+    assert.equal(fireByDelay(env, 100), 1);
+    assert.equal(a2.renderer, 'dom');
+    assert.equal(failWebgls.length, 2);
+    a2.setVisible(false);
+    a2.setVisible(true);
+    assert.equal(a2.renderer, 'dom');
+    assert.equal(failWebgls.length, 2);
+    a2.dispose();
+
+    // Case 3: context loss while hidden does not attach until revealed, then spends the one retry.
+    const hidWebgls = [];
+    const a3 = env.makeAdapter({ WebglAddon: makeSpyWebglClass(hidWebgls) });
+    await a3.mount(env.host);
+    fireByDelay(env, 1000); // Drain OSC 52 attach suppression timer so remaining timers are WebGL only.
+    a3.setVisible(false);
+    hidWebgls[0].fireLoss();
+    assert.equal(fireByDelay(env, 100), 1);
+    assert.equal(a3.renderer, 'dom', 'must not attach WebGL while hidden');
+    assert.equal(hidWebgls.length, 1);
+    a3.setVisible(true);
+    assert.equal(a3.renderer, 'webgl');
+    assert.equal(hidWebgls.length, 2);
+    hidWebgls[1].fireLoss();
+    assert.equal(a3.renderer, 'dom');
+    assert.equal(env.timers.size, 0);
+    a3.dispose();
   } finally {
     env.cleanup();
   }

@@ -299,6 +299,7 @@ async function bootRealTerminal(origin, width = 1280) {
   w.eval(read('terminal-touchselect.js'));
   w.eval(read('parts/ct-term-links.js'));
   w.eval(read('parts/ct-term-prefs.js'));
+  w.eval(read('parts/ct-term-webgl.js'));
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
   const fakeCore = makeXtermCoreFake(w.document, adapters);

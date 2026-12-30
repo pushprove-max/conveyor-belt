@@ -306,7 +306,11 @@ shows the host name, **remote** or **local**.
   edges (using `CSI H` and `CSI F` when Kitty flags are active), and `Cmd+Up` and `Cmd+Down` scroll to the top or
   bottom of scrollback.
 - When touch is the main way you point, the browser draws terminal text without WebGL. If a mouse is the main
-  pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
+  pointer, the terminal uses WebGL when available, even on a laptop with a touch screen. On desktop, a hidden tab
+  releases its WebGL renderer after 30 seconds, and when more than four desktop tabs hold WebGL contexts the least
+  recently used hidden contexts are released first. Revealing the tab reattaches WebGL without closing its connection
+  or clearing scrollback. If a WebGL context is lost, Conveyor retries once after 100 ms and falls back to the DOM
+  renderer if the retry fails or the replacement context is lost.
 - When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the
   last size change.
 - If the terminal is visible and unlocked when you turn your phone, the Board checks the next 15 seconds.

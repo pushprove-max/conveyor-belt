@@ -423,6 +423,26 @@
     });
   }
 
+  function syncPaneVisibility(ctx, updatePaneHead) {
+    const { els, state } = ctx;
+    const split = state.splitIds;
+    const zoomed = split && state.splitZoomId && split.includes(state.splitZoomId) ? state.splitZoomId : null;
+    if (state.splitZoomId && !zoomed) state.splitZoomId = null;
+    els.shell.classList.toggle('split-mode', Boolean(split));
+    for (const [sid, entry] of state.tabs.entries()) {
+      const isFirst = Boolean(split && split[0] === sid);
+      const isSecond = Boolean(split && split[1] === sid);
+      const hidden = split ? (zoomed ? sid !== zoomed : !(isFirst || isSecond)) : sid !== state.activeId;
+      entry.pane.hidden = hidden;
+      entry.pane.classList.toggle('pane-first', isFirst);
+      entry.pane.classList.toggle('pane-second', isSecond);
+      entry.pane.classList.toggle('pane-focused', Boolean(split && sid === state.activeId));
+      if (entry.adapter && typeof entry.adapter.setVisible === 'function') entry.adapter.setVisible(!hidden);
+      updatePaneHead(entry);
+    }
+    syncLayout(ctx);
+  }
+
   function resetForExit(ctx) {
     if (ctx.split.drag) {
       cancelDragRaf(ctx.split.drag);
@@ -453,6 +473,7 @@
     syncLayout(ctx);
     return {
       syncLayout: () => syncLayout(ctx),
+      syncPaneVisibility: (updatePaneHead) => syncPaneVisibility(ctx, updatePaneHead),
       ensurePaneControls: (entry) => ensurePaneControls(ctx, entry),
       getRatio: () => ctx.split.ratio,
       getOrientation: () => ctx.split.orientation,

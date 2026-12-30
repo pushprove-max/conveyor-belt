@@ -307,24 +307,12 @@
   }
 
   function syncPaneVisibility() {
-    const split = state.splitIds;
-    const zoomed = split && state.splitZoomId && split.includes(state.splitZoomId) ? state.splitZoomId : null;
-    if (state.splitZoomId && !zoomed) state.splitZoomId = null;
-    els.shell.classList.toggle('split-mode', Boolean(split));
-    for (const [sid, entry] of state.tabs.entries()) {
-      const isFirst = Boolean(split && split[0] === sid);
-      const isSecond = Boolean(split && split[1] === sid);
-      entry.pane.hidden = split ? (zoomed ? sid !== zoomed : !(isFirst || isSecond)) : sid !== state.activeId;
-      entry.pane.classList.toggle('pane-first', isFirst);
-      entry.pane.classList.toggle('pane-second', isSecond);
-      entry.pane.classList.toggle('pane-focused', Boolean(split && sid === state.activeId));
-      updatePaneHead(entry);
-    }
-    if (termSplit) termSplit.syncLayout();
+    if (termSplit) termSplit.syncPaneVisibility(updatePaneHead);
   }
 
   function bindMountedAdapter(entry, adapter, dims) {
     entry.adapter = adapter;
+    if (typeof adapter.setVisible === 'function') adapter.setVisible(isEntryVisible(entry));
     entry.cols = dims.cols;
     entry.rows = dims.rows;
     entry.inputUnsub = adapter.onUserInput((data) => {
@@ -359,6 +347,7 @@
       try {
         dims = await adapter.mount(entry.canvas, {
           webgl: !window.DASH_TERM_UI.isCoarsePointer(window),
+          visible: isEntryVisible(entry),
           terminalOptions: termChrome.mountOptions(entry),
           inputMode: termUi.desiredInputMode(entry.id),
         });

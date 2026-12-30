@@ -29,6 +29,7 @@
   const TERM_OSC52 = window.CT_TERM_OSC52;
   const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
   const TERM_SEARCH = window.CT_TERM_SEARCH;
+  const TERM_WEBGL = window.CT_TERM_WEBGL;
   const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
   const IMAGE_OPTIONS = Object.freeze({
     storageLimit: 64,
@@ -470,17 +471,9 @@
     const onVisibility = () => {
       state.hiddenPaused = state.doc.visibilityState === 'hidden';
       syncPause(state);
+      TERM_WEBGL.syncVisibility(state);
     };
     trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
-  }
-
-  function disposeWebgl(state) {
-    const sub = state.webglLossSub;
-    state.webglLossSub = null;
-    disposeOne(sub);
-    const addon = state.webglAddon;
-    state.webglAddon = null;
-    disposeOne(addon);
   }
 
   function disposeOne(obj) {
@@ -496,7 +489,7 @@
       }
     }
     for (const sub of state.disposables.splice(0)) disposeOne(sub);
-    disposeWebgl(state);
+    TERM_WEBGL.dispose(state);
     disposeOne(imageAddon);
     TERM_SEARCH.disposeSearchResults(state);
     if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
@@ -555,21 +548,6 @@
     } catch {
       disposeOne(candidate);
       return null;
-    }
-  }
-
-  function loadWebglAddon(state, term, WebglAddon) {
-    if (!WebglAddon) return;
-    try {
-      const addon = new WebglAddon();
-      state.webglAddon = addon;
-      if (typeof addon.onContextLoss === 'function') {
-        const sub = addon.onContextLoss(() => disposeWebgl(state));
-        if (sub && typeof sub.dispose === 'function') state.webglLossSub = sub;
-      }
-      loadAddon(term, addon);
-    } catch {
-      disposeWebgl(state);
     }
   }
 
@@ -662,12 +640,13 @@
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
       window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl);
-      if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
       state.term = term;
+      TERM_WEBGL.init(state, runtime.WebglAddon, opts, { loadAddon, disposeOne });
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
+      TERM_WEBGL.syncVisibility(state);
       if (state.osc52) state.osc52.suppress();
       return dims;
     } catch (err) {
@@ -873,7 +852,11 @@
       onPasteShortcut: deps && typeof deps.onPasteShortcut === 'function' ? deps.onPasteShortcut : null,
       onCopySelection: deps && typeof deps.onCopySelection === 'function' ? deps.onCopySelection : null,
       onNotice: deps && typeof deps.onNotice === 'function' ? deps.onNotice : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null,
+      webglAddon: null, webglLossSub: null, webglCtor: null, webglHelpers: null,
+      webglEnabled: false, webglDisabled: false, webglRetried: false,
+      webglIdleTimer: null, webglRetryTimer: null, webglLastUsed: 0, paneVisible: true,
+      searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false, inputMode: '',
@@ -909,6 +892,7 @@
       setTheme: (theme) => setThemeAdapter(state, theme),
       setFontSize: (size) => setFontSizeAdapter(state, size),
       setInputMode: (mode) => applyInputMode(state, mode),
+      setVisible: (visible) => TERM_WEBGL.setVisible(state, visible),
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
