@@ -372,5 +372,237 @@ class KindsMaxContract(unittest.TestCase):
             _read_kinds_max('const KINDS_MAX = 20;\nconst KINDS_MAX = 20;')
 
 
+class TestRuleRefusalTextsContract(unittest.TestCase):
+    # Bug it catches (F1): TESTSKIPBAD or SOLOBAD drifted or disappeared across Python (pylib/control/rules.py),
+    # shell (conveyor/lib/control.sh), or the browser (parts/rules-suite.js and parts/rules-presets.js), or the
+    # browser's preset kept reasons dropped the final sentence or duplicated the texts instead of reusing rules-suite's.
+    def test_refusal_texts_match_across_python_shell_and_browser(self):
+        rules_py = importlib.import_module('pylib.control.rules')
+        presets_py = importlib.import_module('pylib.control.presets')
+        py_skip = getattr(rules_py, 'TESTSKIPBAD', None)
+        py_solo = getattr(rules_py, 'SOLOBAD', None)
+        self.assertTrue(isinstance(py_skip, str) and py_skip, 'pylib.control.rules.TESTSKIPBAD missing or empty')
+        self.assertTrue(isinstance(py_solo, str) and py_solo, 'pylib.control.rules.SOLOBAD missing or empty')
+
+        # Read both texts and check testrulesbad() directly from conveyor/lib/control.sh in bash.
+        sh_script = (
+            'HERE="$1"; CODE="$1"; unset TESTSKIPBAD SOLOBAD; '
+            'source "$1/lib/control.sh" >/dev/null || exit 10; '
+            '[ "${TESTSKIPBAD+x}" = x ] && [ -n "$TESTSKIPBAD" ] || { echo "missing TESTSKIPBAD" >&2; exit 11; }; '
+            '[ "${SOLOBAD+x}" = x ] && [ -n "$SOLOBAD" ] || { echo "missing SOLOBAD" >&2; exit 12; }; '
+            'jq -nc --arg skip "$TESTSKIPBAD" --arg solo "$SOLOBAD" '
+            '--arg rSkip "$(testrulesbad \'{"rules":{"testskip":true,"teststeponly":true}}\')" '
+            '--arg rSolo "$(testrulesbad \'{"rules":{"teststep":"solo","teststeponly":true}}\')" '
+            '--arg rBoth "$(testrulesbad \'{"rules":{"testskip":true,"teststep":"solo","teststeponly":true}}\')" '
+            '--arg rOk "$(testrulesbad \'{"rules":{"testskip":false,"teststep":"on","teststeponly":true}}\')" '
+            '\'{TESTSKIPBAD: $skip, SOLOBAD: $solo, rSkip: $rSkip, rSolo: $rSolo, rBoth: $rBoth, rOk: $rOk}\''
+        )
+        sh_proc = subprocess.run(['bash', '-c', sh_script, '_', CONVEYOR], text=True, capture_output=True, check=False)
+        self.assertEqual(sh_proc.returncode, 0, f'shell refusal read failed: {sh_proc.stderr}')
+        sh_data = json.loads(sh_proc.stdout)
+        self.assertEqual(sh_data['TESTSKIPBAD'], py_skip)
+        self.assertEqual(sh_data['SOLOBAD'], py_solo)
+
+        # Verify Python and shell refuse the exact same rule combinations with the full texts.
+        skip_rec = {'rules': {'testskip': True, 'teststep': 'on', 'teststeponly': True}}
+        solo_rec = {'rules': {'testskip': False, 'teststep': 'solo', 'teststeponly': True}}
+        both_rec = {'rules': {'testskip': True, 'teststep': 'solo', 'teststeponly': True}}
+        ok_rec = {'rules': {'testskip': False, 'teststep': 'on', 'teststeponly': True}}
+        self.assertEqual(rules_py.testrulesbad(skip_rec), py_skip)
+        self.assertEqual(rules_py.testrulesbad(solo_rec), py_solo)
+        self.assertEqual(rules_py.testrulesbad(both_rec), f'{py_skip}; {py_solo}')
+        self.assertEqual(rules_py.testrulesbad(ok_rec), '')
+        self.assertEqual((sh_data['rSkip'], sh_data['rSolo'], sh_data['rBoth'], sh_data['rOk']),
+                         (py_skip, py_solo, f'{py_skip}; {py_solo}', ''))
+
+        # Verify Python preset diff() produces the full `kept: refused, ` texts.
+        py_opts = {'missing': [], 'suitetag': 't', 'host': '', 'boxes': [], 'presettop': [], 'presetrules': []}
+        py_preset = {'id': 'p', 'name': 'P', 'version': 1, 'set': {'rules': {'testskip': True, 'teststep': 'solo'}}}
+        py_kept = {x['key']: x['kept'] for x in presets_py.diff(ok_rec, py_preset, py_opts)['changes']}
+        self.assertEqual(py_kept, {
+            'testskip': f'kept: refused, {py_skip}',
+            'teststep': f'kept: refused, {py_solo}',
+        })
+
+        # Load rules-suite.js and rules-presets.js in Node and check both exports and rendered refusal reasons.
+        suite_js = os.path.join(ROOT, '.claude', 'dashboard', 'parts', 'rules-suite.js')
+        presets_js = os.path.join(ROOT, '.claude', 'dashboard', 'parts', 'rules-presets.js')
+        driver = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const [suitePath, presetsPath] = process.argv.slice(1);
+function makeEl(tag, cls = '', text = '') {
+  const el = {
+    tag, className: cls || '', text: text == null ? '' : String(text),
+    children: [], attrs: {}, dataset: {}, handlers: {}, parentElement: null,
+    disabled: false, title: '', checked: false, type: '', value: '',
+    classList: { add(...xs) { el.className = (el.className + ' ' + xs.join(' ')).trim(); } },
+    setAttribute(k, v) { el.attrs[k] = String(v); },
+    addEventListener(k, fn) { (el.handlers[k] = el.handlers[k] || []).push(fn); },
+    append(...xs) {
+      for (const x of xs) {
+        if (x == null || x === false) continue;
+        const n = typeof x === 'object' ? x : makeEl('#text', '', String(x));
+        n.parentElement = el;
+        el.children.push(n);
+      }
+    },
+    replaceChildren(...xs) { el.children = []; el.append(...xs); },
+    click() { (el.handlers.click || []).forEach((fn) => fn({ stopPropagation() {} })); },
+    get textContent() { return el.text + el.children.map((c) => c.textContent).join(''); },
+    set textContent(v) { el.text = v == null ? '' : String(v); el.children = []; },
+    matches(sel) {
+      const m = /^([a-z0-9]*)?((?:\.[a-z0-9_-]+)*)((?:\[[^\]]+\])*)$/i.exec(sel);
+      if (!m) return false;
+      if (m[1] && el.tag !== m[1]) return false;
+      if (m[2] && !m[2].slice(1).split('.').every((c) => el.className.split(/\s+/).includes(c))) return false;
+      const attrs = m[3].match(/\[[^\]]+\]/g) || [];
+      return attrs.every((a) => {
+        const am = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(a);
+        const key = am[1].startsWith('data-') ? el.dataset[am[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : el.attrs[am[1]];
+        return am[2] === undefined ? key !== undefined : String(key) === am[2];
+      });
+    },
+    querySelectorAll(sel) {
+      const parts = sel.trim().split(/\s+/), out = [];
+      const walk = (node, idx) => {
+        for (const c of node.children) {
+          const hit = c.matches(parts[idx]);
+          if (hit && idx === parts.length - 1) out.push(c);
+          walk(c, hit && idx < parts.length - 1 ? idx + 1 : idx);
+        }
+      };
+      walk(el, 0);
+      return out;
+    },
+    querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+  };
+  return el;
+}
+const parts = {};
+const win = {
+  DASH_APP: {
+    part: (name, fn) => { parts[name] = fn; },
+    control: { hear: () => {} },
+    text: { fill: (el, t) => { el.append(t); return el; } },
+  },
+  document: { querySelector: () => null },
+};
+win.window = win;
+vm.runInNewContext(fs.readFileSync(suitePath, 'utf8'), win);
+vm.runInNewContext(fs.readFileSync(presetsPath, 'utf8'), win);
+const h = (tag, cls, text) => makeEl(tag, cls, text);
+const choice = (word, act, label, pressed, onClick) => {
+  const b = h('button', '', word);
+  b.dataset.act = act;
+  b.addEventListener('click', onClick);
+  return b;
+};
+const button = (word, cls, act, title, onClick) => {
+  const b = h('button', cls, word);
+  b.dataset.act = act;
+  b.title = title || '';
+  b.addEventListener('click', onClick);
+  return b;
+};
+const seg = (n, ...xs) => { const d = h('div', 'seg'); d.append(...xs); return d; };
+const row = (k, n, desc, ...xs) => { const d = h('div', 'rules-row'); d.dataset.rule = k; d.append(...xs); return d; };
+const ctx = {
+  h,
+  chip: (t, tone) => h('span', `chip chip-${tone}`, t),
+  only: () => null,
+  modelName: (m) => m,
+  post: () => Promise.resolve({ ok: false, text: async () => '' }),
+  refusal: (x) => x,
+  copyActs: () => h('span'),
+  undoLine: (t) => h('span', '', t),
+};
+const suite = parts['rules-suite']({
+  S: { ctx },
+  ROWCOPY: { teststeponly: ['Run tests in the Test step only', ''], teststep: ['Skip Test step at 1 card at once', ''] },
+  choice, seg, row, send: () => {},
+});
+function checkSuiteRow(fn, args, act) {
+  const host = h('div');
+  fn(host, ...args);
+  const b = host.querySelector(`[data-act="${act}"]`);
+  return { disabled: !!b.disabled, title: b.title };
+}
+const suiteChecks = {
+  onlySkip: checkSuiteRow(suite.rulesTestStepOnly, [{ teststeponly: false, testskip: true, teststep: 'on' }], 'teststeponly-on'),
+  onlySolo: checkSuiteRow(suite.rulesTestStepOnly, [{ teststeponly: false, testskip: false, teststep: 'solo' }], 'teststeponly-on'),
+  onlyBoth: checkSuiteRow(suite.rulesTestStepOnly, [{ teststeponly: false, testskip: true, teststep: 'solo' }], 'teststeponly-on'),
+  onlyOk: checkSuiteRow(suite.rulesTestStepOnly, [{ teststeponly: false, testskip: false, teststep: 'on' }], 'teststeponly-on'),
+  skipBlocked: checkSuiteRow(suite.rulesTestSkip, [{ teststeponly: true, testskip: false }], 'testskip-step-off'),
+  skipOk: checkSuiteRow(suite.rulesTestSkip, [{ teststeponly: false, testskip: false }], 'testskip-step-off'),
+  soloBlocked: checkSuiteRow(suite.rulesTestStep, [{ cap: 1 }, { teststeponly: true, teststep: 'on' }], 'teststep-solo'),
+  soloOk: checkSuiteRow(suite.rulesTestStep, [{ cap: 1 }, { teststeponly: false, teststep: 'on' }], 'teststep-solo'),
+};
+function presetChips(extra) {
+  const rec = { rules: { teststeponly: true, testskip: false, teststep: 'on' } };
+  const presets = { file: 'presets.json', unread: null, skipped: [], here: null,
+    presets: [{ id: 'p', name: 'P', version: 1, builtin: false, set: { rules: { testskip: true, teststep: 'solo' } } }] };
+  const S = { d: { repo: 'sample', control: rec, presets, others: {} }, at: new Map(), ctx };
+  const api = parts['rules-presets']({
+    S,
+    SETS: [['testing', 'Testing', '', [['testing', 'Tests', 'teststep', 'testskip', 'teststeponly']]]],
+    partOf: () => 'Tests',
+    list: (v) => (Array.isArray(v) ? v : []),
+    same: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    plural: (n, a, b) => `${n} ${n === 1 ? a : b}`,
+    button, choice, seg, stepper: () => h('div'),
+    run: () => {}, draw: () => {}, say: () => {},
+    guarded: (k, c, label, ask, act, title, fn) => button(label, c, act, title, fn),
+    relength: () => {}, lastRead: () => null, lastLine: () => h('div'),
+    OVERLAP: '', OTHER: '', CAP0: 6, LANE_KINDS: [], lanesCtl: () => h('div'),
+    SUITE_KINDS: [], presetMachine: () => [], presetMachineBad: () => null,
+    usdCtl: () => h('div'), presetsShown: () => presets, readOf: () => 0,
+    ROWKEYS: { teststep: ['rules.teststep'], testskip: ['rules.testskip'], teststeponly: ['rules.teststeponly'] },
+    ROWKEYS_EXTRA: {},
+    ROWCOPY: { teststeponly: ['Run tests in the Test step only', ''], teststep: ['Skip Test step at 1 card at once', ''] },
+    BATCH_SIZES: [], batchEntries: (n) => String(n),
+    ...suite,
+    ...extra,
+  });
+  const first = api.presetsPanel();
+  first.querySelector('[data-act="preset-pick-p"]').click();
+  const second = api.presetsPanel();
+  return {
+    testskip: second.querySelector('tr[data-rule="testskip"] .chip-warn')?.textContent ?? null,
+    teststep: second.querySelector('tr[data-rule="teststep"] .chip-warn')?.textContent ?? null,
+  };
+}
+const out = {
+  TESTSKIPBAD: suite.TESTSKIPBAD ?? null,
+  SOLOBAD: suite.SOLOBAD ?? null,
+  suiteChecks,
+  presetReal: presetChips({}),
+  presetSentinel: presetChips({ TESTSKIPBAD: 'SENTINEL_SKIP', SOLOBAD: 'SENTINEL_SOLO' }),
+};
+process.stdout.write(JSON.stringify(out));
+"""
+        proc = subprocess.run(['node', '-e', driver, suite_js, presets_js], text=True, capture_output=True, check=False)
+        self.assertEqual(proc.returncode, 0, f'browser driver failed: {proc.stderr}')
+        js = json.loads(proc.stdout)
+        self.assertTrue(isinstance(js['TESTSKIPBAD'], str) and js['TESTSKIPBAD'], 'rules-suite.js does not export TESTSKIPBAD')
+        self.assertTrue(isinstance(js['SOLOBAD'], str) and js['SOLOBAD'], 'rules-suite.js does not export SOLOBAD')
+        self.assertEqual(js['TESTSKIPBAD'], py_skip)
+        self.assertEqual(js['SOLOBAD'], py_solo)
+        sc = js['suiteChecks']
+        self.assertEqual(sc['onlySkip'], {'disabled': True, 'title': py_skip})
+        self.assertEqual(sc['onlySolo'], {'disabled': True, 'title': py_solo})
+        self.assertEqual(sc['onlyBoth'], {'disabled': True, 'title': f'{py_skip}. {py_solo}'})
+        self.assertFalse(sc['onlyOk']['disabled'])
+        self.assertEqual(sc['skipBlocked'], {'disabled': True, 'title': py_skip})
+        self.assertFalse(sc['skipOk']['disabled'])
+        self.assertEqual(sc['soloBlocked'], {'disabled': True, 'title': py_solo})
+        self.assertFalse(sc['soloOk']['disabled'])
+        self.assertEqual(js['presetReal'], py_kept)
+        self.assertEqual(js['presetSentinel'], {
+            'testskip': 'kept: refused, SENTINEL_SKIP',
+            'teststep': 'kept: refused, SENTINEL_SOLO',
+        })
+
+
 if __name__ == '__main__':
     unittest.main()

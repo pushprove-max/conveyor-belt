@@ -242,7 +242,8 @@
       seg(name, fOn, fOff), note));
   }
   // The host's reasons for refusing testskip=on with teststeponly=on (TESTSKIPBAD) and teststep=solo with
-  // teststeponly=on (SOLOBAD), conveyor/lib/control.sh.
+  // teststeponly=on (SOLOBAD), matching conveyor/pylib/control/rules.py and conveyor/lib/control.sh.
+  // Shared with parts/rules-presets.js so the browser keeps one definition of each text.
   const TESTSKIPBAD = 'testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two off first';
   const SOLOBAD = 'teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back';
   // A choice (word) that another rule (other, at state) makes the host refuse: off, with the host's reason (why) as its
@@ -494,7 +495,7 @@
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber } = shared);
     // The suite machine's kinds and its control: the Presets editor's rows and preview.
-    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, TESTSKIPBAD, SOLOBAD, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();
