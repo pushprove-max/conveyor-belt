@@ -19,6 +19,7 @@
 . "${BASH_SOURCE[0]%/*}/reviewkeep.sh" || return 1 # reviewkeep(), keptnote(), kepterr(), nostartkept() and nostartsaid()
 . "${BASH_SOURCE[0]%/*}/reviewretry.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/reviewnotes.sh" || return 1 # reviewnotes() and p3onlyskip()
+. "${BASH_SOURCE[0]%/*}/callers.sh" || return 1 # reviewcallers(), which review() calls
 # A review that would read what the card's last review read is not run again. Each review line holds the card's staged
 # change (patch, as cardpatch() gives it, and tree, heldtree()), the main commit the card sits on (main) and the hash of
 # what it is shown beside the diff, its trailers, D<n> lines, Assumed: lines and Reuse plan excerpt (seen). When a review is due and all four
@@ -74,7 +75,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; br+=$(donotraise "$1" "${rereview_card:-}"); }
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; br+=$(donotraise "$1" "${rereview_card:-}"); br+=$(reviewcallers "$1"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else

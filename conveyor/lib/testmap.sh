@@ -734,17 +734,19 @@ EOF
 # Scan the union of tracked files containing any requested word. Rule IDs carry the
 # name so a line that calls two functions contributes to both. Files with applied
 # rules use syntax results in place of text matches.
-briefsg() { # <worktree> <word matches> <name>...
-  local wt=$1 s t files rc=0 n
+briefsg() { # [--member] <worktree> <word matches> <name>...
+  local wt s t files rc=0 n mem=''
+  [ "${1:-}" != --member ] || { mem=1; shift; }
+  wt=$1
   [ -n "$2" ] || return 0
-  s=$(briefsgbin) || return 1
+  s=$(briefsgbin 2>/dev/null) || return 1
   mapfile -t files < <(cut -d: -f1 <<<"$2" | uniq)
   shift 2
   t=$(mktemp -d) || return 1
   # A run that read its files ends its report with the file summary line and names no error (a missing file is an
   # ERROR line with exit 0).
   # A single inline argument can exceed the system limit with 20 sets of rules.
-  for n in "$@"; do briefsgrules "$n"; done > "$t/rules.yml" &&
+  for n in "$@"; do briefsgrules "$n"; [ -z "$mem" ] || callersmemberrules "$n"; done > "$t/rules.yml" &&
     (cd "$wt" && "$s" scan --rule "$t/rules.yml" --json=stream --inspect entity -- "${files[@]}" > "$t/out" 2> "$t/err") || rc=1
   if [ "$rc" = 0 ] && grep -q '^sg: summary|file:' "$t/err" && ! grep -q '^ERROR' "$t/err"; then
     sed -n 's/^sg: entity|file|\(.*\): language=[^,]*,appliedRuleCount=[1-9][0-9]*$/file\t\1/p' "$t/err"
