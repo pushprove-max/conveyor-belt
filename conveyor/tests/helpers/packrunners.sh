@@ -10,7 +10,11 @@ packcopy() { # <path>...
       .conveyor/test-file.sh) set -- "$@" conveyor/lib/portable.sh ;;
     esac
   done
-  for p in "$@"; do mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"; done
+  for p in "$@"; do
+    # ftengine symlinks engine folders into $R, so skip paths that already point to the source file.
+    [ ! "$R/$p" -ef "$SRC/../$p" ] || continue
+    mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"
+  done
 
 }
 
