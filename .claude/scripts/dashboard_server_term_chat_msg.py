@@ -515,21 +515,20 @@ def _touch_origin(origins, ev, start):
     return ev
 
 
-def _before_cutoff(events, origins, cut_idx, end_of, prev_end, prev_skip):
-    """Compute exclusive (end, skip) cutoff preserving updates to events[:cut_idx]."""
+def _before_cutoff(events, origins, cut_idx, end_of):
+    """Compute exclusive (end, skip) cutoff over un-sliced events preserving updates to events[:cut_idx]."""
     first_start = origins[id(events[cut_idx])][0]
     if cut_idx > 0:
         last_end = max(end_of(origins[id(ev)][1]) for ev in events[:cut_idx])
         if last_end > first_start:
-            k_kept = sum(1 for ev in events[cut_idx:] if origins[id(ev)][0] < last_end)
-            skip = k_kept + (prev_skip if last_end == prev_end else 0)
+            skip = sum(1 for ev in events[cut_idx:] if origins[id(ev)][0] < last_end)
             return last_end, skip
     return first_start, 0
 
 
-def _jsonl_before_payload(base_cur, line_ends, events, origins, cut_idx, prev_end_off, prev_skip):
-    """Build a before-cursor payload for cutting events[:cut_idx] out of a JSONL window."""
-    end_off, skip = _before_cutoff(events, origins, cut_idx, lambda s: line_ends[s], prev_end_off, prev_skip)
+def _jsonl_before_payload(base_cur, line_ends, events, origins, cut_idx):
+    """Build a before-cursor payload for cutting events[:cut_idx] out of an un-sliced JSONL window."""
+    end_off, skip = _before_cutoff(events, origins, cut_idx, lambda s: line_ends[s])
     return dict(base_cur, b=1, off=end_off, skip=skip)
 
 
@@ -626,7 +625,7 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             origins = {}
             events = norm_fn(records, oversized, origins)
             live_cur = encode_fn(dict(base_cur, off=line_start))
-            mk_b = (lambda ci: encode_fn(_jsonl_before_payload(base_cur, line_ends, events, origins, ci, 0, 0))) if events else None
+            mk_b = (lambda ci: encode_fn(_jsonl_before_payload(base_cur, line_ends, events, origins, ci))) if events else None
             return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events,
                                       max_bytes=max_bytes, make_before=mk_b)
         if mode == 'tail':
@@ -636,7 +635,7 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             live_cur = ''
         win_end, win_recs, win_over, line_ends = end_off, [], [], {}
         batch = max(tail_events + 1, 250)
-        events, origins = [], {}
+        full_events, events, origins = [], [], {}
         while True:
             recs, over, le_map, next_start = _read_jsonl_lines_before(fd, win_end, batch, max_line_bytes, strip_fn)
             win_recs = recs + win_recs
@@ -646,9 +645,8 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             if header_check is not None and win_end > 0:
                 header_check(fd)
             origins = {}
-            events = norm_fn(win_recs, win_over, origins)
-            if prev_skip > 0:
-                events = events[:-prev_skip] if prev_skip < len(events) else []
+            full_events = norm_fn(win_recs, win_over, origins)
+            events = (full_events[:-prev_skip] if prev_skip < len(full_events) else []) if prev_skip > 0 else full_events
             if len(events) > tail_events or win_end == 0:
                 break
             batch = min(batch * 2, 4096)
@@ -656,7 +654,7 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
         has_more = base_cut > 0 or win_end > 0
         kept = events[base_cut:]
         mk_b = (lambda ci: encode_fn(_jsonl_before_payload(
-            base_cur, line_ends, events, origins, base_cut + ci, end_off, prev_skip,
+            base_cur, line_ends, full_events, origins, base_cut + ci,
         ))) if kept else None
         bc = mk_b(0) if (has_more and mk_b) else None
         return _cap_chat_response(

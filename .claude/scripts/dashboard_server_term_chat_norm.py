@@ -305,6 +305,7 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                 if kind in ('user', 'assistant') and text and key in seen_text:
                     if c_imgs:
                         _touch_origin(origins, _attach_record_images(events, payload.get('id') or f'codex:mi:{start}', ts, role or 'user', c_imgs), start)
+                        _mark_new_origins(events, origins, start)
                     continue
                 if kind in ('user', 'assistant') and text:
                     seen_text.add(key)
@@ -710,15 +711,16 @@ def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, b
         live_cur = _encode_cursor({'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq})
         return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events, max_bytes=max_bytes)
     live_cur = '' if before_seq is not None else _encode_cursor({'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq})
+    full_events = events
     if prev_skip > 0:
-        events = events[:-prev_skip] if prev_skip < len(events) else []
+        events = full_events[:-prev_skip] if prev_skip < len(full_events) else []
     apply_tail = tail or before_seq is not None or reset
     base_cut = max(0, len(events) - TERM_CHAT_TAIL_EVENTS) if apply_tail else 0
     kept = events[base_cut:]
     mk_b = (lambda ci: _encode_cursor(
         dict({'v': 1, 's': 'foreman', 'id': fdir_id, 'b': 1}, **dict(zip(
             ('seq', 'skip'),
-            _before_cutoff(events, ev_seqs, base_cut + ci, lambda s: s + 1, before_seq, prev_skip),
+            _before_cutoff(full_events, ev_seqs, base_cut + ci, lambda s: s + 1),
         )))
     )) if kept else None
     has_more = base_cut > 0
