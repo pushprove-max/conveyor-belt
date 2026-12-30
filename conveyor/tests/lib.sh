@@ -659,8 +659,8 @@ caserec() { # <file> <case> <end> <microseconds> [CPU milliseconds]
 # the case starts, on the slot's core (slot_mine): it comes back when the last of them has ended, each however it ends.
 # A process the case leaves that closed the slot's descriptor still keeps the slot: a process started before the case
 # holds it until the case and all it left have ended (slot_watch), so it does whenever and however this process ends.
-# The case runs in a shell of its own, given this one's variables, functions (but the other cases') and options down a
-# pipe. That shell is the case's keeper (case_keep): it starts the case, writes its exit status, and then ends every
+# The case runs in a shell of its own, given this one's variables (but the runner's batch tables), functions (shared
+# setup, its own file's helpers and itself) and options down a pipe. That shell is the case's keeper (case_keep): it starts the case, writes its exit status, and then ends every
 # process the case left before the case is reported (case_end): a loop a case started in the background
 # (`conveyor.sh machine`, `serve`, `run`) and did not stop, its exit trap not run, wrote on for hours to a file of the
 # deleted scratch folder, until /tmp was full. On Linux the case's keeper is the child subreaper of all the case
@@ -707,10 +707,11 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # wrote (the keeper guard's note among it), as at the end below: a case stopped so is not left with no output.
   trap 'trap "" TERM INT HUP; [ -z "$k" ] || { kill -TERM -- "-$k" 2>/dev/null; wait "$k"; }; case_stopped "$mark"
     [ ! -s "$T/$CASE.out" ] || flock "$T/print.lock" cat "$T/$CASE.out"; exit 143' TERM INT HUP
-  # Every function but the other cases (t_<name> of a case file, which no case calls): with all 2,400 of them, the
-  # keeper read 3.5 MB, some 0.17 s of every case.
-  # shellcheck disable=SC2046 # function names are single words
-  exec {s}< <(declare -p; declare -f $(compgen -A function | awk -v c="t_$CASE" '$0 == c || $0 !~ /^t_[a-z0-9]+$/'); set +o)
+  # Only shared setup functions, this case's own file's helpers, and t_$CASE (not other files' helpers or cases),
+  # and unset the runner's batch-sized tables so the data sent to each case does not grow with the batch.
+  exec {s}< <(cat "$T/casefns/shared.sh" "$T/casefns/${CASE_FILE_IDX[$CASE]}.sh" "$T/casefns/t/t_$CASE.sh"
+    unset CASE_SHARED_FN CASE_KEEP_FN CASE_FILE_IDX CASE_PREV_FNS CASEFILES PFR_FILES PFR_CASES PFR_OF CASE_LIMITS ALL SEL FIRST REST RUN
+    declare -p; set +o)
   t0=${EPOCHREALTIME//[!0-9]/}; times > "$T/$CASE.cpu"; zyg_ticks; z0=$ZYG_T
   # 2>/dev/null: the variables that are the shell's own, and read-only, refuse to be set again.
   set -m; ( set +m; echo "$BASHPID" >&"$w"; exec "${sub[@]}" bash -c '. "/dev/fd/$1" 2>/dev/null; eval "exec $1<&-"; case_keep' "$0" "$s" ) > "$T/$CASE.keeper" 2>&1 < /dev/null & k=$!; set +m
@@ -942,4 +943,41 @@ case_end() {
   # lint-traps: case_kids leaves out this subshell, a child of the keeper while it lists them
   while left=$(case_kids "$BASHPID"); [ -n "$left" ]; do for k in $left; do wait_end "$k"; done; done
   kill -KILL -- "-$1" $(case_left "$1") 2>/dev/null || :
+}
+# Shared setup function names, snapshotted before the runner and case files load.
+declare -gA CASE_SHARED_FN=() CASE_KEEP_FN=() CASE_FILE_IDX=()
+CASE_PREV_FNS=()
+while read -r _ _ _cf_fn; do CASE_SHARED_FN[$_cf_fn]=1; done < <(declare -F)
+unset _cf_fn
+# Runner-only helpers (not in CASE_SHARED_FN, so cases do not receive them).
+case_fns_begin() {
+  local _cf_fn
+  mkdir -p "$T/casefns/t" || return 1
+  declare -F > "$T/casefns/.f" || return 1
+  while read -r _ _ _cf_fn; do CASE_KEEP_FN[$_cf_fn]=1; done < "$T/casefns/.f"
+  # Write shared functions once so run_case() streams a file instead of running compgen/awk/declare -f per case.
+  declare -f "${!CASE_SHARED_FN[@]}" > "$T/casefns/shared.sh"
+}
+case_fns_clear() {
+  [ ${#CASE_PREV_FNS[@]} = 0 ] || unset -f "${CASE_PREV_FNS[@]}"
+  CASE_PREV_FNS=()
+}
+case_fns_load() { # <idx> <case file>
+  local _cf_idx=$1 _cf_file=$2 _cf_fn _cf_h=()
+  # Clear the previous file's functions so the runner table stays small, a helper sourced by two files (even with a
+  # declare -F guard) is recorded for both, and two files defining one name differently stay separate.
+  case_fns_clear
+  # shellcheck disable=SC1090 # case files are chosen at run time (CASEFILES); each is linted on its own
+  . "$_cf_file"
+  declare -F > "$T/casefns/.f" || return 1
+  while read -r _ _ _cf_fn; do
+    [[ -n ${CASE_KEEP_FN[$_cf_fn]+x} ]] && continue
+    CASE_PREV_FNS+=("$_cf_fn")
+    if [[ $_cf_fn =~ ^t_[a-z0-9]+$ ]]; then
+      CASE_FILE_IDX[${_cf_fn#t_}]=$_cf_idx
+      declare -f "$_cf_fn" > "$T/casefns/t/$_cf_fn.sh" || return 1
+    else _cf_h+=("$_cf_fn"); fi
+  done < "$T/casefns/.f"
+  if [ ${#_cf_h[@]} -gt 0 ]; then declare -f "${_cf_h[@]}" > "$T/casefns/$_cf_idx.sh"
+  else : > "$T/casefns/$_cf_idx.sh"; fi
 }

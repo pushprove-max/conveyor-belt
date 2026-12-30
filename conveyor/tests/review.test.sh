@@ -20,8 +20,7 @@ t_declinedtail() {
 
 # A page of the repository says <text> (lines joined, spaces folded). A case that has just run the behavior a page describes
 # calls this with what the run showed, so the page and the run cannot disagree. Each case file that calls it defines its own,
-# named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing,
-# and the runner sources the case files into one shell, where one name cannot be defined twice.
+# named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing.
 pagesays_review() { grep -qF -- "$2" <<<"$(tr '\n' ' ' < "$SRC/../$1" | tr -s ' ')" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)

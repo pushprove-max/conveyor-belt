@@ -43,6 +43,51 @@ t_runnerinputs() {
   done
 }
 
+runner_mini() {
+  mkdir -p checkout/tests/helpers && ln -s "$SRC"/{conveyor.test.sh,conveyor.slowest,lib,jq} checkout/ &&
+    ln -s "$SRC"/tests/{lib,wait,zygcall,casemarks,ckpt,zygote}.sh "$SRC/tests/stubs" checkout/tests/ &&
+    ln -s "$SRC/tests/helpers/engine.sh" checkout/tests/helpers/engine.sh ||
+    fail "could not make the two-file suite"
+}
+
+# Bug caught: two case files in one batch overwrite a shared helper name, a case receives a helper only another file
+# defines, a guarded shared helper (declare -F) is dropped from the second file, or runner batch tables leak into cases.
+t_runnerhelperiso() {
+  local out
+  runner_mini
+  printf '%s\n' \
+    'if ! declare -F common_h >/dev/null; then' \
+    '  common_h() { echo shared-ok; }' \
+    'fi' > checkout/tests/helpers/common.sh
+  printf '%s\n' \
+    '. "$(dirname "${BASH_SOURCE[0]}")/helpers/common.sh"' \
+    'same_h() { echo from-a; }' \
+    'only_a() { echo secret-a; }' \
+    't_alpha() {' \
+    '  [ "$(same_h)" = from-a ] || fail "alpha got $(same_h)"' \
+    '  [ "$(only_a)" = secret-a ] || fail "alpha missed only_a"' \
+    '  [ "$(common_h)" = shared-ok ] || fail "alpha missed common_h"' \
+    '}' > checkout/tests/a.test.sh
+  printf '%s\n' \
+    '. "$(dirname "${BASH_SOURCE[0]}")/helpers/common.sh"' \
+    'same_h() { echo from-b; }' \
+    't_beta() {' \
+    '  local v' \
+    '  [ "$(same_h)" = from-b ] || fail "beta got $(same_h)"' \
+    '  ! declare -F only_a >/dev/null || fail "beta received only_a from a.test.sh"' \
+    '  [ "$(common_h)" = shared-ok ] || fail "beta missed common_h"' \
+    '  for v in CASEFILES PFR_FILES PFR_CASES PFR_OF CASE_LIMITS ALL SEL FIRST REST RUN; do' \
+    '    ! declare -p "$v" >/dev/null 2>&1 || fail "beta received batch table $v"' \
+    '  done' \
+    '}' > checkout/tests/b.test.sh
+  export CONVEYOR_TEST_POOL=1:$PWD/slots
+  unset CONVEYOR_TEST_SLOT CONVEYOR_SHELL_TEST_FILE
+  out=$(cd checkout && bash conveyor.test.sh --per-file-report tests/a.test.sh tests/b.test.sh 2>&1) ||
+    fail "helper isolation batch failed: $out"
+  grep -Fxq -- '-- ok tests/a.test.sh' <<<"$out" && grep -Fxq -- '-- ok tests/b.test.sh' <<<"$out" ||
+    fail "missing ok lines: $out"
+}
+
 # A checkout scan used to record unrelated directories. The command must still be traced and its leak rejected.
 t_runnerscan() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps requires Linux and gcc

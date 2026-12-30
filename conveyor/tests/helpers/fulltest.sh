@@ -3,7 +3,7 @@
 
 ftmain() { git -C "$R" rev-parse refs/heads/main; }
 ftorigin() { git -C "$T/$CASE/origin" rev-parse refs/heads/main; }
-# The helpers are named ft*: every case file is sourced into one shell, so a name another file uses would replace its.
+# The helpers are named ft* so they do not clash with another helper a case file sources.
 ftl() { jq -c "$1" "$ST/fulltest.jsonl" 2>/dev/null; }                                    # <jq filter>: of each line of the full test's record
 ftlines() { cat "$ST/fulltest.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 # ftengine <checkout>: the real suite (.conveyor/test-full.sh, test-share.sh) and the engine as it is in <checkout>, with
