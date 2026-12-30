@@ -42,7 +42,13 @@ draftpoint() { # <kind> <issue|null> <line|null> <reason>
 FENCES_PY=$(cd "${BASH_SOURCE[0]%/*}/../pylib" && pwd -P)/fences.py || return 1
 # Each CRLF line end is read as LF first, the last line's too (a command substitution that read a body file took its LF
 # and left its CR), as GitHub reads it; a CR anywhere else is refused.
-unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "${4:-0}" "${5:-0}" <<<"${t%$'\r'}"; }
+unfenced() {
+  local t=${3//$'\r\n'/$'\n'} run=(python3 -I -S "$FENCES_PY")
+  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ] && type -t stdbrpc >/dev/null; then
+    run=(stdbrpc fences "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}" /)
+  fi
+  "${run[@]}" "$1" "$2" "${4:-0}" "${5:-0}" <<<"${t%$'\r'}"
+}
 # <body>: exit 0 when the body has a line that starts with `Mockup lines:` outside fenced blocks, as planissues reads
 # its ranges (mockupfile(), commands/parts.sh): a line in a fenced block is an example. Exit 1 when it has none, or when
 # the fence reader refuses the body (planissues refuses that body itself, heldcheck()).
@@ -281,9 +287,12 @@ issueform() { # <body> [<main> [<part> <parts>]]
 # (the check's own text, which names the bullet, and <main> with REPO for a missing file or function) on one line and returns 1. The body goes on stdin. heldcheck()
 # (commands/parts.sh) runs it on its own, after the mockup Controls check, as the Foreman's checks order the two.
 issuedata() {
-  local w p=()
+  local w p=() run=(python3 -S -c "$PYMOD" pylib.foreman.filing_data)
   [ -z "${REPO:-}" ] || p=(--project "$REPO")
-  w=$(printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_data "$2" "$3" "$4" "${p[@]}" 2>&1) && return 0
+  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ] && type -t stdbrpc >/dev/null; then
+    run=(stdbrpc filing_data "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
+  fi
+  w=$(printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} "${run[@]}" "$2" "$3" "$4" "${p[@]}" 2>&1) && return 0
   printf '%s\n' "${w//$'\n'/; }"; return 1
 }
 # pluginissue <owner/name | -> <text file>: the path check of an issue gh_write() files (pylib/foreman/plugin_issue.py,

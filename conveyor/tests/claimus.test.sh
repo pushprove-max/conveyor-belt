@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
 
 # Bug it catches: two cards whose live records waited on each other, written in one second, both showed in `foreman
 # status`: the records' times are whole seconds, so waitof() (pylib/snapshot/snapbelt.py) could not tell the stale
@@ -204,4 +205,127 @@ t_claimredaway() {
   out=$(cat "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ "$(jq -r .on <<<"$out" 2>/dev/null)" = "c2-2" ] \
     || fail "not-ready c3-3 overlapping older red away c1-1 and newer plain away c2-2 did not wait on c2-2 (exit $RC): $out"
+}
+
+# Bug it catches: claim.sh (claimread, claim, giveway, orderfix, fithigh) and issueform.sh (unfenced, issuedata) started
+# python3 on each call while the state daemon answered on CONVEYOR_STDB_SOCK, broke when no daemon listened or
+# CONVEYOR_STDB_DIRECT was set, or leaked state between two card folders called one after the other.
+t_claimdaemon() {
+  setup '[]'
+  local d=$T/$CASE sd sock c1=$T/$CASE/c1 c2=$T/$CASE/c2 r1=$T/$CASE/r1 r2=$T/$CASE/r2 pid ready py out
+  sd=$(mktemp -d /tmp/conveyor-claimd.XXXXXXXX) || fail "cannot make socket dir"
+  sock=$sd/d.sock
+  mkdir -p "$d/bin" "$c1/c3-3" "$c2/c3-3" "$r1/lib" "$r2/lib" || { rm -rf "$sd"; fail "cannot make fixture dirs"; }
+  git -C "$r1" init -q && printf 'store_put() { :; }\n' > "$r1/lib/store.sh" && git -C "$r1" add lib/store.sh \
+    && git -C "$r2" init -q && printf 'other() { :; }\n' > "$r2/lib/other.sh" && git -C "$r2" add lib/other.sh \
+    && git -C "$c1/c3-3" init -q && echo x > "$c1/c3-3/x.txt" && git -C "$c1/c3-3" add x.txt \
+    && git -C "$c2/c3-3" init -q && echo x > "$c2/c3-3/x.txt" && git -C "$c2/c3-3" add x.txt \
+    || { rm -rf "$sd"; fail "cannot make checkout fixtures"; }
+  printf '{"pid":%d,"paths":["a.txt"],"held":true}\n' "$$" > "$c1/c1-1.claim"
+  printf '{"pid":%d,"paths":["b.txt"],"held":true}\n' "$$" > "$c2/c2-2.claim"
+  py=$(command -v python3) || { rm -rf "$sd"; fail "python3 missing"; }
+  # stub: counts python3 starts while the daemon answers, then execs the real python3 for fallbacks
+  printf '#!/bin/sh\necho x >> "%s/py.calls"\nexec "%s" "$@"\n' "$d" "$py" > "$d/bin/python3" && chmod +x "$d/bin/python3" \
+    || { rm -rf "$sd"; fail "cannot write counting python3 stub"; }
+  mkfifo "$d/ready" || { rm -rf "$sd"; fail "cannot make ready FIFO"; }
+  PYTHONPATH="$SRC" "$py" -S -m pylib.daemon "$sock" > "$d/ready" 2> "$d/daemon.err" & pid=$!
+  read -rt 10 ready < "$d/ready" && [ "$ready" = ready ] || { kill "$pid" 2>/dev/null; rm -rf "$sd"; fail "daemon did not start: $(cat "$d/daemon.err")"; }
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '
+    body=$'"'"'## Cause\nNo plan.\nBenefit: owner.\nMockup lines: M1-2\n## Controls\n- "Plan": no action\n## Data\n- the plan (M1-M2): written by lib/store.sh:store_put; read again: page load only\n## Done when\n- The panel shows the plan.'"'"'
+    fbody=$'"'"'a\n~~~\nhidden\n~~~\nb'"'"'
+    base=$(git -C "$R" rev-parse HEAD)
+    seq 1 12 > "$R/fast.txt"; git -C "$R" add fast.txt; git -C "$R" commit -qm fast
+    head=$(git -C "$R" rev-parse HEAD)
+    py_n() { wc -l < "$d/py.calls" | tr -d " "; }
+    py_log() { local after; after=$(py_n); printf "%s=%d\n" "$1" "$((after - $2))" >> "$d/py.log"; }
+    check_py() {
+      local mode=$1 f=$2 k min v
+      while read -r k min; do
+        v=$(sed -n "s/^$k=//p" "$f")
+        [ -n "$v" ] || { echo "missing py count $mode:$k"; cat "$f"; return 1; }
+        if [ "$mode" = zero ]; then
+          [ "$v" = 0 ] || { echo "unexpected python3 start $mode:$k=$v"; cat "$f"; return 1; }
+        else
+          [ "$v" -ge "$min" ] || { echo "missing python3 fallback $mode:$k=$v (want >=$min)"; cat "$f"; return 1; }
+        fi
+      done <<EOF
+read 1
+unf 1
+id 1
+fh 1
+claim 3
+giveway 1
+orderfix 2
+live 1
+EOF
+    }
+    run_all() {
+      local cc=$1 rr=$2 cl=$3 won=$4 wpath=$5 u b fhrc idrc of
+      : > "$d/py.calls"; : > "$d/py.log"
+      b=$(py_n); cl=$(CARDS=$cc claimread "$cc/$cl") || return 9; py_log read "$b"
+      echo "read=$(jq -c .paths <<< "$cl")"
+      b=$(py_n); u=$(unfenced 0 "" "$fbody") || return 10; py_log unf "$b"
+      printf "unf=%s\n" "$(printf "%s" "$u" | tr "\n" "|")"
+      b=$(py_n); issuedata "$body" "$rr" 0 0 > "$d/id.out"; idrc=$?; py_log id "$b"
+      echo "id=$idrc"
+      b=$(py_n); CARDS=$cc fithigh "$R" "fast.txt" "$base" "$head" > "$d/fh.out"; fhrc=$?; py_log fh "$b"
+      echo "fh=$fhrc"
+      ! grep -qF "could not be counted" "$d/fh.out" || { cat "$d/fh.out"; return 15; }
+      echo "fh_line=$(grep -F "changed 12 lines of the conflicts, more than 10" "$d/fh.out")"
+      rm -f "$cc/c3-3.claim" "$cc/c3-3.cpatch"
+      b=$(py_n); CARDS=$cc claim c3-3 "$cc/c3-3" "$$" || return 12; py_log claim "$b"
+      echo "claim=$(jq -c .held "$cc/c3-3.claim")"
+      b=$(py_n); CARDS=$cc giveway c3-3 "$cc/c3-3" "" || return 13; py_log giveway "$b"
+      echo "giveway=$(jq -c .away "$cc/c3-3.claim")"
+      rm -f "$cc/c3-3.claim" "$cc/c3-3.cpatch"
+      printf "{\"pid\":%d,\"paths\":[\"%s\"],\"held\":false,\"on\":\"%s\"}\n" "$$" "$wpath" "$won" > "$cc/c4-4.claim"
+      b=$(py_n); of=$(CARDS=$cc orderfix "$won") || return 14; py_log orderfix "$b"
+      rm -f "$cc/c4-4.claim"
+      echo "orderfix=$of"
+      b=$(py_n); CARDS=$cc claimstate live c9-9 <<< "[\"a.txt\",\"b.txt\"]" > "$d/live.out" || return 11; py_log live "$b"
+      echo "live=$(jq -c "map(.card)" "$d/live.out")"
+    }
+    d='"$d"' c1='"$c1"' c2='"$c2"' r1='"$r1"' r2='"$r2"'
+    # Live daemon with counting python3 stub (when stdb_rpc builtin is available)
+    export CONVEYOR_STDB_SOCK="'"$sock"'"
+    unset CONVEYOR_STDB_DIRECT
+    if [ "$(type -t stdb_rpc)" = builtin ]; then
+      PATH="$d/bin:$PATH" run_all "$c1" "$r1" c1-1.claim c1-1 a.txt > "$d/rpc1.out" || exit 21
+      check_py zero "$d/py.log" || exit 29
+      echo "py_daemon=0"
+      PATH="$d/bin:$PATH" run_all "$c2" "$r2" c2-2.claim c2-2 b.txt > "$d/rpc2.out" || exit 22
+      check_py zero "$d/py.log" || exit 30
+      echo "py_daemon2=0"
+    else
+      echo "py_daemon=skip"
+      echo "py_daemon2=skip"
+      run_all "$c1" "$r1" c1-1.claim c1-1 a.txt > "$d/rpc1.out" || exit 21
+      run_all "$c2" "$r2" c2-2.claim c2-2 b.txt > "$d/rpc2.out" || exit 22
+    fi
+    fh_want="fh_line=- the judge'\''s answer changed 12 lines of the conflicts, more than 10"
+    grep -qxF "read=[\"a.txt\"]" "$d/rpc1.out" && grep -qxF "live=[\"c1-1\"]" "$d/rpc1.out" && grep -qxF "id=0" "$d/rpc1.out" && grep -qxF "fh=0" "$d/rpc1.out" && grep -qxF "$fh_want" "$d/rpc1.out" && grep -qxF "claim=true" "$d/rpc1.out" && grep -qxF "giveway=true" "$d/rpc1.out" && grep -qxF "orderfix=conveyor: card c4-4 lands after card c1-1: the order of the cards that wait on card c1-1 is fixed as it starts its Test step" "$d/rpc1.out" && grep -qxF "unf=a|b" "$d/rpc1.out" || { cat "$d/rpc1.out"; exit 23; }
+    grep -qxF "read=[\"b.txt\"]" "$d/rpc2.out" && grep -qxF "live=[\"c2-2\"]" "$d/rpc2.out" && grep -qxF "id=1" "$d/rpc2.out" && grep -qxF "fh=0" "$d/rpc2.out" && grep -qxF "$fh_want" "$d/rpc2.out" && grep -qxF "claim=true" "$d/rpc2.out" && grep -qxF "giveway=true" "$d/rpc2.out" && grep -qxF "orderfix=conveyor: card c4-4 lands after card c2-2: the order of the cards that wait on card c2-2 is fixed as it starts its Test step" "$d/rpc2.out" && grep -qxF "unf=a|b" "$d/rpc2.out" || { cat "$d/rpc2.out"; exit 24; }
+    # Direct mode with live daemon
+    CONVEYOR_STDB_DIRECT=1 PATH="$d/bin:$PATH" run_all "$c1" "$r1" c1-1.claim c1-1 a.txt > "$d/dir.out" || exit 25
+    check_py min "$d/py.log" || exit 31
+    echo "py_direct=ok"
+    diff -u "$d/rpc1.out" "$d/dir.out" || exit 26
+    # Dead socket fallback
+    unset CONVEYOR_STDB_DIRECT
+    : > "'"$sd"'/dead.sock"
+    CONVEYOR_STDB_SOCK="'"$sd"'/dead.sock" PATH="$d/bin:$PATH" run_all "$c1" "$r1" c1-1.claim c1-1 a.txt > "$d/dead.out" || exit 27
+    check_py min "$d/py.log" || exit 32
+    echo "py_dead=ok"
+    diff -u "$d/rpc1.out" "$d/dead.out" || exit 28
+  '
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$sd"
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] || fail "claim/issueform daemon checks failed (exit $RC): $out"
+  if shaccel_host; then
+    grep -qx 'py_daemon=0' <<<"$out" && grep -qx 'py_daemon2=0' <<<"$out" \
+      || fail "moved calls started python3 while the daemon answered: $out"
+  fi
+  grep -qx 'py_direct=ok' <<<"$out" && grep -qx 'py_dead=ok' <<<"$out" \
+    || fail "direct or dead-socket fallback did not run python3 for every moved call: $out"
 }

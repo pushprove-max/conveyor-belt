@@ -112,14 +112,18 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 # (lib/control.sh), claimpy() (lib/claim.sh) and snappy() (commands/snapshot.sh). If no daemon listens on <sock> or
 # its user cannot be verified as ours, stdb_rpc returns 69 having sent nothing and read no stdin, and
 # the caller's own command (its <n> words: a python3 of its own) runs on <folder> and the args, as with no socket named
-# (views' runs on the args alone: pylib.views run on its own takes no folder). So the call still answers while
+# (views, fastfit and fences take no folder; claimstate takes <cmd> before <folder>). So the call still answers while
 # CONVEYOR_STDB_SOCK names a socket no daemon listens on. With no command (<n> 0) the 69 is the caller's.
 stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args]
   local n=$3 rc
   if type -t stdb_rpc >/dev/null; then stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
   else rc=69; fi
   [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
-  if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
+  case $1 in
+    views|fastfit|fences) "${@:4:n}" "${@:5+n}" ;;
+    claimstate) "${@:4:n}" "${@:5+n:1}" "${@:4+n:1}" "${@:6+n}" ;;
+    *) "${@:4:n}" "${@:4+n}" ;;
+  esac
 }
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples, the limit readings and guard transitions). Every line is appended, and every rewrite written,

@@ -259,11 +259,6 @@ def orderfix(cards, card, order, ms, rdy, lines):
     return out
 
 
-def records():
-    """The card records' lines, on stdin."""
-    return sys.stdin.read().splitlines()
-
-
 def show(v):
     for x in v:
         print(x)
@@ -280,23 +275,24 @@ def read_cmd(p):
 
 FIXED = "conveyor: card {} lands after card {}: the order of the cards that wait on card {} is fixed as it starts its Test step"
 CALLS = {  # each command: its count of arguments, and its call, which gives the exit code
-    "read": (1, lambda d, a: read_cmd(a[0])),
-    "claim": (7, lambda d, a: claim(d, word(a[0], "card"), a[1], int(word(a[2], "pid", PID)), *pair(sys.stdin.read()),
-                                    js(a[3], "kh", dict), js(a[4], "kn", dict), js(a[5], "away", dict), js(a[6], "apart", list)) or 0),
-    "live": (1, lambda d, a: print(dumps(live(d, word(a[0], "card"), js(sys.stdin.read(), "paths", list)))) or 0),
-    "orderfix": (4, lambda d, a: show(FIXED.format(x, y, a[0]) for x, y in orderfix(
-        d, word(a[0], "card"), js(a[1], "order", list), float(word(a[2], "ms", NUM)) if a[2] else None, rdyarg(a[3]), records()))),
-    "giveway": (4, lambda d, a: 0 if giveway(d, word(a[0], "card"), a[1], word(a[2], "kind", KIND), int(word(a[3], "cap", DIGITS))) else 1),
-    "waiting": (1, lambda d, a: show(c["card"] for c in claims(d, word(a[0], "card")) if waits(c, a[0]))),
+    "read": (1, lambda d, a, t, m: read_cmd(m(a[0]))),
+    "claim": (7, lambda d, a, t, m: claim(d, word(a[0], "card"), m(a[1]), int(word(a[2], "pid", PID)), *pair(t),
+                                          js(a[3], "kh", dict), js(a[4], "kn", dict), js(a[5], "away", dict), js(a[6], "apart", list)) or 0),
+    "live": (1, lambda d, a, t, m: print(dumps(live(d, word(a[0], "card"), js(t, "paths", list)))) or 0),
+    "orderfix": (4, lambda d, a, t, m: show(FIXED.format(x, y, a[0]) for x, y in orderfix(
+        d, word(a[0], "card"), js(a[1], "order", list), float(word(a[2], "ms", NUM)) if a[2] else None, rdyarg(a[3]), t.splitlines()))),
+    "giveway": (4, lambda d, a, t, m: 0 if giveway(d, word(a[0], "card"), m(a[1]), word(a[2], "kind", KIND), int(word(a[3], "cap", DIGITS))) else 1),
+    "waiting": (1, lambda d, a, t, m: show(c["card"] for c in claims(d, word(a[0], "card")) if waits(c, a[0]))),
 }
 
 
-def main(argv):
+def main(argv, data=None, mine=lambda p: p):
     if len(argv) < 2 or argv[0] not in CALLS or len(argv) - 2 != CALLS[argv[0]][0]:
         print("claim state: usage: state.py <command> <cards folder> <arg>... (see its usage)", file=sys.stderr)
         return 2
+    text = (sys.stdin.read() if data is None else data.decode("utf-8", "surrogateescape")) if argv[0] in ("claim", "live", "orderfix") else ""
     try:
-        return CALLS[argv[0]][1](argv[1], argv[2:])
+        return CALLS[argv[0]][1](argv[1], argv[2:], text, mine)
     except Refused as e:
         print(f"claim state: {argv[0]}: {e}", file=sys.stderr)
         return 2

@@ -21,7 +21,11 @@ Modules (MODULES): records, card histories and turn questions (pylib/recordserve
 prices and dependencies); state, the state database (pylib/state.py: see its usage); control, the control record's
 actions (pylib/control/: see its usage), which reads no stdin; views, the views of the card records
 (pylib/views.py: see its usage; stdb_rpc -m views); claim, the merge at a card's landing claim
-(pylib/claim/settle.py: see its usage), which reads no stdin either: its folder is the cards folder; snapshot, the
+(pylib/claim/settle.py: see its usage), which reads no stdin either: its folder is the cards folder; claimstate,
+claim records and wait order (pylib/claim/state.py: see its usage; stdin for live, claim and orderfix), its folder
+the cards folder; fastfit, the fast resolver's text work (pylib/fastfit.py: stdin for changed); fences, Markdown code
+fence stripping (pylib/fences.py: stdin); filing_data, the Data check (pylib/foreman/filing_data.py: stdin, its folder
+the main checkout); snapshot, the
 snapshot (pylib/snapshot/assemble.py: see its usage), which reads no stdin: its folder is the state folder,
 its args the facts. A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
@@ -379,6 +383,47 @@ def claimrun(folder, args):
 
 
 register("claim", claimrun)
+
+
+def claimstatereads(args):
+    return args[:1] in (["live"], ["claim"], ["orderfix"])
+
+
+def claimstaterun(folder, args):
+    """The claim state module (pylib/claim/state.py) on args: each path is checked with mine()."""
+    from .claim import state as claimstate
+    argv = [args[0], folder, *args[1:]] if args else []
+    return claimstate.main(argv, data=stdin() if claimstatereads(args) else None, mine=mine)
+
+
+register("claimstate", claimstaterun, claimstatereads)
+
+
+def fastfitrun(folder, args):
+    """The fast resolver's text work (pylib/fastfit.py) on args: each path is checked with mine()."""
+    from . import fastfit
+    return fastfit.main(args, data=stdin() if args == ["changed"] else None, mine=mine)
+
+
+register("fastfit", fastfitrun, lambda args: args == ["changed"])
+
+
+def fencesrun(folder, args):
+    """The Markdown code fence reader (pylib/fences.py) on the call's stdin: it reads no folder."""
+    from . import fences
+    return fences.main(args, stdin())
+
+
+register("fences", fencesrun, lambda args: True)
+
+
+def filing_datarun(folder, args):
+    """The Data check (pylib/foreman/filing_data.py) on the call's stdin and checkout folder."""
+    from .foreman import filing_data
+    return filing_data.main([folder, *args], stdin())
+
+
+register("filing_data", filing_datarun, lambda args: True)
 
 
 def snapshotrun(folder, args):
