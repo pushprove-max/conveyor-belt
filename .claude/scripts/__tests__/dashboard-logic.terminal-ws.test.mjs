@@ -344,3 +344,21 @@ test('sendWakePing arms one 2 s timeout (including timer id 0), pong cancels it,
   assert.equal(h.entry.probeTimer, null);
   assert.deepEqual(h.clearedIds, [0, 1]);
 });
+
+// Bug it catches (#4501, D4): reconnecting reuses the mounted adapter without remounting, so if
+// attachWsEvents did not call adapter.beginAttach() on open, reconnect redraw OSC 52 bursts would write.
+test('attachWsEvents calls adapter.beginAttach on WebSocket open', () => {
+  const h = createHarness();
+  let attachCalls = 0;
+  h.entry.adapter.beginAttach = () => { attachCalls += 1; };
+  h.ctx.actions.clearExternalNotice = () => {};
+  h.ctx.actions.focusEntry = () => {};
+  const listeners = new Map();
+  h.ws.addEventListener = (type, fn) => listeners.set(type, fn);
+  h.termWs.attachWsEvents(h.ctx, h.entry, h.ws);
+  listeners.get('open')();
+  assert.equal(attachCalls, 1);
+  // Second open (reconnect on the same adapter) triggers attach suppression again.
+  listeners.get('open')();
+  assert.equal(attachCalls, 2);
+});

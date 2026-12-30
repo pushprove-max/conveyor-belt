@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Display preferences, curated ANSI palettes, desktop editing chords, context copy, and local mode
-// recovery helpers for the xterm.js terminal adapter (parts/ct-term.js, #4502).
+// Display preferences, curated ANSI palettes, desktop editing chords, context copy, and keyboard mode
+// tracking/recovery helpers for the xterm.js terminal adapter (parts/ct-term.js, #4502).
 (() => {
   'use strict';
 
@@ -8,6 +8,7 @@
   const FONT_SIZE_MIN = 11;
   const FONT_SIZE_MAX = 22;
   const DEFAULT_CONTEXT_ROWS = 800;
+  const MAX_KITTY_STACK = 16;
   const ESC = '\u001b';
   const VALID_PALETTES = new Set(['follow', 'light', 'dark']);
   const VALID_CONTRAST = new Set(['standard', 'enhanced']);
@@ -245,9 +246,89 @@
     return out.join('\n');
   }
 
+  function activeKittyStack(state) {
+    return state.altScreen ? state.altKittyStack : state.mainKittyStack;
+  }
+
+  function resetActiveKeyboardModes(state) {
+    activeKittyStack(state).length = 0;
+    state.modifyOtherKeys = 0;
+  }
+
+  function hasAltScreenParam(params) {
+    for (let i = 0; i < params.length; i += 1) {
+      if (params[i] === 47 || params[i] === 1047 || params[i] === 1049) return true;
+    }
+    return false;
+  }
+
+  function shiftEnterSequence(state) {
+    const stack = activeKittyStack(state);
+    const kittyFlags = stack.length > 0 ? stack[stack.length - 1] : 0;
+    if (kittyFlags > 0) return `${ESC}[13;2u`;
+    if (state.modifyOtherKeys >= 1) return `${ESC}[27;2;13~`;
+    return `${ESC}\r`;
+  }
+
+  function trackKeyboardModes(state, term) {
+    const parser = term && term.parser;
+    if (!parser || typeof parser.registerCsiHandler !== 'function') return;
+    const add = (sub) => { if (sub && typeof sub.dispose === 'function') state.disposables.push(sub); };
+    add(parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
+      const stack = activeKittyStack(state);
+      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
+      if (stack.length >= MAX_KITTY_STACK) stack.shift();
+      stack.push(flags);
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
+      const stack = activeKittyStack(state);
+      const count = typeof params[0] === 'number' && params[0] > 0 ? Math.floor(params[0]) : 1;
+      for (let i = 0; i < count && stack.length > 0; i += 1) stack.pop();
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
+      const stack = activeKittyStack(state);
+      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
+      const mode = typeof params[1] === 'number' ? Math.floor(params[1]) : 1;
+      const cur = stack.length > 0 ? stack[stack.length - 1] : 0;
+      const next = mode === 2 ? (cur | flags) : (mode === 3 ? (cur & ~flags) : flags);
+      if (stack.length === 0) stack.push(next);
+      else stack[stack.length - 1] = next;
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
+      if (params[0] !== 4) return false;
+      const level = typeof params[1] === 'number' && params[1] >= 0 ? Math.min(2, Math.floor(params[1])) : 0;
+      state.modifyOtherKeys = level;
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+      if (hasAltScreenParam(params)) state.altScreen = true;
+      return false;
+    }));
+    add(parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
+      if (hasAltScreenParam(params)) state.altScreen = false;
+      return false;
+    }));
+    add(parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
+      resetActiveKeyboardModes(state);
+      return false;
+    }));
+    if (typeof parser.registerEscHandler === 'function') {
+      add(parser.registerEscHandler({ final: 'c' }, () => {
+        resetActiveKeyboardModes(state);
+        state.altScreen = false;
+        return false;
+      }));
+    }
+  }
+
   function resetTerminalModes(state) {
     if (state.disposed || !state.term) return false;
-    state.kittyStack.length = 0;
+    state.mainKittyStack.length = 0;
+    state.altKittyStack.length = 0;
+    state.altScreen = false;
     state.modifyOtherKeys = 0;
     state.inPaste = false;
     state.pendingUserInput = false;
@@ -260,6 +341,7 @@
     FONT_SIZE_MIN,
     FONT_SIZE_MAX,
     DEFAULT_CONTEXT_ROWS,
+    MAX_KITTY_STACK,
     PALETTES,
     DEFAULT_PREFS,
     LOCAL_RESET_SEQ,
@@ -274,6 +356,9 @@
     contrastRatioFor,
     applyPrefsToOptions,
     applyPrefsLive,
+    activeKittyStack,
+    shiftEnterSequence,
+    trackKeyboardModes,
     editingKeySequence,
     getRecentContext,
     resetTerminalModes,

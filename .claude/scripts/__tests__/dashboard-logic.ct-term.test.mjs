@@ -152,6 +152,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.userInputListeners = new Set();
       this.titleListeners = new Set();
       this.csiHandlers = [];
+      this.escHandlers = [];
       this.oscHandlers = new Map();
       this.dataSubDisposed = false;
       this.titleSubDisposed = false;
@@ -198,6 +199,11 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
           this.csiHandlers.push(entry);
           return { dispose: () => { entry.disposed = true; } };
         },
+        registerEscHandler: (id, cb) => {
+          const entry = { id, cb, disposed: false };
+          this.escHandlers.push(entry);
+          return { dispose: () => { entry.disposed = true; } };
+        },
       };
       this.onData = (cb) => {
         this.dataListeners.add(cb);
@@ -214,9 +220,16 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       };
       this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
       this.triggerOsc = (ident, data) => this.oscHandlers.get(ident)?.(data);
-      this.triggerCsi = (prefix, final, params) => {
+      this.triggerCsi = (prefix, final, params, intermediates) => {
         for (const h of this.csiHandlers) {
-          if (!h.disposed && h.id.prefix === prefix && h.id.final === final) h.cb(params);
+          if (!h.disposed && h.id.prefix === prefix && h.id.intermediates === intermediates && h.id.final === final) {
+            h.cb(params);
+          }
+        }
+      };
+      this.triggerEsc = (final) => {
+        for (const h of this.escHandlers) {
+          if (!h.disposed && h.id.final === final) h.cb();
         }
       };
       terms.push(this);
@@ -927,6 +940,7 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
   try {
     const adapter = env.makeAdapter();
     await adapter.mount(env.host, { cols: 20, rows: 10 });
+    env.fireTimers();
     const term = env.terms[0];
     term.buffer.active.viewportY = 5;
 
@@ -978,6 +992,7 @@ test('touch drag with mouse tracking sends SGR wheel sequences with 1-based scre
     const inputs = [];
     adapter.onUserInput((d) => inputs.push(d));
     await adapter.mount(env.host, { cols: 20, rows: 10 });
+    env.fireTimers();
     const term = env.terms[0];
     term.modes.mouseTrackingMode = 'vt200';
     term.buffer.active.viewportY = 5;
@@ -1377,28 +1392,33 @@ test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries
     const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 
     const send = (data) => assert.equal(term.triggerOsc(52, data), true);
+    const sendFlush = async (data) => {
+      send(data);
+      await Promise.resolve();
+    };
+    env.fireTimers();
     const accesses = env.getClipboardAccesses();
-    send('c;?');
-    send(';?');
+    await sendFlush('c;?');
+    await sendFlush(';?');
     assert.equal(env.getClipboardAccesses(), accesses, 'queries must not access navigator.clipboard');
 
     const utf8Text = 'café “quote”';
     const wrapped = b64('hello wrapped world').match(/.{1,8}/g).join('\r\n');
     const big = 'A'.repeat(env.CT.MAX_OSC52_BYTES);
-    send('c;' + b64('hello'));
-    send('c;' + wrapped);
-    send('c;');
-    send(';' + b64('from-tmux'));
-    send('pc;' + b64('both'));
-    send('c;' + b64(utf8Text));
-    send('c;' + b64(big));
+    await sendFlush('c;' + b64('hello'));
+    await sendFlush('c;' + wrapped);
+    await sendFlush('c;');
+    await sendFlush(';' + b64('from-tmux'));
+    await sendFlush('pc;' + b64('both'));
+    await sendFlush('c;' + b64(utf8Text));
+    await sendFlush('c;' + b64(big));
 
-    for (const sel of ['p', 's', '0', 'c8', 'cx']) send(sel + ';' + b64('invalid selection'));
-    send('c');
-    send('c;not!base64');
-    send('c;abc');
-    send('c;' + Buffer.from([0xff, 0xfe]).toString('base64'));
-    send('c;' + b64(big + 'B'));
+    for (const sel of ['p', 's', '0', 'c8', 'cx']) await sendFlush(sel + ';' + b64('invalid selection'));
+    await sendFlush('c');
+    await sendFlush('c;not!base64');
+    await sendFlush('c;abc');
+    await sendFlush('c;' + Buffer.from([0xff, 0xfe]).toString('base64'));
+    await sendFlush('c;' + b64(big + 'B'));
 
     assert.deepEqual(env.clipboardWrites, ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, big]);
     assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
@@ -1406,9 +1426,9 @@ test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries
     assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
 
     env.setClipboard(undefined);
-    send('c;' + b64('no-clip'));
+    await sendFlush('c;' + b64('no-clip'));
     env.setClipboard({ writeText: () => Promise.reject(new Error('denied')) });
-    send('c;' + b64('denied'));
+    await sendFlush('c;' + b64('denied'));
     await new Promise((r) => setImmediate(r));
     adapter.dispose();
     assert.equal(term.triggerOsc(52, 'c;'), undefined, 'disposed terminal must release its OSC handler');
@@ -3212,4 +3232,218 @@ test('CT_TERM_LINKS.filePaths extracts positive line numbers from all supported 
   assert.deepEqual(pick('src/a.ts(7,3)'), [{ filePath: 'src/a.ts', line: 7 }]);
   assert.deepEqual(pick('src/a.ts:0'), [{ filePath: 'src/a.ts', line: null }]);
   assert.deepEqual(pick('reports/a.md'), [{ filePath: 'reports/a.md', line: null }]);
+});
+
+// Bug it catches (#4501): burst OSC 52 frames wrote synchronously instead of coalescing per microtask
+// to the latest valid payload, or dropped empty clears / let trailing invalid frames overwrite it.
+test('OSC 52 coalesces same-microtask frames to latest valid payload and preserves empty clears', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    env.fireTimers();
+    const term = env.terms[0];
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+    term.triggerOsc(52, 'c;' + b64('first'));
+    term.triggerOsc(52, 'c;' + b64('second'));
+    term.triggerOsc(52, 'c;not!base64');
+    term.triggerOsc(52, 'c;?');
+    assert.deepEqual(env.clipboardWrites, [], 'writes must be deferred until the microtask flushes');
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['second']);
+
+    term.triggerOsc(52, 'c;' + b64('clear-me'));
+    term.triggerOsc(52, 'c;');
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['second', '']);
+
+    term.triggerOsc(52, 'c;' + b64('after-dispose'));
+    adapter.dispose();
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['second', ''], 'dispose must cancel any queued microtask write');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): initial attach and reconnect redraws clobbered the clipboard with OSC 52,
+// or suppression leaked timers or swallowed repeated intentional copies after settling.
+test('OSC 52 suppresses initial attach and reconnect redraws while allowing repeated copies after settling', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+    term.triggerOsc(52, 'c;' + b64('initial-redraw'));
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, [], 'initial attach must suppress OSC 52 writes');
+
+    env.fireTimers();
+    term.triggerOsc(52, 'c;' + b64('settled-copy'));
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy']);
+
+    term.triggerOsc(52, 'c;' + b64('pre-reconnect-queued'));
+    adapter.beginAttach();
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy'], 'beginAttach must cancel unflushed pre-reconnect writes');
+
+    term.triggerOsc(52, 'c;' + b64('reconnect-redraw'));
+    adapter.beginAttach();
+    assert.equal(env.timers.size, 1, 'repeated beginAttach must replace the active suppression timer');
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy'], 'reconnect redraw must suppress OSC 52 writes');
+
+    env.fireTimers();
+    term.triggerOsc(52, 'c;' + b64('repeat-me'));
+    await Promise.resolve();
+    term.triggerOsc(52, 'c;' + b64('repeat-me'));
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy', 'repeat-me', 'repeat-me']);
+
+    adapter.beginAttach();
+    assert.equal(env.timers.size, 1);
+    adapter.dispose();
+    assert.equal(env.timers.size, 0, 'dispose must clear any active OSC 52 suppression timer');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): a single shared Kitty stack let alternate-screen TUIs corrupt main-screen
+// Shift+Enter encoding across DEC private modes 47/1047/1049, RIS (ESC c), and DECSTR (CSI ! p).
+test('Kitty keyboard stacks are isolated per screen across ?47/?1047/?1049 and cleared on RIS and DECSTR', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    const shiftEnter = () => {
+      inputs.length = 0;
+      term.customKeyHandler({
+        type: 'keydown', key: 'Enter',
+        shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, isComposing: false,
+        preventDefault() {},
+      });
+      return inputs[0];
+    };
+
+    // Main starts legacy; alt pushes Kitty flags; exiting via ?1049l, RIS, or DECSTR restores legacy.
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    for (const exit of [
+      () => term.triggerCsi('?', 'l', [1049]),
+      () => term.triggerEsc('c'),
+      () => term.triggerCsi(undefined, 'p', [], '!'),
+    ]) {
+      term.triggerCsi('?', 'h', [1049]);
+      term.triggerCsi('>', 'u', [1]);
+      assert.equal(shiftEnter(), `${ESC}[13;2u`);
+      exit();
+      assert.equal(shiftEnter(), `${ESC}\r`);
+    }
+    term.triggerCsi('?', 'l', [1049]);
+
+    // Main pushes Kitty flag 1; ?47, ?1047, and ?1049 each switch to the separate alt stack.
+    term.triggerCsi('>', 'u', [1]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    for (const mode of [47, 1047, 1049]) {
+      term.triggerCsi('?', 'h', [mode]);
+      assert.equal(shiftEnter(), `${ESC}\r`, `entering ?${mode}h must expose empty alt stack`);
+      term.triggerCsi('?', 'l', [1]);
+      assert.equal(shiftEnter(), `${ESC}\r`, 'non-alt DEC private mode ?1l must not leave alt screen');
+      term.triggerCsi('?', 'l', [mode]);
+      assert.equal(shiftEnter(), `${ESC}[13;2u`, `exiting ?${mode}l must restore main stack`);
+    }
+
+    // Multi-param ?1;1049h enters alt; DECSTR clears active alt stack and modifyOtherKeys without wiping main.
+    term.triggerCsi('?', 'h', [1, 1049]);
+    term.triggerCsi('>', 'u', [2]);
+    term.triggerCsi('>', 'm', [4, 2]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    term.triggerCsi(undefined, 'p', [], '!');
+    assert.equal(shiftEnter(), `${ESC}\r`, 'DECSTR must clear active alt Kitty stack and modifyOtherKeys');
+    term.triggerCsi('?', 'l', [1049]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`, 'main Kitty stack must survive alt-screen DECSTR');
+
+    // RIS from alt clears alt stack and modifyOtherKeys and restores the main screen stack.
+    term.triggerCsi('?', 'h', [1049]);
+    term.triggerCsi('>', 'u', [4]);
+    term.triggerCsi('>', 'm', [4, 2]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    term.triggerEsc('c');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`, 'RIS from alt must restore main Kitty stack');
+    term.triggerCsi('?', 'h', [1049]);
+    assert.equal(shiftEnter(), `${ESC}\r`, 'RIS must have cleared alt stack and modifyOtherKeys');
+    term.triggerCsi('?', 'l', [1049]);
+
+    // RIS on main clears main stack and modifyOtherKeys.
+    term.triggerCsi('>', 'm', [4, 2]);
+    term.triggerEsc('c');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): custom parser handlers for ?1049, DECSTR, or RIS returning true would block
+// vendored xterm.js built-in buffer switching or reset behavior.
+test('real vendored xterm.js runs built-in ?1049, DECSTR, and RIS alongside per-screen Kitty tracking', async () => {
+  const env = makeRealXtermEnv();
+  const { window, host } = env;
+  try {
+    let realTerm = null;
+    class CapturingTerminal extends window.Terminal {
+      constructor(opts) { super(opts); realTerm = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window, doc: window.document, Terminal: CapturingTerminal,
+    });
+    await adapter.mount(host, { cols: 40, rows: 10 });
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    const writeSeq = (seq) => new Promise((resolve) => { adapter.write(seq, resolve); });
+    const shiftEnter = () => {
+      inputs.length = 0;
+      const ev = new window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, cancelable: true });
+      host.querySelector('textarea').dispatchEvent(ev);
+      return inputs[0];
+    };
+
+    // Main pushes Kitty flag 1; ?1049h enters alt (empty stack); DECSTR clears alt stack without leaving alt.
+    await writeSeq(`${ESC}[>1u${ESC}[?1049h`);
+    assert.equal(realTerm.buffer.active.type, 'alternate', '?1049h handler must return false so xterm switches buffer');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    await writeSeq(`${ESC}[>2u${ESC}[!p`);
+    assert.equal(realTerm.buffer.active.type, 'alternate', 'DECSTR must stay on alternate buffer');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    await writeSeq(`${ESC}[?1049l`);
+    assert.equal(realTerm.buffer.active.type, 'normal', '?1049l handler must return false so xterm restores normal buffer');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+
+    // RIS from alt clears alt stack and restores main Kitty stack.
+    await writeSeq(`${ESC}[?1049h${ESC}[>2u`);
+    assert.equal(realTerm.buffer.active.type, 'alternate');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    await writeSeq(`${ESC}c`);
+    assert.equal(realTerm.buffer.active.type, 'normal', 'RIS handler must return false so xterm runs fullReset');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+
+    // Re-entering alt confirms RIS cleared the alt stack; RIS on main clears the main stack.
+    await writeSeq(`${ESC}[?1049h`);
+    assert.equal(realTerm.buffer.active.type, 'alternate');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    await writeSeq(`${ESC}[?1049l${ESC}c`);
+    assert.equal(realTerm.buffer.active.type, 'normal');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
 });

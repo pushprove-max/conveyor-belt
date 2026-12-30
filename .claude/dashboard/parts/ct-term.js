@@ -25,7 +25,6 @@
   // (including inside Markdown parentheses) route through openSafeLink().
   const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
   const TOUCH_SCROLL_MAX_STEPS = 10;
-  const MAX_KITTY_STACK = 16;
   const TERM_PREFS = window.CT_TERM_PREFS;
   const TERM_OSC52 = window.CT_TERM_OSC52;
   const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
@@ -271,45 +270,6 @@
     notifySet(isUser ? state.inputListeners : state.replyListeners, data);
   }
 
-  function shiftEnterSequence(state) {
-    const kittyFlags = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
-    if (kittyFlags > 0) return `${ESC}[13;2u`;
-    if (state.modifyOtherKeys >= 1) return `${ESC}[27;2;13~`;
-    return `${ESC}\r`;
-  }
-
-  function trackKeyboardModes(state, term) {
-    const parser = term && term.parser;
-    if (!parser || typeof parser.registerCsiHandler !== 'function') return;
-    const add = (sub) => { if (sub && typeof sub.dispose === 'function') state.disposables.push(sub); };
-    add(parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
-      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
-      if (state.kittyStack.length >= MAX_KITTY_STACK) state.kittyStack.shift();
-      state.kittyStack.push(flags);
-      return true;
-    }));
-    add(parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
-      const count = typeof params[0] === 'number' && params[0] > 0 ? Math.floor(params[0]) : 1;
-      for (let i = 0; i < count && state.kittyStack.length > 0; i += 1) state.kittyStack.pop();
-      return true;
-    }));
-    add(parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
-      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
-      const mode = typeof params[1] === 'number' ? Math.floor(params[1]) : 1;
-      const cur = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
-      const next = mode === 2 ? (cur | flags) : (mode === 3 ? (cur & ~flags) : flags);
-      if (state.kittyStack.length === 0) state.kittyStack.push(next);
-      else state.kittyStack[state.kittyStack.length - 1] = next;
-      return true;
-    }));
-    add(parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
-      if (params[0] !== 4) return false;
-      const level = typeof params[1] === 'number' && params[1] >= 0 ? Math.min(2, Math.floor(params[1])) : 0;
-      state.modifyOtherKeys = level;
-      return true;
-    }));
-  }
-
   function installCustomKeys(state, term) {
     if (typeof term.attachCustomKeyEventHandler !== 'function') return;
     const isMac = TERM_PREFS.isMacPlatform(state.win);
@@ -317,10 +277,11 @@
       if (!ev || ev.type !== 'keydown') return true;
       if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing) {
         if (typeof ev.preventDefault === 'function') ev.preventDefault();
-        notifySet(state.inputListeners, shiftEnterSequence(state));
+        notifySet(state.inputListeners, TERM_PREFS.shiftEnterSequence(state));
         return false;
       }
-      const kittyFlags = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
+      const stack = TERM_PREFS.activeKittyStack(state);
+      const kittyFlags = stack.length > 0 ? stack[stack.length - 1] : 0;
       const chord = TERM_PREFS.editingKeySequence(ev, kittyFlags, isMac);
       if (chord) {
         if (typeof ev.preventDefault === 'function') ev.preventDefault();
@@ -448,8 +409,9 @@
   }
 
   function wireTerminal(state, term) {
-    trackKeyboardModes(state, term);
+    TERM_PREFS.trackKeyboardModes(state, term);
     const osc52 = TERM_OSC52.installOsc52(term, state.win);
+    state.osc52 = osc52;
     if (osc52) state.disposables.push(osc52);
     installCustomKeys(state, term);
     if (typeof term.paste === 'function') {
@@ -556,7 +518,10 @@
     state.progressAddon = null;
     state.programStatusAddon = null;
     state.container = null;
-    state.kittyStack.length = 0;
+    state.osc52 = null;
+    state.mainKittyStack.length = 0;
+    state.altKittyStack.length = 0;
+    state.altScreen = false;
     state.modifyOtherKeys = 0;
     state.pendingUserInput = false;
   }
@@ -703,6 +668,7 @@
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
+      if (state.osc52) state.osc52.suppress();
       return dims;
     } catch (err) {
       cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon, addons.programStatusAddon);
@@ -912,7 +878,7 @@
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false, inputMode: '',
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
-      kittyStack: [], modifyOtherKeys: 0,
+      osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
       touchSelect: null,
       queue: [], disposables: [], domListeners: [],
@@ -958,6 +924,7 @@
       clearScrollback: () => { if (!state.disposed && state.term?.clear) state.term.clear(); },
       resetTerminalModes: () => TERM_PREFS.resetTerminalModes(state),
       getLinkAtEvent: (ev) => (state.getLinkAtEvent ? state.getLinkAtEvent(ev) : null),
+      beginAttach: () => { if (!state.disposed && state.osc52) state.osc52.suppress(); },
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       blur: () => blurAdapter(state),

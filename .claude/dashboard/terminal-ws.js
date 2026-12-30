@@ -287,6 +287,7 @@
       actions.clearExternalNotice(entry.id);
       actions.renderChrome();
       actions.fitAndResize(entry);
+      if (entry.adapter && typeof entry.adapter.beginAttach === 'function') entry.adapter.beginAttach();
       if (!state.openModal && entry.id === state.activeId && entry.adapter) {
         actions.focusEntry(entry);
       }
