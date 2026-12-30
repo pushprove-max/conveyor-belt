@@ -935,7 +935,9 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
   assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', shiftKey: true }, false), 'clipboard');
   assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', shiftKey: true }, true), 'clipboard');
   assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', ctrlKey: true, shiftKey: true }, false), null);
-  assert.equal(prefs.clampFontSize(8), 11);
+  assert.equal(prefs.FONT_SIZE_MIN, 8);
+  assert.equal(prefs.clampFontSize(7), 8);
+  assert.equal(prefs.clampFontSize(8), 8);
   assert.equal(prefs.clampFontSize(30), 22);
   assert.equal(prefs.clampFontSize(16.4), 16);
   assert.equal(prefs.clampFontSize('bad'), null);

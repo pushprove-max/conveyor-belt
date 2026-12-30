@@ -42,6 +42,7 @@ function loadStatusAndLinks(w) {
     'parts/ct-term-links.js',
     'parts/ct-term-prefs.js',
     'parts/ct-term-webgl.js',
+    'parts/ct-term-queue.js',
     'parts/ct-term.js',
   ]) {
     w.eval(readDash(file));

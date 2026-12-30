@@ -203,7 +203,7 @@
     const prefix = entry.hasOutput ? '\x1bc' : '';
     const bytes = new window.TextEncoder().encode(prefix + lines.join('\r\n'));
     entry.hasOutput = true;
-    entry.adapter.write(bytes);
+    entry.adapter.write(bytes, undefined, { suppressReplies: true });
   }
 
   function parseWsControlMessage(rawText) {
@@ -383,11 +383,11 @@
       entry.lastResize = null;
       clearReconnectTimer(entry);
       clearProbeTimer(entry);
+      if (entry.adapter && typeof entry.adapter.beginAttach === 'function') entry.adapter.beginAttach();
       setEntryStatus(entry, 'connected');
       actions.clearExternalNotice(entry.id);
       actions.renderChrome();
       actions.fitAndResize(entry);
-      if (entry.adapter && typeof entry.adapter.beginAttach === 'function') entry.adapter.beginAttach();
       if (!state.openModal && entry.id === state.activeId && entry.adapter) {
         actions.focusEntry(entry);
       }

@@ -237,8 +237,10 @@ shows the host name, **remote** or **local**.
     wins. Changing this choice does not switch open sessions.
   - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
     ANSI palettes that keep yellow, cyan, and green legible.
-  - **Font size** steps from 11 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
-    phones). With focus in the terminal, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
+  - **Font size** steps from 8 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
+    phones). It scales both the terminal and **Chat** in proportion. Diagrams and the buttons and bars around the
+    conversation keep their sizes, and on a touch screen the **Chat** text box stays at least 16 px. With focus in the
+    terminal or **Chat**, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
   - **Contrast** switches between **Standard** and **Enhanced** (`minimumContrastRatio` of `1` or `4.5`).
   - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
   - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
@@ -412,7 +414,11 @@ shows the host name, **remote** or **local**.
   and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows
   below the run with a spinner and elapsed time until its result folds in. Empty thoughts and empty system records show
   no row. Machine messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead
-  of a user bubble. Single pictures show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
+  of a user bubble. Your bubbles show only what you typed: CLI wrappers around requests, instructions, and context do
+  not show. Uploaded files named in Antigravity request metadata show as picture or file parts when the reader can open
+  them. In Claude Code, slash commands show as `/name args`, shell commands show as `! command`, their output folds into
+  a closed `Command output` line (empty output shows no line), and local-command caveats do not show. Single pictures
+  show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
   high. Pictures stored in the transcript load through `/api/terms/<id>/chat/media` so they keep showing after a
   temporary file is gone, and messages that also name the file show it once. Video and sound files (MP4, WebM, MOV,
   MP3, M4A, WAV, OGG) show a player with browser controls, no autoplay, and byte-range support; PDF and other files
@@ -430,11 +436,20 @@ shows the host name, **remote** or **local**.
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
   sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
   paths directly into the prompt.
+- On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
+  box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
+  until the transcript has it, then replaces the dimmer bubble with the transcript message. If the send fails, the
+  bubble disappears, your text and files return to the text box (before any new text you typed, on their own lines), and
+  the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
-  `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
-  **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
-  when the agent settles to idle or done.
+  `POST /api/terms/<id>/chat/stop`). You can queue more than one follow-up message; each row shows in order with
+  **Edit** (**Save** or **Cancel**), **Send now** to send that row right away, and **×** to remove it. With more than
+  three rows, the queue scrolls inside. **Edit** grows with the text up to 8 lines (then scrolls inside) and puts the
+  cursor at the end; on a phone it uses full width with 16 px text and **Save** and **Cancel** below it. When the agent
+  settles to idle or done, the first queued message sends once automatically; a message open in **Edit** pauses the
+  queue there until **Save** or **Cancel**. While messages wait and the agent is idle, new messages from the text box
+  join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
@@ -448,8 +463,10 @@ shows the host name, **remote** or **local**.
   `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice
   instead. Every card and notice includes **Answer in Terminal →** to switch that pane to the live terminal and focus
   it in one tap.
-- Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
-  tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
+- Chat keeps each pane scrolled to the bottom across streaming updates, image loads, and height changes such as the
+  phone keyboard, composer, queue, or screen rotation. Scrolling up detaches
+  tail-follow and shows a floating **↓ Latest** button; a scrolled-up reader keeps their place when the height changes.
+  Select **↓ Latest** or scroll back down to resume following.
 - Chat opens with the newest 200 events. Scrolling within one screen of the top loads the previous 200 events while
   keeping the top visible message in place. That quiet line says `Loading older messages` while a page loads, `Could not
   load older messages` with **Try again** if a load fails, and `Start of the session` at the start.

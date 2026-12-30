@@ -6,6 +6,8 @@
    reduced motion. Every transition and animation stays under 300 ms and none loops, except the name's belt in the head
    and Belt 3D's floor and deck (each its own marked section). */
 :root {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   --fs-xs: 0.75rem; --fs-sm: 0.8125rem; --fs-md: 0.9375rem; --fs-lg: 1.125rem; --fs-xl: 1.5rem; --fs-2xl: 2rem;
   --fs-mark: 9px;  /* a chip's open/close arrow (Card Inspector's judge chips), not a text size */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;

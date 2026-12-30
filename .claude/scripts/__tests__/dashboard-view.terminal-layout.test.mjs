@@ -58,6 +58,7 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
       w.eval(read('parts/ct-term-links.js'));
       w.eval(read('parts/ct-term-prefs.js'));
       w.eval(read('parts/ct-term-webgl.js'));
+      w.eval(read('parts/ct-term-queue.js'));
       w.eval(read('parts/ct-term.js'));
     },
   });
@@ -101,6 +102,7 @@ test('switching desktop tabs recycles hidden WebGL after 30 s and reattaches on 
       w.eval(read('parts/ct-term-links.js'));
       w.eval(read('parts/ct-term-prefs.js'));
       w.eval(read('parts/ct-term-webgl.js'));
+      w.eval(read('parts/ct-term-queue.js'));
       w.eval(read('parts/ct-term.js'));
     },
   });

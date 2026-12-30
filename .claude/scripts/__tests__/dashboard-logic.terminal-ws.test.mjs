@@ -373,22 +373,41 @@ test('sendWakePing arms one 2 s timeout (including timer id 0), pong cancels it,
   assert.deepEqual(h.clearedIds, [0, 1]);
 });
 
-// Bug it catches (#4501, D4): reconnecting reuses the mounted adapter without remounting, so if
-// attachWsEvents did not call adapter.beginAttach() on open, reconnect redraw OSC 52 bursts would write.
-test('attachWsEvents calls adapter.beginAttach on WebSocket open', () => {
+// Bug it catches (#4501, D4; #4566): reconnecting reuses the mounted adapter without remounting, so if
+// attachWsEvents did not call adapter.beginAttach() on open before render/resize, reconnect redraw
+// OSC 52 bursts or stale queued replies would leak onto the new socket.
+test('attachWsEvents calls adapter.beginAttach on WebSocket open before renderChrome and fitAndResize', () => {
   const h = createHarness();
-  let attachCalls = 0;
-  h.entry.adapter.beginAttach = () => { attachCalls += 1; };
+  const order = [];
+  h.entry.adapter.beginAttach = () => { order.push('beginAttach'); };
+  h.ctx.actions.renderChrome = () => { order.push('renderChrome'); };
+  h.ctx.actions.fitAndResize = () => { order.push('fitAndResize'); };
   h.ctx.actions.clearExternalNotice = () => {};
   h.ctx.actions.focusEntry = () => {};
   const listeners = new Map();
   h.ws.addEventListener = (type, fn) => listeners.set(type, fn);
   h.termWs.attachWsEvents(h.ctx, h.entry, h.ws);
   listeners.get('open')();
-  assert.equal(attachCalls, 1);
+  assert.deepEqual(order, ['beginAttach', 'renderChrome', 'fitAndResize']);
   // Second open (reconnect on the same adapter) triggers attach suppression again.
   listeners.get('open')();
-  assert.equal(attachCalls, 2);
+  assert.deepEqual(order, ['beginAttach', 'renderChrome', 'fitAndResize', 'beginAttach', 'renderChrome', 'fitAndResize']);
+});
+
+// Bug it catches (#4566): loadExitOutput replayed capture-pane lines without suppressReplies, allowing
+// queries inside ended-session output to emit terminal replies.
+test('loadExitOutput writes replay bytes with suppressReplies', async () => {
+  const h = createHarness();
+  const writes = [];
+  h.entry.adapter.write = (bytes, onDone, opts) => {
+    writes.push({ text: new TextDecoder().decode(bytes), onDone, opts });
+  };
+  h.ctx.actions.fetchJson = async () => ({ lines: ['\x1b[c', 'done'] });
+  await h.termWs.loadExitOutput(h.ctx, h.entry);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].text, '\x1b[c\r\ndone');
+  assert.equal(writes[0].onDone, undefined);
+  assert.deepEqual(writes[0].opts, { suppressReplies: true });
 });
 
 // Bug it catches (#4546 D2): passive browser grid ignored server size frames, failed to refresh
