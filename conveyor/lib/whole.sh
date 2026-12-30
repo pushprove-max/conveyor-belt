@@ -116,7 +116,12 @@ wrrun() { # <parent> <parent json> <records>
     rc=1; ran=false; out="the stored mockup could not be copied to $mk"
   else out=$(reviewed "$wt" "$t" "$WRSAY" < /dev/null); rc=$?; fi
   if [ "$rc" != 0 ]; then
-    out=$(jq -cn --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg r "${out%%$'\n'*}" --argjson ran "$ran" '{issue: $n, time: $t, result: "failed", card: $c, reason: $r} + (if $ran then {} else {spent: {ran: false}} end)')
+    local sp=null
+    if [ "$ran" = true ] && [ -s "$wt.spent" ]; then
+      sp=$(jq -ce 'objects | {model, effort, sec, tokens, usage, stats, unread, cli, alsoUsed, firstTry, stalls} | del(.[] | nulls)' "$wt.spent" 2>/dev/null) || sp=null
+    fi
+    out=$(jq -cn --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg r "${out%%$'\n'*}" --argjson ran "$ran" --argjson sp "$sp" \
+      '{issue: $n, time: $t, result: "failed", card: $c, reason: $r} + (if $ran then (if $sp != null then {spent: $sp} else {} end) else {spent: {ran: false}} end)')
   else
     f=$(judged "$card" "$p" "$wt" "$t" "$out" "$2" < /dev/null)
     # What it spent, the judge's call with it (priced as a review line's judge: SPENTSTEPS, lib/records.sh).

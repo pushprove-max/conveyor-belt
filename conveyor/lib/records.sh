@@ -656,7 +656,7 @@ ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)
 reviewjudge() { # <card> <issue> <fields json> [soft|hollow]
   local j r l of=review
   [ "${4:-}" != hollow ] || of=hollow
-  j=$(jq -c --arg of "$of" '.judge | objects | select(.model | strings | . != "") | {of: $of} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.unread | type) != "string" and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
+  j=$(jq -c --arg of "$of" '.judge | objects | select(.model | strings | . != "") | {of: $of} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "alsoUsed", "judgedAt", "cli"))) + (if has("sec") and (.unread | type) != "string" and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
   [ -n "$j" ] || return 0
   r=$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")
   if [ "${4:-}" = soft ]; then
@@ -670,6 +670,7 @@ SPENTSTEPS='def judge($t; $paired):
   $paired.stats.approvals as $a
   | (if $a.parts then $a else .stats.approvals // $a end) as $checks
   | {step: "judge", model, usage, tokens, time: $t} + (if (.unread | type) == "string" then {unread} else {} end)
+    + (if (.alsoUsed | type) == "array" and (.alsoUsed | length) > 0 then {alsoUsed} else {} end)
     + (if $checks then {stats: {approvals: $checks}} else {} end);
   reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
   | ($x.step == "review" and ($x.judge | type) == "object" and ($x.judge | has("sec"))) as $pair

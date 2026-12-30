@@ -165,3 +165,37 @@ t_healscheckdefaults() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'claude-sonnet-5-6,claude-opus-5-6' ] \
     || fail "healsdefault did not return Claude 5.6 defaults (rc $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#4530): callspend() and healsrun() hardcoded step: "judge" and dropped caller role attribution.
+# Verifies healscheckstep() and healsfixsession() record check.* / fix.* in `of` while keeping step: "judge".
+t_healsrolelabels() {
+  setup '[]'
+  echo '{"type":"result","is_error":false,"result":"h-1 OPEN: still there","usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10},"modelUsage":{"claude-haiku-5-5":{"inputTokens":100,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":10}}}' > "$STUB/claude-usage"
+  : > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    export CONVEYOR_CLAUDEDYN=0 CONVEYOR_CLAUDESCHEMA=0 CONVEYOR_CLAUDEAPPEND=0 CONVEYOR_CLAUDEHEADLESS=00000
+    claudedyn
+    w=$T/$CASE/hc && mkdir -p "$w/main"
+    HCREC="{\"steps\":[{\"name\":\"first\",\"done\":0,\"of\":0},{\"name\":\"second\",\"done\":0,\"of\":0}],\"models\":{\"first\":{},\"second\":{}}}"
+    HCSTOP="" HCACCT="" HCWHY="" HCFAILED=""
+    echo "{\"id\":\"h-1\",\"finding\":\"F\"}" > "$w/entries"
+    s="{\"agent\":\"claude\",\"model\":\"claude-haiku-5-5\",\"effort\":\"low\"}"
+    healscheckstep first "$s" "$w/entries" || exit 2
+    healscheckstep second "$s" "$w/entries" || exit 3
+    declare -A HFSTEP=([fixer]="$s" [judge]="$s" [second]="$s")
+    for role in fixer judge second; do
+      : > "$w/fx.$role.ask"; echo "{\"id\":\"h-1\"}" > "$w/fx.$role.in"
+      HFSTEPKEY=$role healsfixsession "$role" "$w/main" "$w/fx.$role" || exit 4
+    done
+    callspend heals "{\"model\":\"claude-haiku-5-5\",\"cli\":\"claude\",\"usage\":{\"input\":10,\"write\":0,\"write1h\":0,\"read\":0,\"output\":2}}" sort || exit 5'
+  [ "$RC" = 0 ] && jq -se '[.[].step | {step, of}] == [
+      {"step":"judge","of":"check.first"},
+      {"step":"judge","of":"check.second"},
+      {"step":"judge","of":"fix.fixer"},
+      {"step":"judge","of":"fix.judge"},
+      {"step":"judge","of":"fix.second"},
+      {"step":"judge","of":"sort"}
+    ]' "$ST/heals-spend.jsonl" >/dev/null \
+    || fail "Self-heals role labels mismatch (rc $RC): $(cat "$ST/heals-spend.jsonl" "$T/$CASE/run.out" 2>/dev/null)"
+}

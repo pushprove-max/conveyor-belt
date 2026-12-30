@@ -14,7 +14,7 @@
 # and marked no API error, so the queue went on into the outage. It runs under apitries() as a Claude review does.
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which judgemarks() and excerpts() read a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # excerpts() and proofline(), which judgefindings() and judgemarks() read
-. "${BASH_SOURCE[0]%/*}/judgerun.sh" || return 1 # judgerun() and the judge's input and CLI it runs, which judgetry() calls
+. "${BASH_SOURCE[0]%/*}/judgerun.sh" || return 1 # judgecall(), judgecall1(), judgefinish(), judgetry(), judgerun(), and the judge's input and CLI
 . "${BASH_SOURCE[0]%/*}/shotfind.sh" || return 1 # shotfind(), which noshell() reads to skip empty screenshot folders
 . "${BASH_SOURCE[0]%/*}/reviewkeep.sh" || return 1 # reviewkeep(), keptnote(), kepterr(), nostartkept() and nostartsaid()
 . "${BASH_SOURCE[0]%/*}/reviewretry.sh" || return 1
@@ -507,111 +507,6 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
            kind: ([$always[] | select(. as $k | $l | gsub("\\s*\\[E[0-9]+\\]"; "") | test("^\\[P[0-3]\\]\\[" + ($k | rx) + "\\]"; "i"))] | first)})'
-}
-# A refused tool matters only if the call fails or its answer cannot be read.
-JUDGEREFUSED='if .refused and .failed then .failed += ", the guard refused the tool \(.refused)" else . end | del(.refused)'
-# One judge call, read-only as a review is (claudereview(), codexreview(), opencodereview(), antigravityreview()): its answer in
-# <worktree>.judge. Prints its fields as one JSON object, {model, effort, sec} and, when they can be read, tokens,
-# usage and stats (turns, tool calls by name, models, as the review's line has them), and unread (why) when the usage
-# read is missing or only part of what it used (an OpenCode judge's holding its cost, usage.cost, when it reports one); one that fails prints them with failed (why) and fails.
-# The check of a Fix hollow cases card (hollowproof(), lib/speedproof.sh) runs it on another seat: CALLSEAT, a seat as seat() prints it, with CALLSTEP and CALLACT the step and action its live record shows.
-# A Claude, OpenCode or Codex judge runs under watch() from its input on (judgerun()): one that makes no progress for STUCK seconds (a git command or its CLI that hangs) is ended and runs once more after REVIEW_PAUSE; a second such
-# end fails it with stalled (the time <worktree>.stalled held), and card() blocks the card on it. An agy one (agyjudge()) does not run under watch().
-# The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq; on a codex that takes --output-schema (codexcaps() schema), that schema made strict (CXSTRICT) as a file in <worktree>.rv for the call alone, its JSON answer read by jq/judgelines.jq too and an answer that is not such JSON kept as it is; on agy, the schema by --json-schema (agyjudge(), lib/agy.sh).
-# While it runs, <worktree>.live.judge marks the live record as the judge's: a stop then (stopped(), lib/session.sh) puts the review's own model and CLI on its line.
-judgecall() { local jrc; : > "$1.live.judge" 2>/dev/null; judgecall1 "$@"; jrc=$?; rm -f "$1.live.judge"; return $jrc; } # <worktree> <instructions> <the brief and the findings>
-judgecall1() { # <worktree> <instructions> <the brief and the findings>: judgecall()'s call
-  # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
-  local s=${CALLSEAT:-} model effort agent d p rc sec s0 f='' roll run='' t='' js=() retry mid='' PROXY_ROLE=reviewer # the review's route (proxyroute())
-  [ -n "$s" ] || s=$(judgeseat) || { jq -cn '{failed: "the control record names no judge, and no installed CLI offers a model of another family than the reviewer runs on"}'; return 1; }
-  jqget "$s" model model effort effort agent agent || model='' effort='' agent=''
-  d=$(seatwait judge "$s" "$1" "${CALLSTEP:-review}") || { jq -cn --arg m "$model" --arg r "$d" '{model: $m, failed: $r}'; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
-  local stallmark=''
-  rm -f "$1.stalled"; sec=$SECONDS s0=$SECONDS
-  # A try that made no progress for STUCK seconds (watch()) runs once more after REVIEW_PAUSE, as a review's does (reviewed()).
-  judgetry "$@" || return 1
-  if [ ! -e "$1.stalled" ]; then
-    judgefinish "$@"
-    return
-  fi
-  echo "conveyor: card ${1##*/}: its judge made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2
-  sleep "$REVIEW_PAUSE"
-  # Mark even a retry that could not start or had to sign in through the proxy.
-  stallmark='.unread = (["The usage of the first judge try is missing because it stalled.", (.unread | strings)] | join(" "))'
-  retry=$(judgetry "$@" && judgefinish "$@"); rc=$?
-  jq -c --arg m "$model" --argjson s "$((SECONDS - s0))" '
-    .model //= $m | .sec //= $s | '"$stallmark" <<<"$retry" || return 1
-  return "$rc"
-}
-judgefinish() { # judgecall1's result after the last try
-  [ -z "$mid" ] || model=$mid
-  f=$(jq -c --arg m "$model" --arg e "$effort" --argjson s "$sec" --arg a "$agent" '(. // {model: $m, effort: $e, sec: $s}) | if (.usage | type) == "object" or (.unread | type) == "string" then . else . + {unread: "the judge output holds no token usage"} end | if $a == "" then . else . + {cli: $a} end' <<<"${f:-null}" 2>/dev/null || printf '%s\n' "$f") # f, else {model, effort, sec}, with unread when no usage was read, as a review's: spent() (lib/records.sh) and jq/rows.jq count a fit line with neither as no call (fitrec(), lib/claim.sh); cli: the CLI its seat ran it on (the Card Inspector's model pill)
-  if [ "${CALLSTEP:-}" = sort ]; then
-    # Self-heals saves this try before judgecall1 marks the returned answer.
-    local spend=$f
-    [ -z "$stallmark" ] || spend=$(jq -c "$stallmark" <<<"$f") || return 1
-    healsspend "$spend" || return 1
-  fi
-  # A second stall fails it, with when its progress stopped (stalled), which card() blocks the card on.
-  [ ! -e "$1.stalled" ] || { d=$(<"$1.stalled"); rm -f "$1.stalled"; jq -c --arg t "$d" --arg s "${CALLSTEP:-review}" '. + {failed: "the judge stalled twice at \($s): no progress since \($t)", stalled: $t}' <<<"$f"; return 1; }
-  [ $rc = 0 ] && [ -s "$1.judge" ] && { printf '%s\n' "$f"; return 0; }
-  # Its login failed and the proxy is the reviewer's fallback: asked again at once through the proxy. Its sec counts
-  # the failed call too, so the step's time outside the calls (bookSec) does not hold it.
-  ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" \
-    || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; plussec "$sec" "$f"; return $rc; }
-  if [ "$agent" = codex ] && [ -n "$NOSTART_LOGIN" ] && [ "$(proxyroute codex)" != proxy ]; then
-    jq -c '. + {signin: true, failed: "the Codex judge sign-in is missing or was refused. Run codex login"}' <<<"$f"
-    return 1
-  fi
-  jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r} | '"$JUDGEREFUSED" <<<"$f"; return 1
-}
-# One try of judgecall(), in its shell: it sets judgecall1()'s rc, sec (from s0, so a second try's holds the first's
-# too), f, mid and t; one that cannot start prints judgecall()'s failed line and fails.
-judgetry() { # <worktree> <instructions> <the brief and the findings>
-  local jl answer; rm -f "$1.judge" "$1.judge.events"
-  jqran jl judgelines.jq || { jq -cn '{failed: "the judge'\''s reading of its answer (jq/judgelines.jq) could not be read at this loop'\''s commit"}'; return 1; } # the file of the loop's commit, which fits its HEALSONE (lib/paths.sh)
-  # Its live record names the step it is in: JUDGEGIT until its CLI starts (judgerun()); an agy judge's, CALLACT from the start.
-  jq -cn --arg m "$model" --arg e "$effort" --arg s "${CALLSTEP:-review}" --arg a "$(if [ "$agent" = antigravity ]; then echo "${CALLACT:-the judge reads the findings}"; else echo "$JUDGEGIT"; fi)" '{step: $s, at: (now | todate), last: null, turns: 0, model: $m, action: $a} + (if $e == "" then {} else {effort: $e} end)' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
-  if [ "$agent" = claude ]; then
-    # The card's review account, else its builder's; the staged change is a file given to it alone; a review's tools (reviewtools()), the cb-ast shell for the review's judge and its replay alone.
-    d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }
-    rm -rf "$1.rv"; mkdir "$1.rv" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
-    judgerun "$1" "$model" "$effort" judgeclaude "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1; rm -rf "$1.rv"
-    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, cacheFirst, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
-    [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
-      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$jl" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
-    # Should a write get through all the same, the worktree is put back to the change the review read.
-    git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
-    f=$(jq -c 'del(.ok)' <<<"$f" 2>/dev/null)
-  elif [ "$agent" = opencode ]; then
-    # Run as an OpenCode review is (ocrun()), with the staged change a file given to it alone.
-    command -v opencode >/dev/null || { jq -cn --arg m "$model" '{model: $m, failed: "the judge is the OpenCode model \($m), and OpenCode (opencode) is not on PATH"}'; return 1; }
-    rm -rf "$1.rv"; mkdir "$1.rv" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
-    judgerun "$1" "$model" "$effort" judgeoc "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1; rm -rf "$1.rv"
-    # Its session, for tidy() to delete, as the review's (opencodereview()); not for the replay and sort judges, whose
-    # worktrees are removed with no tidy() (lib/replay.sh, lib/heals.sh, lib/healsrejudge.sh), so nothing reads the file.
-    case ${CALLSTEP:-} in replay | sort) ;; *) ocidkeep "$1" "$1.judge.events" ;; esac
-    # A judge can decide before its last step. Other callers need just the final answer.
-    answer=$OPENCODEANSWER
-    [[ ${CALLSTEP:-review} != @(review|replay) ]] || answer='[inputs | fromjson? | objects | select(.type == "text") | .part.text? | strings] | join("\n") | select(. != "")'
-    [ $rc != 0 ] || jq -Rrn "$answer" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
-    git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
-    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread} | .stats.models = [.model] | del(.[] | nulls)' 2>/dev/null) # OCREVIEWREAD gives model and stats in each object
-  elif [ "$agent" = antigravity ]; then agyjudge "$1" "$2" "$3" "$model" "$effort" || return 1 # lib/agy.sh: it sets rc, sec and f
-  else
-    codexsb read-only; js=()
-    rm -rf "$1.rv"; mkdir "$1.rv" || { jq -cn '{failed: "the staged change could not be read before the judge"}'; return 1; }
-    judgerun "$1" "$model" "$effort" judgecodex "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1
-    # The model id, the tree and the answer form (judgecodex()) that the subshell wrote; none, from a try ended before it wrote them.
-    mid=$(cat "$1.rv/model" 2>/dev/null) t=$(cat "$1.rv/tree" 2>/dev/null); [ ! -e "$1.rv/judge.schema.json" ] || js=(--output-schema "$1.rv/judge.schema.json")
-    # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
-    [ "${CODEX_SB[0]}" = -s ] || [ -z "$t" ] || cxputback "$1" "$t" || rc=1
-    rm -rf "$1.rv"; [ ${#js[@]} = 0 ] || [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$jl" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }
-    roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || run=$(cxtotal "$roll")
-    f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" --argjson approvals "$(cxchecks "$roll")" --rawfile roll "${roll:-/dev/null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '.stats.models = [.model]' 2>/dev/null)
-    [ -z "$roll" ] || rm -f "$roll"
-  fi
-  return 0 # a read above that failed (no events: a try ended before its CLI) leaves f empty, and is no failure to start
 }
 # The judge's message from its findings on (judged()): the whole staged change when it is under JUDGEDIFFLINES lines, then
 # each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them), less the staged ones that change adds each of (exshown()):

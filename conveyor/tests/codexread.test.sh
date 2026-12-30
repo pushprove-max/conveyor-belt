@@ -197,6 +197,86 @@ t_judgestallspend() {
     || fail "Self-heals saved the second try as the whole cost before marking the stall"
 }
 
+# Bug it catches (#4530): a stalled first judge try with readable tokens was discarded, and reusing s0 would double-count sec.
+# Also checks that a model switch across tries places try 1 in alsoUsed for pricing compatibility.
+t_judgestallfold() {
+  setup '[]'
+  fx_wt : b.txt one
+  fx_in 'REVIEW_PAUSE=0
+    judgerun() {
+      if [ ! -e "$1.stalled" ]; then
+        echo stopped > "$1.stalled"
+        echo "gpt-a" > "$1.rv/model"
+        echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":50,\"cached_input_tokens\":10,\"output_tokens\":3}}" > "$1.judge.events"
+        SECONDS=$((SECONDS + 20)); return 1
+      fi
+      rm "$1.stalled"
+      echo "gpt-a" > "$1.rv/model"
+      echo accepted > "$1.judge"
+      echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":60,\"output_tokens\":7}}" > "$1.judge.events"
+      SECONDS=$((SECONDS + 5))
+    }
+    j=$(CALLSTEP=sort CALLSEAT="{\"agent\":\"codex\",\"model\":\"gpt-a\",\"effort\":\"medium\"}" judgecall "$FXWT" instructions brief) || exit 8
+    printf "%s\n" "$j" > "$STUB/j1"
+    judgerun() {
+      if [ ! -e "$1.stalled" ]; then
+        echo stopped > "$1.stalled"
+        echo "gpt-a" > "$1.rv/model"
+        echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":40,\"cached_input_tokens\":0,\"output_tokens\":2}}" > "$1.judge.events"
+        SECONDS=$((SECONDS + 10)); return 1
+      fi
+      rm "$1.stalled"
+      echo "gpt-b" > "$1.rv/model"
+      echo accepted > "$1.judge"
+      echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":80,\"cached_input_tokens\":20,\"output_tokens\":6}}" > "$1.judge.events"
+      SECONDS=$((SECONDS + 4))
+    }
+    j2=$(CALLSTEP=sort CALLSEAT="{\"agent\":\"codex\",\"model\":\"gpt-a\",\"effort\":\"medium\"}" judgecall "$FXWT" instructions brief) || exit 9
+    printf "%s\n" "$j2" > "$STUB/j2"
+    reviewlines c7 7 ok "{\"judge\":$j2}" || exit 10
+    cardsteps c7 > "$STUB/steps" && jq -cs "$SPENTSTEPS" "$ST/cards.jsonl" > "$STUB/jqsteps"'
+  [ "$RC" = 0 ] || fail "judgecall stall fold failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.usage.output == 10 and .tokens.codex == 90 and .sec == 25 and (.unread == null) and .firstTry.spent.usage.output == 3' "$STUB/j1" >/dev/null \
+    || fail "same-model stalled try 1 did not fold cleanly without double-counting sec: $(cat "$STUB/j1")"
+  jq -e '.model == "gpt-b" and .sec == 14 and (.alsoUsed | length == 1 and .[0].model == "gpt-a" and .[0].usage.output == 2) and (.unread | type == "string")' "$STUB/j2" >/dev/null \
+    || fail "model-switched stalled try 1 did not move into alsoUsed: $(cat "$STUB/j2")"
+  jq -se 'length == 2 and .[0].step.step == "judge" and .[0].step.of == "sort" and .[0].step.usage.output == 10 and .[1].step.of == "sort" and (.[1].step.alsoUsed | length == 1 and .[0].model == "gpt-a" and .[0].usage.output == 2) and (.[1].step.unread | type == "string")' "$ST/heals-spend.jsonl" >/dev/null \
+    || fail "heals-spend.jsonl did not keep folded sort spend with of=sort and alsoUsed: $(cat "$ST/heals-spend.jsonl")"
+  jq -se 'length == 2 and all(.[]; [.[] | select(.step == "judge")] | length == 1 and .[0].model == "gpt-b" and (.[0].alsoUsed | length == 1 and .[0].model == "gpt-a" and .[0].usage.output == 2) and (.[0].unread | type == "string"))' "$STUB/steps" "$STUB/jqsteps" >/dev/null \
+    || fail "reviewjudge/SPENTSTEPS/pyview dropped alsoUsed from judge step: $(cat "$STUB/steps" "$STUB/jqsteps")"
+}
+
+# Bug it catches (#4530 E2): when try 2's judgetry() failed to start (no .model), judgefold() set .model //= $m
+# after BOTHTRIES, turning try 1 into a false model-switch unread/alsoUsed and dropping .usage, and skipping healsspend.
+t_judgestallstartfail() {
+  setup '[]'
+  fx_wt : b.txt one
+  fx_in 'REVIEW_PAUSE=0
+    judgerun() {
+      echo stopped > "$1.stalled"
+      echo "gpt-a" > "$1.rv/model"
+      echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":40,\"cached_input_tokens\":0,\"output_tokens\":4}}" > "$1.judge.events"
+      SECONDS=$((SECONDS + 12)); return 1
+    }
+    orig_judgetry=$(declare -f judgetry)
+    eval "${orig_judgetry/judgetry ()/orig_judgetry ()}"
+    judgetry() {
+      if [ -e "$1.stalled" ]; then
+        jq -cn "{failed: \"retry could not start\"}"
+        return 1
+      fi
+      orig_judgetry "$@"
+    }
+    j=$(CALLSTEP=sort CALLSEAT="{\"agent\":\"codex\",\"model\":\"gpt-a\",\"effort\":\"medium\"}" judgecall "$FXWT" instructions brief); jrc=$?
+    printf "%s\n" "$j" > "$STUB/j"
+    [ "$jrc" = 1 ]'
+  [ "$RC" = 0 ] || fail "judgecall did not return 1 when try 2 failed to start (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.model == "gpt-a" and .usage.output == 4 and .tokens.codex == 44 and (.alsoUsed == null) and .unread == "the token usage of the last attempt could not be read" and .failed == "retry could not start"' "$STUB/j" >/dev/null \
+    || fail "try 2 start failure lost try 1 usage or reported a false model switch: $(cat "$STUB/j")"
+  jq -se 'length == 1 and .[0].step.step == "judge" and .[0].step.of == "sort" and .[0].step.model == "gpt-a" and .[0].step.usage.output == 4 and (.[0].step.alsoUsed == null) and .[0].step.unread == "the token usage of the last attempt could not be read"' "$ST/heals-spend.jsonl" >/dev/null \
+    || fail "heals-spend.jsonl missed stalled try 1 when try 2 failed to start: $(cat "$ST/heals-spend.jsonl")"
+}
+
 t_codexcheckjudge() {
   # A missing nested copy hid the paired judge's checks from both spend readers.
   setup '[]'

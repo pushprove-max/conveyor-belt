@@ -279,6 +279,19 @@ class RequestCacheAndRows(unittest.TestCase):
             row = limit._requests.ledger_cost([tmp], "heals-spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
             self.assertEqual((row["tokens"], row["usd"]), (19, 0.1))
 
+    def test_build_host_cost_includes_test_actions_ledger(self):
+        # Bug (#4530): build_host_cost() omitted testactions-spend.jsonl, reporting $0 for all Tests-page actions.
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = {"time": limit.iso(MIDWEEK_NOW), "usd": 0.4,
+                     "step": {"step": "judge", "of": "optimize.proposer", "cli": "claude",
+                              "usage": {"input": 100, "write": 10, "write1h": 0, "read": 50, "output": 20}}}
+            Path(tmp, "testactions-spend.jsonl").write_text(json.dumps(entry) + "\n")
+            Path(tmp, "heals-spend.jsonl").write_text(json.dumps(dict(entry, usd=0.2)) + "\n")
+            cost = limit.build_host_cost(tmp, MIDWEEK_NOW)
+            self.assertEqual(cost["Test actions"], {"tokens": 130, "usd": 0.4, "estimate": False})
+            self.assertEqual(cost["Self-heals"], {"tokens": 130, "usd": 0.2, "estimate": False})
+            self.assertEqual(cost["Plans"], {"tokens": 0, "usd": 0, "estimate": False})
+
     def test_remote_foreman_uses_local_session_without_opening_build_host_main(self):
         # Bug: reading the SSH host's stateDir locally can charge an unrelated session to the Foreman.
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):

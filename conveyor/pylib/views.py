@@ -225,6 +225,8 @@ def _judgestep(obj, t, paired=None):
     step = {"step": SPEND_JUDGE, "model": obj.get("model"), "usage": obj.get("usage"), "tokens": obj.get("tokens"), "time": t}
     if isinstance(obj.get("unread"), str):
         step["unread"] = obj["unread"]
+    if isinstance(obj.get("alsoUsed"), list) and obj["alsoUsed"]:
+        step["alsoUsed"] = obj["alsoUsed"]
     approvals = (obj.get("stats") or {}).get("approvals")
     paired_checks = ((paired or {}).get("stats") or {}).get("approvals")
     if paired_checks and (paired_checks.get("parts") or not approvals):

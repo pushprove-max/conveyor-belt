@@ -893,7 +893,7 @@ healsonce() {
     || { HEALSTRIED=$SECONDS; ( healssort ) 8>&- < /dev/null & sorter=$!; }
   return 1
 }
-healsspend() { callspend heals "$1"; }
+healsspend() { callspend heals "$1" "${2:-}"; }
 
 # `conveyor.sh heals sort`: the sort of the work filed before the self-heals list existed, by the same rule. The loop
 # runs it by itself before its first pick, until HEALSSORT logs one (healsonce()); the command runs it again by hand.

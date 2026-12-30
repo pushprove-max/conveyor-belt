@@ -125,7 +125,7 @@ Profile: $profile"
   [ -z "$stopped" ] || return 0
   remaining=$((deadline - EPOCHSECONDS))
   (( remaining > 0 )) || return 124
-  tasess "$cli" "$model" "$effort" "$acct" "$wt" "$prompt" "$f.txt" "$f.events" "$f.err" "$remaining"
+  TAOF=optimize.proposer tasess "$cli" "$model" "$effort" "$acct" "$wt" "$prompt" "$f.txt" "$f.events" "$f.err" "$remaining"
   [ -z "$stopped" ] && [ "$rc" = 0 ] || return "$rc"
   proposal=$(opparse "$f.txt" PLAN) || return
   if [ "$(jq -r .verdict <<<"$proposal")" != OPTIMIZE ]; then
@@ -148,7 +148,7 @@ Proposal: $proposal"
   [ -z "$stopped" ] || return 0
   remaining=$((deadline - EPOCHSECONDS))
   (( remaining > 0 )) || return 124
-  tasess "$cli" "$model" "$effort" "$acct" "$wt" "$prompt" "$f.challenge" "$f.events" "$f.err" "$remaining" "$f.txt"
+  TAOF=optimize.challenger tasess "$cli" "$model" "$effort" "$acct" "$wt" "$prompt" "$f.challenge" "$f.events" "$f.err" "$remaining" "$f.txt"
   [ -z "$stopped" ] && [ "$rc" = 0 ] || return "$rc"
   notes=$(opparse "$f.challenge" CHALLENGE) || return
   hv=$(jq -c --argjson p "$proposal" --argjson n "$notes" '. + $p + {challengerNotes:$n}

@@ -13,9 +13,9 @@ stepsusd() {
 }
 
 # Outside-card calls use the Board's build_host_cost ledgers. Write one complete line per call.
-callspend() { # <ledger> <step JSON>
-  local step usd
-  step=$(jq -ce --arg now "$(clock)" '{step: "judge", time: $now, model, cli, effort, sec, usage, tokens, stats, unread} | del(.[] | nulls)' <<<"$2") &&
+callspend() { # <ledger> <step JSON> [<of>]
+  local step usd of=${3:-}
+  step=$(jq -ce --arg now "$(clock)" --arg of "$of" '{step: "judge", time: $now, model, cli, effort, sec, usage, tokens, stats, unread, alsoUsed, of: (if $of != "" then $of else .of end)} | del(.[] | nulls)' <<<"$2") &&
     usd=$(stepsusd <<<"[$step]") &&
     mkdir -p "$ST" &&
     jq -c --argjson usd "$usd" '{time, step: ., usd: $usd}' <<<"$step" >> "$ST/$1-spend.jsonl" ||

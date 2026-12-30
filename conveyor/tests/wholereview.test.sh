@@ -485,3 +485,16 @@ t_wholereviewended() {
   [ "$(grep -c '^stuck:' <<<"$rows")" = 1 ] && grep -q "^stuck:$c11"$'\t' <<<"$rows" \
     || fail "the Foreman's Needs you rows hold a stuck row other than $c11's: $rows"
 }
+
+# Bug it catches (#4530): when reviewed() failed after running, wrrun() dropped $wt.spent from the failed WHOLE record
+# and from the cards.jsonl whole line.
+t_wholereviewfailspent() {
+  setup '[]'; wrparts
+  fx_in "REVIEW_PAUSE=0; review() { jq -cn '{step:\"review\",model:\"gpt-6.2-sol\",effort:\"medium\",cli:\"codex\",sec:12,tokens:{claude:0,codex:120},usage:{input:100,write:0,read:40,output:20}}' > \"\$1.spent\"; echo 'review failed (exit 1)'; return 2; }
+    $(declare -f wrturns)
+    wrturns '$WR7'"
+  jq -e '.result == "failed" and .spent.model == "gpt-6.2-sol" and .spent.cli == "codex" and .spent.sec == 24 and .spent.tokens.codex == 240 and .spent.usage.output == 40' "$ST/whole.jsonl" >/dev/null \
+    || fail "failed wrrun() dropped \$wt.spent from whole.jsonl: $(cat "$ST/whole.jsonl" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  jq -e 'select(.step == "whole" and .issue == 7) | .result == "failed" and .model == "gpt-6.2-sol" and .sec == 24 and .usage.output == 40' "$ST/cards.jsonl" >/dev/null \
+    || fail "wrrec() dropped spent fields from cards.jsonl whole line: $(grep whole "$ST/cards.jsonl" 2>/dev/null)"
+}

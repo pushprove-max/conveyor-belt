@@ -35,8 +35,8 @@ t_healsrejudge() {
   rjstart
   printf '%s\n' 'F1: wait' 'F2: text' > "$STUB/judge.1"
   fx_in 'healsrejudge'
-  # The separate sort judge discarded its usage when the answer was read.
-  jq -se 'length == 1 and .[0].step.step == "judge" and .[0].step.usage != null' "$ST/heals-spend.jsonl" >/dev/null \
+  # The separate sort judge discarded its usage when the answer was read; #4530 preserves of: "sort".
+  jq -se 'length == 1 and .[0].step.step == "judge" and .[0].step.of == "sort" and .[0].step.usage != null' "$ST/heals-spend.jsonl" >/dev/null \
     || fail "healsrejudge lost judge usage: $(cat "$ST/heals-spend.jsonl")"
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(rjheals)" = 'h-a:wait h-b:text h-c:again h-d:- h-e:-' ] && [ "$(cat "$ST/selfheals.healed")" = 1 ] \
     || fail "healsrejudge on the list of h-a to h-e (judge: $(cat "$STUB/judge.1")) did not fill h-a and h-b alone in one call and write the mark (rc $RC, calls $(rjcalls)): $(rjheals) $(cat "$T/$CASE/run.out")"

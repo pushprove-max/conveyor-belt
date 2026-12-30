@@ -153,3 +153,58 @@ t_opbulkstop() {
     jq -se "map(select(.state != \"done\")) | length == 5 and all(.[]; .state == \"stopped\")" "$TESTACTS"/*.json'
   [ ! -e "$STUB/calls" ] && [ ! -e "$(nicards)" ] && [ ! -e "$STUB/filed" ] || fail "bulk stop started a model or filed"
 }
+
+# Bug it catches (#4530): tasess() appended mixed-model events into one file and wrote no testactions-spend.jsonl
+# record, hiding proposer/challenger, failed, and stopped test-action spend from build_host_cost().
+t_opspend() {
+  local id
+  opfixture
+  loop control tests claude claude-sonnet-5-6 medium >/dev/null || fail "Tests seat"
+  loop control reviewer codex gpt-6.2-sol medium >/dev/null || fail "Reviewer seat"
+  # Shared claude stub handles stream-json with usage via $STUB/claude-usage; codex needs debug models + agent_message.
+  printf '%s\n' \
+    '{"type":"result","is_error":false,"subtype":"success","result":"ok","num_turns":1,"usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":200},"modelUsage":{"claude-sonnet-5-6":{"inputTokens":1000,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":200}}}' \
+    '{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-6","content":[{"type":"text","text":"PLAN: {\"verdict\":\"OPTIMIZE\",\"rootCause\":\"f.test.sh:1 setup\",\"levers\":[\"reuse setup\"],\"permittedHelpers\":[\"a.txt\"],\"expectedSavings\":{\"cpu\":\"1-2 s\",\"wall\":\"3-4 s\"},\"invariants\":[\"keep both checks\"]}"}]}}' \
+    > "$STUB/claude-usage"
+  : > "$STUB/build"
+  printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
+    'if [ "${1:-}" = debug ]; then echo "{\"models\":[{\"slug\":\"gpt-6.2-sol\",\"visibility\":\"list\"}]}"; exit 0; fi' \
+    'if [ "${1:-}" = exec ]; then' \
+    '  echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"CHALLENGE: {\\\"disposition\\\":\\\"APPROVE\\\",\\\"objections\\\":[]}\"}}"' \
+    '  echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":500,\"cached_input_tokens\":100,\"output_tokens\":50}}"' \
+    'fi' \
+    > "$STUB/codex" && chmod +x "$STUB/codex" # stub: shared codex stub fails debug models and cannot emit agent_message
+  fx_in 'unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:$STUB/pool
+    . "$HERE/lib/testdebug.sh" && . "$HERE/lib/suiteplan.sh" && . "$HERE/lib/optimizeplan.sh" && . "$HERE/lib/codeaudit.sh" || exit 1
+    testaction optimize f.test.sh || exit 1; wait'
+  id=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/testactions/$id.json")" = done ] \
+    || fail "optimize with real tasess() failed (rc $RC): $(cat "$T/$CASE/run.out" "$ST/testactions/$id.json" "$ST/testactions/$id.err" 2>/dev/null)"
+  jq -se 'length == 2
+    and .[0].step.step == "judge" and .[0].step.of == "optimize.proposer" and .[0].step.cli == "claude" and .[0].step.model == "claude-sonnet-5-6" and .[0].step.usage.output == 200 and .[0].usd > 0
+    and .[1].step.step == "judge" and .[1].step.of == "optimize.challenger" and .[1].step.cli == "codex" and .[1].step.model == "gpt-6.2-sol" and .[1].step.usage.output == 50 and .[1].usd > 0' \
+    "$ST/testactions-spend.jsonl" >/dev/null \
+    || fail "optimize did not meter proposer and challenger separately: $(cat "$ST/testactions-spend.jsonl" 2>/dev/null)"
+  # Failed and TERM-stopped tasess() invocations must still record one line each.
+  mkfifo "$STUB/ready" "$STUB/hold" || fail "stop barrier"
+  printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
+    'if [ "${FAIL_MODE:-}" = stop ]; then' \
+    '  echo "{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"model\":\"claude-sonnet-5-6\",\"usage\":{\"input_tokens\":50,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":10},\"content\":[]}}"' \
+    '  echo ready > "$STUB/ready"; read -r < "$STUB/hold"; exit 143' \
+    'fi' \
+    'exit 1' \
+    > "$STUB/claude" && chmod +x "$STUB/claude" # stub: emits partial stream-json then waits on FIFO until TERM
+  fx_in 'mkdir -p "$STUB/ta"
+    how=judge stopped="" tasess claude claude-sonnet-5-6 medium "" "$R" q "$STUB/ta/f.txt" "$STUB/ta/f.ev" "$STUB/ta/f.err" 30
+    [ "$rc" = 1 ] || exit 2
+    ( trap "stopped=1" TERM; FAIL_MODE=stop how=explain stopped="" tasess claude claude-sonnet-5-6 medium "" "$R" q "$STUB/ta/s.txt" "$STUB/ta/s.ev" "$STUB/ta/s.err" 30 ) &
+    tp=$!
+    exec 6<>"$STUB/ready"; read -r -t 10 -u 6 _ || { kill -KILL "$tp" 2>/dev/null; exit 3; }
+    kill -TERM "$tp"
+    wait "$tp"'
+  [ "$RC" = 0 ] && jq -se 'length == 4
+    and .[2].step.of == "judge" and (.[2].step.unread | type == "string") and .[2].usd == null
+    and .[3].step.of == "explain" and .[3].step.usage.output == 10 and .[3].usd > 0' \
+    "$ST/testactions-spend.jsonl" >/dev/null \
+    || fail "failed or stopped tasess() lost spend line (rc $RC): $(cat "$ST/testactions-spend.jsonl" "$T/$CASE/run.out" 2>/dev/null)"
+}
