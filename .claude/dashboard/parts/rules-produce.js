@@ -416,7 +416,7 @@
     // A card stopped and not among the blocked ones waits in Needs you for the owner's yes: nothing to retry.
     if (k('approve') || (card && card.step === 'blocked')) return 'approve';
     if (cardOpen !== null) return 'landedOpen';
-    if (card) return 'card';
+    if (card || sets.closingBelt?.has(issue)) return 'card';
     if (k('parent')) return 'parent';
     // A release can clear the last reason before the queue refreshes.
     return queueState(why, at, hasReasons);
@@ -427,8 +427,9 @@
     const held = new Map(list(d.open.held).map((x) => [x.issue, x]));
     const mine = new Set(c ? list(c.held) : list(d.open.held).filter((x) => list(x.reasons).some((r) => r && r.kind === 'you')).map((x) => x.issue));
     const q = list(d.queue).map((x) => x.issue), belt = new Set(list(d.onBelt)), blocked = new Set(list(d.blocked).map((x) => x.issue));
-    const landedBelt = new Set(list(d.beltSteps).filter((x) => x && x.landed === true).map((x) => x.issue));
-    const splitting = new Set(list(d.splitting)), sets = { belt, landedBelt, blocked, mine, handHeld: new Set(list(c?.handHeld)), planHeld: new Set(list(c?.planHeld)) };
+    const landedBelt = new Set(list(d.beltSteps).filter((x) => x && x.landed === true && x.step === 'push').map((x) => x.issue));
+    const closingBelt = new Set(list(d.beltSteps).filter((x) => x && x.landed === true && x.step === 'issue').map((x) => x.issue));
+    const splitting = new Set(list(d.splitting)), sets = { belt, landedBelt, closingBelt, blocked, mine, handHeld: new Set(list(c?.handHeld)), planHeld: new Set(list(c?.planHeld)) };
     const holdOf = (issue, you) => {
       const h0 = held.get(issue) || {};
       const split = splitting.has(issue) || list(h0.umbrella).some((n) => num(n) !== null) || list(h0.sliceCards).some((c) => c && typeof c.card === 'string');
@@ -447,7 +448,7 @@
       const ruleHit = why.find((r) => R.isNamedRule(r, ruleName)), rule = ruleHit ? R.namedRule(ruleHit, ruleName) : null;
       const hold = holdOf(x.issue, you);
       const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, you, Boolean(ruleHit), hold.split, Array.isArray(h0.reasons));
-      const cardStep = state === 'card' ? (card && typeof card.step === 'string' && card.step ? card.step : 'open') : null;
+      const cardStep = state === 'card' ? (card && typeof card.step === 'string' && card.step ? card.step : closingBelt.has(x.issue) ? 'landed' : 'open') : null;
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
       // clear that hold and build nothing, so Queue leaves it out (split). holdOf() works out split and plainHold.

@@ -308,3 +308,55 @@ test('openIssues and shownIssues: a landed issue in the push shows Landed, not p
   assert.equal(reasonChips(issueRow(byId.get(4566)))[0].chip, 'Held: reason not known');
   assert.deepEqual(Array.from(shownIssues(all), (r) => r.issue), [4564, 4563]);
 });
+
+// Bug it catches (follow-up to #4583): openIssues() added every beltSteps entry with landed: true to landedBelt, so an
+// already-pushed issue waiting for GitHub to close it (step: 'issue', landed: true, omitted from onBelt and open.held)
+// showed Landed, not pushed and filtered under landed.
+test('openIssues and shownIssues: a pushed landed issue waiting for GitHub close shows Card landed, not Landed, not pushed', () => {
+  const issues = [
+    { issue: 4583, countIn: 'belt' },
+    { issue: 4563, countIn: 'belt' },
+    { issue: 4565, countIn: 'belt' },
+    { issue: 4567, countIn: 'belt' },
+    { issue: 4568, countIn: 'belt' },
+  ];
+  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
+  let filter = 'landed';
+  const S = {
+    picked: new Set(),
+    d: {
+      open: { issues, held: [] },
+      skipped: [],
+      queue: [],
+      onBelt: [4565],
+      beltSteps: [
+        { issue: 4583, step: 'issue', landed: true },
+        { issue: 4563, step: 'push', landed: true },
+        { issue: 4565, step: 'build', landed: false },
+        { issue: 4565, step: 'issue', landed: true },
+        { issue: 4567, step: 'issue', landed: true },
+        { issue: 4567, step: 'push', landed: true },
+        { issue: 4568, step: 'unknown', landed: true },
+      ],
+      blocked: [],
+    },
+    ctx: { text, param: (k) => (k === 'istate' ? filter : ''), h: el, chip: (t, tone) => ({ ...el(), chip: t, tone }), issueLink: (x) => ({ ...el(), link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
+  };
+  const { openIssues, shownIssues, issueRow } = produce({
+    S, ctl: () => ({ held: [], order: [] }), list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
+    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
+  });
+  const all = openIssues();
+  const byId = new Map(all.map((r) => [r.issue, r]));
+  assert.equal(byId.get(4583).state, 'card');
+  assert.equal(byId.get(4583).cardStep, 'landed');
+  assert.equal(reasonChips(issueRow(byId.get(4583)))[0].chip, 'Card landed');
+  assert.equal(byId.get(4563).state, 'landed');
+  assert.equal(reasonChips(issueRow(byId.get(4563)))[0].chip, 'Landed, not pushed');
+  assert.equal(byId.get(4565).state, 'building', 'active onBelt build takes precedence over stale step issue beltSteps');
+  assert.equal(byId.get(4567).state, 'landed', 'unpushed push entry keeps issue in landed even with another step issue entry');
+  assert.equal(byId.get(4568).state, 'other', 'unrecognized landed step must not show Landed, not pushed');
+  assert.deepEqual(Array.from(shownIssues(all), (r) => r.issue), [4567, 4563]);
+  filter = 'card';
+  assert.deepEqual(Array.from(shownIssues(all), (r) => r.issue), [4583]);
+});
