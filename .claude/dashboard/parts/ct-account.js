@@ -8,8 +8,7 @@
 // Each change to another user or to one of their devices acts on a second click (app.twice), never a browser dialog.
 // The first click that turns No login on this device off snaps the switch back on, with a warning. An authenticator
 // setup under way (its QR and code, then its recovery codes) stays as it is while the dialog reads the account again.
-// Everything the server sent reaches the page as text, never as markup. index.html loads this file after
-// parts/ct-overlays.js and before parts/ct-shell.js, whose start calls CT_ACCOUNT.start.
+// index.html loads parts/ct-account-remote.js right before this file, and parts/ct-shell.js calls CT_ACCOUNT.start.
 (() => {
   'use strict';
   // ---- the rules, with no page ----
@@ -17,12 +16,12 @@
   const USER = /^[A-Za-z0-9._-]{1,40}$/;
   const nameOk = (s) => typeof s === 'string' && USER.test(s);
   // The tabs, [id, title], of the account GET /me gave: an admin's own account first, "this device" (local) with Users
-  // first, and any other (a member, or an answer with no admin role) its own account alone.
+  // first, Remote access last for admins and local, and any other (a member, or no admin role) its own account alone.
   function tabsOf(me) {
     const m = me && typeof me === 'object' ? me : {};
     if (m.role !== 'admin') return [['me', 'Your account']];
-    if (m.local === true) return [['users', 'Users'], ['nologin', 'No login on this device'], ['me', 'Your account']];
-    return [['me', 'Your account'], ['users', 'Users (Admin)'], ['nologin', 'No login on this device']];
+    if (m.local === true) return [['users', 'Users'], ['nologin', 'No login on this device'], ['me', 'Your account'], ['remote', 'Remote access']];
+    return [['me', 'Your account'], ['users', 'Users (Admin)'], ['nologin', 'No login on this device'], ['remote', 'Remote access']];
   }
   // The tab shown: want when the account has it, else its first.
   function tabOf(me, want) {
@@ -58,21 +57,69 @@
     const u = listOf(users).find((x) => x && x.user === who), l = links && Object.hasOwn(links, who) ? links[who] : null;
     return u && l && typeof l.exp === 'number' && u.setupExpires === l.exp ? l.url : null;
   }
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf };
+  // Format an 8-character Crockford Base32 pairing code as XXXX-XXXX for display.
+  function formatPairCode(code) {
+    const c = typeof code === 'string' ? code.replace(/[\s-]+/g, '').toUpperCase() : '';
+    return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : (typeof code === 'string' ? code : '');
+  }
+  // Format remaining milliseconds as M:SS (clamped at 0:00).
+  function formatCountdown(ms) {
+    const s = Math.max(0, Math.ceil((Number.isFinite(ms) ? ms : 0) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  // Decode a packed base64 QR matrix (rows stored MSB-first) into size x size 0/1 arrays.
+  function decodeQrBits(b64, size) {
+    if (typeof b64 !== 'string' || !Number.isInteger(size) || size <= 0) return [];
+    const bin = window.atob(b64);
+    const out = [];
+    for (let r = 0; r < size; r += 1) {
+      const row = [];
+      for (let c = 0; c < size; c += 1) {
+        const i = r * size + c;
+        row.push((bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1);
+      }
+      out.push(row);
+    }
+    return out;
+  }
+  // Primary view state of the Remote access tab from GET /api/remote and local action state.
+  function remoteStateOf(r, ui) {
+    if (!r || typeof r !== 'object') return 'error';
+    const u = ui && typeof ui === 'object' ? ui : {};
+    if (r.funnelActive || r.tcpForwardAlert) return 'alert';
+    if (!r.installed) return 'not-installed';
+    if (!r.running) return 'not-signed-in';
+    if (!r.magicDns || !r.certReady || !r.fqdn) return 'https-off';
+    if (u.operatorCmd) return 'operator';
+    if (u.portConflict) return 'port-busy';
+    return r.enabled ? 'connected' : 'ready';
+  }
+  // Flatten trusted devices across GET /users into [{ user, role, device }] rows.
+  function trustedRowsOf(list) {
+    const out = [];
+    listOf(list && list.users).forEach((u) => {
+      if (!u || typeof u.user !== 'string') return;
+      listOf(u.devices).forEach((d) => { if (d && d.id) out.push({ user: u.user, role: u.role, device: d }); });
+    });
+    return out;
+  }
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf, formatPairCode, formatCountdown, decodeQrBits, remoteStateOf, trustedRowsOf };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;
 
   // ---- the page ----
   const byId = (id) => document.getElementById(id);
-  let app = null, OV = null;
+  let app = null, OV = null, remote = null;
   // What the dialog shows: me (GET /me), list (GET /users, an admin's), tab, err (why the account could not be read),
   // wiz (an authenticator setup under way: {el}, kept over each read), armed (the first click that turned No login on
   // this device off) and links (the setup links given this visit, by user, each {url, exp}: the only copy, and when it
   // ends, as the server gave it. No prototype: a user may be named __proto__), fresh (the user whose link was given
   // last: it shows under Add user too), opened (a count of the dialog's openings: a read started before the last one is
   // dropped) and read (/me has answered since the dialog opened).
-  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false, offs: 0, mfaOff: 0 };
+  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false, offs: 0, mfaOff: 0,
+    remote: null, remoteErr: '', remoteActionErr: '', remoteLoaded: false, remoteBusy: false, remoteSeq: 0, operatorCmd: '', portConflict: null,
+    pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false, showAppQrs: false, pairTimer: null };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
   const at = (t) => (t ? app.when(t) : 'never');
@@ -135,10 +182,17 @@
     return read('me').then((me) => (me && me.role === 'admin' ? read('users').then((list) => [me, list]) : [me, null]))
       .then(([me, list]) => {
         if (!now()) return;
-        if (st.me && whoOf(me) !== whoOf(st.me)) Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
+        if (st.me && whoOf(me) !== whoOf(st.me)) {
+          if (remote) remote.reset();
+          Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
+        }
         st.me = me; st.list = list; st.err = ''; st.read = true;
       }, (e) => { if (now()) st.err = e.message; })
-      .then(() => { if (now()) draw(); });
+      .then(() => {
+        if (!now()) return;
+        if (remote && st.me && !st.err && tabOf(st.me, st.tab) === 'remote' && !st.remoteLoaded) remote.load();
+        else draw();
+      });
   }
   // A write's answer for the user it was sent for: false once a read gives another user (a log out and another login
   // while it was on its way), so a late answer puts no secret, recovery code or setup link before the next user. A write
@@ -178,7 +232,7 @@
     if (st.err) return [say(h('p', 'warn-note'), `The account could not be read: ${st.err}`)];
     if (!st.me || !st.read) return [h('p', 'ct-muted', 'Reading the account…')];
     st.tab = tabOf(st.me, st.tab);
-    return [tabBar(), { me: paneMe, users: paneUsers, nologin: paneNoLogin }[st.tab]()];
+    return [tabBar(), { me: paneMe, users: paneUsers, nologin: paneNoLogin, remote: () => (remote ? remote.pane() : h('p', 'ct-muted', 'Remote access is unavailable.')) }[st.tab]()];
   }
   function tabBar() {
     const bar = h('div', 'seg acc-tabs');
@@ -187,7 +241,10 @@
       const b = h('button', id === st.tab ? 'active' : null, title);
       b.type = 'button'; b.id = `acc-tab-${id}`; b.dataset.accTab = id;
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === st.tab));
-      b.addEventListener('click', () => { st.tab = id; st.armed = false; draw(); });
+      b.addEventListener('click', () => {
+        st.tab = id; st.armed = false;
+        if (remote && id === 'remote' && !st.remoteLoaded) remote.load(); else draw();
+      });
       bar.append(b);
     });
     return bar;
@@ -534,6 +591,7 @@
   // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back). Nothing of the
   // last read shows until /me says who is logged in now: it can be another user, not to be shown the last one's codes.
   function open(from = null, tab = null) {
+    if (remote) remote.reset();
     st.tab = tab; st.armed = false; st.read = false; st.opened += 1;
     draw();
     OV.dialog(byId('account'), 'modal', null, from);
@@ -542,6 +600,10 @@
   // a: app.js's names (parts/ct-shell.js start); overlays: window.CT_OVERLAYS.
   function start(a, overlays) {
     app = a; OV = overlays;
+    remote = window.CT_ACCOUNT_REMOTE ? window.CT_ACCOUNT_REMOTE.create({
+      st, app, OV, rules, byId, h, btn, twice, card, labelled, field, say, at,
+      devName, devSaid, listOf, sentAs, act, draw, load,
+    }) : null;
     if (app.zoneError) OV.toast(app.zoneError, 'bad');
     const b = byId('btn-account');
     if (b) b.addEventListener('click', (e) => { e.preventDefault(); open(b); });

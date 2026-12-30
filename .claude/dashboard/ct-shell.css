@@ -548,6 +548,28 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 .ct-switch::after { content: ''; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: transform 150ms ease; }
 .ct-switch[aria-checked="true"] { border-color: var(--info); background: var(--info); }
 .ct-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--surface); }
+/* Remote access tab (Tailscale Serve & 3-step QR pairing) inside Account & Security. */
+.acc-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+.acc-app-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.app-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: var(--fs-xs); font-weight: 600; }
+.app-link:hover { border-color: var(--accent); }
+.acc-url-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); font-family: var(--mono); font-size: var(--fs-xs); }
+.acc-url-text { min-width: 0; overflow-wrap: anywhere; }
+.acc-step-list { display: flex; flex-direction: column; gap: 8px; }
+.acc-step-item { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.acc-step-num { width: 22px; height: 22px; border-radius: 50%; background: var(--info-bg); color: var(--info); font-size: var(--fs-xs); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.acc-step-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.acc-step-title { font-weight: 700; font-size: var(--fs-sm); }
+.acc-qr-grid { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 12px; align-items: center; }
+.acc-store-qrs { display: flex; flex-wrap: wrap; gap: 10px; }
+.acc-qr-frame { background: #ffffff; padding: 8px; border-radius: 8px; border: 1px solid var(--border); display: inline-flex; flex-direction: column; align-items: center; gap: 4px; width: fit-content; }
+.acc-qr-canvas { display: block; width: 108px; height: 108px; image-rendering: pixelated; }
+.acc-qr-cap { font-size: var(--fs-xs); color: #4a5262; }
+.acc-pair-code { font-family: var(--mono); font-size: 1.05rem; font-weight: 700; letter-spacing: .12em; padding: 6px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 8px; width: fit-content; }
+.btn-bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+@media (max-width: 560px) {
+  .acc-qr-grid { grid-template-columns: 1fr; justify-items: start; }
+}
 
 /* Compact desktop widths (<=1400px): tighten nav and pill spacing before collapsing utilities. */
 @media (max-width: 1400px) {

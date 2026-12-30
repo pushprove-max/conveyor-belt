@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const win = {};
+const win = { atob };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-account.js', import.meta.url), 'utf8'), { window: win, document: undefined });
 const R = win.CT_ACCOUNT.rules;
+const plain = (x) => JSON.parse(JSON.stringify(x));
 
 // Bug it catches: a setup link given this visit showed after it was used or replaced: only the link the server still
 // lists for its user (setupExpires the same as the link's exp) shows.
@@ -19,4 +20,58 @@ test('linkOf: the link shows while the server lists it; used, replaced, missing 
   assert.equal(R.linkOf([{ user: 'cy', setupExpires: 100 }], links, 'cy'), null, 'no link given this visit');
   assert.equal(R.linkOf(null, links, 'bo'), null, 'no users read');
   assert.equal(R.linkOf([{ user: '__proto__', setupExpires: 100 }], links, '__proto__'), null, 'a user named __proto__');
+});
+
+// Bug it catches: Remote access tab missing for admins/LOCAL, leaked to members, or displacing the default first tab.
+test('tabsOf: includes remote last for admins and LOCAL, omits it for members and unknown roles, preserves defaults', () => {
+  const adminTabs = plain(R.tabsOf({ role: 'admin', local: false }));
+  assert.deepEqual(adminTabs.map(([id]) => id), ['me', 'users', 'nologin', 'remote']);
+  assert.deepEqual(adminTabs[3], ['remote', 'Remote access']);
+  const localTabs = plain(R.tabsOf({ role: 'admin', local: true }));
+  assert.deepEqual(localTabs.map(([id]) => id), ['users', 'nologin', 'me', 'remote']);
+  assert.deepEqual(localTabs[3], ['remote', 'Remote access']);
+  assert.deepEqual(plain(R.tabsOf({ role: 'member' })), [['me', 'Your account']]);
+  assert.deepEqual(plain(R.tabsOf(null)), [['me', 'Your account']]);
+});
+
+// Bug it catches: pairing code shown without its visual XXXX-XXXX split or countdown showing negative/unpadded seconds.
+test('formatPairCode and formatCountdown: formats 8-char codes and clamps countdowns cleanly', () => {
+  assert.equal(R.formatPairCode('k7qm4rdx'), 'K7QM-4RDX');
+  assert.equal(R.formatPairCode('K7QM-4RDX'), 'K7QM-4RDX');
+  assert.equal(R.formatPairCode('short'), 'short');
+  assert.equal(R.formatCountdown(582000), '9:42');
+  assert.equal(R.formatCountdown(61000), '1:01');
+  assert.equal(R.formatCountdown(0), '0:00');
+  assert.equal(R.formatCountdown(-5000), '0:00');
+});
+
+// Bug it catches: bit-order mismatch while unpacking static store download QR matrices.
+test('decodeQrBits: unpacks MSB-first base64 bits into a square 0/1 matrix', () => {
+  // 3x3 = 9 bits: 101 010 111 -> 10101011 10000000 = 0xAB 0x80
+  const b64 = Buffer.from([0xab, 0x80]).toString('base64');
+  assert.deepEqual(plain(R.decodeQrBits(b64, 3)), [[1, 0, 1], [0, 1, 0], [1, 1, 1]]);
+  assert.deepEqual(plain(R.decodeQrBits('', 0)), []);
+});
+
+// Bug it catches: Remote access state precedence hiding Funnel/TCP exposure alerts or jumping past setup prerequisites.
+test('remoteStateOf: ranks exposure alerts and setup prerequisites ahead of connected/ready', () => {
+  const ready = { installed: true, running: true, magicDns: true, certReady: true, fqdn: 'box.example.ts.net', enabled: false };
+  assert.equal(R.remoteStateOf(null, {}), 'error');
+  assert.equal(R.remoteStateOf({ ...ready, enabled: true, funnelActive: true }, {}), 'alert');
+  assert.equal(R.remoteStateOf({ ...ready, tcpForwardAlert: true }, {}), 'alert');
+  assert.equal(R.remoteStateOf({ ...ready, installed: false }, {}), 'not-installed');
+  assert.equal(R.remoteStateOf({ ...ready, running: false }, {}), 'not-signed-in');
+  assert.equal(R.remoteStateOf({ ...ready, certReady: false }, {}), 'https-off');
+  assert.equal(R.remoteStateOf({ ...ready, magicDns: false }, {}), 'https-off');
+  assert.equal(R.remoteStateOf(ready, { operatorCmd: 'sudo tailscale set --operator=$USER' }), 'operator');
+  assert.equal(R.remoteStateOf(ready, { portConflict: { port: 443 } }), 'port-busy');
+  assert.equal(R.remoteStateOf(ready, {}), 'ready');
+  assert.equal(R.remoteStateOf({ ...ready, enabled: true }, {}), 'connected');
+});
+
+// Bug it catches: Connected view dropping trusted devices across multiple users or crashing when /users is absent.
+test('trustedRowsOf: flattens devices across users and ignores empty/malformed entries', () => {
+  assert.deepEqual(plain(R.trustedRowsOf(null)), []);
+  const rows = plain(R.trustedRowsOf({ users: [{ user: 'admin', role: 'admin', devices: [{ id: 'a1' }] }, { user: 'bob', role: 'member', devices: [{ id: 'b2' }, {}] }] }));
+  assert.deepEqual(rows.map((r) => [r.user, r.role, r.device.id]), [['admin', 'admin', 'a1'], ['bob', 'member', 'b2']]);
 });

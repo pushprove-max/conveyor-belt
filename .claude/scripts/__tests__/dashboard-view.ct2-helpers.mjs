@@ -15,6 +15,7 @@ const UPDATE_VERSIONS = read('parts/update-versions.js');
 const UPDATE_SCOPE = read('parts/update-scope.js');
 const UPDATE_MODAL = read('parts/update-modal.js');
 const OVERLAYS = read('parts/ct-overlays.js');
+const ACCOUNT_REMOTE = read('parts/ct-account-remote.js');
 const ACCOUNT = read('parts/ct-account.js');
 const TOP = read('parts/ct-top.js');
 const TERM_VIEWPORT = read('terminal-viewport.js');
@@ -37,6 +38,7 @@ ${UPDATE_VERSIONS}
 ${UPDATE_SCOPE}
 ${UPDATE_MODAL}
 ${OVERLAYS}
+${ACCOUNT_REMOTE}
 ${ACCOUNT}
 ${TOP}
 ${TERM_VIEWPORT}

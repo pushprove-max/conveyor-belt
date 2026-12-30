@@ -2,6 +2,7 @@
 // The Account dialog on the page (parts/ct-account.js): what it shows after a write to the account. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { cases, deliver, full, saved, settle, STORE } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
@@ -99,4 +100,313 @@ test('Account: confirming Turn off blocks Re-enroll while mfa-off is in flight a
   await flush();
   if (finishSetup) { finishSetup(); await flush(); }
   assert.equal($(w, '#acc-mfa-code'), null, 'no deleted setup should be shown after mfa-off completes');
+});
+
+// ---- Remote access (Tailscale Serve & 3-step QR pairing) ----
+const resJson = (status, data) => Promise.resolve({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: (k) => (/^content-type$/i.test(k) ? 'application/json' : '') },
+  json: () => Promise.resolve(data),
+  text: () => Promise.resolve(JSON.stringify(data)),
+});
+const baseStatus = (over = {}) => ({
+  installed: true, path: '/usr/local/bin/tailscale', running: true, backendState: 'Running',
+  fqdn: 'studio.example.ts.net', magicDns: true, certDomains: ['studio.example.ts.net'],
+  certReady: true, ready: true, enabled: false, origin: null, port: null, ownedPort: null,
+  ports: { '443': { port: 443, status: 'free', owned: false, conflict: false, funnel: false, detail: null }, '8443': { port: 8443, status: 'free', owned: false, conflict: false, funnel: false, detail: null } },
+  funnelActive: false, tcpForwardAlert: false, alerts: [], statusError: null, serveError: null, activePairing: null,
+  ...over,
+});
+const sampleQr = { matrix: [[1, 0, 1], [0, 1, 0], [1, 1, 1]], size: 3 };
+const samplePair = (over = {}) => ({
+  code: 'K7QM4RDX', expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  url: 'https://studio.example.ts.net/login?pair=1#pair=K7QM4RDX',
+  user: 'admin', role: 'admin', terminalsAllowed: true, qr: sampleQr,
+  ...over,
+});
+const mockAccount = (w, { me, users, onRemote }) => {
+  const base = w.fetch, calls = [];
+  w.fetch = (url, opt) => {
+    const method = (opt && opt.method) || 'GET';
+    const headers = opt && opt.headers;
+    const body = opt && opt.body ? JSON.parse(opt.body) : undefined;
+    calls.push({ url, method, headers, body });
+    if (url === 'me') return resJson(200, me);
+    if (url === 'users' && method === 'GET') return resJson(200, typeof users === 'function' ? users() : users);
+    if (url === 'users' && method === 'POST') return resJson(200, {});
+    if (url.startsWith('/api/remote')) return onRemote(url, method, body, calls);
+    return base(url, opt);
+  };
+  return calls;
+};
+
+// Bug it catches: GET /api/remote firing eagerly on every Account open or being exposed to members.
+test('Remote access: fetches /api/remote lazily only when Remote access tab opens, and omits tab for members', async () => {
+  const wm = v2({ query: '?tab=overview' });
+  const mCalls = mockAccount(wm, { me: { user: 'bob', role: 'member', created: '2026-01-01T00:00:00Z', devices: [] }, users: null, onRemote: () => resJson(200, baseStatus()) });
+  wm.CT_ACCOUNT.open();
+  await flush();
+  assert.equal($(wm, '#acc-tab-remote'), null, 'member must not see Remote access tab');
+  assert.equal(mCalls.some((c) => c.url.startsWith('/api/remote')), false, 'member must not fetch /api/remote');
+  wm.close();
+
+  const wa = v2({ query: '?tab=overview' });
+  const aCalls = mockAccount(wa, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [] }], noLoginHere: true },
+    onRemote: () => resJson(200, baseStatus({ installed: false })),
+  });
+  wa.CT_ACCOUNT.open();
+  await flush();
+  assert.equal(aCalls.some((c) => c.url === '/api/remote'), false, 'must not fetch /api/remote before tab opens');
+  $(wa, '#acc-tab-remote').click();
+  await flush();
+  assert.equal(aCalls.filter((c) => c.url === '/api/remote').length, 1, 'fetches /api/remote when tab opens');
+  wa.close();
+});
+
+// Bug it catches: missing download links/install command, missing HTTPS CT-log note, or swallowed statusError/serveError.
+test('Remote access: renders Not installed, Not signed in, HTTPS certs off, and CLI errors visibly', async () => {
+  let reply = baseStatus({ installed: false });
+  const w = v2({ query: '?tab=overview' });
+  mockAccount(w, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [] }], noLoginHere: true },
+    onRemote: () => resJson(200, reply),
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  const body = () => $(w, '#account-body');
+  const hrefs = () => Array.from(body().querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
+  assert.ok(hrefs().includes('https://tailscale.com/download/mac'));
+  assert.ok(hrefs().includes('https://tailscale.com/download/linux'));
+  assert.ok(hrefs().includes('https://tailscale.com/download'));
+  assert.match(body().textContent, /curl -fsSL https:\/\/tailscale\.com\/install\.sh \| sh/);
+
+  reply = baseStatus({ running: false, backendState: 'NeedsLogin', statusError: 'tailscale status failed: socket missing', serveError: 'tailscale serve failed: permission denied' });
+  $(w, '#acc-remote-check').click();
+  await flush();
+  assert.match(body().textContent, /sudo tailscale up/);
+  assert.match(body().textContent, /socket missing/);
+  assert.match(body().textContent, /permission denied/);
+
+  reply = baseStatus({ magicDns: false, certReady: false });
+  $(w, '#acc-remote-check').click();
+  await flush();
+  assert.ok(hrefs().includes('https://login.tailscale.com/admin/dns'));
+  assert.ok(hrefs().includes('https://tailscale.com/kb/1153/enabling-https'));
+  assert.match(body().textContent, /Certificate Transparency/);
+  w.close();
+});
+
+// Bug it catches: sentFor().as leaked into POST /api/remote (400), missing Linux operator command, or silent 443 -> 8443 without opt-in warning.
+test('Remote access: handles Ready -> Linux operator -> Busy 443 -> Use port 8443 -> Connected without sending as field', async () => {
+  let state = baseStatus();
+  let enableAttempt = 0;
+  const w = v2({ query: '?tab=overview' });
+  const calls = mockAccount(w, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [{ id: 'a9f2c1', label: 'Safari on iPhone', created: '2026-01-01T00:00:00Z', used: '2026-01-02T00:00:00Z', current: false }] }], noLoginHere: true },
+    onRemote: (url, method, body) => {
+      if (url === '/api/remote' && method === 'GET') return resJson(200, state);
+      if (url === '/api/remote' && method === 'POST' && body.action === 'enable') {
+        assert.equal('as' in body, false, 'POST /api/remote must not include sentFor().as');
+        enableAttempt += 1;
+        if (enableAttempt === 1) return resJson(403, { ok: false, error: 'Access denied: serve config', permissionRequired: true, command: 'sudo tailscale set --operator=$USER' });
+        if (enableAttempt === 2) return resJson(409, { ok: false, error: 'Port 443 is already in use.', portConflict: 443, funnel: false });
+        assert.equal(body.allowPort8443, true);
+        state = baseStatus({ enabled: true, origin: 'https://studio.example.ts.net:8443', port: 8443, ownedPort: 8443 });
+        return resJson(200, { ok: true, enabled: true, origin: state.origin, port: 8443 });
+      }
+      return resJson(400, { error: 'unexpected' });
+    },
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /studio\.example\.ts\.net/);
+
+  $(w, '#acc-remote-on').click();
+  await flush();
+  assert.match($(w, '#account-body').textContent, /sudo tailscale set --operator=\$USER/);
+
+  $(w, '#acc-remote-check').click();
+  await flush();
+  $(w, '#acc-remote-on').click();
+  await flush();
+  assert.match($(w, '#account-body').textContent, /share cookies across ports/i);
+
+  $(w, '#acc-remote-8443').click();
+  await flush();
+  assert.ok($(w, '#account-body .chip.chip-ok'), 'Connected badge must use .chip-ok styling');
+  assert.match($(w, '#account-body').textContent, /https:\/\/studio\.example\.ts\.net:8443/);
+  assert.match($(w, '#account-body').textContent, /Safari on iPhone/);
+  const rev = $(w, '#account-body button[aria-label="Revoke the device Safari on iPhone (a9f2c1) of admin"]');
+  assert.ok(rev, 'Revoke button rendered for trusted device');
+  rev.click();
+  rev.click();
+  await flush();
+  const revCall = calls.find((c) => c.url === 'users' && c.method === 'POST');
+  assert.equal(revCall.body.action, 'revoke');
+  assert.equal(revCall.body.user, 'admin');
+  assert.equal(revCall.body.device, 'a9f2c1');
+  w.close();
+});
+
+// Bug it catches: Funnel or raw TCP alert leaving Pair a device enabled, using wrong chip class, or omitting the right removal command.
+test('Remote access: Funnel and raw TCP alerts suspend pairing, use chip-bad, show removal commands, and offer Turn off', async () => {
+  let alertState = baseStatus({ enabled: true, origin: 'https://studio.example.ts.net', port: 443, ownedPort: 443, funnelActive: true, alerts: ['Tailscale Funnel is enabled on this machine.'] });
+  const w = v2({ query: '?tab=overview' });
+  mockAccount(w, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [] }], noLoginHere: true },
+    onRemote: () => resJson(200, alertState),
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  const text = $(w, '#account-body').textContent;
+  assert.match(text, /Public exposure detected/);
+  assert.ok($(w, '#account-body .chip.chip-bad'), 'Public exposure detected chip must use .chip-bad styling');
+  assert.match(text, /Pairing suspended/);
+  assert.match(text, /tailscale funnel --https=443 off/);
+  assert.equal($(w, '#acc-pair-open'), null, 'pairing button must be suspended during Funnel alert');
+  assert.ok(Array.from(w.document.querySelectorAll('#account-body button')).some((b) => b.textContent === 'Turn off remote access'));
+
+  alertState = baseStatus({
+    enabled: true, origin: 'https://studio.example.ts.net', port: 443, ownedPort: 443,
+    tcpForwardAlert: true, alerts: ['Raw --tcp forward on port 9000 points directly to the Board port (127.0.0.1:8790).'],
+  });
+  $(w, '#acc-remote-check').click();
+  await flush();
+  const tcpText = $(w, '#account-body').textContent;
+  assert.match(tcpText, /tailscale serve --tcp=9000 off/);
+  assert.doesNotMatch(tcpText, /tailscale serve --https=9000 off/);
+  w.close();
+});
+
+// Bug it catches: 0-user LOCAL onboarding missing, multi-admin Pair as missing, or 401 mfaRequired redirecting to /login instead of showing inline prompt.
+test('Remote access: handles 0-user onboarding, multi-admin Pair as, and inline MFA 401 without redirect', async () => {
+  let users = [];
+  let redirected = false;
+  const w0 = v2({ query: '?tab=overview' });
+  mockAccount(w0, {
+    me: { user: 'this device', role: 'admin', local: true },
+    users: () => ({ me: 'this device', users, noLoginHere: true }),
+    onRemote: (url, method, body) => {
+      if (url === '/api/remote' && method === 'GET') return resJson(200, baseStatus({ enabled: true, origin: 'https://studio.example.ts.net', port: 443 }));
+      if (url === '/api/remote/pair' && method === 'POST') {
+        assert.equal('as' in body, false, 'POST /api/remote/pair must not include sentFor().as');
+        assert.deepEqual(body, { createAdmin: { user: 'owner', password: 'correct-horse-battery' } });
+        users = [{ user: 'owner', role: 'admin', password: true, mfa: false, devices: [] }];
+        return resJson(200, samplePair({ user: 'owner' }));
+      }
+      return resJson(400, { error: 'unexpected' });
+    },
+  });
+  w0.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  $(w0, '#acc-pair-open').click();
+  await flush();
+  $(w0, '#acc-pair-new-user').value = 'owner';
+  $(w0, '#acc-pair-new-pw').value = 'correct-horse-battery';
+  $(w0, '#acc-pair-new-pw2').value = 'correct-horse-battery';
+  $(w0, '#account-body form').dispatchEvent(new w0.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.ok($(w0, '#acc-qr-pair'), 'pairing QR appears after inline admin creation');
+  w0.close();
+
+  const wm = v2({ query: '?tab=overview' });
+  wm.DASH_APP.goLogin = (r) => { redirected = true; return r; };
+  let pairTries = 0;
+  mockAccount(wm, {
+    me: { user: 'this device', role: 'admin', local: true },
+    users: { me: 'this device', users: [
+      { user: 'alice', role: 'admin', password: true, mfa: false, devices: [] },
+      { user: 'bob', role: 'admin', password: true, mfa: false, devices: [] },
+    ], noLoginHere: true },
+    onRemote: (url, method, body) => {
+      if (url === '/api/remote' && method === 'GET') return resJson(200, baseStatus({ enabled: true, origin: 'https://studio.example.ts.net', port: 443 }));
+      if (url === '/api/remote/pair' && method === 'POST') {
+        pairTries += 1;
+        assert.equal(body.asUser, 'bob');
+        if (pairTries === 1) return resJson(401, { error: 'authenticator code required', mfaRequired: true });
+        assert.equal(body.code, '123456');
+        return resJson(200, samplePair({ user: 'bob', terminalsAllowed: false }));
+      }
+      return resJson(400, { error: 'unexpected' });
+    },
+  });
+  wm.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  $(wm, '#acc-pair-open').click();
+  await flush();
+  const sel = $(wm, '#acc-pair-as');
+  sel.value = 'bob';
+  sel.dispatchEvent(new wm.Event('change'));
+  $(wm, '#account-body form').dispatchEvent(new wm.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal(redirected, false, '401 mfaRequired must not redirect to /login');
+  assert.ok($(wm, '#acc-pair-mfa'), 'inline MFA input shown after 401 mfaRequired');
+  $(wm, '#acc-pair-mfa').value = '123456';
+  $(wm, '#account-body form').dispatchEvent(new wm.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.match($(wm, '#acc-pair-security').textContent, /with no terminal access/);
+  wm.close();
+});
+
+// Bug it catches: Step 1 leaking URLs/tailnet jargon, missing store links/QRs, canvas QR not drawing, missing security disclosure, or Cancel not sending DELETE.
+test('Remote access: 3-step QR pairing draws canvas QRs, hides jargon in Step 1, discloses access, and cancels via DELETE', async () => {
+  const w = v2({ query: '?tab=overview' });
+  const fills = [];
+  w.HTMLCanvasElement.prototype.getContext = function getCtx(k) {
+    if (k !== '2d') return null;
+    return { fillStyle: '', fillRect: (...args) => fills.push(args) };
+  };
+  const calls = mockAccount(w, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', mfa: false, devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [] }], noLoginHere: true },
+    onRemote: (url, method) => {
+      if (url === '/api/remote' && method === 'GET') return resJson(200, baseStatus({ enabled: true, origin: 'https://studio.example.ts.net', port: 443 }));
+      if (url === '/api/remote/pair' && method === 'POST') return resJson(200, samplePair({ terminalsAllowed: true }));
+      if (url === '/api/remote/pair' && method === 'DELETE') return resJson(200, { ok: true, cancelled: 1 });
+      return resJson(400, { error: 'unexpected' });
+    },
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  $(w, '#acc-pair-open').click();
+  await flush();
+
+  const step1 = w.document.querySelectorAll('.acc-step-item')[0];
+  assert.doesNotMatch(step1.textContent, /https?:\/\/|tailnet|magicdns|ts\.net/i, 'Step 1 prose must stay jargon- and URL-free');
+  const step1Hrefs = Array.from(step1.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
+  assert.ok(step1Hrefs.includes('https://apps.apple.com/app/tailscale/id1475387142'));
+  assert.ok(step1Hrefs.includes('https://play.google.com/store/apps/details?id=io.tailscale.ipn'));
+  assert.ok(step1Hrefs.includes('https://tailscale.com/download'));
+  assert.ok($(w, '#account-body .chip.chip-ok'), 'pair guide Connected badge must use .chip-ok styling');
+  assert.ok(fills.length > 1, 'pairing canvas QR must draw onto 2d context');
+  assert.match($(w, '#account-body').textContent, /K7QM-4RDX/);
+  assert.match($(w, '#acc-pair-ttl').textContent, /Expires in \d+:\d{2}/);
+  assert.match($(w, '#acc-pair-security').textContent, /1 year and can open terminals on this computer/);
+
+  const beforeStore = fills.length;
+  $(w, '#acc-pair-store-qrs').click();
+  await flush();
+  assert.ok($(w, '#acc-qr-ios') && $(w, '#acc-qr-android'), 'store download canvas QRs toggle open');
+  assert.ok(fills.length > beforeStore + 10, 'store download QRs must render onto canvas');
+
+  $(w, '#acc-pair-cancel').click();
+  await flush();
+  const delCall = calls.find((c) => c.url === '/api/remote/pair' && c.method === 'DELETE');
+  assert.ok(delCall, 'Cancel must call DELETE /api/remote/pair');
+  assert.equal(delCall.headers && delCall.headers['Content-Type'], 'application/json', 'DELETE /api/remote/pair must send Content-Type: application/json for server own_page() check');
+  w.close();
+});
+
+// Bug it catches: ct-account.js or ct-account-remote.js exceeding the 1000-line file limit.
+test('Account scripts stay within the 1000-line limit', () => {
+  for (const name of ['ct-account.js', 'ct-account-remote.js']) {
+    const lines = readFileSync(new URL(`../../dashboard/parts/${name}`, import.meta.url), 'utf8').split('\n').length;
+    assert.ok(lines <= 1000, `${name} has ${lines} lines (> 1000)`);
+  }
 });

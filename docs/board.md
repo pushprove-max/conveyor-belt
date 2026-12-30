@@ -1628,13 +1628,21 @@ On the right of the strip:
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
-  authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)** and **No login on this
-  device**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
+  authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)**, **No login on this
+  device**, and **Remote access**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
   **Add user** and under its user until the user sets a password with it, a newer link for that user replaces it, or
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
-  shows a warning: click it again to turn it off.
+  shows a warning: click it again to turn it off. **Remote access** sets up private Tailscale Serve HTTPS for other
+  devices. It checks Tailscale installation, sign-in, MagicDNS, HTTPS certificates, Linux operator permission, port 443
+  conflicts (with an opt-in port 8443 fallback), and public Funnel or raw `--tcp` exposure alerts (which suspend
+  pairing and show the command to turn them off). When connected, **+ Pair a device** opens a 3-step guide with app
+  download links and optional download QR codes, a one-time pairing QR code and 8-character code (with copy, countdown,
+  **New code**, and **Cancel**), Home Screen steps for iPhone and iPad, and a security note that states whether the
+  paired device gets terminal access. On this device with no users yet, pairing creates the first admin account inline;
+  with multiple users, **Pair as** picks the account; accounts with MFA ask for an authenticator or recovery code before
+  showing the QR. The trusted devices list lets an admin revoke paired devices.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
