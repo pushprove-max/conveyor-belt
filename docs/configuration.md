@@ -295,7 +295,8 @@ Some pack settings that this site names:
   When the last card ends, the computer can sleep again, even if `serve` waits for work. If the tool cannot keep
   the computer awake, the loop warns once and the cards continue.
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
-  because the pre-push hook stopped its checks at its time limit.
+  because the pre-push hook stopped its checks at its time limit, and between two tries of an idle merge that GitHub
+  refused.
 - `tunables.minFreeDiskGb`: the free disk floor, in GB, of the folder that holds the card worktrees. The default is
   3. Before each pick, the loop reads the free space of that folder. When it is under the floor, no new card starts,
   and the loop's state, `foreman status` and the Board's health say `paused: free disk <n> GB under the <floor> GB
@@ -2972,7 +2973,9 @@ squash or rebase merges. `conveyor.sh doctor` shows a `missing:` line when merge
 on Allow merge commits in the repository's Settings on GitHub. You can also run `gh repo edit --enable-merge-commit`.
 
 When GitHub refuses a merge (a failed check, a conflict), the pull request stays open. The Board shows GitHub's reason
-beside **Merge**, and the Foreman gets the same reason.
+beside **Merge**, and the Foreman gets the same reason. With Merge PR set to `idle`, Conveyor tries the same commit
+again after `tunables.pushRetry` seconds. Repeated refusals on the same commit keep the first alert time so the
+Foreman does not wake again for the same refusal.
 
 The pack's `push.prMerge` sets the rule for the project. `conveyor.sh control pr-merge button|release|idle`, or Merge
 PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control

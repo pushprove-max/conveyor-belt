@@ -709,8 +709,9 @@ prcarried() { # <n, 0 for one not opened yet>
   echo "$car"
 }
 # The landing pull request as the Board and the Foreman see it (health's landingPr), in $LANDPR: {number, url (null
-# when GitHub gave none), merge ({time, by, sha, result: merged or refused, reason}: the last merge asked of it, else
-# null), merged (when it was merged, here or on GitHub (prsync()), else null), closed (when GitHub showed it not open, merged or closed there, prsync(); else
+# when GitHub gave none), merge ({time, lastTried, by, sha, result: merged or refused, reason}: the last merge asked
+# of it, else null; on a refusal matching the previous sha and by, time stays the first refusal's while lastTried moves),
+# merged (when it was merged, here or on GitHub (prsync()), else null), closed (when GitHub showed it not open, merged or closed there, prsync(); else
 # null), carried (the cards of another one closed unmerged that it holds, as the last push or sync found them, prcarried())}. A pull request of another number
 # starts the file anew.
 prstate() { # <number> <jq filter, with $t the time> [jq arguments]
@@ -888,7 +889,8 @@ mergeone() { # <who> [<n> [<zone> [<tested head>]]]
   [ "$mc" != 4 ] || return 0
   if [ "$mc" != 0 ]; then
     ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
-    prstate "$n" '.merge = {time: $t, by: $w, sha: $s, result: "refused", reason: $r}' --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
+    prstate "$n" '.merge = {time: (if .merge.result == "refused" and .merge.sha == $s and .merge.by == $w and (.merge.time | type) == "string" and .merge.time != "" then .merge.time else $t end), lastTried: $t, by: $w, sha: $s, result: "refused", reason: $r}' \
+      --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
     echo "conveyor: GitHub refused the merge of pull request #$n, which stays open: ${out:0:600}" >&2; return 1
   fi
   prtestedclear
@@ -980,7 +982,7 @@ prff() { # <origin's default branch, fetched>
 # open, no push is owed (owed()), and the push run (pushtests()) passes on the commit LANDING holds: the test files
 # changed by its landings (those since origin's default branch, fetched now) and those that failed before the last merge attempt, each alone, once a commit
 # ($PUSHED.prtested). A run that fails goes to the main-fix card as a push's does and holds the merge until main moves
-# (checkheld()); a merge GitHub refused is not asked again of the same commit. The rule and the belt are read again
+# (checkheld()); a merge GitHub refused is tried again after PUSH_RETRY seconds. The rule and the belt are read again
 # after that run, which takes minutes, and once more just before GitHub's merge (mergecall()): a card the loop picked
 # meanwhile, or the rule changed, holds the merge.
 # Nothing merges while a release run is under way (relhold(), below): the next idle look tries again.
@@ -1026,8 +1028,23 @@ idlecard() {
   stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
 }
 idleone() {
-  local sha c n x
-  sha=$(pushed) && [ -n "$sha" ] && jq -e --arg s "$sha" '.merged == null and .closed == null and (.merge.result == "refused" and .merge.sha == $s | not)' "$LANDPR" > /dev/null 2>&1 || return 0
+  local sha c n x st
+  sha=$(pushed) && [ -n "$sha" ] || return 0
+  [[ ${PUSH_RETRY:-} =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: Merge PR idle: PUSH_RETRY is missing or invalid (${PUSH_RETRY:-unset})" >&2; return 1; }
+  st=$(jq -r --arg s "$sha" --arg t "$(clock)" --argjson r "$PUSH_RETRY" '
+    if type != "object" or .merged != null or .closed != null then "skip"
+    elif .merge.result == "refused" and .merge.sha == $s then
+      (if .merge.lastTried != null then .merge.lastTried else .merge.time end) as $raw
+      | (if ($raw | type) == "string" then (try ($raw | fromdate) catch null) else null end) as $lt
+      | if $lt == null then "bad:\($raw)"
+        elif ($t | fromdate) - $lt < $r then "wait"
+        else "go" end
+    else "go" end' "$LANDPR" 2>/dev/null) || return 0
+  case $st in
+    go) ;;
+    bad:*) echo "conveyor: Merge PR idle: unreadable merge refusal timestamp in $LANDPR (${st#bad:})" >&2; return 1 ;;
+    *) return 0 ;;
+  esac
   owed >/dev/null && return 0
   [ "$?" = 1 ] || return 1
   checkheld && return 0
