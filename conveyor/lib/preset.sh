@@ -45,8 +45,10 @@ PRESETVER='^[1-9][0-9]{0,8}$' # a preset's version, as apply and save take it (-
 # devbox` gives a box; an apply writes the project's own tag. A save and an import check the set after it. Any other
 # input is printed as it is.
 presetdevbox() { # <set json>
-  jq -c --arg t "$(suitetag)" --arg i "$SUITEIDLE" 'if type == "object" and (.suiteMachine | type) == "object" and .suiteMachine.kind == "devbox"
-    then .suiteMachine += {tag: (.suiteMachine.tag // $t), idleStop: (.suiteMachine.idleStop // $i)} else . end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
+  jq -c --arg t "$(suitetag)" --arg i "$SUITEIDLE" --arg m "$SUITEMACHINES" 'if type == "object" and (.suiteMachine | type) == "object" and .suiteMachine.kind == "devbox"
+    then .suiteMachine += {tag: (.suiteMachine.tag // $t), idleStop: (.suiteMachine.idleStop // $i)}
+    elif type == "object" and (.suiteMachine | type) == "object" and .suiteMachine.kind == "actions" and (.suiteMachine | has("machines") | not) and ($m | test("^[1-9][0-9]*$"))
+    then .suiteMachine.machines = ($m | tonumber) else . end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
 }
 
 # The checked part of a set, and the rules left out with why: {set, skipped: [{key, why}]}. Each value is checked

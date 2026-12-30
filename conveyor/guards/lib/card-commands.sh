@@ -118,7 +118,7 @@ priv_strip_redirs() {
     break
   done
 }
-# priv_check_guard: refuse bare privacy/check.sh (with or without --terms <file>, --json, or --mask) when no file
+# priv_check_guard: refuse bare privacy/check.sh (with or without --terms <file>, --json, --vendored, or --mask) when no file
 # argument (nor -) and no piped or redirected stdin is present (#3591).
 priv_check_guard() {
   local seg raw pipe cwd=$WR_CWD keep=$WR_CWD a p mask
@@ -166,7 +166,7 @@ priv_check_guard() {
     while [ $# -gt 0 ]; do
       case "$1" in
         --terms) [ $# -ge 2 ] && shift 2 || shift $# ;;
-        --json) shift ;;
+        --json|--vendored) shift ;;
         *) break ;;
       esac
     done

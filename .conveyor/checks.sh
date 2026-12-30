@@ -12,7 +12,7 @@
 #   (conveyor/tests/lib.sh, each case file, each helper), nor in the engine's lib/, commands/ and foreman/ files.
 # - .conveyor/spdx.sh: the SPDX line in each source file the change adds or changes.
 # - conveyor/tools/closure.sh: the release files and the helpers the Card Spine needs.
-# - .conveyor/checks/{readme,readme-pages,claude-md,no-actions,contracts}.sh: the pages and static contracts against the code.
+# - .conveyor/checks/{readme,readme-pages,claude-md,contracts}.sh: the pages and static contracts against the code.
 # - `claude plugin validate`, when the change touches hooks/, types/ or .claude-plugin/ (below).
 # A scanner that the base has and the change removes fails its check: a change cannot pass a check by deleting it.
 set -u
@@ -115,7 +115,7 @@ spdx() {
 submit scan .conveyor/spdx.sh spdx
 submit scan .conveyor/checks/summary_rules.py python3 -S .conveyor/checks/summary_rules.py "$BASE"
 submit scan conveyor/lib/pack.sh bash conveyor/lib/pack.sh check .conveyor/project.json
-for f in readme readme-pages claude-md no-actions contracts; do submit scan ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
+for f in readme readme-pages claude-md contracts; do submit scan ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
 # Check both sides of a move. The release walk reads tracked files only.
 mapfile -d '' -t moved < <(git diff -z --name-only --no-renames "$BASE")
 for f in "${moved[@]}"; do

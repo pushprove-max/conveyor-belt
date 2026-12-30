@@ -155,6 +155,17 @@ class Read(Base):
         self.put({"guard": 100, "cap": 1, "testsFrom": "2026-02-31T23:59:61Z", "lanes": [], "nowAt": None,
                   "suiteMachine": {"kind": "ssh", "target": "u@h", "dir": "~"}, "rules": {"pushbatchwhen": "23:59"}})
         self.assertEqual(self.rec("guard", "off")["guard"], None)
+        # Bug caught: actions suiteMachine missing or out-of-range machines (1..256) accepted or valid edge rejected.
+        for n in (1, 256):
+            self.put({"suiteMachine": {"kind": "actions", "machines": n}})
+            self.assertEqual(self.rec("pause")["suiteMachine"], {"kind": "actions", "machines": n})
+        for bad in ({"kind": "actions", "machines": 0}, {"kind": "actions", "machines": 257},
+                    {"kind": "actions", "machines": 1.5}, {"kind": "actions", "machines": 12, "extra": 1}):
+            with self.subTest(machine=bad):
+                self.put({"suiteMachine": bad})
+                rc, _, err = self.act("pause")
+                self.assertEqual(rc, 1, err)
+                self.assertIn("suiteMachine", err)
 
     def test_build_prompt_is_read_as_ctlcheck_reads_it(self):
         """Bug caught: the reader refused a record that `control build-prompt` saved (buildPrompt lean or full), or one

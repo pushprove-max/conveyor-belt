@@ -13,6 +13,7 @@ from dashboard_server_term_chat_media import (
     image_path_obj,
     opencode_msg_b64,
     src_tag,
+    strip_image_markers,
 )
 from dashboard_server_term_chat_msg import (
     _TERM_IMG_EXTS,
@@ -100,8 +101,8 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
 
 
 def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file_id='', max_media_bytes=None):
-    """Build a user event from OpenCode 2.5.1 session_message.data when a message has no session_part rows."""
-    if msg_type != 'user' or not raw_data:
+    """Build a user event or failed-turn error meta event from OpenCode 2.5.1 session_message.data."""
+    if msg_type not in ('user', 'idle') or not raw_data:
         return None
     try:
         data = json.loads(raw_data) if isinstance(raw_data, str) else (raw_data if isinstance(raw_data, dict) else {})
@@ -112,6 +113,15 @@ def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file
     bid = f'{msg_id}:0'
     rev = int(msg_updated or 1)
     ts = _iso_ts(rev)
+    if msg_type == 'idle':
+        if data.get('outcome') != 'failed':
+            return None
+        err = data.get('error')
+        msg = err.get('message') if isinstance(err, dict) else None
+        text = msg.strip() if isinstance(msg, str) else ''
+        if not text:
+            return None
+        return _meta_ev(bid, ts, 'error', text, role='system', rev=rev)
     raw_text = data.get('text') if isinstance(data.get('text'), str) else ''
     raw_files = data.get('files') if isinstance(data.get('files'), list) else []
     tag = src_tag('opencode', file_id)
@@ -144,6 +154,7 @@ def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file
             ev['files'] = files
         if imgs:
             _merge_images(ev, imgs)
+        ev['text'] = strip_image_markers(ev.get('text') or '', len(ev.get('images') or ()))
     return ev
 
 
@@ -224,6 +235,8 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
             p_ord_key = int(p_ord)
         if ev is None:
             continue
+        if m_type == 'idle' and ev.get('metaType') == 'error':
+            finalize_pending_steps([dedup[k] for k in order])
         if ev.get('kind') == 'user':
             finalize_pending_steps([dedup[k] for k in order])
         bid = ev['id']

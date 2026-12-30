@@ -222,10 +222,28 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
 # denied, and every folder outside the worktree but <worktree>.rv (noshell()), in the last config read and in its own
 # agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read. It runs
 # --standalone, not in the shared `opencode service`, and --archived, on OpenCode 2.x alone (ocmajor(), lib/paths.sh).
-ocrun() { # <worktree> <opencode:provider/model> <effort> [edit: edit allowed too, in the worktree alone, in its own agent conveyor-edit (a Self-heals fix step that changes files, healsrun(), lib/healscheck.sh)]
-  local p v g=conveyor-readonly e=false a=(--standalone --archived) m=(-m "$(ocmodel "$2" "${3:-}")"); v=$(ocmajor) || { echo "$v" >&2; return 1; }; [ "${4:-}" != edit ] || g=conveyor-edit e=true
-  p=$(jq -cn --arg rv "$1.rv/**" --argjson e "$e" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow"} + (if $e then {edit: "allow", external_directory: {"*": "deny"}} else {external_directory: {"*": "deny", ($rv): "allow"}} end)') || return 1
-  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" '{permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
+ocrun() { # <worktree> <opencode:provider/model> <effort> [edit|ro-shell: edit allows edit in the worktree alone (conveyor-edit); ro-shell allows shell screened by opencode/v2 in --readonly mode (conveyor-readonly)]
+  local p v g=conveyor-readonly e=false ro=false a=(--standalone --archived) m=(-m "$(ocmodel "$2" "${3:-}")") plug=()
+  v=$(ocmajor) || { echo "$v" >&2; return 1; }
+  case ${4:-} in
+    '') ;;
+    edit) g=conveyor-edit e=true ;;
+    ro-shell)
+      ro=true
+      command -v node >/dev/null || { echo "node is not on PATH, for the OpenCode guard plugin: a read-only shell session would run without command guards, so it does not start" >&2; return 1; }
+      [ -f "$OC_PLUGIN/server.mjs" ] && [ -f "$OC_PLUGIN/../screen.mjs" ] && [ -f "$OC_PLUGIN/../guard.sh" ] && [ -f "$OC_PLUGIN/../../agy/guard.mjs" ] \
+        || { echo "the OpenCode guard plugin $OC_PLUGIN (or screen.mjs, guard.sh or agy/guard.mjs) is missing: a read-only shell session would run without command guards, so it does not start" >&2; return 1; }
+      plug=(--arg pl "file://$OC_PLUGIN") ;;
+    *) echo "ocrun: unknown mode $4" >&2; return 1 ;;
+  esac
+  p=$(jq -cn --arg rv "$1.rv/**" --argjson e "$e" --argjson ro "$ro" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow"} + (if $e then {edit: "allow", external_directory: {"*": "deny"}} elif $ro then {shell: "allow", external_directory: {"*": "deny", ($rv): "allow"}} else {external_directory: {"*": "deny", ($rv): "allow"}} end)') || return 1
+  if [ "$ro" = true ]; then
+    OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" "${plug[@]}" '{plugin: [$pl], permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
+    export CONVEYOR_GUARD_SETTINGS=--readonly CONVEYOR_PROJECT_DIR=$1
+    reviewbin; reviewpath
+  else
+    OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" '{permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
+  fi
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
   clifallback opencode "$2" || return 1
   cd "$1" && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"

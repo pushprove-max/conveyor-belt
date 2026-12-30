@@ -254,3 +254,25 @@ test('issueLabel, issueLink, and issueRef: support issueKey, custom issueUrl, an
   assert.equal(issueRef('https://linear.app/acme/issue/ENG-42', 'other/x#9').url, null);
   assert.equal(issueRef('https://linear.app/acme/issue/ENG-42', 'tools #7').url, null);
 });
+
+// Bug it catches: fill() and sentenceEl() passed an absent known argument straight to lineUrl(), which called
+// known.has(path) and threw TypeError whenever text held a file and line.
+test('fill: absent known paths default to an empty Set for text with a file and line', () => {
+  const { fill } = app.findingText;
+  const repo = 'https://github.com/o/r';
+  const und = fill(el('li', 'reason'), 'vendor/a.js:3: email', repo, undefined, 'why');
+  const nil = fill(el('li', 'reason'), 'vendor/a.js:3: email', repo, null, 'why');
+  const bare = fill(el('li', 'reason'), 'vendor/a.js:3: email');
+  for (const [label, box] of [['undefined', und], ['null', nil]]) {
+    const line = box.kids[0];
+    assert.equal(line.cls, 'why-line', label);
+    assert.equal(line.kids[0].tag, 'a', label);
+    assert.equal(line.kids[0].cls, 'why-at', label);
+    assert.equal(line.kids[0].href, `${repo}/blob/HEAD/vendor/a.js#L3`, label);
+    assert.equal(line.kids[0].kids[0].text, 'vendor/a.js:3', label);
+    assert.equal(line.kids[1], ': email', label);
+  }
+  const text = (n) => (typeof n === 'string' ? n : `${n.text ?? ''}${(n.kids || []).map(text).join('')}`);
+  assert.equal(text(bare), 'vendor/a.js:3: email');
+  assert.equal(bare.kids[0].kids[0].tag, 'code');
+});

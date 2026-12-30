@@ -3065,7 +3065,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-page-status {
   padding: 6px 0;
 }
-.chat-page-status.is-error {
+.chat-meta.is-error {
   color: var(--bad);
 }
 .chat-page-retry {

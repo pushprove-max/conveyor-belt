@@ -39,8 +39,9 @@
 # and dir (ssh's, else null), lease (a devbox's, else null), step, secs, reason}; a devbox's name is "Namespace Devbox
 # <size>". Sourced by commands/release-prep.sh and commands/suite-machine.sh.
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" || return 1 # fullgitkeep(), which hosttests() sends to the box for a run alone
+. "${BASH_SOURCE[0]%/*}/suiteactions.sh" || return 1 # sa_workflow_show(), sa_workflow_add(), sa_check()
 SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' SH_TARGET='' SH_DIR='' SH_D='' SH_SLOTS='' SH_STEP='' SH_T=0 SH_WHY=''
-SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS=''
+SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS='' SH_MACHINES=''
 # The `devbox release <name> --lease_id=<id>` line that `devbox acquire` can print: the box's name, then the lease id
 # (hostlease(), hostboxname()).
 SH_RELRE='devbox release ([A-Za-z0-9][A-Za-z0-9._-]*) --lease_id=([A-Za-z0-9][A-Za-z0-9._:-]*)'
@@ -191,13 +192,14 @@ hostrule() { # <command name>
   if [ "${CONVEYOR_RELEASE_MACHINE:-}" = local ]; then r='{"kind":"local"}'
   else r=$(ctl | jq -ce '.suiteMachine | objects') || { echo "conveyor: $1: the control record's suiteMachine cannot be read; nothing run" >&2; return 1; }; fi
   SH_KIND=$(jq -r .kind <<<"$r") SH_TARGET=$(jq -r '.target // ""' <<<"$r") SH_DIR=$(jq -r '.dir // ""' <<<"$r")
-  SH_SIZE=$(jq -r '.size // ""' <<<"$r") SH_TAG=$(jq -r '.tag // ""' <<<"$r") SH_IDLE=$(jq -r '.idleStop // ""' <<<"$r") SH_LEASE='' SH_BOX=$(jq -r '.box // ""' <<<"$r")
+  SH_SIZE=$(jq -r '.size // ""' <<<"$r") SH_TAG=$(jq -r '.tag // ""' <<<"$r") SH_IDLE=$(jq -r '.idleStop // ""' <<<"$r") SH_LEASE='' SH_BOX=$(jq -r '.box // ""' <<<"$r") SH_MACHINES=$(jq -r '.machines // ""' <<<"$r")
   # shellcheck disable=SC2034,SC2088 # SH_POST is read by relsuite(), commands/release-prep.sh; the devbox's ~ is its own
   case $SH_KIND in
     ssh) SH_NAME=${SH_TARGET#*@} SH_POST='a Linux box over ssh' ;;
     devbox) SH_NAME="Namespace Devbox $SH_SIZE" SH_POST=$SH_NAME SH_DIR=$SUITEDIR
       # A named box: its size is the box's own, and its name is the owner's, never posted.
       [ -z "$SH_BOX" ] || { SH_NAME="Namespace Devbox $SH_BOX" SH_POST='Namespace Devbox'; } ;;
+    actions) SH_NAME="GitHub Actions ($SH_MACHINES machines)" SH_POST='GitHub Actions' ;;
     *) SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' ;;
   esac
   hostd
@@ -549,6 +551,7 @@ hostcheck() { # [json [no-create]]
   local tools=() f='' rc=0 v='' n=() ok sl='' facts=''
   SH_BOXES=null
   hostrule suite-machine || return 1
+  [ "$SH_KIND" != actions ] || { sa_check "${1:-}" "${2:-}"; return; }
   if [ "$SH_KIND" = devbox ]; then
     # A devbox leased for a run is leased only for it: its bash, tools and test slots cannot be read without one, its login can.
     # A box named in the rule needs no lease: with its login and place in the account's list ok, its facts are read.

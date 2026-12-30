@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-USAGE = "usage: check.sh [--terms <file>] [--json] [<file>...] | check.sh --terms <file> --mask <key>..."
+USAGE = "usage: check.sh [--terms <file>] [--json | --vendored] [<file>...] | check.sh --terms <file> --mask <key>..."
 _MEDIA_PICTURES = r"gif|png|jpe?g|webp"
 MEDIA_RE = re.compile(rf"\.({_MEDIA_PICTURES}|mp4|webm)$", re.IGNORECASE)
 
@@ -353,11 +353,12 @@ def _usage():
 
 
 def parse_args(argv):
-    """Parse check.sh CLI arguments. Returns (terms, mask, as_json, rest) or None on usage error."""
+    """Parse check.sh CLI arguments. Returns (terms, mask, as_json, vendored, rest) or None on usage error."""
     args = list(argv)
     terms = ""
     mask = False
     as_json = False
+    vendored = False
     while args:
         if args[0] == "--terms":
             if len(args) < 2 or terms:
@@ -365,20 +366,25 @@ def parse_args(argv):
             terms = args[1]
             args = args[2:]
         elif args[0] == "--json":
-            if as_json:
+            if as_json or vendored:
                 return None
             as_json = True
+            args = args[1:]
+        elif args[0] == "--vendored":
+            if vendored or as_json:
+                return None
+            vendored = True
             args = args[1:]
         else:
             break
     if args and args[0] == "--mask":
-        if as_json or not terms or len(args) < 2:
+        if as_json or vendored or not terms or len(args) < 2:
             return None
         mask = True
         args = args[1:]
-        if "--json" in args:
+        if "--json" in args or "--vendored" in args:
             return None
-    return terms, mask, as_json, args
+    return terms, mask, as_json, vendored, args
 
 
 def read_terms(path):
@@ -660,25 +666,39 @@ def _scan_file_json(src, shown, terms, media):
     return unique
 
 
+def _scan_file_lines(src, shown, terms, media, *, vendored=False):
+    hits = []
+    passed = 0
+    for name, rx in PATTERNS:
+        if name == "email" and media:
+            continue
+        found = _scan_pattern(name, rx, src)
+        if vendored and name == "email":
+            passed += len(found)
+        else:
+            for entry in found:
+                hits.append(f"{shown}:{entry}")
+    if terms and not media:
+        for line_no, opts, term in terms:
+            if b"\0" in term:
+                raise PrivacyError("privacy: the terms file cannot be read")
+            raw = _run_pipeline([(["grep", opts, "--", term, src], None)])
+            found = _grep_lines(raw)
+            if vendored:
+                passed += len(found)
+            else:
+                for n in found:
+                    hits.append(f"{shown}:{n}: private term (terms file line {line_no})")
+    return hits, passed
+
+
 def scan_file(src, shown, terms, *, as_json=False):
     """Scan src (shown as shown in output) for built-in patterns and private terms."""
     # Compressed bytes can read as emails or private terms. OCR checks the rendered media where it is made (docs/demo/make.sh).
     media = bool(MEDIA_RE.search(shown))
     if as_json:
         return _scan_file_json(src, shown, terms, media)
-    hits = []
-    for name, rx in PATTERNS:
-        if name == "email" and media:
-            continue
-        for entry in _scan_pattern(name, rx, src):
-            hits.append(f"{shown}:{entry}")
-    if terms and not media:
-        for line_no, opts, term in terms:
-            if b"\0" in term:
-                raise PrivacyError("privacy: the terms file cannot be read")
-            raw = _run_pipeline([(["grep", opts, "--", term, src], None)])
-            for n in _grep_lines(raw):
-                hits.append(f"{shown}:{n}: private term (terms file line {line_no})")
+    hits, _ = _scan_file_lines(src, shown, terms, media)
     return hits
 
 
@@ -721,9 +741,10 @@ def run_mask(terms, keys):
     return 0 if proc.returncode == 0 else 2
 
 
-def _scan_inputs(files, terms, as_json=False):
+def _scan_inputs(files, terms, as_json=False, vendored=False):
     hit = 0
     json_hits = []
+    passed_notes = []
     try:
         with tempfile.TemporaryDirectory() as d:
             stdin_tmp = os.path.join(d, "stdin")
@@ -738,7 +759,12 @@ def _scan_inputs(files, terms, as_json=False):
                     return 2
                 else:
                     src = f
-                out = scan_file(src, f, terms, as_json=as_json)
+                if vendored:
+                    out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=True)
+                    if passed:
+                        passed_notes.append((f, passed))
+                else:
+                    out = scan_file(src, f, terms, as_json=as_json)
                 if out:
                     if as_json:
                         json_hits.extend(out)
@@ -750,6 +776,9 @@ def _scan_inputs(files, terms, as_json=False):
         return 2
     if as_json:
         sys.stdout.write(json.dumps(json_hits, separators=(",", ":")) + "\n")
+    elif passed_notes:
+        for name, count in passed_notes:
+            sys.stderr.write(f"privacy: passed over {count} {'hit' if count == 1 else 'hits'} in {name}\n")
     return hit
 
 
@@ -757,7 +786,7 @@ def _main(argv=None):
     parsed = parse_args(sys.argv[1:] if argv is None else argv)
     if parsed is None:
         return _usage()
-    terms_path, mask, as_json, files = parsed
+    terms_path, mask, as_json, vendored, files = parsed
     terms = read_terms(terms_path)
     if mask:
         return run_mask(terms, files)
@@ -766,7 +795,7 @@ def _main(argv=None):
             sys.stderr.write("privacy: no files given and stdin is a terminal; pass file paths, or pipe stdin (or pass -)\n")
             return _usage()
         files = ["-"]
-    return _scan_inputs(files, terms, as_json=as_json)
+    return _scan_inputs(files, terms, as_json=as_json, vendored=vendored)
 
 
 def main(argv=None):

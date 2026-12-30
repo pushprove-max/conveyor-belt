@@ -265,3 +265,153 @@ EOF
   [ "${seen[*]}" = "agy-hook.sh codex-hook.sh opencode-hook.sh" ] \
     || fail "unexpected hooks/*-hook.sh list: ${seen[*]}"
 }
+
+# Bug (#4610): tasess() gave non-debug Claude sessions no Bash tool and no review-records folder, ocrun() denied
+# OpenCode's shell, and PSASK/TAEXPLAIN omitted git diff guidance or denied git existed.
+t_tasessreadonly() {
+  local d=$T/$CASE/ro w=$T/$CASE/cards/wt
+  setup '[]'
+  mkdir -p "$d/bin" "$d/out" "$ST/testactions" "$d/outside/sub"
+  echo secret > "$d/outside/target.txt"
+  git -C "$R" worktree add -q --detach "$w" || fail "worktree"
+  touch "$w/target.txt"
+  ln -s "$d/outside/sub" "$w/link"
+  printf '{"id":"h111111111111","finding":"heal-seed"}\n' > "$ST/selfheals.jsonl"
+  printf '{"id":"d222222222222","finding":"declined-seed"}\n' > "$ST/declined.jsonl"
+  mkfifo "$d/ready" "$d/hold" || fail "stop fifo"
+  # stub: records claude args, prompt, read-only records folder check, and optionally holds on FIFO for TERM stop
+  cat > "$d/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" != --help ] || { printf '%s\n' '  --restricted'; exit 0; }
+[ "${1:-}" != --version ] || { echo '2.1.329 (Claude Code)'; exit 0; }
+printf '%s\n' "$*" > "$RO_OUT.args"
+cat > "$RO_OUT.prompt"
+if [ -d "$RO_WT.rv" ]; then
+  { cp "$RO_WT.rv/selfheals.jsonl" "$RO_OUT.heals" 2>/dev/null; cp "$RO_WT.rv/declined.jsonl" "$RO_OUT.dec" 2>/dev/null; }
+  { echo x > "$RO_WT.rv/probe"; } 2>/dev/null; echo "rv_write=$?" > "$RO_OUT.rv"
+  [ ! -e "$RO_WT.rv/probe" ] || rm -f "$RO_WT.rv/probe"
+else
+  echo "rv_missing" > "$RO_OUT.rv"
+fi
+if [ -n "${RO_STOP:-}" ]; then
+  echo ready > "$RO_READY"; read -r < "$RO_HOLD"; exit 143
+fi
+echo '{"type":"result","is_error":false,"subtype":"success","result":"OK","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'
+EOF
+  chmod +x "$d/bin/claude"
+  # stub: records opencode config/env and runs opencode/v2 execute.before in --readonly mode against real guard rules
+  cat > "$d/bin/opencode" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" != --version ] || { echo 'opencode v2.4.4'; exit 0; }
+[ "$*" != 'run --help' ] || { printf '%s\n' '  --archived' '  --standalone'; exit 0; }
+cat > "$RO_OUT.prompt"
+printf '%s\n' "$OPENCODE_CONFIG_CONTENT" > "$RO_OUT.cfg"
+printf '%s\n' "${CONVEYOR_GUARD_SETTINGS:-}" > "$RO_OUT.gs"
+p=$(jq -r '.plugin[0]' <<<"$OPENCODE_CONFIG_CONTENT"); p=${p#file://}
+node --input-type=module -e '
+import { join } from "node:path"
+const [p, wt] = process.argv.slice(1)
+const e = (await import("node:fs")).readFileSync(join(p, "package.json"), "utf8")
+const mod = (await import(join(p, JSON.parse(e).exports["./server"]))).default
+const hooks = {}
+await mod.setup({ tool: { hook: async (n, fn) => { hooks[n] = fn } } })
+const calls = [
+  ["allow_git_log", "shell", { command: "git log -n 1" }],
+  ["allow_rv_read", "read", { path: wt + ".rv/selfheals.jsonl" }],
+  ["deny_git_out", "shell", { command: "git log --output=/tmp/x" }],
+  ["deny_chain", "shell", { command: "git log -n 1 && ls" }],
+  ["deny_rv_git", "shell", { command: "git log -n 1", workdir: wt + ".rv" }],
+  ["deny_write", "write", { path: "a.txt", content: "x" }],
+  ["deny_edit", "edit", { path: "a.txt", oldString: "a", newString: "b" }],
+  ["deny_sym_shell", "shell", { command: "ls", workdir: "link/.." }],
+  ["deny_sym_read", "read", { path: "link/../target.txt" }],
+  ["deny_sym_grep", "grep", { pattern: "secret", path: "link/.." }],
+  ["deny_sym_glob", "glob", { pattern: "*", path: "link/.." }],
+  ["deny_sym_list", "list", { path: "link/.." }],
+]
+for (const [label, tool, input] of calls) {
+  try { await hooks["execute.before"]({ tool, sessionID: "s1", input }); console.log(label + ":allow") }
+  catch { console.log(label + ":deny") }
+}' "$p" "$RO_WT" > "$RO_OUT.oc" 2>&1 || exit 1
+echo '{"type":"text","part":{"type":"text","text":"OK"}}'
+echo '{"type":"step_finish","part":{"cost":0,"tokens":{"input":1,"output":1}}}'
+EOF
+  chmod +x "$d/bin/opencode"
+
+  local mode id mw rec
+  for mode in pattern-scan ssot-audit; do
+    id="0000000000${mode:0:1}1"
+    mw=$w-$mode
+    git -C "$R" worktree add -q --detach "$mw" || fail "worktree $mode"
+    rec=$(jq -cn --arg id "$id" --arg a "$mode" '{id: $id, action: $a, cli: "claude", model: "m", effort: "low", state: "running"}')
+    # Run through tarun() so its tools=Read,Grep,Glob,Bash setting (not tasess()'s default) is exercised.
+    # shellcheck disable=SC2016 # expanded inside fx_in
+    PATH=$d/bin:$PATH RO_OUT=$d/out/$mode RO_WT=$mw RO_REC=$rec fx_in '
+      tarun "$RO_REC" "$RO_WT" "scan body"
+    '
+    [ "$RC" = 0 ] || fail "$mode claude tarun failed ($RC): $(cat "$ST/testactions/$id.err" "$T/$CASE/run.out" 2>/dev/null)"
+    local args prompt
+    args=$(cat "$d/out/$mode.args")
+    prompt=$(cat "$d/out/$mode.prompt")
+    [[ " $args " == *" --tools Read,Grep,Glob,Bash "* && " $args " == *" --permission-mode default "* && " $args " == *" --add-dir $mw.rv "* ]] \
+      || fail "$mode claude missing Bash/default/add-dir: $args"
+    [[ "$args" != *"Bash(git"* ]] || fail "$mode claude has forbidden git allow rule: $args"
+    [[ "$prompt" == *"Bash"* && "$prompt" == *"git log"* && "$prompt" == *"$mw.rv/selfheals.jsonl"* && "$prompt" == *"$mw.rv/declined.jsonl"* ]] \
+      || fail "$mode prompt missing shell or records paths: $prompt"
+    grep -qF 'heal-seed' "$d/out/$mode.heals" && grep -qF 'declined-seed' "$d/out/$mode.dec" \
+      && [ "$(cat "$d/out/$mode.rv")" = rv_write=1 ] \
+      || fail "$mode records folder missing content or writable: $(cat "$d/out/$mode.rv" "$d/out/$mode.heals" "$d/out/$mode.dec" 2>/dev/null)"
+    [ ! -e "$mw.rv" ] || fail "$mode left $mw.rv behind after run"
+  done
+
+  # Verify PSASK/TAEXPLAIN prompt text updates directly.
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in '. "$HERE/lib/patternscan.sh" || exit 1
+    [[ $PSASK == *"Read the commits'\'' diffs and messages before you name a cause."* ]] || exit 2
+    [[ $TAEXPLAIN != *"you have no git"* ]] || exit 3'
+  [ "$RC" = 0 ] || fail "PSASK or TAEXPLAIN text mismatch (rc $RC): $(cat "$T/$CASE/run.out")"
+
+  # Verify TERM stop cleans up <wt>.rv.
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  PATH=$d/bin:$PATH RO_OUT=$d/out/stop RO_WT=$w RO_STOP=1 RO_READY=$d/ready RO_HOLD=$d/hold fx_in '
+    ( trap "stopped=1" TERM; how=pattern-scan stopped="" tasess claude m low "" "$RO_WT" q "$RO_OUT.txt" "$RO_OUT.ev" "$RO_OUT.err" 30 ) &
+    tp=$!
+    exec 6<>"$RO_READY"; read -r -t 10 -u 6 _ || { kill -KILL "$tp" 2>/dev/null; exit 3; }
+    [ -d "$RO_WT.rv" ] || { kill -KILL "$tp" 2>/dev/null; exit 4; }
+    kill -TERM "$tp"
+    wait "$tp"
+  '
+  [ "$RC" = 0 ] && [ ! -e "$w.rv" ] || fail "stopped run failed ($RC) or left $w.rv behind"
+
+  # Verify debug run keeps its own args, no --add-dir, no cb-ast allow rule, no records folder, no prepended prompt.
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  PATH=$d/bin:$PATH RO_OUT=$d/out/debug RO_WT=$w fx_in '
+    how=debug stopped="" tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits box=(--settings "{}")
+    tasess claude m low "" "$RO_WT" "debug body" "$RO_OUT.txt" "$RO_OUT.ev" "$RO_OUT.err" 30
+    exit "$rc"
+  '
+  [ "$RC" = 0 ] || fail "debug claude tasess failed ($RC): $(cat "$d/out/debug.err")"
+  local dargs dprompt
+  dargs=$(cat "$d/out/debug.args")
+  dprompt=$(cat "$d/out/debug.prompt")
+  [[ "$dargs" == *"--tools Read,Grep,Glob,Bash,Edit,Write"* && "$dargs" == *"--permission-mode acceptEdits"* && "$dargs" != *"--add-dir"* && "$dargs" != *"cb-ast"* ]] \
+    || fail "debug claude args changed: $dargs"
+  [ "$dprompt" = "debug body" ] && [ "$(cat "$d/out/debug.rv")" = rv_missing ] \
+    || fail "debug run got scan prompt or records folder: $dprompt / $(cat "$d/out/debug.rv")"
+
+  # Verify OpenCode ro-shell runs opencode/v2 plugin in --readonly mode with agy/guard.mjs readcmd() screening.
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  PATH=$d/bin:$PATH RO_OUT=$d/out/oc RO_WT=$w fx_in '
+    export REVIEW_TIMEOUT=30; how=pattern-scan stopped=""
+    tasess opencode opencode:p/m low "" "$RO_WT" "oc body" "$RO_OUT.txt" "$RO_OUT.ev" "$RO_OUT.err" 30
+    exit "$rc"
+  '
+  [ "$RC" = 0 ] || fail "opencode ro-shell tasess failed ($RC): $(cat "$d/out/oc.err" "$T/$CASE/run.out" 2>/dev/null)"
+  jq -e --arg rv "$w.rv/**" '.permission.shell == "allow" and .permission.external_directory[$rv] == "allow" and (.plugin | length == 1)' "$d/out/oc.cfg" >/dev/null \
+    || fail "opencode ro-shell config wrong: $(cat "$d/out/oc.cfg")"
+  [ "$(cat "$d/out/oc.gs")" = "--readonly" ] && [ ! -e "$w.rv" ] || fail "opencode ro-shell guard mode or cleanup wrong"
+  local want_oc
+  want_oc=$(printf '%s\n' allow_git_log:allow allow_rv_read:allow deny_git_out:deny deny_chain:deny deny_rv_git:deny deny_write:deny deny_edit:deny deny_sym_shell:deny deny_sym_read:deny deny_sym_grep:deny deny_sym_glob:deny deny_sym_list:deny)
+  [ "$(cat "$d/out/oc.oc")" = "$want_oc" ] || fail "opencode ro-shell guard decisions wrong: $(cat "$d/out/oc.oc")"
+  git -C "$R" worktree remove --force "$w" 2>/dev/null || :
+}

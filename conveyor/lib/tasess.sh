@@ -17,14 +17,67 @@ taspend() { # <cli> <ev file> <model> <effort> <sec> <of>
   callspend testactions "$u" "$of"
 }
 
+# Copy the self-heals list and declined findings into a read-only folder beside <worktree> (<worktree>.rv).
+tarecords_prep() { # <worktree>
+  local rv=$1.rv
+  tarecords_drop "$1" || return 1
+  mkdir -p "$rv" || { echo "conveyor: cannot create records folder $rv" >&2; return 1; }
+  if [ -e "$SELFHEALS" ]; then
+    cp "$SELFHEALS" "$rv/selfheals.jsonl" || { echo "conveyor: cannot copy self-heals from $SELFHEALS to $rv" >&2; tarecords_drop "$1"; return 1; }
+  else
+    : > "$rv/selfheals.jsonl" || { echo "conveyor: cannot create $rv/selfheals.jsonl" >&2; tarecords_drop "$1"; return 1; }
+  fi
+  stdb ask lines declined > "$rv/declined.jsonl" || { echo "conveyor: cannot read declined findings for $rv" >&2; tarecords_drop "$1"; return 1; }
+  chmod -R a-w "$rv" || { echo "conveyor: cannot make records folder $rv read-only" >&2; tarecords_drop "$1"; return 1; }
+}
+
+# Remove the read-only records folder (<worktree>.rv), without following a symlink.
+tarecords_drop() { # <worktree>
+  [ ! -L "$1.rv" ] && [ -d "$1.rv" ] && chmod -R u+w "$1.rv" 2>/dev/null
+  rm -rf "$1.rv"
+}
+
+# Shared read-only shell and review-records instructions prepended by tasess() before each non-debug prompt.
+tashellsay() { # <cli> <records dir> [review bin]
+  local shell
+  case $1 in
+    claude)
+      shell="Your shell (Bash) is read-only: run one command at a time, only what Claude Code itself accepts as read-only (such as git log, git show, git diff, git blame, git status, ls). It refuses writes, pipes (|), command chains (&&, ||, ;), redirects and environment variable prefixes"
+      [ -z "${3:-}" ] || shell+=", and allows cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...])"
+      shell+="." ;;
+    codex)
+      shell="Your shell runs in a read-only sandbox: you can read git history (git log, git show, git diff, git blame, git status, ls) and files, and writes are blocked." ;;
+    opencode|antigravity)
+      shell="$(agysay)." ;;
+  esac
+  printf '%s\nCopies of the review records are in %s (read-only): %s/selfheals.jsonl (the self-heals list) and %s/declined.jsonl (the declined findings). Either file is empty when none exist yet. Read them there; change nothing.' "$shell" "$2" "$2" "$2"
+}
+
 # Run one bounded test-action CLI session in <wt> with <prompt>, streaming events to <ev>, text to <txt> (and
 # optionally also to <also>, for per-wave parsing), and stderr to <err>, under <lim> seconds with loginfallback()
 # retry and TERM-stop cleanup. Each invocation is metered from its own temp event file before appending to <ev>.
 # Reads caller's how, TAOF, tools, pm, sb, box (for debug) and stopped; sets rc.
 tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
   local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
-  local _how=${how:-} _of=${TAOF:-${how:-testaction}} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() txq=() tp='' tx txp k px='' tryev t0
-  if [ "$_how" = debug ]; then _box=("${box[@]}"); else _restrict=("${CLAUDE_RESTRICT[@]}"); fi
+  local _how=${how:-} _of=${TAOF:-${how:-testaction}} _tools=${tools:-Read,Grep,Glob,Bash} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() _allow=() _adddir=() _rv=$wt.rv _prompt=$prompt _rbin='' REVIEW_BIN='' txq=() tp='' tx txp k px='' tryev t0
+  if [ "$_how" = debug ]; then
+    _box=("${box[@]}")
+  else
+    case $cli in
+      claude|codex|opencode|antigravity) ;;
+      *) echo "unsupported CLI ${cli:-none} for test action" >> "$err"; rc=1; return 1 ;;
+    esac
+    _restrict=("${CLAUDE_RESTRICT[@]}")
+    if [ "$cli" = claude ]; then
+      reviewbin; _rbin=$REVIEW_BIN
+      [ -z "$_rbin" ] || _allow=(--allowedTools 'Bash(cb-ast:*)')
+      _adddir=(--add-dir "$_rv")
+    elif [ "$cli" = antigravity ]; then
+      _adddir=(--add-dir "$_rv")
+    fi
+    tarecords_prep "$wt" 2>> "$err" || { rc=1; return 1; }
+    _prompt=$(tashellsay "$cli" "$_rv" "$_rbin")$'\n\n'"$prompt"
+  fi
   if [ "$cli" = antigravity ]; then txq=(jq --unbuffered -Rrn "$AGYANSWER"); else txq=(jq --unbuffered -Rrj "$TATEXT"); fi
   rc=0
   # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
@@ -51,14 +104,14 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       fi
       case $cli in
         claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
-          cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
-            --tools "$_tools" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
+          cd "$wt" && proxyenv && cacheenv && acctrun "$d" && { [ "$_how" = debug ] || { REVIEW_BIN=$_rbin; reviewpath; }; } && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
+            --tools "$_tools" "${_allow[@]}" "${_adddir[@]}" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
         codex) cd "$wt" && codexargs && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
           -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
-        opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ;;
-        antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
+        opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ro-shell ;;
+        antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" "${_adddir[@]}" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
         *) echo "unsupported CLI ${cli:-none} for test action" >&2; exit 1 ;;
-      esac ) <<<"$prompt" 1>&"$tx" 2>> "$err" & tp=$!
+      esac ) <<<"$_prompt" 1>&"$tx" 2>> "$err" & tp=$!
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then
       # timeout runs in a process group of its own, with its CLI and all the CLI started. A TERM sent again (tastop())
@@ -83,4 +136,5 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       break
     fi
   done
+  [ "$_how" = debug ] || tarecords_drop "$wt"
 }

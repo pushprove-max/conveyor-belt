@@ -8,7 +8,7 @@
   const ALT_SCREEN_NOTE = 'This CLI uses the alternate screen. Use its own history controls to see earlier messages.';
   const CHAT_HISTORY_NOTE = 'This CLI keeps no terminal lines, so History shows the conversation.';
   const NO_HISTORY_TEXT = 'This program keeps its own history';
-  const IMAGE_TAG_RE = /[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image\s*#\d+\])[ \t]*/gi;
+  const IMAGE_TAG_RE = /[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image(?:\s*#|\s+)([1-9]\d*)\])[ \t]*/gi;
   const TIME_FMT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 
   function defaultLines() {
@@ -156,7 +156,10 @@
           : (Array.isArray(ev.images) ? ev.images : []);
         let text = String(ev.text || '');
         if (imgs.length) {
-          text = text.replace(IMAGE_TAG_RE, (m) => (/^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : ''));
+          text = text.replace(IMAGE_TAG_RE, (m, num) => {
+            if (num && Number(num) > imgs.length) return m;
+            return /^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : '';
+          });
         }
         text = text.replace(/\n{3,}/g, '\n\n').trim();
         if (!text && !imgs.length) continue;

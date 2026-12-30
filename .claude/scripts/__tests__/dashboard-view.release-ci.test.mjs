@@ -135,3 +135,25 @@ test('Release Step 3: two-click Release stays clickable and Release without test
   assert.equal(w.posts[1].body.action, 'release-run');
   assert.deepEqual(w.posts[1].body.args, ['skip', '1.24.0']);
 });
+
+// Bug caught: reasonsList() called text.fill() without known paths, so a refusal reason naming a file and line
+// (vendor/a.js:3: email) threw TypeError in lineUrl() and stopped the Release panel from drawing.
+test('Release Step 3: draws a refusal reason naming a file and line as a repository link', () => {
+  const { p } = showRelease((r) => {
+    r.suites = [{
+      kind: 'release', step: 'release', version: '1.24.0', since: T, ended: T, state: 'refused', sha: PARENT_SHA, machine: null,
+      reasons: ['vendor/a.js:3: email'],
+    }];
+  });
+  const s3 = p().querySelector('[data-step="release"]');
+  assert.ok(s3);
+  const item = s3.querySelector('.release-reasons li.reason');
+  assert.ok(item);
+  assert.equal(item.textContent, 'vendor/a.js:3: email');
+  const line = item.querySelector('.why-line');
+  assert.ok(line);
+  const link = line.querySelector('a.why-at');
+  assert.ok(link);
+  assert.equal(link.getAttribute('href'), 'https://github.com/example/app/blob/HEAD/vendor/a.js#L3');
+  assert.equal(link.textContent, 'vendor/a.js:3');
+});

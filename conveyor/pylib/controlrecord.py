@@ -145,6 +145,11 @@ class SshMachine(Shape):
     target: str
 
 
+class ActionsMachine(Shape):
+    kind: Literal["actions"]
+    machines: float
+
+
 class Preset(Shape):
     at: str
     id: str
@@ -209,7 +214,7 @@ class ControlRecord(Shape):
     suiteMode: Literal["serial", "parallel"] = ABSENT
     fixSession: Literal["resume", "fresh"] = ABSENT
     buildPrompt: Literal["full", "lean"] | None = ABSENT  # absent: full (`control build-prompt`, lib/buildprompt.sh)
-    suiteMachine: LocalMachine | DevboxMachine | SshMachine = ABSENT
+    suiteMachine: LocalMachine | DevboxMachine | SshMachine | ActionsMachine = ABSENT
     preset: Preset | None = ABSENT
     # The keys of a newer engine's record that this schema does not know, as they were.
     extra: dict = field(default_factory=dict, metadata={"extra": True})

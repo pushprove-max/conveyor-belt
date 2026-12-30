@@ -165,9 +165,9 @@ A test says why the behavior matters and fails when it breaks; an existing test 
   a change touches `hooks/`, `types/` or `.claude-plugin/`.
 - To run one card in the foreground, with no service, run `CONVEYOR_MAIN="$PWD" conveyor.sh run 1` in the project's
   checkout. `CONVEYOR_MAIN` names the project, as the engine's own checkout is the default.
-- This project runs no GitHub Actions. At each release, every test and the privacy check run on the build machine,
-  before the tag (`conveyor.sh release-prep` and `conveyor.sh release`, [Releases](docs/releases.md)). No push or
-  pull request starts a test run.
+- At each release, every test and the privacy check run on the configured suite machine before the tag
+  (`conveyor.sh release-prep` and `conveyor.sh release`, [Releases](docs/releases.md)). No push or pull request starts
+  a test run.
 
 Conveyor supports Windows under WSL2. Keep checkouts, worktrees, state, versions, and `TMPDIR` on the Linux ext4
 filesystem, not on `9p` or `drvfs` mounts. `conveyor.sh doctor` checks filesystem mounts, `bwrap` user namespaces,

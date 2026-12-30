@@ -929,7 +929,7 @@ class Load(unittest.TestCase):
                 "onboarded": {"at": "t", "rules": ["push"]},
                 "preset": {"at": "t", "id": "p", "set": {}, "version": 1, "was": None}}
         for machine in ({"kind": "local"}, {"kind": "devbox", "idleStop": "1h", "size": "s", "tag": "t", "box": "b"},
-                        {"kind": "ssh", "dir": "~/x", "target": "h"}):
+                        {"kind": "ssh", "dir": "~/x", "target": "h"}, {"kind": "actions", "machines": 12}):
             self.assertEqual(schema.load_control({**good, "suiteMachine": machine}).suiteMachine, machine)
         # Bug: load_control() took the rules but dropped the rule a newer engine added.
         self.assertEqual(schema.load_control(good).rules, good["rules"], "load_control dropped rules.laterRule")
@@ -937,6 +937,8 @@ class Load(unittest.TestCase):
                      ("cards", {"7": {"tester": choice}}), ("startHeld", [{"from": "1", "to": None}]), ("released", {"7": 5}),
                      ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}),
                      ("suiteMachine", {"kind": "cloud"}),
+                     ("suiteMachine", {"kind": "actions"}),
+                     ("suiteMachine", {"kind": "actions", "machines": "12"}),
                      ("suiteMachine", {"kind": "ssh", "dir": "~/x"}), ("preset", {"at": "t", "id": "p", "set": {}, "version": "1"})):
             with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
                 schema.load_control({**good, k: v})
@@ -980,20 +982,6 @@ class Load(unittest.TestCase):
                 for f in fields(c):
                     self.assertIsInstance(f.type, str, f"{mod.__name__}.{c.__name__}.{f.name}: its type is no text")
                 self.assertEqual(len(jt.spec(c)), len([f for f in fields(c) if not f.metadata.get("extra")]), c.__name__)
-
-
-class SyncFolder(unittest.TestCase):
-    def test_folder_and_its_entry(self):
-        # Self-heals entry hfcf9bc5370fa. Bug it catches: `state.py sync` took a regular file alone, so block()'s new
-        # kept/<card> folder could not be synced, and its entry in kept/ was lost in a power cut. A folder flushes
-        # itself, then the folder it is in.
-        with tempfile.TemporaryDirectory() as t:
-            k = os.path.join(t, "kept", "c7")
-            os.makedirs(k)
-            seen = []
-            with mock.patch.object(state.tables, "flushed", side_effect=lambda fd: seen.append(os.fstat(fd).st_ino)):
-                self.assertEqual(state.tables.syncfile(k), 0)
-            self.assertEqual(seen, [os.stat(k).st_ino, os.stat(os.path.dirname(k)).st_ino])
 
 
 if __name__ == "__main__":

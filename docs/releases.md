@@ -12,7 +12,7 @@ Each release has a version `X.Y.Z` and a tag `vX.Y.Z`.
 ## Making a release
 
 Only the repository owner decides a release. The Foreman runs `conveyor.sh release` only after the owner says yes
-in chat. The project runs no GitHub Actions: every step runs on the build machine.
+in chat. The release suite runs on the machine set by `control suite-machine` (this machine by default).
 
 1. Read the Claude pricing page, the OpenAI pricing page and the Gemini API pricing page again. Update the Board's built-in model prices (`PRICES`
    and `LONG_PRICES` in `.claude/scripts/dashboard_limit.py`) to match them, with the date you read them in the
@@ -226,7 +226,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
      check runs again after the suite,
    - the notes break a rule of the style that the style check reads,
    - the privacy check finds something in the notes in the state folder, in the tracked files or in a commit since the last tag (for a commit that is
-     already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). The
+     already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). For a
+     file whose git attribute `linguist-vendored` is set in the commit being released (`.gitattributes` sets it for
+     `.claude/dashboard/vendor/**` and `conveyor/vendor/**`), the check passes over email addresses and private terms,
+     still refuses tokens, keys and home paths, and prints the count and files passed over. The
      repository's visibility on GitHub decides whether this check runs, and the pack's `privacy.mode` is not read. The
      check runs only when the repository is public. When it is private before the suite, the check reads none of these.
      In that case, the command stops if the repository becomes public while the suite runs, or if GitHub cannot say
@@ -616,6 +619,9 @@ button for that version is on.
 
 If the repository is public on GitHub, the privacy check reads each commit message since the last tag.
 It also reads the lines each commit adds, except in GIF, MP4, PNG, JPEG, WebM and WebP files.
+For a path with the git attribute `linguist-vendored` in the commit being released (`.gitattributes` sets it for
+`.claude/dashboard/vendor/**` and `conveyor/vendor/**`), the check passes over email addresses and private terms in the
+added lines, and still refuses tokens, keys and home paths. Commit messages and all other paths are checked as usual.
 GitHub's bot sign-off address `support@github.com` (as in the
 `Signed-off-by` line of a Dependabot commit) is not a hit, so that line alone does not need naming. Any other hit in
 that commit still stops the release. A commit that is already

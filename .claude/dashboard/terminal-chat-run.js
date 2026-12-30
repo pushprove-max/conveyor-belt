@@ -338,9 +338,10 @@
     if (!ev || ev.metaType === 'image-ref') return null;
     const text = String(ev.text || '').trim();
     if (!text) return null;
+    const isErr = ev.metaType === 'error';
     const detail = typeof ev.detail === 'string' ? ev.detail.trim() : '';
     if (detail) {
-      const fold = h(doc, 'details', 'chat-fold chat-meta-fold');
+      const fold = h(doc, 'details', isErr ? 'chat-fold chat-meta-fold is-error' : 'chat-fold chat-meta-fold');
       if (ev.id) {
         fold.dataset.foldKey = ev.id;
         fold.dataset.evId = ev.id;
@@ -352,7 +353,7 @@
       fold.append(body);
       return fold;
     }
-    const el = h(doc, 'div', 'chat-meta', text);
+    const el = h(doc, 'div', isErr ? 'chat-meta is-error' : 'chat-meta', text);
     if (ev.id) el.dataset.evId = ev.id;
     return el;
   }
