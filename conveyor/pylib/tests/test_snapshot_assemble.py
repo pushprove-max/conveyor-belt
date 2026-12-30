@@ -87,7 +87,9 @@ class Assemble(unittest.TestCase):
             self.addCleanup(os.remove, path)
             write(path, json.dumps({"time": at, "pct": 61, "resetsAt": reset, "fiveHourPct": 0}) + "\n")
             with mock.patch.object(assemble.hostcli, "subaccts", return_value=[("build", "")]), \
-                    mock.patch.object(assemble.hostcli.time, "time", return_value=NOW):
+                    mock.patch.object(assemble.hostcli.time, "time", return_value=NOW), \
+                    mock.patch.object(assemble.healthin.dashboard(assemble.Facts.for_project(self.st, self.dir, "p0", ""))._requests,
+                                      "_codex_cached_read", return_value=None):
                 rc, out, err = self.run_([*self.args, "panel=live", "codexhome=" + home + "/cards"])
             self.assertEqual(rc, 0, err)
             snap = json.loads(out)

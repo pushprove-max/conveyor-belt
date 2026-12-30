@@ -2336,7 +2336,10 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
 - **Codex limit** and **Antigravity limit** show the shared readings from the Board or build machine, with the bar,
-  **7d**, **5h** and reset time when available. If a reading is more than 15 minutes old, the card shows **Old reading**
+  **7d**, **5h** and reset time when available. When two or more Codex accounts have readings, each gets its own row
+  and weekly meter with the account name in the label, such as **Codex limit (a@example.com)**. When the Board and
+  build machine use the same Codex account, they share one row with the newest reading. A reading with no known account
+  stays on the single **Codex limit** row. If a reading is more than 15 minutes old, the card shows **Old reading**
   with when it was read and how long ago. When Antigravity's read fails with no cached reading, the card shows
   **Not read**. With no `agy` installed and no seat using Antigravity, no card names Antigravity.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get

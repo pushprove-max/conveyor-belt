@@ -78,7 +78,7 @@ limit() {
       | (.fromHost and .readAt) as $host
       | del(.fromHost)
       | (if $refused or ($host and $why != "") then ($why + "\n" | stderr) else null end) as $logged
-      | (if $host or ($refused and .readAt) then (if $now - (.readAt | fromdateiso8601) < 1800 then "fresh" else "stale" end) else $st end) as $reading
+      | (if $host or ($refused and .readAt) then (if $now - (.readAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) < 1800 then "fresh" else "stale" end) else $st end) as $reading
       | {limit: (. + {reading: $reading}), error: (if $host or $reading == "fresh" then null
           elif $refused then (if .readAt then null else "The usage read was refused." end)
           elif $st == "stale" then "the usage read failed (\($why)); showing the last reading" else "the usage limit was not read: \($why)" end), accounts: $acc}' <<<"$out"

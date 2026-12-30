@@ -225,6 +225,7 @@ class LimitSummaryTest(unittest.TestCase):
             f = snap_facts.Facts.for_project(tmp, tmp, "p0", host_file)
             f.home = home
             f.clibin = {"antigravity": "/bin/agy"}
+            f.clinames = ""
             f.o["panel"] = "live"
             usage = healthin.dashboard(f)
             now = int(time.time())

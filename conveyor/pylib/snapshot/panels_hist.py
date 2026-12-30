@@ -7,7 +7,6 @@ import calendar
 import math
 import socket
 import time
-from datetime import datetime
 
 from .heals import healof
 from .jqv import (
@@ -20,6 +19,7 @@ from .jqv import (
     g,
     group_by,
     isnum,
+    iso_epoch,
     jcmp,
     jround,
     jtype,
@@ -560,17 +560,6 @@ def _d7_of(r):
     rates = g(r, "snap", "metrics", "rates")
     d7 = g(rates, "d7") if isinstance(rates, dict) else None
     return d7 if isinstance(d7, dict) else {}
-
-
-def iso_epoch(s, dt=None):
-    """Parse an ISO-8601 timestamp (trailing Z, numeric offsets, fractional seconds) to epoch seconds, or None."""
-    try:
-        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        return (datetime if dt is None else dt).fromisoformat(s).timestamp()
-    except (AttributeError, ValueError):
-        return None
 
 
 def live_ag_groups(groups, nowt):

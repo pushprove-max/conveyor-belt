@@ -421,3 +421,24 @@ test('tabs and diffMeta: includes Diff tab, maps source badges, sums line counts
   assert.equal(R.diffBytes(262144), '256 KiB');
 });
 
+// Bug it catches (#4511 D5): two Codex accounts collapsed to one row, while the same account duplicated or unknown invented a row.
+test('usageRows and weeklyMeters collapse the same Codex account and separate two Codex accounts', () => {
+  const machine = { projects: [{ repo: 'app' }] };
+  const same = { codex: { account: 'a@example.com', usedPct: 35, readAt: '2026-12-29T18:05:00Z' },
+    codexAccounts: [{ account: 'a@example.com', usedPct: 35, readAt: '2026-12-29T18:05:00Z' }] };
+  const sameRows = R.usageRows(machine, null, { limit: same }, [{ repo: 'app', cli: 'codex' }], null, { SEATS: [] });
+  assert.equal(sameRows.filter((r) => r.cli === 'codex').length, 1);
+  assert.equal(sameRows[0].week.pct, 35);
+
+  const two = { codex: { account: 'b@example.com', usedPct: 42, readAt: '2026-12-29T18:06:00Z' },
+    codexAccounts: [
+      { account: 'b@example.com', usedPct: 42, readAt: '2026-12-29T18:06:00Z' },
+      { account: 'a@example.com', usedPct: 35, readAt: '2026-12-29T18:05:00Z' },
+    ] };
+  const twoMeters = R.weeklyMeters(machine, null, { limit: two }, [{ repo: 'app', cli: 'codex' }], null, { SEATS: [] });
+  assert.deepEqual(Array.from(twoMeters, (m) => [m.shortLabel, m.pct]), [
+    ['Codex (b@example.com)', 42],
+    ['Codex (a@example.com)', 35],
+  ]);
+});
+

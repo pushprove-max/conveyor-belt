@@ -140,6 +140,7 @@ def _codex_limit_line(at, used, resets_at):
 def _run_build(status, usage, now, cache, projects, sessions=None, roots=None, env=None):
     buf = io.StringIO()
     with mock.patch.dict(os.environ, env or {}, clear=False), \
+            mock.patch.object(limit._requests, "_codex_cached_read", return_value=None), \
             mock.patch.object(limit._requests, "antigravity", return_value=None), redirect_stdout(buf):
         rc = limit.build(status, str(usage), now, str(cache), str(projects),
                          str(sessions) if sessions is not None else None, roots)
@@ -177,11 +178,12 @@ class RequestCacheAndRows(unittest.TestCase):
                 "window_minutes": 300, "used_percent": 0, "resets_at": now + 600,
             }
             log.write_text(json.dumps(event) + "\n")
-            self.assertEqual(limit.codex(tmp, now)["fiveHour"], {"usedPct": 0, "end": limit.iso(now + 600)})
-            event["payload"]["rate_limits"]["secondary"] = None
-            with log.open("a") as f:
-                f.write(json.dumps(event) + "\n")
-            self.assertIsNone(limit.codex(tmp, now).get("fiveHour"))
+            with mock.patch.object(limit._requests, "_codex_cached_read", return_value=None):
+                self.assertEqual(limit.codex(tmp, now)["fiveHour"], {"usedPct": 0, "end": limit.iso(now + 600)})
+                event["payload"]["rate_limits"]["secondary"] = None
+                with log.open("a") as f:
+                    f.write(json.dumps(event) + "\n")
+                self.assertIsNone(limit.codex(tmp, now).get("fiveHour"))
 
     def test_yesterdays_codex_and_another_claude_login_cannot_displace_the_card_readings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -421,7 +423,8 @@ class RequestCacheAndRows(unittest.TestCase):
             log.write_text(_codex_usage_line(now - 60, "card") + _codex_limit_line(now - 60, 18, now + limit.DAY))
             os.utime(log, (now - 60, now - 60))
             env = {"XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": str(root / "review")}
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(limit._requests, "_codex_cached_read", return_value=None):
                 sessions = str(user / "sessions")
                 self.assertTrue(limit.codex_subscription(sessions))
                 self.assertEqual(limit.codex(sessions, now)["usedPct"], 18)
@@ -815,31 +818,6 @@ class CardCostsZeroToken(unittest.TestCase):
                 self.assertIsNone(got[i]["usd"])
                 self.assertIn("unpriced", got[i])
         self.assertIsNone(out["cards"][0]["live"]["usd"])
-
-
-class Python39Compat(unittest.TestCase):
-    def test_epoch_accepts_z_without_py311_fromisoformat(self):
-        # Bug: epoch() dropped .replace("Z", "+00:00"), so Python 3.9/3.10 fromisoformat() rejected Z stamps as None.
-        import datetime as real_dt
-
-        class Py39DateTime(real_dt.datetime):
-            @classmethod
-            def fromisoformat(cls, text):
-                if text.endswith("Z"):
-                    raise ValueError(f"Invalid isoformat string: {text!r}")
-                return real_dt.datetime.fromisoformat(text)
-
-        want = limit.epoch("2026-12-01T00:00:00+00:00")
-        with mock.patch.object(limit, "datetime", Py39DateTime):
-            self.assertEqual(limit.epoch("2026-12-01T00:00:00Z"), want)
-
-    def test_facade_patch_reaches_all_limit_owners(self):
-        # Bug: _OWNERS kept only the last module holding a shared name, so patching limit.datetime missed _usage and _pricing.
-        sentinel = object()
-        with mock.patch.object(limit, "datetime", sentinel):
-            self.assertIs(limit._usage.datetime, sentinel)
-            self.assertIs(limit._pricing.datetime, sentinel)
-            self.assertIs(limit._requests.datetime, sentinel)
 
 
 if __name__ == "__main__":

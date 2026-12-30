@@ -99,9 +99,20 @@
     }
     const addCodex = (base) => {
       seenClis.add('codex');
-      const cx = lim?.codex;
-      addReading('codex', { ...base, readAt: cx?.readAt,
-        week: { pct: cx?.usedPct, reset: cx?.resetsAt }, five: { pct: cx?.fiveHour?.usedPct, reset: cx?.fiveHour?.end } });
+      const accts = list(lim?.codexAccounts).filter((c) => c && typeof c === 'object');
+      const items = accts.length ? accts : [lim?.codex].filter((c) => c && typeof c === 'object');
+      if (!items.length) {
+        addReading('codex', { ...base, readAt: null, week: { pct: null } });
+        return;
+      }
+      for (const cx of items) {
+        const acct = typeof cx.account === 'string' && cx.account.trim() ? cx.account.trim() : null;
+        const key = acct ? `codex:${acct.toLowerCase()}` : 'codex';
+        addReading(key, {
+          ...base, account: acct, readAt: cx.readAt || null, error: cx.error || null,
+          week: { pct: cx.usedPct, reset: cx.resetsAt }, five: { pct: cx.fiveHour?.usedPct, reset: cx.fiveHour?.end },
+        });
+      }
     };
     const addAntigravity = (base) => {
       seenClis.add('antigravity');
@@ -216,7 +227,7 @@
       if (claudeAcctCounts[label] > 1) r.account = `${label} on ${r.machine || 'this machine'}`;
       else if (claudeTotal > 1 && !r.account) r.account = label;
     }
-    if (!seenClis.has('codex') && (num(lim?.codex?.usedPct) || num(lim?.codex?.fiveHour?.usedPct))) {
+    if (!seenClis.has('codex') && (list(lim?.codexAccounts).length > 0 || num(lim?.codex?.usedPct) || num(lim?.codex?.fiveHour?.usedPct))) {
       addCodex({ projects: [], cli: 'codex', title: cliNames.codex, names: [] });
     }
     if (!seenClis.has('antigravity') && lim?.antigravity && typeof lim.antigravity === 'object') {

@@ -177,8 +177,12 @@ def build(f, err):
                 return None
             home = f.o.get("codexhome") or os.path.join(f.home, ".codex")
             try:
-                usage = healthin.dashboard(f).codex(os.path.join(home, "sessions"), f.clock(), home=f.home)
-                if usage["readAt"]:
+                codex_spec = f.clibin.get("codex") or ("codex" if "codex" in (f.clinames or "").split() else None)
+                codex_bin = f.which(codex_spec) if codex_spec else None
+                cx_cache = healthin.dashboard(f).accounts_cache(f.home, f.o.get("cache"))
+                usage = healthin.dashboard(f).codex(os.path.join(home, "sessions"), f.clock(), home=f.home,
+                                                    cache_dir=cx_cache, binary=codex_bin)
+                if usage["readAt"] or usage.get("error"):
                     out["codexLimit"] = usage
             except OSError as exc:
                 print(f"conveyor: cannot read Codex usage: {exc}", file=err)
@@ -234,7 +238,7 @@ def liveprojection(i, k):
     clock = (timerates.hstart(now), h["time"][11:16] if h.get("state") == "paused" else None,
              snapneeds.stopped(h),
              now if any(timerates.livestep(c, now) for c in i["all"][0] if c.get("live")) else None,
-             sum(fromdate(r["time"]) >= now - 7 * 86400 for r in i["lim"]),
+             sum((jqv.iso_epoch(r["time"]) or 0) >= now - 7 * 86400 for r in i["lim"]),
              sum(fromdate(r["time"]) + i["wait"] > now for r in i["pu"] if r.get("step") == "pushed"))
     fields = ("repo", "landingPr", "unpushed", "pushError", "pushFails", "pushFailingSince", "loop", "state",
               "engineStopped", "before", "guard", "trackerType", "room", "only", "nowMax", "blocked", "waiting")

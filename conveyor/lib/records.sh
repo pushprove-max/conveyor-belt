@@ -871,7 +871,7 @@ guardlast() { # [telemetry | health | ask]
     | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" "$GUARDRESET"'
       last(inputs | fromjson? | objects
         | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
-      | now as $now | ($now - (.time | fromdate) > $old) as $stale
+      | now as $now | ($now - (.time | reset) > $old) as $stale
       | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
       | if $mode == "telemetry" then $r | select($stale | not)
         else ({window:"seven_day", pct, resetsAt},

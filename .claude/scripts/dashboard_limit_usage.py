@@ -26,10 +26,61 @@ ACCOUNT_TTL = 300  # accounts(): each account's usage is read again once its las
 # and after a failed read not before the `retry after <n> s` it named when that is longer
 RATE_LIMITED = "rate limited (429)"  # how usage() begins the reason of a 429: the one failure fetch() and note() wait out
 
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def tail_lines(f, tail_size=262144):
+    """Yield lines from binary file `f` backward from EOF, `tail_size` bytes at a time."""
+    stop = f.seek(0, os.SEEK_END)
+    carry = b""
+    while stop > 0:
+        start = max(0, stop - tail_size)
+        f.seek(start)
+        lines = (f.read(stop - start) + carry).split(b"\n")
+        carry = lines.pop(0) if start > 0 else b""
+        yield from reversed(lines)
+        stop = start
+
+
+def _load_host_accounts():
+    """Return (host_dict, [(name, expanded_config_dir), ...]) from PP_HOST (when set) or XDG host.json."""
+    home = os.path.expanduser("~")
+    if "PP_HOST" in os.environ:
+        path = os.environ["PP_HOST"]
+        if not path:
+            return {}, []
+    else:
+        path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "conveyor", "host.json")
+    named, host = [], {}
+    try:
+        with open(path) as f:
+            host = json.load(f)
+        if not isinstance(host, dict):
+            return {}, []
+        listed = host.get("accounts") or []
+        for a in listed if isinstance(listed, list) else []:
+            if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("configDir"), str) and a["configDir"]:
+                d = a["configDir"]
+                named.append((a["name"], os.path.join(home, d.removeprefix("~/"))))
+    except (OSError, ValueError, AttributeError):
+        return {}, []
+    return host, named
+
+
+def _email_sig(email):
+    """16-hex sha256 digest of a lowercased Claude account email, or None when absent."""
+    if not isinstance(email, str):
+        return None
+    norm = email.strip().lower()
+    return hashlib.sha256(norm.encode()).hexdigest()[:16] if norm else None
+
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MAIN_FILE = os.path.join(_HERE, "dashboard_limit.py")
 PARTS = (os.path.join(_HERE, "dashboard_limit_usage.py"), os.path.join(_HERE, "dashboard_limit_pricing.py"),
-         os.path.join(_HERE, "dashboard_limit_requests.py"))
+         os.path.join(_HERE, "dashboard_limit_probes.py"), os.path.join(_HERE, "dashboard_limit_requests.py"))
 
 
 def closing_root():
@@ -63,12 +114,25 @@ def private_mode(path):
         pass
 
 
+_PANELS_HIST = None
+
+
 def iso(t):
     return datetime.fromtimestamp(t, timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ")  # Python 3.9+; ruff 0.17 enables UP017 by default
 
 
 _ENGINE = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
-_PANELS_HIST = None
+_JQV = None
+
+
+def _jqv():
+    global _JQV
+    if _JQV is None:
+        if _ENGINE not in sys.path:
+            sys.path.insert(0, _ENGINE)
+        from pylib.snapshot import jqv
+        _JQV = jqv
+    return _JQV
 
 
 def _panels_hist():
@@ -79,6 +143,10 @@ def _panels_hist():
         from pylib.snapshot import panels_hist
         _PANELS_HIST = panels_hist
     return _PANELS_HIST
+
+
+def iso_precise(t):
+    return _jqv().iso_time(t)
 
 
 def epoch(s):
@@ -168,28 +236,49 @@ def in_backoff(kept, now):
     return isinstance(err, str) and err.startswith(RATE_LIMITED) and isinstance(nxt, (int, float)) and now < nxt
 
 
+def _kept_body_same_login(kept, email_sig):
+    return kept.get("emailSig") == email_sig
+
+
+def _backoff_applies(kept, email_sig):
+    kept_sig = kept.get("emailSig")
+    return kept_sig is None or kept_sig == email_sig
+
+
 def fetch(folder=None, cache_dir=None):
+    import dashboard_limit_probes as _probes
+
     # One read of the account for the token and the label: a switch while the request is out must not relabel it.
     # With a folder (the engine's: the account a project's cards use), that account's, never the one written last.
     account = active_folder() if folder is None else {"folder": folder, "email": account_email(metadata(folder))}
+    email_sig = _email_sig(account.get("email"))
+    now = time.time()
+    cache, kept = account_cache(cache_dir, account["folder"]) if cache_dir else (None, {})
+    ev_body, ev_at = _probes.card_rate_limit(account["folder"], now, email=account.get("email"))
+    kept_same = _kept_body_same_login(kept, email_sig)
+    kept_body = kept.get("body") if kept_same and isinstance(kept.get("body"), dict) else None
+    kept_at = kept.get("bodyAt") if kept_body is not None and isinstance(kept.get("bodyAt"), (int, float)) else 0
+    if ev_body is not None and -60 <= now - ev_at < ACCOUNT_TTL:
+        if kept_body is not None and kept_at > ev_at:
+            json.dump({**kept_body, "account": account, "readAt": iso_precise(kept_at)}, sys.stdout)
+        else:
+            json.dump({**ev_body, "account": account, "readAt": iso_precise(ev_at)}, sys.stdout)
+        return 0
     # With a cache folder (dashboard.sh's), the account's 429 deadline is the one accounts() keeps for it
     # (account_reading()), whichever of the two was refused: dashboard.sh drops its own deadline on a switch, so an
     # account switched to or from was asked again at once. Each read here is kept there too. A 429 is honoured until
     # its kept `next`, one with no (or a malformed) Retry-After too (note() keeps ACCOUNT_TTL for it). Any other failed
     # read (a network error, no login token) is not: it says nothing of the endpoint's wait, and honoured it kept the
     # guard's fresh read after a card lands, and the Foreman's watcher's polls, from asking once the cause was gone.
-    if cache_dir:
-        now = time.time()
-        cache, kept = account_cache(cache_dir, account["folder"])
-        if in_backoff(kept, now):
-            err = re.sub(r"; retry after [0-9]+ s$", "", kept["error"])
-            # Rounded down, never to 0 (dashboard.sh reads 0 as no wait named): cached() adds it to NOW, the whole
-            # second the collect began in, so the kept retry-at is never past the deadline's own second.
-            print(f"{err}; retry after {max(1, math.floor(kept['next'] - now))} s", file=sys.stderr)
-            return 1
+    if cache_dir and _backoff_applies(kept, email_sig) and in_backoff(kept, now):
+        err = re.sub(r"; retry after [0-9]+ s$", "", kept["error"])
+        # Rounded down, never to 0 (dashboard.sh reads 0 as no wait named): cached() adds it to NOW, the whole
+        # second the collect began in, so the kept retry-at is never past the deadline's own second.
+        print(f"{err}; retry after {max(1, math.floor(kept['next'] - now))} s", file=sys.stderr)
+        return 1
     body, why = usage(account["folder"])
     if cache_dir:
-        note(cache, kept, now, body, why)
+        note(cache, kept, now, body, why, email_sig=email_sig)
     if body is None:
         print(why, file=sys.stderr)
         return 1
@@ -306,15 +395,120 @@ def live_ag_groups(groups, now):
     return _panels_hist().live_ag_groups(groups, now)
 
 
+def _codex_clean(row, now):
+    """Return a copy of Codex reading `row` with expired windows nulled and pace recomputed at `now`."""
+    out = dict(row)
+    reset = epoch(out.get("resetsAt"))
+    used = out.get("usedPct") if _num(out.get("usedPct")) else None
+    p = pace(used, reset, now)
+    live = p["usedPct"] is not None
+    out.update(p, windowStart=iso(reset - WEEK) if live else None, resetsAt=iso(reset) if live else None)
+    five = out.get("fiveHour")
+    if isinstance(five, dict):
+        f_end = epoch(five.get("end"))
+        if not (_num(five.get("usedPct")) and f_end is not None and f_end > now):
+            out.pop("fiveHour", None)
+    else:
+        out.pop("fiveHour", None)
+    if not live and "fiveHour" not in out:
+        out["readAt"] = None if not out.get("error") else out.get("readAt")
+    acct = out.get("account")
+    out["account"] = acct.strip() if isinstance(acct, str) and acct.strip() else None
+    aid = out.get("accountId")
+    if isinstance(aid, str) and aid.strip():
+        out["accountId"] = aid.strip()
+    else:
+        out.pop("accountId", None)
+    return out
+
+
+def _codex_better(a, b):
+    """Return True if Codex reading `a` should replace `b` (newer readAt wins; on tie prefer live usedPct)."""
+    if b is None:
+        return True
+    at_a, at_b = epoch(a.get("readAt")) or 0, epoch(b.get("readAt")) or 0
+    if at_a != at_b:
+        return at_a > at_b
+    return _num(a.get("usedPct")) and not _num(b.get("usedPct"))
+
+
+def _codex_same_account(a, b):
+    """True when two known-account Codex readings belong to the same account."""
+    aid_a, aid_b = a.get("accountId"), b.get("accountId")
+    if aid_a and aid_b:
+        return aid_a == aid_b
+    return a["account"].lower() == b["account"].lower()
+
+
+def merge_codex_accounts(local_readings, host_readings, now):
+    """Merge local and build-host Codex readings by account.
+
+    Same known account collapses to one row with the newest reading (preserving local error).
+    Different known accounts stay separate rows. Readings without a known account never create
+    an extra guessed row.
+    """
+    tagged = [(r, True) for r in (local_readings or []) if isinstance(r, dict)]
+    tagged.extend((r, False) for r in (host_readings or []) if isinstance(r, dict))
+    known, anon = [], None
+    for raw, is_local in tagged:
+        row = _codex_clean(raw, now)
+        if not row.get("readAt") and not row.get("error"):
+            continue
+        if not row.get("account"):
+            if anon is None:
+                anon = {**row, "_localErr": row.get("error") if is_local else None}
+            else:
+                local_err = anon.get("_localErr") or (row.get("error") if is_local else None)
+                if _codex_better(row, anon):
+                    anon = {**row, "_localErr": local_err}
+                else:
+                    anon["_localErr"] = local_err
+            continue
+        match = next((i for i, k in enumerate(known) if _codex_same_account(k, row)), None)
+        if match is None:
+            known.append({**row, "_localErr": row.get("error") if is_local else None})
+        else:
+            prev = known[match]
+            local_err = prev.get("_localErr") or (row.get("error") if is_local else None)
+            if _codex_better(row, prev):
+                merged = {**row}
+                if not merged.get("accountId") and prev.get("accountId"):
+                    merged["accountId"] = prev["accountId"]
+                merged["_localErr"] = local_err
+                known[match] = merged
+            else:
+                prev["_localErr"] = local_err
+
+    def finish(entry):
+        err = entry.pop("_localErr", None)
+        if err:
+            entry["error"] = err
+        return entry
+
+    if not known:
+        return [finish(anon)] if anon is not None else []
+    if len(known) == 1 and anon is not None:
+        only = known[0]
+        local_err = only.get("_localErr") or anon.get("_localErr")
+        if _codex_better(anon, only):
+            winner = {**anon, "_localErr": local_err}
+        else:
+            winner = {**only, "_localErr": local_err}
+        return [finish(winner)]
+    rows = [finish(k) for k in known]
+    rows.sort(key=lambda r: (-(epoch(r.get("readAt")) or 0), (r.get("account") or "").lower()))
+    return rows
+
+
 def snapshot_usage(snapshot, now):
     """Keep the newest live window per login across the projects in one Board collect."""
     account = active_folder()
-    claude, codex, antigravity = {}, {}, None
+    claude, codex_rows, antigravity = {}, [], None
     for record in snapshot.get("records") or []:
         snap = record.get("snap") or {}
         cx = snap.get("codexLimit") or {}
-        if (epoch(cx.get("resetsAt")) or 0) > now and (epoch(cx.get("readAt")) or 0) > (epoch(codex.get("readAt")) or 0):
-            codex = cx
+        if isinstance(cx, dict) and cx:
+            codex_rows.append(cx)
         ag = snap.get("antigravityLimit")
         if isinstance(ag, dict):
             ag_at = epoch(ag.get("readAt")) or 0
@@ -333,9 +527,11 @@ def snapshot_usage(snapshot, now):
             claude[email] = {"body": body, "bodyAt": at}
     if isinstance(antigravity, dict) and "groups" in antigravity:
         antigravity = {**antigravity, "groups": live_ag_groups(antigravity.get("groups"), now)}
+    codex_accounts = merge_codex_accounts([], codex_rows, now)
+    codex = codex_accounts[0] if codex_accounts else {}
     active = claude.get(account["email"])
-    return {"account": account, "claude": claude, "codex": codex, "antigravity": antigravity,
-            "skip": bool(active and now - active["bodyAt"] < ACCOUNT_TTL)}
+    return {"account": account, "claude": claude, "codex": codex, "codexAccounts": codex_accounts,
+            "antigravity": antigravity, "skip": bool(active and now - active["bodyAt"] < ACCOUNT_TTL)}
 
 
 def accounts_cache(home=None, cache=None):
@@ -365,18 +561,7 @@ def accounts(cache_dir, now, usage_file=None):
     endpoint refuses (429) for an hour and more an account asked for too often, and this second read of the same
     account each cycle, retried every ACCOUNT_TTL whatever wait the 429 named, kept it refused."""
     home = os.path.expanduser("~")
-    named, host = [], {}
-    try:
-        with open(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "conveyor", "host.json")) as f:
-            host = json.load(f)
-        listed = host.get("accounts") or []
-        for a in listed if isinstance(listed, list) else []:
-            if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("configDir"), str) and a["configDir"]:
-                # ~/ and a relative folder are under the home folder, as the engine reads them (acctdir).
-                d = a["configDir"]
-                named.append((a["name"], os.path.join(home, d[2:] if d.startswith("~/") else d)))
-    except (OSError, ValueError, AttributeError):
-        pass
+    host, named = _load_host_accounts()
     default = os.path.join(home, ".claude")
     names = {d: n for n, d in named}
     first = {}
@@ -407,6 +592,14 @@ def accounts(cache_dir, now, usage_file=None):
             _, kept = account_cache(cache_dir, folder)
         else:
             kept = account_reading(cache_dir, folder, now)
+        if folder == shared or (host and now - host["bodyAt"] < ACCOUNT_TTL):
+            import dashboard_limit_probes as _probes
+
+            ev_body, ev_at = _probes.card_rate_limit(folder, now, email=email)
+            if ev_body is not None and ev_at > (kept.get("bodyAt") or 0):
+                local_err = kept.get("error")
+                kept = {**kept, "body": ev_body, "bodyAt": ev_at,
+                        "error": local_err if local_err and local_err != "not read yet" else None}
         if host and host["bodyAt"] > (kept.get("bodyAt") or 0):
             # A newer reading from the build machine must not hide this machine's login/refresh error (e.g. HTTP 401).
             local_err = kept.get("error")
@@ -423,7 +616,7 @@ def accounts(cache_dir, now, usage_file=None):
                     "foreman": any(glob.glob(os.path.join(glob.escape(folder), "projects", "*", sid + ".jsonl")) for sid in sids),
                     "usedPct": num(seven.get("utilization")), "resetsAt": seven.get("resets_at") if isinstance(seven.get("resets_at"), str) else None,
                     "fiveHourPct": num(five.get("utilization")),
-                    "readAt": iso(kept["bodyAt"]) if body and isinstance(kept.get("bodyAt"), (int, float)) else None,
+                    "readAt": iso_precise(kept["bodyAt"]) if body and isinstance(kept.get("bodyAt"), (int, float)) else None,
                     "error": kept.get("error")})
     return out
 
@@ -436,7 +629,8 @@ def shared_reading(usage_file, folder):
         with open(usage_file) as f:
             body = json.load(f)
         if isinstance(body, dict) and isinstance(body.get("account"), dict) and body["account"].get("folder") == folder:
-            kept.update(body=body, bodyAt=os.stat(usage_file).st_mtime)
+            read_at = epoch(body.get("readAt")) if isinstance(body.get("readAt"), str) else None
+            kept.update(body=body, bodyAt=read_at if read_at is not None else os.stat(usage_file).st_mtime)
     except (OSError, ValueError):
         pass
     try:
@@ -453,10 +647,26 @@ def account_reading(cache_dir, folder, now):
     read again only once `next` has passed: ACCOUNT_TTL after a read, and after a failed one the `retry after <n> s`
     it named if positive, else ACCOUNT_TTL. A failed read keeps the last figures and their time (bodyAt). fetch() keeps
     its reads of the account in use here too, so a 429 deadline outlives a switch whichever path was refused."""
+    import dashboard_limit_probes as _probes
+
+    email = account_email(metadata(folder))
+    email_sig = _email_sig(email)
     cache, kept = account_cache(cache_dir, folder)
-    if isinstance(kept.get("next"), (int, float)) and now < kept["next"]:
-        return kept
-    return note(cache, kept, now, *usage(folder))
+    ev_body, ev_at = _probes.card_rate_limit(folder, now, email=email)
+    kept_same = _kept_body_same_login(kept, email_sig)
+    kept_at = kept.get("bodyAt") if kept_same and isinstance(kept.get("bodyAt"), (int, float)) else 0
+    if ev_body is not None and -60 <= now - ev_at < ACCOUNT_TTL and ev_at >= kept_at:
+        return {"at": now, "next": ev_at + ACCOUNT_TTL, "body": ev_body, "bodyAt": ev_at, "error": None}
+    if (kept_same or (_backoff_applies(kept, email_sig) and in_backoff(kept, now))) \
+            and isinstance(kept.get("next"), (int, float)) and now < kept["next"]:
+        if ev_body is not None and ev_at > kept_at:
+            return {**kept, "body": ev_body, "bodyAt": ev_at}
+        return kept if kept_same else {**kept, "body": None, "bodyAt": None}
+    new = note(cache, kept, now, *usage(folder), email_sig=email_sig)
+    new_at = new.get("bodyAt") if isinstance(new.get("bodyAt"), (int, float)) else 0
+    if ev_body is not None and ev_at > new_at:
+        return {**new, "body": ev_body, "bodyAt": ev_at}
+    return new
 
 
 def account_cache(cache_dir, folder):
@@ -471,7 +681,7 @@ def account_cache(cache_dir, folder):
     return cache, kept
 
 
-def note(cache, kept, now, body, why):
+def note(cache, kept, now, body, why, *, email_sig=None):
     """Writes one read of the account (usage()'s answer) over `kept` into `cache`, as account_reading() keeps it.
     The file is read again under its lock first: readers of one account (the Board, the guard, the watcher) can ask
     at once, and a 429 another one saved while this read was out keeps its deadline and reason while it is in force,
@@ -485,6 +695,7 @@ def note(cache, kept, now, body, why):
             kept = held if isinstance(held, dict) else kept
         except (OSError, ValueError):
             pass
+        same_login = _kept_body_same_login(kept, email_sig)
         if body is not None:
             new = {"at": now, "next": now + ACCOUNT_TTL, "body": body, "bodyAt": now, "error": None}
         else:
@@ -492,15 +703,17 @@ def note(cache, kept, now, body, why):
             # A positive Retry-After can be shorter than ACCOUNT_TTL. Zero names no wait, as in dashboard.sh.
             delay = int(wait.group(1)) if wait else 0
             new = {"at": now, "next": now + (delay or ACCOUNT_TTL),
-                   "body": kept.get("body") if isinstance(kept.get("body"), dict) else None,
-                   "bodyAt": kept.get("bodyAt") if isinstance(kept.get("bodyAt"), (int, float)) else None, "error": why}
+                   "body": kept.get("body") if same_login and isinstance(kept.get("body"), dict) else None,
+                   "bodyAt": kept.get("bodyAt") if same_login and isinstance(kept.get("bodyAt"), (int, float)) else None, "error": why}
+        if email_sig is not None:
+            new["emailSig"] = email_sig
         # A kept 429 still in force stays, its reason and its deadline with it: a read that started later can end with
         # a later `next` (a success at T+1 has T+1+ACCOUNT_TTL, past a 429's T+ACCOUNT_TTL), and fetch() waits only on
         # a 429's reason; that later `next` is not the 429's wait, so it does not lengthen it. Only a 429 of this read
         # whose deadline is later takes its place.
         err, nxt = kept.get("error"), kept.get("next")
         mine = isinstance(new["error"], str) and new["error"].startswith(RATE_LIMITED)
-        if in_backoff(kept, now) and (nxt > new["next"] or not mine):
+        if _backoff_applies(kept, email_sig) and in_backoff(kept, now) and (nxt > new["next"] or not mine):
             new.update(next=nxt, error=err)
         tmp = "%s.%d" % (cache, os.getpid())
         with open(tmp, "w") as f:

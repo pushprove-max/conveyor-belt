@@ -378,6 +378,14 @@ acctdirjq() { # <name>
   jq -er --arg n "$1" --arg h "$HOME" 'first(.accounts // [] | .[] | objects | select(.name == $n) | .configDir | strings | select(. != ""))
     | if startswith("/") then . elif startswith("~/") then $h + .[1:] else $h + "/" + . end' "$HOST" 2>/dev/null || return 1
 }
+acctsig() { # <name-or-empty>: 16-hex sha256 of the login's lowercased emailAddress (never writes the email), or empty.
+  local d meta e
+  if [ -n "$1" ]; then d=$(acctdir "$1") || return 0; else d=$HOME/.claude; fi
+  if [ "$d" = "$HOME/.claude" ]; then meta=$HOME/.claude.json; else meta=$d/.claude.json; fi
+  e=$(jq -r '.oauthAccount.emailAddress | strings | ascii_downcase | gsub("^ +| +$"; "")' "$meta" 2>/dev/null) || return 0
+  [ -n "$e" ] || return 0
+  printf '%s' "$e" | p_sha256 | cut -c1-16
+}
 acctnames() { jq -c '[.accounts // [] | .[] | objects | .name | strings]' "$HOST" 2>/dev/null || echo '[]'; }
 ctlacct() { jq -r '.account // ""' <<<"${1:-null}" 2>/dev/null; } # <the control record>: its account name, "" for the default
 acctenv() { # <name or "">: the folder a session's CLAUDE_CONFIG_DIR is set to ("" for the default login), else why not

@@ -227,9 +227,9 @@ reading() { # [fresh] [guard | health | ask]
     # CLAUDE_CONFIG_DIR the engine inherited: the Board marks ~/.claude as the default.
     if [ -n "$ACCT" ]; then CLAUDE_CONFIG_DIR=$(acctdir "$ACCT") || exit 0; else CLAUDE_CONFIG_DIR=$HOME/.claude; fi
     export CLAUDE_CONFIG_DIR
-    row=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -cse --arg a "$ACCT" '
+    row=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -cse --arg a "$ACCT" "$GUARDRESET"'
       select(length == 1) | .[0] | (.five_hour | objects // {}) as $five
-      | {time: (now | todate), pct: (.seven_day.utilization | numbers), account: ($a | select(. != "") // null),
+      | {time: ((.readAt | select((reset? // null) != null)) // (now | todate)), pct: (.seven_day.utilization | numbers), account: ($a | select(. != "") // null),
          resetsAt: (.seven_day.resets_at | strings // null), fiveHourPct: ($five.utilization | numbers // null),
          fiveHourResetsAt: ($five.resets_at | strings // null)} | map_values(select(. != null))' 2>/dev/null) || exit 0
     stdb append limit <<<"$row"
@@ -310,13 +310,13 @@ guardtell() { # <binding window and account> <reading>
     [ "$previous" != "$binding" ] || return 0
     [ "$event" = hold ] || event=change
   fi
-  row=$(jq -cen --argjson r "${guardrow:-null}" --arg event "$event" --arg prev "$previous" '
+  row=$(jq -cen --argjson r "${guardrow:-null}" --arg event "$event" --arg prev "$previous" "$GUARDRESET"'
     now as $t | $r
     | if $event == "clear" and ($prev | startswith("five_hour ")) and .window != "five_hour" then .fiveHour else . end
     | .threshold as $threshold | {time: ($t | todate), event: $event,
       account: (.account // ($prev | split(" ")[1] | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))) // ""),
       window: (.window // (if $prev | startswith("five_hour ") then "five_hour" else "seven_day" end)),
-      pct, threshold: $threshold, ageSec: (if .time then [0, ($t - (.time | fromdate) | floor)] | max else null end),
+      pct, threshold: $threshold, ageSec: (if .time then [0, ($t - (.time | reset) | floor)] | max else null end),
       state: (if .stale == false then "fresh" elif .stale and .pct >= $threshold then "stale-held" else null end),
       resetsAt}') || return 1
   stdb append guardlog <<<"$row" || return 1
