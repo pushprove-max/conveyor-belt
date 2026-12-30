@@ -166,7 +166,9 @@
   "defaultBranch": "main",
   "models": {},
   "review": {
-    "pageFiles": [".claude/dashboard/"],
+    "pageFiles": [
+      ".claude/dashboard/"
+    ],
     "proof": "real"
   },
   "areas": {
@@ -255,7 +257,7 @@
     "doneWhen": 6,
     "files": 8,
     "areas": 4,
-    "chars": 3000
+    "chars": 5000
   },
   "privacy": {
     "mode": "public"
