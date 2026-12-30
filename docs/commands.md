@@ -1584,7 +1584,9 @@ Lanes and the Foreman:
   branch. In a research lane, `research-file --view <issue>` reads one issue by number from the project
   repository and prints its title, state, labels, body and comments as JSON.
   In either lane, run `research-file <title> [--mockup <file> | --no-mockup "<reason>"] [--attach <file>] < <body>`.
-  Use the same options for body edits. The pack setting `review.pageFiles` names paths that need a design or a reason.
+  Use the same options for body edits. Existing local files named by a path under `~` or `$HOME`, untracked files
+  under `reports/`, or an absolute path outside a checkout of the project, need `--attach <file>` or `--mockup <file>`.
+  Other paths and text pass without a check. The pack setting `review.pageFiles` names paths that need a design or a reason.
   For several views use `--view-click`, `--omit-view` and `--last`. Run `research-file --mockup-update <issue> <file>`
   to replace the design. See [Lane files](lanes.md#lane-files).
   `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
