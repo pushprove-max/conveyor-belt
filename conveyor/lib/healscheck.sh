@@ -363,7 +363,7 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write [of]]]
         --permission-mode "$pm" --tools "$tools" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json \
         "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${restrict[@]}") < "$3.ask" & p=$! ;;
     codex) model=$(codexmodel "$model") || { echo "$model" >&2; exit 1; }
-      (cd "$2" && codexargs && exec timeout --kill-after=30 "$4" codex exec --json --skip-git-repo-check "${sb[@]}" "${CODEX_PX[@]}" \
+      (cd "$2" && cxcardargs "" "${CXACCT:-}" && exec timeout --kill-after=30 "$4" codex exec --json --skip-git-repo-check "${sb[@]}" "${CODEX_PX[@]}" \
         -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$3.ans" -) < "$3.ask" & p=$! ;;
     opencode) (REVIEW_TIMEOUT=$4 ocrun "$2" "$model" "$effort" "${6:+edit}") < "$3.ask" & p=$! ;;
     antigravity) (

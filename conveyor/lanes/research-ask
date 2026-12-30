@@ -143,7 +143,7 @@ run_codex() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
   local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 args=()
   model=$(codexmodel "$model") || { printf '%s\n' "$model" >"$errf"; return 1; }
   RUN_MODEL=$model
-  (cd "$wt" && codexargs && codexsb read-only sandbox \
+  (cd "$wt" && cxcardargs "" "${CXACCT:-}" && codexsb read-only sandbox \
     && args=(exec --json --ephemeral -o "$outf" --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c 'web_search="disabled"') \
     && { [ -z "$effort" ] || args+=(-c "model_reasoning_effort=\"$effort\""); } \
     && exec timeout --kill-after=30 "$lim" codex "${args[@]}" - <"$pf" >"$td/err" 2>"$errf" 8>&- 9>&-)

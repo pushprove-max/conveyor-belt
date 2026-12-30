@@ -69,7 +69,7 @@ buildersandbox() { # <worktree> [debug|builder CLI]
     [[ $indexdir == "$main/.git/worktrees/"* ]] || { echo "conveyor: unexpected Git directory $indexdir" >&2; return 1; }
   fi
   local st='' hostdir='' shotslock='' path tree writable
-  local params=() readonly_binds=() rules='' lockrule='' cx='' except=''
+  local params=() readonly_binds=() rules='' lockrule='' cx='' except='' cx_login_link='' cx_login_dir=''
   for tree in ST HOSTDIR DATADIR; do
     case $tree in
       ST) path=${ST:-} ;;
@@ -101,8 +101,33 @@ buildersandbox() { # <worktree> [debug|builder CLI]
       DATADIR)
         [[ $f != "$main"/* && $f != "$root"/* && $f != "${st:-/}"/* && $f != "${hostdir:-/}"/* && $f != "$hostdir" && $f != "$st" ]] || continue
         # Codex writes its rollouts and SQLite state below the otherwise read-only data folder.
-        if [[ ${2:-} == codex && ${CODEX_HOME:-} == "$CXHOME" ]]; then
-          cx=$(p_realpath "$CXHOME") && [ "$cx" = "$f/codex" ] || { echo "cannot isolate $CXHOME" >&2; return 1; }
+        if [[ ${2:-} == codex ]] && [ -n "${CODEX_HOME:-}" ] && _cx_is_inside "$(p_realpath "$CODEX_HOME")" "$f"; then
+          local ch cx_ok=0 cx_name='' cx_login_real cx_expect_dir cx_expect_auth luid lgid lmode ptree proot
+          cx=$(p_realpath "${CXHOME:-}") && ch=$(p_realpath "${CODEX_HOME:-}") && [ -n "$cx" ] && [ "$cx" = "$ch" ] \
+            || { echo "cannot isolate $CXHOME" >&2; return 1; }
+          if [ "$cx" = "$f/codex" ]; then
+            cx_ok=1
+          elif [[ $cx == "$f/codex-accounts/"* ]]; then
+            cx_name=${cx#"$f/codex-accounts/"}
+            [[ $cx_name == */* || ! $cx_name =~ $CXACCTRE || ${cx_name,,} == default || ${cx_name,,} == review ]] || cx_ok=1
+          fi
+          [ "$cx_ok" = 1 ] || { echo "cannot isolate $CXHOME" >&2; return 1; }
+          [ -L "$cx/auth.json" ] || { echo "conveyor: $cx/auth.json must be a symlink to the selected account's auth.json" >&2; return 1; }
+          cx_login_link=$(readlink "$cx/auth.json") && cx_login_real=$(p_realpath "$cx/auth.json") || { echo "cannot isolate $CXHOME/auth.json" >&2; return 1; }
+          cx_expect_dir=$(cxloginhome "$cx_name") && cx_expect_auth=$(p_realpath "$cx_expect_dir/auth.json") || { echo "cannot isolate Codex login for ${cx_name:-default}" >&2; return 1; }
+          [ "$cx_login_real" = "$cx_expect_auth" ] || { echo "conveyor: $cx/auth.json points to $cx_login_real instead of $cx_expect_auth" >&2; return 1; }
+          if [ -e "$cx_login_real" ]; then
+            read -r luid lgid lmode <<<"$(p_owner "$cx_login_real")" || { echo "cannot inspect owner of $cx_login_real" >&2; return 1; }
+            [ "$luid" = "$(id -u)" ] || { echo "conveyor: $cx_login_real must be owned by the current user" >&2; return 1; }
+          fi
+          cx_login_dir=${cx_login_real%/*}
+          for ptree in "$main" "$root" "${st:-}" "${hostdir:-}" "$f"; do
+            [ -n "$ptree" ] || continue
+            proot=$(p_realpath "$ptree" 2>/dev/null || printf '%s' "$ptree")
+            if _cx_is_inside "$cx_login_dir" "$proot"; then
+              echo "conveyor: Codex credential home $cx_login_dir must not be inside protected path $proot" >&2; return 1
+            fi
+          done
           params+=(-D "CXHOME=$cx")
           except=' (require-not (subpath (param "CXHOME")))'
         fi
@@ -139,10 +164,21 @@ buildersandbox() { # <worktree> [debug|builder CLI]
     KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc "${tmpbinds[@]}" --ro-bind "$main" "$main" "${readonly_binds[@]}")
     if [ -n "$cx" ]; then
       # Keep rollouts for resume, but never let a build leave instructions in the home used by reviews.
-      local login
-      login=$(readlink "$cx/auth.json") && [ ! -L "$cx/sessions" ] && mkdir -p "$cx/sessions" || {
+      [ ! -L "$cx/sessions" ] && mkdir -p "$cx/sessions" || {
         echo "conveyor: cannot isolate Codex login and sessions at $cx" >&2; return 1; }
-      KEEP+=(--tmpfs "$cx" --symlink "$login" "$cx/auth.json" --bind "$cx/sessions" "$cx/sessions")
+      KEEP+=(--tmpfs "$cx" --symlink "$cx_login_link" "$cx/auth.json" --bind "$cx/sessions" "$cx/sessions")
+      local cand cdir
+      if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+        for cand in "$HOME"/.codex-* "$HOME"/.claude-*; do
+          [ -d "$cand" ] && [ ! -L "$cand" ] || continue
+          cdir=$(p_realpath "$cand") || continue
+          [ "$cdir" = "$cx_login_dir" ] || KEEP+=(--tmpfs "$cdir")
+        done
+        if [ -d "$HOME/.codex" ] && [ ! -L "$HOME/.codex" ]; then
+          cdir=$(p_realpath "$HOME/.codex") || cdir=''
+          [ -z "$cdir" ] || [ "$cdir" = "$cx_login_dir" ] || KEEP+=(--ro-bind "$cdir" "$cdir")
+        fi
+      fi
     fi
     for f in "$objects" "$indexdir"; do
       [ "$f" = "$wt" ] || KEEP+=(--bind "$f" "$f")

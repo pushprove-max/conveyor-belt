@@ -379,6 +379,65 @@ class Routes(Base):
         self.assertEqual(routes.folder(self.host, "work", self.dir), os.path.join(self.dir, "w"))
         self.assertIsNone(routes.folder(self.host, "other", self.dir))
 
+    def test_codex_accounts_validation(self):
+        """Bug caught: codexAccounts[] used configDir instead of home, allowed reserved default/review or
+        case-insensitive duplicates, accepted symlinks or protected paths, or let account-order codex accept them."""
+        ext = os.path.join(self.dir, "ext")
+        cfg_dir = os.path.join(self.dir, "cfg")
+        host = os.path.join(cfg_dir, "host.json")
+        os.makedirs(ext, exist_ok=True)
+        os.makedirs(cfg_dir, exist_ok=True)
+        cx_home = os.path.join(ext, "codex-second")
+        self.put({"codexAccounts": [{"name": "second", "home": cx_home}]}, host)
+        self.assertEqual(routes.codex_home(host, "second", ext), cx_home)
+        self.assertEqual(routes.folder(host, "second", ext, "codexAccounts"), cx_home)
+        self.assertIsNone(routes.codex_home(host, "missing", ext))
+        c = {}
+        routes.account_order(c, "account-order", ["codex", "default", "second"], {"host": host, "home": ext})
+        self.assertEqual(c["accountOrder"]["codex"], [None, "second"])
+        # Reserved names (case-insensitive)
+        for bad in ("default", "Default", "review", "REVIEW"):
+            self.put({"codexAccounts": [{"name": bad, "home": cx_home}]}, host)
+            with self.assertRaises(routes.Fails):
+                routes.codex_home(host, "second", ext)
+        # Case-insensitive duplicates
+        self.put({"codexAccounts": [{"name": "second", "home": cx_home}, {"name": "Second", "home": cx_home + "2"}]}, host)
+        with self.assertRaises(routes.Fails):
+            routes.codex_home(host, "second", ext)
+        # Symlinked home
+        sym = os.path.join(ext, "codex-sym")
+        os.symlink(ext, sym)
+        self.put({"codexAccounts": [{"name": "sym", "home": sym}]}, host)
+        with self.assertRaises(routes.Fails):
+            routes.codex_home(host, "sym", ext)
+        # Home inside HOSTDIR / DATADIR / ST
+        data_dir = os.path.join(ext, "data")
+        st_dir = os.path.join(ext, "state")
+        for bad_home in (os.path.join(cfg_dir, "cx"), os.path.join(data_dir, "cx"), os.path.join(st_dir, "cx")):
+            self.put({"codexAccounts": [{"name": "bad", "home": bad_home}]}, host)
+            with self.assertRaises(routes.Fails):
+                routes.codex_home(host, "bad", ext, data=data_dir, st=st_dir)
+        # Non-list codexAccounts
+        self.put({"codexAccounts": {"name": "second", "home": cx_home}}, host)
+        with self.assertRaises(routes.Fails):
+            routes.codex_home(host, "second", ext)
+        # Bug caught (E4): trailing slash bypassed symlink rejection in codex_check_path().
+        self.put({"codexAccounts": [{"name": "sym", "home": sym + "/"}]}, host)
+        with self.assertRaises(routes.Fails):
+            routes.codex_home(host, "sym", ext)
+        self.put({"codexAuthHome": sym + "/"}, host)
+        with self.assertRaises(routes.Fails):
+            routes.codex_auth_home(host, ext)
+        # Bug caught (E5): account-order codex omitted home/data/st, bypassing symlink and DATADIR/ST validation.
+        self.put({"codexAccounts": [{"name": "sym", "home": "~/.codex-sym"}]}, host)
+        sym_home = os.path.join(ext, ".codex-sym")
+        os.symlink(cx_home, sym_home)
+        with self.assertRaises(routes.Refused):
+            routes.account_order({}, "account-order", ["codex", "sym"], {"host": host, "home": ext, "data": data_dir, "st": st_dir})
+        self.put({"codexAccounts": [{"name": "indata", "home": os.path.join(data_dir, "cx")}]}, host)
+        with self.assertRaises(routes.Refused):
+            routes.account_order({}, "account-order", ["codex", "indata"], {"host": host, "home": ext, "data": data_dir, "st": st_dir})
+
 
 def control_ask(*args):
     out, err = io.StringIO(), io.StringIO()

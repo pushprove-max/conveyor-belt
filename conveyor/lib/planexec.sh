@@ -15,7 +15,7 @@ planexec() {
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
         --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${partial[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${CLAUDE_RESTRICT[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
-      cd "$4" && codexargs && codexsb read-only || exit 1
+      cd "$4" && cxcardargs "" "${CXACCT:-}" && codexsb read-only || exit 1
       args=(--json --skip-git-repo-check "${CODEX_SB[@]}")
       if [[ ${5:-} = mockup ]]; then
         # Keep one timeout and the unread prompt across a setup failure.

@@ -13,7 +13,7 @@
 # output's compact_boundary event (CPBOUND) in any try of the step, as session1() reads each try's output before the
 # next try replaces it, or a compacted line in a Codex thread's session file; null when that cannot be read, and for
 # OpenCode and agy; true for good once a turn of that session showed one), model, account (the account folder it ran on, "" for the default
-# login and for OpenCode, Codex and agy), step and told (the prompts that session was told, each turn's after the
+# login and for OpenCode and agy; for a named Codex account, its resolved login home), step and told (the prompts that session was told, each turn's after the
 # one before, for fixwarm()), and for a Claude session disallowed and proxyNow (the --disallowedTools builder()
 # gave it, BUILDNOTOOLS; and whether it ran through
 # the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()), route and sysRulesHash (cltools(), for fixresume()
@@ -89,7 +89,7 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
       else ctx=null; fi ;;
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,
     # so its session file stays for apitries()'s resume of a build or fix; no later step resumes it (fixresume()).
-    codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id") && [ -n "$roll" ] \
+    codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id" "$(cxacct_of "$1.out")") && [ -n "$roll" ] \
       && ctx=$(grep '"token_count"' "$roll" | tail -n 1 | jq -r '.payload.info.last_token_usage.input_tokens | numbers' 2>/dev/null) \
       && cp=$(jq -Rn "$CPDEFS"'any(inputs | fromjson? | objects; cpcodex)' "$roll" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || ctx=null ;;
@@ -131,35 +131,198 @@ cxthread() { # <events file>
 }
 # Search the card home first. A thread started before isolation stays in its original home.
 CXHOME=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/codex
+CXACCTRE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 cxreviewhome() { printf '%s.tmp/codex\n' "$1"; } # <worktree>, under the private folder apitries creates
-cxroll() { # <thread id>
-  local d roll
+# Normalize a Codex account alias: "" for empty or "default", validated name otherwise; refuses reserved "review".
+cxacct_norm() { # [account]
+  local a=${1:-}
+  case $a in
+    ''|default) return 0 ;;
+  esac
+  if [[ ! $a =~ $CXACCTRE ]] || [ "${a,,}" = review ] || [ "${a,,}" = default ]; then
+    echo "conveyor: invalid or reserved Codex account name '$a'" >&2
+    return 1
+  fi
+  printf '%s\n' "$a"
+}
+# Per-account isolated card execution home: codex for default, codex-accounts/<name> for named accounts.
+cxcardhome() { # [account]
+  local a base=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
+  a=$(cxacct_norm "${1:-}") || return 1
+  if [ -z "$a" ]; then printf '%s/codex\n' "$base"; else printf '%s/codex-accounts/%s\n' "$base" "$a"; fi
+}
+# Canonical protected directories that Codex credential homes may never sit inside.
+_cx_is_inside() { # <canonical path> <canonical root>
+  local r=${2%/}
+  [ -n "$r" ] || r=/
+  if [ "$r" = / ]; then [ "$1" = / ]; else [[ $1 == "$r" || $1 == "$r/"* ]]; fi
+}
+_cx_data_dir() {
+  if [ -n "${VERSIONS:-}" ]; then printf '%s\n' "${VERSIONS%/*}"
+  else printf '%s/conveyor\n' "${XDG_DATA_HOME:-$HOME/.local/share}"; fi
+}
+# Resolved credential/login home for a Codex account. Named accounts come strictly from host.json codexAccounts[];
+# default checks optional codexAuthHome, else the non-card CODEX_HOME (or ~/.codex).
+cxloginhome() { # [account]
+  local a data d rc base u
+  a=$(cxacct_norm "${1:-}") || return 1
+  data=$(_cx_data_dir)
+  if [ -n "$a" ]; then
+    declare -F ctlask >/dev/null || { echo "conveyor: cannot resolve Codex account '$a' without ctlask" >&2; return 1; }
+    d=$(ctlask codexdir host="$HOST" name="$a" home="$HOME" data="$data" st="${ST:-}") || {
+      [ -z "$d" ] || echo "conveyor: $d" >&2
+      return 1
+    }
+    printf '%s\n' "$d"
+    return 0
+  fi
+  if [ -n "${HOST:-}" ] && [ -f "$HOST" ] && declare -F ctlask >/dev/null; then
+    rc=0
+    d=$(ctlask codexauth host="$HOST" home="$HOME" data="$data" st="${ST:-}") || rc=$?
+    if [ "$rc" = 0 ] && [ -n "$d" ]; then printf '%s\n' "$d"; return 0; fi
+    if [ "$rc" != 0 ] && [ -n "$d" ]; then echo "conveyor: $d" >&2; return 1; fi
+  fi
+  base=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
+  u=${CONVEYOR_CODEX_LOGIN_HOME:-${CODEX_HOME:-$HOME/.codex}}
+  if [[ $u == "$base/codex" || $u == "$base/codex-accounts/"* || $u == *.tmp/codex ]]; then
+    u=$HOME/.codex
+  fi
+  printf '%s\n' "$u"
+}
+# Account identity recorded in <worktree>.claudelast and matched by fixresume() ("" for default, resolved home for named).
+cxacct_key() { # [account]
+  local a
+  a=$(cxacct_norm "${1:-}") || return 1
+  [ -z "$a" ] || cxloginhome "$a"
+}
+# Verify <dir> is a dedicated credential-only directory safe to bind writable into Linux reviews.
+cxcredcheck() { # <dir>
+  local d=$1 real uid gid mode me root rroot entry name emode
+  while [[ $d != / && $d == */ ]]; do d=${d%/}; done
+  [ -n "$d" ] && [ ! -L "$d" ] && [ -d "$d" ] || {
+    echo "conveyor: Codex credential home $d must be an existing non-symlink directory" >&2; return 1; }
+  me=$(id -u)
+  read -r uid gid mode <<<"$(p_owner "$d")" || { echo "conveyor: cannot inspect owner/mode of $d" >&2; return 1; }
+  [ "$uid" = "$me" ] && [ "$mode" = 700 ] || {
+    echo "conveyor: Codex credential home $d must be owned by you with mode 0700 (found uid=$uid mode=$mode)" >&2; return 1; }
+  real=$(p_realpath "$d") || { echo "conveyor: cannot resolve $d" >&2; return 1; }
+  for root in "${HOST:+${HOST%/*}}" "$(_cx_data_dir)" "${ST:-}" "${MAIN:-}" "${CARDS:-}"; do
+    [ -n "$root" ] || continue
+    rroot=$(p_realpath "$root" 2>/dev/null || printf '%s' "$root")
+    if _cx_is_inside "$real" "$rroot"; then
+      echo "conveyor: Codex credential home $d must not be inside protected path $rroot" >&2
+      return 1
+    fi
+  done
+  while IFS= read -r -d '' entry; do
+    name=${entry##*/}
+    case $name in
+      auth.json)
+        [ -f "$entry" ] && [ ! -L "$entry" ] || {
+          echo "conveyor: $entry must be a regular non-symlink file" >&2; return 1; }
+        read -r uid gid emode <<<"$(p_owner "$entry")" || { echo "conveyor: cannot inspect $entry" >&2; return 1; }
+        [ "$uid" = "$me" ] && [ "$emode" = 600 ] || {
+          echo "conveyor: $entry must be owned by you with mode 0600 (found uid=$uid mode=$emode)" >&2; return 1; } ;;
+      auth.json.lock)
+        [ -f "$entry" ] && [ ! -L "$entry" ] || {
+          echo "conveyor: $entry must be a regular non-symlink file" >&2; return 1; }
+        read -r uid gid emode <<<"$(p_owner "$entry")" || { echo "conveyor: cannot inspect $entry" >&2; return 1; }
+        [ "$uid" = "$me" ] || { echo "conveyor: $entry must be owned by you (found uid=$uid)" >&2; return 1; } ;;
+      *)
+        echo "conveyor: Codex credential home $d contains non-credential entry '$name'; refusing to bind writable into review" >&2
+        return 1 ;;
+    esac
+  done < <(find "$d" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+  printf '%s\n' "$real"
+}
+# Resolve and verify the credential-only directory to bind writable into a Linux Codex review.
+cxreviewcred() { # [account]
+  local a user real
+  a=$(cxacct_norm "${1:-}") || return 1
+  user=$(cxloginhome "$a") || return 1
+  if ! real=$(cxcredcheck "$user"); then
+    echo "conveyor: Linux Codex review refuses to bind a general-purpose or unsafe credential directory ($user) writable; run 'conveyor.sh login codex --account <name>' or configure a dedicated mode-0700 credential-only codexAuthHome in host.json" >&2
+    return 1
+  fi
+  printf '%s\n' "$real"
+}
+# Read the Codex account alias recorded in <worktree>.acct for <file>'s slot (.out or .events), else ${CXACCT:-}.
+cxacct_of() { # <events or out file>
+  local f=$1 wt slot='' rec=''
+  case $f in
+    *.events) wt=${f%.events} slot=events ;;
+    *.out) wt=${f%.out} slot=out ;;
+  esac
+  if [ -n "$slot" ] && [ -s "$wt.acct" ]; then
+    if declare -F acctsidecar_read >/dev/null; then
+      rec=$(acctsidecar_read "$wt" "$slot" 2>/dev/null) || rec=''
+    else
+      rec=$(jq -ce --arg s "$slot" 'objects | .[$s] | objects' "$wt.acct" 2>/dev/null) || rec=''
+    fi
+    if [ -n "$rec" ] && [ "$(jq -r '.cli // ""' <<<"$rec" 2>/dev/null)" = codex ]; then
+      jq -r '.account // ""' <<<"$rec" 2>/dev/null
+      return 0
+    fi
+  fi
+  printf '%s\n' "${CXACCT:-}"
+}
+cxroll() { # <thread id> [account]
+  local d roll a='' dirs=() base=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
   [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] || return 1
-  for d in "$CXHOME" "${CODEX_HOME:-$HOME/.codex}"; do
+  if [ $# -ge 2 ]; then
+    a=$(cxacct_norm "$2") || return 1
+    d=$(cxcardhome "$a") || return 1
+    dirs=("$d")
+    [ -n "$a" ] || dirs+=("${CODEX_HOME:-$HOME/.codex}")
+  else
+    a=$(cxacct_norm "${CXACCT:-}") || a=''
+    dirs=("$CXHOME")
+    [ -n "$a" ] || [ "$CXHOME" != "$base/codex" ] || dirs+=("${CODEX_HOME:-$HOME/.codex}")
+  fi
+  for d in "${dirs[@]}"; do
     [ -d "$d/sessions" ] || continue
     roll=$(find "$d/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit) || return 1
     if [ -n "$roll" ]; then printf '%s\n' "$roll"; return 0; fi
   done
 }
 # Only card CLI children change home. A login renewed by codex login replaces the link target.
-cxcardargs() { # [thread to resume]
-  local user=${CODEX_HOME:-$HOME/.codex} roll
-  if [ -n "${1:-}" ]; then
-    roll=$(cxroll "$1") || return 1
+cxcardargs() { # [thread to resume] [account]
+  local acct=${2-${CXACCT:-}} a user home roll
+  a=$(cxacct_norm "$acct") || return 1
+  user=$(cxloginhome "$a") || return 1
+  if [[ ${CXHOME:-} == *.tmp/codex ]]; then
+    home=$CXHOME
+  else
+    home=$(cxcardhome "$a") || return 1
+  fi
+  if [ -z "$a" ] && [ -n "${1:-}" ]; then
+    roll=$(cxroll "$1" "") || return 1
     if [[ $roll == "$user/sessions/"* ]]; then
       codexargs
       return
     fi
   fi
-  if [ -L "$CXHOME" ] || [ "$user" = "$CXHOME" ]; then
-    echo "cannot isolate the Codex card home at $CXHOME" >&2
+  if [ -L "$home" ] || [ "$user" = "$home" ]; then
+    echo "cannot isolate the Codex card home at $home" >&2
     return 1
   fi
-  mkdir -p -m 700 "$CXHOME" || return 1
-  if [ "$(readlink "$CXHOME/auth.json")" != "$user/auth.json" ]; then
-    ln -sfn "$user/auth.json" "$CXHOME/auth.json" || return 1
+  if [ -n "$a" ]; then
+    [ ! -L "${home%/*}" ] && mkdir -p -m 700 "${home%/*}" || {
+      echo "cannot isolate Codex accounts directory at ${home%/*}" >&2
+      return 1
+    }
   fi
-  export CODEX_HOME=$CXHOME
+  mkdir -p -m 700 "$home" || return 1
+  if [ -e "$home/auth.json" ] && [ ! -L "$home/auth.json" ]; then
+    echo "conveyor: $home/auth.json is a regular file, not a symlink to $user/auth.json; refusing to overwrite a possibly newer refreshed token" >&2
+    return 1
+  fi
+  if [ "$(readlink "$home/auth.json" 2>/dev/null)" != "$user/auth.json" ]; then
+    ln -sfn "$user/auth.json" "$home/auth.json" || return 1
+  fi
+  [ -n "$a" ] || export CONVEYOR_CODEX_LOGIN_HOME=$user
+  CXHOME=$home
+  export CODEX_HOME=$home
   codexargs
 }
 # The running total of the last token count in Codex session file <file> (its total_token_usage, one JSON object);
@@ -219,21 +382,25 @@ agybaseof() { jq -cen 'first(inputs | objects)' "$1.agybase" 2>/dev/null || echo
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>
-  local id home
+  local id home acct=''
   id=$(cxthread "$1") || return 0
+  acct=$(cxacct_of "$1") || acct=''
   # Work now and stopped() read the stream outside the review's shell.
   if [[ $1 == *.events ]]; then
     home=$(cxreviewhome "${1%.events}")
-    [ ! -d "$home" ] || local CXHOME=$home
+    if [ -d "$home" ]; then
+      CXHOME=$home CXACCT=$acct cxroll "$id" && return 0
+    fi
   fi
-  cxroll "$id"
+  cxroll "$id" "$acct"
 }
 # Removes the session file of the Codex session <worktree>.claudelast names (none for a Claude or OpenCode record): before
 # the record goes or names another session (claudelast(), tidy() through claudepurge(), a block in lib/push.sh). Never fails.
 cxlastpurge() { # <worktree>
-  local id
+  local id acct=''
   id=$(jq -r 'objects | select(.agent == "codex") | .id | strings' "$1.claudelast" 2>/dev/null) && [ -n "$id" ] || return 0
-  rm -f "$(cxroll "$id")" 2>/dev/null || :
+  acct=$(cxacct_of "$1.out") || acct=''
+  rm -f "$(cxroll "$id" "$acct")" 2>/dev/null || :
 }
 # The session id a fix on <agent> (claude by default, opencode, codex or antigravity), <model> and <account folder> resumes: the one
 # <worktree>.claudelast names when that session ran on the same agent (a record with no agent is a Claude one), model
@@ -311,14 +478,16 @@ cltools() { # <worktree>
     '{sysRulesHash: (if $hash == "" then null else $hash end), disallowed: $d, proxyNow: ($pn != ""), route: (if $r == "proxy" then $p | fromjson | objects | del(.roles) else $r end)}' 2>/dev/null
 }
 # What a session on a seat's <agent> and <model> runs with, and fixresume() matches: its model (a Codex model named by
-# its family is the newest of it: codexmodel()), its account folder (a Claude session's is ACCT's: acctenv(); OpenCode,
-# Codex and agy run on none) and fixresume()'s agent (claude for each other agent), a line each. session1()
-# (lib/session.sh) and fixcanresume() read it. Fails, printing why, when the model or the folder cannot be worked out.
+# its family is the newest of it: codexmodel()), its account folder (a Claude session's is ACCT's: acctenv(); a Codex
+# session's is CXACCT's resolved login home via cxacct_key(), "" for default; OpenCode and agy run on none) and
+# fixresume()'s agent (claude for each other agent), a line each. session1() (lib/session.sh) and fixcanresume() read
+# it. Fails, printing why, when the model or the folder cannot be worked out.
 seatroute() { # <agent> <model>
   local m=$2 d='' a=$1
   case $1 in
     opencode|antigravity) ;;
-    codex) m=$(codexmodel "$m") || { echo "$m"; return 1; } ;;
+    codex) m=$(codexmodel "$m") || { echo "$m"; return 1; }
+      d=$(cxacct_key "${CXACCT:-}") || { echo "$d"; return 1; } ;;
     *) a=claude; d=$(acctenv "$ACCT") || { echo "$d"; return 1; } ;;
   esac
   printf '%s\n%s\n%s\n' "$m" "$d" "$a"

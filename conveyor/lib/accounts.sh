@@ -47,8 +47,14 @@ acctstate_sig() { # <cli> [account]
   case ${1:-} in
     claude) acctsig "${2:-}" 2>/dev/null || : ;;
     codex)
+      local d
+      if declare -F cxloginhome >/dev/null; then
+        d=$(cxloginhome "${2:-}" 2>/dev/null) || return 0
+      else
+        d=${CODEX_HOME:-$HOME/.codex}
+      fi
       id=$(jq -r '(.tokens.account_id // .account_id // empty) | strings | ascii_downcase | gsub("^ +| +$"; "")' \
-        "${CODEX_HOME:-$HOME/.codex}/auth.json" 2>/dev/null) || return 0
+        "$d/auth.json" 2>/dev/null) || return 0
       [ -n "$id" ] || return 0
       printf '%s' "$id" | p_sha256 | cut -c1-16
       ;;

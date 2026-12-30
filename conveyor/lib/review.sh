@@ -80,7 +80,8 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then acctsidecar_write "$1" events "$agent" reviewer "" "$(acctstate_sig "$agent" "")" 1 1 || :; t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
     model=$(codexmodel "$model") || { echo "$model"; return 1; } # a family name, as the proxy lists it now
-    acctsidecar_write "$1" events codex reviewer "" "$(acctstate_sig codex "")" 1 1 || :
+    local cx_a; cx_a=$(cxacct_norm "${CXACCT:-}") || { echo "$cx_a"; return 1; }
+    acctsidecar_write "$1" events codex reviewer "$cx_a" "$(acctstate_sig codex "$cx_a")" 1 1 || :
     t=$(apitries "$1" review "$1.events" codexreview "$1" "$br" "$ins" "$model" "$effort")
   fi; rc=$?; [ $rc != 0 ] || t=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$t" 2>/dev/null || printf '%s\n' "$t"); printf '%s\n' "$t"; [ ! -s "$1.spent" ] || { jq -c --arg a "$agent" 'if type == "object" then . + {cli: $a} else . end' "$1.spent" > "$1.spent.new" 2>/dev/null && mv -f "$1.spent.new" "$1.spent"; } || rm -f "$1.spent.new" # cli: the CLI the seat ran it on (the Card Inspector's model pill), on the fields it prints and on the spent ones a failed review leaves
   # A `DECLINED:`, `MINOR:`, `OUTSIDE:`, `SELFHEALS:` or `NOTE:` line is the engine's alone to write (NOTFINDING): one the reviewer wrote is a finding, as
@@ -120,7 +121,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o CXHOME=$CXHOME KEEP=() CODEX_SB=()
   sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1"; return 1; }
   [ "${#tmpbinds[@]}" -gt 0 ] || [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
-  (cd "$1" && cxcardargs && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
+  (cd "$1" && cxcardargs "" "${CXACCT:-}" && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # Only a benchmark with neither sandbox needs to put the worktree back.
@@ -158,7 +159,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
     local event
     if ! event=$(sessionerror codex "$1.events"); then
       s="$s: could not read the Codex error event"
-    elif nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "" "$1" "$event"; then
+    elif nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "$(cxacct_norm "${CXACCT:-}" 2>/dev/null || :)" "$1" "$event"; then
       if proxyfallback codex; then
         if jq -e '.usage' <<<"$f" >/dev/null; then
           retryspent "$(jq -c '{step: "review"} + .' <<<"$f")" "$(nostartsaid "$kn" "$1")" codexreview "$@"

@@ -841,6 +841,14 @@ the browser. Then list it in the host file (`~/.config/conveyor/host.json`), by 
 "accounts": [{"name": "second", "configDir": "~/.claude-second"}]
 ```
 
+Named Codex accounts live in a separate top-level `codexAccounts` list so Claude-only engines sharing `host.json` never treat them as Claude accounts:
+
+```json
+"codexAccounts": [{"name": "second", "home": "~/.codex-second"}]
+```
+
+`default` and `review` are reserved names for Codex accounts. Names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, cannot duplicate another name regardless of case, and each `home` must be a non-symlink directory outside Conveyor's config, data and state folders. Run `conveyor.sh login codex --account <name>` to sign in through an empty staging directory (`--device-auth` with `cli_auth_credentials_store=file`), promote `auth.json` (mode `0600`) into a mode-`0700` credential-only directory, and register the account on verified success. For the default Codex login, set `codexAuthHome` in `host.json` to a dedicated mode-`0700` credential-only directory so Linux Codex reviews can save refreshed tokens without opening your personal `~/.codex`.
+
 A folder that is not absolute is under your home folder. A project that names no account runs on the default login,
 `~/.claude`, even when the engine was started with `CLAUDE_CONFIG_DIR` set.
 
@@ -1042,14 +1050,23 @@ card's shots folder (`<worktree>.shots.d`, whose `shots/` and `count` stay writa
 card's briefs folder (`CONVEYOR_BRIEFS`). Codex opens the shared `shots.lock` for reading. Long command output stays
 in the step's temporary folder until the step ends. A command that writes anywhere else fails.
 On Linux, a Codex review with private mounts uses only `bwrap`. It can read the worktree and the main checkout
-without an approval request. It can write only its answer, its event and error logs and files in its temporary
-folder, which holds its Codex home for the review. A review without private mounts uses Codex's read-only sandbox.
-On macOS, for a review without private mounts or for a judge call, the engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
-`codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
-request to a person and failing it. Builds, fixes, reviews without private mounts and judge calls use `$XDG_DATA_HOME/conveyor/codex`
-as their Codex home. Only the login file links to the user's home. On Linux, each build or fix gets a temporary
-home at that path. It keeps the login link and saves sessions for resume. Instructions it writes there do not
-reach reviews or judge calls. Older threads resume in their original home.
+without an approval request. It can write only its answer, its event and error logs, files in its temporary
+folder (which holds its Codex home for the review), and, for non-proxy reviews, the verified mode-`0700` credential-only
+directory (`~/.codex-<name>` for a named account, or `codexAuthHome` for the default login) so token refresh locks and
+atomic renames persist. A Linux Codex review refuses to bind a general-purpose or unsafe `~/.codex` directory writable;
+run `conveyor.sh login codex --account <name>`, set `codexAuthHome` in `host.json`, or route reviews through
+`codexProxy`. A review without private mounts uses Codex's read-only sandbox.
+On macOS, a review with private mounts uses a temporary Codex home (`<worktree>.tmp/codex`). For a review without
+private mounts or for a judge call, the engine names Codex's automatic approval reviewer
+(`-c approvals_reviewer="auto_review"`), because `codex exec` has no person to ask: Codex itself reviews each command
+that needs approval, in place of sending the request to a person and failing it. Default-login builds, fixes, reviews
+without private mounts and judge calls use `$XDG_DATA_HOME/conveyor/codex`; named Codex accounts use
+`$XDG_DATA_HOME/conveyor/codex-accounts/<name>`. Only the login file links to the account's credential home, and
+Conveyor passes `-c cli_auth_credentials_store=file` so OS keyrings do not override `auth.json`. If a card home's
+`auth.json` is a regular file instead of a symlink, Conveyor refuses to overwrite it. On Linux, each build or fix gets
+a temporary home at that path. It keeps the login link, saves sessions for resume, and masks unselected `~/.codex-*`
+and `~/.claude-*` directories. Instructions it writes there do not reach reviews or judge calls. Older default-login
+threads resume in their original home.
 Conveyor also passes `--ignore-user-config` and `--ignore-rules` when Codex supports both.
 Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.

@@ -1344,7 +1344,7 @@ CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.r
 # files is turned off (codexmcpoff).
 codexiso() {
   local c
-  codexcaps; CODEX_PX+=(-c 'notify=[]')
+  codexcaps; CODEX_PX+=(-c 'notify=[]' -c cli_auth_credentials_store=file)
   [[ " $CODEX_CAPS " == *" isolate "* ]] || { codexmcpoff; return 0; }
   CODEX_PX+=(--ignore-user-config --ignore-rules)
   for c in plugins skill_search; do [[ " $CODEX_CAPS " != *" $c "* ]] || CODEX_PX+=(--disable "$c"); done
@@ -2630,7 +2630,7 @@ ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
 # hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the model catalog in force, modelcatalog(), for
 # a card's seat, the light judge or a Self-heals step set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
-  local k=() rv
+  local k=() rv _ddir
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ -z "${ov:-}" ] || k+=("ovlsums=$ov"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
@@ -2639,7 +2639,11 @@ ctlpy() { # <file> <hold log> <by> [args]
       '') [ "${CMD_RUN:-}" != control.sh ] || k=("holdby=owner") ;;
     esac ;;
     model | reviewer | judge | tests | relnotes | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
-    card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;; account | review-account | account-order) k=("host=$HOST") ;; esac
+    card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
+    account | review-account | account-order)
+      _ddir=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
+      [ -z "${VERSIONS:-}" ] || _ddir=${VERSIONS%/*}
+      k=("host=$HOST" "home=${HOME:-}" "data=$_ddir" "st=${ST:-}") ;; esac
   [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     repo="$REPO" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" \

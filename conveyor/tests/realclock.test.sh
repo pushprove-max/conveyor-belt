@@ -12,9 +12,13 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/researchask.sh"
 
-# A second sandbox made reads ask for approval. Dropping it alone left both checkouts writable.
+# Bug caught: Linux Codex review ran with a read-only root so Codex 0.179.0's auth.json.lock + atomic rename failed,
+# or weakened confinement by binding general-purpose personal ~/.codex writable.
 t_codexreviewmount() {
   [[ $OSTYPE == linux* ]] || return 0
+  export HOME=$T/$CASE/home XDG_CONFIG_HOME=$T/$CASE/config
+  mkdir -p "$HOME" "$XDG_CONFIG_HOME/conveyor"
+  unset CONVEYOR_CODEX_LOGIN_HOME
   cxsetup
   fx_wt 'echo staged > a.txt' a.txt base
   # Still check the launch on hosts that cannot create a namespace.
@@ -34,24 +38,108 @@ echo "$*" > "$STUB/mounts"
 exec "$(cat "$STUB/box")" "$@"
 EOF
   chmod +x "$STUB/bwrap"
+  # 1. General-purpose CODEX_HOME (AGENTS.md, hooks.json, mode 0775) must be refused without launching bwrap.
+  fx_in 'PATH=$STUB:$PATH REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low'
+  [ "$RC" != 0 ] && [ ! -e "$STUB/mounts" ] &&
+    grep -qF 'refuses to bind a general-purpose or unsafe credential directory' "$T/$CASE/run.out" ||
+    fail "Linux review did not refuse general-purpose CODEX_HOME: rc=$RC out=$(cat "$T/$CASE/run.out")"
+  # 2. Dedicated credential-only account 'second' binds only its 0700 dir writable while keeping main/wt/personal ro.
+  local cred=$HOME/.codex-second personal=$HOME/.codex
+  mkdir -p -m 700 "$cred" "$personal"
+  printf '{"tokens":{"account_id":"acct-2","access_token":"old"}}\n' > "$cred/auth.json"
+  chmod 600 "$cred/auth.json"
+  echo personal > "$personal/AGENTS.md" && echo personal-tok > "$personal/auth.json"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  jq -n '{codexAccounts: [{name: "second", home: "~/.codex-second"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   cat > "$STUB/review-cmd" <<'EOF'
-grep -qx staged a.txt && grep -qx base "$R/a.txt" && grep -qx first "$CODEX_HOME/auth.json" || exit 11
-echo test > "$TMPDIR/test" && echo test > "$CODEX_HOME/test" || exit 12
+grep -qx staged a.txt && grep -qx base "$R/a.txt" || exit 11
+target=$(readlink -f "$CODEX_HOME/auth.json") || exit 12
+tdir=${target%/*}
+# Mimic Codex 0.179.0: lock + temp file + atomic rename in resolved auth.json parent directory.
+: > "$tdir/auth.json.lock" &&
+  printf '{"tokens":{"account_id":"acct-2","access_token":"rotated"}}\n' > "$tdir/.auth.tmp.$$" &&
+  chmod 600 "$tdir/.auth.tmp.$$" &&
+  mv -f "$tdir/.auth.tmp.$$" "$target" || exit 13
+echo test > "$TMPDIR/test" && echo test > "$CODEX_HOME/test" || exit 14
 if [ -n "${CHECK_WRITES:-}" ]; then
-  if touch wrote || touch "$R/wrote"; then exit 13; fi
+  if touch wrote || touch "$R/wrote" || touch "$HOME/.codex/pwn"; then exit 15; fi
 fi
 EOF
-  fx_in 'PATH=$STUB:$PATH REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low'
+  fx_in 'PATH=$STUB:$PATH CXACCT=second REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low'
   [ "$RC" = 0 ] && grep -qF -- '--ro-bind / /' "$STUB/mounts" &&
+    grep -qF -- "--bind $cred $cred" "$STUB/mounts" &&
+    ! grep -qF -- "--bind $personal $personal" "$STUB/mounts" &&
     grep -qF -- '--dangerously-bypass-approvals-and-sandbox' "$STUB/mounts" &&
     ! grep -Eq 'approvals_reviewer|read-only' "$STUB/mounts" &&
-    [ ! -e "$CXTESTHOME/test" ] &&
-    grep -q 'VERDICT' "$FXWT.review" ||
-    fail "Codex review confinement: $(cat "$STUB/mounts" "$T/$CASE/run.out" "$FXWT.err")"
+    grep -qF '"rotated"' "$cred/auth.json" && [ -f "$cred/auth.json.lock" ] &&
+    [ ! -e "$FXWT/wrote" ] && [ ! -e "$R/wrote" ] && [ ! -e "$personal/pwn" ] &&
+    [ ! -e "$CXTESTHOME/test" ] && grep -q 'VERDICT' "$FXWT.review" ||
+    fail "Codex review confinement/refresh failed: rc=$RC mounts=$(cat "$STUB/mounts" 2>/dev/null) out=$(cat "$T/$CASE/run.out") err=$(cat "$FXWT.err" 2>/dev/null) auth=$(cat "$cred/auth.json" 2>/dev/null)"
+  # 3. Proxy-routed Linux Codex review needs no codexAuthHome and binds no credential directory writable.
+  rm -f "$STUB/mounts" "$FXWT.review"
+  echo "$GO" > "$STUB/review.2"
+  jq -n '{codexProxy: {kind: "proxy", baseUrl: "http://127.0.0.1:9/v1", roles: {reviewer: "proxy"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  echo 'echo test > "$TMPDIR/test" && echo test > "$CODEX_HOME/test"' > "$STUB/review-cmd"
+  fx_in 'PATH=$STUB:$PATH REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low'
+  [ "$RC" = 0 ] && grep -qF -- '--ro-bind / /' "$STUB/mounts" &&
+    ! grep -qF -- "--bind $personal $personal" "$STUB/mounts" &&
+    ! grep -qF -- "--bind $CODEX_HOME $CODEX_HOME" "$STUB/mounts" &&
+    ! grep -qF -- "--bind $cred $cred" "$STUB/mounts" ||
+    fail "Proxy-routed Linux Codex review failed or bound credential dir: rc=$RC mounts=$(cat "$STUB/mounts" 2>/dev/null) out=$(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: buildersandbox rejected codex-accounts/<name>, accepted regular-file auth.json or nested/extra paths,
+# failed to mask unselected ~/.codex-* / ~/.claude-* dirs or keep main/personal ~/.codex read-only on Linux,
+# or macOS reviews failed to assign cxreviewhome().
+t_codexbuildersandbox() {
+  export HOME=$T/$CASE/home XDG_CONFIG_HOME=$T/$CASE/config
+  mkdir -p "$HOME" "$XDG_CONFIG_HOME/conveyor"
+  cxroundsetup
+  fx_wt : a.txt base
+  local cred=$HOME/.codex-second other=$HOME/.codex-other claude=$HOME/.claude-work personal=$HOME/.codex
+  mkdir -p -m 700 "$cred" "$other" "$claude" "$personal"
+  printf '{"tokens":{"account_id":"acct-2","access_token":"old"}}\n' > "$cred/auth.json"
+  chmod 600 "$cred/auth.json"
+  echo other-secret > "$other/auth.json" && echo claude-secret > "$claude/.credentials.json" && echo personal > "$personal/auth.json"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  jq -n '{codexAccounts: [{name: "second", home: "~/.codex-second"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && CXACCT=second cxcardargs "" second || exit 1
+    data=$(p_realpath "${VERSIONS%/*}") && home=$(p_realpath "$CODEX_HOME") || exit 2
+    [ "$home" = "$data/codex-accounts/second" ] || { echo "home=$home data=$data"; exit 3; }
+    KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" codex || exit 4
+    k=" ${KEEP[*]} "
+    [[ $k == *" --ro-bind $data $data "*"--tmpfs $home --symlink $(readlink "$home/auth.json") $home/auth.json --bind $home/sessions $home/sessions "* &&
+       $k == *" --tmpfs $HOME/.codex-other "* && $k == *" --tmpfs $HOME/.claude-work "* &&
+       $k == *" --ro-bind $HOME/.codex $HOME/.codex "* && $k != *" --tmpfs $HOME/.codex-second "* ]] || { echo "bad KEEP: $k"; exit 5; }
+    if command -p bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- true >/dev/null 2>&1; then
+      command -p "${KEEP[@]}" bash -c '\''
+        target=$(readlink -f "$CODEX_HOME/auth.json") || exit 21
+        tdir=${target%/*}
+        : > "$tdir/auth.json.lock" &&
+          printf "{\"tokens\":{\"account_id\":\"acct-2\",\"access_token\":\"b-rot\"}}\n" > "$tdir/.tmp.$$" &&
+          chmod 600 "$tdir/.tmp.$$" &&
+          mv -f "$tdir/.tmp.$$" "$target" || exit 22
+        [ ! -e "$HOME/.codex-other/auth.json" ] && [ ! -e "$HOME/.claude-work/.credentials.json" ] || exit 23
+        touch "$HOME/.codex/pwn" "$MAIN/pwn" 2>/dev/null && exit 24
+        exit 0
+      '\'' && grep -qF "\"b-rot\"" "$HOME/.codex-second/auth.json" || exit 6
+    fi
+    # macOS builder permits canonical codex-accounts/second, rejects bogus names and regular auth.json, and review uses cxreviewhome().
+    KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" codex || exit 7
+    [[ " ${KEEP[*]} " == *" CXHOME=$home "*" (require-not (subpath (param \"CXHOME\")))"* ]] || exit 8
+    ( CXHOME=$data/codex-other CODEX_HOME=$data/codex-other buildersandbox "$FXWT" codex 2>/dev/null ) && exit 9
+    ( CXHOME=$data/codex-accounts/bad/nested CODEX_HOME=$data/codex-accounts/bad/nested buildersandbox "$FXWT" codex 2>/dev/null ) && exit 10
+    rm -f "$home/auth.json" && echo reg > "$home/auth.json"
+    buildersandbox "$FXWT" codex 2>"$T/$CASE/reg.err" && exit 11
+    grep -qF "must be a symlink" "$T/$CASE/reg.err" || exit 12
+    mkdir -p "$FXWT.tmp" && TMPDIR=$FXWT.tmp; tmpbinds=(); KEEP=(); CXHOME=$data/codex; reviewwords "$FXWT.review.new" || exit 13
+    [ "$CXHOME" = "$FXWT.tmp/codex" ] || { echo "macOS review CXHOME=$CXHOME"; exit 14; }'
+  [ "$RC" = 0 ] || fail "Codex multi-account builder/macOS sandbox failed ($RC): $(cat "$T/$CASE/run.out")"
 }
 
 # A writable home let builds leave AGENTS.md for reviewers. A read-only home lost the rollout.
 t_codexmount() {
+  unset CONVEYOR_CODEX_LOGIN_HOME
   cxroundsetup
   fx_wt : a.txt base
   fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && cxcardargs || exit 1

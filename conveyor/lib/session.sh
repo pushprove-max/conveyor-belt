@@ -526,21 +526,32 @@ APIFOLD="$TRYFOLD"'
 # apihold() lives in lib/accounts.sh (sourced above) so session.sh stays under the file size limit.
 tmpbinds=() # Only a session under apitries has private mounts.
 reviewwords() { # [Codex answer file]
-  local tmp
+  local tmp cred
   slot_keepwords
   if [ "$#" -gt 0 ]; then
     # Codex needs the real path for -o even when the cards folder is reached through a symlink.
     rm -f -- "$1" && o=$(p_realpath "$1") || return 1
     if [ "${#tmpbinds[@]}" -eq 0 ]; then
+      if p_darwin && [ -d "${o%.review.new}.tmp" ]; then
+        CXHOME=$(cxreviewhome "${o%.review.new}")
+      fi
       codexsb read-only
       return
     fi
     # The outer sandbox alone confines Codex. Hide the parent's mounts in /proc. The shell
-    # opens stdout and stderr outside the box. Only -o and the session folder need write mounts.
+    # opens stdout and stderr outside the box. Bind -o and the session folder; for non-proxy
+    # reviews, also bind only the verified credential-only dir writable so Codex 0.179.0's
+    # auth.json.lock + atomic rename persists.
     tmp=$(p_realpath "$TMPDIR") && : > "$o" || return 1
     CXHOME=$(cxreviewhome "${o%.review.new}")
-    KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
-      --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --die-with-parent --)
+    if [ "$(PROXY_ROLE=reviewer proxyroute codex 2>/dev/null)" = proxy ]; then
+      KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
+        --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --die-with-parent --)
+    else
+      cred=$(cxreviewcred "${CXACCT:-}") || return 1
+      KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
+        --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --bind "$cred" "$cred" --die-with-parent --)
+    fi
     CODEX_SB=(--dangerously-bypass-approvals-and-sandbox)
   elif [ "${#tmpbinds[@]}" -gt 0 ]; then
     KEEP+=(bwrap --bind / / --dev /dev "${tmpbinds[@]}" --die-with-parent --)
@@ -616,8 +627,14 @@ apirun() {
     # the card back once the API answers again (startagain(), lib/issues.sh), once for each issue (startonce()). Bug: an
     # outage longer than the five tries left each card it met blocked until the owner retried it. A try that failed on the subscription login and then through the proxy (bothsaid()) keeps the login's cause on the reason of the fifth. The reason of a Codex review or of a session on a Codex builder model holds none of Codex's words, nor that of an OpenCode review or of a try on an OpenCode model any of its error event's words (a provider can echo a credential in them) (a URL in them can hold a credential, and a reason goes to a GitHub comment): a review's names the events file kept for its last try (keptnote(), reviewkeep(), lib/reviewkeep.sh), and a blocked session's output and errors are kept in the card's kept folder (block(), lib/push.sh). Nor does the login's cause kept from a proxy try: only its first line, never the words below it.
     if [ "$pfail" != login ] || [ -n "$api" ]; then
+      local _sc _sa=''
+      _sc=$(jq -r '.cli // ""' "$wt.spent" 2>/dev/null) || _sc=''
+      [ -n "$_sc" ] || { if [ "$codex" = true ]; then _sc=codex; elif [ "$oc" = true ]; then _sc=opencode; else _sc=claude; fi; }
+      if [ "$_sc" = claude ]; then _sa=${ACCT:-}
+      elif [ "$_sc" = codex ]; then _sa=$(cxacct_norm "${CXACCT:-}" 2>/dev/null || :)
+      fi
       s='del(.start)'; [ $try -lt 4 ] || [ "$1" != session1 ] || [ "$api" = noout ] || s='.start = {seat: $r, cli: (.cli // ""), model: (.model // ""), account: $a}'
-      jq -c --arg r "${5:-builder}" --arg a "${ACCT:-}" "$s" "$wt.spent" > "$wt.spent.new" 2>/dev/null && mv -f "$wt.spent.new" "$wt.spent" || rm -f "$wt.spent.new"
+      jq -c --arg r "${5:-builder}" --arg a "$_sa" "$s" "$wt.spent" > "$wt.spent.new" 2>/dev/null && mv -f "$wt.spent.new" "$wt.spent" || rm -f "$wt.spent.new"
     fi
     # Confirmed subscription limits write per-account account-state.json without blocking unrelated CLIs via APIERR;
     # ordinary API outages keep using project-wide APIERR/APIRESET.
@@ -717,7 +734,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
   local h stop a=() j=(--json)
   cd "$1" && mkdir -p "$1.briefs" || exit 1; ! h=$(sgbindir) || export PATH="$h:$PATH" # PATH: the plugin's bin/ when ast-grep is installed (bin/ast-grep runs: sgbindir(), lib/agy.sh), for each CLI, so the session runs `ast-grep` by name: a card session loads no plugin, so its CLI puts no bin/ there
   export CONVEYOR_ENGINE=$HERE CONVEYOR_CARD=${1##*/} CONVEYOR_BRIEFS=$1.briefs CONVEYOR_TESTSTEPONLY=0 CONVEYOR_PLAN_REQUIRED=0 CONVEYOR_DEADLINE=$(($(date +%s) + BUILD_TIMEOUT)); ! teststeponly || CONVEYOR_TESTSTEPONLY=1; [ "${PLANREQ:-}" != 1 ] || CONVEYOR_PLAN_REQUIRED=1 # PLAN_REQUIRED: 1 only in a build session that buildsession() (lib/decision.sh) runs with PLANREQ 1 (planneed(), lib/modelpick.sh), its resumes too, for the hook conveyor/guards/plan-before-edit.sh; 0 in every other session, whatever the loop inherited; no tool list changes with it, so the prompt cache stays whole. DEADLINE: when the session's timeout below ends, for the command guard's wr_deadline(), which refuses a command timeout that reaches it. BRIEFS: kept long outputs (tools/outbrief.sh), gone with the card. TESTSTEPONLY: the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), 1 on, 0 off whatever the loop inherited, for the card's command guard (conveyor/guards/bash-guardrails.sh), which refuses the session's test commands while it is on.
-  [ "$6" != codex ] || cxcardargs "${7:-}" 2> "$1.err" || exit 1
+  [ "$6" != codex ] || cxcardargs "${7:-}" "${CXACCT:-}" 2> "$1.err" || exit 1
   buildersandbox "$1" "$6" || exit 1
   case $6 in
     codex) export CLAUDE_PROJECT_DIR=$1
@@ -809,8 +826,8 @@ session1() {
     # <worktree>.out.tried: the prompt-cache misses, requests and readBands of the step's tries before this one (apitries()'s refused tries, APIUSED, a stalled try of this call, x, and an empty end's, es), for stopped(), as the output names this try's answers alone (bug: a stopped retry kept the earlier tries' misses alone). <worktree>.out.resumed: this Claude try resumed a session (rid), whose transcript holds its earlier answers, for stopped(): warm (rz: a review or test fix resumed the card's last session, whose answers the line of its own step holds, so stopped() reads no transcript) or retry (this step's earlier try, or the session that asked the owner: a transcript read holds those tries' requests, so .out.tried's are not added again). Written after the output is emptied, so a stop never reads a try's misses both there and in the output. <worktree>.out.clbase and .out.agybase: the totals the Claude or agy session this try resumes had before it (clbase(), agybase(), lib/claudelast.sh, read from the output before it is emptied), which its reader leaves out (sessionread.jq, agyread.jq); none for a fresh try or another CLI.
     if [ "$agent" = claude ]; then clbase "$1" "$rid"; else clbase "$1"; fi; if [ "$agent" = antigravity ]; then agybase "$1" "$rid"; else agybase "$1"; fi; : > "$1.out"; mt=$(jq -cn --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" --argjson e "${es:-null}" "$TRYFOLD"' {} | reduce ($a, $x.spent, $e | objects) as $p (.; addmisses($p) | addreqs($p)) | select(.misses or .stats.requests)' 2>/dev/null); if [ -n "$mt" ]; then printf '%s\n' "$mt" > "$1.out.tried"; else rm -f "$1.out.tried"; fi; if [ "$agent" = claude ] && [ -n "$rid" ]; then echo "${rz:-retry}" > "$1.out.resumed"; else rm -f "$1.out.resumed"; fi
     [ -z "${PLANREQ:-}" ] || [ -n "$rid" ] || rm -f -- "$1.briefs/plan" || { echo "the plan an earlier build session left, $1.briefs/plan, could not be removed"; return 1; } # PLANREQ: a build session of buildsession() (lib/decision.sh), whose fresh try (no rid) starts with no plan an earlier try or session left, and whose resumed one keeps it
-    [ "$agent" != codex ] || cxbase "$1.out" "$rid" "$(cxroll "$rid")" "$1.claudelast" "$cxThread" || { echo "cannot save the Codex thread base for $rid"; return 1; }
-    acctsidecar_write "$1" out "$agent" "$role" "$([ "$agent" != claude ] || printf '%s' "$ACCT")" "$([ "$agent" = claude ] && printf '%s' "$csig" || acctstate_sig "$agent" "")" "${CONVEYOR_ATTEMPT:-1}" 1 || :
+    [ "$agent" != codex ] || cxbase "$1.out" "$rid" "$(cxroll "$rid" "${CXACCT:-}")" "$1.claudelast" "$cxThread" || { echo "cannot save the Codex thread base for $rid"; return 1; }
+    acctsidecar_write "$1" out "$agent" "$role" "$(if [ "$agent" = claude ]; then printf '%s' "$ACCT"; elif [ "$agent" = codex ]; then cxacct_norm "${CXACCT:-}" 2>/dev/null || :; fi)" "$(if [ "$agent" = claude ]; then printf '%s' "$csig"; elif [ "$agent" = codex ]; then acctstate_sig codex "${CXACCT:-}"; else acctstate_sig "$agent" ""; fi)" "${CONVEYOR_ATTEMPT:-1}" 1 || :
     CLROUTE=$clrt builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$!
     watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort" "$agent"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID; tc=$(jq -r 'objects | .treeCpuAt | strings' <<<"${WATCHED:-null}" 2>/dev/null) && [ -n "$tc" ] && printf '%s\n' "$tc" > "$1.treecpu" # watch()'s own wait: lost the exit status, and what it said; tc: the try's last treeCpuAt, for apitries()'s record of a wait after a refusal, as this shell's WATCHED does not reach it
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }; [ "$agent" != opencode ] || ocidkeep "$1"; [ "$agent" != antigravity ] || agyidkeep "$1" "$1.out" # the card's OpenCode sessions and agy conversations, which tidy() deletes (ocpurge(), agypurge(), lib/claudelast.sh)
@@ -843,7 +860,7 @@ session1() {
     [ "${3:-build}" != fix ] || claudelast "$1" "$agent" "$model" "$dir" fix "$p" "$cz" "$tls" "$effort" "$csig"
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
-  [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" --arg rm "$fxmiss" '.fixSession = $s | if $s == "lost" and $rm != "" then .fixResumeMiss = $rm else . end' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz" "$tls" "$effort" "$csig"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
+  [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" --arg rm "$fxmiss" '.fixSession = $s | if $s == "lost" and $rm != "" then .fixResumeMiss = $rm else . end' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz" "$tls" "$effort" "$csig"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")" "${CXACCT:-}")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
   [ "$agent" != claude ] || proxypack; f=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$f" 2>/dev/null || printf '%s\n' "$f") # cli: the CLI the seat ran it on (the Card Inspector's model pill), on its line and its spent one
   f=$(routed "$f" "$agent"); [ ! -s "$1.refusals" ] || f=$(jq -c --rawfile r "$1.refusals" '([$r | splits("\n") | select(test("^[A-Za-z0-9_.-]+$"))] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $b | if $b == {} then . else .stats = ((.stats | objects) // {}) + {refusedBy: $b} end' <<<"$f" 2>/dev/null || printf '%s\n' "$f"); rm -f "$1.refusals" # the last try's guard refusals by guard (guardrefused(), lib/guardfail.sh): stats.refusedBy, {<guard name>: <count>}, beside stats.refused; a line that is not one name alone is not counted
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card
@@ -859,7 +876,7 @@ session1() {
   # Bug: a session that did work and reported no usage or turns was blocked as "not installed", with no shell message.
   local event=''
   [ "$rc" = 0 ] || event=$(sessionerror "$agent" "$1.out") || { echo "could not read the $agent error event ($(exitsaid "$rc" "$BUILD_TIMEOUT"))"; return 1; }
-  if [ -z "$nout" ] && [ -z "$wl" ] && nostart "$rc" "$f" "$1.out" "$1.err" "$agent" "$model" "$role" "$([ "$agent" != claude ] || printf '%s' "$ACCT")" "$1" "$event"; then
+  if [ -z "$nout" ] && [ -z "$wl" ] && nostart "$rc" "$f" "$1.out" "$1.err" "$agent" "$model" "$role" "$(if [ "$agent" = claude ]; then printf '%s' "$ACCT"; elif [ "$agent" = codex ]; then cxacct_norm "${CXACCT:-}" 2>/dev/null || :; fi)" "$1" "$event"; then
     jq -c --argjson s "$NOSTART_START" '. + {start: $s}' "$1.spent" > "$1.spent.new" && mv -f "$1.spent.new" "$1.spent"; [ -z "$cs" ] || NOSTART_WHY=${NOSTART_WHY%%$'\n'*}$cs$'\n'${NOSTART_WHY#*$'\n'} # cs on its first line, the reason
     [ "$agent" != claude ] || routedone 0
     # Its subscription login failed and the proxy is its role's fallback: the same step at once through the proxy.
