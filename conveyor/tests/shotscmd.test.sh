@@ -41,6 +41,9 @@ t_shotscmdbriefdata() {
   fx_in 'mockupshots "$T/$CASE/w"'
   grep -qF 'conveyor.sh shots <mockup> <page> --data <snapshot.json>' "$T/$CASE/run.out" \
     || fail "the brief's shots line gives the Board's page no --data <snapshot.json>: $(cat "$T/$CASE/run.out")"
+  # Bug it catches (#4529): mockupshots() omitted the default capture widths, inviting uncaptured viewport requirements.
+  grep -qF '1280px, 660px, 390px' "$T/$CASE/run.out" && grep -qF 'uncaptured viewport widths' "$T/$CASE/run.out" \
+    || fail "the brief's shots line omits default capture widths or viewport rule: $(cat "$T/$CASE/run.out")"
   out=$(cd "$R" && SHOTS_BROWSERS=$T/$CASE/none loop shots "$T/$CASE/w.mockup.html" "$b/index.html" --data "$T/$CASE/snap.json" 2>&1); rc=$?
   [ "$rc" = 6 ] || fail "shots on the Board's page as the brief's line says was refused (exit $rc, not 6): $out"
 }

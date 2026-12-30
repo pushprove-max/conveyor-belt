@@ -91,7 +91,13 @@ t_promptbudget() {
     promptcount "$dir/review" 0 "$FIXREVIEW"
     promptcount "$dir/fix-review" 1 "$FIXREVIEW" "$STE"
     promptcount "$dir/fix-review" 0 "$REVIEWHEAD"
-    promptcount "$dir/judge" 0 "$TESTRUNS" "$stephead" "$FIX"'
+    promptcount "$dir/judge" 0 "$TESTRUNS" "$stephead" "$FIX"
+    # Bug it catches (#4529): initial build prompts (especially lean builds without card-core.md) omitted DWFIX sandbox reporting.
+    promptcount "$dir/build-false" 1 "$DWSANDBOXBLOCK"
+    promptcount "$dir/build-true" 1 "$DWSANDBOXBLOCK"
+    promptcount "$dir/lean" 1 "$DWSANDBOXBLOCK"
+    printf "%s" "$(header review)" > "$dir/review-hdr"
+    promptcount "$dir/review-hdr" 0 "$DWSANDBOXBLOCK"'
   [ "$RC" = 0 ] || fail "prompt assembly failed: $(cat "$dir/run.out")"
 
   # Reviewed word and UTF-8 byte limits: measured sizes plus 10%, rounded up to a multiple of 512.
@@ -297,4 +303,50 @@ t_promptrulekeys() {
     | "\(input_filename): unknown setting \($key)"
   ' "$SRC"/rules/*.md) || fail "could not check rule settings"
   [ -z "$missing" ] || fail "$missing"
+}
+
+# Bug it catches (#4529): guarding issueform.sh with declare -F issueform broke switchcode() hot-reloads from main
+# (unbound DWSANDBOXBLOCK/DWSHOTWIDTHS/DWSANDBOXRULE) and left DWFIX, SPLITASKDONE, SPLITASKMOCKUP and MOCKUPSHOTS stale,
+# while unconditionally sourcing it in slices.sh broke plan preflight by re-sourcing an already-loaded issueform.sh.
+t_promptreload() {
+  setup '[]'
+  fx_in '
+    (
+      set -uo pipefail
+      issueform() { :; }
+      unset ISSUEFORM_SRC DWSANDBOXBLOCK DWSHOTWIDTHS DWSANDBOXRULE
+      codeload "$SRC" || exit 1
+      [[ $ISSUEFORM_SRC == "$SRC/lib/issueform.sh" \
+        && $DWFIX == *"sandbox blocks the runner"* && $MOCKUPSHOTS == *"1280px, 660px, 390px"* \
+        && $SPLITASKDONE == *"host-only or sandbox-blocked runners"* \
+        && $SPLITASKMOCKUP == *"1280px, 660px, 390px"* ]] || exit 2
+    ) && (
+      set -uo pipefail
+      issueform() { :; }
+      ISSUEFORM_SRC=/old/engine/lib/issueform.sh
+      DWSANDBOXBLOCK=STALE DWSHOTWIDTHS=STALE DWSANDBOXRULE=STALE
+      codeload "$SRC" || exit 3
+      [[ $ISSUEFORM_SRC == "$SRC/lib/issueform.sh" \
+        && $DWFIX != *STALE* && $MOCKUPSHOTS != *STALE* \
+        && $SPLITASKDONE != *STALE* && $SPLITASKMOCKUP != *STALE* \
+        && $DWFIX == *"sandbox blocks the runner"* && $MOCKUPSHOTS == *"1280px, 660px, 390px"* \
+        && $SPLITASKDONE == *"host-only or sandbox-blocked runners"* \
+        && $SPLITASKMOCKUP == *"1280px, 660px, 390px"* ]] || exit 4
+    ) && (
+      set -uo pipefail
+      issueform() { :; }
+      unset ISSUEFORM_SRC DWSHOTWIDTHS DWSANDBOXRULE
+      . "$SRC/lib/slices.sh" || exit 5
+      [[ $ISSUEFORM_SRC == "$SRC/lib/issueform.sh" \
+        && $SPLITASKDONE == *"host-only or sandbox-blocked runners"* \
+        && $SPLITASKMOCKUP == *"1280px, 660px, 390px"* ]] || exit 6
+    ) && (
+      set -uo pipefail
+      issueform() { :; }
+      unset ISSUEFORM_SRC DWSHOTWIDTHS
+      . "$SRC/lib/mockup.sh" || exit 7
+      [[ $ISSUEFORM_SRC == "$SRC/lib/issueform.sh" \
+        && $MOCKUPSHOTS == *"1280px, 660px, 390px"* ]] || exit 8
+    )'
+  [ "$RC" = 0 ] || fail "reload with pre-existing issueform() failed (rc=$RC): $(cat "$T/$CASE/run.out")"
 }

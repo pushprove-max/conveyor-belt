@@ -60,7 +60,7 @@ SPLIT_TRIES=2
 # colon too; the first one) up to the next heading; its items are its bullets at the least indent (a nested bullet is
 # part of its item); with none, the inline form "Done when: <text>" (dwinline, lib/issueform.sh). A file path is a word
 # with a dot and an extension that starts with a letter, 2 characters or more before it (not e.g. or 4.7M; .claude/x.js).
-declare -F issueform >/dev/null || . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
+[ "${ISSUEFORM_SRC-}" = "${BASH_SOURCE[0]%/*}/issueform.sh" ] || . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # DWINLINE, DWSHOTWIDTHS, DWSANDBOXRULE
 SPLITSIZE="$DWINLINE"'def dwsect: [splits("\r?\n")] as $l
     | ([range($l | length) | select($l[.] | test("^\\s*(#{1,6}\\s*)?(\\*\\*)?(Done when|Acceptance criteria|Definition of done)(\\*\\*)?\\s*:?\\s*(\\*\\*)?\\s*:?\\s*$"; "i"))] | first) as $i
     | if $i == null then [] else $l[($i + 1):] | (map(test("^\\s*#{1,6}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
@@ -75,13 +75,15 @@ SPLITSIZE="$DWINLINE"'def dwsect: [splits("\r?\n")] as $l
 SPLITASKMOCKUP='# Approved mockup
 The slices inherit the approved mockup of the parent issue as <worktree>.mockup.html.
 For every UI slice, include an explicit visual parity item in doneWhen that checks the layout, cards and sections,
-spacing, hierarchy and formatting against <worktree>.mockup.html. Keep the visual requirements alongside the functional checks.'
+spacing, hierarchy and formatting against <worktree>.mockup.html. Keep the visual requirements alongside the functional checks.
+`conveyor.sh shots` captures only '"$DWSHOTWIDTHS"'; do not require uncaptured viewport widths unless the issue explicitly defines a custom check command.'
 SPLITASKDONE='- Every slice doneWhen item must be verifiable during build and test. Use code behavior, tests, docs or checks.
   Never add or copy external, post-build, or full-suite certification gates into doneWhen. These include
   live owner approval of protected-file or lint-policy changes, review sign-off, merge or landing, release and
   deployment, and repo-wide full-suite commands (such as test.full or local-checks.sh --full). Conveyor runs its own
   out-of-sandbox Test and Push-check stages and enforces approval, policy and review separately after the build.
-  Tests of approval behavior and targeted unit tests are fine.'
+  Tests of approval behavior and targeted unit tests are fine.
+  '"$DWSANDBOXRULE"
 SPLITASK='One coding session is about to build the issue below as one change. Large issues often go wrong when they are
 built as one change. Decide whether this issue is better built as 2 to 6 smaller issues (slices), each built,
 reviewed and landed on its own, one after the other.

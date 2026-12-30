@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+[ "${ISSUEFORM_SRC-}" = "${BASH_SOURCE[0]%/*}/issueform.sh" ] || . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # DWSHOTWIDTHS
 
 # The approved mockup of a card's issue (issue 2036): the file `conveyor.sh mockup` stored (MOCKUPS/<issue>.html,
 # commands/mockup.sh), copied to <worktree>.mockup.html, beside the worktree so no `git add` takes it (tidy(),
@@ -155,7 +156,7 @@ mockupframes() { # <html file>
     | join("\n") | if length > $max then "" else . end'
 }
 # Build and fix prompts use the project's command when set. Only the standalone fallback needs an HTML page.
-MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, color and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
+MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, color and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list. Default captures are '"$DWSHOTWIDTHS"'; do not require uncaptured viewport widths unless the issue explicitly defines a custom check command.'
 mockupshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
   mkdir -p "$1.shots.d" && touch "$1.shots.d/start" || return 1

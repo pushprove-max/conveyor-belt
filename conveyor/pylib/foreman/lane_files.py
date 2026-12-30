@@ -23,6 +23,7 @@ Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Ca
 For ## Controls include ## Data and name the writer.
 Write Depends on: #12 alone on its line. Include every fact. Use tracked paths, GitHub links or --attach <file> (up to 10).
 For review.pageFiles give --mockup <file> or --no-mockup "<reason>". Name each --view-click "<click > click>" (initial for the first view) or --omit-view "<view>" and finish with --last.
+`conveyor.sh shots` captures only 1280px, 660px, 390px; do not require uncaptured viewport widths unless the issue defines a custom check command.
 Run research-file --mockup-update <issue> <file> after changes. Example: research-file "Update tabs" --mockup reports/research/tabs.html --last < body.md"""
 MOCK = "mockup.html"
 COMPARE = '- Compare with `node "$CONVEYOR_ENGINE/../.claude/scripts/mockup-diff.mjs" "$PWD.mockup.html" '
