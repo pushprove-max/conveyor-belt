@@ -117,14 +117,14 @@ if [ "$(id -u)" -eq 0 ]; then
   [ ! -e "$T/spy.log" ] || fail "foreign-owned socket was allowed: $(cat "$T/spy.log")"
 fi
 
-# Bug caught: set must write all three @conveyor_agent_* options in ONE tmux -N -S "$sock" call targeting -t "$TMUX_PANE".
+# Bug caught: set must write pane-scoped (-p) @conveyor_agent_* options in ONE tmux -N -S "$sock" call targeting -t "$TMUX_PANE".
 reset_logs
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_sock,42,0" TMUX_PANE=%9 \
   bash "$script" set waiting "question"
 calls=$(grep -c '^CALL$' "$T/tmux.log")
 eq "$calls" "1" "set runs exactly one tmux call"
 log=$(cat "$T/tmux.log")
-want=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-t\nARG:%9\nARG:@conveyor_agent_state\nARG:waiting\nARG:;\nARG:set-option\nARG:-t\nARG:%9\nARG:@conveyor_agent_detail\nARG:question\nARG:;\nARG:set-option\nARG:-t\nARG:%9\nARG:@conveyor_agent_at\n'
+want=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-t\nARG:%9\nARG:@conveyor_agent_state\nARG:waiting\nARG:;\nARG:set-option\nARG:-p\nARG:-t\nARG:%9\nARG:@conveyor_agent_detail\nARG:question\nARG:;\nARG:set-option\nARG:-p\nARG:-t\nARG:%9\nARG:@conveyor_agent_at\n'
 [[ $log == "$want"* ]] || fail "unexpected tmux argv for set: $log"
 at=$(sed -n 's/^ARG:\([0-9][0-9]*\)$/\1/p' "$T/tmux.log" | tail -n 1)
 [[ $at =~ ^[0-9]{10,}$ ]] || fail "missing epoch timestamp in @conveyor_agent_at: $log"
@@ -197,7 +197,7 @@ for bad_d in "unknown" "perm" "PERMISSION" "permission " $'permission\n' $' \x07
   eq "$got_detail" "" "non-allowlisted detail written as empty"
 done
 
-# Bug caught: clear must unset all three options in one tmux call.
+# Bug caught: clear must unset all six pane-scoped options in one tmux call.
 reset_logs
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" clear >/dev/null 2>&1 || true
@@ -205,8 +205,8 @@ CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMU
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" set clear
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "set clear runs exactly one tmux call"
-want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nEND'
-eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all four options"
+want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_note\nEND'
+eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all six pane-scoped options"
 
 # Bug caught: tmux failure must exit 0 with stdout and stderr suppressed.
 out=$(CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux-fail" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
@@ -254,6 +254,20 @@ claude_expect Notification '{"notification_type":"elicitation_dialog"}' waiting 
 claude_expect Notification '{"notification_type":"idle_prompt"}' idle ''
 claude_expect Notification '{"notification_type":"other"}' '' ''
 claude_expect Stop '{}' idle ''
+# Bug caught (#4505): Stop after working must write done and @conveyor_agent_done_at, and note must strip ANSI/bidi/control and cap at 80 bytes.
+reset_logs
+reset_opts
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "$script" claude PreToolUse <<<"$(jq -cn --arg cmd $'\x1b[31mgit\u202e push\norigin main \u200b'"$(printf 'x%.0s' {1..90})" '{session_id:"s-done",tool_name:"Bash",tool_input:{command:$cmd}}')"
+eq "$(opt_get @conveyor_agent_state)" "working" "PreToolUse sets working"
+got_note=$(opt_get @conveyor_agent_note)
+[[ $got_note == "Bash: git push origin main "* ]] || fail "unexpected sanitized note: [$got_note]"
+[ "$(LC_ALL=C printf '%s' "$got_note" | wc -c)" -le 80 ] || fail "note exceeded 80 bytes: [$got_note]"
+reset_logs
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "$script" claude Stop <<<'{"session_id":"s-done"}'
+eq "$(opt_get @conveyor_agent_state)" "done" "Stop after working sets done"
+[[ $(opt_get @conveyor_agent_done_at) =~ ^[0-9]{10,}$ ]] || fail "Stop after working missing @conveyor_agent_done_at"
 claude_expect SessionStart '{"agent_id":null,"parent_session_id":""}' idle ''
 claude_expect PreToolUse '{"tool_name":"AskUserQuestion","agent_id":"sub-1"}' '' ''
 claude_expect Stop '{"parent_session_id":"parent-1"}' '' ''
@@ -425,6 +439,15 @@ reset_logs
 run_ts claude SessionStart <<<'{"session_id":"new-top"}'
 eq "$(opt_get @conveyor_agent_state)" "idle" "new top-level SessionStart writes idle"
 eq "$(opt_get @conveyor_agent_session)" "new-top" "new top-level SessionStart updates owner"
+
+# Bug caught (#4505 E5): trailing ';' in a hook note must be escaped so tmux does not split the batched set-option call.
+for raw_semi in ';' 'a;'; do
+  reset_logs
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+    bash "$script" set --note "$raw_semi" working
+  got_note=$(awk '/^ARG:@conveyor_agent_note$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
+  eq "$got_note" "${raw_semi%';'}\;" "escaped trailing semicolon for note '$raw_semi'"
+done
 
 # Bug caught: hooks/hooks.json must register term-state.sh claude <event> with timeout 5 on all 8 events
 # without disturbing positional Bash PreToolUse guards checked by conveyor/pylib/foreman/actions.py.

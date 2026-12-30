@@ -204,7 +204,7 @@ expect_state PostToolUse working
 
 out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_active\":false}" 'pts/1 codex' '')
 jq -e '. == {}' <<<"$out" >/dev/null || { echo "Stop empty drain reply: $out" >&2; exit 1; }
-expect_state Stop-idle idle
+expect_state Stop-done done
 
 out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_active\":true}" 'pts/1 codex' 'ignored')
 jq -e '. == {}' <<<"$out" >/dev/null || { echo "Stop active reply: $out" >&2; exit 1; }

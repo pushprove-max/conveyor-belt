@@ -182,6 +182,107 @@ class TerminalPaneLiveness(unittest.TestCase):
                 mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
             self.assertEqual(ds.term_host_pane_dead_status('host-dead-active'), (True, 7))
 
+    def test_multipane_pane_scoped_aggregation_done_note_and_rename(self):
+        # Bug (#4505): pane-scoped (-p) hooks must aggregate across live panes (waiting > working > done > idle),
+        # preserve done+agentDoneAt and sanitized 80-byte agentNote, and rename @conveyor_label cleanly.
+        jar, sample_dir, tmux = self._setup_pane_fixture()
+        tmux('new-session', '-d', '-s', 'split-s', '-c', sample_dir, 'sleep 60')
+        tmux('split-window', '-t', '=split-s:', '-c', sample_dir, 'sleep 60')
+        panes = tmux('list-panes', '-t', '=split-s:', '-F', '#{pane_id} #{pane_active}').stdout.splitlines()
+        bg_pane = next(ln.split()[0] for ln in panes if ln.endswith(' 0'))
+        act_pane = next(ln.split()[0] for ln in panes if ln.endswith(' 1'))
+        sock = os.path.join(os.environ['CONVEYOR_TERM_SOCKET_DIR'], 'tmux.sock')
+        hook_sh = os.path.join(dh.ROOT, 'hooks', 'term-state.sh')
+        base_env = dict(os.environ, TMUX=f'{sock},1,0', CONVEYOR_TERM_SOCKET=sock, CONVEYOR_TERM_TMUX_BIN=REAL_TMUX)
+        # Active pane is idle; background pane requests permission with ANSI/bidi/control/long note.
+        long_note = '\x1b[31mBash:\u202e git push\norigin main ' + ('x' * 90)
+        subprocess.run(['bash', hook_sh, 'set', 'idle'], env=dict(base_env, TMUX_PANE=act_pane), check=True)
+        subprocess.run(['bash', hook_sh, 'set', '--note', long_note, 'waiting', 'permission'],
+                       env=dict(base_env, TMUX_PANE=bg_pane), check=True)
+        with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                ds, 'term_host_status_sessions', return_value=([], None)):
+            row = dh.get('/api/terms?state=1', jar).json()['sessions'][0]
+            self.assertEqual(row['paneCount'], 2)
+            self.assertEqual((row['agentState'], row['agentDetail']), ('waiting', 'permission'))
+            self.assertIn(row['agentPaneIndex'], (1, 2))
+            self.assertTrue(row['agentNote'].startswith('Bash: git push origin main '))
+            self.assertNotIn('\x1b', row['agentNote'])
+            self.assertNotIn('\u202e', row['agentNote'])
+            self.assertLessEqual(len(row['agentNote'].encode('utf-8')), 80)
+
+        # Transition active pane working -> Stop (done), background pane idle -> done wins with agentDoneAt.
+        subprocess.run(['bash', hook_sh, 'set', 'idle'], env=dict(base_env, TMUX_PANE=bg_pane), check=True)
+        subprocess.run(['bash', hook_sh, 'set', 'working'], env=dict(base_env, TMUX_PANE=act_pane), check=True)
+        subprocess.run(['bash', hook_sh, 'set', '--stop', 'idle'], env=dict(base_env, TMUX_PANE=act_pane), check=True)
+        with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                ds, 'term_host_status_sessions', return_value=([], None)):
+            row = dh.get('/api/terms?state=1', jar).json()['sessions'][0]
+            self.assertEqual(row['agentState'], 'done')
+            self.assertTrue(row.get('agentDoneAt'))
+
+        # POST /api/terms/rename enforces auth, origin, strict body, 1-64 sanitized chars, and persists @conveyor_label.
+        self.assertEqual(dh.post('/api/terms/rename', {'sessionId': 'split-s', 'label': 'x'}).status, 401)
+        self.assertEqual(dh.post('/api/terms/rename', {'sessionId': 'split-s', 'label': 'x'}, jar, origin=None).status, 403)
+        for bad in ('', '   ', '\u202e\x07', 'a' * 65):
+            self.assertEqual(dh.post('/api/terms/rename', {'sessionId': 'split-s', 'label': bad}, jar).status, 400, repr(bad))
+        self.assertEqual(dh.post('/api/terms/rename', {'sessionId': 'missing', 'label': 'ok'}, jar).status, 404)
+        ok = dh.post('/api/terms/rename', {'sessionId': 'split-s', 'label': '  foreman\u202e (new)  '}, jar)
+        self.assertEqual((ok.status, ok.json()), (200, {'sessionId': 'split-s', 'label': 'foreman (new)'}))
+        reloaded = {s['id']: s for s in dh.get('/api/terms', jar).json()['sessions']}['split-s']
+        self.assertEqual(reloaded['label'], 'foreman (new)')
+        # Bug (#4505 E5): trailing ';' in rename label or hook note must not split tmux argv commands.
+        for semi_label in (';', 'a;'):
+            r_semi = dh.post('/api/terms/rename', {'sessionId': 'split-s', 'label': semi_label}, jar)
+            self.assertEqual((r_semi.status, r_semi.json()), (200, {'sessionId': 'split-s', 'label': semi_label}))
+            reloaded = {s['id']: s for s in dh.get('/api/terms', jar).json()['sessions']}['split-s']
+            self.assertEqual(reloaded['label'], semi_label)
+        for semi_note in (';', 'a;'):
+            subprocess.run(['bash', hook_sh, 'set', '--note', semi_note, 'working'],
+                           env=dict(base_env, TMUX_PANE=act_pane), check=True)
+            with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                    ds, 'term_host_status_sessions', return_value=([], None)):
+                row = dh.get('/api/terms?state=1', jar).json()['sessions'][0]
+                self.assertEqual((row['agentState'], row['agentNote']), ('working', semi_note))
+        with mock.patch.object(ds._term_host, 'term_host_rename_session',
+                               return_value={'sessionId': 'host-abc', 'label': 'remote-lbl'}) as rem:
+            r = dh.post('/api/terms/rename', {'sessionId': 'host-abc', 'label': 'remote-lbl'}, jar)
+            self.assertEqual(r.status, 200)
+            rem.assert_called_once_with('host-abc', 'remote-lbl')
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('buildbox', 'ops@buildbox.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/tmux.sock'), \
+                mock.patch.object(ds._term_host, 'term_tmux_host_run',
+                                  return_value=subprocess.CompletedProcess([], 0, '', '')) as host_run:
+            ds._term_host.term_host_rename_session('host-abc', ';')
+            self.assertEqual(host_run.call_args[0][2][-1], r'\;')
+
+    def test_multiwindow_override_preserves_bg_window_waiting_and_single_pane_clears_note(self):
+        # Bug (#4505 E3): aggregate_session_panes checked pane_active without window_active, letting the active
+        # window's capture override erase a background window's waiting hook state.
+        # Bug (#4505 E6): term_reuse_panes left stale agentNote on single-pane sessions overridden to idle.
+        sessions = [{'id': 'mw', 'kind': 'foreman', 'dead': False, 'agentState': 'working', 'agentNote': 'old'}]
+        pane_rows = [
+            # Window 1 (active window, active pane): stale working overridden to idle.
+            ['mw', '0', '%0', '0', '1', '1', 'working', '', '100', '', 'claude', '100', 'Bash: old'],
+            # Window 2 (background window, active pane): waiting on permission.
+            ['mw', '0', '%1', '0', '0', '1', 'waiting', 'permission', '105', '', 'claude', '105', 'Bash: git push'],
+        ]
+        ds._term_state.aggregate_session_panes(
+            sessions, pane_rows,
+            active_overrides={'mw': {'agentState': 'idle', 'agentSource': 'pane'}},
+        )
+        self.assertEqual(sessions[0]['paneCount'], 2)
+        self.assertEqual((sessions[0]['agentState'], sessions[0]['agentDetail']), ('waiting', 'permission'))
+        self.assertEqual(sessions[0]['agentNote'], 'Bash: git push')
+
+        single = {'id': 'sp', 'kind': 'foreman', 'dead': False, 'agentState': 'working',
+                  'agentDetail': 'permission', 'agentNote': 'Bash: npm test', 'agentSource': 'hook'}
+        key = ('sp', '1', 'foreman', 'working', 'permission', '100', 'claude', '100')
+        ds._term_state.term_reuse_panes({key: single}, {key: {'agentState': 'idle', 'agentSource': 'pane'}})
+        self.assertEqual(single['agentState'], 'idle')
+        self.assertNotIn('agentDetail', single)
+        self.assertNotIn('agentNote', single)
+
 
 if __name__ == '__main__':
     unittest.main()

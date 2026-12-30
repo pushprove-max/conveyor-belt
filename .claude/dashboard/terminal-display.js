@@ -22,7 +22,14 @@
       moreList: byId('more-list'),
       btnMoreCopyId: byId('btn-more-copy-id'),
       btnMoreCopyAttach: byId('btn-more-copy-attach'),
+      btnMoreRename: byId('btn-more-rename'),
       btnMoreReset: byId('btn-more-reset'),
+      renamePopover: byId('rename-popover'),
+      formRename: byId('form-rename'),
+      renameInput: byId('rename-input'),
+      renameError: byId('rename-error'),
+      renameCancel: byId('rename-cancel'),
+      renameSave: byId('rename-save'),
     };
   }
 
@@ -217,6 +224,7 @@
     const hasAttach = Boolean(state.unlocked && session && typeof session.attachCommand === 'string' && session.attachCommand);
     if (els.btnMoreCopyId) els.btnMoreCopyId.disabled = !hasSession;
     if (els.btnMoreCopyAttach) els.btnMoreCopyAttach.disabled = !hasAttach;
+    if (els.btnMoreRename) els.btnMoreRename.disabled = !hasSession;
     if (els.btnMoreReset) els.btnMoreReset.disabled = !hasEntry;
   }
 
@@ -314,6 +322,13 @@
     }
     if (els.btnMoreCopyAttach) {
       els.btnMoreCopyAttach.addEventListener('click', () => { setMoreOpen(els, false); copyAttachCommand(ctx); });
+    }
+    if (els.btnMoreRename) {
+      els.btnMoreRename.addEventListener('click', () => {
+        const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
+        setMoreOpen(els, false);
+        if (session && ctx.actions.openRename) ctx.actions.openRename(session.id, els.moreSummary);
+      });
     }
     if (els.btnMoreReset) {
       els.btnMoreReset.addEventListener('click', () => { setMoreOpen(els, false); resetActiveTerminal(ctx); });

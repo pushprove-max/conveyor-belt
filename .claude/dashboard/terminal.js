@@ -41,8 +41,10 @@
   let termSplit = null;
   let termExited = null;
   let termDesktop = null;
+  let termRename = null;
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
     state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
+    id => termChrome.refreshSession(id),
   );
   const wsCtx = {
     state,
@@ -285,8 +287,8 @@
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
-      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
-      exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, titleUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
+      exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
       lastCloseCode: null, probeTimer: null,
       pendingAckBytes: 0, ackTimer: null,
     };
@@ -297,13 +299,7 @@
   }
 
   function exitSplit() {
-    state.splitIds = null;
-    if (termSplit) termSplit.resetForExit();
-    else state.splitZoomId = null;
-    if (typeof state.railBeforeSplit === 'boolean') {
-      state.railCollapsed = state.railBeforeSplit;
-      state.railBeforeSplit = null;
-    }
+    termSplit.exitSplit();
   }
 
   function syncPaneVisibility() {
@@ -325,6 +321,7 @@
     ));
     entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
     entry.programStatusUnsub = termChrome.bindProgramStatus(entry, adapter);
+    entry.titleUnsub = typeof adapter.onTitleChange === 'function' ? adapter.onTitleChange((t) => termChrome.setEntryTitle(entry, t)) : null;
     entry.blurUnsub = typeof adapter.onBlur === 'function' ? adapter.onBlur(() => { if (termUi) termUi.handleTextareaBlur(entry.id); }) : null;
     termChrome.syncAdapterTheme(entry);
   }
@@ -524,6 +521,8 @@
     entry.progressUnsub = null;
     if (entry.programStatusUnsub) entry.programStatusUnsub();
     entry.programStatusUnsub = null;
+    if (entry.titleUnsub) entry.titleUnsub();
+    entry.titleUnsub = null;
     if (entry.blurUnsub) entry.blurUnsub();
     entry.blurUnsub = null;
     const adapter = entry.adapter;
@@ -535,6 +534,7 @@
   function closeAllTabs() {
     if (termDesktop) termDesktop.closeMenus();
     if (termSplit) termSplit.closeMenu(false);
+    if (termRename) termRename.close(false);
     state.railDrag = state.railSave = state.railPosting = null;
     document.getElementById('rail-result').textContent = '';
     switchActive(state, null, state.unloading ? 'unload' : 'lock', activeHooks());
@@ -695,70 +695,6 @@
     }
   }
 
-  function toggleSplit() {
-    if (state.splitIds) {
-      exitSplit();
-      syncPaneVisibility();
-      syncViewportLayout();
-      renderChrome();
-      fitVisibleEntries();
-      return;
-    }
-    if (!state.unlocked || !window.DASH_TERM_UI.isSplitViewport(window.innerWidth)) return;
-    const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
-    if (!pair) return;
-    state.railBeforeSplit = state.railCollapsed;
-    state.railCollapsed = true;
-    state.splitZoomId = null;
-    state.splitIds = pair;
-    switchActive(state, pair[0], 'split', activeHooks());
-    const entries = pair.map((id) => ensurePaneEntry(state.sessions.find((s) => s.id === id)));
-    syncPaneVisibility();
-    syncViewportLayout();
-    renderChrome();
-    fitVisibleEntries();
-    for (const entry of entries) mountAndConnectEntry(entry);
-  }
-
-  function idleSplitEntry(id) {
-    const entry = state.tabs.get(id);
-    if (!entry) return;
-    cancelPendingConnect(entry);
-    if (window.DASH_TERM_WS.closeEntryWs(entry)) setEntryStatus(entry, 'idle');
-  }
-
-  async function replaceSplitPane(targetId, newId) {
-    if (!state.splitIds || !state.splitIds.includes(targetId) || state.splitIds.includes(newId)) return;
-    const session = state.sessions.find((s) => s.id === newId);
-    if (!session) return;
-    state.splitIds = state.splitIds.map((sid) => (sid === targetId ? newId : sid));
-    if (state.splitZoomId === targetId) state.splitZoomId = newId;
-    idleSplitEntry(targetId);
-    const entry = ensurePaneEntry(session);
-    if (state.activeId === targetId) switchActive(state, newId, 'split', activeHooks());
-    syncPaneVisibility();
-    renderChrome();
-    fitVisibleEntries();
-    await mountAndConnectEntry(entry);
-  }
-
-  function removeFromSplit(targetId) {
-    if (!state.splitIds || !state.splitIds.includes(targetId)) return;
-    const other = state.splitIds.find((sid) => sid !== targetId) || null;
-    exitSplit();
-    idleSplitEntry(targetId);
-    const shouldReconnect = switchActive(state, other, 'split', activeHooks());
-    syncPaneVisibility();
-    syncViewportLayout();
-    renderChrome();
-    fitVisibleEntries();
-    const nextEntry = other ? state.tabs.get(other) : null;
-    if (nextEntry) {
-      if (shouldReconnect) reconnectIfIdle(nextEntry);
-      if (nextEntry.adapter && !state.openModal) focusEntry(nextEntry);
-    }
-  }
-
   function toggleRail(ev) {
     if (window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth)) {
       setRailSheetOpen(!state.railSheetOpen, ev.currentTarget);
@@ -793,6 +729,10 @@
         focusQuiet(els.btnRail);
         return;
       }
+      if (termRename && termRename.handleEscape()) {
+        ev.preventDefault();
+        return;
+      }
       if (termUi && termUi.handleEscape()) ev.preventDefault();
     }
   }
@@ -825,7 +765,7 @@
     els.btnRail.addEventListener('click', toggleRail);
     els.railClose.addEventListener('click', toggleRail);
     els.btnRailHide.addEventListener('click', toggleRail);
-    els.btnSplit.addEventListener('click', toggleSplit);
+    els.btnSplit.addEventListener('click', () => termSplit.toggleSplit());
     els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
     els.btnNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
     els.btnRailNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
@@ -909,6 +849,7 @@
       applyPendingOpen: maybeApplyPendingOpen,
       openNewModal: (spec) => termModals.openNewModal(spec),
       openUnlockModal: () => termModals.openUnlockModal(),
+      openRename: (sessionId, opener) => termRename.open(sessionId, opener),
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({
@@ -950,9 +891,12 @@
     },
   });
   termExited = window.DASH_TERM_EXITED.createTermExited({ els, state, actions: { focusQuiet, postJson, loadTerms, renderChrome, showNotice, activateSession } });
+  termRename = window.DASH_TERM_STATUS.createRenameController({
+    els, state, actions: { postJson, renderChrome, showNotice, focusQuiet, focusEntry, isVisible },
+  });
   termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
     els, state,
-    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
+    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, openRename: (id, opener) => termRename.open(id, opener), pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
   });
   termSplit = window.DASH_TERM_SPLIT.createTermSplit({
     els,
@@ -960,11 +904,16 @@
     actions: {
       focusQuiet,
       focusSplitPane,
+      focusEntry,
+      activeHooks,
+      ensurePaneEntry,
       syncPaneVisibility,
+      syncViewportLayout,
       renderChrome,
       fitVisibleEntries,
-      replaceSplitPane,
-      removeFromSplit,
+      mountAndConnectEntry,
+      reconnectIfIdle,
+      openRename: (id, opener) => termRename.open(id, opener),
       closeOtherMenus: () => { if (termDesktop) termDesktop.closeMenus(); },
     },
   });

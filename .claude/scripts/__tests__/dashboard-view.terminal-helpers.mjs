@@ -39,6 +39,7 @@ export function makeFakeTermAdapter(adapters) {
     createTermAdapter(deps) {
       const inputCbs = new Set();
       const replyCbs = new Set();
+      const titleCbs = new Set();
       const progressCbs = new Set();
       const programStatusCbs = new Set();
       const blurCbs = new Set();
@@ -76,6 +77,7 @@ export function makeFakeTermAdapter(adapters) {
         dims: { cols: 80, rows: 24 },
         emitInput: (data) => { for (const cb of inputCbs) cb(data); },
         emitReply: (data) => { for (const cb of replyCbs) cb(data); },
+        emitTitle: (title) => { for (const cb of titleCbs) cb(title); },
         emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
         emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
         emitBlur: () => { for (const cb of [...blurCbs]) cb(); },
@@ -121,6 +123,7 @@ export function makeFakeTermAdapter(adapters) {
         },
         onUserInput(cb) { inputCbs.add(cb); return () => inputCbs.delete(cb); },
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
+        onTitleChange(cb) { titleCbs.add(cb); return () => titleCbs.delete(cb); },
         onProgressChange(cb) { progressCbs.add(cb); return () => progressCbs.delete(cb); },
         onProgramStatusChange(cb) { programStatusCbs.add(cb); return () => programStatusCbs.delete(cb); },
         onBlur(cb) { blurCbs.add(cb); return () => blurCbs.delete(cb); },

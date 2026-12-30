@@ -664,6 +664,24 @@ def term_host_kill_session(session_id):
     return {'killed': True, 'sessionId': session_id}
 
 
+def term_host_rename_session(session_id, label):
+    """Update @conveyor_label on a remote conveyor-term tmux session over isolated SSH."""
+    refuse = _term_grants._term_refuse
+    raw_sid = term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        raise refuse('invalid terminal session id', 400, 'bad-body')
+    _, target, _, _ = _term_require_remote_host()
+    remote_sock = term_host_socket_path(target)
+    with TERM_HOST_SESSIONS_LOCK:
+        run = term_tmux_host_run(
+            target, remote_sock,
+            ['has-session', '-t', f'={raw_sid}', ';',
+             'set-option', '-t', f'={raw_sid}:', '@conveyor_label', _state._tmux_escape_arg(label)],
+        )
+    _term_host_check_rc(run, session_id, target, f'could not rename remote terminal session on {target}', cached_sock=remote_sock)
+    return {'sessionId': session_id, 'label': label}
+
+
 def term_host_capture_history(session_id, line_count):
     """Read plain-text scrollback from a remote conveyor-term tmux session in one isolated SSH call.
     Reuses cached remote_sock per target and invalidates it only on socket-absent errors."""

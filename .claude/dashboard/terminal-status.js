@@ -6,36 +6,190 @@
   const styles = {
     idle: ['dot-ok dot-idle', 'Idle'],
     working: ['dot-info dot-working', 'Working'],
+    done: ['dot-done', 'Finished turn'],
     waiting: ['dot-warn dot-waiting', 'Waiting for input'],
     error: ['dot-bad', 'Error'],
   };
+
+  const UNREAD_DONE_KEY = 'conveyor-terminal-unread-done-1';
+  const UNREAD_DONE_MAX = 200;
+  let ackedDone = readAckedDone();
+
+  function readAckedDone() {
+    try {
+      const raw = window.localStorage.getItem(UNREAD_DONE_KEY);
+      if (!raw) return new Set();
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? new Set(arr.filter(v => typeof v === 'string' && v).slice(-UNREAD_DONE_MAX)) : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
+  function writeAckedDone() {
+    try {
+      const list = [...ackedDone].slice(-UNREAD_DONE_MAX);
+      ackedDone = new Set(list);
+      window.localStorage.setItem(UNREAD_DONE_KEY, JSON.stringify(list));
+    } catch { /* Private storage can be unavailable. */ }
+  }
+
+  function doneKey(session, agent) {
+    return agent?.state === 'done' && agent.doneAt ? `${session.id}|${agent.doneAt}` : '';
+  }
+
+  function isDoneUnread(session, agent) {
+    const key = doneKey(session, agent);
+    return Boolean(key && !ackedDone.has(key));
+  }
+
+  function isSessionVisiblyViewed(state, sessionId) {
+    if (!state || !state.unlocked || state.unloading) return false;
+    if (document.hidden || document.visibilityState === 'hidden') return false;
+    if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+    if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return false;
+    const entry = state.tabs.get(sessionId);
+    if (!entry || entry.disposed || entry.pane?.hidden) return false;
+    if (!state.splitIds) return state.activeId === sessionId;
+    const zoomed = state.splitZoomId && state.splitIds.includes(state.splitZoomId) ? state.splitZoomId : null;
+    return zoomed ? sessionId === zoomed : state.splitIds.includes(sessionId);
+  }
+
+  function ackVisibleDone(state) {
+    if (!state || !state.unlocked || state.unloading) return [];
+    const acked = [];
+    for (const session of state.sessions) {
+      if (!isSessionVisiblyViewed(state, session.id)) continue;
+      const entry = state.tabs.get(session.id);
+      const eff = entry?.status === 'ended' ? 'ended' : (session.dead ? 'exited' : (entry ? entry.status : 'idle'));
+      const agent = window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, eff);
+      const key = doneKey(session, agent);
+      if (key && !ackedDone.has(key)) {
+        ackedDone.add(key);
+        acked.push(session.id);
+      }
+    }
+    if (acked.length) writeAckedDone();
+    return acked;
+  }
+
+  function liveTitleOf(session, entry) {
+    const raw = entry?.liveTitle;
+    if (typeof raw !== 'string' || !raw) return '';
+    const clean = window.CT_TERM_STATUS.sanitizeProgramLabel(raw, 80);
+    if (!clean) return '';
+    const full = typeof session?.label === 'string' ? session.label.trim() : '';
+    const short = session ? window.DASH_TERM_UI.sessionNameWithSubtitle(session) : '';
+    return clean === full || clean === short ? '' : clean;
+  }
+
+  function panePill(agent) {
+    if (!agent || !(agent.paneCount > 1)) return null;
+    const pill = document.createElement('span');
+    pill.className = 'pane-pill' + (agent.state === 'waiting' ? ' warn' : '');
+    pill.textContent = `${agent.paneCount} panes`;
+    return pill;
+  }
+
+  function unreadPip(session, agent) {
+    if (!isDoneUnread(session, agent)) return null;
+    const pip = document.createElement('span');
+    pip.className = 'unread-pip';
+    pip.title = 'Finished turn (unread)';
+    pip.setAttribute('aria-label', 'Finished turn (unread)');
+    return pip;
+  }
+
+  function noteEl(agent) {
+    if (!agent?.note) return null;
+    const el = document.createElement('span');
+    el.className = 'sitem-note';
+    el.textContent = agent.note;
+    el.title = agent.note;
+    return el;
+  }
+
+  function composeTip(base, liveTitle) {
+    if (base && liveTitle) return `${base} · Live title: ${liveTitle}`;
+    return base || (liveTitle ? `Live title: ${liveTitle}` : '');
+  }
 
   function marker(session, entry, status, fallback, container) {
     const dot = document.createElement('span');
     dot.className = fallback;
     const agent = window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, status);
+    const liveTitle = liveTitleOf(session, entry);
     container.classList.toggle('is-waiting', agent?.state === 'waiting');
+    container.classList.toggle('is-done', agent?.state === 'done');
     if (!agent) {
-      container.removeAttribute('title');
-      return { dot };
+      if (liveTitle) container.title = `Live title: ${liveTitle}`;
+      else container.removeAttribute('title');
+      return { dot, agent: null, liveTitle };
     }
     const [classes, word] = styles[agent.state];
     dot.className = 'dot ' + classes;
     const state = document.createElement('span');
     state.className = 'sitem-state is-' + agent.state;
     const progress = Number.isInteger(agent.progress) ? ` ${agent.progress}%` : '';
-    state.textContent = word + (agent.state === 'working' ? progress : '');
+    const paneSuffix = agent.state === 'waiting' && agent.paneCount > 1 && agent.paneIndex
+      ? ` (pane ${agent.paneIndex}/${agent.paneCount})` : '';
+    state.textContent = word + (agent.state === 'working' ? progress : '') + paneSuffix;
     const kind = agent.kind ? ` (${agent.kind})` : '';
-    const tip = word + progress + kind + (agent.label ? ': ' + agent.label : '');
-    dot.title = tip;
-    dot.setAttribute('aria-label', tip);
+    const baseTip = word + progress + kind + (agent.label ? ': ' + agent.label : '') + paneSuffix;
+    const tip = composeTip(baseTip, liveTitle);
+    dot.title = baseTip;
+    dot.setAttribute('aria-label', baseTip);
     container.title = tip;
-    return { dot, state };
+    return { dot, state, agent, liveTitle };
   }
 
-  function subtitle(el, session, state) {
+  function subtitle(el, session, state, liveTitle) {
     el.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
     if (state) el.append(' · ', state);
+    if (liveTitle) {
+      const span = document.createElement('span');
+      span.className = 'sitem-live-title';
+      span.textContent = ` · Live title: ${liveTitle}`;
+      el.append(span);
+    }
+  }
+
+  function fillTabExtras(sel, session, markerObj) {
+    const pill = panePill(markerObj.agent);
+    if (pill) sel.append(pill);
+    const pip = unreadPip(session, markerObj.agent);
+    if (pip) sel.append(pip);
+  }
+
+  function fillRailExtras(sel, top, sub, session, markerObj) {
+    const pill = panePill(markerObj.agent);
+    if (pill) top.append(pill);
+    const pip = unreadPip(session, markerObj.agent);
+    if (pip) top.append(pip);
+    subtitle(sub, session, markerObj.state, markerObj.liveTitle);
+    const note = noteEl(markerObj.agent);
+    if (note) sel.append(note);
+  }
+
+  function syncElementExtras(el, session, markerObj) {
+    for (const old of el.querySelectorAll('.pane-pill, .unread-pip, .sitem-note')) old.remove();
+    const pill = panePill(markerObj.agent);
+    const pip = unreadPip(session, markerObj.agent);
+    if (el.matches('.gtab')) {
+      const sel = el.querySelector('.gtab-sel');
+      if (sel) {
+        if (pill) sel.append(pill);
+        if (pip) sel.append(pip);
+      }
+      return;
+    }
+    const top = el.querySelector('.sitem-top');
+    const sel = el.querySelector('.sitem-sel');
+    if (!top) return;
+    if (pill) top.append(pill);
+    if (pip) top.append(pip);
+    const note = noteEl(markerObj.agent);
+    if (sel && note) sel.append(note);
   }
 
   function renderSwitcher({ els, state, actions }, sessionMarker) {
@@ -254,7 +408,9 @@
   function showAlert(event, activateSession, showNotice) {
     if (window.Notification?.permission !== 'granted') return;
     try {
-      const alert = new window.Notification(event.title, { body: event.body, tag: event.key });
+      const detail = event.agentDetail ? ` (${rules.cleanText(event.agentDetail, 40)})` : '';
+      const body = rules.cleanText(`${event.body} needs input${detail}`);
+      const alert = new window.Notification(event.title, { body, tag: event.key });
       alert.onclick = () => {
         window.DASH_FOCUS.focusWindow();
         activateSession(event.sessionId);
@@ -266,6 +422,7 @@
   }
 
   function syncActivity(state) {
+    const acked = ackVisibleDone(state);
     const sessions = state.unlocked ? state.sessions : [];
     const activity = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs);
     if (window.DASH_TERM_CHROME.isEmbedded()) {
@@ -275,7 +432,7 @@
         window.parent.postMessage(message, window.location.origin);
         lastMessage = signature;
       }
-      return;
+      return acked;
     }
     const { waitingCount: count, waitingSessions } = activity;
     const title = count ? `(${count} waiting) ${baseTitle}` : baseTitle;
@@ -286,11 +443,13 @@
     previous = state.unlocked ? waitingSessions : null;
     for (const event of events) {
       seen.add(event.key);
-      sendAlert(event);
+      const waitRow = waitingSessions.find(w => w.id === event.sessionId);
+      sendAlert({ ...event, agentDetail: waitRow?.agentDetail || '' });
     }
+    return acked;
   }
 
-  function activityPoll(state, fetchJson, loadTerms, updateActivity, pollError) {
+  function activityPoll(state, fetchJson, loadTerms, updateActivity, pollError, onAcked) {
     let polling = false;
 
     return async function poll() {
@@ -313,7 +472,10 @@
         if (rows.size !== state.sessions.length || state.sessions.some(s =>
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
         updateActivity(rows);
-        syncActivity(state);
+        const acked = syncActivity(state);
+        if (onAcked) {
+          for (const id of acked) onAcked(id);
+        }
       } catch (err) {
         if (!current()) return;
         pollError('Could not refresh terminal activity. ' + err.message);
@@ -323,12 +485,12 @@
     };
   }
 
-  function watchTerms(state, fetchJson, readTerms, updateActivity, syncNotice) {
+  function watchTerms(state, fetchJson, readTerms, updateActivity, syncNotice, onAcked) {
     state.loadTermsSeq = 0;
     let loading = false;
     let lastReturn = -Infinity;
     let timer;
-    const poll = activityPoll(state, fetchJson, loadTerms, updateActivity, pollError);
+    const poll = activityPoll(state, fetchJson, loadTerms, updateActivity, pollError, onAcked);
 
     function pollError(message) {
       if (message === state.pollError) return;
@@ -375,12 +537,177 @@
       loadTerms();
     }
 
-    window.addEventListener('focus', refreshOnReturn);
+    function ackAndRefresh() {
+      const acked = syncActivity(state);
+      if (onAcked) {
+        for (const id of acked) onAcked(id);
+      }
+    }
+
+    window.addEventListener('focus', () => {
+      ackAndRefresh();
+      refreshOnReturn();
+    });
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) refreshOnReturn();
+      if (!document.hidden) {
+        ackAndRefresh();
+        refreshOnReturn();
+      }
     });
     return { loadTerms, invalidate, lock, syncPolling };
   }
 
-  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, renderSwitcher, refreshPhoneRows, railGrip, phoneRow, initAlerts, syncActivity, watchTerms });
+  function createRenameController({ els, state, actions }) {
+    const pop = els.renamePopover;
+    const form = els.formRename;
+    const input = els.renameInput;
+    const errEl = els.renameError;
+    const cancelBtn = els.renameCancel;
+    const saveBtn = els.renameSave;
+    let targetId = null;
+    let openerEl = null;
+    let saveSeq = 0;
+
+    function setErr(msg) {
+      if (!errEl) return;
+      errEl.textContent = msg || '';
+      errEl.hidden = !msg;
+    }
+
+    function close(restoreFocus) {
+      if (!pop || pop.hidden) return false;
+      saveSeq += 1;
+      pop.hidden = true;
+      targetId = null;
+      if (saveBtn) saveBtn.disabled = false;
+      setErr('');
+      const opener = openerEl;
+      openerEl = null;
+      if (restoreFocus && !state.openModal) {
+        if (opener && document.documentElement.contains(opener) && actions.isVisible(opener)) {
+          actions.focusQuiet(opener);
+        } else {
+          const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+          if (entry && entry.adapter) actions.focusEntry(entry);
+        }
+      }
+      return true;
+    }
+
+    function open(sessionId, opener) {
+      if (!pop || !input || !state.unlocked) return false;
+      const session = state.sessions.find(s => s.id === sessionId);
+      if (!session) return false;
+      saveSeq += 1;
+      targetId = sessionId;
+      openerEl = opener || document.activeElement;
+      input.value = session.label || session.id;
+      setErr('');
+      if (saveBtn) saveBtn.disabled = false;
+      pop.hidden = false;
+      actions.focusQuiet(input);
+      if (typeof input.select === 'function') input.select();
+      return true;
+    }
+
+    async function handleSubmit(ev) {
+      ev.preventDefault();
+      if (!targetId || !state.unlocked || state.unloading) return;
+      const label = window.CT_TERM_STATUS.sanitizeProgramLabel(input.value, 64);
+      if (!label) {
+        setErr('Enter a session label (1–64 characters).');
+        actions.focusQuiet(input);
+        return;
+      }
+      const sid = targetId;
+      const seq = ++saveSeq;
+      if (saveBtn) saveBtn.disabled = true;
+      setErr('');
+      try {
+        const res = await actions.postJson('/api/terms/rename', { sessionId: sid, label });
+        if (seq !== saveSeq || !state.unlocked || state.unloading) return;
+        const session = state.sessions.find(s => s.id === sid);
+        if (!session) { close(true); return; }
+        session.label = typeof res?.label === 'string' && res.label ? res.label : label;
+        close(true);
+        actions.renderChrome();
+        actions.showNotice(`Renamed session to ${session.label}.`);
+      } catch (err) {
+        if (seq !== saveSeq || !state.unlocked || state.unloading) return;
+        if (saveBtn) saveBtn.disabled = false;
+        setErr(err?.message || 'Could not rename session.');
+      }
+    }
+
+    if (form) form.addEventListener('submit', handleSubmit);
+    if (cancelBtn) cancelBtn.addEventListener('click', () => close(true));
+    document.addEventListener('pointerdown', ev => {
+      if (pop && !pop.hidden && !pop.contains(ev.target) && !ev.target.closest?.('#pane-menu-rename, #btn-more-rename')) {
+        close(false);
+      }
+    });
+    return { open, close, handleEscape: () => close(true) };
+  }
+
+  const PROGRESS_STATE_CLASS = Object.freeze({
+    1: 'is-normal',
+    2: 'is-error',
+    3: 'is-indeterminate',
+    4: 'is-paused',
+  });
+
+  function activeProgress(progress) {
+    return (progress && progress.state !== 0) ? progress : null;
+  }
+
+  function findProgressBar(el) {
+    for (const child of el.children) {
+      if (child.classList.contains('term-progress')) return child;
+    }
+    return null;
+  }
+
+  function syncElementProgress(el, entry) {
+    if (!el) return;
+    const p = activeProgress(entry && entry.progress);
+    const existing = findProgressBar(el);
+    if (!p) {
+      if (existing) existing.remove();
+      return;
+    }
+    let bar = existing;
+    let fill;
+    if (!bar) {
+      bar = document.createElement('span');
+      bar.setAttribute('aria-hidden', 'true');
+      fill = document.createElement('span');
+      fill.className = 'term-progress-fill';
+      bar.appendChild(fill);
+      el.appendChild(bar);
+    } else {
+      fill = bar.firstElementChild;
+    }
+    const pct = p.state === 3 ? 100 : p.value;
+    bar.className = 'term-progress ' + PROGRESS_STATE_CLASS[p.state];
+    bar.dataset.progressState = String(p.state);
+    fill.dataset.progressValue = String(pct);
+    fill.style.transform = `scaleX(${pct / 100})`;
+  }
+
+  function forSessionNodes(els, id, visit) {
+    for (const tab of els.tabList.querySelectorAll('.gtab')) {
+      if (tab.dataset.sessionId === id) visit(tab);
+    }
+    for (const item of els.srailList.querySelectorAll('.sitem')) {
+      if (item.dataset.sessionId === id) visit(item);
+    }
+  }
+
+  window.DASH_TERM_STATUS = Object.freeze({
+    marker, subtitle, fillTabExtras, fillRailExtras, syncElementExtras,
+    panePill, liveTitleOf, ackVisibleDone, isDoneUnread, isSessionVisiblyViewed,
+    activeProgress, syncElementProgress, forSessionNodes,
+    renderSwitcher, refreshPhoneRows, railGrip, phoneRow,
+    initAlerts, syncActivity, watchTerms, createRenameController,
+  });
 })();

@@ -233,12 +233,20 @@
         item.addEventListener('click', (ev) => {
           ev.stopPropagation();
           closeMenu(ctx, false);
-          actions.replaceSplitPane(targetId, s.id);
+          replaceSplitPane(ctx, targetId, s.id);
         });
         menu.appendChild(item);
       }
       return;
     }
+    const renameBtn = buildMenuItem('Rename session…');
+    renameBtn.id = 'pane-menu-rename';
+    renameBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const opener = split.menuOpener;
+      closeMenu(ctx, false);
+      if (typeof actions.openRename === 'function') actions.openRename(targetId, opener);
+    });
     const replaceBtn = buildMenuItem('Replace session…');
     replaceBtn.id = 'pane-menu-replace';
     replaceBtn.addEventListener('click', (ev) => {
@@ -253,9 +261,9 @@
     removeBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       closeMenu(ctx, false);
-      actions.removeFromSplit(targetId);
+      removeFromSplit(ctx, targetId);
     });
-    menu.append(replaceBtn, removeBtn);
+    menu.append(renameBtn, replaceBtn, removeBtn);
   }
 
   function closeMenu(ctx, restoreFocus) {
@@ -453,6 +461,83 @@
     ctx.state.splitZoomId = null;
   }
 
+  function exitSplit(ctx) {
+    const { state } = ctx;
+    state.splitIds = null;
+    resetForExit(ctx);
+    if (typeof state.railBeforeSplit === 'boolean') {
+      state.railCollapsed = state.railBeforeSplit;
+      state.railBeforeSplit = null;
+    }
+  }
+
+  function toggleSplit(ctx) {
+    const { state, actions } = ctx;
+    if (state.splitIds) {
+      exitSplit(ctx);
+      actions.syncPaneVisibility();
+      actions.syncViewportLayout();
+      actions.renderChrome();
+      actions.fitVisibleEntries();
+      return;
+    }
+    if (!state.unlocked || !window.DASH_TERM_UI.isSplitViewport(window.innerWidth)) return;
+    const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
+    if (!pair) return;
+    state.railBeforeSplit = state.railCollapsed;
+    state.railCollapsed = true;
+    state.splitZoomId = null;
+    state.splitIds = pair;
+    window.DASH_TERM_STATE.switchActive(state, pair[0], 'split', actions.activeHooks());
+    const entries = pair.map((id) => actions.ensurePaneEntry(state.sessions.find((s) => s.id === id)));
+    actions.syncPaneVisibility();
+    actions.syncViewportLayout();
+    actions.renderChrome();
+    actions.fitVisibleEntries();
+    for (const entry of entries) actions.mountAndConnectEntry(entry);
+  }
+
+  function idleSplitEntry(state, id) {
+    const entry = state.tabs.get(id);
+    if (!entry) return;
+    window.DASH_TERM_WS.cancelPendingConnect(entry);
+    if (window.DASH_TERM_WS.closeEntryWs(entry)) window.DASH_TERM_STATE.setEntryStatus(entry, 'idle');
+  }
+
+  async function replaceSplitPane(ctx, targetId, newId) {
+    const { state, actions } = ctx;
+    if (!state.splitIds || !state.splitIds.includes(targetId) || state.splitIds.includes(newId)) return;
+    const session = state.sessions.find((s) => s.id === newId);
+    if (!session) return;
+    state.splitIds = state.splitIds.map((sid) => (sid === targetId ? newId : sid));
+    if (state.splitZoomId === targetId) state.splitZoomId = newId;
+    idleSplitEntry(state, targetId);
+    const entry = actions.ensurePaneEntry(session);
+    if (state.activeId === targetId) window.DASH_TERM_STATE.switchActive(state, newId, 'split', actions.activeHooks());
+    actions.syncPaneVisibility();
+    actions.renderChrome();
+    actions.fitVisibleEntries();
+    await actions.mountAndConnectEntry(entry);
+  }
+
+  function removeFromSplit(ctx, targetId) {
+    const { state, actions } = ctx;
+    if (!state.splitIds || !state.splitIds.includes(targetId)) return;
+    const other = state.splitIds.find((sid) => sid !== targetId) || null;
+    exitSplit(ctx);
+    idleSplitEntry(state, targetId);
+    const shouldReconnect = window.DASH_TERM_STATE.switchActive(state, other, 'split', actions.activeHooks());
+    actions.syncPaneVisibility();
+    actions.syncViewportLayout();
+    actions.renderChrome();
+    actions.fitVisibleEntries();
+    const nextEntry = other ? state.tabs.get(other) : null;
+    if (nextEntry) {
+      if (shouldReconnect) actions.reconnectIfIdle(nextEntry);
+      if (nextEntry.adapter && !state.openModal) actions.focusEntry(nextEntry);
+    }
+  }
+
   function createTermSplit(deps) {
     const prefs = PREFS.readPrefs(window);
     const ctx = {
@@ -483,6 +568,10 @@
       closeMenu: (restoreFocus) => closeMenu(ctx, Boolean(restoreFocus)),
       handleEscape: () => closeMenu(ctx, true),
       resetForExit: () => resetForExit(ctx),
+      exitSplit: () => exitSplit(ctx),
+      toggleSplit: () => toggleSplit(ctx),
+      replaceSplitPane: (targetId, newId) => replaceSplitPane(ctx, targetId, newId),
+      removeFromSplit: (targetId) => removeFromSplit(ctx, targetId),
     };
   }
 

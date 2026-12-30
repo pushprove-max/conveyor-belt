@@ -18,10 +18,26 @@ emit_state_top() {
   agy_is_top_level 2>/dev/null || return 0
   emit_state "$@"
 }
+agy_tool_note() {
+  jq -r '
+    def basename: if type == "string" and length > 0 then (split("/") | last) else "" end;
+    (.tool_name // "" | strings) as $t |
+    (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+    (if $t == "ask_question" then
+      ((($ti.questions | arrays | first | objects | .header) // ($ti.questions | arrays | first | objects | .question) // "") | strings) as $q |
+      if $q != "" then "Ask: \($q)" else "Ask" end
+     elif $t == "Bash" then
+      (($ti.command // "") | strings) as $c | if $c != "" then "Bash: \($c)" else "Bash" end
+     elif ($t == "Edit" or $t == "Write" or $t == "MultiEdit" or $t == "Read") then
+      (($ti.file_path // $ti.path // "") | basename) as $f |
+      if $f != "" then "\($t): \($f)" else $t end
+     else $t end) | gsub("[\t\r\n]+"; " ")
+  ' <<<"$hook" 2>/dev/null || true
+}
 pass() {
   case $event in
     Stop)
-      [ "$agy_stop_idle" = 1 ] && emit_state idle
+      [ "$agy_stop_idle" = 1 ] && emit_state --stop idle
       echo '{"decision":""}'
       ;;
     PreToolUse) echo '{"decision":"allow"}' ;;
@@ -134,11 +150,15 @@ PY
   PreToolUse | PostToolUse)
     filed_msg=''
     tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
+    note=''
+    if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && agy_is_top_level 2>/dev/null; then
+      note=$(agy_tool_note)
+    fi
     if [ "$event" = PreToolUse ]; then
       if [ "$tool" = ask_question ]; then
-        emit_state_top waiting question
+        if [ -n "$note" ]; then emit_state_top --note "$note" waiting question; else emit_state_top waiting question; fi
       else
-        emit_state_top working
+        if [ -n "$note" ]; then emit_state_top --note "$note" working; else emit_state_top working; fi
       fi
       case $tool in
         Bash)
@@ -178,7 +198,7 @@ PY
           ;;
       esac
     else
-      emit_state_top working
+      if [ -n "$note" ]; then emit_state_top --note "$note" working; else emit_state_top working; fi
       if [ "$tool" = Bash ] && jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
         if ! resolved=$(bash_guard_payload PostToolUse); then
           filed_msg='The post-filing hold check failed. Check and hold any issues you filed in Conveyor.'

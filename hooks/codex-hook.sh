@@ -40,6 +40,19 @@ emit_state_top() {
   codex_state_allowed || return 0
   emit_state "$@"
 }
+codex_tool_note() {
+  jq -r '
+    def basename: if type == "string" and length > 0 then (split("/") | last) else "" end;
+    (.tool_name // "" | strings) as $t |
+    (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+    (if $t == "Bash" then
+      (($ti.command // "") | strings) as $c | if $c != "" then "Bash: \($c)" else "Bash" end
+     elif ($t == "Edit" or $t == "Write" or $t == "MultiEdit" or $t == "NotebookEdit") then
+      (($ti.file_path // $ti.notebook_path // $ti.path // "") | basename) as $f |
+      if $f != "" then "\($t): \($f)" else $t end
+     else $t end) | gsub("[\t\r\n]+"; " ")
+  ' <<<"$hook" 2>/dev/null || true
+}
 pass() {
   echo '{}'
   exit 0
@@ -150,8 +163,11 @@ case $event in
       {hookSpecificOutput:{hookEventName:$event,additionalContext:.}} else {} end'
     ;;
   PreToolUse)
-    emit_state_top working
     tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
+    if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && codex_state_allowed; then
+      note=$(codex_tool_note)
+      if [ -n "$note" ]; then emit_state --note "$note" working; else emit_state working; fi
+    fi
     research_wt='' research_ld=''
     if research_wt=$(research_lane_dir); then
       # Sessions started with `lane research create` already enforce research.sh guard via -c hooks.PreToolUse (codex/guard.mjs).
@@ -203,7 +219,10 @@ case $event in
     esac
     ;;
   PostToolUse)
-    emit_state_top working
+    if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && codex_state_allowed; then
+      note=$(codex_tool_note)
+      if [ -n "$note" ]; then emit_state --note "$note" working; else emit_state working; fi
+    fi
     reply=''
     if jq -e '.tool_name == "Bash"' <<<"$hook" >/dev/null; then
       research_wt='' research_ld=''
@@ -225,9 +244,9 @@ case $event in
     ;;
   Stop)
     check
-    jq -e '.stop_hook_active == false' <<<"$hook" >/dev/null || { emit_state_top idle; pass; }
-    drain_out=$(drain | jq -cRs 'rtrimstr("\n") | if length > 0 then {decision:"block",reason:.} else {} end') || { emit_state_top idle; pass; }
-    if [ "$drain_out" = '{}' ]; then emit_state_top idle; else emit_state_top working; fi
+    jq -e '.stop_hook_active == false' <<<"$hook" >/dev/null || { emit_state_top --stop idle; pass; }
+    drain_out=$(drain | jq -cRs 'rtrimstr("\n") | if length > 0 then {decision:"block",reason:.} else {} end') || { emit_state_top --stop idle; pass; }
+    if [ "$drain_out" = '{}' ]; then emit_state_top --stop idle; else emit_state_top working; fi
     printf '%s\n' "$drain_out"
     ;;
   *) pass ;;

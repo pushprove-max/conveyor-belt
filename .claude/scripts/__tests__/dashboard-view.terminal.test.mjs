@@ -7753,3 +7753,330 @@ test('Clear exited hides at zero, confirms inline without sending on Cancel, pos
     page.close();
   }
 });
+
+// Bug it catches (#4505): done unread pip clearing while hidden/unfocused, missing pane badge/note,
+// notification leaking raw note, live OSC title overwriting label, or stale rename response mutating state.
+test('done unread pip, pane badge, sanitized note, live OSC title, and inline rename follow visibility and stale guards', async () => {
+  const sessions = [
+    {
+      id: 's-wait',
+      cli: 'claude',
+      label: 'foreman (claude)',
+      agentState: 'waiting',
+      agentDetail: 'permission',
+      agentNote: '\u202eBash: git push origin main',
+      paneCount: 3,
+      agentPaneIndex: 2,
+    },
+    {
+      id: 's-done',
+      cli: 'codex',
+      label: 'research (codex)',
+      agentState: 'done',
+      agentDoneAt: '2026-12-29T12:00:00Z',
+      agentNote: 'Verified terminal-ws.js',
+    },
+  ];
+  const notes = [];
+  let hidden = true;
+  let focused = false;
+  let renameDeferred = null;
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      captureActivityTimer(w);
+      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+      w.document.hasFocus = () => focused;
+      w.Notification = class FakeNotification {
+        constructor(title, opts) { notes.push({ title, body: opts?.body || '' }); }
+        static permission = 'granted';
+      };
+      w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ notify: { enabled: true, events: { needs: false, suite: false, idle: false, terminal: true } } }));
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      if (url === '/api/terms/rename') {
+        const body = JSON.parse(opts.body);
+        if (renameDeferred) return renameDeferred.promise;
+        const target = sessions.find(s => s.id === body.sessionId);
+        if (target) target.label = body.label;
+        return jsonResp({ sessionId: body.sessionId, label: body.label });
+      }
+      if (url === '/api/terms/lock') return jsonResp({ unlocked: false });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { w, doc, adapters } = page;
+    // Multi-pane waiting badge and sanitized 1-line note appear on tab/rail; no bidi char rendered.
+    const waitTab = doc.querySelector('.gtab[data-session-id="s-wait"]');
+    const waitRow = doc.querySelector('.sitem[data-session-id="s-wait"]');
+    assert.equal(waitTab.querySelector('.pane-pill.warn').textContent, '3 panes');
+    assert.equal(waitRow.querySelector('.pane-pill.warn').textContent, '3 panes');
+    assert.equal(waitRow.querySelector('.sitem-note').textContent, 'Bash: git push origin main');
+    assert.match(waitRow.querySelector('.sitem-sub').textContent, /\(pane 2\/3\)/);
+
+    // Done renders Finished turn with lavender dot (never green dot-ok) and unread pip.
+    const doneRow = doc.querySelector('.sitem[data-session-id="s-done"]');
+    const doneTab = doc.querySelector('.gtab[data-session-id="s-done"]');
+    assert.ok(doneRow.querySelector('.dot-done'));
+    assert.equal(doneRow.querySelector('.dot-ok'), null);
+    assert.equal(doneRow.querySelector('.sitem-state').textContent, 'Finished turn');
+    assert.ok(doneRow.querySelector('.unread-pip'));
+    assert.ok(doneTab.querySelector('.unread-pip'));
+
+    // Opening while hidden/unfocused must NOT clear unread pip (even once WebSocket connects).
+    doneRow.querySelector('.sitem-sel').click();
+    await settle();
+    page.sockets[0].open();
+    await settle();
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
+
+    // Becoming visible and focused clears the unread pip on the active session without clicking the tab again.
+    hidden = false;
+    focused = true;
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-done"] .unread-pip'), null);
+
+    // Bug it catches (#4505 E2): activityPoll transitioning the active, focused, visible session from working -> done
+    // must acknowledge it before refreshing markers so .unread-pip does not stick.
+    sessions[1] = { ...sessions[1], agentState: 'working', agentDoneAt: '' };
+    await w.activityTimer.fn();
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T13:00:00Z' };
+    await w.activityTimer.fn();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-done"] .unread-pip'), null);
+
+    // Bug it catches (#4505 E2): visibilitychange while refreshOnReturn is throttled must still clear .unread-pip.
+    hidden = false;
+    focused = false;
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T14:00:00Z' };
+    await w.activityTimer.fn();
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
+    hidden = true;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    hidden = false;
+    focused = true;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+
+    // Bug it catches (#4505 E11): hidden 0x0 iframe viewport inside an inactive Board tab must not clear .unread-pip
+    // even while document.hidden is false and document.hasFocus() is true.
+    Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: 0 });
+    Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 0 });
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T15:00:00Z' };
+    await w.activityTimer.fn();
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
+    Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+    Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+
+    // onTitleChange shows secondary live title subtitle without overwriting manual label.
+    const adapter = adapters.at(-1);
+    adapter.emitTitle('gap-analysis');
+    await settle();
+    const tabLabel = () => doc.querySelector('.gtab[data-session-id="s-done"] .gtab-sel').children[1].textContent;
+    assert.equal(tabLabel(), 'research (codex)');
+    assert.match(doc.querySelector('.sitem[data-session-id="s-done"] .sitem-live-title').textContent, /Live title: gap-analysis/);
+
+    // Inline rename updates label on success, and ignores stale answer after close/cancel.
+    doc.getElementById('more-menu').open = true;
+    doc.getElementById('more-menu').dispatchEvent(new w.Event('toggle'));
+    doc.getElementById('btn-more-rename').click();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    doc.getElementById('rename-input').value = 'research (renamed)';
+    doc.getElementById('form-rename').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    await settle();
+    assert.equal(tabLabel(), 'research (renamed)');
+    assert.match(doc.querySelector('.sitem[data-session-id="s-done"] .sitem-live-title').textContent, /gap-analysis/);
+
+    // Transitioning s-done -> waiting emits compact "<session> needs input (<detail>)" without leaking agentNote.
+    const nextPoll = [
+      sessions[0],
+      { ...sessions[1], agentState: 'waiting', agentDetail: 'question', agentNote: 'SECRET_CMD_TOKEN' },
+    ];
+    w.DASH_TERM_STATUS.syncActivity({
+      unlocked: true,
+      unloading: false,
+      activeId: 's-wait',
+      splitIds: null,
+      tabs: new Map(),
+      sessions: nextPoll,
+    });
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].body, 'research (renamed) needs input (question)');
+    assert.doesNotMatch(notes[0].body, /SECRET_CMD_TOKEN/);
+
+    // Stale rename response after Cancel must not mutate label.
+    let resolveRename;
+    renameDeferred = { promise: new Promise(r => { resolveRename = r; }) };
+    doc.getElementById('btn-more-rename').click();
+    doc.getElementById('rename-input').value = 'stale-name';
+    doc.getElementById('form-rename').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    doc.getElementById('rename-cancel').click();
+    resolveRename(jsonResp({ sessionId: 's-done', label: 'stale-name' }));
+    await settle();
+    assert.equal(tabLabel(), 'research (renamed)');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 E4): switching the rename popover to another split pane while a rename POST is in flight
+// let the first pane's settlement close or write its error into the second pane's dialog.
+test('split-pane rename invalidates an in-flight request when opening rename for another pane', async () => {
+  const sessions = [
+    { id: 's-p1', cli: 'claude', label: 'pane one' },
+    { id: 's-p2', cli: 'codex', label: 'pane two' },
+  ];
+  const pending = [];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      if (url === '/api/terms/rename') {
+        return new Promise((resolve) => pending.push(resolve));
+      }
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('.sitem[data-session-id="s-p1"] .sitem-sel').click();
+    await settle();
+    doc.getElementById('btn-split').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane-menu-btn'), null);
+    const openRename = (id) => {
+      doc.querySelector(`.pane[data-session-id="${id}"] .pane-act-menu`).click();
+      doc.getElementById('pane-menu-rename').click();
+    };
+    const submitRename = (val) => {
+      doc.getElementById('rename-input').value = val;
+      doc.getElementById('form-rename').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    };
+
+    // Success of pane 1 after opening pane 2 must not close pane 2's dialog or rename pane 1.
+    openRename('s-p1');
+    submitRename('pane one new');
+    openRename('s-p2');
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    assert.equal(doc.getElementById('rename-input').value, 'pane two');
+    pending[0](jsonResp({ sessionId: 's-p1', label: 'pane one new' }));
+    await settle();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    assert.equal(doc.getElementById('rename-input').value, 'pane two');
+    assert.equal(doc.getElementById('rename-error').hidden, true);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-p1"] .gtab-sel').children[1].textContent, 'pane one');
+
+    // Error of pane 2 after reopening pane 1 must not show inside pane 1's dialog.
+    submitRename('pane two new');
+    openRename('s-p1');
+    pending[1](jsonResp({ error: 'boom' }, 500));
+    await settle();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    assert.equal(doc.getElementById('rename-error').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 E11): zooming one split pane hid the other pane while state.splitIds still listed both,
+// so activityPoll cleared the hidden pane's finished-turn .unread-pip.
+test('split-pane zoom keeps unread pip on hidden pane until restored', async () => {
+  const sessions = [
+    { id: 's-z1', cli: 'claude', label: 'pane one', agentState: 'working', agentDoneAt: '' },
+    { id: 's-z2', cli: 'codex', label: 'pane two', agentState: 'working', agentDoneAt: '' },
+  ];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      captureActivityTimer(w);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      w.document.hasFocus = () => true;
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('.sitem[data-session-id="s-z1"] .sitem-sel').click();
+    await settle();
+    doc.getElementById('btn-split').click();
+    await settle();
+    for (const s of page.sockets) s.open();
+    await settle();
+    doc.querySelector('.pane[data-session-id="s-z1"] .pane-act-zoom').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="s-z2"]').hidden, true);
+
+    // Zoomed pane clears on poll; hidden pane must keep its unread pip.
+    sessions[0] = { ...sessions[0], agentState: 'done', agentDoneAt: '2026-12-29T16:00:00Z' };
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T16:00:01Z' };
+    await w.activityTimer.fn();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-z1"] .unread-pip'), null);
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-z2"] .unread-pip'));
+    assert.ok(doc.querySelector('.gtab[data-session-id="s-z2"] .unread-pip'));
+
+    // Restoring zoom makes pane 2 visible and clears its unread pip immediately.
+    doc.querySelector('.pane[data-session-id="s-z1"] .pane-act-zoom').click();
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-z2"] .unread-pip'), null);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-z2"] .unread-pip'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 E7): phone rail poll refresh appended .sitem-note onto horizontal .sitem-sel rows.
+test('phone rail rows omit .sitem-note across poll refreshes', async () => {
+  const sessions = [{ id: 's-ph', cli: 'claude', label: 'phone-s', agentState: 'working', agentNote: 'Bash: ls' }];
+  const page = await bootTerminalPage({
+    width: 390,
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    sessions[0] = { ...sessions[0], agentState: 'waiting', agentDetail: 'permission', agentNote: 'Bash: git push' };
+    await w.activityTimer.fn();
+    const row = doc.querySelector('#srail-list .sitem[data-session-id="s-ph"]');
+    assert.ok(row);
+    assert.equal(row.querySelector('.sitem-note'), null);
+    assert.equal(row.querySelector('.pane-pill'), null);
+    assert.equal(row.querySelector('.unread-pip'), null);
+  } finally {
+    page.close();
+  }
+});

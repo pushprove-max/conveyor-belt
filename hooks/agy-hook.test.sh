@@ -124,7 +124,7 @@ expect_state PostToolUse working ''
 reset_log
 out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')")
 eq "$out" '{"decision":""}' "Stop pass reply"
-expect_state Stop-pass idle ''
+expect_state Stop-pass done ''
 
 reset_log
 out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"USER_CANCELED",continuationActive:false}')")
@@ -154,7 +154,7 @@ expect_state Stop-continue working ''
 reset_log
 out=$(stop_with_native '')
 eq "$out" '{"decision":""}' "Stop foreman pass reply"
-expect_state Stop-foreman-pass idle ''
+expect_state Stop-foreman-pass done ''
 rm -f "$T/fd/session"
 
 # Bug caught (#4015 D1): subagent hooks (parentConversationId, rootConversationId != conversationId, or

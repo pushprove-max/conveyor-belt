@@ -36,7 +36,7 @@ test('agent status rejects stale activity on faults and uses OSC only while conn
   const session = { agentState: 'waiting', agentDetail: 'ask\u202e\nnow' };
   const entry = { programStatus: { state: 'done' } };
   assert.deepEqual(plain(resolve(session, entry, 'idle')), { state: 'waiting', label: 'ask now' });
-  assert.equal(resolve(session, entry, 'connected').state, 'idle');
+  assert.equal(resolve(session, entry, 'connected').state, 'done');
   entry.programStatus = { state: 'error' };
   assert.equal(resolve(session, entry, 'connected').state, 'error');
   for (const status of ['ended', 'exited', 'error', 'connecting', 'disconnected']) {
@@ -3653,4 +3653,33 @@ test('real vendored xterm.js runs built-in ?1049, DECSTR, and RIS alongside per-
   } finally {
     env.cleanup();
   }
+});
+
+// Bug it catches (#4505): resolveSessionAgentStatus collapsed done to idle and dropped note/doneAt/paneCount metadata.
+test('CT_TERM_STATUS preserves done state, sanitizes 80-char action notes, and keeps multi-pane fields', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8'), { window });
+  const S = window.CT_TERM_STATUS;
+  const fromHook = plain(S.resolveSessionAgentStatus({
+    id: 's1',
+    dead: false,
+    agentState: 'done',
+    agentDoneAt: '2026-12-29T10:00:00Z',
+    agentNote: '\u001b[32mBash:\u202e npm test ' + 'x'.repeat(90),
+    paneCount: 3,
+    agentPaneIndex: 2,
+  }, null, 'idle'));
+  assert.equal(fromHook.state, 'done');
+  assert.equal(fromHook.doneAt, '2026-12-29T10:00:00Z');
+  assert.equal(fromHook.paneCount, 3);
+  assert.equal(fromHook.paneIndex, 2);
+  assert.ok(fromHook.note.startsWith('Bash: npm test '));
+  assert.equal(fromHook.note.length, 80);
+  const fromLive = plain(S.resolveSessionAgentStatus(
+    { id: 's2', dead: false, agentState: 'idle' },
+    { programStatus: { state: 'done', label: 'turn finished' }, programDoneAt: '2026-12-29T10:01:00Z' },
+    'connected',
+  ));
+  assert.equal(fromLive.state, 'done');
+  assert.equal(fromLive.doneAt, '2026-12-29T10:01:00Z');
 });

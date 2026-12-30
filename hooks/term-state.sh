@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Write live agent activity state to conveyor-term tmux session options.
 # Usage:
-#   term-state.sh set [--session <id>] [--start] <idle|working|waiting|clear> [detail]
+#   term-state.sh set [--session <id>] [--start] [--stop] [--note <text>] <idle|working|done|waiting|clear> [detail]
 #   term-state.sh claude <event>   (reads Claude hook JSON on stdin)
 set -uo pipefail
 
@@ -32,9 +32,42 @@ resolve_tmux() {
   term_tmux_bin 2>/dev/null
 }
 
-read_owner() {
+read_opt() {
   env -u TMUX "$1" -N -S "$sock" \
-    show-option -t "$TMUX_PANE" -qv @conveyor_agent_session 2>/dev/null
+    show-option -p -t "$TMUX_PANE" -qv "$2" 2>/dev/null
+}
+
+read_owner() {
+  read_opt "$1" @conveyor_agent_session
+}
+
+sanitize_note_jq='
+  def clean_note:
+    if type != "string" then ""
+    else
+      gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") |
+      gsub("\u001b\\[[0-?]*[ -/]*[@-~]"; "") |
+      gsub("[\t\r\n]+"; " ") |
+      gsub("[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"; "") |
+      gsub("  +"; " ") |
+      sub("^ +"; "") | sub(" +$"; "") |
+      if utf8bytelength <= 80 then .
+      else
+        reduce (explode[]) as $cp ({s:"", b:0, stop:false};
+          if .stop then .
+          else
+            ([$cp] | implode) as $c | ($c | utf8bytelength) as $cb |
+            if .b + $cb <= 80 then {s:(.s + $c), b:(.b + $cb), stop:false}
+            else {s:.s, b:.b, stop:true} end
+          end) | .s | sub(" +$"; "")
+      end
+    end;
+'
+
+sanitize_note() {
+  local raw=${1:-}
+  [ -n "$raw" ] || return 0
+  jq -r "${sanitize_note_jq} clean_note" <<<"$(jq -Rn --arg v "$raw" '$v')" 2>/dev/null || true
 }
 
 # Reject headless -p/--print runs of Claude Code and Antigravity and `opencode run` (Codex checks itself in codex-hook.sh).
@@ -88,8 +121,8 @@ cli_interactive_session() {
 }
 
 write_state() {
-  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0}
-  local tmux_bin now owner='' write_owner=0
+  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0}
+  local tmux_bin now owner='' cur_state='' write_owner=0 done_at=''
   case $detail in
     permission | question | auth) ;;
     *) detail='' ;;
@@ -106,22 +139,35 @@ write_state() {
       [ -z "$owner" ] && [ -n "$sid" ] && write_owner=1
     fi
   fi
+  if [ "$from_stop" = 1 ]; then
+    cur_state=$(read_opt "$tmux_bin" @conveyor_agent_state) || cur_state=''
+    if [ "$cur_state" = working ]; then
+      state=done
+    else
+      state=idle
+    fi
+  fi
   now=${EPOCHSECONDS:-$(date +%s 2>/dev/null)}
   [ -n "$now" ] || return 0
-  if [ "$write_owner" = 1 ]; then
-    env -u TMUX "$tmux_bin" -N -S "$sock" \
-      set-option -t "$TMUX_PANE" @conveyor_agent_state "$state" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_at "$now" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_session "$sid" \
-      >/dev/null 2>&1 || true
-  else
-    env -u TMUX "$tmux_bin" -N -S "$sock" \
-      set-option -t "$TMUX_PANE" @conveyor_agent_state "$state" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_at "$now" \
-      >/dev/null 2>&1 || true
+  [ "$state" != done ] || done_at=$now
+  if [ -n "$note" ]; then
+    note=$(sanitize_note "$note")
+    # tmux treats a trailing unescaped ';' in an argv token as a command separator.
+    case $note in
+      *';') note="${note%';'}\;" ;;
+    esac
   fi
+  local -a cmd=(
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_state "$state" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_at "$now" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at "$done_at" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_note "$note"
+  )
+  if [ "$write_owner" = 1 ]; then
+    cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_session "$sid" )
+  fi
+  env -u TMUX "$tmux_bin" -N -S "$sock" "${cmd[@]}" >/dev/null 2>&1 || true
 }
 
 write_clear() {
@@ -134,24 +180,41 @@ write_clear() {
     fi
   fi
   env -u TMUX "$tmux_bin" -N -S "$sock" \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_state \; \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_detail \; \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_at \; \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_session \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_state \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_detail \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_at \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_done_at \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_note \
     >/dev/null 2>&1 || true
 }
 
 claude_mode() {
-  local event=$1 input parsed state='' detail='' sid='' is_start=0
+  local event=$1 input parsed state='' detail='' sid='' note='' is_start=0 from_stop=0
   input=$(cat 2>/dev/null) || return 0
   [ -n "$input" ] || return 0
   cli_interactive_session || return 0
-  parsed=$(jq -r --arg event "$event" '
+  parsed=$(jq -r --arg event "$event" "${sanitize_note_jq}"'
     def non_empty: if . == null or . == false or . == "" then false else (tostring | length > 0) end;
     def valid_sid:
       if . == null or . == "" then ""
       elif type == "string" and (test("[\t\r\n]") | not) then .
       else error("bad session_id") end;
+    def basename: if type == "string" and length > 0 then (split("/") | last) else "" end;
+    def tool_note:
+      (.tool_name // "" | strings) as $t |
+      (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+      if $t == "AskUserQuestion" then
+        ((($ti.questions | arrays | first | objects | .header) // $ti.question // "") | strings) as $q |
+        if $q != "" then "Ask: \($q)" else "AskUserQuestion" end
+      elif $t == "Bash" then
+        (($ti.command // "") | strings) as $c |
+        if $c != "" then "Bash: \($c)" else "Bash" end
+      elif ($t == "Edit" or $t == "Write" or $t == "MultiEdit" or $t == "Read" or $t == "NotebookEdit") then
+        (($ti.file_path // $ti.notebook_path // $ti.path // "") | basename) as $f |
+        if $f != "" then "\($t): \($f)" else $t end
+      elif $t != "" then $t
+      else "" end;
     if type != "object" then empty
     elif (.agent_id | non_empty) or (.parent_session_id | non_empty) or ((.source // "") == "subagent") then empty
     else
@@ -167,20 +230,27 @@ claude_mode() {
          elif $nt == "idle_prompt" then ["idle", ""]
          else empty end
        else empty end) as [$s, $d] |
-      "\($s)\n\($d)\n\(.session_id | valid_sid)"
+      (if $event == "PreToolUse" or $event == "PostToolUse" or $event == "PostToolUseFailure" or $event == "PermissionRequest" then tool_note
+       elif $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then ((.message // "") | strings)
+       elif $event == "Stop" then ((.last_assistant_message // "") | strings)
+       else "" end | clean_note) as $n |
+      "\($s)\n\($d)\n\(.session_id | valid_sid)\n\($n)"
     end
   ' <<<"$input" 2>/dev/null) || return 0
   [ -n "$parsed" ] || return 0
-  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; } <<<"$parsed"
+  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r note || true; } <<<"$parsed"
   [ -n "$state" ] || return 0
   [ "$event" != SessionStart ] || is_start=1
-  write_state "$state" "${detail:-}" "$sid" "$is_start" 1
+  [ "$event" != Stop ] || from_stop=1
+  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop"
 }
 
 sock=''
 guard_socket || exit 0
 sid=''
+note=''
 is_start=0
+from_stop=0
 check_owner=0
 case ${1:-} in
   set)
@@ -197,6 +267,15 @@ case ${1:-} in
           is_start=1
           shift
           ;;
+        --stop)
+          from_stop=1
+          shift
+          ;;
+        --note)
+          [ $# -ge 2 ] || exit 0
+          note=$2
+          shift 2
+          ;;
         *) break ;;
       esac
     done
@@ -207,7 +286,7 @@ case ${1:-} in
     fi
     case ${1:-} in
       clear) write_clear "$sid" ;;
-      idle | working | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" ;;
+      idle | working | done | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" "$note" "$from_stop" ;;
     esac
     ;;
   claude)

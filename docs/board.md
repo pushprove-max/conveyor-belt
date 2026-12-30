@@ -231,7 +231,7 @@ shows the host name, **remote** or **local**.
     changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
 - **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
   (or **Pop out ↗** inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**, **Copy
-  session ID**, **Copy attach command**, **Reset terminal**, and **Policy**.
+  session ID**, **Copy attach command**, **Rename session…**, **Reset terminal**, and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -335,9 +335,15 @@ shows the host name, **remote** or **local**.
   (red), paused uses the warning color (amber), and indeterminate progress uses a moving info bar (static with reduced
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
-  A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
-  The rail shows the CLI and its state below the session name. It highlights waiting sessions in amber.
+  A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
+  When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
+  It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
+  The rail shows the CLI, its state, and a one-line action preview below the session name. It highlights waiting sessions in amber.
   Hover over the marker for details.
+  In a split tmux session with more than one live pane, tabs and rail rows show a **2 panes** (or **N panes**) badge.
+  If a background pane waits for input while the active pane is idle, the badge turns amber and the session reports **Waiting for input** with the pane position.
+  When a program sets a terminal title that differs from the session label, the rail, pane header, and tooltip show it as a secondary live title without replacing your label.
+  Use **Rename session…** in **More ▾** or the split pane **⋯** button to save a custom session label (1–64 characters).
   A Codex approval prompt shows **Waiting for input** after three quiet seconds.
   When Claude Code prints new output after approval, the session shows **Working**.
   On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
@@ -350,8 +356,7 @@ shows the host name, **remote** or **local**.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
-  In a separate `/terminal` tab, the alert shows the session label. On the Board, the alert also shows the reason,
-  such as **permission** or **question**, when the session reports one.
+  In a separate `/terminal` tab, the alert shows `<session> needs input` and the reason (`permission`, `question`, or `auth`) when reported, without command text. On the Board, the alert also shows the reason when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
@@ -366,8 +371,8 @@ shows the host name, **remote** or **local**.
   keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
   **Cols ⇄** in the first pane header to switch between side-by-side and stacked layouts; the ratio and layout persist
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
-  show both panes again. Open the pane **⋯** menu to **Replace session…** or **Remove from split**; both leave the
-  former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
+  the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
   closing **Split**.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a fixed 7×2 touch bar above the status line
   does not scroll horizontally. Row 1 has **KB**, **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**. Row 2 has

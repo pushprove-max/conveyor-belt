@@ -17,9 +17,9 @@ if [ "${1:-}" = state ]; then
     select(type == "object") |
     (.state // "" | strings) as $s |
     select($s != "") |
-    "\($s)\n\(.detail | line)\n\(.session_id | valid_sid)\n\(if .start == true then "1" else "0" end)\n\(.session_pid | valid_pid)"
+    "\($s)\n\(.detail | line)\n\(.session_id | valid_sid)\n\(if .start == true then "1" else "0" end)\n\(if .stop == true then "1" else "0" end)\n\(.session_pid | valid_pid)\n\(.note | line)"
   ' <<<"$hook" 2>/dev/null) || exit 0
-  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r start; IFS= read -r pid; } <<<"$parsed"
+  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r start; IFS= read -r stop; IFS= read -r pid; IFS= read -r note || true; } <<<"$parsed"
   [ -n "${state:-}" ] || exit 0
   [ -z "${pid:-}" ] || export CONVEYOR_FOREMAN_SESSION_PID=$pid
   hook_dir=${BASH_SOURCE[0]%/*}
@@ -27,6 +27,8 @@ if [ "${1:-}" = state ]; then
   args=()
   [ -z "${sid:-}" ] || args+=(--session "$sid")
   [ "${start:-0}" != 1 ] || args+=(--start)
+  [ "${stop:-0}" != 1 ] || args+=(--stop)
+  [ -z "${note:-}" ] || args+=(--note "$note")
   command bash "$hook_dir/term-state.sh" set "${args[@]}" "$state" "${detail:-}" >/dev/null 2>&1 || true
   exit 0
 fi

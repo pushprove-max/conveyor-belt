@@ -47,9 +47,14 @@ TERM_TMUX_LIST_FMT = (
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
     '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
-    '#{pane_current_command}\t#{window_activity}'
+    '#{pane_current_command}\t#{window_activity}\t#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}'
 )
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
+TERM_TMUX_PANES_STATE_FMT = (
+    '#{session_name}\t#{pane_dead}\t#{pane_id}\t#{pane_index}\t#{window_active}\t#{pane_active}\t'
+    '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
+    '#{@conveyor_agent_done_at}\t#{pane_current_command}\t#{window_activity}\t#{@conveyor_agent_note}'
+)
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
 
 # Serializes local session creation and kill against the conveyor-term tmux server.
@@ -134,8 +139,8 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
-    parts = line.split('\t', 16)
-    parts += [''] * (17 - len(parts))
+    parts = line.split('\t', 18)
+    parts += [''] * (19 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None
@@ -156,11 +161,11 @@ def _term_parse_session_line(line, *, panes=None):
         item['cli'] = cli
     if mode:
         item['mode'] = mode
-    fields = (kind, *parts[12:])
+    fields = (kind, *parts[12:17])
     key = (sid, created_s, *fields)
     if panes is not None and not dead:
         panes[key] = item
-    item.update(_term_state.term_agent_state(*fields))
+    item.update(_term_state.term_agent_state(*fields, done_at=parts[17], note=parts[18]))
     attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -172,14 +177,14 @@ def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
     with at least one live pane stays reported alive."""
     if not any(s.get('dead') for s in sessions):
         return sessions
-    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
+    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_STATE_FMT)
     if panes_run.returncode != 0:
         return on_error(panes_run)
     return _term_apply_dead_sessions(sessions, panes_run.stdout, id_prefix)
 
 
-def _term_apply_dead_sessions(sessions, stdout, id_prefix=''):
-    rows = [line.split('\t') for line in stdout.splitlines()]
+def _term_apply_dead_sessions(sessions, stdout, id_prefix='', *, active_overrides=None):
+    rows = [line.split('\t', 12) for line in stdout.splitlines()]
     live = {row[0] for row in rows if len(row) >= 2 and row[1] != '1'}
     for s in sessions:
         if not s.get('dead'):
@@ -189,8 +194,9 @@ def _term_apply_dead_sessions(sessions, stdout, id_prefix=''):
             s['dead'] = False
             s['exitStatus'] = None
         else:
-            for key in ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentSource'):
+            for key in ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'agentSource'):
                 s.pop(key, None)
+    _term_state.aggregate_session_panes(sessions, rows, id_prefix=id_prefix, active_overrides=active_overrides)
     return sessions
 
 
@@ -576,6 +582,7 @@ def _save_perf(body):
 
 _TERM_POST_ROUTES = {
     '/api/terms/order': ('term-order', lambda s, u, st: _term_state.save_order(s, u, st)),
+    '/api/terms/rename': ('term-rename', lambda s, u, st: _term_state.rename_session(s, u, st)),
     '/api/terms/perf': ('term-perf', lambda s, u, st: s.terms_perf(u, st)),
     '/api/terms': ('term-create', lambda s, u, st: s.terms_create(u, st)),
     '/api/terms/kill': ('term-kill', lambda s, u, st: s.terms_kill(u, st)),

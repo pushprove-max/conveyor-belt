@@ -57,7 +57,7 @@ async function setup(ctx) {
     })
   }
 
-  function emitState(id, state, detail = '', parentID, isStart = false) {
+  function emitState(id, state, detail = '', parentID, isStart = false, extra = null) {
     if (typeof id !== 'string' || !id || /[\t\r\n]/.test(id)) return
     if (parentID) {
       resumeChildren?.add(id)
@@ -70,12 +70,30 @@ async function setup(ctx) {
     }
     if (!topLevel.has(id) || !process.env.TMUX || !process.env.TMUX_PANE) return
     const fields = isStart ? { state, detail, start: true } : { state, detail }
+    if (extra && typeof extra === 'object') {
+      if (extra.stop === true) fields.stop = true
+      if (typeof extra.note === 'string' && extra.note) fields.note = extra.note
+    }
     const send = () => exec('state', id, fields).catch(() => {})
     // Serialize state writes so a startup claim finishes before later events check @conveyor_agent_session.
     const p = (stateQueue ? stateQueue.then(send) : send()).finally(() => {
       if (stateQueue === p) stateQueue = null
     })
     stateQueue = p
+  }
+
+  function toolNote(tool, input) {
+    if (typeof tool !== 'string' || !tool) return ''
+    const a = input && typeof input === 'object' ? input : {}
+    if (tool === 'shell' && typeof a.command === 'string' && a.command) return `Bash: ${a.command}`
+    if (tool === 'edit' || tool === 'write' || tool === 'read') {
+      const p = a.path ?? a.file_path ?? ''
+      if (typeof p === 'string' && p) {
+        const base = p.split('/').pop()
+        if (base) return `${tool[0].toUpperCase()}${tool.slice(1)}: ${base}`
+      }
+    }
+    return tool
   }
 
   emitState(initialID, 'idle', '', initialParent, true)
@@ -176,7 +194,8 @@ async function setup(ctx) {
     await ctx.tool.hook('execute.before', async call => {
       const tool = call?.tool
       const sessionID = call.sessionID ?? call.session_id ?? ''
-      emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID)
+      const actionNote = toolNote(tool, call.input)
+      emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID, false, actionNote ? { note: actionNote } : null)
       if (typeof tool !== 'string' || !Object.hasOwn(GUARDED_TOOLS, tool)) return
       const input = call.input && typeof call.input === 'object' ? call.input : {}
       const [tool_name, mapInput] = GUARDED_TOOLS[tool]
@@ -290,12 +309,21 @@ async function setup(ctx) {
           await run('check', id)
           break
         case 'permission.asked':
-        case 'permission.updated':
-          emitState(id, 'waiting', 'permission', parentID)
+        case 'permission.updated': {
+          const note = typeof props.title === 'string' && props.title
+            ? props.title
+            : (typeof props.permission === 'string' ? props.permission : '')
+          emitState(id, 'waiting', 'permission', parentID, false, note ? { note } : null)
           break
-        case 'question.asked':
-          emitState(id, 'waiting', 'question', parentID)
+        }
+        case 'question.asked': {
+          const q = Array.isArray(props.questions) ? props.questions[0] : null
+          const note = typeof q?.header === 'string' && q.header
+            ? `Ask: ${q.header}`
+            : (typeof q?.question === 'string' && q.question ? `Ask: ${q.question}` : '')
+          emitState(id, 'waiting', 'question', parentID, false, note ? { note } : null)
           break
+        }
         case 'permission.replied':
         case 'question.replied':
           emitState(id, 'working', '', parentID)
@@ -303,7 +331,7 @@ async function setup(ctx) {
         case 'session.idle': {
           const text = await run('drain', id)
           if (!text) {
-            emitState(id, 'idle', '', parentID)
+            emitState(id, 'idle', '', parentID, false, { stop: true })
             break
           }
           try {
@@ -316,7 +344,7 @@ async function setup(ctx) {
             // A busy session can refuse the prompt after the wake has left the waiter.
           }
           enqueue(id, text)
-          emitState(id, 'idle', '', parentID)
+          emitState(id, 'idle', '', parentID, false, { stop: true })
           break
         }
         case 'session.deleted':

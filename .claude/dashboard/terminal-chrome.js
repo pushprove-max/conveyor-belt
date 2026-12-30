@@ -21,7 +21,9 @@
   function sameProgramStatus(a, b) {
     if (a === b) return true;
     if (!a || !b) return false;
-    return a.state === b.state && a.kind === b.kind && a.progress === b.progress && a.label === b.label;
+    return a.state === b.state && a.kind === b.kind && a.progress === b.progress
+      && a.label === b.label && a.doneAt === b.doneAt && a.note === b.note
+      && a.paneCount === b.paneCount && a.paneIndex === b.paneIndex;
   }
 
   function setProgramStatus(ctx, entry, status) {
@@ -29,8 +31,22 @@
     const session = ctx.state.sessions.find((s) => s.id === entry.id);
     const next = effectiveStatus(session, entry) === 'connected' ? status : null;
     if (sameProgramStatus(entry.programStatus, next)) return;
+    if (next?.state === 'done' && entry.programStatus?.state !== 'done') {
+      entry.programDoneAt = new Date().toISOString();
+    } else if (next?.state !== 'done') {
+      entry.programDoneAt = '';
+    }
     entry.programStatus = next;
     window.DASH_TERM_STATUS.syncActivity(ctx.state);
+    refreshMarkers(ctx, session, entry);
+  }
+
+  function setEntryTitle(ctx, entry, rawTitle) {
+    if (!entry || entry.disposed || ctx.state.tabs.get(entry.id) !== entry) return;
+    const clean = window.CT_TERM_STATUS.sanitizeProgramLabel(rawTitle, 80);
+    if (entry.liveTitle === clean) return;
+    entry.liveTitle = clean;
+    const session = ctx.state.sessions.find((s) => s.id === entry.id);
     refreshMarkers(ctx, session, entry);
   }
 
@@ -115,100 +131,54 @@
     return close;
   }
 
-  const PROGRESS_STATE_CLASS = Object.freeze({
-    1: 'is-normal',
-    2: 'is-error',
-    3: 'is-indeterminate',
-    4: 'is-paused',
-  });
-
-  function activeProgress(progress) {
-    return (progress && progress.state !== 0) ? progress : null;
-  }
-
-  function findProgressBar(el) {
-    for (const child of el.children) {
-      if (child.classList.contains('term-progress')) return child;
-    }
-    return null;
-  }
-
-  function syncElementProgress(el, entry) {
-    if (!el) return;
-    const p = activeProgress(entry && entry.progress);
-    const existing = findProgressBar(el);
-    if (!p) {
-      if (existing) existing.remove();
-      return;
-    }
-    let bar = existing;
-    let fill;
-    if (!bar) {
-      bar = document.createElement('span');
-      bar.setAttribute('aria-hidden', 'true');
-      fill = document.createElement('span');
-      fill.className = 'term-progress-fill';
-      bar.appendChild(fill);
-      el.appendChild(bar);
-    } else {
-      fill = bar.firstElementChild;
-    }
-    const pct = p.state === 3 ? 100 : p.value;
-    bar.className = 'term-progress ' + PROGRESS_STATE_CLASS[p.state];
-    bar.dataset.progressState = String(p.state);
-    fill.dataset.progressValue = String(pct);
-    fill.style.transform = `scaleX(${pct / 100})`;
-  }
-
-  function forSessionNodes(els, id, visit) {
-    for (const tab of els.tabList.querySelectorAll('.gtab')) {
-      if (tab.dataset.sessionId === id) visit(tab);
-    }
-    for (const item of els.srailList.querySelectorAll('.sitem')) {
-      if (item.dataset.sessionId === id) visit(item);
-    }
-  }
-
   function refreshMarker(el, session, entry) {
     const marker = sessionMarker(session, entry, el);
     el.querySelector('.dot').replaceWith(marker.dot);
     const sub = el.querySelector('.sitem-sub');
     if (sub?.matches('small')) sub.textContent = marker.word;
-    else if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state);
-    syncElementProgress(el, entry);
+    else if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state, marker.liveTitle);
+    window.DASH_TERM_STATUS.syncElementExtras(el, session, marker);
+    window.DASH_TERM_STATUS.syncElementProgress(el, entry);
   }
 
   function refreshMarkers(ctx, session, entry) {
     if (!session) return;
-    forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
-    if (entry) updatePaneHead(ctx.state, entry, session);
+    window.DASH_TERM_STATUS.forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
+    if (entry) updatePaneHead(ctx, entry, session);
     if (ctx.els.tabList.querySelector('#term-switch')) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
+  }
+
+  function refreshSession(ctx, id) {
+    const session = ctx.state.sessions.find((s) => s.id === id);
+    if (session) refreshMarkers(ctx, session, ctx.state.tabs.get(id));
   }
 
   function updateActivity(ctx, rows) {
     const { state } = ctx;
     const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
+    const changed = [];
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
       const status = effectiveStatus(session, entry);
       const before = resolve(session, entry, status);
       const row = rows.get(session.id);
-      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentSource']) {
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource']) {
         session[key] = row[key];
       }
-      if (sameProgramStatus(before, resolve(session, entry, status))) continue;
-      refreshMarkers(ctx, session, entry);
+      if (!sameProgramStatus(before, resolve(session, entry, status))) changed.push([session, entry]);
     }
+    if (changed.length) window.DASH_TERM_STATUS.syncActivity(state);
+    for (const [session, entry] of changed) refreshMarkers(ctx, session, entry);
   }
 
   function setEntryProgress(ctx, entry, progress) {
     if (!entry || entry.disposed || ctx.state.tabs.get(entry.id) !== entry) return false;
-    const next = activeProgress(progress);
+    const next = window.DASH_TERM_STATUS.activeProgress(progress);
     const prev = entry.progress;
     if (!prev && !next) return false;
     if (prev && next && prev.state === next.state && prev.value === next.value) return false;
     entry.progress = next;
-    forSessionNodes(ctx.els, entry.id, el => syncElementProgress(el, entry));
+    window.DASH_TERM_STATUS.forSessionNodes(ctx.els, entry.id, el => window.DASH_TERM_STATUS.syncElementProgress(el, entry));
     return true;
   }
 
@@ -234,13 +204,14 @@
       sel.className = 'gtab-sel';
       sel.setAttribute('role', 'tab');
       sel.setAttribute('aria-selected', String(isActive));
-      const { dot } = sessionMarker(session, entry, tab);
-      if (entry) updatePaneHead(state, entry, session);
+      const markerObj = sessionMarker(session, entry, tab);
+      if (entry) updatePaneHead(ctx, entry, session);
       const label = document.createElement('span');
       label.textContent = name;
-      sel.append(dot, label);
+      sel.append(markerObj.dot, label);
+      window.DASH_TERM_STATUS.fillTabExtras(sel, session, markerObj);
       tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
-      syncElementProgress(tab, entry);
+      window.DASH_TERM_STATUS.syncElementProgress(tab, entry);
       tab.addEventListener('click', () => { actions.activateSession(session.id); });
       els.tabList.appendChild(tab);
     }
@@ -330,17 +301,17 @@
       fillRailLabel(sel, session, entry, marker);
     }
     item.append(sel, close);
-    syncElementProgress(item, entry);
+    window.DASH_TERM_STATUS.syncElementProgress(item, entry);
     item.addEventListener('click', () => { actions.activateSession(session.id); });
     return item;
   }
 
-  function fillRailLabel(sel, session, entry, { dot, state: activity }) {
+  function fillRailLabel(sel, session, entry, markerObj) {
     const top = document.createElement('span');
     top.className = 'sitem-top';
     const lbl = document.createElement('span');
     lbl.textContent = window.DASH_TERM_UI.sessionNameWithSubtitle(session);
-    top.append(dot, lbl);
+    top.append(markerObj.dot, lbl);
     if (session.dead) {
       const badge = document.createElement('span');
       badge.className = 'chip ' + exitedChipClass(session, entry);
@@ -349,8 +320,8 @@
     }
     const sub = document.createElement('span');
     sub.className = 'sitem-sub';
-    window.DASH_TERM_STATUS.subtitle(sub, session, activity);
     sel.append(top, sub);
+    window.DASH_TERM_STATUS.fillRailExtras(sel, top, sub, session, markerObj);
   }
 
   function renderEmptyState(ctx) {
@@ -553,22 +524,22 @@
     }
   }
 
-  function updatePaneHead(state, entry, session) {
+  function updatePaneHead(ctx, entry, session) {
     if (!entry) return;
-    session ||= state.sessions.find((s) => s.id === entry.id);
+    session ||= ctx.state.sessions.find((s) => s.id === entry.id);
     if (!session) return;
     entry.headLeft.textContent = '';
     const strong = document.createElement('strong');
     strong.textContent = window.DASH_TERM_UI.sessionNameWithSubtitle(session);
     entry.headLeft.appendChild(strong);
-    if (session.repo) {
-      entry.headLeft.appendChild(document.createTextNode(` · ${sessionScopeLabel(session)} · ${session.repo}`));
-    }
+    if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · ${sessionScopeLabel(session)} · ${session.repo}`));
     const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
     const info = document.createElement('span');
-    const marker = sessionMarker(session, entry, info);
-    window.DASH_TERM_STATUS.subtitle(info, session, marker.state);
-    info.prepend(marker.dot);
+    const markerObj = sessionMarker(session, entry, info);
+    window.DASH_TERM_STATUS.subtitle(info, session, markerObj.state, markerObj.liveTitle);
+    info.prepend(markerObj.dot);
+    const pill = window.DASH_TERM_STATUS.panePill(markerObj.agent);
+    if (pill) entry.headLeft.append(pill);
     entry.headRight.replaceChildren(info, ` · ${dims}`);
   }
 
@@ -936,13 +907,15 @@
     return {
       renderTabs: () => renderTabs(ctx),
       updateActivity: rows => updateActivity(ctx, rows),
+      refreshSession: id => refreshSession(ctx, id),
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),
       renderStatusBar: () => renderStatusBar(ctx),
       setEntryProgress: (entry, progress) => setEntryProgress(ctx, entry, progress),
       bindProgramStatus: (entry, adapter) => bindProgramStatus(ctx, entry, adapter),
       setProgramStatus: (entry, status) => setProgramStatus(ctx, entry, status),
-      updatePaneHead: (entry) => updatePaneHead(ctx.state, entry),
+      setEntryTitle: (entry, title) => setEntryTitle(ctx, entry, title),
+      updatePaneHead: (entry) => updatePaneHead(ctx, entry),
       populateCliOptions: () => populateCliOptions(ctx.els),
       mountOptions,
       syncAdapterTheme,
