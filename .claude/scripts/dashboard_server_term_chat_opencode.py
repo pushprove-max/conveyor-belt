@@ -6,11 +6,20 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from dashboard_server_term_chat_media import extract_opencode_part_images, src_tag
+from dashboard_server_term_chat_media import (
+    _block_image_info,
+    _image_desc_from_block,
+    extract_opencode_part_images,
+    image_path_obj,
+    opencode_msg_b64,
+    src_tag,
+)
 from dashboard_server_term_chat_msg import (
+    _TERM_IMG_EXTS,
     TERM_CHAT_MAX_BYTES,
     _append_user_text,
     _cap_chat_response,
+    _merge_images,
     _meta_ev,
     _origin_kind,
     open_validated_regular,
@@ -90,6 +99,54 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
     return _meta_ev(bid, ts, str(part_type or 'part'), mtext, role=role, rev=rev) if mtext else None
 
 
+def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file_id='', max_media_bytes=None):
+    """Build a user event from OpenCode 2.5.1 session_message.data when a message has no session_part rows."""
+    if msg_type != 'user' or not raw_data:
+        return None
+    try:
+        data = json.loads(raw_data) if isinstance(raw_data, str) else (raw_data if isinstance(raw_data, dict) else {})
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    bid = f'{msg_id}:0'
+    rev = int(msg_updated or 1)
+    ts = _iso_ts(rev)
+    raw_text = data.get('text') if isinstance(data.get('text'), str) else ''
+    raw_files = data.get('files') if isinstance(data.get('files'), list) else []
+    tag = src_tag('opencode', file_id)
+    m_b64 = opencode_msg_b64(msg_id)
+    files, imgs = [], []
+    for idx, item in enumerate(raw_files):
+        if isinstance(item, dict) and _block_image_info(item) is not None:
+            desc = _image_desc_from_block(f'o:{tag}:{m_b64}:0:m.{idx}', item, max_bytes=max_media_bytes)
+            if desc:
+                imgs.append(desc)
+            continue
+        path_val = item if isinstance(item, str) else (item.get('path') if isinstance(item, dict) else None)
+        ext = os.path.splitext(path_val.strip())[1].lower() if isinstance(path_val, str) else ''
+        if ext in _TERM_IMG_EXTS:
+            img_obj = image_path_obj(path_val)
+            if img_obj is not None:
+                imgs.append(img_obj)
+            continue
+        files.append(item)
+    origin_kind = _origin_kind(data)
+    is_meta = bool(data.get('isMeta') or data.get('synthetic'))
+    tmp = []
+    ev = _append_user_text(tmp, bid, ts, raw_text, origin_kind=origin_kind, is_meta=is_meta, rev=rev, source='opencode')
+    if ev is None:
+        if not (files or imgs) or is_meta or (origin_kind and origin_kind != 'human'):
+            return None
+        ev = {'id': bid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': ''}
+    if ev.get('kind') == 'user':
+        if files:
+            ev['files'] = files
+        if imgs:
+            _merge_images(ev, imgs)
+    return ev
+
+
 def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok, tail, before_tok, *,
                         decode_cursor_fn, encode_cursor_fn, overlap_ms, tail_events,
                         max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None):
@@ -116,42 +173,55 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
             reset = True
     uri = Path(os.path.realpath(db_path)).as_uri() + '?mode=ro'
     with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+        has_msg_data = any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)').fetchall())
+        msg_data_col = 'm.data' if has_msg_data else 'NULL'
         row = db.execute(
-            'SELECT max(p.time_updated), max(m.time_updated) '
-            'FROM session_part p JOIN session_message m ON p.message_id = m.id AND p.session_id = m.session_id '
-            'WHERE p.session_id = ?',
-            (session_id,),
+            'SELECT '
+            '(SELECT max(p.time_updated) FROM session_part p WHERE p.session_id = ?), '
+            '(SELECT max(m.time_updated) FROM session_message m WHERE m.session_id = ?)',
+            (session_id, session_id),
         ).fetchone()
         max_updated = max(int(row[0] or 0), int(row[1] or 0)) if row else 0
         if since_ts is not None and max_updated < since_ts:
             reset, since_ts = True, None
         sql = (
-            'SELECT m.id, m.type, m.seq, m.time_updated, p.ordinal, p.type, p.call_id, p.time_updated, p.data '
-            'FROM session_part p JOIN session_message m ON p.message_id = m.id AND p.session_id = m.session_id '
-            'WHERE p.session_id = ? '
+            f'SELECT m.id, m.type, m.seq, m.time_updated, {msg_data_col}, '
+            'p.ordinal, p.type, p.call_id, p.time_updated, p.data '
+            'FROM session_message m '
+            'LEFT JOIN session_part p ON p.message_id = m.id AND p.session_id = m.session_id '
+            'WHERE m.session_id = ? '
         )
         if before_key is not None:
             rows = db.execute(
-                sql + 'AND (m.seq < ? OR (m.seq = ? AND p.ordinal < ?)) '
-                'ORDER BY m.seq ASC, p.ordinal ASC, p.time_updated ASC',
+                sql + 'AND (m.seq < ? OR (m.seq = ? AND COALESCE(p.ordinal, 0) < ?)) '
+                'ORDER BY m.seq ASC, COALESCE(p.ordinal, 0) ASC, COALESCE(p.time_updated, 0) ASC',
                 (session_id, before_key[0], before_key[0], before_key[1]),
             ).fetchall()
         elif since_ts is not None:
             rows = db.execute(
                 sql + 'AND MAX(COALESCE(p.time_updated, 0), COALESCE(m.time_updated, 0)) >= ? '
-                'ORDER BY m.seq ASC, p.ordinal ASC, p.time_updated ASC',
+                'ORDER BY m.seq ASC, COALESCE(p.ordinal, 0) ASC, COALESCE(p.time_updated, 0) ASC',
                 (session_id, max(0, since_ts - overlap_ms)),
             ).fetchall()
         else:
-            rows = db.execute(sql + 'ORDER BY m.seq ASC, p.ordinal ASC, p.time_updated ASC', (session_id,)).fetchall()
+            rows = db.execute(
+                sql + 'ORDER BY m.seq ASC, COALESCE(p.ordinal, 0) ASC, COALESCE(p.time_updated, 0) ASC',
+                (session_id,),
+            ).fetchall()
     dedup, order, ev_keys, row_max_ts = {}, [], {}, None
-    for m_id, m_type, m_seq, m_upd, p_ord, p_type, call_id, p_upd, p_data in rows:
+    for m_id, m_type, m_seq, m_upd, m_data, p_ord, p_type, call_id, p_upd, p_data in rows:
         ev_ts = max(int(p_upd or 0), int(m_upd or 0))
         row_max_ts = ev_ts if row_max_ts is None else max(row_max_ts, ev_ts)
         if p_type in ('step-finish', 'compaction'):
             finalize_pending_steps([dedup[k] for k in order])
-        ev = _normalize_opencode_row(m_id, m_type, m_upd, p_ord, p_type, call_id, p_upd, p_data,
-                                     file_id=session_id, max_media_bytes=max_media_bytes)
+        if p_ord is None:
+            ev = _normalize_opencode_message(m_id, m_type, m_upd, m_data,
+                                             file_id=session_id, max_media_bytes=max_media_bytes)
+            p_ord_key = 0
+        else:
+            ev = _normalize_opencode_row(m_id, m_type, m_upd, p_ord, p_type, call_id, p_upd, p_data,
+                                         file_id=session_id, max_media_bytes=max_media_bytes)
+            p_ord_key = int(p_ord)
         if ev is None:
             continue
         if ev.get('kind') == 'user':
@@ -159,7 +229,7 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
         bid = ev['id']
         if bid not in dedup:
             dedup[bid] = ev
-            ev_keys[bid] = (int(m_seq), int(p_ord))
+            ev_keys[bid] = (int(m_seq), p_ord_key)
             order.append(bid)
         elif ev['rev'] >= dedup[bid]['rev']:
             dedup[bid] = ev

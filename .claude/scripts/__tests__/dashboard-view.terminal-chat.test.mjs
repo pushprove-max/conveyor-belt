@@ -3,6 +3,7 @@
 // mobile passive attach, cursor polling, safe-DOM Markdown/diffs/diagrams, and inline images/lightbox.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -3436,6 +3437,92 @@ test('Live turnEnd and dead session stop spinner, question cards share one headi
 
     // E1: dead session helper reports turnEnded true even when resolveSessionAgentStatus returns null.
     assert.equal(w.DASH_TERM_CHAT_RUN.isTurnEnded({ dead: true }, { status: 'exited' }, null), true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D3): a multiline Claude message wrapped in <pasted_content id="..."> stayed
+// tagged in the transcript and left its dimmer pending sent bubble behind.
+test('normalized multiline Claude transcript replaces matching pending sent bubble', async () => {
+  const multiline = 'line 1\nline 2\nline 3';
+  let pollN = 0;
+  let emitNext = [];
+  const sessions = [sessionRow({ id: 'ct-paste', cli: 'claude', label: 'paste', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-paste"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    input.value = multiline;
+    input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'sent multiline message starts pending');
+
+    // Normalize a real Claude 2.1.358 <pasted_content> record through dashboard_server_term_chat_norm.py.
+    const scriptsDir = path.join(HERE, '..');
+    const rawRec = {
+      type: 'user',
+      uuid: 'p1',
+      message: {
+        content: `<pasted_content id="6b5e">${multiline}</pasted_content id="6b5e">`,
+      },
+    };
+    const normEvents = JSON.parse(execFileSync('python3', [
+      '-c',
+      'import json, sys, tempfile\n'
+      + 'from pathlib import Path\n'
+      + 'sys.path.insert(0, sys.argv[1])\n'
+      + 'import dashboard_server_term_chat_norm as norm\n'
+      + 'rec = json.loads(sys.stdin.read())\n'
+      + 'with tempfile.TemporaryDirectory() as td:\n'
+      + '    proj = Path(td) / "projects" / "-tmp-repo"\n'
+      + '    proj.mkdir(parents=True)\n'
+      + '    fp = proj / "pasted.jsonl"\n'
+      + '    fp.write_text(json.dumps(rec) + "\\n", encoding="utf-8")\n'
+      + '    res = norm.read_chat_from_meta(\n'
+      + '        "ct-paste",\n'
+      + '        {"paneId": "%1", "kind": "lane-fast", "cli": "claude",\n'
+      + '         "agentSessionId": "pasted", "transcriptPath": str(fp)},\n'
+      + '        claude_roots=[td],\n'
+      + '    )\n'
+      + 'sys.stdout.write(json.dumps(res["events"]))\n',
+      scriptsDir,
+    ], { input: JSON.stringify(rawRec), encoding: 'utf8' }));
+    emitNext = normEvents;
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+    doc.dispatchEvent(new page.w.Event('visibilitychange'));
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+    doc.dispatchEvent(new page.w.Event('visibilitychange'));
+    await settle();
+    await settle();
+
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'normalized multiline event must clear pending bubble');
+    const bubbles = [...doc.querySelectorAll('.chat-ububble')];
+    assert.equal(bubbles.length, 1, 'must leave one transcript bubble');
+    assert.equal(bubbles[0].dataset.evId, 'p1:0');
+    assert.ok(bubbles[0].textContent.includes('line 1') && bubbles[0].textContent.includes('line 3'));
+    assert.equal(bubbles[0].textContent.includes('pasted_content'), false, 'must not show pasted_content tags');
   } finally {
     page.close();
   }

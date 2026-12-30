@@ -18,6 +18,7 @@ from dashboard_server_term_chat_step import (
     _iso_sec,
     step_kind_and_label,
     strip_codex_startup_blocks,
+    unwrap_claude_pasted_content,
 )
 
 TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
@@ -456,6 +457,9 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
                     out_ev['detail'] = out_text
                 events.append(out_ev)
             return user_ev or out_ev
+        unwrapped = unwrap_claude_pasted_content(no_rem, _match_balanced_end)
+        if unwrapped != no_rem:
+            text = no_rem = unwrapped
     elif source == 'codex':
         stripped = _strip_codex_wrappers(no_rem)
         if stripped != no_rem:

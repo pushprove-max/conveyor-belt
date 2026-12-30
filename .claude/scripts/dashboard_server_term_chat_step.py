@@ -77,10 +77,13 @@ _CODEX_STARTUP_TAGS = (
     'instructions', 'app-context', 'turn_aborted',
 )
 _CODEX_STARTUP_OPEN_RE = re.compile(
-    r'# AGENTS\.md instructions for [^\r\n]*\r?\n[ \t\r\n]*<(INSTRUCTIONS)\b[^>]*>'
+    r'# AGENTS\.md instructions(?:[ \t][^\r\n]*)?\r?\n[ \t\r\n]*<(INSTRUCTIONS)\b[^>]*>'
     r'|<(' + '|'.join(re.escape(t) for t in _CODEX_STARTUP_TAGS) + r')\b[^>]*>',
     re.IGNORECASE,
 )
+_CLAUDE_PASTED_OPEN_RE = re.compile(r'<pasted_content\b([^>]*)>', re.IGNORECASE)
+_CLAUDE_PASTED_ID_RE = re.compile(r'\bid=(?:"([^"]+)"|\'([^\']+)\'|([^\s/>]+))', re.IGNORECASE)
+_CLAUDE_PASTED_ANY_TAG_RE = re.compile(r'(?:<pasted_content\b[^>]*>|</pasted_content(?:\s+[^>]*)?>)', re.IGNORECASE)
 _CODEX_STARTUP_TAG_RES = {
     t: re.compile(rf'(?:<{re.escape(t)}\b[^>]*>|</{re.escape(t)}>)', re.IGNORECASE)
     for t in _CODEX_STARTUP_TAGS
@@ -451,3 +454,32 @@ def strip_codex_startup_blocks(text, match_balanced_fn):
             break
         pos = end
     return text[pos:].strip()
+
+
+def unwrap_claude_pasted_content(text, match_balanced_fn):
+    """Unwrap a leading closed Claude <pasted_content> block while keeping unclosed or inner tags intact."""
+    m = _CLAUDE_PASTED_OPEN_RE.match(text)
+    if not m or m.group(0).endswith('/>'):
+        return text
+    id_m = _CLAUDE_PASTED_ID_RE.search(m.group(1))
+    block_id = next((g for g in id_m.groups() if g is not None), None) if id_m else None
+    if block_id is not None:
+        esc = re.escape(block_id)
+        tag_re = re.compile(
+            rf'(?:<pasted_content\b[^>]*\bid=(?:"{esc}"|\'{esc}\'|{esc})(?=[\s/>])[^>]*>'
+            rf'|</pasted_content\s+id=(?:"{esc}"|\'{esc}\'|{esc})\s*>)',
+            re.IGNORECASE,
+        )
+    else:
+        tag_re = _CLAUDE_PASTED_ANY_TAG_RE
+    end = match_balanced_fn(text, m.end(), tag_re)
+    if end is None:
+        return text
+    close_start = text.rfind('</', m.end(), end)
+    if close_start < m.end():
+        return text
+    inner = text[m.end():close_start]
+    after = text[end:]
+    if not inner.strip() and not after.strip():
+        return ''
+    return inner.strip('\r\n') + after

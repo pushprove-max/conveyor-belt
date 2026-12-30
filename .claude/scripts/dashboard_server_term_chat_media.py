@@ -12,7 +12,7 @@ TERM_CHAT_MEDIA_MAX_BYTES = 25 * 1024 * 1024  # synced from dashboard_server_bas
 TERM_CHAT_MEDIA_TYPES = frozenset({'image/png', 'image/jpeg', 'image/gif', 'image/webp'})
 TERM_CHAT_MEDIA_REF_RE = re.compile(
     r'^(?:j:[0-9a-f]{8}:[0-9]{1,12}:(?:[ctoi]\.[0-9]{1,4}(?:\.[0-9]{1,4})?)'
-    r'|o:[0-9a-f]{8}:[A-Za-z0-9_-]{1,128}:[0-9]{1,6}:(?:f|a\.[0-9]{1,4}))$'
+    r'|o:[0-9a-f]{8}:[A-Za-z0-9_-]{1,128}:[0-9]{1,6}:(?:f|(?:a|m)\.[0-9]{1,4}))$'
 )
 _DATA_URI_RE = re.compile(r'^data:(image/(?:png|jpeg|jpg|gif|webp));base64,([\s\S]*)$', re.IGNORECASE)
 _STRIP_SENTINEL_PREFIX = '__cv_b64__:'
@@ -658,7 +658,7 @@ def read_jsonl_image_by_ref(fd, st, source, file_id, ref, max_bytes=None):
 
 
 def read_opencode_image_by_ref(db, session_id, file_id, ref, max_bytes=None):
-    """Validate ref against OpenCode session_id/file_id and decode image bytes from session_part."""
+    """Validate ref against OpenCode session_id/file_id and decode image bytes from session_message or session_part."""
     if not isinstance(ref, str) or not TERM_CHAT_MEDIA_REF_RE.fullmatch(ref):
         raise FileNotFoundError('invalid image reference')
     parts = ref.split(':', 4)
@@ -671,32 +671,53 @@ def read_opencode_image_by_ref(db, session_id, file_id, ref, max_bytes=None):
         raise FileNotFoundError('invalid image reference')
     ordinal = int(parts[3])
     sel = parts[4]
-    row = db.execute(
-        'SELECT p.type, p.data FROM session_part p '
-        'WHERE p.session_id = ? AND p.message_id = ? AND p.ordinal = ?',
-        (session_id, msg_id, ordinal),
-    ).fetchone()
-    if not row:
-        raise FileNotFoundError('image reference not found')
-    part_type, raw_data = row
-    try:
-        data = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
-    except ValueError:
-        raise FileNotFoundError('invalid image part data') from None
-    if not isinstance(data, dict):
-        raise FileNotFoundError('invalid image part data')
-    block = None
-    if sel == 'f' and part_type in ('file', 'image'):
-        block = data
-    elif sel.startswith('a.') and part_type in ('tool', 'tool-invocation'):
+    if sel.startswith('m.'):
         try:
             idx = int(sel[2:])
         except ValueError:
             raise FileNotFoundError('invalid image reference') from None
-        state = data.get('state') if isinstance(data.get('state'), dict) else {}
-        atts = state.get('attachments')
-        if isinstance(atts, list) and 0 <= idx < len(atts):
-            block = atts[idx]
+        has_msg_data = any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)').fetchall())
+        if not has_msg_data:
+            raise FileNotFoundError('image reference not found')
+        row = db.execute(
+            'SELECT m.data FROM session_message m WHERE m.session_id = ? AND m.id = ?',
+            (session_id, msg_id),
+        ).fetchone()
+        if not row:
+            raise FileNotFoundError('image reference not found')
+        try:
+            data = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+        except ValueError:
+            raise FileNotFoundError('invalid image message data') from None
+        files = data.get('files') if isinstance(data, dict) else None
+        block = files[idx] if isinstance(files, list) and 0 <= idx < len(files) else None
+    else:
+        row = db.execute(
+            'SELECT p.type, p.data FROM session_part p '
+            'WHERE p.session_id = ? AND p.message_id = ? AND p.ordinal = ?',
+            (session_id, msg_id, ordinal),
+        ).fetchone()
+        if not row:
+            raise FileNotFoundError('image reference not found')
+        part_type, raw_data = row
+        try:
+            data = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
+        except ValueError:
+            raise FileNotFoundError('invalid image part data') from None
+        if not isinstance(data, dict):
+            raise FileNotFoundError('invalid image part data')
+        block = None
+        if sel == 'f' and part_type in ('file', 'image'):
+            block = data
+        elif sel.startswith('a.') and part_type in ('tool', 'tool-invocation'):
+            try:
+                idx = int(sel[2:])
+            except ValueError:
+                raise FileNotFoundError('invalid image reference') from None
+            state = data.get('state') if isinstance(data.get('state'), dict) else {}
+            atts = state.get('attachments')
+            if isinstance(atts, list) and 0 <= idx < len(atts):
+                block = atts[idx]
     info = _block_image_info(block)
     if info is None:
         raise FileNotFoundError('referenced block is not a supported image')

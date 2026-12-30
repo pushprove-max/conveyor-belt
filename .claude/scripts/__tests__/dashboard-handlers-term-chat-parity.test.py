@@ -538,6 +538,176 @@ class TerminalChatParityTests(unittest.TestCase):
         self.assertEqual(parse_agy_system_message('body <b>ok</b>', sender='<span>Worker</span>'),
                          ('agent-message', 'Message from Worker', 'body ok'))
 
+    def test_user_messages_opencode_codex_and_claude_pasted_content(self):
+        # Bug (#4575 D1-D3): OpenCode 2.5.1 part-less user messages dropped, Codex 0.179.0
+        # "# AGENTS.md instructions" heading without "for" rendered as a user bubble, and
+        # Claude Code 2.1.358 <pasted_content id="..."> wrappers leaked into user bubbles.
+        png_b64 = (
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+            '+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        )
+        # 1. OpenCode 2.5.1 SQLite fixture: part-less user records, inline image, files-only, and part duplicate guard.
+        oc_root = self.tmp / 'opencode-251'
+        oc_root.mkdir()
+        oc_db = oc_root / 'opencode.db'
+        with closing(sqlite3.connect(oc_db)) as db:
+            db.execute(
+                'CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INT, '
+                'time_created INT, time_updated INT, data TEXT)'
+            )
+            db.execute(
+                'CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INT, type TEXT, '
+                'call_id TEXT, time_updated INT, data TEXT)'
+            )
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm1', 'ses-251', 'user', 1, 1000, 1000,
+                json.dumps({'text': 'first typed', 'files': [{'path': '/tmp/notes.txt', 'name': 'notes.txt'}]}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm2', 'ses-251', 'assistant', 2, 2000, 2000, '{}',
+            ))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
+                'm2', 'ses-251', 0, 'text', None, 2000, json.dumps({'text': 'reply one'}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm3', 'ses-251', 'user', 3, 3000, 3000,
+                json.dumps({'text': 'with image', 'files': [
+                    {'mime': 'image/png', 'filename': 'shot.png', 'url': f'data:image/png;base64,{png_b64}'},
+                ]}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm4', 'ses-251', 'user', 4, 4000, 4000,
+                json.dumps({'text': 'data duplicate ignored'}),
+            ))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
+                'm4', 'ses-251', 0, 'text', None, 4000, json.dumps({'text': 'from part'}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm5', 'ses-251', 'user', 5, 5000, 5000,
+                json.dumps({'text': '', 'files': [{'path': '/tmp/only.txt', 'name': 'only.txt'}]}),
+            ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm6', 'ses-251', 'user', 6, 6000, 6000,
+                json.dumps({'text': 'local pic', 'files': [{'path': '/tmp/pic.png', 'name': 'pic.png'}]}),
+            ))
+            db.commit()
+        oc_meta = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-251'}
+        oc_full = ds._term_chat_norm.read_chat_from_meta('ct-oc251', oc_meta, opencode_root=oc_root)
+        self.assertEqual(
+            [(e['id'], e['kind'], e['text']) for e in oc_full['events']],
+            [
+                ('m1:0', 'user', 'first typed'),
+                ('m2:0', 'assistant', 'reply one'),
+                ('m3:0', 'user', 'with image'),
+                ('m4:0', 'user', 'from part'),
+                ('m5:0', 'user', ''),
+                ('m6:0', 'user', 'local pic'),
+            ],
+        )
+        self.assertEqual(oc_full['events'][0]['files'], [{'path': '/tmp/notes.txt', 'name': 'notes.txt'}])
+        self.assertNotIn('images', oc_full['events'][0])
+        self.assertNotIn('files', oc_full['events'][2])
+        oc_img_ref = oc_full['events'][2]['images'][0]['ref']
+        mime, raw_img = ds._term_chat_norm.read_chat_media_from_meta(oc_meta, oc_img_ref, opencode_root=oc_root)
+        self.assertEqual((mime, raw_img[:4]), ('image/png', b'\x89PNG'))
+        self.assertEqual(oc_full['events'][4]['files'], [{'path': '/tmp/only.txt', 'name': 'only.txt'}])
+        self.assertNotIn('images', oc_full['events'][4])
+        self.assertEqual(oc_full['events'][5]['images'], [{'path': '/tmp/pic.png', 'name': 'pic.png'}])
+        self.assertNotIn('files', oc_full['events'][5])
+
+        # Incremental poll picks up a newly inserted part-less user message (within overlap window).
+        with closing(sqlite3.connect(oc_db)) as db:
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', (
+                'm7', 'ses-251', 'user', 7, 8000, 8000, json.dumps({'text': 'inc user'}),
+            ))
+            db.commit()
+        oc_inc = ds._term_chat_norm.read_chat_from_meta('ct-oc251', oc_meta, cursor=oc_full['cursor'], opencode_root=oc_root)
+        self.assertEqual([e['id'] for e in oc_inc['events']], ['m5:0', 'm6:0', 'm7:0'])
+        self.assertEqual(oc_inc['events'][-1]['text'], 'inc user')
+
+        # 2. Codex 0.179.0: suppress opening AGENTS.md instructions heading with or without extra words.
+        cdx_bare = '# AGENTS.md instructions\n\n<INSTRUCTIONS>\nUse bash.\n</INSTRUCTIONS>\n'
+        cdx_for = '# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nUse bash.\n</INSTRUCTIONS>\n'
+        cdx_evs = ds._term_chat_norm._normalize_codex(_raw([
+            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': cdx_bare}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': cdx_bare}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': cdx_for}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                                  'content': f'{cdx_bare}\nAfter block'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                                  'content': f'Quoted:\n{cdx_bare}'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                                  'content': '# AGENTS.md instructions\n<INSTRUCTIONS>\nunclosed'}},
+            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                                  'content': '# AGENTS.md instructionsfoo\n<INSTRUCTIONS>\nkeep\n</INSTRUCTIONS>'}},
+        ]), [])
+        self.assertEqual(
+            [(e['kind'], e['text']) for e in cdx_evs],
+            [
+                ('user', 'After block'),
+                ('user', f'Quoted:\n{cdx_bare}'.strip()),
+                ('user', '# AGENTS.md instructions\n<INSTRUCTIONS>\nunclosed'),
+                ('user', '# AGENTS.md instructionsfoo\n<INSTRUCTIONS>\nkeep\n</INSTRUCTIONS>'),
+            ],
+        )
+
+        # 3. Claude Code 2.1.358: unwrap leading closed <pasted_content> block; preserve unclosed or inner tags.
+        cl_recs = [
+            {'type': 'user', 'uuid': 'p1', 'message': {
+                'content': '<pasted_content id="6b5e">line 1\nline 2\nline 3</pasted_content id="6b5e">',
+            }},
+            {'type': 'user', 'uuid': 'p2', 'message': {
+                'content': '<pasted_content id="6b5e">\n  indented\n    line 2\n</pasted_content id="6b5e">',
+            }},
+            {'type': 'user', 'uuid': 'p3', 'message': {
+                'content': '<pasted_content id="6b5e">part one</pasted_content id="6b5e">\nfollow up',
+            }},
+            {'type': 'user', 'uuid': 'p4', 'message': {
+                'content': '<pasted_content id="6b5e">unclosed\nline 2',
+            }},
+            {'type': 'user', 'uuid': 'p5', 'message': {
+                'content': '<pasted_content id="6b5e">mismatch</pasted_content id="9999">',
+            }},
+            {'type': 'user', 'uuid': 'p6', 'message': {
+                'content': 'See <pasted_content id="6b5e">quoted</pasted_content id="6b5e"> here',
+            }},
+            {'type': 'user', 'uuid': 'p7', 'message': {
+                'content': '<pasted_content id="6b5e">outer <pasted_content id="other">mid</pasted_content id="6b5e">',
+            }},
+            {'type': 'user', 'uuid': 'p8', 'message': {
+                'content': '<pasted_content id="6b5e">   \n  </pasted_content id="6b5e">',
+            }},
+            {'type': 'user', 'uuid': 'p9', 'message': {
+                'content': '<pasted_content id="6b5e">line 1\n<pasted_content>mid</pasted_content>\nline 3</pasted_content id="6b5e">',
+            }},
+            {'type': 'user', 'uuid': 'p10', 'message': {
+                'content': '<pasted_content id="6b5e">note </pasted_content> tail',
+            }},
+        ]
+        cl_root = self.tmp / 'claude-pasted' / 'projects' / '-tmp-repo'
+        cl_root.mkdir(parents=True)
+        cl_file = cl_root / 'pasted.jsonl'
+        cl_file.write_text(_jsonl(cl_recs), encoding='utf-8')
+        cl_res = ds._term_chat_norm.read_chat_from_meta(
+            'ct-cl-paste',
+            {'paneId': '%4', 'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'pasted', 'transcriptPath': str(cl_file)},
+            claude_roots=[str(cl_root.parent)],
+        )
+        self.assertEqual(
+            [(e['id'], e['kind'], e['text']) for e in cl_res['events']],
+            [
+                ('p1:0', 'user', 'line 1\nline 2\nline 3'),
+                ('p2:0', 'user', '  indented\n    line 2'),
+                ('p3:0', 'user', 'part one\nfollow up'),
+                ('p4:0', 'user', '<pasted_content id="6b5e">unclosed\nline 2'),
+                ('p5:0', 'user', '<pasted_content id="6b5e">mismatch</pasted_content id="9999">'),
+                ('p6:0', 'user', 'See <pasted_content id="6b5e">quoted</pasted_content id="6b5e"> here'),
+                ('p7:0', 'user', 'outer <pasted_content id="other">mid'),
+                ('p9:0', 'user', 'line 1\n<pasted_content>mid</pasted_content>\nline 3'),
+                ('p10:0', 'user', '<pasted_content id="6b5e">note </pasted_content> tail'),
+            ],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
