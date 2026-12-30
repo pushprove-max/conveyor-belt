@@ -197,7 +197,8 @@ t_planmove() {
   rm -rf "$src/filing"
   # Source index.lock contention: hold source lock, wait for move's flock, bump planRev, release -> refused.
   exec {slk}>>"$ST/plans/index.lock" && flock "$slk" || fail "source lock failed"
-  ( exec {slk}>&-; loop plan move "$PFID" --to beta --rev "$rev" ) 2>"$T/$CASE/src.err" & mp=$!
+  # No Zygote (ZYG_LOOP empty): rv_lockwaits checks $mp and its descendants, not a Zygote fork.
+  ( exec {slk}>&-; ZYG_LOOP='' loop plan move "$PFID" --to beta --rev "$rev" ) 2>"$T/$CASE/src.err" & mp=$!
   # Poll: flock waiting on the held source index.lock emits no FIFO event before acquiring it.
   wait_until "rv_lockwaits $mp || ! kill -0 $mp 2>/dev/null" || { flock -u "$slk"; exec {slk}>&-; wait "$mp" 2>/dev/null; fail "move did not wait on source lock"; }
   rv_lockwaits "$mp" && [ ! -e "$tplans/$PFID" ] || { flock -u "$slk"; exec {slk}>&-; wait "$mp" 2>/dev/null; fail "move bypassed source index.lock"; }
@@ -208,7 +209,8 @@ t_planmove() {
   rev=$(pl_rec "$PFID" .planRev)
   # Target index.lock contention: hold target lock, wait for move's flock, place conflicting target plan, release -> refused.
   exec {tlk}>>"$tplans/index.lock" && flock "$tlk" || fail "target lock failed"
-  ( exec {tlk}>&-; loop plan move "$PFID" --to beta --rev "$rev" ) 2>"$T/$CASE/tgt.err" & mp=$!
+  # No Zygote (ZYG_LOOP empty): rv_lockwaits checks $mp and its descendants, not a Zygote fork.
+  ( exec {tlk}>&-; ZYG_LOOP='' loop plan move "$PFID" --to beta --rev "$rev" ) 2>"$T/$CASE/tgt.err" & mp=$!
   # Poll: flock waiting on the held target index.lock emits no FIFO event before acquiring it.
   wait_until "rv_lockwaits $mp || ! kill -0 $mp 2>/dev/null" || { flock -u "$tlk"; exec {tlk}>&-; wait "$mp" 2>/dev/null; fail "move did not wait on target lock"; }
   rv_lockwaits "$mp" && [ ! -e "$tplans/$PFID" ] || { flock -u "$tlk"; exec {tlk}>&-; wait "$mp" 2>/dev/null; fail "move bypassed target index.lock"; }

@@ -25,7 +25,7 @@ fi
 # The commands of loop (tests/lib.sh) that run in a fork of the case's slot Zygote where there is one (zyg_ok). Every
 # other command (install, take, setup, doctor, serve and machine among them) runs the real `bash conveyor.sh`.
 # shellcheck disable=SC2034 # read by loop (tests/lib.sh)
-ZYG_LOOP=' run control state-dir snapshot check cards health '
+ZYG_LOOP=' run control state-dir snapshot check cards health plan planissues retry shut preset heals parts status '
 
 # The Zygote of the slot this worker holds (SLOT_K), where the run has them (ZYG_ON): started by the first case on the
 # slot and kept for the rest of the run, so it is pinned to the slot's core (slot_mine, which ran in this worker) and
