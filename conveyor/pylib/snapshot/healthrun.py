@@ -254,18 +254,23 @@ def gitlist(f, *args):
 
 
 def pushes(f, c, pl):
-    """The commits ahead of the remote, the refs excluded from that walk and pushLast."""
+    """The commits ahead of the remote (or past the saved pushed commit), the refs excluded from that walk, pushLast
+    and whether a configured remote has a commit to compare against."""
     remote, branch = f.o.get("remote") or lab(f, "remote") or "", f.o.get("branch") or lab(f, "defaultBranch") or ""
     # Assigned, not setdefault(): the facts' remote= and branch= are empty to read them from the pack, and an empty
     # value kept here sends the later readers (assemble.pushedto(), healthin) to refs/remotes//.
     f.o["remote"], f.o["branch"] = remote, branch
     nt = [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{remote}/{branch}")
           if a and healthin.git(f, "rev-parse", "-q", "--verify", a + "^{commit}") is not None]
+    has_base = bool(nt) and bool(remote) and healthin.git(f, "remote", "get-url", "--", remote) is not None
     if pl is not None and isinstance(pl.get("main"), str):
-        n = healthin.git(f, "rev-list", "--count", pl["main"], "--not", *nt)
-        if n is not None and n.strip().isdigit():
-            pl = {**pl, "ahead": int(n)}
-    return gitlist(f, "rev-list", f"refs/heads/{branch}", "--not", *nt), nt, pl
+        if not has_base:
+            pl = {**pl, "ahead": None}
+        else:
+            n = healthin.git(f, "rev-list", "--count", pl["main"], "--not", *nt)
+            if n is not None and n.strip().isdigit():
+                pl = {**pl, "ahead": int(n)}
+    return gitlist(f, "rev-list", f"refs/heads/{branch}", "--not", *nt), nt, pl, has_base
 
 
 def pushcards(f, records, push, nt):
@@ -395,7 +400,7 @@ def health_(f, k, c, issues, host, files, pool):
     m = Machine(f, c, guard, k.daily, now)
     n = int(f.now) if re.fullmatch("[0-9]+", f.now or "") else int(now)
     st = stoppednow(f, wt, m.loop, m.says, n)
-    ahead, nt, pl = pushes(f, c, m.pushlast)
+    ahead, nt, pl, has_base = pushes(f, c, m.pushlast)
     if not f.github:
         healthin.prsync(f, c)
     lp, lm = landprs(f)
@@ -441,8 +446,8 @@ def body(f, k, c, r, old, v):
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
            "pushError": pushcards(f, r, error, v["nt"]),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
-           "ahead": len(v["ahead"]),
-           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "ahead": len(v["ahead"])},
+           "ahead": len(v["ahead"]) if v["has_base"] else None,
+           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "ahead": len(v["ahead"]) if v["has_base"] else None},
            "pushLast": v["pl"],
            "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),
            "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,

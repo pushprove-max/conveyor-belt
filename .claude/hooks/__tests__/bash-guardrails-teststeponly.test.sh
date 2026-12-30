@@ -61,4 +61,13 @@ for cmd in 'pytest tests/a.py; pytest --version' 'bash conveyor/tests/control.te
   echo 4000 > "$T/state/c1-s$((N + 1))_.testsec"
   check 0 c1 2 "$cmd" 'a trailing non-test must not erase an earlier test from the budget' 'over its test budget'
 done
+# Bug it catches (#4527): the default session test budget stayed at 3600 CPU s or ignored test.sessionBudget.
+echo '{}' > "$T/p/.conveyor/project.json"
+echo 1201 > "$T/state/c1-s$((N + 1))_.testsec"
+check 0 c1 2 'pytest tests/a.py' 'with no test.sessionBudget, 1201 CPU s must be refused at the 1200 default' 'over its test budget of 1200 CPU s'
+echo 1199 > "$T/state/c1-s$((N + 1))_.testsec"
+check 0 c1 0 'pytest tests/a.py' 'with no test.sessionBudget, 1199 CPU s must run under the 1200 default'
+echo '{"test":{"sessionBudget":3600}}' > "$T/p/.conveyor/project.json"
+echo 1201 > "$T/state/c1-s$((N + 1))_.testsec"
+check 0 c1 0 'pytest tests/a.py' 'with test.sessionBudget 3600, 1201 CPU s must run'
 exit $FAIL

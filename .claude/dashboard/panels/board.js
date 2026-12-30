@@ -464,24 +464,38 @@
     // The weekly limit with the guard's mark on it (the guard is set on the Rules tab): the guard of the record the
     // state above was read with (stateRecord), so the pause line and the meter never name two guards.
     const g = stateRecord().g, guard = g && num(g.guard) !== null ? g.guard : null;
-    const pct = d.limit ? num(d.limit.pct) : null;
-    const lim = h('div', 'board-ctl');
-    lim.dataset.figure = 'limit';
-    const meter = h('span', 'board-meter');
-    meter.setAttribute('role', 'img');
-    meter.setAttribute('aria-label', `${pct === null ? 'Weekly limit not read' : `${Math.round(pct)} percent of the weekly limit used`}${guard === null ? ', no automatic pause set' :`, Conveyor pauses when the weekly limit reaches ${guard} percent`}`);
-    const track = h('span', 'meter'), fill = h('span', 'meter-fill');
-    fill.style.transform = `scaleX(${pct === null ? 0 : Math.max(0, Math.min(100, pct)) / 100})`;
-    track.append(fill);
-    meter.append(track);
-    if (pct !== null && guard !== null && pct >= guard) meter.classList.add('over');
-    if (guard !== null) { const mark = h('span', 'board-guard'); mark.style.left = `${guard}%`; meter.append(mark); }
-    lim.append(h('span', 'board-label', 'Weekly Claude limit used'), meter, h('span', 'board-value', pct === null ? 'not read' : `${Math.round(pct * 10) / 10}%`));
-    const age = pct === null ? null : S.ctx.text.limitAge(d.limit);
-    if (age) lim.append(age);
-    if (guard === null) lim.append(h('span', 'board-from', 'no automatic pause set'));
-    else if (d.guard && d.guard.missing) lim.append(h('span', 'board-from', 'no reading on the build machine: nothing pauses for the limit'));
-    return lim;
+    const DA = window.DASH_APP, R = window.BELT_RULES;
+    const rows = R && R.weeklyMeters ? R.weeklyMeters(DA.partData('machine'), d, DA.partData('health'), DA.partData('belt')?.cards, d.repo, DA.use('seat-menus', {})) : [];
+    const list = rows.length ? rows : [{ cli: 'claude', label: 'Claude weekly limit used', shortLabel: 'Claude', pct: d.limit && num(d.limit.pct) !== null ? Math.round(d.limit.pct) : null, rawPct: d.limit && num(d.limit.pct) !== null ? d.limit.pct : null, readAt: d.limit?.readAt || null, guard }];
+    const wrap = h('div', 'board-limits');
+    wrap.dataset.key = 'limits';
+    const claudeCount = list.filter((r) => r.cli === 'claude').length;
+    for (const r of list) {
+      const hasWeek = num(r.pct) !== null, hasFive = !hasWeek && num(r.fiveHourPct) !== null, rGuard = r.cli === 'claude' ? (r.guard ?? (claudeCount === 1 ? guard : null)) : null;
+      const pct = hasWeek ? r.pct : hasFive ? r.fiveHourPct : null, rawPct = hasWeek ? (r.rawPct ?? pct) : pct, lim = h('div', 'board-ctl');
+      lim.dataset.key = `limit:${r.cli}`;
+      lim.dataset.figure = r.cli === 'claude' ? 'limit' : `limit-${r.cli}`;
+      const meter = h('span', 'board-meter');
+      meter.setAttribute('role', 'img');
+      meter.setAttribute('aria-label', `${pct === null ? `${r.shortLabel} weekly limit not read` : `${Math.round(pct)} percent of the ${r.shortLabel} ${hasFive ? 'five-hour' : 'weekly'} limit used`}${rGuard !== null ? `, Conveyor pauses when the weekly limit reaches ${rGuard} percent` : ', no automatic pause set'}`);
+      const track = h('span', 'meter'), fill = h('span', 'meter-fill');
+      fill.style.transform = `scaleX(${pct === null ? 0 : Math.max(0, Math.min(100, pct)) / 100})`;
+      track.append(fill); meter.append(track);
+      if (hasWeek && rawPct !== null && rGuard !== null && rawPct >= rGuard) meter.classList.add('over');
+      if (!hasFive && rGuard !== null) { const mark = h('span', 'board-guard'); mark.style.left = `${rGuard}%`; meter.append(mark); }
+      lim.append(h('span', 'board-label', r.label), meter, h('span', 'board-value', hasWeek ? `${Math.round(pct)}%` : hasFive ? `${Math.round(pct)}% (5h)` : 'not read'));
+      const useLimitState = r.cli === 'claude' && d.limit && (claudeCount === 1 || !r.readAt || r.readAt === d.limit.readAt);
+      const baseState = useLimitState ? d.limit.state : null;
+      const state = baseState === 'stale-held' || baseState === 'backoff' ? baseState : (r.error ? 'stale' : baseState || null);
+      const age = pct === null
+        ? (r.error ? h('span', 'board-from', r.error) : null)
+        : S.ctx.text.limitAge(r.cli === 'claude' && !r.readAt ? d.limit : { readAt: r.readAt, state, error: r.error || null });
+      if (age) lim.append(age);
+      if (r.cli === 'claude' && rGuard === null) lim.append(h('span', 'board-from', 'no automatic pause set'));
+      else if (r.cli === 'claude' && d.guard && d.guard.missing) lim.append(h('span', 'board-from', 'no reading on the build machine: nothing pauses for the limit'));
+      wrap.append(lim);
+    }
+    return wrap;
   }
   // A two-step control (Stop now, Remove the label): the first click arms it, the second acts; it forgets the first
   // after ms (Close issue on the Queue page's bar waits longer: guarded() in parts/board-push.js). One arming at a time:
@@ -948,6 +962,7 @@
     size: 'full',
     tab: 'overview',
     part: PART,
+    reads: id === LOOP ? ['machine', 'health', 'belt'] : undefined,
     rows: 'all',     // its own columns; a long Held group starts closed
     rowSelector: '.bcard',
     // The Overview says when the loop is paused, or the guard has paused it: the pause is in Pause and stop, which

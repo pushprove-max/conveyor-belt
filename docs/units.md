@@ -881,15 +881,16 @@ fresh file the fetch reads the snapshot as above.
 
 Then three reads on this machine:
 
-- The 7-day limit. `/pulse` marks the percentage `(old)` after 15 minutes, when the reset time passes,
-  or when the Board keeps the last reading after a failed read. The Board's limit file `limit.json` is in
-  the same folder as the feed (the Health panel's `usedPct`, `resetsAt`, `readAt` and `reading`,
-  and the `projectedPct` of its projection for the METRICS projection line,
-  which the Board writes there each time it writes `data.js`), read again only
-  when the file's write time changes. `/pulse` never reads `data.js`, whatever its size. With no folder named, or a
-  `limit.json` that holds no limit, `weekly limit not read`. A folder with `data.js` and no `limit.json` comes from a
-  Board on an older engine: the limit shows as not read, and a line under the board says
-  `units: the Board's folder has data.js but no limit.json (the Board runs an older engine); the usage limit is not read`.
+- The weekly limits. `/pulse` shows `weekly: Claude 68%, Codex 34%, Antigravity 5%` for the CLIs that have a reading
+  or a seat that uses them, in Claude, Codex, Antigravity order. On a narrow terminal the header wraps the quota names
+  across lines so every CLI stays visible. `/pulse` marks a percentage `(old)` after 15 minutes, when the reset time passes, or when the Board
+  keeps the last reading after a failed read. The Board's limit file `limit.json` is in the same folder as the feed
+  (the Health panel's `usedPct`, `resetsAt`, `readAt` and `reading`, the sibling `codex` and `antigravity` readings,
+  and the `projectedPct` of its projection for the METRICS projection line, which the Board writes there each time it
+  writes `data.js`), read again only when the file's write time changes. `/pulse` never reads `data.js`, whatever its
+  size. With no folder named, or a `limit.json` that holds no limit, `weekly limit not read`. A folder with `data.js`
+  and no `limit.json` comes from a Board on an older engine: the limit shows as not read, and a line under the board
+  says `units: the Board's folder has data.js but no limit.json (the Board runs an older engine); the usage limit is not read`.
 - The test map of the session's checkout, from `conveyor.sh testmap` of the plugin's own copy of Conveyor: the run
   that makes the map writes how far it is in `.conveyor/test-map.run.json`, beside the map. When Conveyor for this
   checkout runs on a build machine, the map is that machine's: `conveyor.sh testmap` runs there over `ssh`. With no

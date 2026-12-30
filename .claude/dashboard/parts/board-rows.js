@@ -12,7 +12,7 @@
   // of count tiles) is put in place a level down; any other row shows its new copy's parts (ctx.renew). A row of count
   // tiles is one of them: renew keeps a part where it was, so a tile that turned dim (a new part) would put the next
   // tile of the old one's kind out of today's order.
-  const NEST = ['details, summary, ul, ol, .board-push, .board-bar, .board-bar > .board-acts, .board-push > .board-ctl',
+  const NEST = ['details, summary, ul, ol, .board-push, .board-bar, .board-bar > .board-acts, .board-limits, .board-push > .board-ctl',
     '[data-push="merge"], .board-push-list, .board-push-last, .failed-box, .failed-list, .board-checkrun, .board-checkrun > .board-ctl, .board-split, .fact-row',
     '.board-sort-group, .board-smart-chip',
     '.board-inspector-pane, .board-inspector, .board-insp-body, .board-insp-section, .board-insp-deps, .board-insp-acts'].join(', ');

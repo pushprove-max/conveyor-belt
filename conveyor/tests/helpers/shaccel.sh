@@ -8,5 +8,6 @@ shaccel_host() { [ "$(uname -s)" = Linux ] && command -v gcc > /dev/null; }
 # can set BASH_ENV (test-changed.sh sets its hook there), and a shell that has loaded the builtins sets the others.
 shaccel_env() { # [NAME=value ...] <command> [args]
   env -u BASH_ENV -u CONVEYOR_SH_ACCEL_SO -u CONVEYOR_SH_ACCEL_NEXT -u CONVEYOR_SH_ACCEL_CACHED_ONLY \
-    -u CONVEYOR_SH_ACCEL_LOADER -u CONVEYOR_SH_ACCEL_CACHED_BY_LOADER -u CONVEYOR_SH_ACCEL_NO_COMPILE "$@"
+    -u CONVEYOR_SH_ACCEL_LOADER -u CONVEYOR_SH_ACCEL_CACHED_BY_LOADER -u CONVEYOR_SH_ACCEL_NO_COMPILE \
+    -u CONVEYOR_SH_ACCEL_CMDS "$@"
 }

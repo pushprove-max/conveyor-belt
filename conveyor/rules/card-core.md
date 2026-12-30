@@ -54,6 +54,7 @@ Keep tests fast:
 Your own test runs, in a build or fix session:
 - Run only the cases the change adds or changes and the existing cases that cover the changed code. Use the project pack's configured test command and select cases by name. If the runner cannot select cases, run the affected test files.
 - Do not run a whole area file, the whole suite, or many files to look for failures. The Test step selects and runs them.
+- A session has 20 CPU minutes for tests, so run cases by name, and do not run a file again that passed when no file it reads has changed.
 - Do not run tests on a second checkout of HEAD or main to see whether a failure was there before: the Test step does that.
 
 Keep the session's context small (each tool result is read again every turn):

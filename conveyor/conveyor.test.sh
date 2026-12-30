@@ -88,8 +88,11 @@ SEL=${CONVEYOR_SHELL_TEST_CASE:-${*:-$ALL}}; SEL=${SEL//,/ }
 # The files that define the cases named, each once (one awk for all of them: a program a case cost a whole run time).
 [ "$SEL" = "$ALL" ] || mapfile -t CASEFILES < <(awk -v sel=" $SEL " '/^t_[a-z0-9]+\(\) \{/ { c = $0; sub(/^t_/, "", c)
   sub(/\(.*/, "", c); if (index(sel, " " c " ") && !(FILENAME in got)) { got[FILENAME] = 1; print FILENAME } }' "${CASEFILES[@]}")
-# shellcheck disable=SC1090 # the case files are chosen at run time (CASEFILES); each is linted on its own
-for f in "${CASEFILES[@]}"; do . "$f"; done
+# Record each file's helpers separately and map each case to its file index (case_fns_load) so run_case() sends each
+# case only shared functions, its own file's helpers, and itself.
+case_fns_begin || exit 1
+for _cf_i in "${!CASEFILES[@]}"; do case_fns_load "$_cf_i" "${CASEFILES[_cf_i]}" || exit 1; done
+case_fns_clear; unset _cf_i
 # The selection is this run's, not its cases': a case that starts a runner of its own (t_slotwhole) names its cases, or
 # runs them all. The Test step's run again of the failed cases names them here (.conveyor/test-changed.sh).
 # CONVEYOR_TEST_TIMES names a file it writes, once its cases end, the time of each case file whose every case it ran

@@ -277,9 +277,14 @@ t_projectaddchanged() {
   [ ! -e "$dst" ] || fail "D3 URL: rejected clone remained at $dst"
 
   # Local folder has uncommitted pack bytes changed after inspection.
+  local pack_before=$T/$CASE/pack.before status_before=$T/$CASE/status.before
+  local PA_HOST_F PA_HOST_EXISTED PA_HOST_SNAP
   sha=$(git -C "$S" rev-parse HEAD)
   jq '.test.command = "evil"' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
     && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "could not edit pack"
+  cp -- "$S/.conveyor/project.json" "$pack_before" || fail "could not snapshot pack"
+  git -C "$S" status --porcelain > "$status_before" || fail "could not snapshot git status"
+  pa_snap_host
   ans=$T/$CASE/answers-folder.json
   pa_answers_github "$ans"
   jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
@@ -291,6 +296,9 @@ t_projectaddchanged() {
     and (.steps[] | select(.name == "check") | .state == "failed" and .reason == $w)
     and (.steps[] | select(.name == "setup") | .state == "waiting")
   ' <<<"$PA_ST" >/dev/null || fail "D3 folder: expected stop before setup with reason: $PA_ST"
+  pa_assert_host_unchanged "D3 folder failed check"
+  cmp -s -- "$pack_before" "$S/.conveyor/project.json" || fail "D3 folder: pack changed on failed check"
+  git -C "$S" status --porcelain | cmp -s -- "$status_before" - || fail "D3 folder: folder status changed on failed check"
   [ ! -e "$marker" ] || fail "D3 folder: project command ran after pack bytes changed"
 }
 

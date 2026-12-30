@@ -65,7 +65,7 @@ with the time since the last sign. If the process is gone, the Board says so at 
 If the Board cannot reach the build machine, it reports the connection problem instead.
 If Conveyor cannot read the push records, Health, Push & Checks and Pulse show the error.
 The Foreman waits for the push records before it confirms a push or tells you a landing is ready.
-When it can read the records again, it skips alerts it already sent for the same push failure or owed check.
+When it can read the records again, it skips alerts it already sent for the same push failure, refused merge or owed check.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
@@ -612,7 +612,8 @@ controls to read about the steps, the count and the pause buttons.
   - The **Pause and stop** controls sit beside **List** and **Stages**. Use **Pause after current**,
     **Timed pause…** or **Stop now and requeue N cards**. The menu offers **1 hour**, **2 hours**, **4 hours**
     and **Until next 5h reset** when the Board knows the next reset time. Press **?** for the project's state and
-    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
+    the weekly limit bars (**Claude weekly limit used**, **Codex weekly limit used**, and **Antigravity weekly limit used**
+    when present or used by a seat), with "no automatic pause set" when no weekly pause is set on Claude. When a timed pause
     is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
     time). This is the one pause of a project. The pause is saved within seconds of your click, also while
     the loop picks cards. When the pause is not saved and you picked another project before the answer came, the line
@@ -1878,8 +1879,11 @@ are active now. **LLM / CLI quotas** shows each weekly percentage or marks a 5-h
 
 **LLM & CLI Usage Limits** shows one card for each account. When projects share a Claude account, the card names
 all the projects in view that use it. Each bar shows the share used for the week or the 5-hour window.
-A guard mark stays on the bar even when the reading is missing. A reading of zero counts. Antigravity and OpenCode each have one card
-that names the projects using that CLI and shows **This CLI gives no limits** in place of the bars.
+A guard mark stays on the bar even when the reading is missing. A reading of zero counts. Rows appear in Claude,
+Codex, Antigravity order whenever a seat uses a CLI or it has a reading. Antigravity shows **Antigravity: Gemini Models**
+and adds **Antigravity: Claude and GPT models** when a seat uses such a model or some of it is used; when its read fails
+with no cached reading it shows **Not read**. OpenCode keeps one card that names the projects using it and shows
+**This CLI gives no limits** in place of the bars.
 **Not reported** means the Board has no reading from a CLI that reports limits.
 If you set no weekly API cap and the Board priced every request, the API card shows **No cap set**.
 The **LLM / CLI quotas** tile counts that reading.
@@ -2331,8 +2335,10 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Details**.
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
-- **Codex limit** shows the newer reading from the Board machine or the build machine. If it is more than 15 minutes old,
-  the row also shows when Codex read it and how long ago that was.
+- **Codex limit** and **Antigravity limit** show the shared readings from the Board or build machine, with the bar,
+  **7d**, **5h** and reset time when available. If a reading is more than 15 minutes old, the card shows **Old reading**
+  with when it was read and how long ago. When Antigravity's read fails with no cached reading, the card shows
+  **Not read**. With no `agy` installed and no seat using Antigravity, no card names Antigravity.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
@@ -2349,11 +2355,15 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
   a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
   The tab counts only faults and warnings. With none, the tab has no count. Open **N checks fine** to see the folded checks.
-  **Accounts & API Billing Pace** shows one box for each account on a machine. It names the projects and seats that use
-  the account. If a refresh fails, the Board keeps the login's last reading. The box names the login and shows the
-  error if that reading is missing or old. The bar shows weekly usage. Its mark shows the weekly guard you set in
-  Rules, even when the five-hour guard pauses picks. Reset times use your clock. A reading that needs attention
-  appears with the faults or warnings above.
+  **Accounts & API Billing Pace** shows one card for each Claude account, even when more than one machine signs in to
+  it with the same email, alongside **Codex limit** and **Antigravity limit** when present or used by a seat. A reading
+  with no email stays with its own machine and login name. The Claude title is **Claude limit**, or **Claude limit**
+  with the email when there are two or more Claude accounts. The line under the title shows the email and each use
+  across machines. The card is **Active** when cards run on the account on any machine. Each CLI card shows the bar,
+  **7d**, **5h** and reset time from the newest reading. If a refresh fails on a machine, the card names that machine
+  and shows the error when that login's reading is missing or old, so a good reading on another machine does not hide
+  it. The bar mark shows the weekly guard you set in Rules on Claude only, even when the five-hour guard pauses picks.
+  Reset times use your clock. A reading that needs attention appears with the faults or warnings above.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
   and `antigravity`. Each card has a colored CLI chip. A long path shows its start and end. Hold the pointer
   over it to read the full path. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift across hosts** marks versions that
@@ -4326,7 +4336,11 @@ text. **File N selected cards** files the cards that you checked, with your edit
 edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
 machine checks all selected cards before it files any. If it refuses a card, it files none and shows the reason (for example,
 no `## Done when` section with an item, more than one `## Done when` heading with their line numbers, or a fenced code line
-inside `## Done when` that changes its items). A
+inside `## Done when` that changes its items). When a card's `## Done when` item matches the engine's patterns for a measured time or CPU
+figure (such as a suite time limit with digits or a request to report CPU seconds) or for a note on an issue, the build
+machine moves that item to `## Measured by Conveyor` at the end of the card's text. An item written another way (such as
+a spelled-out time limit like "five minutes") stays in `## Done when`. When every item moves, one item stays in
+`## Done when`. A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
 wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit

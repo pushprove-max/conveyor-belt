@@ -7,6 +7,7 @@ import calendar
 import math
 import socket
 import time
+from datetime import datetime
 
 from .heals import healof
 from .jqv import (
@@ -559,6 +560,53 @@ def _d7_of(r):
     rates = g(r, "snap", "metrics", "rates")
     d7 = g(rates, "d7") if isinstance(rates, dict) else None
     return d7 if isinstance(d7, dict) else {}
+
+
+def iso_epoch(s, dt=None):
+    """Parse an ISO-8601 timestamp (trailing Z, numeric offsets, fractional seconds) to epoch seconds, or None."""
+    try:
+        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return (datetime if dt is None else dt).fromisoformat(s).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def live_ag_groups(groups, nowt):
+    """Drop Antigravity weekly or five-hour buckets whose reset time has passed (or cannot be parsed)."""
+    if not isinstance(groups, list):
+        return groups
+    out = []
+    for grp in groups:
+        if not isinstance(grp, dict):
+            continue
+        item = dict(grp)
+        reset = item.get("resetsAt")
+        if isinstance(reset, str) and reset:
+            ep = iso_epoch(reset)
+            if ep is None or ep <= nowt:
+                item["usedPct"] = None
+                item["resetsAt"] = None
+        five = item.get("fiveHour")
+        if isinstance(five, dict):
+            end = five.get("end")
+            if isinstance(end, str) and end:
+                ep = iso_epoch(end)
+                if ep is None or ep <= nowt:
+                    item["fiveHour"] = None
+        out.append(item)
+    return out
+
+
+def _health_limit(lim_obj, nowt):
+    if not isinstance(lim_obj, dict):
+        return lim_obj
+    out = {k: v for k, v in lim_obj.items() if k != "history"}
+    ag = out.get("antigravity")
+    if nowt is not None and isinstance(ag, dict) and "groups" in ag:
+        out["antigravity"] = {**ag, "groups": live_ag_groups(ag.get("groups"), nowt)}
+    return out
 
 
 def _limit_history(lim_obj, nowt):

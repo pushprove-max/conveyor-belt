@@ -11,6 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 # pl_setup_nohost: a hostless main with no issue and the stand-in for the four CLIs; pl_wait, pl_rec, pl_draft, pl_bare.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revivecase.sh"
 # <dest>: build a completed `plan start` checkpoint in an isolated scratch case and save it into <dest>.
 pl_make_started() (
   T=${1%/*} CASE=${1##*/}/_build
@@ -529,7 +530,7 @@ t_planstopdone() {
   exec {g}> "$STUB/pl-gate"
   exec {fd}>>"$ST/plans/index.lock" && flock "$fd" || fail "the plans' index lock could not be taken"
   echo go >&"$g"; exec {g}>&-
-  wait_until "pl_under $(pl_rec "$id" .pid) flock" || fail "the runner never came to the plans' lock"
+  wait_until "rv_lockwaits $(pl_rec "$id" .pid)" || fail "the runner never came to the plans' lock"
   loop plan stop "$id" > "$T/$CASE/stop" 2>&1 {fd}>&- & sp=$! # the lock's descriptor closed: a copy of it holds the lock
   # The stop's process is found by its command line: the case runner may start it in its zygote, not under $sp.
   wait_until "pl_stopwaits $id" || fail "plan stop never came to wait for the runner"

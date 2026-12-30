@@ -251,3 +251,91 @@ pa_assert_no_token_leak() { # <token>
     ! grep -qF -- "$tok" "$f" || fail "token leaked in $f"
   done
 }
+
+# Load project check libraries once into this shell without changing caller git config or PA_HOST/PA_MACH.
+pa_load_check_libs() {
+  declare -F _pa_step_check >/dev/null && return 0
+  local HERE=$SRC saved_host=${PA_HOST-} saved_mach=${PA_MACH-}
+  # shellcheck source=/dev/null # loaded once from $SRC
+  . "$HERE/lib/nofsmonitor.sh" || fail "could not load nofsmonitor.sh"
+  # shellcheck source=/dev/null # loaded once from $SRC
+  . "$HERE/lib/pymod.sh" || fail "could not load pymod.sh"
+  # shellcheck source=/dev/null # loaded once from $SRC
+  . "$HERE/lib/projectadd.sh" || fail "could not load projectadd.sh"
+  [ -z "$saved_host" ] || PA_HOST=$saved_host
+  [ -z "$saved_mach" ] || PA_MACH=$saved_mach
+}
+
+# Snapshot PA_HOST before a check or job so pa_assert_host_unchanged catches byte or existence changes.
+pa_snap_host() { # -> sets PA_HOST_F, PA_HOST_EXISTED, PA_HOST_SNAP
+  PA_HOST_F=${PA_HOST:-${XDG_CONFIG_HOME}/conveyor/host.json}
+  PA_HOST_EXISTED=0
+  PA_HOST_SNAP=''
+  if [ -e "$PA_HOST_F" ]; then
+    PA_HOST_EXISTED=1
+    PA_HOST_SNAP=$(mktemp "$T/$CASE/host-before.XXXXXX") || fail "could not create host snapshot"
+    cp -- "$PA_HOST_F" "$PA_HOST_SNAP" || { rm -f "$PA_HOST_SNAP"; fail "could not snapshot host file"; }
+  fi
+}
+
+pa_assert_host_unchanged() { # <label>
+  local label=$1
+  if [ "$PA_HOST_EXISTED" = 1 ]; then
+    if [ ! -e "$PA_HOST_F" ] || ! cmp -s -- "$PA_HOST_SNAP" "$PA_HOST_F"; then
+      rm -f "$PA_HOST_SNAP"
+      PA_HOST_SNAP=''
+      fail "host file changed on $label: $PA_HOST_F"
+    fi
+  elif [ -e "$PA_HOST_F" ]; then
+    fail "host file created on $label: $PA_HOST_F"
+  fi
+  [ -z "$PA_HOST_SNAP" ] || rm -f "$PA_HOST_SNAP"
+  PA_HOST_SNAP=''
+}
+
+# Run _pa_step_check in a subshell (no detached worker, lock, or status poll).
+# Sets PA_CHK_OUT and PA_CHK_RC; fails if a refused check altered PA_HOST (byte-for-byte).
+pa_check_step() { # <spec_json>
+  local spec=$1 PA_HOST_F PA_HOST_EXISTED PA_HOST_SNAP
+  pa_load_check_libs
+  pa_snap_host
+  PA_CHK_RC=0
+  PA_CHK_OUT=$(
+    (
+      HERE=$SRC
+      PATH="$PA_BIN:$PATH"
+      PA_HOST=$PA_HOST_F
+      PA_MACH=${PA_MACH:-${XDG_CONFIG_HOME}/conveyor/machine}
+      PA_VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
+      PA_DIR=${PA_JOBS:-$PA_MACH/project-jobs}
+      PA_TOKEN=''
+      mkdir -p "$PA_DIR" && chmod 700 "$PA_DIR" || exit 1
+      nofsmonitor || exit 1
+      _pa_init_commits
+      _pa_step_check "$spec"
+    ) 2>&1
+  ) || PA_CHK_RC=$?
+  if [ "$PA_CHK_RC" != 0 ]; then
+    pa_assert_host_unchanged "failed check"
+  else
+    [ -z "$PA_HOST_SNAP" ] || rm -f "$PA_HOST_SNAP"
+  fi
+}
+
+# Validate a `project add` call and run _pa_step_check in a subshell. Sets PA_CHK_OUT and PA_CHK_RC.
+pa_check_add() { # <target> --answers <file>
+  local spec
+  pa_load_check_libs
+  spec=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-add "$@" 2>&1) \
+    || fail "could not validate project add ($*): $spec"
+  pa_check_step "$spec"
+}
+
+# Validate a `project create` call and run _pa_step_check in a subshell. Sets PA_CHK_OUT and PA_CHK_RC.
+pa_check_create() { # <project create args...>
+  local spec
+  pa_load_check_libs
+  spec=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-create "$@" 2>&1) \
+    || fail "could not validate project create ($*): $spec"
+  pa_check_step "$spec"
+}

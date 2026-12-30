@@ -28,8 +28,7 @@ def read_limit():
     if cmd:
         r = subprocess.run(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
         return r.stdout.decode("utf-8", "replace"), ""
-    cache = os.environ.get("XDG_CACHE_HOME") or os.environ.get("HOME", "") + "/.cache"
-    accounts = cache + "/conveyor/accounts"
+    accounts = watch_idle.dashboard().accounts_cache(os.environ.get("HOME"))
     rc, out = common._limited(["python3", os.path.join(os.path.dirname(common.CODE), ".claude/scripts/dashboard_limit.py"),
                                "fetch", "", accounts], 30)
     if out.strip():

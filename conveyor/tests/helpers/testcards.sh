@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers from testcards.test.sh that other case files use too: each file that uses one sources this file.
 
-# The helpers are named tc*: every case file is sourced into one shell, so a name another file uses would replace its.
+# The helpers are named tc* so they do not clash with another helper a case file sources.
 # Record timings at the commit that contains the test so the Tests part can resolve it.
 tctimes() { # <file> <CPU seconds>...
   local file=$1 sha

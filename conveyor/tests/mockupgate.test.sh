@@ -71,6 +71,17 @@ t_mockuplargestyles() {
   printf '<style>/* <pre class="ok" */</style><h2>Pulse</h2><pre>Pay</pre>' > "$d/eatstyle.html"
   # A <style> inside an HTML comment must not swallow headings or frames after it.
   printf '<!-- <style> --><h2>Pulse</h2><pre>Pay</pre>' > "$d/cmtstyle.html"
+  # Bug caught (E1): a <style with attributes inside a CSS comment consumed </style>, and a quoted <style> inside
+  # <script> opened style mode; both dropped frames after them.
+  printf '<style>/* <style media="print" */</style><h2>Pulse</h2><pre>Pay</pre>' > "$d/cssstyle.html"
+  printf '<script>const tag = "<style>";</script><h2>Pulse</h2><pre>Pay</pre>' > "$d/jsstyle.html"
+  printf '<style>/* <script> */</style><h2>Pulse</h2><pre>Pay</pre>' > "$d/cssscript.html"
+  # Bug caught (E3): a quoted attribute containing <script>, <style>, or <!-- opened raw-text/comment mode and hid
+  # frames after it; an unmatched quote in a CSS comment must not hide </style> either.
+  printf '<div title="<script>"></div><h2>Pulse</h2><pre>Pay</pre>' > "$d/attrscript.html"
+  printf "<div title='<style>'></div><h2>Pulse</h2><pre>Pay</pre>" > "$d/attrstyle.html"
+  printf '<div title="<!--"></div><h2>Pulse</h2><pre>Pay</pre>' > "$d/attrcmt.html"
+  printf '<style>/* <div x=" */</style><img alt=""><h2>Pulse</h2><pre>Pay</pre>' > "$d/cssquote.html"
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in "d=$d"'
     [ "$(wc -c < "$d/none.html")" -gt 400000 ] || { echo "the mockup is not large"; exit 1; }
@@ -82,6 +93,10 @@ t_mockuplargestyles() {
     out=$(mockupframes "$d/eatstyle.html" 2>&1) || { echo "eatstyle: $out"; exit 7; }
     [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "eatstyle: $out"; exit 8; }
     out=$(mockupframes "$d/cmtstyle.html" 2>&1) || { echo "cmtstyle: $out"; exit 9; }
-    [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "cmtstyle: $out"; exit 10; }'
+    [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "cmtstyle: $out"; exit 10; }
+    for f in cssstyle jsstyle cssscript attrscript attrstyle attrcmt cssquote; do
+      out=$(mockupframes "$d/$f.html" 2>&1) || { echo "$f: $out"; exit 11; }
+      [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "$f: $out"; exit 12; }
+    done'
   [ "$RC" = 0 ] || fail "a large mockup: $(cat "$T/$CASE/run.out")"
 }

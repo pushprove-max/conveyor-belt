@@ -2134,7 +2134,7 @@ when cases or files are named.
 ### The session test budget
 
 A card's build or fix session has a test-time budget: the pack's `test.sessionBudget`, in CPU seconds (default
-3600). The command guard adds up, per session, the CPU time of the test commands it lets through: any `node --test`,
+1200). The command guard adds up, per session, the CPU time of the test commands it lets through: any `node --test`,
 `*.test.sh`, `pytest`, `vitest` or `jest` run, also as `python3 -m pytest`, `python3 -m unittest` or `npx vitest`, a Python test file run
 directly (`python3 x.test.py`, `python3 test_x.py`), and a package script named `test`, `test:*` or `test-*` (`npm test`,
 `npm run test:files`). It runs each one behind an
@@ -3540,9 +3540,13 @@ issues of the cards filed as issues before. The record keeps each card that was 
 (`{"<n>": "#<issue>" or "<card id>"}`). A card is not filed twice, and a later run links its cards to the cards filed
 before. While one run files the cards of a plan, a second run of the same plan refuses (exit 1). The command refuses
 (exit 2) and files nothing when the plan did not end done or has no cards, or when a number is not a card of the plan.
-It also refuses when a card needs a card that you did not choose and that was not filed before, or when a card's
-`## Done when` section asks for a measured time or CPU figure or for a note on an issue (whatever the rule is),
-naming the item. With the rule Off, it
+It also refuses when a card needs a card that you did not choose and that was not filed before. When a card's
+`## Done when` item matches the engine's patterns for a measured time or CPU figure (such as a suite time limit with
+digits or a request to report CPU seconds) or for a note on an issue (whatever the rule is), the command moves that
+item to `## Measured by Conveyor` at the end of the card's text. An item written another way (such as a spelled-out
+time limit like "five minutes") stays in `## Done when`. When every item moves, the item "The change does what the text
+above says, and its test files pass." stays in `## Done when`. When items move, the command prints one line with the
+number of moved items. With the rule Off, it
 also refuses when a card fails the Done-when form check (no `## Done when` section with a `- <item>` line, or repeated
 `Done when` headings), or needs a card that was filed with no
 GitHub issue: an issue waits only on issues. When a card cannot be filed, the command stops at that card (exit 1).

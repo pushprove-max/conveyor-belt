@@ -67,14 +67,22 @@ def iso(t):
     return datetime.fromtimestamp(t, timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ")  # Python 3.9+; ruff 0.17 enables UP017 by default
 
 
+_ENGINE = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+_PANELS_HIST = None
+
+
+def _panels_hist():
+    global _PANELS_HIST
+    if _PANELS_HIST is None:
+        if _ENGINE not in sys.path:
+            sys.path.insert(0, _ENGINE)
+        from pylib.snapshot import panels_hist
+        _PANELS_HIST = panels_hist
+    return _PANELS_HIST
+
+
 def epoch(s):
-    try:
-        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        return datetime.fromisoformat(s).timestamp()
-    except (AttributeError, ValueError):
-        return None
+    return _panels_hist().iso_epoch(s, dt=datetime)
 
 
 def active_folder(found=None):
@@ -293,15 +301,26 @@ def foreman_sessions(host, checkout, *, history=False):
     return sids
 
 
+def live_ag_groups(groups, now):
+    """Drop Antigravity weekly or five-hour buckets whose reset time has passed (or cannot be parsed)."""
+    return _panels_hist().live_ag_groups(groups, now)
+
+
 def snapshot_usage(snapshot, now):
     """Keep the newest live window per login across the projects in one Board collect."""
     account = active_folder()
-    claude, codex = {}, {}
+    claude, codex, antigravity = {}, {}, None
     for record in snapshot.get("records") or []:
         snap = record.get("snap") or {}
         cx = snap.get("codexLimit") or {}
         if (epoch(cx.get("resetsAt")) or 0) > now and (epoch(cx.get("readAt")) or 0) > (epoch(codex.get("readAt")) or 0):
             codex = cx
+        ag = snap.get("antigravityLimit")
+        if isinstance(ag, dict):
+            ag_at = epoch(ag.get("readAt")) or 0
+            cur_at = epoch(antigravity.get("readAt")) or 0 if antigravity else 0
+            if antigravity is None or ag_at > cur_at or (ag_at == cur_at and ag.get("error") and not antigravity.get("error")):
+                antigravity = ag
         for row in snap.get("limits") or []:
             email, pct = row.get("email"), row.get("pct")
             at = epoch(row.get("readAt"))
@@ -312,9 +331,16 @@ def snapshot_usage(snapshot, now):
             body = {"seven_day": {"utilization": pct, "resets_at": row.get("resetsAt")},
                     "five_hour": {"utilization": row.get("fiveHourPct"), "resets_at": row.get("fiveHourResetsAt")}}
             claude[email] = {"body": body, "bodyAt": at}
+    if isinstance(antigravity, dict) and "groups" in antigravity:
+        antigravity = {**antigravity, "groups": live_ag_groups(antigravity.get("groups"), now)}
     active = claude.get(account["email"])
-    return {"account": account, "claude": claude, "codex": codex,
+    return {"account": account, "claude": claude, "codex": codex, "antigravity": antigravity,
             "skip": bool(active and now - active["bodyAt"] < ACCOUNT_TTL)}
+
+
+def accounts_cache(home=None, cache=None):
+    base = cache if cache is not None else os.environ.get("XDG_CACHE_HOME")
+    return os.path.join(base or os.path.join(home or os.path.expanduser("~"), ".cache"), "conveyor", "accounts")
 
 
 def collected_usage():
@@ -382,7 +408,9 @@ def accounts(cache_dir, now, usage_file=None):
         else:
             kept = account_reading(cache_dir, folder, now)
         if host and host["bodyAt"] > (kept.get("bodyAt") or 0):
-            kept = host
+            # A newer reading from the build machine must not hide this machine's login/refresh error (e.g. HTTP 401).
+            local_err = kept.get("error")
+            kept = {**host, "error": local_err} if local_err and local_err != "not read yet" else host
         body = kept.get("body") if isinstance(kept.get("body"), dict) else {}
         seven, five = body.get("seven_day") or {}, body.get("five_hour") or {}
         num = lambda v: v if isinstance(v, (int, float)) else None

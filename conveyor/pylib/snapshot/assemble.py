@@ -182,6 +182,16 @@ def build(f, err):
                     out["codexLimit"] = usage
             except OSError as exc:
                 print(f"conveyor: cannot read Codex usage: {exc}", file=err)
+            agy_spec = f.clibin.get("antigravity") or ("agy" if "antigravity" in (f.clinames or "").split() else None)
+            agy_bin = f.which(agy_spec) if agy_spec else None
+            if agy_bin:
+                ag_cache = healthin.dashboard(f).accounts_cache(f.home, f.o.get("cache"))
+                try:
+                    ag = healthin.dashboard(f).antigravity(ag_cache, f.clock(), binary=agy_bin)
+                    if ag is not None:
+                        out["antigravityLimit"] = ag
+                except OSError as exc:
+                    print(f"conveyor: cannot read Antigravity usage: {exc}", file=err)
             # Only the build host has the plan and self-heal ledgers for this checkout.
             try:
                 out["cost"]["outside"] = healthin.dashboard(f).build_host_cost(f.st, f.clock())
@@ -399,6 +409,14 @@ def tacards(f):
                 break
             tid[x["id"]] = {"card": alt(x.get("card"), None), "all": [y for y in [x["id"], x.get("card"), *was] if isinstance(y, str)]}
     return {"tac": tac, "tid": tid, "queued": es if isinstance(v.get("cards"), list) else None}
+
+
+def ftcards(f, tt=None):
+    """Tests page cards for fulltest closed-card checks: the list, [] when absent, or None when unreadable."""
+    queued = (tacards(f) if tt is None else tt)["queued"]
+    if queued is not None:
+        return queued
+    return [] if not os.path.exists(os.path.join(f.st, "testactions", "cards.json")) else None
 
 
 def far(f):
@@ -738,8 +756,7 @@ def inputs(f, err, *, live=False):
     guardargs = k.readings, k.samples, k.guardlog, lines, every
     windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
     issues_read_at = cards.readat(iss, f.path("ISSUESREAD"))
-    tc_path = os.path.join(f.st, "testactions", "cards.json")
-    ft_cards = tt["queued"] if tt["queued"] is not None else ([] if not os.path.exists(tc_path) else None)
+    ft_cards = ftcards(f, tt)
     i = ({"hs": h, "control": c, "all": [cs, waits], "asks": asks, "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "readings": k.readings, **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),

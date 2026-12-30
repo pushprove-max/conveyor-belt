@@ -119,9 +119,10 @@ DWINLINE='def dwinline: [splits("\r?\n")] as $l
 # each such line of the text $t; dwat($l; $atend), the index of the first (else the last) such line of the lines $l
 # (null with none); sectto($t; $atend; $end), the lines of the first (else the last) Done-when section of $t up to the
 # next line that matches the regex $end (null with none); sect($t; $atend), that section up to the next "#" or "##"
-# line; bulletsof($s), the texts of the bullets of the lines $s at their least
-# indent (a bullet indented more is part of an item); and dwbullets($t), bulletsof that first section, [] with none. DONEWHEN (lib/donewhen.sh)
-# reads an issue's items and a reply's D<n> lines by them, and issueform() below reads by them what DONEWHEN would.
+# line; bulletpos($s), the bullets of the lines $s at their least indent as {at, i, m, t} (line index, indent, marker,
+# text); bulletsof($s), their texts (a bullet indented more is part of an item); and dwbullets($t), bulletsof that first
+# section, [] with none. DONEWHEN (lib/donewhen.sh) reads an issue's items and a reply's D<n> lines by them, and
+# issueform() below reads by them what DONEWHEN would.
 # The Foreman's filing checks read by their Python twins, with issueform's texts below (pylib/foreman/filing_donewhen.py).
 # shellcheck disable=SC2034 # DWSECT is read by DWITEMS (lib/donewhen.sh)
 DWSECT='def dwhead: test("^#{1,2}\\s+Done when\\s*$"; "i");
@@ -130,8 +131,10 @@ DWSECT='def dwhead: test("^#{1,2}\\s+Done when\\s*$"; "i");
   def sectto($t; $atend; $end): [$t | splits("\r?\n")] as $l | dwat($l; $atend) as $i
     | if $i == null then null else $l[($i + 1):] | (map(test($end)) | index(true)) as $e | if $e == null then . else .[:$e] end end;
   def sect($t; $atend): sectto($t; $atend; "^#{1,2}\\s");
-  def bulletsof($s): $s | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
-    | map(select((.i | length) == $min) | .t);
+  def bulletpos($s): [$s | to_entries[] | {at: .key} + (.value | capture("^(?<i>\\s*)(?<m>[-*+])\\s+(?<t>\\S.*?)\\s*$"))]
+    | (map(.i | length) | min // 0) as $min
+    | map(select((.i | length) == $min));
+  def bulletsof($s): bulletpos($s) | map(.t);
   def dwbullets($t): bulletsof(sect($t; false) // []);'
 # Strict allowlist for Conveyor-owned full-suite certification Done-when items (verified by Conveyor's out-of-sandbox
 # Test and Push-check stages). Shared by lib/donewhen.sh (DWITEMS) and lib/slices.sh (SPLITREAD, splitprompt).

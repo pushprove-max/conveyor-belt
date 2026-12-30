@@ -298,9 +298,12 @@ class KeptKeys(Watcher):
         return [R.f(x, 1) for x in rows]
 
     def test_unknown_push_keeps_reported_checks_and_blocks_from_waking_again(self):
+        # Bug caught (E1): unreadable push records null pushError/pushFailingSince/landingPr, so pushtimeout, pushbusy
+        # and prmerge keys were dropped from conveyor-reported.txt and woke the Foreman again on the next readable poll.
         snap = {"belt": [], "health": {"pushing": {"unknown": "Cannot read push records"},
-                                       "unpushed": None, "pushFailingSince": None, "pushError": None}}
-        reported = ["owed:5:123", "push", "push:abc123"]
+                                       "unpushed": None, "pushFailingSince": None, "pushError": None, "landingPr": None}}
+        reported = ["owed:5:123", "push", "push:abc123", "pushtimeout:abc123:2026-12-29T00:00:00Z",
+                    "pushbusy:abc123", "prmerge:7:2026-12-29T00:00:00Z"]
         seen = "".join(f"acme/{key}\n" for key in reported + ["pushok:abc123:old"])
         keys = self.keys(snap, seen)
         for key in reported:

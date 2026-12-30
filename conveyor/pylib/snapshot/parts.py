@@ -491,6 +491,37 @@ def commits_behind(f, sha):
     return int(n) if n.isdigit() else None
 
 
+def mark_cases(cases, cards=None, card_lines=None, open_nums=None):
+    """Mark closed full-test cases: issue cases absent from open_nums, and issue-free cases whose Tests page fix card
+    is missing or no longer open according to fixlist()."""
+    if not isinstance(cases, list):
+        return cases
+    cards_by_id = {x["id"]: x for x in cards if isinstance(x, dict) and isinstance(x.get("id"), str)} \
+        if isinstance(cards, list) and isinstance(card_lines, list) else None
+    if open_nums is None and cards_by_id is None:
+        return cases
+
+    def mark(c):
+        if not isinstance(c, dict):
+            return c
+        issue = c.get("issue")
+        if isinstance(issue, int) and not isinstance(issue, bool) and issue > 0:
+            if open_nums is not None and issue not in open_nums:
+                return {**c, "closed": True}
+            return c
+        cid = c.get("card")
+        if cards_by_id is not None and isinstance(cid, str) and cid.strip():
+            entry = cards_by_id.get(cid.strip())
+            if entry is None:
+                return {**c, "closed": True}
+            found = fixlist([], "", "", entry["id"], card_lines, [entry], [])
+            if not (found and found[0].get("state") == "open"):
+                return {**c, "closed": True}
+        return c
+
+    return [mark(c) for c in cases]
+
+
 def fulltest(f, issues=None, read_at=None, card_lines=None, cards=None):
     ft = pk(f, "test.full", "")
     p = f.path("FULLTEST")
@@ -514,31 +545,11 @@ def fulltest(f, issues=None, read_at=None, card_lines=None, cards=None):
     run_at = fromdate_or(last.get("time")) if isinstance(last, dict) else None
     list_at = fromdate_or(read_at) if read_at is not None else None
     fresh = list_at is not None and run_at is not None and list_at > run_at
-    cards_by_id = {x["id"]: x for x in cards if isinstance(x, dict) and isinstance(x.get("id"), str)} \
-        if isinstance(cards, list) and isinstance(card_lines, list) else None
-
-    def mark_closed(c):
-        if not isinstance(c, dict):
-            return c
-        issue = c.get("issue")
-        if isinstance(issue, int) and not isinstance(issue, bool) and issue > 0:
-            if open_nums is not None and fresh and issue not in open_nums:
-                return {**c, "closed": True}
-            return c
-        cid = c.get("card")
-        if cards_by_id is not None and isinstance(cid, str) and cid.strip():
-            entry = cards_by_id.get(cid.strip())
-            if entry is None:
-                return {**c, "closed": True}
-            found = fixlist([], "", "", entry["id"], card_lines, [entry], [])
-            if not (found and found[0].get("state") == "open"):
-                return {**c, "closed": True}
-        return c
-
-    if last is not None and isinstance(last.get("cases"), list) and (
-        (open_nums is not None and fresh) or cards_by_id is not None
-    ):
-        last = {**last, "cases": [mark_closed(c) for c in last["cases"]]}
+    if last is not None and isinstance(last.get("cases"), list):
+        updated = mark_cases(last["cases"], cards=cards, card_lines=card_lines,
+                             open_nums=open_nums if fresh else None)
+        if updated is not last["cases"]:
+            last = {**last, "cases": updated}
     runs = wholeruns(f.cards)
     seen = {}
 

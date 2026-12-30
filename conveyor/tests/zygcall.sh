@@ -7,11 +7,16 @@
 # and each slot a case runs on gets a Zygote, which runs fx_in and the Zygote-safe loop commands (ZYG_LOOP). A Zygote of
 # an outer run (a case that runs a runner of its own) is never this run's.
 unset CONVEYOR_ZYGOTE
-ZYG_ON=''
+ZYG_ON='' ZYG_SRC='' ZYG_DIR=''
 if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   && [ "$(bash "$SRC/lib/pack.sh" get test.shellAccel "$SRC/../.conveyor/project.json")" = true ]; then
-  . "$SRC/tools/sh-accel/load.sh"
-  ! type zygote_serve > /dev/null 2>&1 || { mkdir -p "$T/zyg" && ZYG_ON=1; }
+  . "$SRC/tools/sh-accel/load.sh" --test-cmds
+  if type zygote_serve > /dev/null 2>&1; then
+    # Keep <ZYG_DIR>/<slot>.sock.stdb within Linux's 107-byte AF_UNIX sun_path limit under long TMPDIRs.
+    if [ "${#T}" -le 88 ]; then mkdir -p "$T/zyg" && ZYG_DIR=$T/zyg
+    else ZYG_DIR=$(mktemp -d /tmp/zyg.XXXXXX); fi
+    [ -n "$ZYG_DIR" ] && ZYG_ON=1 ZYG_SRC=$SRC
+  fi
   # The python3 the slots' state daemons run (zyg_stdb), and the clock ticks a second of /proc's CPU times (zyg_ticks,
   # run_case).
   # shellcheck disable=SC2034 # ZYG_HZ is read by run_case (tests/lib.sh)
@@ -30,7 +35,7 @@ ZYG_LOOP=' run control state-dir snapshot check cards health '
 # runner. Exports its socket to the case (CONVEYOR_ZYGOTE); one that does not start says why and leaves the slot's
 # cases on the real engine.
 zyg_up() {
-  local s=$T/zyg/$SLOT_K.sock x f rc=''
+  local s=$ZYG_DIR/$SLOT_K.sock x f rc=''
   [ -n "$ZYG_ON" ] || return 0
   if ! { [ -S "$s" ] && read -r x < "$s.pid" && kill -0 "$x"; } 2>/dev/null; then
     rm -f "$s.ready" && mkfifo "$s.ready" && { exec {f}<> "$s.ready"; } || return 0
@@ -74,34 +79,78 @@ zyg_ticks() {
     ZYG_T=$((ZYG_T + a[11] + a[12] + a[13] + a[14]))
   done
 }
+# Load the preloaded engine function names for <preload dir> once per socket so colliding case functions do not
+# overwrite engine functions in zyg_loop or zyg_fx.
+declare -gA ZYG_PF=()
+ZYG_PF_SOCK=''
+zyg_load_pf() { # <preload dir>
+  local zn
+  # zyg_fx() omits ZYG_PF and ZYG_PF_SOCK from the fork's env, so a loop call inside fx_in finds them unset.
+  [ "${ZYG_PF_SOCK:-}" = "$CONVEYOR_ZYGOTE" ] && return 0
+  declare -gA ZYG_PF=()
+  while IFS= read -r zn; do [ -z "$zn" ] || ZYG_PF[$zn]=1; done < "$1/fns"
+  ZYG_PF_SOCK=$CONVEYOR_ZYGOTE
+}
 # loop's call (tests/lib.sh) in a fork of the Zygote, as a new bash would run it: the case's exported variables and
-# functions, its folder and umask, BASH_ENV sourced, the case's descriptors and process group, a $$ and command line
-# of its own, and the Zygote's state daemon (zyg_stdb).
+# functions (skipping any sharing a preloaded engine function's name so the engine wins), its folder and umask,
+# BASH_ENV sourced, the case's descriptors and process group, a $$ and command line of its own, and the Zygote's
+# state daemon (zyg_stdb).
 zyg_loop() { # <command> [<argument>...]
-  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr
-  { echo 'unset ZYG_REQ'; echo '{'; declare -px; declare -fx; echo '} 2> /dev/null'
+  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr pre='' hdr='# zyg:full' entry=$SRC/conveyor.sh zn zf=()
+  if [ "$SRC" = "${ZYG_SRC:-}" ] && [ -z "${CONVEYOR_SETUP_KEYS+x}${CONVEYOR_UNDOES+x}" ] \
+    && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] && [ -f "$CONVEYOR_ZYGOTE.preload/conveyor.sh" ]; then
+    pre=$CONVEYOR_ZYGOTE.preload hdr='# zyg:loop' entry=$pre/conveyor.sh
+    zyg_load_pf "$pre"
+  fi
+  { echo "$hdr"; echo 'unset ZYG_REQ'; echo '{'; declare -px
+    if [ -n "$pre" ]; then
+      while IFS= read -r zn; do
+        zn=${zn#declare -fx }
+        [ -z "$zn" ] || [ -n "${ZYG_PF[$zn]+x}" ] || zf+=("$zn")
+      done < <(declare -Fx)
+      [ "${#zf[@]}" = 0 ] || { declare -f "${zf[@]}"; declare -fx "${zf[@]}"; }
+    else
+      declare -fx
+    fi
+    echo '} 2> /dev/null'
     printf 'export CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q\n' "$R" "$T/$CASE/cards"; zyg_stdb; umask -p
-    printf 'cd -- %q || exit 1\n[ -z "${BASH_ENV:-}" ] || . "$BASH_ENV"\nBASH_ARGV0=%q\n. %q' "$PWD" "$SRC/conveyor.sh" "$SRC/conveyor.sh"
+    printf 'cd -- %q || exit 1\n[ -z "${BASH_ENV:-}" ] || . "$BASH_ENV"\nBASH_ARGV0=%q\n. %q' "$PWD" "$SRC/conveyor.sh" "$entry"
     printf ' %q' "$@"; echo; } > "$zq" || fail "the Zygote call's file $zq could not be written"
   zygote_call "$CONVEYOR_ZYGOTE" "$zq" bash "$SRC/conveyor.sh" "$@"; zr=$?
   rm -f "$zq"; return "$zr"
 }
 # fx_in's shell (tests/lib.sh fx_load) in a fork of the Zygote, as the subshell it stands in for: a subshell's $$, the
-# case's variables, functions (but the cases'), options, folder, umask, descriptors and process group, and the
-# Zygote's state daemon (zyg_stdb; a case that reads the state.db on disk sets CONVEYOR_STDB_DIRECT=1).
+# case's variables, functions (but the cases', and for a preloaded slot any function sharing an engine function's name so
+# the engine wins), options, folder, umask, descriptors and process group, and the Zygote's state daemon (zyg_stdb; a
+# case that reads the state.db on disk sets CONVEYOR_STDB_DIRECT=1).
 zyg_fx() { # <commands>
-  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr zn zl=() zv=() zf=()
+  if [ "$SRC" != "${ZYG_SRC:-}" ]; then ( fx_load "$1" ); return; fi
+  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr zn zl=() zv=() zf=() pre='' hdr='# zyg:full'
+  if [ -z "${CONVEYOR_SETUP_KEYS+x}${CONVEYOR_UNDOES+x}" ] && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] && [ -f "$CONVEYOR_ZYGOTE.preload/run-top.sh" ]; then
+    pre=$CONVEYOR_ZYGOTE.preload
+    hdr='# zyg:fx'
+    zyg_load_pf "$pre"
+  fi
   mapfile -t zl < <(compgen -v)
   # bash's own variables are the fork's, but BASH_ENV, the builtins' loader: without it a bash the call starts (a loop
   # command no Zygote runs) has no stdb_rpc, while it asks the slot's state daemon (zyg_stdb) through it.
   for zn in "${zl[@]}"; do
-    [[ $zn != BASH_ENV && $zn =~ ^(BASH.*|FUNCNAME|GROUPS|E?UID|PPID|SHELLOPTS|LINENO|S?RANDOM|SECONDS|EPOCH.*|HISTCMD|DIRSTACK|PIPESTATUS|SHLVL|_)$ ]] || zv+=("$zn")
+    [[ $zn != BASH_ENV && $zn =~ ^(BASH.*|FUNCNAME|GROUPS|E?UID|PPID|SHELLOPTS|LINENO|S?RANDOM|SECONDS|EPOCH.*|HISTCMD|DIRSTACK|PIPESTATUS|SHLVL|_|ZYG_PF|ZYG_PF_SOCK)$ ]] || zv+=("$zn")
   done
   mapfile -t zl < <(compgen -A function)
-  for zn in "${zl[@]}"; do [[ $zn =~ ^t_[a-z0-9]+$ ]] || zf+=("$zn"); done
-  { echo 'unset ZYG_REQ'; echo '{'; set +o; shopt -p; declare -p "${zv[@]}"; declare -f "${zf[@]}"; declare -Fx; echo '} 2> /dev/null'
+  for zn in "${zl[@]}"; do
+    [[ $zn =~ ^t_[a-z0-9]+$ ]] && continue
+    [ -z "$pre" ] || [ -z "${ZYG_PF[$zn]+x}" ] || continue
+    zf+=("$zn")
+  done
+  { echo "$hdr"; echo 'unset ZYG_REQ'; echo '{'; set +o; shopt -p; declare -p "${zv[@]}"; [ "${#zf[@]}" = 0 ] || declare -f "${zf[@]}"; declare -Fx; echo '} 2> /dev/null'
     zyg_stdb; umask -p
-    printf 'cd -- %q || exit 9\nfx_load %q\n' "$PWD" "$1"; } > "$zq" || fail "the Zygote call's file $zq could not be written"
+    if [ -n "$pre" ]; then
+      printf 'cd -- %q || exit 9\nexport CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q\n{ . %q state-dir; } > /dev/null || exit 9\nnames || exit 9\neval %q\n' \
+        "$PWD" "$R" "$T/$CASE/cards" "$pre/run-top.sh" "$1"
+    else
+      printf 'cd -- %q || exit 9\nfx_load %q\n' "$PWD" "$1"
+    fi; } > "$zq" || fail "the Zygote call's file $zq could not be written"
   zygote_call -s "$CONVEYOR_ZYGOTE" "$zq"; zr=$?
   rm -f "$zq"; return "$zr"
 }

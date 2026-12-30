@@ -612,6 +612,23 @@ class Reads(unittest.TestCase):
             write(p, json.dumps({"cards": [{"id": "t1", "was": "c0"}, {"id": "t2"}]}))
             self.assertEqual(assemble.tacards(f)["tid"], {})
 
+    def test_ftcards_missing_vs_unreadable(self):
+        """Bug caught (review E6): assemble.inputs() and acts.endedrows() duplicated the missing-vs-unreadable
+        testactions/cards.json rule; ftcards() is the single owner returning [] when absent and None when unreadable."""
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(st=d)
+            self.assertEqual(assemble.ftcards(f), [])
+            self.assertEqual(assemble.ftcards(f, {"queued": None}), [])
+            p = os.path.join(d, "testactions", "cards.json")
+            for text in ("", "[]", '{"cards": 1}', "{bad"):
+                write(p, text)
+                self.assertIsNone(assemble.ftcards(f), text)
+                self.assertIsNone(assemble.ftcards(f, {"queued": None}), text)
+            es = [{"id": "t1", "card": "c1"}]
+            write(p, json.dumps({"cards": es}))
+            self.assertEqual(assemble.ftcards(f), es)
+            self.assertEqual(assemble.ftcards(f, {"queued": es}), es)
+
 
 class EmptyRead(unittest.TestCase):
     def setUp(self):

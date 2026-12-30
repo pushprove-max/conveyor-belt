@@ -584,12 +584,16 @@
   // The weekly limit of the account the cards run on, against the weekly-limit guard of that reading's own project
   // (parts/ct-shell-rules.js weekly()).
   function weeklyBlock(m) {
-    const hp = app.partData('health'), wk = CT.weekly(hp && hp.limits, m.projects), g = wk ? wk.guard : null;
-    const old = wk && DA.oldReading(wk.readAt);
-    const el = h('div', 'pulse-block');
-    el.append(between('Weekly Claude limit used (primary)', h('span', 'ct-mono', wk ? `${wk.pct}%${g !== null ? ` / guard ${g}%` : ''}` : 'Not read')));
-    if (wk) el.append(DA.meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : old ? 'warn' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
-    if (old) el.append(between('Old reading', app.since(wk.readAt, ' ago')));
+    const el = h('div', 'pulse-block'), hp = app.partData('health'), R = window.BELT_RULES;
+    const rows = R && R.weeklyMeters ? R.weeklyMeters(m, app.partData('board'), hp, app.partData('belt')?.cards, null, window.DASH_APP.use('seat-menus', {})) : [];
+    if (!rows.length) { el.append(between('Claude weekly limit used', h('span', 'ct-mono', 'Not read'))); return el; }
+    rows.forEach((r) => {
+      const g = r.guard, old = r.readAt && DA.oldReading(r.readAt), hasWeek = num(r.pct), hasFive = !hasWeek && num(r.fiveHourPct), val = hasWeek ? r.pct : hasFive ? r.fiveHourPct : null, raw = hasWeek && num(r.rawPct) ? r.rawPct : val;
+      el.append(between(r.label, h('span', 'ct-mono', hasWeek ? `${r.pct}%${g !== null ? ` / guard ${g}%` : ''}` : hasFive ? `${r.fiveHourPct}% (5h)` : 'Not read')));
+      if (val !== null) el.append(DA.meter(val, hasWeek ? g : null, hasWeek && g !== null && raw >= g ? 'bad' : old || r.error || (hasFive && val >= 90) ? 'warn' : 'ok', `${val}% of the ${r.shortLabel} ${hasFive ? 'five-hour' : 'weekly'} limit used${hasWeek && g !== null ? `; the guard pauses at ${g}%` : ''}`));
+      if (val !== null && (old || r.error)) el.append(between('Old reading', r.readAt ? app.since(r.readAt, ' ago') : '—'));
+      if (r.error) el.append(between('Status', r.error));
+    });
     return el;
   }
   // What the host answered to the last quick pause: the note keeps it through each draw of Machine Pulse.

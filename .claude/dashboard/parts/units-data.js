@@ -73,6 +73,7 @@
     return {
       repo: board.repo, ...header(panels, board, groups),
       ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
+      weeklyMeters: window.BELT_RULES?.weeklyMeters?.(machine, primary, data('health'), data('belt')?.cards, project, window.DASH_APP?.use?.('seat-menus', {}) || {}) || null,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       pushCount: count('unpushed') ?? unknown,
       machineState: machine?.state, board, release: rows(data('release')?.records).find(r => r.repo === board.repo)?.release,

@@ -33,11 +33,9 @@ rv_lockwaits() {
   _rv_wchan "$1"
 }
 _rv_wchan() {
-  local p k w
-  for p in $(pgrep -P "$1" -x flock); do
-    w=""; [ -r "/proc/$p/wchan" ] && { IFS= read -r w < "/proc/$p/wchan" 2>/dev/null || :; }
-    [[ $w == *lock*wait* ]] && return 0
-  done
+  local k w
+  w=""; [ -r "/proc/$1/wchan" ] && { IFS= read -r w < "/proc/$1/wchan" 2>/dev/null || :; }
+  [[ $w == *lock*wait* ]] && return 0
   for k in $(pgrep -P "$1"); do _rv_wchan "$k" && return 0; done
   return 1
 }

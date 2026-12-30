@@ -878,13 +878,21 @@ labelled() {
 # repositories' issues are not asked (farstates()), and no issue has far. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (snapshot/upnext/) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
 . "$HERE/lib/benefit.sh" || exit 1
 # issuesreadput <time>: the time of a full read that found no open issue, written to ISSUESREAD (lib/paths.sh), except
-# while the kept time is after the second of the card records' last write: a read time counts only against a filed
-# line at or after it (filingnow, lib/prompts.sh; pickinputs, lib/turns.sh), and no filed line is newer than that
-# write, so a newer time frees no more. Bug: each empty read wrote a new time, and the Board's feed (watch.py
-# github_files) and snapinputs() in commands/snapshot-inputs.sh triggered a new snapshot at each poll.
+# while the kept time is after both the card records' last write and (when present) fulltest.jsonl's mtime and last
+# run time: a read time counts against filed lines (filingnow, lib/prompts.sh; pickinputs, lib/turns.sh) and against the
+# last full-suite run (parts.fulltest(), pylib/snapshot/parts.py). Skipping an empty read before a newer fulltest.jsonl
+# left a closed fix issue showing open on an idle project.
 issuesreadput() {
-  local k m
-  k=$(issuesreadat) && m=$(p_stat "$STATE") && m=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${m#* }") && [[ $k > $m ]] && return 0
+  local k m fm lt
+  if k=$(issuesreadat) && m=$(p_stat "$STATE") && m=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${m#* }"); then
+    if [ -e "$FULLTEST" ]; then
+      fm=$(p_stat "$FULLTEST") && fm=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${fm#* }") || fm=''
+      lt=$(tail -n 1 "$FULLTEST" 2>/dev/null | jq -r '.time | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' 2>/dev/null) || lt=''
+      [ -n "$fm" ] && [[ $fm > $m ]] && m=$fm
+      [ -n "$lt" ] && [[ $lt > $m ]] && m=$lt
+    fi
+    { [ ! -e "$FULLTEST" ] || [ -n "$fm" ]; } && [[ $k > $m ]] && return 0
+  fi
   { printf '{"readAt":"%s"}\n' "$1" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null
 }
 openissues() { # <json fields> [gh issue list arguments]

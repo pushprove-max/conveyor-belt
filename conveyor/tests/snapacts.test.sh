@@ -376,3 +376,97 @@ t_snapnotebelt() {
   jq -e --arg a "$a" --arg b "$b" '([.needsYou.blocked[].card] | index($a) != null) and ([.belt[].card] == [$b])' <<<"$s" > /dev/null \
     || fail "noted blocked card $a was left on .belt or missing from .needsYou.blocked: $(jq -c '{belt: [.belt[].card], blocked: [.needsYou.blocked[].card]}' <<<"$s")"
 }
+
+# Bug it catches (review F1 / E1): on a kept live snapshot read, shutting an issue-free Tests page fix card (either
+# removing an unpicked card from testactions/cards.json or closing a picked card in cards.jsonl) left
+# fullTest.last.cases without closed:true, so Push & Checks kept claiming Conveyor was fixing the failure.
+t_snapftclosed() {
+  local s now unpicked=c20261229T000001-belt-0 picked=c20261229T000002-belt-0 run=c20261229T000003-belt-0 open=c20261229T000004-belt-0
+  setup '[]'
+  mkdir -p "$ST/testactions"
+  jq -cn --arg u "$unpicked" --arg p "$picked" --arg r "$run" --arg o "$open" \
+    '{cards: [{id:$u, card:null}, {id:$p, card:$r}, {id:$o, card:null}]}' > "$ST/testactions/cards.json"
+  keptline "$run" 0 picked 2026-12-29T00:00:00Z '{"testFile":"p.test.sh"}'
+  keptline "$run" 0 worktree 2026-12-29T00:00:01Z '{"pid":4242,"started":"Tue Dec 29 00:00:01 2026"}'
+  keptline "$run" 0 blocked 2026-12-29T00:00:02Z '{"reason":"failed"}'
+  keptsnap "$(jq -cn --arg u "$unpicked" --arg p "$picked" --arg o "$open" '
+    {fullTest:{command:true,last:{kind:"run",state:"failed",time:"2026-12-29T00:00:00Z",cases:[
+      {case:"u",verdict:"fix",issue:null,card:$u},
+      {case:"p",verdict:"fix",issue:null,card:$p},
+      {case:"o",verdict:"fix",issue:null,card:$o},
+      {case:"i",verdict:"fix",issue:42}
+    ]}},needsYou:{blocked:[],waiting:[],heldCards:[],covered:[]},belt:[],health:{}}')"
+  cp -p "$ST/snapshot.json" "$ST/snapshot.live.json" || fail "could not copy kept live snapshot"
+  snapback
+  # Shut the unpicked card: updates testactions/cards.json without touching cards.jsonl.
+  loop shut "$unpicked" >/dev/null || fail "shut unpicked failed"
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read after unpicked shut failed"
+  jq -e '[.fullTest.last.cases[] | {case, closed: (.closed // false)}]
+    == [{case:"u",closed:true},{case:"p",closed:false},{case:"o",closed:false},{case:"i",closed:false}]' <<<"$s" >/dev/null \
+    || fail "kept snapshot did not mark shut unpicked card closed: $(jq -c '.fullTest.last.cases' <<<"$s")"
+  # Shut the picked card: writes a closed line for $run in cards.jsonl while $picked stays in cards.json.
+  now=$(utcat "$EPOCHSECONDS")
+  keptline "$run" 0 closed "$now" '{"reason":"shut by the owner"}'
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read after picked shut failed"
+  jq -e '[.fullTest.last.cases[] | {case, closed: (.closed // false)}]
+    == [{case:"u",closed:true},{case:"p",closed:true},{case:"o",closed:false},{case:"i",closed:false}]' <<<"$s" >/dev/null \
+    || fail "kept snapshot did not mark shut picked card closed: $(jq -c '.fullTest.last.cases' <<<"$s")"
+  # Bug it catches (review E1): a card that landed and pushed before the next kept read has pushed as its last step in
+  # recordsNow().ended, so the kept snapshot must use fixlist() over all landing lines and still mark it closed.
+  local landrun=c20261229T000005-belt-0 sha
+  sha=$(git -C "$R" rev-parse HEAD)
+  jq -cn --arg p "$picked" --arg r "$run" --arg o "$open" --arg l "$landrun" \
+    '{cards: [{id:$p, card:$r}, {id:$o, card:$l}]}' > "$ST/testactions/cards.json"
+  touch -r "$ST/snapshot.live.json" "$ST/testactions/cards.json"
+  keptline "$landrun" 0 picked 2026-12-29T00:00:00Z '{"testFile":"o.test.sh"}'
+  keptline "$landrun" 0 landed "$now" "$(jq -cn --arg s "$sha" '{sha:$s}')"
+  keptline "$landrun" 0 pushed "$now" "$(jq -cn --arg s "$sha" '{sha:$s}')"
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read after landed+pushed failed"
+  jq -e '[.fullTest.last.cases[] | {case, closed: (.closed // false)}]
+    == [{case:"u",closed:true},{case:"p",closed:true},{case:"o",closed:true},{case:"i",closed:false}]' <<<"$s" >/dev/null \
+    || fail "kept snapshot lost landing after push: $(jq -c '.fullTest.last.cases' <<<"$s")"
+}
+
+# Bug it catches (review F2 / E2 / E7 / E8): with no Git remote, pushes() and views.sh walked all of main (or
+# compared against a stale saved pushed commit that still resolved locally), reporting commits ahead instead of null;
+# removing origin via git config alone missed snapactskey()'s cache; and dropping the saved pushed commit from the
+# exclusion walk put already-pushed cards back under health.unpushed.
+t_snapnoremote() {
+  local sha sha2 now pushed_card=c20261229T000010-belt-1 unpushed_card=c20261229T000011-belt-2 s
+  setup '[]'
+  sha=$(git -C "$R" rev-parse HEAD)
+  now=$(utcat "$EPOCHSECONDS")
+  printf '%s origin main\n' "$sha" > "$ST/pushed"
+  git -C "$R" update-ref refs/remotes/origin/main "$sha" || fail "could not set origin/main"
+  keptline "$pushed_card" 1 landed "$now" "$(jq -cn --arg s "$sha" '{sha:$s,product:true}')"
+  keptline "$pushed_card" 1 pushed "$now" "$(jq -cn --arg s "$sha" '{sha:$s}')"
+  git -C "$R" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m ahead || fail "could not commit ahead"
+  sha2=$(git -C "$R" rev-parse HEAD)
+  keptline "$unpushed_card" 2 landed "$now" "$(jq -cn --arg s "$sha2" '{sha:$s,product:true}')"
+  jq -cn --arg t "$now" --arg sha "$sha2" '{time:$t,ok:false,started:true,main:$sha,ahead:5}' > "$ST/pushlast"
+  # Populate kept cache while origin exists (no push running): ahead is 1 and only $unpushed_card waits for a push.
+  keptsnap '{"needsYou":{"blocked":[],"waiting":[],"heldCards":[],"covered":[]},"belt":[],"health":{"loop":true,"state":"running","only":null,"unpushed":[]}}'
+  cp -p "$ST/snapshot.json" "$ST/snapshot.live.json" || fail "could not copy kept live snapshot"
+  snapback
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read with origin failed"
+  jq -e --arg u "$unpushed_card" '.health | .ahead == 1 and ([.unpushed[].card] == [$u])' <<<"$s" >/dev/null \
+    || fail "kept snapshot with origin did not report ahead=1 and only unpushed card: $(jq -c '.health | {ahead, unpushed}' <<<"$s")"
+  # E7: remove origin via git config only (refs and state files stay unchanged); kept cache must miss and return ahead=null.
+  git -C "$R" config --remove-section remote.origin || fail "could not remove remote.origin config"
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read after config-only remote removal failed"
+  jq -e --arg u "$unpushed_card" '.health | .ahead == null and .pushLast.ahead == null and ([.unpushed[].card] == [$u])' <<<"$s" >/dev/null \
+    || fail "kept snapshot after config-only remote removal kept cached ahead or lost pushed exclusion: $(jq -c '.health | {ahead, pushLast, unpushed}' <<<"$s")"
+  # E8: with origin/main ref also removed and a push running, fresh, kept, and shell readers must report ahead=null
+  # while still excluding the already-pushed $pushed_card from unpushed.
+  git -C "$R" update-ref -d refs/remotes/origin/main 2>/dev/null || :
+  jq -cn --argjson pid "$$" --arg t "$now" --arg sha "$sha2" '{pid:$pid,since:$t,started:$t,sha:$sha,stage:"tests"}' > "$ST/pushing"
+  s=$(loop snapshot --live --fresh) || fail "fresh snapshot failed"
+  jq -e --arg u "$unpushed_card" '.health | .ahead == null and .pushing.ahead == null and .pushLast.ahead == null and ([.unpushed[].card] == [$u])' <<<"$s" >/dev/null \
+    || fail "fresh snapshot reported ahead count or put pushed card back in unpushed: $(jq -c '.health | {ahead, pushing, pushLast, unpushed}' <<<"$s")"
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept snapshot failed"
+  jq -e --arg u "$unpushed_card" '.health | .ahead == null and .pushing.ahead == null and .pushLast.ahead == null and ([.unpushed[].card] == [$u])' <<<"$s" >/dev/null \
+    || fail "kept snapshot reported ahead count or put pushed card back in unpushed: $(jq -c '.health | {ahead, pushing, pushLast, unpushed}' <<<"$s")"
+  s=$(loop health) || fail "loop health failed"
+  jq -e --arg u "$unpushed_card" '.ahead == null and .pushing.ahead == null and .pushLast.ahead == null and ([.unpushed[].card] == [$u])' <<<"$s" >/dev/null \
+    || fail "shell health reader reported ahead count or put pushed card back in unpushed: $(jq -c '{ahead, pushing, pushLast, unpushed}' <<<"$s")"
+}

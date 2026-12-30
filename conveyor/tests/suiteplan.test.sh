@@ -50,85 +50,249 @@ spseed() { # <id> <card body>
     > "$ST/testactions/$1.json" || fail "seed suite-plan record $1"
 }
 
-# Bug it catches (#4518): suite-plan file accepted Done-when items that ask a sandboxed build session to measure CPU
-# or time figures, bound whole-suite completion time, or write a note on an issue (this/the or numbered, both with
-# rules.testissues=false for no-issue #0 cards and with rules.testissues=true for GitHub issues, plus --edit), so cards
-# blocked on every retry.
-t_spdwrefuse() {
-  local out rc item='record the CPU seconds before and after in this issue'
-  local tonly='measure wall time before and after the change'
-  local ionly='post the result in this issue'
-  local bound='The whole suite finishes within 5 minutes.'
-  local bound2='The full suite completes in <= 5 min.'
-  local numissue='Post the result on issue #4518.'
-  local numissue2='Comment on issue 4518 with the result.'
-  local numissue3='Update issue #0.'
-  tasetup
-  spseed 0000000000a1 $'## Cause\nSlow\n\n## Done when\n- '"$item"
-  spseed 0000000000a2 $'## Cause\nSlow\n\n## Done when\n- '"$tonly"
-  spseed 0000000000a3 $'## Cause\nSlow\n\n## Done when\n- '"$ionly"
-  spseed 0000000000a4 $'## Cause\nSlow\n\n## Done when\n- The helper skips duplicate work.'
-  spseed 0000000000a5 $'## Cause\nSlow\n\n## Done when\n- '"$bound"
-  spseed 0000000000a6 $'## Cause\nSlow\n\n## Done when\n- '"$bound2"
-  spseed 0000000000a7 $'## Cause\nSlow\n\n## Done when\n- '"$numissue"
-  spseed 0000000000a8 $'## Cause\nSlow\n\n## Done when\n- '"$numissue2"
-  spseed 0000000000a9 $'## Cause\nSlow\n\n## Done when\n- '"$numissue3"
-  # No-issue card path (rules.testissues=false), matching the #0 cards that blocked.
-  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
-  out=$(loop suite-plan file 0000000000a1 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$item"* && $out == *"; nothing filed" ]] \
-    || fail "rules.testissues=false did not refuse '$item' naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a2 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$tonly"* && $out == *"; nothing filed" ]] \
-    || fail "time-only item was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a3 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$ionly"* && $out == *"; nothing filed" ]] \
-    || fail "issue-note-only item was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a5 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$bound"* && $out == *"; nothing filed" ]] \
-    || fail "whole-suite bound '$bound' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a6 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$bound2"* && $out == *"; nothing filed" ]] \
-    || fail "whole-suite bound '$bound2' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a7 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$numissue"* && $out == *"; nothing filed" ]] \
-    || fail "numbered-issue request '$numissue' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a8 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$numissue2"* && $out == *"; nothing filed" ]] \
-    || fail "numbered-issue request '$numissue2' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a9 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$numissue3"* && $out == *"; nothing filed" ]] \
-    || fail "numbered-issue request '$numissue3' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a4 --edit 1 "Plan card" $'## Cause\nSlow\n\n## Done when\n- '"$item" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$item"* && $out == *"; nothing filed" ]] \
-    || fail "--edit with '$item' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a4 --edit 1 "Plan card" $'## Cause\nSlow\n\n## Done when\n- '"$bound" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$bound"* && $out == *"; nothing filed" ]] \
-    || fail "--edit with '$bound' was not refused naming it (rc=$rc): $out"
-  out=$(loop suite-plan file 0000000000a4 --edit 1 "Plan card" $'## Cause\nSlow\n\n## Done when\n- '"$numissue" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$numissue"* && $out == *"; nothing filed" ]] \
-    || fail "--edit with '$numissue' was not refused naming it (rc=$rc): $out"
-  [ ! -s "$STUB/filed" ] && [ ! -s "$(nicards)" ] \
-    || fail "refused suite-plan file filed an issue or queued a card"
-  # GitHub issue path (rules.testissues=true).
-  loop control rules testissues=on > /dev/null || fail "control rules testissues=on"
-  out=$(loop suite-plan file 0000000000a1 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"$item"* && $out == *"; nothing filed" ]] \
-    || fail "rules.testissues=true did not refuse '$item' naming it (rc=$rc): $out"
-  [ ! -s "$STUB/filed" ] || fail "refused rules.testissues=true plan filed a GitHub issue"
+SP_CPU='The four files pass, and the card reports their CPU seconds before and after.'
+SP_KEEP='The helper skips duplicate work.'
+SP_FALLBACK='The change does what the text above says, and its test files pass.'
+SP_NOTE='The build session does not answer these items, because the engine compares the next whole suite run with the plan.'
+SP_ITEM='record the CPU seconds before and after in this issue'
+SP_TONLY='measure wall time before and after the change'
+SP_BOUND='The whole suite finishes within 5 minutes.'
+SP_NUMISSUE='Post the result on issue #4518.'
+
+spfiledbody() { # <id>
+  jq -r --arg ref "$(jq -r '.filed["1"]' "$ST/testactions/$1.json")" '.cards[] | select(.id == $ref) | .body' "$(nicards)"
 }
 
-# Bug it catches (#4518): overly broad proof checks in suite-plan file would block valid cards whose Done-when items
-# are about the change and its tests, including near-miss words like "one time", "30 seconds", "issue number", "Faster",
-# or tests checking that a report displays CPU seconds from a fixture.
-t_spdwallow() {
-  local out
+# Bug it catches (#4522, replacing #4518's refusal): suite-plan file refused a card with a CPU item (rules.testissues=false).
+t_spdwmovemix() {
+  local out rc body
   tasetup
-  spseed 0000000000b1 $'## Cause\nSlow\n\n## Done when\n- A test runs 3 files and starts the worker one time.\n- The test timeout is 30 seconds.\n- The suite timeout is 5 minutes.\n- A retry records the issue number in the log file.\n- The test reports an error when timeout exceeds 5 seconds.\n- A test checks that the report displays CPU seconds from a fixture.\n- A test checks that the drawer renders recorded CPU figures saved from a fixture.\n- Faster'
+  spseed 0000000000a1 $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n- '"$SP_KEEP"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a1 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "D1 card was not filed with moved count (rc=$rc): $out"
+  body=$(spfiledbody 0000000000a1)
+  [[ $body == *"## Done when"$'\n'"- $SP_KEEP"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "D1 body did not move item cleanly: $body"
+  [[ ${body%%## Measured by Conveyor*} != *"$SP_CPU"* ]] \
+    || fail "D1 item remained in ## Done when: $body"
+}
+
+# Bug it catches (#4522): moving the only Done-when item left ## Done when empty instead of keeping the placeholder item.
+t_spdwmovesingle() {
+  local out rc body
+  tasetup
+  spseed 0000000000a2 $'## Cause\nSlow\n\n## Done when\n- '"$SP_ITEM"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a2 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "D2 single-item card failed (rc=$rc): $out"
+  body=$(spfiledbody 0000000000a2)
+  [[ $body == *"## Done when"$'\n'"- $SP_FALLBACK"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_ITEM" ]] \
+    || fail "D2 single-item body wrong: $body"
+}
+
+# Bug it catches (#4522): moving every item of a multi-item card left ## Done when empty instead of keeping the placeholder item.
+t_spdwmoveall() {
+  local out rc body
+  tasetup
+  spseed 0000000000a3 $'## Cause\nSlow\n\n## Done when\n- '"$SP_TONLY"$'\n- '"$SP_BOUND"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a3 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 2 items to ## Measured by Conveyor"* ]] \
+    || fail "D2 two-item card failed (rc=$rc): $out"
+  body=$(spfiledbody 0000000000a3)
+  [[ $body == *"## Done when"$'\n'"- $SP_FALLBACK"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_TONLY"$'\n'"- $SP_BOUND" ]] \
+    || fail "D2 two-item body wrong: $body"
+}
+
+# Bug it catches (#4522): ## Measured by Conveyor must be appended at the end of the body, after trailing sections like ## Files.
+t_spdwmoveend() {
+  local out rc body
+  tasetup
+  spseed 0000000000a5 $'## Cause\nSlow\n\n## Done when\n- '"$SP_NUMISSUE"$'\n- '"$SP_KEEP"$'\n\n## Files\n- a.test.sh'
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a5 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with trailing section failed (rc=$rc): $out"
+  body=$(spfiledbody 0000000000a5)
+  [[ $body == *"## Files"$'\n'"- a.test.sh"$'\n\n'"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_NUMISSUE" ]] \
+    || fail "## Measured by Conveyor was not placed at the end: $body"
+}
+
+# Bug it catches (#4522): moving a parent bullet left its indented sub-bullets behind in ## Done when.
+t_spdwmovesub() {
+  local out rc body
+  tasetup
+  spseed 0000000000a6 $'## Cause\nSlow\n\n## Done when\n- '"$SP_TONLY"$':\n  - before run\n  - after run\n- '"$SP_KEEP"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a6 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "multi-line bullet card failed (rc=$rc): $out"
+  body=$(spfiledbody 0000000000a6)
+  [[ $body == *"## Done when"$'\n'"- $SP_KEEP"* && ${body%%## Measured by Conveyor*} != *"before run"* && $body == *"- $SP_TONLY:"$'\n'"  - before run"$'\n'"  - after run" ]] \
+    || fail "indented sub-bullets did not move with parent: $body"
+}
+
+# Bug it catches (#4522): --edit did not apply the move or altered the saved suite-plan record.
+t_spdwmoveedit() {
+  local out rc body
+  tasetup
+  spseed 0000000000a4 $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a4 --edit 1 "Plan card" $'## Cause\nSlow\n\n## Done when\n- '"$SP_ITEM" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "--edit card failed (rc=$rc): $out"
+  body=$(spfiledbody 0000000000a4)
+  [[ $body == *"## Done when"$'\n'"- $SP_FALLBACK"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_ITEM" ]] \
+    || fail "--edit body wrong: $body"
+  [ "$(jq -r '.cards[0].body' "$ST/testactions/0000000000a4.json")" = $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP" ] \
+    || fail "--edit modified the saved record"
+}
+
+# Bug it catches (#4522): multi-card plans must print one line with the total moved count.
+t_spdwmovemulti() {
+  local out rc
+  tasetup
+  mkdir -p "$ST/testactions"
+  jq -cn --arg cpu "$SP_CPU" --arg keep "$SP_KEEP" --arg tonly "$SP_TONLY" --arg bound "$SP_BOUND" \
+    '{id: "0000000000a7", action: "suite-plan", state: "done", cards: [
+      {n: 1, wave: 1, depends: [], title: "Card 1", body: ("## Cause\nSlow\n\n## Done when\n- " + $cpu + "\n- " + $keep)},
+      {n: 2, wave: 1, depends: [], title: "Card 2", body: ("## Cause\nSlow\n\n## Done when\n- " + $tonly + "\n- " + $bound)}
+    ]}' > "$ST/testactions/0000000000a7.json" || fail "seed multi-card plan"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000a7 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(grep -c '^Moved ' <<<"$out")" = 1 ] && [[ $out == *"Moved 3 items to ## Measured by Conveyor"* ]] \
+    || fail "multi-card plan did not print one total moved line (rc=$rc): $out"
+}
+
+# Bug it catches (#4522): GitHub issue filing (rules.testissues=true) refused instead of moving the CPU item.
+t_spdwmoveissue() {
+  local out rc body
+  tasetup
+  spseed 0000000000a1 $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000a1 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "rules.testissues=true card failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ $body == *"## Done when"$'\n'"- $SP_KEEP"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "rules.testissues=true body did not move item cleanly: $body"
+}
+
+# Bug it catches (#4522 E1): a top-level fenced block after a moved item lost its opener and content, leaving the
+# closing ~~~ behind to hide the remaining Done-when item and fail GitHub's form check.
+t_spdwmovefence() {
+  local out rc body
+  tasetup
+  spseed 0000000000a8 $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000a8 --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n\n~~~text\nexample\n~~~\n- '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with top-level fence after moved item failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%## Measured by Conveyor*} == *$'~~~text\nexample\n~~~\n- '"$SP_KEEP"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "top-level fence was broken during move: $body"
+}
+
+# Bug it catches (#4522 E1): an indented fenced block inside a moved item must move whole, including its closing fence.
+t_spdwmoveindfence() {
+  local out rc body
+  tasetup
+  spseed 0000000000a9 $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n  ~~~text\n  example\n  ~~~\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000a9 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with indented fence inside moved item failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%## Measured by Conveyor*} != *"~~~"* \
+    && $body == *"## Done when"$'\n'"- $SP_KEEP"* \
+    && $body == *"- $SP_CPU"$'\n'"  ~~~text"$'\n'"  example"$'\n'"  ~~~" ]] \
+    || fail "indented fence did not move whole with its item: $body"
+}
+
+# Bug it catches (#4522 E2): moving the only `-` bullet when a `*` bullet remained skipped the placeholder and
+# caused GitHub filing to fail issueform().
+t_spdwmovedash() {
+  local out rc body
+  tasetup
+  spseed 0000000000aa $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000aa --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n* '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card leaving only * bullet failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%## Measured by Conveyor*} == *"## Done when"$'\n'"- $SP_FALLBACK"$'\n'"* $SP_KEEP"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "missing - placeholder when only * bullet remained: $body"
+}
+
+# Bug it catches (#4522 E2): moving the only `-` bullet before a ### heading when another `-` bullet sat after ###
+# skipped the placeholder and caused GitHub filing to fail issueform().
+t_spdwmoveheading() {
+  local out rc body
+  tasetup
+  spseed 0000000000ab $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ab --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n\n### Notes\n- '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card leaving only post-### bullet failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%### Notes*} == *"## Done when"$'\n'"- $SP_FALLBACK"* \
+    && $body == *"### Notes"$'\n'"- $SP_KEEP"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "missing - placeholder before ### heading: $body"
+}
+
+# Bug it catches (follow-up F1 / #4522 E2): hasdash() counted a blank `- <NBSP>` line as a remaining bullet,
+# skipping the placeholder before ### Notes so GitHub filing rejected the rewritten body.
+t_spdwmovenbsp() {
+  local out rc body nbsp=$'\xc2\xa0'
+  tasetup
+  spseed 0000000000ac $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ac --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n- '"$nbsp"$'\n\n### Notes\n* '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with blank NBSP dash before ### Notes failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%### Notes*} == *"## Done when"$'\n'"- $SP_FALLBACK"* \
+    && $body == *"### Notes"$'\n'"* $SP_KEEP"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "missing - placeholder when only blank NBSP dash remained before ### Notes: $body"
+}
+
+# Bug it catches (follow-up F2 / #4522): appending ## Measured by Conveyor after an unclosed top-level fence
+# trapped the heading and moved items inside the code block.
+t_spdwmoveunclosed() {
+  local out rc body uf
+  tasetup
+  spseed 0000000000ad $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ad --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n- '"$SP_KEEP"$'\n\n## Notes\n~~~text\nexample' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card ending with unclosed fence failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  uf=$(printf '%s' "$body" | python3 -I -S "$SRC/pylib/fences.py" 0 "") \
+    || fail "fence reader refused rewritten body: $uf"
+  [[ $body == *$'~~~text\nexample\n~~~\n\n## Measured by Conveyor\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" \
+    && $uf == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU"* ]] \
+    || fail "moved section fell inside the unclosed fence: $body"
+}
+
+# Bug it catches (#4518, #4522): overly broad proof checks in suite-plan file would move valid items that are about
+# the change and its tests, changing a plan body that has no bad items.
+t_spdwallow() {
+  local out want body
+  want=$'## Cause\nSlow\n\n## Done when\n- A test runs 3 files and starts the worker one time.\n- The test timeout is 30 seconds.\n- The suite timeout is 5 minutes.\n- A retry records the issue number in the log file.\n- The test reports an error when timeout exceeds 5 seconds.\n- A test checks that the report displays CPU seconds from a fixture.\n- A test checks that the drawer renders recorded CPU figures saved from a fixture.\n- Faster'
+  tasetup
+  spseed 0000000000b1 "$want"
   out=$(loop suite-plan file 0000000000b1 2>&1) \
     || fail "valid suite-plan card was refused: $out"
   [ -s "$STUB/filed" ] && jq -e '.filed["1"]' "$ST/testactions/0000000000b1.json" > /dev/null \
     || fail "valid suite-plan card was not filed and recorded: $out"
+  [[ $out != *"Moved "* ]] || fail "plan with no bad items printed a moved line: $out"
+  body=$(jq -r '.body' "$STUB/filed")
+  [ "$body" = "$want" ] || fail "plan with no bad items had its text changed: $body"
 }
 
 # Bug it catches (#4518): SPASK omitted what a sandboxed build session can prove, so the planner kept writing

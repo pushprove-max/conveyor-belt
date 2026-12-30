@@ -3,8 +3,10 @@
 # fnclash.sh <file>...: each function name the shell files define at the top level more than once, in two files or
 # twice in one, one line each, `<name>: <file> <file>...` (file names without their folder, a file once per
 # definition), sorted; exit 1 when there is one, 2 when a file
-# cannot be read. The engine's test runner (conveyor.test.sh) loads lib.sh and every tests/*.test.sh into one shell, so
-# a second definition of a name replaces the first, and the cases of the first file run the other file's function.
+# cannot be read. The engine's test runner (conveyor.test.sh) clears each file's helpers before loading the next
+# (`case_fns_clear`) and gives each case its own file's snapshot (`run_case`), but duplicate `t_<case>` names still
+# collide in `CASE_FILE_IDX` and `$T/casefns/t/`, and a duplicate helper name can still clash with shared setup or
+# runner functions (`CASE_KEEP_FN`).
 # A case defined twice in one file runs once, as its second, and the runner counts one case more than it runs, so a
 # run of every case is not taken for a whole-suite run (releasefixes.test.sh's t_relfixesstopped, ff95d35c2).
 # The body of a heredoc is a script written to a file, not a definition of the shell, and is skipped. A comment line

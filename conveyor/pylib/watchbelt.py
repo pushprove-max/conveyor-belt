@@ -4,10 +4,10 @@ import json
 import os
 import time
 
-from .rowsview import ENDS, START_STEP
+from .rowsview import ENDS, START_STEP, _name
 from .schema import load
 
-KEYS = ('card', 'issue', 'title', 'cardKind', 'lane', 'pickedAt', 'step', 'stepAt', 'entry', 'mainRed')
+KEYS = ('card', 'issue', 'name', 'title', 'cardKind', 'lane', 'pickedAt', 'step', 'stepAt', 'entry', 'mainRed')
 
 
 def next_step(line, current):
@@ -64,7 +64,7 @@ class Belt:
             return self.rows.pop(card, None) is not None
         if step == 'picked':
             row = {k: line.get(k) for k in KEYS}
-            row.update(pickedAt=line['time'], step='brief', stepAt=line['time'])
+            row.update(name=_name(line), pickedAt=line['time'], step='brief', stepAt=line['time'])
             self.rows[card] = row
             return True
         if card not in self.rows:
@@ -95,7 +95,7 @@ class Belt:
                     load(line)
                     self.due |= self.apply(line)
                     if self.during is not None:
-                        self.during.append({k: line[k] for k in (*KEYS, 'time', 'of', 'result', 'before') if k in line})
+                        self.during.append({k: line[k] for k in (*KEYS, 'testFile', 'noIssue', 'branch', 'time', 'of', 'result', 'before') if k in line})
                 except (ValueError, TypeError, KeyError) as e:
                     send('error', error=f'cards.jsonl at byte {self.offset}: {e}')
                 self.offset += len(raw)

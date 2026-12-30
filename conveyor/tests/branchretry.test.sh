@@ -75,7 +75,7 @@ EOF
   exec {a}<> "$s/at" {g}<> "$s/go"
   BL_S=$s BL_ST=$ST BL_C=$BRC BL_PY=$(command -v python3) PATH=$s/bin:$PATH loop retry "$BRC" > "$s/retry.out" 2>&1 & p=$!
   if read -r -t 60 _ <&"$a"; then
-    fx_in "p=\$(BL_S=$(printf %q "$s") BL_FLOCK=$(printf %q "$(command -v flock)") PATH=$(printf %q "$s/fbin"):\$PATH pick '' '' '[]'); echo \"rc \$? picked \${p:-nothing}\""
+    fx_in "p=\$(BL_S=$(printf %q "$s") BL_FLOCK=$(printf %q "$(type -P flock)") PATH=$(printf %q "$s/fbin"):\$PATH pick '' '' '[]'); echo \"rc \$? picked \${p:-nothing}\""
   else echo "retry never came between the entry and the move of the blocked line" > "$s/run.out"; fi
   echo go >&"$g"; wait "$p"; rc=$?; exec {a}>&- {g}>&-
   [ "$rc" = 0 ] || fail "retry $BRC of the blocked land-branch card failed: $(cat "$s/retry.out")"

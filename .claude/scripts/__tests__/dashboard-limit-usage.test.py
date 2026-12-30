@@ -87,14 +87,15 @@ class UsageHistory(unittest.TestCase):
                                          "seven_day": {"utilization": 42, "resets_at": limit.iso(now + limit.DAY)}}))
             os.utime(usage, (now, now))
             projects = str(Path(tmp) / "projects")
-            limit.build("fresh", usage, now, str(cache), projects)
-            limit.build("stale", usage, now + 1, str(cache), projects)
-            history = cache / "limit-5h-history.jsonl"
-            self.assertEqual(json.loads(history.read_text()),
-                             {"at": limit.iso(now), "pct": 0, "resetsAt": reset, "folder": "one"})
-            usage.write_text(json.dumps({"five_hour": {**five, "utilization": 12}}))
-            os.utime(usage, (now, now))
-            limit.build("fresh", usage, now + 2, str(cache), projects)
+            with mock.patch.object(limit._requests, "antigravity", return_value=None):
+                limit.build("fresh", usage, now, str(cache), projects)
+                limit.build("stale", usage, now + 1, str(cache), projects)
+                history = cache / "limit-5h-history.jsonl"
+                self.assertEqual(json.loads(history.read_text()),
+                                 {"at": limit.iso(now), "pct": 0, "resetsAt": reset, "folder": "one"})
+                usage.write_text(json.dumps({"five_hour": {**five, "utilization": 12}}))
+                os.utime(usage, (now, now))
+                limit.build("fresh", usage, now + 2, str(cache), projects)
             self.assertEqual(limit.read_five_hour_history(history), [(now, 12, now + 3600)])
             self.assertEqual(limit.read_five_hour_history(history, "one"), [(now, 0, now + 3600)])
             self.assertEqual(json.loads((cache / "limit-history.jsonl").read_text()),
@@ -138,7 +139,8 @@ def _codex_limit_line(at, used, resets_at):
 
 def _run_build(status, usage, now, cache, projects, sessions=None, roots=None, env=None):
     buf = io.StringIO()
-    with mock.patch.dict(os.environ, env or {}, clear=False), redirect_stdout(buf):
+    with mock.patch.dict(os.environ, env or {}, clear=False), \
+            mock.patch.object(limit._requests, "antigravity", return_value=None), redirect_stdout(buf):
         rc = limit.build(status, str(usage), now, str(cache), str(projects),
                          str(sessions) if sessions is not None else None, roots)
     return rc, json.loads(buf.getvalue())
@@ -206,6 +208,31 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual((out["codex"]["usedPct"], out["codex"]["readAt"]), (10, cx["readAt"]))
             self.assertEqual((out["usedPct"], out["readAt"]), (61, row["readAt"]))
+
+    def test_accounts_keeps_local_401_error_when_host_reading_is_newer(self):
+        # Bug it catches (#4510 E9): a newer host reading replaced kept before copying the Board machine's HTTP 401 error.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = MIDWEEK_NOW
+            cache_dir = root / "cache"
+            cache_dir.mkdir()
+            folder = str(root / ".claude")
+            (root / ".claude").mkdir()
+            email = "shared@example.com"
+            (root / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": email}}))
+            host_body = {"seven_day": {"utilization": 68, "resets_at": limit.iso(now + limit.DAY)}}
+            local_kept = {"at": now - 120, "next": now + 180, "body": host_body, "bodyAt": now - 600, "error": "HTTP 401"}
+            with mock.patch.dict(os.environ, {"HOME": tmp, "XDG_CONFIG_HOME": str(root / "xdg")}), \
+                 mock.patch.object(limit._usage, "config_folders", return_value=[(folder, str(root / ".claude.json"))]), \
+                 mock.patch.object(limit._usage, "active_folder", return_value={"folder": folder, "email": email}), \
+                 mock.patch.object(limit._usage, "foreman_sessions", return_value=set()), \
+                 mock.patch.object(limit._usage, "collected_usage", return_value={"claude": {email: {"body": host_body, "bodyAt": now - 30}}}), \
+                 mock.patch.object(limit._usage, "account_cache", return_value=(str(cache_dir / "a.json"), local_kept)), \
+                 mock.patch.object(limit._usage, "account_reading", return_value=local_kept):
+                rows = limit._usage.accounts(str(cache_dir), now)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["usedPct"], 68)
+            self.assertEqual(rows[0]["error"], "HTTP 401")
 
     def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):

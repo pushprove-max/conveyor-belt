@@ -17,13 +17,23 @@ pc3_setup_github() { # -> sets PA_URL, PA_HOST, PA_MACH, PA_JOBS, PA_BIN, PC3_GH
   pc_write_github_stub "$PA_BIN" "$PC3_GH_ST"
 }
 
+pc3_answers_github() { # <ans_file> <tracker_json|empty>
+  jq -n --arg tr "$2" '{
+    setupArgs: ["--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]
+  } + (if $tr != "" then {tracker: ($tr | fromjson)} else {} end)' > "$1"
+}
+
+pc3_check_github() { # <ans_file> <name> <tracker_json|empty>
+  local ans=$1 name=$2 tracker_json=$3
+  pc3_answers_github "$ans" "$tracker_json"
+  pa_check_create --name "$name" --folder "$T/$CASE/$name" --starter empty --home github --answers "$ans"
+}
+
 pc3_run_github() { # <ans_file> <name> <tracker_json|empty> [extra_env...]
   local ans=$1 name=$2 tracker_json=$3 id rc=0
   shift 3
-  jq -n --arg tr "$tracker_json" '{
-    setupArgs: ["--owner", "Dana",
-      "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]
-  } + (if $tr != "" then {tracker: ($tr | fromjson)} else {} end)' > "$ans"
+  pc3_answers_github "$ans" "$tracker_json"
   id=$(env "$@" PATH="$PA_BIN:$PATH" bash "$X" project create \
     --name "$name" --folder "$T/$CASE/$name" --starter empty --home github --answers "$ans") || rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "$name github create did not start: rc=$rc id=$id"
@@ -33,24 +43,24 @@ pc3_run_github() { # <ans_file> <name> <tracker_json|empty> [extra_env...]
 
 # Bug caught: --home github skipped github tracker checks, letting a tracker naming another repo create the folder and repo.
 t_projectcreategithubtracker() {
-  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS, PC3_ID are set by helpers
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PC3_GH_ST PC3_ANS PC3_ID=''
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by helpers
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC PC3_GH_ST PC3_ANS
   pc3_setup_github
-  pc3_run_github "$PC3_ANS" other-repo-app '{"type":"github","repo":"octocat/no-such-repo"}'
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))' \
-    <<<"$PA_ST" >/dev/null || fail "github tracker naming another repo should fail in check: $PA_ST"
+  pc3_check_github "$PC3_ANS" other-repo-app '{"type":"github","repo":"octocat/no-such-repo"}'
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"tracker could not be reached"* ]] \
+    || fail "github tracker naming another repo should fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$T/$CASE/other-repo-app" ] && [ ! -e "$PC3_GH_ST/repos/octocat__other-repo-app" ] \
     || fail "refused github tracker created folder or repo"
 }
 
 # Bug caught: --home github skipped github tracker checks, letting a missing authRef pass check and create the folder and repo.
 t_projectcreategithubmissingauthref() {
-  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS, PC3_ID are set by helpers
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PC3_GH_ST PC3_ANS PC3_ID=''
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by helpers
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC PC3_GH_ST PC3_ANS
   pc3_setup_github
-  pc3_run_github "$PC3_ANS" authref-app '{"type":"github","authRef":"missing-gh-ref"}'
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))' \
-    <<<"$PA_ST" >/dev/null || fail "github tracker naming a missing authRef should fail in check: $PA_ST"
+  pc3_check_github "$PC3_ANS" authref-app '{"type":"github","authRef":"missing-gh-ref"}'
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"tracker could not be reached"* ]] \
+    || fail "github tracker naming a missing authRef should fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$T/$CASE/authref-app" ] && [ ! -e "$PC3_GH_ST/repos/octocat__authref-app" ] \
     || fail "refused authRef tracker created folder or repo"
 }
@@ -121,12 +131,15 @@ t_projectcreategithubauthreftoken() {
 t_projectcreategithubauthrefhost() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS, PC3_ID are set by helpers
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PC3_GH_ST PC3_ANS PC3_ID=''
+  local PA_HOST_F PA_HOST_EXISTED PA_HOST_SNAP
   pc3_setup_github
   printf '%s\n' "ghp_stub_other_host_9012" | env -u CONVEYOR_MAIN PATH="$PA_BIN:$PATH" bash "$X" tracker auth set corp-gh-tok \
     --type github --method token --host github.example.com --token-stdin >/dev/null || fail "could not save scoped github authRef"
+  pa_snap_host
   pc3_run_github "$PC3_ANS" wrong-host-ref-app '{"type":"github","authRef":"corp-gh-tok"}'
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("scoped to")))' \
     <<<"$PA_ST" >/dev/null || fail "github authRef scoped to another host should fail in check: $PA_ST"
+  pa_assert_host_unchanged "wrong-host authRef failed check"
   [ ! -e "$T/$CASE/wrong-host-ref-app" ] && [ ! -e "$PC3_GH_ST/repos/octocat__wrong-host-ref-app" ] \
     || fail "refused wrong-host authRef tracker created folder or repo"
 }

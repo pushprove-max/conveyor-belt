@@ -4,6 +4,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/nobypasseslimit.sh"
 
 # Ordinary bug reviews must keep the test instruction without describing the removed proof step.
 t_bugreviewnotest() {
@@ -441,23 +442,19 @@ t_noreviewland() {
     || fail "no second review decision for $c: $(cat "$T/$CASE/run.out")"
 }
 
-onereview() {
-  setup "[$(issue 7 2026-01-01)]"
-  G=$STUB sandboxstubs
-  loop control rules reviewsmin=1 reviewsmax=1 relnotes=off "$@" >/dev/null || fail "could not set review rules"
-  printf '%s\n' '[P2] a.txt:2 missing period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-  echo "$GO" > "$STUB/review.2"
-}
-
 # A GO after a serious fix left a deferred P2 without a verdict for retry.
 t_limitkept() {
-  onereview
-  mixedreview
-  failfiling
+  mixedfix 'echo "echo '\''HTTP 502: Bad Gateway'\'' >&2; exit 1" > "$STUB/create-cmd"
+    limitreview "$GO" || exit 4
+    '"$LIMITLAND"' || :'
+  [ "$RC" = 0 ] || fail "kept deferred P2 flow failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -se '[.[] | select((.step | IN("review","fix","landed")) or (.step == "blocked" and .filing == true)) | .step] == ["review","fix","review","landed","blocked"]
+    and any(.step == "review" and .result == "GO")' "$ST/cards.jsonl" >/dev/null ||
+    fail "filing did not block after review, fix, GO and landing: $(st '[.step,.result,.filing,.reason]')"
   local k
   k=$(st 'select(.step == "blocked" and .filing == true) | .kept')
   [ -n "$k" ] && grep -qF 'missing period' "$ST/$k"/*.review || fail "missing deferred P2: $k"
-  # shellcheck disable=SC2016
+  # shellcheck disable=SC2016 # expanded inside fx_in
   KEPT="$ST/$k" fx_in 'verdict "$KEPT"/*.review'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = NO-GO ] ||
     fail "no kept verdict for the deferred P2: $k"
@@ -477,21 +474,16 @@ t_limitrepair() {
   releasedfinding
 }
 
-mixedreview() {
-  printf '%s\n' '[P1] a.txt:2 drops the total' '[P2] b.txt:1 missing period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-}
-
 # A repeated serious finding blocked with only the latest review, losing the deferred P2 on retry.
 t_limitretry() {
-  onereview
-  mixedreview
-  printf '%s\n' '[P1] [E1] a.txt:2 drops the total' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  rulecard 7
-  jq -se 'any(.step == "blocked" and (.reason | contains("did not hold")))' "$ST/cards.jsonl" >/dev/null ||
-    fail "no repeat block: $(st '[.step,.reason]')"
+  mixedfix 'limitreview "[P1] [E1] a.txt:2 drops the total" "USER-VISIBLE: no" "VERDICT: NO-GO" || exit 4
+    cardfix'
+  [ "$RC" = 0 ] && jq -se 'any(.step == "blocked" and (.reason | contains("did not hold")))' "$ST/cards.jsonl" >/dev/null ||
+    fail "no repeat block (exit $RC): $(st '[.step,.reason]')"
+  G=$STUB sandboxstubs
   loop retry 7 --land || fail "could not land the kept fix"
   # A lint repair replaces the kept review. Deferred P2s used to mask its P1.
-  echo "$GO" > "$STUB/review.3"
+  echo "$GO" > "$STUB/review.1"
   rulecard 7 'lintgate() { if [ "$mode" = land ]; then echo lint >> "$wt/a.txt" && git -C "$wt" add a.txt || return 1; return 2; fi; }'
   grep -qF 'drops the total' "$STUB/filed" || fail "retry lost the kept P1 after lint: $(tail "$T/$CASE/run.out")"
   grep -qF 'missing period' "$STUB/filed" || fail "retry lost P2: $(st '[.step,.reason]')"
@@ -499,40 +491,47 @@ t_limitretry() {
 
 # Two proofs of one finding used to create two batch entries after a test repair.
 t_limitduplicate() {
-  onereview p2followups=batch
-  echo '[ "$(wc -l < a.txt)" -ge 3 ]' > "$STUB/test-cmd"
-  printf '%s\n' '[P2] a.txt:2 missing period. Proof: ends in a letter' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-  printf '%s\n' '[P2] a.txt:2 missing period. Proof: read line 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  rulecard 7
-  jq -se 'map(.finding) == ["[P2] a.txt:2 missing period. Proof: read line 2"]' "$ST/selfheals.jsonl" >/dev/null ||
-    fail "expected only the latest proof: $(cat "$ST/selfheals.jsonl")"
+  nogo_onereview p2followups=batch
+  printf '%s\n' '[P2] a.txt:2 missing period. Proof: ends in a letter' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
+  # shellcheck disable=SC2016 # runs inside fx_in with the engine loaded
+  fx_in "$LIMITSTATE"'
+    tfix=1 last=1 res=NO-GO
+    limitreview "[P2] a.txt:2 missing period. Proof: read line 2" "USER-VISIBLE: no" "VERDICT: NO-GO" || exit 3
+    '"$LIMITLAND"' && [ "$go" = landed ]'
+  [ "$RC" = 0 ] &&
+    jq -se '[.[] | select(.step | IN("review","landed")) | .step] == ["review","review","landed"]' "$ST/cards.jsonl" >/dev/null &&
+    jq -se 'map({finding, s: (.sightings // 0)}) == [{finding: "[P2] a.txt:2 missing period. Proof: read line 2", s: 0}]' "$ST/selfheals.jsonl" >/dev/null ||
+    fail "expected only the latest proof once (exit $RC): $(st '[.step,.result]') $(cat "$ST/selfheals.jsonl" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }
 
 # The first P1 landed unfixed and the deferred P2 bypassed the owner's batch rule.
 t_limitserious() {
-  onereview p2followups=batch
-  mixedreview
-  rulecard 7
-  [ "$RC" = 0 ] || fail "card failed: $(tail -n 20 "$T/$CASE/run.out")"
-  grep -Fq 'drops the total' "$STUB/brief" && ! grep -Fq 'missing period' "$STUB/brief" &&
+  mixedfix 'limitreview "$GO" || exit 4
+    '"$LIMITLAND"' && [ "$go" = landed ]' p2followups=batch
+  [ "$RC" = 0 ] && grep -Fq 'drops the total' "$STUB/brief" && ! grep -Fq 'missing period' "$STUB/brief" &&
+    [ "$(git -C "$R" show main:a.txt)" = $'one\ntwo\nfixed' ] &&
     jq -se '[.[] | select(.step | IN("review","fix","blocked","landed")) | .step] == ["review","fix","review","landed"]
       and any(.step == "review" and .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
     jq -se 'map(.finding) == ["[P2] b.txt:1 missing period"]' "$ST/selfheals.jsonl" >/dev/null &&
     [ ! -s "$STUB/filed" ] ||
-    fail "wrong fix or filing for mixed review: $(st '[.step,.result,.reason]')"
+    fail "wrong fix or filing for mixed review (exit $RC): $(st '[.step,.result,.reason]') $(cat "$T/$CASE/run.out")"
 }
 
 # A fresh P1 after a fix must reach the dollar check even above the review count.
 t_limitspend() {
-  onereview cardusd=2 issueusd=off
+  nogo_onereview cardusd=2 issueusd=off
+  G=$STUB sandboxstubs
   seatset model claude-opus-5-5 && seatset reviewer gpt-6.1-sol || fail "could not price both seats"
-  printf '%s\n' '[P1] a.txt:2 drops the total' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-  printf '%s\n' '[P1] a.txt:3 loses the next entry' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  echo 'if [ -s "$STUB/reviews" ]; then echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1000000}}" > "$STUB/claude-usage"; fi' >> "$STUB/build"
-  rulecard 7
-  jq -se '([.[] | select(.step == "review") | .result] == ["NO-GO","NO-GO"]) and
+  printf '%s\n' '{"type":"result","is_error":false,"result":"done","usage":{"input_tokens":10,"output_tokens":1000000}}' > "$STUB/claude-usage"
+  # shellcheck disable=SC2016 # runs inside fx_in with the engine loaded
+  fx_in "$LIMITSTATE"'
+    trap warmoff EXIT
+    cardfix && [ "$go" = next ] || exit 3
+    limitreview "[P1] a.txt:3 loses the next entry" "USER-VISIBLE: no" "VERDICT: NO-GO" || exit 4
+    cardfix'
+  [ "$RC" = 0 ] && jq -se '([.[] | select(.step == "review") | .result] == ["NO-GO","NO-GO"]) and
     any(.step == "blocked" and (.reason | contains("stopped at the dollar limit of the card"))) and all(.step != "landed")' "$ST/cards.jsonl" >/dev/null ||
-    fail "P1 loop missed the card limit: $(st '[.step,.result,.reason]')"
+    fail "P1 loop missed the card limit (exit $RC): $(st '[.step,.result,.reason]') $(cat "$T/$CASE/run.out")"
 }
 
 # A GO at the limit blocked the rebuild before the merged patch could be reviewed.

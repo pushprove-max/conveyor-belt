@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
-const { activityModel, ageNotes, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
-const { C, cols, plain } = await import('./elements.ts')
+const { activityModel, ageNotes, boardOf, boardOfFeed, headerModel, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
+const { C, cols, plain, spread } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
 const ago = min => new Date(NOW - min * 60_000).toISOString()
@@ -450,4 +450,161 @@ test('a no live benefit hold prints 1 no live benefit at 40 and 100 columns, als
       assert.ok(!out.includes('a "Benefit:"'), `width ${width} printed the long paragraph:\n${out}`)
     }
   }
+})
+
+test('parseLimit and headerModel show Claude, Codex and Antigravity and wrap quota names on narrow terminals', () => {
+  // Bug it catches (#4510): /pulse showed only Claude and dropped Codex and Antigravity.
+  const limit = parseLimit(JSON.stringify({
+    limit: { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    codex: { usedPct: 34, resetsAt: ago(-1440), readAt: ago(1) },
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: 4.55, resetsAt: ago(-1440), fiveHour: { usedPct: 6.08, end: ago(-60) } },
+    ] },
+  }))
+  const s = { ...state({}), limit }
+  const wide = text(headerModel(s, s.snap, 80))
+  assert.match(wide, /weekly: Claude 68%, Codex 34%, Antigravity 5%/)
+  // Bug it catches (#4510 E13): narrow headers dropped smaller readings instead of wrapping names across lines.
+  const narrow24 = headerModel(s, s.snap, 24).map(plain)
+  assert.ok(narrow24.every(l => cols(l) <= 24), narrow24.join('\n'))
+  assert.match(narrow24.join('\n'), /Claude 68%/)
+  assert.match(narrow24.join('\n'), /Codex 34%/)
+  assert.match(narrow24.join('\n'), /Antigravity 5%/)
+  const narrow32 = headerModel(s, s.snap, 32).map(plain)
+  assert.ok(narrow32.every(l => cols(l) <= 32), narrow32.join('\n'))
+  assert.match(narrow32.join('\n'), /Claude 68%/)
+  assert.match(narrow32.join('\n'), /Codex 34%/)
+  assert.match(narrow32.join('\n'), /Antigravity 5%/)
+  const failedAg = parseLimit(JSON.stringify({
+    limit: { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    antigravity: { readAt: null, error: 'exit 1', groups: null },
+  }))
+  assert.match(text(headerModel({ ...s, limit: failedAg }, s.snap, 80)), /weekly: Claude 68%, Antigravity not read/)
+  const noAg = parseLimit(JSON.stringify({ limit: { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' } }))
+  assert.doesNotMatch(text(headerModel({ ...s, limit: noAg }, s.snap, 80)), /Antigravity/)
+  // Bug it catches (#4510 E10, E13): parseLimit ignored j.claude and dropped the second active Antigravity group.
+  const both = parseLimit(JSON.stringify({
+    limit: { usedPct: 12, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    claude: [{ usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh', account: 'work' }],
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: 5, resetsAt: ago(-1440), fiveHour: null },
+      { name: 'Claude and GPT models', usedPct: 80, resetsAt: ago(-1440), fiveHour: null },
+    ] },
+  }))
+  assert.match(text(headerModel({ ...s, limit: both }, s.snap, 120)), /Claude 68%, Antigravity \(Gemini Models\) 5%, Antigravity \(Claude and GPT models\) 80%/)
+  const wrapped48 = headerModel({ ...s, limit: both }, s.snap, 48).map(plain)
+  assert.ok(wrapped48.every(l => cols(l) <= 48), wrapped48.join('\n'))
+  assert.match(wrapped48.join('\n'), /Claude 68%/)
+  assert.match(wrapped48.join('\n'), /Antigravity \(Gemini Models\) 5%/)
+  assert.match(wrapped48.join('\n'), /Antigravity \(Claude and GPT models\) 80%/)
+  // Bug it catches (#4510 E5): wrapping Antigravity (Claude and GPT models) at 40 cols must never exceed width.
+  const wrapped40 = headerModel({ ...s, limit: both }, s.snap, 40).map(plain)
+  assert.ok(wrapped40.every(l => cols(l) <= 40), wrapped40.join('\n'))
+  assert.match(wrapped40.join('\n'), /Claude 68%/)
+  assert.match(wrapped40.join('\n'), /Antigravity \(Gemini Models\) 5%/)
+  assert.match(wrapped40.join('\n'), /Antigravity \(Claude and GPT models\) 80%/)
+  // Bug it catches (#4510 E6): a fresh single-CLI reading dropped its reset countdown.
+  const single = parseLimit(JSON.stringify({ limit: { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' } }))
+  assert.match(text(headerModel({ ...s, limit: single }, s.snap, 80)), /weekly: Claude 68% · resets 1d 0h/)
+  // Bug it catches (#4510 E13): parseLimit dropped a 0% Claude and GPT models group even when limit_summary() kept it
+  // for a non-Gemini Antigravity seat, and omitted the second Claude account when limit_summary() emitted both.
+  const zeroNonGemini = parseLimit(JSON.stringify({
+    limit: { usedPct: 12, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    claude: [
+      { usedPct: 12, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh', account: 'default' },
+      { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh', account: 'work' },
+    ],
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: 5, resetsAt: ago(-1440), fiveHour: null },
+      { name: 'Claude and GPT models', usedPct: 0, resetsAt: ago(-1440), fiveHour: { usedPct: 0, end: ago(-60) } },
+    ] },
+  }))
+  assert.match(text(headerModel({ ...s, limit: zeroNonGemini }, s.snap, 140)), /Claude \(default\) 12%, Claude \(work\) 68%, Antigravity \(Gemini Models\) 5%, Antigravity \(Claude and GPT models\) 0%/)
+})
+
+test('Machine details draws one Weekly meter per CLI without clipping at 40 columns and shows old reading age/error', () => {
+  // Bug it catches (#4510 E18): Machine details drew one clipped text line at 40 columns instead of per-CLI Weekly meters.
+  const limit = parseLimit(JSON.stringify({
+    limit: { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    codex: { usedPct: 34, resetsAt: ago(-1440), readAt: ago(1) },
+    antigravity: { readAt: ago(20), error: 'timeout', groups: [
+      { name: 'Gemini Models', usedPct: 4.55, resetsAt: ago(-1440), fiveHour: null },
+    ] },
+  }))
+  const s = { ...state({}), limit }
+  const lines = paneParts(s, 40, 0, true).rest.map(plain)
+  assert.ok(lines.every(l => cols(l) <= 40), lines.join('\n'))
+  const joined = lines.join('\n')
+  assert.match(joined, /Weekly\n\s+Claude\s+[▰▱]{10} 68%\n\s+resets 1d 0h\n\s+Codex\s+[▰▱]{10} 34%\n\s+resets 1d 0h\n\s+Antigravity\s+[▰▱]{10} 5%\n\s+old reading 20m ago · timeout\n\s+resets 1d 0h/)
+
+  // Bug it catches (#4510): a 24-column dock cut both Antigravity group names to the same text.
+  const groups = parseLimit(JSON.stringify({
+    limit: { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    claude: [
+      { usedPct: 68, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh', account: 'very-long-configured-login-name-123456' },
+      { usedPct: 12, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh', account: 'default' },
+    ],
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: 5, resetsAt: ago(-1440), fiveHour: null },
+      { name: 'Claude and GPT models', usedPct: 80, resetsAt: ago(-1440), fiveHour: null },
+    ] },
+  }))
+  const narrow = paneParts({ ...s, limit: groups }, 24, 0, true).rest.map(plain)
+  assert.ok(narrow.every(l => cols(l) <= 24), narrow.join('\n'))
+  const flat = narrow.join('\n').replace(/ *\n */g, ' ')
+  assert.match(flat, /Antigravity \(Gemini Models\) [▰▱]{10} 5%/)
+  assert.match(flat, /Antigravity \(Claude and GPT models\) [▰▱]{10} 80%/)
+  assert.match(narrow.join('').replace(/\s+/g, ''), /very-long-configured-login-name-123456/)
+
+  // Bug it catches (#4510 E4, E6): /pulse showed Not read when only five-hour usage was live, and a 24-column dock
+  // cut unread Antigravity group names before their distinguishing words.
+  const fiveOnly = parseLimit(JSON.stringify({
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: { usedPct: 80, end: ago(-60) } },
+    ] },
+  }))
+  assert.match(text(headerModel({ ...s, limit: fiveOnly }, s.snap, 80)), /weekly: Antigravity 80% \(5h\)/)
+  assert.match(paneParts({ ...s, limit: fiveOnly }, 40, 0, true).rest.map(plain).join('\n'), /Antigravity\s+[▰▱]{10} 80% \(5h\)/)
+  const expiredFive = parseLimit(JSON.stringify({
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: { usedPct: 80, end: ago(5) } },
+    ] },
+  }))
+  assert.match(text(headerModel({ ...s, limit: expiredFive }, s.snap, 80)), /weekly: Antigravity 80% \(5h\) \(old\)/)
+  const unreadGroups = parseLimit(JSON.stringify({
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: null },
+      { name: 'Claude and GPT models', usedPct: null, resetsAt: null, fiveHour: null },
+    ] },
+  }))
+  const unread24 = paneParts({ ...s, limit: unreadGroups }, 24, 0, true).rest.map(plain)
+  assert.ok(unread24.every(l => cols(l) <= 24), unread24.join('\n'))
+  const unreadFlat = unread24.join('\n').replace(/ *\n */g, ' ')
+  assert.match(unreadFlat, /Antigravity \(Gemini Models\) not read/)
+  assert.match(unreadFlat, /Antigravity \(Claude and GPT models\) not read/)
+
+  // Bug it catches (F5, E5): at 22 columns spread() dropped a 20-column five-hour gauge + "100% (5h)" value
+  // because it required spare columns even with an empty left side.
+  const fiveFull = parseLimit(JSON.stringify({
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: { usedPct: 100, end: ago(-60) } },
+    ] },
+  }))
+  const dock22 = paneParts({ ...s, limit: fiveFull }, 22, 0, true).rest.map(plain)
+  assert.ok(dock22.every(l => cols(l) <= 22), dock22.join('\n'))
+  assert.match(dock22.join('\n'), /Antigravity\n  ▰{10} 100% \(5h\)/)
+  const dock20 = paneParts({ ...s, limit: fiveFull }, 20, 0, true).rest.map(plain)
+  assert.ok(dock20.slice(1, 5).every(l => cols(l) <= 20), dock20.slice(1, 5).join('\n'))
+  assert.match(dock20.join('\n'), /Antigravity\n▰{10} 100% \(5h\)/)
+  const dock18 = paneParts({ ...s, limit: fiveFull }, 18, 0, true).rest.map(plain)
+  assert.ok(dock18.slice(1, 5).every(l => cols(l) <= 18), dock18.slice(1, 5).join('\n'))
+  assert.match(dock18.join('\n'), /Antigravity\n▰{10} 100% \(…/)
+  // Bug it catches (F2, E5): spread() had a second `' '.repeat(...)` padding expression in its empty-left branch.
+  // Source check because both paths return identical output for every (left, right, w), so no I/O call can distinguish them.
+  assert.equal(spread.toString().match(/\.repeat\(/g)?.length, 1)
+  const val20 = [{ t: '▰'.repeat(10) + ' 100% (5h)' }]
+  assert.deepEqual(spread([], val20, 22), [{ t: '  ' }, ...val20])
+  assert.deepEqual(spread([], val20, 20), val20)
+  assert.equal(plain(spread([], val20, 18)), '▰'.repeat(10) + ' 100% (…')
+  assert.deepEqual(spread([], null, 22), [])
 })

@@ -170,13 +170,13 @@ const PANELS = [
   // reason has text of its own to rename: the others are labels, a figure or a button, checked as the nodes they were.
   { id: 'board-loop', opts: {},
     base: (d) => { d.panels.board.data.reason = 'no issue to pick'; },
-    rows: (body) => byKey(body.querySelectorAll('.board-state > *, [data-figure="limit"] > :not(.board-meter), .board-acts > button'),
+    rows: (body) => byKey(body.querySelectorAll('.board-state > *, [data-figure="limit"] > :not(.board-meter):not([hidden]), .board-acts > button'),
       (n) => `${n.parentElement.classList[0]}>${n.dataset.act || `${n.tagName}.${n.className}`}`),
     title: (row) => (row.matches('.board-state > .board-from') ? row : null),
     untitled: (row) => !row.matches('.board-state > .board-from'),
     // Bug it catches: the bar was drawn anew at each refresh, so the button the owner was on lost the focus.
     // Bug it catches too: Stop now was drawn anew when the count of cards it sends back changed (review [] after one).
-    rename: (d) => { const b = d.panels.board.data; b.reason += RENAMED; b.limit.pct = 61; b.review = []; },
+    rename: (d) => { const b = d.panels.board.data; b.reason += RENAMED; b.limit.pct = 61; d.panels.health.data.limits[0].pct = 61; b.review = []; },
     renamed: (body) => [[body.querySelector('[data-figure="limit"] > .board-value'), '61%'], [body.querySelector('.board-acts > [data-act="stop"]'), 'Stop now and requeue 1 card']],
     churn: (d) => { const b = d.panels.board.data; b.reason = null; b.guard.missing = true; },
     gone: ['board-state>SPAN.board-from'], came: ['board-ctl>SPAN.board-from'] },
@@ -354,7 +354,7 @@ const PANELS = [
     rename: (d) => { const x = d.panels.health.data; x.limit.codex.usedPct = 30; x.host.error = 'slow answer'; },
     renamed: (body) => [[body.querySelector('dd[data-key="dd:Codex limit"] > .chip'), '30% used'], [body.querySelector('dd[data-key="dd:buildhost"] > .detail'), 'slow answer']],
     parts: (row) => [row.querySelector(':scope > .chip')].filter(Boolean),
-    churn: (d) => { const x = d.panels.health.data; delete x.limit.codex; x.records[0].quarantined = [{ line: 4, field: 'step', time: d.updatedAt }]; },
+    churn: (d) => { const x = d.panels.health.data; delete x.limit.codex; d.panels.machine.data.projects[0].models.reviewer.cli = 'claude'; if (d.panels.board.data.modelSettings?.reviewer) d.panels.board.data.modelSettings.reviewer.agent = 'claude'; d.panels.belt.data.cards = []; x.records[0].quarantined = [{ line: 4, field: 'step', time: d.updatedAt }]; },
     gone: ['dt:Codex limit', 'dd:Codex limit'], came: ['dt:Records set aside', 'dd:Records set aside'] },
   // Lanes: each row keeps its lane name chip while its reason line changes.
   { id: 'lanes', opts: {},

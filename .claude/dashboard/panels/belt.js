@@ -275,9 +275,16 @@
       const tile = h('article', 'belt-usage'), head = h('div', 'belt-usage-head');
       tile.dataset.cli = r.cli;
       head.append(h('strong', `chip cli-${r.cli}`, r.title), ...r.names.map((n) => h('span', 'chip chip-quiet', n)));
-      const old = r.readAt && DA.oldReading(r.readAt);
-      if (old) head.append(ctx.chip('Old reading', 'warn'));
-      else head.append(ctx.chip(...r.status));
+      const old = r.readAt && (DA.oldReading(r.readAt) || r.error);
+      if (old && r.status[1] === 'bad') head.append(ctx.chip(...r.status));
+      if (old) {
+        head.append(ctx.chip('Old reading', 'warn'));
+        if (!Number.isNaN(Date.parse(r.readAt))) {
+          const age = h('span', 'ct-muted');
+          age.append(ctx.since(r.readAt, ' ago'));
+          head.append(age);
+        }
+      } else head.append(ctx.chip(...r.status));
       tile.append(head);
       function bar(label, { pct, mark, reset, hit, full }, value) {
         const line = h('div', 'belt-usage-line');

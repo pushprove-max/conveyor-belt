@@ -56,23 +56,30 @@ t_projectaddpushverify() {
 
 # A feature checkout was changed by setup before the commit step refused it.
 t_projectaddwrongbranch() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC ans=$T/$CASE/answers.json
   pa_fresh_sample "$CASE"
   git -C "$S" switch -q feature || fail "could not switch branch"
-  pa_settings_job on
-  jq -e '.state == "failed" and any(.steps[]; .name == "check" and .state == "failed" and (.reason | contains("feature") and contains("trunk")))' \
-    <<<"$PA_ST" >/dev/null || fail "check missed feature branch: $PA_ST"
+  pa_answers_github "$ans"
+  jq --arg sha "$(git -C "$S" rev-parse HEAD)" '.reviewed = {commit: $sha, commands: true}' "$ans" > "$ans.tmp" \
+    && mv "$ans.tmp" "$ans" || fail "could not prepare answers"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *feature* && $PA_CHK_OUT == *trunk* ]] \
+    || fail "check missed feature branch (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "check changed the folder"
 }
 
 # A detached HEAD can match the default branch's commit without being on that branch.
 t_projectadddetached() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC ans=$T/$CASE/answers.json
   pa_fresh_sample "$CASE"
   git -C "$S" switch -q --detach || fail "could not detach HEAD"
-  pa_settings_job on
-  jq -e 'any(.steps[]; .name == "check" and .state == "failed" and (.reason | contains("detached HEAD")))' \
-    <<<"$PA_ST" >/dev/null || fail "check accepted detached HEAD: $PA_ST"
+  pa_answers_github "$ans"
+  jq --arg sha "$(git -C "$S" rev-parse HEAD)" '.reviewed = {commit: $sha, commands: true}' "$ans" > "$ans.tmp" \
+    && mv "$ans.tmp" "$ans" || fail "could not prepare answers"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"detached HEAD"* ]] \
+    || fail "check accepted detached HEAD (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "check changed the folder"
 }
 
 # With push off, the wizard must explain why the settings commit is only local.
@@ -158,24 +165,26 @@ t_projectaddurltoken() {
 
 # Bug caught: check step allowed a taken record name or non-empty target folder, or mutated files before failing.
 t_projectaddcheckrefuse() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc nonempty host_before host_after
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PA_CHK_OUT PA_CHK_RC PA_HOST_F PA_HOST_EXISTED PA_HOST_SNAP
+  local ans id rc nonempty claude_before status_before
   pa_fresh_sample "$CASE"
   mkdir -p "${PA_HOST%/*}"
   jq -n --arg n "${S##*/}" '{records: [{repo: $n, main: "/nonexistent/other"}]}' > "$PA_HOST"
-  host_before=$(cat "$PA_HOST")
+  pa_snap_host
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans"
+  # Keep one whole job that fails in check to prove the worker records the failed step and leaves later steps waiting.
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "expected job to start and fail in check: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
     .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("taken")))
-    and (.steps[] | select(.name == "setup") | .state == "waiting")
+    and (.steps[0].name == "check" and .steps[0].state == "failed" and (.steps[0].reason | test("taken")))
+    and (.steps | length > 1)
+    and all(.steps[1:][]; .state == "waiting")
   ' <<<"$PA_ST" >/dev/null || fail "taken name did not fail in check: $PA_ST"
-  host_after=$(cat "$PA_HOST")
-  [ "$host_before" = "$host_after" ] || fail "host file changed on failed check"
-  [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite failed check"
+  pa_assert_host_unchanged "taken name failed check"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite failed check"
 
   # Non-empty target folder for URL source fails in check and keeps existing files untouched.
   echo '{}' > "$PA_HOST"
@@ -183,43 +192,38 @@ t_projectaddcheckrefuse() {
   mkdir -p "$nonempty"
   printf 'keep-me\n' > "$nonempty/existing.txt"
   pa_answers_github "$ans" "$nonempty"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "expected url job to start and fail in check: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
-    .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("not empty")))
-    and (.steps[] | select(.name == "clone") | .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "non-empty target did not fail in check: $PA_ST"
+  pa_check_add "$PA_URL" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"not empty"* ]] \
+    || fail "non-empty target did not fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ "$(cat "$nonempty/existing.txt")" = "keep-me" ] || fail "existing file in target folder was altered or deleted"
   [ ! -e "$T/$CASE/clone.count" ] || fail "clone ran despite non-empty target folder"
 
   # Uncommitted changes, missing git identity, and unreachable tracker all fail in check with no pack written.
   pa_answers_github "$ans"
-  id=$(GIT_CONFIG_GLOBAL=/dev/null PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "expected missing git identity job to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("git user\\.name")))' <<<"$PA_ST" >/dev/null \
-    || fail "missing git user.name did not fail in check: $PA_ST"
+  GIT_CONFIG_GLOBAL=/dev/null pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"git user.name"* ]] \
+    || fail "missing git user.name did not fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
 
-  id=$(PA_FAIL_AUTH=1 PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "expected unreachable tracker job to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))' <<<"$PA_ST" >/dev/null \
-    || fail "unreachable tracker did not fail in check: $PA_ST"
+  PA_FAIL_AUTH=1 pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"tracker could not be reached"* ]] \
+    || fail "unreachable tracker did not fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
 
   printf 'dirty\n' >> "$S/CLAUDE.md"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "expected dirty folder job to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("uncommitted changes")))' <<<"$PA_ST" >/dev/null \
-    || fail "dirty folder did not fail in check: $PA_ST"
+  claude_before=$T/$CASE/claude.before
+  status_before=$T/$CASE/status.before
+  cp -- "$S/CLAUDE.md" "$claude_before" || fail "could not snapshot CLAUDE.md"
+  git -C "$S" status --porcelain > "$status_before" || fail "could not snapshot git status"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"uncommitted changes"* ]] \
+    || fail "dirty folder did not fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  cmp -s -- "$claude_before" "$S/CLAUDE.md" || fail "dirty folder refusal altered CLAUDE.md"
+  git -C "$S" status --porcelain | cmp -s -- "$status_before" - || fail "dirty folder refusal altered git status"
   [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite failed checks"
 }
 
 # Bug caught: check step did not detect a running machine loop on an older Conveyor commit, or restarted it.
 t_projectaddoldmachine() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc loop_pid loop_start old_sha
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC ans loop_pid loop_start old_sha
   pa_fresh_sample "$CASE"
   old_sha=0000000000000000000000000000000000000001
   mkdir -p "$PA_MACH"
@@ -232,16 +236,11 @@ t_projectaddoldmachine() {
     '{pid: $p, started: $s, commit: $c}' > "$PA_MACH/loop.json"
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "expected job to start and fail in check: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
-    .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("update Conveyor")))
-    and (.steps[] | select(.name == "setup") | .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "stale machine loop did not fail check with update message: $PA_ST"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"update Conveyor"* ]] \
+    || fail "stale machine loop did not fail check with update message (rc=$PA_CHK_RC): $PA_CHK_OUT"
   p_alive "$loop_pid" "$loop_start" || fail "running loop process did not keep its pid $loop_pid"
-  [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite stale machine loop"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite stale machine loop"
 }
 
 # Declining project commands lost setup's pack checkpoint when label lookup failed, blocking retry.
@@ -364,7 +363,7 @@ t_projectaddkillandlock() {
 # Bug caught: E1 wrong target commit for no-pin/follow-no-engine, E4 --token-stdin exit 0 on refusal,
 # E7 unused name / false taken check, E8 unchecked default GitHub tracker, E9 https userinfo URL allowed.
 t_projectaddcheckmore() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc err loop_pid='' loop_start rel_a rel_b
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PA_CHK_OUT PA_CHK_RC ans id rc err loop_pid='' loop_start rel_a rel_b
   pa_fresh_sample "$CASE"
   ans=$T/$CASE/answers.json
 
@@ -380,12 +379,10 @@ t_projectaddcheckmore() {
 
   # E8: no tracker in answers, no pack, GitHub origin, signed-out gh fails in check before writing pack.
   jq -n '{setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"]}' > "$ans"
-  id=$(PA_FAIL_AUTH=1 PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E8: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))' <<<"$PA_ST" >/dev/null \
-    || fail "E8: default GitHub tracker not checked: $PA_ST"
-  [ ! -e "$S/.conveyor/project.json" ] || fail "E8: pack created despite unreachable default tracker"
+  PA_FAIL_AUTH=1 pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"tracker could not be reached"* ]] \
+    || fail "E8: default GitHub tracker not checked (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "E8: folder changed despite unreachable default tracker"
 
   # E1: loop on release A, release B published, no --pin (and pack following releases with no engine record) stops in check.
   rel_a=000000000000000000000000000000000000000a
@@ -397,20 +394,23 @@ t_projectaddcheckmore() {
   loop_start=$(p_started "$loop_pid") || fail "could not read loop start time"
   jq -n --argjson p "$loop_pid" --arg s "$loop_start" --arg c "$rel_a" '{pid:$p,started:$s,commit:$c}' > "$PA_MACH/loop.json"
   jq -n '{setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no"], tracker: {type:"github"}}' > "$ans"
-  id=$(PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E1: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("update Conveyor")))' <<<"$PA_ST" >/dev/null \
-    || fail "E1: no-pin add did not compare loop against latest release: $PA_ST"
+  PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"update Conveyor"* ]] \
+    || fail "E1: no-pin add did not compare loop against latest release (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "E1: folder changed on failed check"
   p_alive "$loop_pid" "$loop_start" || fail "E1: loop did not keep its pid"
   mkdir -p "$S/.conveyor"
   printf '{"plugin":{"follow":"releases"}}\n' > "$S/.conveyor/project.json"
   git -C "$S" add .conveyor/project.json && git -C "$S" commit -q -m "add follow pack"
-  id=$(PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E1 follow: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("update Conveyor")))' <<<"$PA_ST" >/dev/null \
-    || fail "E1: follow pack with no engine record skipped check: $PA_ST"
+  local pack_before=$T/$CASE/follow-pack.before head_before
+  cp -- "$S/.conveyor/project.json" "$pack_before" || fail "E1 follow: could not snapshot pack"
+  head_before=$(git -C "$S" rev-parse HEAD) || fail "E1 follow: could not read HEAD"
+  PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"update Conveyor"* ]] \
+    || fail "E1: follow pack with no engine record skipped check (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  cmp -s -- "$pack_before" "$S/.conveyor/project.json" || fail "E1 follow: pack changed on failed check"
+  [ "$(git -C "$S" rev-parse HEAD)" = "$head_before" ] && [ -z "$(git -C "$S" status --porcelain)" ] \
+    || fail "E1 follow: checkout changed on failed check"
   p_alive "$loop_pid" "$loop_start" || fail "E1 follow: loop did not keep its pid"
   pa_stop_pid "$loop_pid"; loop_pid=''
   rm -f "$PA_MACH/loop.json"
@@ -509,7 +509,8 @@ t_projectaddclonelink() {
 
 # Bug caught: F3 GitHub env and saved token authRef skipped contacting GitHub in the check step.
 t_projectaddghauthcheck() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc hits=$T/$CASE/gh.hits exp_env='ghp_expired_env_999' exp_tok='ghp_expired_saved_888'
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PA_HOST_F PA_HOST_EXISTED PA_HOST_SNAP head_before
+  local ans id rc hits=$T/$CASE/gh.hits exp_env='ghp_expired_env_999' exp_tok='ghp_expired_saved_888'
   pa_fresh_sample "$CASE"
   # stub: Let repo and label reads succeed so they cannot mask an ignored 401.
   cat > "$PA_BIN/gh" <<EOF
@@ -530,17 +531,22 @@ exec "\$REAL_GH" "\$@"
 EOF
   chmod +x "$PA_BIN/gh" || fail "F3: could not chmod gh stub"
   ans=$T/$CASE/answers.json
+  head_before=$(git -C "$S" rev-parse HEAD) || fail "F3: could not read HEAD"
   jq -n '{
     setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
     tracker: {type:"github",authRef:"gh-env"},
     authRef: {ref:"gh-env",type:"github",method:"env",envVar:"PA_GH_PAT"}
   }' > "$ans"
+  pa_snap_host
   id=$(PA_GH_PAT="$exp_env" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "F3 env: job did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached"))) and (.steps[] | select(.name == "credential") | .state == "waiting") and (.steps[] | select(.name == "setup") | .state == "waiting")' <<<"$PA_ST" >/dev/null \
     || fail "F3 env: expired GH_PAT passed check: $PA_ST"
   grep -qxF "$exp_env" "$hits" || fail "F3 env: gh api user was not called with PA_GH_PAT"
+  pa_assert_host_unchanged "F3 env failed check"
+  [ ! -e "$S/.conveyor/project.json" ] && [ "$(git -C "$S" rev-parse HEAD)" = "$head_before" ] \
+    && [ -z "$(git -C "$S" status --porcelain)" ] || fail "F3 env: folder changed on failed check"
   pa_assert_no_token_leak "$exp_env"
 
   printf '%s\n' "$exp_tok" | PATH="$PA_BIN:$PATH" bash "$X" tracker auth set gh-tok --type github --method token --token-stdin >/dev/null || fail "F3 tok: could not save token"
@@ -549,27 +555,29 @@ EOF
     tracker: {type:"github",authRef:"gh-tok"},
     authRef: {ref:"gh-tok",type:"github",method:"token"}
   }' > "$ans"
+  pa_snap_host
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "F3 tok: job did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached"))) and (.steps[] | select(.name == "setup") | .state == "waiting")' <<<"$PA_ST" >/dev/null \
     || fail "F3 tok: expired saved token passed check: $PA_ST"
   grep -qxF "$exp_tok" "$hits" || fail "F3 tok: gh api user was not called with saved token"
+  pa_assert_host_unchanged "F3 tok failed check"
+  [ ! -e "$S/.conveyor/project.json" ] && [ "$(git -C "$S" rev-parse HEAD)" = "$head_before" ] \
+    && [ -z "$(git -C "$S" status --porcelain)" ] || fail "F3 tok: folder changed on failed check"
   pa_assert_no_token_leak "$exp_tok"
 }
 
 # Bug caught: F5 failing git status --porcelain (e.g. corrupt .git/index) read as a clean folder in check.
 t_projectaddbadindex() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC ans
   pa_fresh_sample "$CASE"
   printf 'corrupt-index-bytes' > "$S/.git/index"
   git -C "$S" rev-parse --show-toplevel >/dev/null || fail "F5: fixture rev-parse unexpectedly failed"
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "F5: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("could not read git status")))' <<<"$PA_ST" >/dev/null \
-    || fail "F5: corrupt .git/index passed git status check: $PA_ST"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"could not read git status"* ]] \
+    || fail "F5: corrupt .git/index passed git status check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$S/.conveyor/project.json" ] || fail "F5: pack created despite corrupt .git/index"
 }

@@ -618,13 +618,14 @@
     return cutoff !== null && now() > cutoff;
   }
   function limitAge(limit) {
-    const { readAt, state } = limit;
+    const { readAt, state, error } = limit;
     const cutoff = readingCutoff(readAt);
-    if (cutoff === null && state !== 'stale-held') return null;
+    const keepVisible = state === 'stale-held' || state === 'stale' || Boolean(error);
+    if (cutoff === null && !keepVisible && !error) return null;
     const age = h('span', 'board-from', 'Old reading');
     if (cutoff !== null) {
       const elapsed = since(readAt, ' ago');
-      if (state !== 'stale-held') {
+      if (!keepVisible) {
         // The same snapshot can stay on screen past the cutoff. Let the clock reveal the label in place.
         elapsed.dataset.showParentAfter = cutoff;
         age.hidden = now() <= cutoff;
@@ -633,6 +634,7 @@
     }
     if (state === 'backoff') age.append(' · waiting to read again');
     if (state === 'stale-held') age.append(' · paused at the limit');
+    if (error) age.append(' · ', error);
     return age;
   }
   Object.assign(findingText, { pendingWakes, deliveryStatus, wakeList, oldReading, limitAge });

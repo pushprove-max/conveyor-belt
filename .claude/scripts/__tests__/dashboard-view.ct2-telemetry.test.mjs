@@ -26,6 +26,166 @@ test('switching from Health to Performance moves dispatch figures without leavin
   assert.equal(p.dataset.faults, '0');
 });
 
+// Bug it catches (#4510): the same Claude account signed in on both machines showed two cards titled by login name,
+// two accounts hid which email each card belonged to, and a failed login on one machine lost that machine's name.
+test('Health merges one Claude email across machines, labels two emails, and names an expired machine', () => {
+  const w = telemetryPage('health'), d = full(), h = d.panels.health.data;
+  const email = h.limits[0].email;
+  h.accounts = { list: [
+    { machine: null, name: 'default', email, usedPct: 68, readAt: iso(T0 - 60000), resetsAt: iso(T0 + 3600000), cards: false, usedFor: ["this machine's Foreman"] },
+    { machine: h.host.name, name: 'default', email, usedPct: 68, readAt: iso(T0 - 120000), resetsAt: iso(T0 + 3600000), cards: true, usedFor: ['cards of sample: build and fix'] },
+  ] };
+  h.limits = [];
+  deliver(w, d);
+  const p = panel(w, 'health'), paceCards = () => p.querySelectorAll('.billing-pace .checks');
+  assert.equal(paceCards().length, 2, 'one merged Claude card plus Codex limit');
+  assert.equal(paceCards()[0].querySelector('dt').textContent, 'Claude limit');
+  assert.equal(paceCards()[0].querySelectorAll('.guard-meter').length, 1);
+  assert.match(paceCards()[0].textContent, /Active/);
+  assert.match(paceCards()[0].textContent, /this machine's Foreman.*cards of sample: build and fix/);
+  assert.equal(paceCards()[1].querySelector('dt').textContent, 'Codex limit');
+
+  const two = structuredClone(d);
+  two.panels.health.data.accounts.list[1].email = 'other@example.com';
+  next(w, two);
+  const titles = Array.from(paceCards(), (c) => c.querySelector('dt').textContent);
+  assert.deepEqual(titles, [`Claude limit (${email})`, 'Claude limit (other@example.com)', 'Codex limit']);
+
+  const expired = structuredClone(d);
+  expired.panels.health.data.accounts.list[1] = { machine: h.host.name, name: 'default', email, usedPct: 68, readAt: iso(T0 - 5 * 60000), error: 'HTTP 401 Unauthorized', cards: true, usedFor: ['cards of sample: build and fix'] };
+  next(w, expired);
+  const cards = p.querySelectorAll('.checks[data-key="dt:Claude limit"]');
+  assert.equal(cards.length, 1, 'expired login stays on the single merged Claude card');
+  assert.match(cards[0].textContent, new RegExp(`default on ${h.host.name}: Not read`));
+  assert.match(cards[0].textContent, new RegExp(`sign in again on ${h.host.name}`));
+});
+
+// Bug it catches (#4510 E8): Health Status ordered Codex and Antigravity ahead of Claude, and missed Codex 5h/reset and Antigravity.
+test('Health Status and Machine Pulse show Claude, Codex and Antigravity in order with matching rounded percents', () => {
+  const w = telemetryPage('health'), d = full(), h = d.panels.health.data;
+  d.panels.machine.data.projects[0].guard = 90;
+  h.limits = [{ repo: 'sample', account: null, uses: ['build'], pct: 68, readAt: iso(T0 - 60000), email: 'noreply-a@example.com' }];
+  h.limit.codex = { usedPct: 34, readAt: iso(T0 - 60000), resetsAt: iso(T0 + 86400000), fiveHour: { usedPct: 12, end: iso(T0 + 3600000) } };
+  h.limit.antigravity = { readAt: iso(T0 - 60000), error: null, groups: [
+    { name: 'Gemini Models', usedPct: 4.55, resetsAt: iso(T0 + 86400000), fiveHour: { usedPct: 6.08, end: iso(T0 + 3600000) } },
+  ] };
+  deliver(w, d);
+  const p = panel(w, 'health'), pace = Array.from(p.querySelectorAll('.billing-pace .checks'), (c) => c.textContent);
+  assert.equal(pace.length, 3);
+  assert.match(pace[0], /^Claude limit.*7d: 68%/);
+  assert.match(pace[1], /^Codex limit.*34% used.*7d: 34%.*5h: 12%.*Resets at/);
+  assert.match(pace[2], /^Antigravity limit.*5% used.*Gemini Models.*7d: 5%.*5h: 6%.*Resets at/);
+  w.document.querySelector('#pill-pulse').click();
+  const pulse = w.document.querySelector('#pulse-more');
+  assert.match(pulse.textContent, /Claude weekly limit used68% \/ guard 90%/);
+  assert.match(pulse.textContent, /Codex weekly limit used34%/);
+  assert.match(pulse.textContent, /Antigravity weekly limit used5%/);
+  assert.equal(pulse.querySelectorAll('.ct-meter-mark').length, 1, 'guard mark stays on Claude only');
+});
+
+// Bug it catches (#4510 E6, E7): failed Antigravity refreshes hid the error and delayed Old reading, and 89.6% rounded to 90%
+// turned the Claude guard red before Conveyor reached 90%.
+test('failed Antigravity refreshes show Old reading and error immediately, and 89.6% stays below a 90% guard', () => {
+  const w = v2({ query: '?tab=overview&view=active' }), d = full(), h = d.panels.health.data;
+  d.panels.machine.data.projects[0].guard = 90;
+  h.limits = [{ repo: 'sample', account: null, uses: ['build'], pct: 89.6, readAt: iso(T0 - 60000), email: 'noreply-a@example.com' }];
+  h.limit.antigravity = { readAt: iso(T0 - 5 * 60000), error: 'timeout', groups: [
+    { name: 'Gemini Models', usedPct: 4.55, resetsAt: iso(T0 + 86400000), fiveHour: null },
+  ] };
+  deliver(w, d);
+  const agCtl = panel(w, 'board-loop').querySelector('[data-figure="limit-antigravity"]');
+  assert.ok(agCtl);
+  const agAge = agCtl.querySelector('.board-from');
+  assert.ok(agAge && !agAge.hidden, 'control panel shows Old reading immediately on failed refresh');
+  assert.match(agAge.textContent, /Old reading.*5 min ago.*timeout/);
+  const clCtl = panel(w, 'board-loop').querySelector('[data-figure="limit"]');
+  assert.equal(clCtl.querySelector('.board-value').textContent, '90%');
+  assert.ok(!clCtl.querySelector('.board-meter').classList.contains('over'), '89.6% is below 90% guard');
+
+  w.document.querySelector('#pill-pulse').click();
+  const pulse = w.document.querySelector('#pulse-more');
+  assert.match(pulse.textContent, /Old reading5 min ago.*Statustimeout/);
+  assert.equal(pulse.querySelector('.ct-meter.bad'), null, 'Machine Pulse keeps 89.6% below 90% guard');
+
+  const agTile = panel(w, 'belt').querySelector('.belt-usage[data-cli="antigravity"]');
+  assert.match(agTile.querySelector('.belt-usage-head').textContent, /Old reading.*5 min ago/);
+  assert.match(agTile.textContent, /timeout/);
+
+  w.document.querySelector('#nav-telemetry').click();
+  w.document.querySelector('#sub-health').click();
+  const agCard = Array.from(panel(w, 'health').querySelectorAll('.checks')).find((c) => /Antigravity limit/.test(c.textContent));
+  assert.match(agCard.textContent, /Old reading/);
+  assert.match(agCard.textContent, /ago/);
+  assert.match(agCard.textContent, /timeout/);
+
+  // Bug it catches (#4510 E15): at 100% (status tone 'bad'), On the Belt dropped Old reading and reading age on timeout.
+  const atLimit = structuredClone(d);
+  atLimit.panels.health.data.limit.antigravity.groups[0].usedPct = 100;
+  next(w, atLimit);
+  w.document.querySelector('#nav-live').click();
+  const fullHead = panel(w, 'belt').querySelector('.belt-usage[data-cli="antigravity"] .belt-usage-head').textContent;
+  assert.match(fullHead, /Limit reached/);
+  assert.match(fullHead, /Old reading.*5 min ago/);
+});
+
+// Bug it catches (#4510 E7): Health Status hid an Antigravity five-hour reading when the weekly window expired.
+test('Health Status shows Antigravity five-hour usage when the weekly window has expired', () => {
+  const w = telemetryPage('health'), d = full();
+  d.panels.health.data.limit.antigravity = { readAt: iso(T0 - 60000), error: null, groups: [
+    { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: { usedPct: 60, end: iso(T0 + 3600000) } },
+  ] };
+  deliver(w, d);
+  const agCard = Array.from(panel(w, 'health').querySelectorAll('.checks')).find((c) => /Antigravity limit/.test(c.textContent));
+  assert.ok(agCard);
+  assert.match(agCard.textContent, /60% \(5h\)/);
+  assert.match(agCard.textContent, /5h: 60%/);
+  assert.doesNotMatch(agCard.textContent, /Not read/);
+  // Bug it catches (#4510 E4): Pause and stop and Machine Pulse showed Not read when only Antigravity 5h was available.
+  const ov = v2({ query: '?tab=overview&view=active' });
+  deliver(ov, d);
+  const agCtl = panel(ov, 'board-loop').querySelector('[data-figure="limit-antigravity"]');
+  assert.match(agCtl.textContent, /60% \(5h\)/);
+  assert.doesNotMatch(agCtl.textContent, /not read/i);
+  ov.document.querySelector('#pill-pulse').click();
+  assert.match(ov.document.querySelector('#pulse-more').textContent, /60% \(5h\)/);
+  assert.doesNotMatch(ov.document.querySelector('#pulse-more').textContent, /Not read/);
+});
+
+// Bug it catches (#4510 E8): Pause and stop dropped stale-held and backoff messages on dated Claude meter rows.
+test('Pause and stop preserves paused at the limit and waiting to read again on dated Claude readings', () => {
+  for (const [state, phrase] of [['stale-held', /paused at the limit/], ['backoff', /waiting to read again/]]) {
+    const w = v2({ query: '?tab=overview&view=active' }), d = full();
+    d.panels.board.data.limit = { pct: 68, readAt: iso(T0 - 20 * 60000), state };
+    d.panels.health.data.limits = [{ repo: 'sample', account: null, uses: ['build'], pct: 68, readAt: iso(T0 - 20 * 60000) }];
+    deliver(w, d);
+    const clCtl = panel(w, 'board-loop').querySelector('[data-figure="limit"]');
+    assert.match(clCtl.textContent, phrase);
+  }
+});
+
+// Bug it catches (#4510 E11): board-loop and health did not declare reads for the parts their quota views read,
+// so live health/machine updates left displayed percentages stale.
+test('control panel and Health redraw live when health or machine updates', () => {
+  const w = v2({ query: '?tab=overview&view=active', feed: true }), d = full();
+  d.panels.health.data.limit.codex = { usedPct: 34, readAt: iso(T0 - 60000), resetsAt: iso(T0 + 86400000) };
+  w.sources[0].emit('snapshot', d);
+  const cxBefore = panel(w, 'board-loop').querySelector('[data-figure="limit-codex"] .board-value').textContent;
+  assert.equal(cxBefore, '34%');
+  const nextHealth = structuredClone(d.panels.health);
+  nextHealth.data.limit.codex.usedPct = 40;
+  w.sources[0].emit('panel', { id: 'health', rev: 2, part: nextHealth });
+  assert.equal(panel(w, 'board-loop').querySelector('[data-figure="limit-codex"] .board-value').textContent, '40%');
+
+  w.document.querySelector('#nav-telemetry').click();
+  w.document.querySelector('#sub-health').click();
+  const hasAg = () => Array.from(panel(w, 'health').querySelectorAll('.checks')).some((c) => /Antigravity limit/.test(c.textContent));
+  assert.equal(hasAg(), false);
+  const nextMachine = structuredClone(d.panels.machine);
+  nextMachine.data.projects.push({ repo: 'other', state: 'running', loop: true, mode: 'run', models: { reviewer: { cli: 'antigravity', model: 'gemini-4-helium' } } });
+  w.sources[0].emit('panel', { id: 'machine', rev: 2, part: nextMachine });
+  assert.equal(hasAg(), true);
+});
+
 test('a failed refresh of a fresh login cannot add a Health warning or hide a stale sibling login', () => {
   const w = telemetryPage('health'), d = full(), h = d.panels.health.data;
   const login = { machine: h.host.name, name: 'main', email: h.limits[0].email, usedPct: 40, error: 'rate limited (429)' };

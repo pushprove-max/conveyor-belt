@@ -23,7 +23,7 @@ eval "$(grep '^CPDEFS=' "$SRC/lib/claudelast.sh")"
 case ${TMPDIR:-/tmp}/ in "$HOME"/*) T=$(mktemp -d /tmp/tmp.XXXXXXXXXX) ;; *) T=$(mktemp -d) ;; esac
 # u+w: the installs are read-only. The slots' Zygotes (zyg_up) are told to end first; one the trap misses ends by itself
 # within a second of the runner.
-trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm -rf "$T"' EXIT
+trap 'kill $(cat "${ZYG_DIR:-$T/zyg}"/*.pid 2>/dev/null) 2>/dev/null; [ -z "${ZYG_DIR:-}" ] || [ "$ZYG_DIR" = "$T/zyg" ] || rm -rf "$ZYG_DIR"; chmod -R u+w "$T"; rm -rf "$T"' EXIT
 # The cases read no file of the user's home or of the system's Git config (the owner's choice): under the read-manifest
 # tracer each such read keeps the case file's pass out of the test cache. Git reads no system config or attributes,
 # and as its global config a file of this run's own with the fast settings of a test run (testgit(), lib/testgit.sh:
@@ -50,7 +50,7 @@ export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconf
 if realbox=$(command -v bwrap); then
   mkdir "$T/bin" || exit 1
   {
-    printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\n' "$realbox" "$T"
+    printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\nportable=%q\n' "$realbox" "$T" "$SRC/lib/portable.sh"
     cat <<'EOF'
 args=()
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
@@ -59,8 +59,23 @@ while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
     if [ "${args[0]}" = --ro-bind ]; then
       [[ $root != /tmp/* ]] || args+=(--ro-bind "$root" "$root")
       args+=(--bind "$STUB" "$STUB")
+      if [ -n "${CONVEYOR_DEPS_OUT:-}" ]; then
+        . "$portable"
+        for tf in "$CONVEYOR_DEPS_OUT" "$CONVEYOR_DEPS_OUT.status" "$CONVEYOR_DEPS_OUT.calls"; do
+          [ -e "$tf" ] && rtf=$(p_realpath "$tf") && args+=(--bind "$rtf" "$rtf")
+        done
+      fi
     elif [[ $root == /tmp/* ]]; then
       args+=(--bind "$root" "$root")
+    fi
+    # A traced fileeach() run puts HOME (and so XDG_CACHE_HOME/LD_PRELOAD) under /tmp/conveyor-path.* outside $root.
+    if [ -n "${LD_PRELOAD:-}" ]; then
+      declare -F p_realpath >/dev/null || . "$portable"
+      IFS=': ' read -r -a lps <<<"$LD_PRELOAD"
+      for lp in "${lps[@]}"; do
+        [[ $lp == /* && -e $lp ]] || continue
+        rlp=$(p_realpath "$lp") && [[ $rlp == /tmp/* && $rlp != "$root"/* ]] && args+=(--ro-bind "$rlp" "$rlp")
+      done
     fi
     shift 3
     break
@@ -309,8 +324,8 @@ engine_once() { # <commands>
 # of the case's main ($R), cards under the case's folder, with <commands> run there (eval); its output in run.out, its
 # exit in $RC, the first line of what the review is shown (<worktree>.unfixed of $FXWT) in $WHY.
 # FXWT is none until a case's fx_wt makes its worktree: set here, as a case file run alone sources no other file's.
-# Where the case's slot has a Zygote (zyg_ok), the shell is a fork of it (zyg_fx); else it is a subshell of the case.
-# Each call loads the engine again, in either one.
+# Where the case's slot has a Zygote (zyg_ok) on $SRC, the shell is a fork of it (zyg_fx) that keeps preloaded
+# functions and replays only top-level code when available; else it loads the engine in full.
 FXWT=$T/none
 fx_load() { # <commands>
   export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
@@ -321,7 +336,7 @@ fx_load() { # <commands>
 fx_in() { # <commands>
   # Stage fixtures that start after cardopen have no review brief.
   set -- "rprompt=''; $1"
-  if zyg_ok; then zyg_fx "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
+  if zyg_ok && [ "$SRC" = "${ZYG_SRC:-}" ]; then zyg_fx "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
   else ( fx_load "$1" ) > "$T/$CASE/run.out" 2>&1; RC=$?; fi
   [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/run.out")"
   # shellcheck disable=SC2034 # read by the cases of fixcheck.test.sh and runcheck.test.sh
@@ -346,7 +361,7 @@ fx_wt() { # <change> [<file> <content>]...
 # The engine, as `bash conveyor.sh <command>`; a Zygote-safe command (ZYG_LOOP) in a fork of the case's slot Zygote
 # where there is one (zyg_ok, zyg_loop).
 loop() {
-  if [[ $ZYG_LOOP == *" ${1:-} "* ]] && zyg_ok; then zyg_loop "$@"; return; fi
+  if [[ $ZYG_LOOP == *" ${1:-} "* ]] && zyg_ok && [ "$SRC" = "${ZYG_SRC:-}" ]; then zyg_loop "$@"; return; fi
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" "$@"
 }
 # The tunables, models and checks are the pack's: a case changes them in main's pack, for the rest of the case
@@ -644,8 +659,8 @@ caserec() { # <file> <case> <end> <microseconds> [CPU milliseconds]
 # the case starts, on the slot's core (slot_mine): it comes back when the last of them has ended, each however it ends.
 # A process the case leaves that closed the slot's descriptor still keeps the slot: a process started before the case
 # holds it until the case and all it left have ended (slot_watch), so it does whenever and however this process ends.
-# The case runs in a shell of its own, given this one's variables, functions (but the other cases') and options down a
-# pipe. That shell is the case's keeper (case_keep): it starts the case, writes its exit status, and then ends every
+# The case runs in a shell of its own, given shared and its own file's variables (not batch tables or other files'), functions (shared
+# setup, its own file's helpers and itself) and options down a pipe. That shell is the case's keeper (case_keep): it starts the case, writes its exit status, and then ends every
 # process the case left before the case is reported (case_end): a loop a case started in the background
 # (`conveyor.sh machine`, `serve`, `run`) and did not stop, its exit trap not run, wrote on for hours to a file of the
 # deleted scratch folder, until /tmp was full. On Linux the case's keeper is the child subreaper of all the case
@@ -692,10 +707,13 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # wrote (the keeper guard's note among it), as at the end below: a case stopped so is not left with no output.
   trap 'trap "" TERM INT HUP; [ -z "$k" ] || { kill -TERM -- "-$k" 2>/dev/null; wait "$k"; }; case_stopped "$mark"
     [ ! -s "$T/$CASE.out" ] || flock "$T/print.lock" cat "$T/$CASE.out"; exit 143' TERM INT HUP
-  # Every function but the other cases (t_<name> of a case file, which no case calls): with all 2,400 of them, the
-  # keeper read 3.5 MB, some 0.17 s of every case.
-  # shellcheck disable=SC2046 # function names are single words
-  exec {s}< <(declare -p; declare -f $(compgen -A function | awk -v c="t_$CASE" '$0 == c || $0 !~ /^t_[a-z0-9]+$/'); set +o)
+  # Only shared setup functions, this case's own file's helpers and variables, and t_$CASE (not other files' helpers,
+  # variables or cases), and unset the runner's batch-sized tables so the data sent to each case does not grow with the batch.
+  exec {s}< <(
+    set -- "$T/casefns/shared.sh" "$T/casefns/${CASE_FILE_IDX[$CASE]}.sh" "$T/casefns/t/t_$CASE.sh"
+    unset CASE_SHARED_FN CASE_KEEP_FN CASE_KEEP_VAR CASE_FILE_IDX CASE_PREV_FNS CASE_PREV_VARS CASEFILES PFR_FILES PFR_CASES PFR_OF CASE_LIMITS ALL SEL FIRST REST RUN
+    declare -p; set +o
+    cat "$@")
   t0=${EPOCHREALTIME//[!0-9]/}; times > "$T/$CASE.cpu"; zyg_ticks; z0=$ZYG_T
   # 2>/dev/null: the variables that are the shell's own, and read-only, refuse to be set again.
   set -m; ( set +m; echo "$BASHPID" >&"$w"; exec "${sub[@]}" bash -c '. "/dev/fd/$1" 2>/dev/null; eval "exec $1<&-"; case_keep' "$0" "$s" ) > "$T/$CASE.keeper" 2>&1 < /dev/null & k=$!; set +m
@@ -927,4 +945,53 @@ case_end() {
   # lint-traps: case_kids leaves out this subshell, a child of the keeper while it lists them
   while left=$(case_kids "$BASHPID"); [ -n "$left" ]; do for k in $left; do wait_end "$k"; done; done
   kill -KILL -- "-$1" $(case_left "$1") 2>/dev/null || :
+}
+# Shared setup function names, snapshotted before the runner and case files load.
+declare -gA CASE_SHARED_FN=() CASE_KEEP_FN=() CASE_KEEP_VAR=() CASE_FILE_IDX=()
+CASE_PREV_FNS=()
+CASE_PREV_VARS=()
+while read -r _ _ _cf_fn; do CASE_SHARED_FN[$_cf_fn]=1; done < <(declare -F)
+unset _cf_fn
+# Runner-only helpers (not in CASE_SHARED_FN, so cases do not receive them).
+case_fns_begin() {
+  local _cf_fn
+  mkdir -p "$T/casefns/t" || return 1
+  declare -F > "$T/casefns/.f" || return 1
+  while read -r _ _ _cf_fn; do CASE_KEEP_FN[$_cf_fn]=1; done < "$T/casefns/.f"
+  compgen -v > "$T/casefns/.v" || return 1
+  while read -r _cf_fn; do CASE_KEEP_VAR[$_cf_fn]=1; done < "$T/casefns/.v"
+  # Write shared functions once so run_case() streams a file instead of running compgen/awk/declare -f per case.
+  declare -f "${!CASE_SHARED_FN[@]}" > "$T/casefns/shared.sh"
+}
+case_fns_clear() {
+  [ ${#CASE_PREV_FNS[@]} = 0 ] || unset -f "${CASE_PREV_FNS[@]}"
+  [ ${#CASE_PREV_VARS[@]} = 0 ] || unset -v "${CASE_PREV_VARS[@]}"
+  CASE_PREV_FNS=(); CASE_PREV_VARS=()
+}
+case_fns_load() { # <idx> <case file>
+  local _cf_idx=$1 _cf_file=$2 _cf_fn _cf_h=() _cf_v=()
+  # Clear the previous file's functions and variables so the data sent to each case does not grow with the batch, a
+  # helper sourced by two files (even with a declare -F or unset-variable guard) is recorded for both, and two files
+  # defining one name differently stay separate.
+  case_fns_clear
+  # shellcheck disable=SC1090 # case files are chosen at run time (CASEFILES); each is linted on its own
+  . "$_cf_file"
+  declare -F > "$T/casefns/.f" || return 1
+  while read -r _ _ _cf_fn; do
+    [[ -n ${CASE_KEEP_FN[$_cf_fn]+x} ]] && continue
+    CASE_PREV_FNS+=("$_cf_fn")
+    if [[ $_cf_fn =~ ^t_[a-z0-9]+$ ]]; then
+      CASE_FILE_IDX[${_cf_fn#t_}]=$_cf_idx
+      declare -f "$_cf_fn" > "$T/casefns/t/$_cf_fn.sh" || return 1
+    else _cf_h+=("$_cf_fn"); fi
+  done < "$T/casefns/.f"
+  if [ ${#_cf_h[@]} -gt 0 ]; then declare -f "${_cf_h[@]}" > "$T/casefns/$_cf_idx.sh"
+  else : > "$T/casefns/$_cf_idx.sh"; fi
+  compgen -v > "$T/casefns/.v" || return 1
+  while read -r _cf_fn; do
+    [[ -n ${CASE_KEEP_VAR[$_cf_fn]+x} || $_cf_fn == _cf_* || $_cf_fn == BASH_REMATCH ]] && continue
+    CASE_PREV_VARS+=("$_cf_fn")
+    _cf_v+=("$_cf_fn")
+  done < "$T/casefns/.v"
+  [ ${#_cf_v[@]} = 0 ] || declare -p "${_cf_v[@]}" >> "$T/casefns/$_cf_idx.sh" || return 1
 }

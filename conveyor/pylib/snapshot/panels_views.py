@@ -135,6 +135,8 @@ def _accounts_of(records, lim):
         return {
             "machine": machine,
             "name": g(x, "name"),
+            "listedAs": [n for n in each(x.get("listedAs"), True) if isinstance(n, str) and n],
+            "default": g(x, "default") is True,
             "email": g(x, "email"),
             "usedPct": g(x, "usedPct"),
             "fiveHourPct": g(x, "fiveHourPct"),

@@ -43,8 +43,11 @@ class BeltFeed(Base):
 
     def test_pick_preserves_push_and_wait_actions_and_leaves_queue(self):
         # Unrelated rows lost their push or live action. The picked items still counted in Queue.
+        # Bug caught: picked issue-less cards lacked name (and dropped testFile/noIssue/branch on replay),
+        # so the Board showed "branch" and Pulse missed main-red fix cards until the next snapshot.
         s = self.stream()
         initial = snap(watch.iso(), 0, ('push', 'push', True), ('wait', 'waiting', False), ('proof', 'proof', False))
+        initial['belt'][1]['name'] = 'Main is red (111111111111)'
         initial['queue'] = {'next': [{'issue': 7}, {'issue': 8}], 'order': [{'issue': 7}],
                             'cards': [{'pins': ['local']}, {'card': 'other'}], 'red': [{'sha': 'abc'}]}
         s.send_snapshot('start', time.monotonic(), initial)
@@ -52,6 +55,9 @@ class BeltFeed(Base):
         self.receive('live', cards={'wait': live, 'proof': live})
         self.append({'step': 'picked'}, {'step': 'start', 'of': 'split'},
                     {'step': 'picked', 'issue': 0, 'card': 'fix', 'mainRed': 'abc'},
+                    {'step': 'picked', 'issue': 0, 'card': 'tf', 'testFile': 'a.test.sh'},
+                    {'step': 'picked', 'issue': 0, 'card': 'ni', 'noIssue': 'Self-heals batch'},
+                    {'step': 'picked', 'issue': 0, 'card': 'br', 'branch': 'feat/x'},
                     {'step': 'picked', 'issue': 0, 'card': 'hand', 'entry': 'local'},
                     {'step': 'start', 'issue': 0, 'card': 'hand', 'of': 'file'})
         s.running.poll([('state', 'cards.jsonl')], watch.Out.send, 0)
@@ -61,7 +67,18 @@ class BeltFeed(Base):
         for name in ('wait', 'proof'):
             self.assertEqual({k: rows[name][k] for k in live}, live)
         self.assertEqual([rows[k]['step'] for k in ('short', 'hand')], ['brief', 'brief'])
+        self.assertEqual([rows[k].get('name') for k in ('wait', 'fix', 'tf', 'ni', 'br', 'short')],
+                         ['Main is red (111111111111)', 'Main is red (abc)', 'Tests page: a.test.sh',
+                          'Self-heals batch', 'Branch: feat/x', None])
         self.assertEqual(board['queue'], {'next': [{'issue': 8}], 'order': [], 'cards': [{'card': 'other'}], 'red': []})
+        # Replay through during must also keep testFile/noIssue/branch so _name() runs on reset().
+        s.running.begin()
+        self.append({'step': 'picked', 'issue': 0, 'card': 'rep', 'testFile': 'b.test.sh'})
+        s.running.poll([('state', 'cards.jsonl')], watch.Out.send, 0)
+        s.send_snapshot('control', time.monotonic(), initial)
+        replay = {b['card']: b for b in self.board()['belt']}
+        self.assertEqual(replay['wait'].get('name'), 'Main is red (111111111111)')
+        self.assertEqual(replay['rep'].get('name'), 'Tests page: b.test.sh')
 
     def test_reconnect_holds_incomplete_belt_then_replays_changes_over_stale_read(self):
         # Only Stream.run can expose a partial belt to a connected reader before the first snapshot.

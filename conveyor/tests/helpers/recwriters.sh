@@ -21,7 +21,7 @@ mkflock() { # <bin folder>
     '    if [ -n "${FLOCK_GO:-}" ]; then exec {gfd}<> "$FLOCK_GO" && read -r -t 30 _ <&"$gfd" && exec {gfd}<&-; fi' \
     '  fi' \
     'fi' \
-    "exec $(printf %q "$(command -v flock)") \"\$@\"" > "$1/flock" && chmod +x "$1/flock"
+    "exec $(printf %q "$(type -P flock)") \"\$@\"" > "$1/flock" && chmod +x "$1/flock"
 }
 
 # Holds flock 9 on <lock file>, signals held, waits for go (HL_GO), then runs [action] under the lock.

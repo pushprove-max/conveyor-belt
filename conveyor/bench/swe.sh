@@ -513,7 +513,7 @@ swe_history() {
   elif [ "$c" != null ]; then
     # Conveyor seats can all use other logins. Claude arms still use the
     # builder's account, whose saved reading then lies outside the snapshot.
-    if [ "${x[5]}" = true ]; then agent=$(ACCT=$(ctlacct "$c") lastpct) || return 1; fi
+    if [ "${x[5]}" = true ]; then agent=$(swe_pct "$c" 1) || return 1; fi
     stop=$(swe_weekstop "$c") || return 1
     if [ "$stop" != '"off"' ]; then
       [ "$(state "$c" "$pct")" != "paused by guard" ] || gc=true
