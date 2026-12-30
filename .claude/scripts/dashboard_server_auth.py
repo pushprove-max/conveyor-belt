@@ -119,6 +119,8 @@ def change_store(fn):
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
             json.dump(store, f)
         os.replace(tmp, AUTH)
+    import dashboard_server_remote_pair as _remote_pair
+    _remote_pair.prune_invalid_pairings(store)
     return out
 
 
@@ -922,6 +924,9 @@ def end_session(jar):
     if gone:
         import dashboard_server_webpush as _webpush
         _webpush.prune_removed(pairs=set(gone))
+    import dashboard_server_remote_pair as _remote_pair
+    for name in ({s['user']} if s and s.get('user') else set()) | {n for n, _ in gone}:
+        _remote_pair.clear_pairing(user=name)
     return gone
 
 

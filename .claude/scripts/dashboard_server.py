@@ -138,6 +138,8 @@ import dashboard_server_plans_mockup as _plans_mockup
 import dashboard_server_projects as _projects
 import dashboard_server_projects_pending as _projects_pending
 import dashboard_server_push as _push
+import dashboard_server_remote as _remote
+import dashboard_server_remote_pair as _remote_pair
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_suite as _suite
@@ -171,7 +173,7 @@ import dashboard_server_webpush as _webpush
 # hits a circular import on _control.PLUGIN_ROOT.
 _PARTS = (
     _base, _feed, _control, _suite, _push, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
-    _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _term_lane, _term_create, _term_host, _term_image, _term_upload,
+    _remote, _remote_pair, _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _term_lane, _term_create, _term_host, _term_image, _term_upload,
     _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _clis, _webpush, _handler._answer, _handler,
 )
 

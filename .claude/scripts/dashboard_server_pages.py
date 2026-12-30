@@ -24,6 +24,8 @@ import dashboard_server_bundle as _bundle
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_notes as _notes
+import dashboard_server_remote as _remote
+import dashboard_server_remote_pair as _remote_pair
 import dashboard_server_ssh as _ssh
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_policy as _term_policy
@@ -189,21 +191,14 @@ def notes_script(engine, main, version, save):
 TERM_LOCAL_SUFFIXES = ('.local', '.ts.net', '.lan', '.home.arpa', '.internal')
 
 
-def _enrolled_term_origin():
-    """Active enrolled HTTPS origin from dashboard-term.json, or None when absent, off, unpinned, or invalid."""
-    pol = _term_policy.read_term_policy()
-    if not isinstance(pol, dict) or pol.get('mode') not in ('local', 'admin-mfa') or not pol.get('origin'):
-        return None
-    state = _term_policy.term_policy_state(policy=pol)
-    return state['origin'] if state['enabled'] else None
-
-
 def own_origin_ok(origin, host, server_port):
     """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost, *.local, *.ts.net,
-    *.lan, *.home.arpa or *.internal on server_port, or the active enrolled terminal origin, stopping DNS rebinding):
-    shared by JSON writes (own_page()) and WebSocket upgrades."""
+    *.lan, *.home.arpa or *.internal on server_port, the active enrolled terminal origin, or the saved Tailscale Serve
+    origin, stopping DNS rebinding): shared by JSON writes (own_page()) and WebSocket upgrades."""
     if not isinstance(origin, str) or not isinstance(host, str) or not host or origin != 'https://' + host:
         return False
+    if _remote.extra_origin_ok(origin):
+        return True
     if host.startswith('[') and host.endswith(']'):
         name, port = host, '443'
     else:
@@ -211,8 +206,7 @@ def own_origin_ok(origin, host, server_port):
         if not sep:
             name, port = host, '443'
     if port != str(server_port):
-        pinned = _enrolled_term_origin()
-        return bool(pinned and origin == pinned)
+        return False
     bracketed = name.startswith('[') and name.endswith(']')
     bare = name[1:-1] if bracketed else name
     try:
@@ -221,11 +215,8 @@ def own_origin_ok(origin, host, server_port):
     except ValueError:
         if bracketed:
             return False
-        if bare == 'localhost' or (bool(bare) and len(bare) <= 253 and _term_policy.TERM_HOSTNAME.fullmatch(bare) is not None
-                                   and bare.endswith(TERM_LOCAL_SUFFIXES)):
-            return True
-        pinned = _enrolled_term_origin()
-        return bool(pinned and origin == pinned)
+        return (bare == 'localhost' or (bool(bare) and len(bare) <= 253
+                and _term_policy.TERM_HOSTNAME.fullmatch(bare) is not None and bare.endswith(TERM_LOCAL_SUFFIXES)))
 
 
 TERMINAL_PATHS = frozenset({'/terminal', '/terminal/', '/terminal.html'})
@@ -445,7 +436,7 @@ class Pages:
             self._csp = "frame-ancestors 'none'"
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', _base.SETUP_PAGE)
-        if path in LOGIN_PATHS and self.authed() not in (None, _base.LOCAL):
+        if path in LOGIN_PATHS and not _remote_pair.is_pair_query(asked.query) and self.authed() not in (None, _base.LOCAL):
             # A live session (or a trusted device not re-authenticating for a terminal page) needs no login.
             jar = _auth.own_cookies(self.headers.get('Cookie', ''))
             live = _term_grants._term_live_caller_session(jar, _auth.read_store(), time.time())[0] is not None
@@ -560,6 +551,8 @@ class Pages:
             return self.send_error(400)
         if isinstance(body, dict) and set(body) == {'code'}:
             return self.login_code(body['code'])
+        if isinstance(body, dict) and 'pair' in body and set(body) <= {'pair', 'label'}:
+            return _remote_pair.redeem_pair(self, body)
         if not (isinstance(body, dict) and isinstance(body.get('user'), str) and isinstance(body.get('password'), str)
                 and isinstance(body.get('trust'), bool)):
             return self.send_error(400)

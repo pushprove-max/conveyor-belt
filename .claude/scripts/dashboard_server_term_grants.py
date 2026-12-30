@@ -15,6 +15,7 @@ import time
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_pages as _pages
+import dashboard_server_remote as _remote
 import dashboard_server_term as _term
 import dashboard_server_term_policy as _term_policy
 from cryptography.fernet import InvalidToken
@@ -253,7 +254,10 @@ def _term_local_host_ok(state, *, host, server_port, origin, require_origin):
         return False
     want_origin = _term_policy.term_origin_for_host(host, server_port)
     if want_origin is None:
-        return False
+        saved = _remote.saved_remote_origin()
+        want_origin = _term_policy.term_origin_for_host(host)
+        if not (saved and want_origin == saved and 'https://' + host == saved):
+            return False
     if state['origin'] is None:
         if server_port is not None and not _pages.own_origin_ok('https://' + host, host, server_port):
             return False
