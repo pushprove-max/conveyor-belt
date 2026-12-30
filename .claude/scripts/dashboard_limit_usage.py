@@ -622,8 +622,9 @@ def accounts(cache_dir, now, usage_file=None):
 
 
 def shared_reading(usage_file, folder):
-    """{body, bodyAt, error} from dashboard.sh's usage file when it is `folder`'s reading: its time is the file's, and
-    the reason its last read failed is the one in <usage_file>.retry ("<retry-at epoch> <reason>", cached())."""
+    """{body, bodyAt, error} from dashboard.sh's usage file when it is `folder`'s reading: its time is the body's
+    `readAt` when valid, else the file's mtime, and the reason its last read failed is the one in <usage_file>.retry
+    ("<retry-at epoch> <reason>", cached())."""
     kept = {"body": None, "bodyAt": None, "error": None}
     try:
         with open(usage_file) as f:
