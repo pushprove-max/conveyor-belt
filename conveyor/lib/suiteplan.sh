@@ -305,7 +305,7 @@ SPDW_NOTE='The build session does not answer these items, because the engine com
 # of the body. Prints JSON {moved: <n>, body: "<text>"} (or {moved: 0} with nothing moved). Keeps SPDW_KEEP when every
 # item moves. Reuses unfenced() and DWSECT from lib/issueform.sh. Fails closed on unreadable Markdown or jq errors.
 spdwmove() { # <body>
-  local b u has mk
+  local b u has st rc
   b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'}
   # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
   u=$(unfenced 0 "" "$b" && printf x) || { printf "$UNFENCED_WHY"'\n' "$u"; return 2; }
@@ -313,43 +313,55 @@ spdwmove() { # <body>
   has=$(printf '%s' "$u" | jq -Rsc "$DWSECT$SPDW"'dwbullets(.) | any(spdwbad)') \
     || { echo "the Done-when proof check could not read this body"; return 1; }
   [ "$has" = true ] || { echo '{"moved":0}'; return 0; }
-  # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
-  mk=$(unfenced 0 "" "$b" 1 && printf x) || { printf "$UNFENCED_WHY"'\n' "$mk"; return 2; }
-  mk=${mk%x}
-  jq -nc --rawfile b <(printf '%s' "$b") --rawfile mk <(printf '%s' "$mk") \
+  # Ask the one fence reader (pylib/fences.py) for each line's fence mark, list depth (len(r.S)) and surviving item
+  # count (r.kept), so span() never repeats fence opener/closer regexes or indent math. Isolated (-I) with the engine's
+  # pylib first on sys.path, and body text on stdin only (matching planmarked() in lib/planrun.sh).
+  st=$(printf '%s' "$b" | python3 -I -S -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import fences
+t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+if "\r" in t:
+    sys.stdout.write(str(fences.Unparsed(t[:t.index("\r")].count("\n") + 1, fences.CR)))
+    sys.exit(2)
+r, out, info = fences.Reader(False, "", True), [], []
+try:
+    for no, rec in enumerate(t.split("\n"), 1):
+        r.record(no, rec, out)
+        info.append([2 if out[-1][:1] == "\x02" else 1 if out[-1][:1] == "\x01" else 0, len(r.S), r.kept])
+except fences.Unparsed as e:
+    sys.stdout.write(str(e))
+    sys.exit(2)
+sys.stdout.write(json.dumps(info, separators=(",", ":")))' "${FENCES_PY%/*}"); rc=$?
+  if [ "$rc" = 2 ]; then
+    # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+    printf "$UNFENCED_WHY"'\n' "$st"; return 2
+  elif [ "$rc" != 0 ]; then
+    echo "the Done-when proof check could not read this body"; return 1
+  fi
+  jq -nc --rawfile b <(printf '%s' "$b") --slurpfile st <(printf '%s' "$st") \
     --arg keep "$SPDW_KEEP" --arg head "$SPDW_HEAD" --arg note "$SPDW_NOTE" "$DWSECT$SPDW"'
     ($b | split("\n")) as $rl
-    | ($mk | sub("\n$"; "") | split("\n")) as $ml
-    | def isf($i): (($ml[$i] // "") | test("^[\u0001\u0002]"));
+    | $st[0] as $info
+    | def isf($i): (($info[$i][0] // 0) > 0);
     (first(range($rl | length) | select((isf(.) | not) and ($rl[.] | dwhead))) // null) as $h
     | if $h == null then {moved: 0} else
         (first(range($h + 1; $rl | length) | select((isf(.) | not) and ($rl[.] | test("^#{1,2}\\s")))) // ($rl | length)) as $e
         | (bulletpos([range($h + 1; $e) | if isf(.) then "" else $rl[.] end]) | map(.at += ($h + 1))) as $top
         | if $top == [] then {moved: 0} else
-            ($top[0].i | length) as $min
-            | def fencehead($line): $line | capture("^(?<p>[ \\t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)*)(?<f>`{3,}|~{3,})");
-              def openfence($j):
-                if ($ml[$j] // "") | startswith("\u0002") then
-                  fencehead($rl[$j]) as $m
-                  | .inf = true | .fc = ($m.f[:1]) | .fn = ($m.f | length)
-                else . end;
-              def ext($j):
-                if (isf($j) | not) and ($rl[$j] | test("^#{1,6}\\s")) then .stop = true
-                elif ($rl[$j] | test("^\\s*$")) then .
-                elif (($rl[$j] | capture("^(?<i>\\s*)").i | length) > $min) then .end = ($j + 1) | openfence($j)
-                else .stop = true end;
-              def span($k):
-                $top[$k].at as $s
-                | (if ($k + 1) < ($top | length) then $top[$k + 1].at else $e end) as $lim
-                | reduce range($s + 1; $lim) as $j ({end: ($s + 1), stop: false, inf: false, fc: "", fn: 0};
-                    if .stop then .
-                    elif .inf then
-                      if ($ml[$j] // "") | startswith("\u0001") then .end = ($j + 1)
-                      elif .fc as $fc | .fn as $fn | (($ml[$j] // "") | test("^[\u0001\u0002]") | not) and ($rl[$j] | test("^[ \\t]*" + $fc + "{\($fn),}[ \\t]*$")) then
-                        .end = ($j + 1) | .inf = false | .fc = "" | .fn = 0
-                      else .inf = false | .fc = "" | .fn = 0 | ext($j) end
-                    else ext($j) end)
-                | {s: $s, e: .end};
+            def fencehead($line): $line | capture("^(?<p>[ \\t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)*)(?<f>`{3,}|~{3,})");
+            def span($k):
+              $top[$k].at as $s
+              | (if ($k + 1) < ($top | length) then $top[$k + 1].at else $e end) as $lim
+              | ($info[$s][1] // 0) as $d
+              | if $d == 0 then {s: $s, e: ($s + 1)}
+                else
+                  reduce range($s + 1; $lim) as $j ({end: ($s + 1), stop: false};
+                      if .stop then .
+                      elif ($info[$j][2] // 0) < $d then .stop = true
+                      elif isf($j) or ($rl[$j] | test("\\S")) then .end = ($j + 1)
+                      else . end)
+                  | {s: $s, e: .end}
+                end;
               def hasdash($lines): any($lines[]; . as $idx | (isf($idx) | not) and ($rl[$idx] | test("^[ \\t]*-[ \\t]+.*\\S")));
               def hasbullet($lines): bulletpos([$lines[] | if isf(.) then "" else $rl[.] end]) != [];
               def isdropped($spans; $idx): any($spans[]; $idx >= .s and $idx < .e);
@@ -382,7 +394,7 @@ spdwmove() { # <body>
               | ($rem | until(length == 0 or (.[-1].t | test("\\S")); .[:-1])) as $trimmed
               | (if ($trimmed | length) > 0 then $trimmed[-1].i else null end) as $lasti
               | (if $lasti != null and isf($lasti) then
-                  [range(0; $lasti + 1) | select(($ml[.] // "") | startswith("\u0002"))] | last
+                  [range(0; $lasti + 1) | select(($info[.][0] // 0) == 2)] | last
                 else null end) as $oi
               | (if $oi != null then
                   fencehead($rl[$oi]) as $m

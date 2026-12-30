@@ -145,6 +145,7 @@ class Reader:
         self.hide = False  # a browser hides its text: its later lines are left out
         self.W = self.W1 = self.I1 = self.LI = 0
         self.M, self.S = [], []
+        self.kept = 0  # items in S before the current line that survived it (not popped in fence())
         self.P = self.L = self.Q = False  # Q: P as Markdown reads it (para())
         self.open, self.n, self.oq, self.fq, self.c, self.base = "", 0, "", "", "", ""
 
@@ -181,13 +182,13 @@ class Reader:
 
     def lazy(self, x):
         """True when x (a line indented less than the item it would be in, without the indent of the items it is in)
-        goes on the paragraph of the line before: it is no fence, heading, thematic break or list item."""
+        goes on the paragraph of the line before: it is no fence, heading, thematic break, block quote or list item."""
         if not self.P:
             return False
         if BREAK.match(x):
             return False
         x = strip(x)
-        if re.match(r"[`~]|#{1,6}(?:[ \t]|$)", x):
+        if re.match(r"[`~>]|#{1,6}(?:[ \t]|$)", x):
             return False
         self.item(x, False)
         return not self.W
@@ -203,6 +204,7 @@ class Reader:
                 k -= 1
             if k < len(self.S) and not self.lazy(cut(line, self.S[k - 1] if k else 0)):
                 del self.S[k:]
+        self.kept = len(self.S)
         w = self.S[k - 1] if k else 0
         x = cut(line, w) if w else line
         # The line goes on the paragraph (so `2.` starts no list) outside a list, or in each open item, which holds the
@@ -349,6 +351,7 @@ class Reader:
 
     def record(self, no, rec, out):
         """Read the line rec (line no of the text) and put what is kept of it in out."""
+        self.kept = len(self.S)
         # A line indented less than the list item of an open HTML block or fence ends the item, and its block with it:
         # neither has a lazy line. Bug: an HTML block waited for a blank line, so it kept a note in the `~~~` fence
         # after `- <details>`.

@@ -99,6 +99,9 @@ CORPUS = [
     ("a lazy line ended the list item, so the fence on the line after it was read as indented code",
      0, "", 1, "Fix the docs.\n\n- Example of the text\nthe docs keep:\n    ~~~\n    Benefit: Not measured.\n    ~~~",
      "Fix the docs.\n\n- Example of the text\nthe docs keep:\n\x02    ~~~\n\x01    Benefit: Not measured.\n    ~~~\n"),
+    ("a blockquote did not end the list item, so an indented fence after it was read in the item",
+     0, "", 1, "- a\n> note\n    ~~~\n    x\n    ~~~",
+     "- a\n> note\n    ~~~\n    x\n    ~~~\n"),
     ("marks already in the text changed which lines are fenced",
      0, "", 1, "Fix the docs.\n\x02~~~\n\x01Benefit: Not measured.\nGuards: No live case.\n~~~",
      "Fix the docs.\n\x02~~~\n\x01Benefit: Not measured.\nGuards: No live case.\n\x02~~~\n"),
@@ -194,6 +197,25 @@ class Corpus(unittest.TestCase):
         for text, want in READ:
             with self.subTest(text):
                 self.assertEqual(fences.unfenced(text + "\n"), want, f"unfenced({text!r})")
+
+    def test_kept(self):
+        # Bug it catches (follow-up to #4522 F1, E1): spdwmove() relies on Reader.kept to tell when a line ends a list
+        # item, including a 1-space fence after `- ` (col 1 < 2), a same-width replacement (`12. ` after `  - `), and
+        # a blockquote (`>`) interrupting a paragraph without a blank line.
+        def trace(lines):
+            r, out, got = fences.Reader(False, "", True), [], []
+            for no, rec in enumerate(lines, 1):
+                r.record(no, rec, out)
+                got.append((len(r.S), r.kept))
+            return got
+
+        self.assertEqual(trace(["- a", "", " ~~~", " x", " ~~~", "- b"]),
+                         [(1, 0), (1, 1), (0, 0), (0, 0), (0, 0), (1, 0)])
+        self.assertEqual(trace(["  - a", "12. b"]), [(1, 0), (1, 0)])
+        self.assertEqual(trace(["- a", "> Note: keep", "- b"]), [(1, 0), (0, 0), (1, 0)])
+        self.assertEqual(trace(["- a", "  - b", "  > Note: keep", "- c"]), [(1, 0), (2, 1), (1, 1), (1, 0)])
+        self.assertEqual(trace(["- a", "  ~~~", "  x", "  ~~~", "- b"]),
+                         [(1, 0), (1, 1), (1, 1), (1, 1), (1, 0)])
 
 
 class Cli(unittest.TestCase):

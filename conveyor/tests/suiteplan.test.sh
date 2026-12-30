@@ -211,6 +211,41 @@ t_spdwmoveindfence() {
     || fail "indented fence did not move whole with its item: $body"
 }
 
+# Bug it catches (follow-up to #4522 F1): spdwmove() compared raw indent length to $top[0].i instead of the item text
+# column, so a separate fenced block indented one space after `- ` was moved with the CPU item even though
+# Reader.fence() ends the list item at column 1 < 2.
+t_spdwmovefenceindent() {
+  local out rc body
+  tasetup
+  spseed 0000000000ac $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ac --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n\n ~~~text\n example\n ~~~\n- '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with 1-space top-level fence after moved item failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%## Measured by Conveyor*} == *$' ~~~text\n example\n ~~~\n- '"$SP_KEEP"* \
+    && ${body#*## Measured by Conveyor} != *"~~~"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "1-space separate code block was moved with the CPU item: $body"
+}
+
+# Bug it catches (follow-up to #4522 E1): Reader.lazy() did not reject `>`, so a top-level blockquote immediately
+# after a moved Done-when item stayed in the item (Reader.kept=1) and spdwmove() moved it to ## Measured by Conveyor.
+t_spdwmoveblockquote() {
+  local out rc body
+  tasetup
+  spseed 0000000000ad $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ad --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n> Note: keep\n- '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with blockquote after moved item failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%## Measured by Conveyor*} == *"## Done when"$'\n'"> Note: keep"$'\n'"- $SP_KEEP"* \
+    && ${body#*## Measured by Conveyor} != *"> Note: keep"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "top-level blockquote was moved with the CPU item: $body"
+}
+
 # Bug it catches (#4522 E2): moving the only `-` bullet when a `*` bullet remained skipped the placeholder and
 # caused GitHub filing to fail issueform().
 t_spdwmovedash() {
