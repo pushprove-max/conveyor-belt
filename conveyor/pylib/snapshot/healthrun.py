@@ -460,7 +460,9 @@ def body(f, k, c, r, old, v):
                 "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineCommit": mc, "machineVersion": mv,
                 "machineUpdate": f.o.get("machineupdate"), "postCheckError": posterror(f.st),
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
-                "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
+                "landingPr": health.landingpr(r, v["lp"]),
+                "landingMerged": None if v["lm"] is None else health.landingmerged(
+                    r + (healthlines(k.oldpushed) if k.oldpushed else []), v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
     if waits := dispatch.latest(os.path.join(f.st, "dispatch.jsonl")):
         out["dispatch"] = waits

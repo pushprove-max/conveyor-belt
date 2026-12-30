@@ -599,13 +599,15 @@ def adopt(f, issues, err):
 
 
 class Copy:
-    """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
+    """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), oldpushed (the
+    pushed lines of older cards left out of cards for landingMerged), pushes,
     yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
     archive files, each (path, size, inode, mtime_ns)) and control (the control record's bytes, read before the card records; b"" when
     there is none, None when it cannot be read). Health and daily spend are shared across the build."""
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
+        self.oldpushed = []
         self.readings, self.guardlog = [], []
         self.redpush, self.ended, self.control = None, None, None
         self.reds = []
@@ -692,6 +694,7 @@ def indexed(f, k, issues, yes, config):
             return
         k.rows = {"cards": [], "retried": []}
         k.arch = []
+        k.oldpushed = []
         archive = []
         # Older landings can still be waiting for a push or carried by the open PR.
         for cid, in db.execute("SELECT card FROM cardlast WHERE step IN ('landed','filed','whole','push')"):
@@ -730,10 +733,10 @@ def indexed(f, k, issues, yes, config):
             if src == "cards":
                 raw.extend((n, line) for n, cid, line in db.execute("SELECT n,card,line FROM cards WHERE step='push'")
                            if (src, cid) not in ids)
-                # landingmerged counts earlier pull requests too, without needing their full card rows.
+                # landingmerged counts earlier pull requests too, without putting lone pushed lines into k.cards.
                 if isinstance(pr, dict) and pr.get("merged") is not None:
-                    raw.extend((n, line) for n, cid, line in db.execute("SELECT n,card,line FROM cards WHERE step='pushed'")
-                               if (src, cid) not in ids)
+                    k.oldpushed = [line for _, cid, line in db.execute(
+                        "SELECT n,card,line FROM cards WHERE step='pushed' ORDER BY n") if (src, cid) not in ids]
             setattr(k, src, [line for _, line in sorted(raw)])
         # Only drift needs older runs of the two latest engines. Keep them out of the live rows.
         if not tests and f.o.get("panel") != "heals":
@@ -770,7 +773,7 @@ def indexed(f, k, issues, yes, config):
         k.apushes = rowsio.archpush(archive)
         k.ajudged = rowsio.judgedline(archive)
         if len(k.rows) == len(summaries.SOURCES):
-            names = ("rows", "arch", "cards", "retried", "drift", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
+            names = ("rows", "arch", "cards", "oldpushed", "retried", "drift", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
             if tests:
                 names += ("timings",)
             cache[window] = key, k.revs["live"], {name: getattr(k, name) for name in names}
