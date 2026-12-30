@@ -14,12 +14,28 @@ if [ "${1:-}" = state ]; then
       if . == null then ""
       elif (tostring | test("^[1-9][0-9]*$")) then tostring
       else "" end;
+    def valid_rev:
+      if . == null then ""
+      elif (type == "number" and floor == . and . >= 1) then tostring
+      else "" end;
     select(type == "object") |
     (.state // "" | strings) as $s |
     select($s != "") |
-    "\($s)\n\(.detail | line)\n\(.session_id | valid_sid)\n\(if .start == true then "1" else "0" end)\n\(if .stop == true then "1" else "0" end)\n\(.session_pid | valid_pid)\n\(.note | line)"
+    "\($s)\n\(.detail | line)\n\(.session_id | valid_sid)\n\(if .start == true then "1" else "0" end)\n\(if .stop == true then "1" else "0" end)\n\(.session_pid | valid_pid)\n\(.note | line)\n\(if (.prompt | type) == "object" then (.prompt | tojson) else "" end)\n\(.clearPrompt | line)\n\(.clearPromptKind | line)\n\(.promptRev | valid_rev)"
   ' <<<"$hook" 2>/dev/null) || exit 0
-  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r start; IFS= read -r stop; IFS= read -r pid; IFS= read -r note || true; } <<<"$parsed"
+  {
+    IFS= read -r state
+    IFS= read -r detail
+    IFS= read -r sid
+    IFS= read -r start
+    IFS= read -r stop
+    IFS= read -r pid
+    IFS= read -r note
+    IFS= read -r prompt_json
+    IFS= read -r clear_prompt
+    IFS= read -r clear_prompt_kind
+    IFS= read -r prompt_rev || true
+  } <<<"$parsed"
   [ -n "${state:-}" ] || exit 0
   [ -z "${pid:-}" ] || export CONVEYOR_FOREMAN_SESSION_PID=$pid
   hook_dir=${BASH_SOURCE[0]%/*}
@@ -29,6 +45,10 @@ if [ "${1:-}" = state ]; then
   [ "${start:-0}" != 1 ] || args+=(--start)
   [ "${stop:-0}" != 1 ] || args+=(--stop)
   [ -z "${note:-}" ] || args+=(--note "$note")
+  [ -z "${prompt_json:-}" ] || args+=(--prompt "$prompt_json")
+  [ -z "${clear_prompt:-}" ] || args+=(--clear-prompt "$clear_prompt")
+  [ -z "${clear_prompt_kind:-}" ] || args+=(--clear-prompt-kind "$clear_prompt_kind")
+  [ -z "${prompt_rev:-}" ] || args+=(--prompt-rev "$prompt_rev")
   command bash "$hook_dir/term-state.sh" set "${args[@]}" "$state" "${detail:-}" >/dev/null 2>&1 || true
   exit 0
 fi

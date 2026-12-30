@@ -73,6 +73,10 @@ async function setup(ctx) {
     if (extra && typeof extra === 'object') {
       if (extra.stop === true) fields.stop = true
       if (typeof extra.note === 'string' && extra.note) fields.note = extra.note
+      if (extra.prompt && typeof extra.prompt === 'object' && !Array.isArray(extra.prompt)) fields.prompt = extra.prompt
+      if (typeof extra.clearPrompt === 'string' && extra.clearPrompt) fields.clearPrompt = extra.clearPrompt
+      if (typeof extra.clearPromptKind === 'string' && extra.clearPromptKind) fields.clearPromptKind = extra.clearPromptKind
+      if (Number.isInteger(extra.promptRev) && extra.promptRev > 0) fields.promptRev = extra.promptRev
     }
     const send = () => exec('state', id, fields).catch(() => {})
     // Serialize state writes so a startup claim finishes before later events check @conveyor_agent_session.
@@ -80,6 +84,76 @@ async function setup(ctx) {
       if (stateQueue === p) stateQueue = null
     })
     stateQueue = p
+  }
+
+  const PROMPT_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/
+
+  function rawPromptID(props) {
+    const raw = props?.id ?? props?.requestID ?? props?.permissionID ?? props?.questionID ?? props?.callID
+    return typeof raw === 'string' && PROMPT_ID_RE.test(raw) ? raw : ''
+  }
+
+  function permissionPrompt(props) {
+    const rid = rawPromptID(props)
+    const title = typeof props?.title === 'string' && props.title
+      ? props.title
+      : (typeof props?.permission === 'string' && props.permission
+        ? props.permission
+        : (typeof props?.type === 'string' && props.type ? props.type : 'Permission requested'))
+    const patterns = Array.isArray(props?.patterns) ? props.patterns.filter(p => typeof p === 'string' && p) : []
+    const meta = props?.metadata && typeof props.metadata === 'object' ? props.metadata : {}
+    const command = typeof meta.command === 'string' && meta.command
+      ? meta.command
+      : (typeof props?.permission === 'string' && /bash|shell/i.test(props.permission) ? (patterns[0] || '') : '')
+    const body = typeof props?.message === 'string' && props.message
+      ? props.message
+      : (typeof meta.filepath === 'string' && meta.filepath ? meta.filepath : patterns.join(', '))
+    return {
+      id: rid ? `opencode:${rid}` : '',
+      kind: 'permission',
+      cli: 'opencode',
+      title,
+      command,
+      body,
+      choices: [
+        { id: 'allow_once', label: 'Allow once', description: '' },
+        { id: 'allow_session', label: 'Allow session', description: '' },
+        { id: 'deny', label: 'Deny', description: '' },
+      ],
+      multiSelect: false,
+      allowOther: false,
+    }
+  }
+
+  function questionPrompt(props) {
+    const rid = rawPromptID(props)
+    const qs = Array.isArray(props?.questions) ? props.questions : []
+    const q = qs[0] && typeof qs[0] === 'object' ? qs[0] : null
+    const rawOpts = qs.length === 1 && Array.isArray(q?.options) ? q.options.slice(0, 12) : []
+    const choices = rawOpts.map((opt, idx) => {
+      if (typeof opt === 'string') return { id: String(idx + 1), label: opt, description: '' }
+      if (opt && typeof opt === 'object' && typeof opt.label === 'string') {
+        return {
+          id: String(idx + 1),
+          label: opt.label,
+          description: typeof opt.description === 'string' ? opt.description : '',
+        }
+      }
+      return null
+    }).filter(Boolean)
+    return {
+      id: rid ? `opencode:${rid}` : '',
+      kind: 'question',
+      cli: 'opencode',
+      title: typeof q?.header === 'string' && q.header ? q.header : 'Question',
+      command: '',
+      body: typeof q?.question === 'string' && q.question
+        ? q.question
+        : (typeof props?.title === 'string' ? props.title : ''),
+      choices,
+      multiSelect: q?.multiple === true || q?.multiSelect === true,
+      allowOther: q?.custom !== false,
+    }
   }
 
   function toolNote(tool, input) {
@@ -178,7 +252,7 @@ async function setup(ctx) {
 
   await ctx.session.hook('prompt', async payload => {
     const id = payload.sessionID
-    emitState(id, 'working', '', payload.parentID ?? payload.info?.parentID, resumeChildren?.has(id) === false)
+    emitState(id, 'working', '', payload.parentID ?? payload.info?.parentID, resumeChildren?.has(id) === false, { clearPrompt: '*' })
     const text = payload.prompt?.text ?? payload.text ?? payload.prompt
     const reply = run('prompt', payload.sessionID, text)
     enqueue(payload.sessionID, reply)
@@ -247,7 +321,9 @@ async function setup(ctx) {
 
     await ctx.tool.hook('execute.after', async (call, extra) => {
       const sessionID = call?.sessionID ?? call?.session_id ?? ''
-      emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID)
+      const callID = call?.callID ?? call?.id ?? ''
+      const clearExtra = typeof callID === 'string' && PROMPT_ID_RE.test(callID) ? { clearPrompt: `opencode:${callID}` } : null
+      emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID, false, clearExtra)
       if (call?.tool !== 'shell') return
       const input = call.input && typeof call.input === 'object'
         ? call.input
@@ -313,7 +389,9 @@ async function setup(ctx) {
           const note = typeof props.title === 'string' && props.title
             ? props.title
             : (typeof props.permission === 'string' ? props.permission : '')
-          emitState(id, 'waiting', 'permission', parentID, false, note ? { note } : null)
+          const extra = { prompt: permissionPrompt(props) }
+          if (note) extra.note = note
+          emitState(id, 'waiting', 'permission', parentID, false, extra)
           break
         }
         case 'question.asked': {
@@ -321,13 +399,20 @@ async function setup(ctx) {
           const note = typeof q?.header === 'string' && q.header
             ? `Ask: ${q.header}`
             : (typeof q?.question === 'string' && q.question ? `Ask: ${q.question}` : '')
-          emitState(id, 'waiting', 'question', parentID, false, note ? { note } : null)
+          const extra = { prompt: questionPrompt(props) }
+          if (note) extra.note = note
+          emitState(id, 'waiting', 'question', parentID, false, extra)
           break
         }
         case 'permission.replied':
-        case 'question.replied':
-          emitState(id, 'working', '', parentID)
+        case 'question.replied': {
+          const rid = rawPromptID(props)
+          const extra = rid
+            ? { clearPrompt: `opencode:${rid}` }
+            : { clearPromptKind: event.type === 'permission.replied' ? 'opencode:permission' : 'opencode:question' }
+          emitState(id, 'working', '', parentID, false, extra)
           break
+        }
         case 'session.idle': {
           const text = await run('drain', id)
           if (!text) {

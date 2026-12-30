@@ -14,6 +14,7 @@ from dashboard_server_term_chat_norm import (
     _parse_pane_meta,
     _resolve_chat_source,
 )
+from dashboard_server_term_prompt import TERM_CHAT_PROMPT_ID_RE
 from dashboard_term_state import _SHELL_COMMAND, _tmux_escape_arg
 
 TERM_CHAT_SEND_BODY = 256 * 1024
@@ -28,7 +29,6 @@ TERM_CHAT_ENTER_DELAY_IMAGE = 0.30
 TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_current_command}'
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
-TERM_CHAT_PROMPT_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,128}$')
 TERM_CHAT_REPLY_KEYS = frozenset({
     'Enter', 'Escape', 'Tab', 'BTab', 'BSpace', 'Up', 'Down', 'Left', 'Right', 'Space', 'C-c',
 })

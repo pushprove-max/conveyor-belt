@@ -117,7 +117,7 @@ class Terminal(Base):
         """A Board answer during input must prevent even a stray approval in the ruling log."""
         self.question()
 
-        def board(_):
+        def board(_, decision_id=None):
             row = json.loads(common._read(self.ledger))
             picker._call(picker.DECIDE, "answer", row["id"], "No", "--asked-at", row["askedAt"])
             return ["Yes (Recommended)"], ""
@@ -153,11 +153,11 @@ class Terminal(Base):
         self.question()
         read = picker._input
 
-        def unavailable(ask):
+        def unavailable(ask, decision_id=None):
             path = common.FD + "/rulings.jsonl"
             os.rename(path, path + ".saved")
             os.mkdir(path)
-            return read(ask)
+            return read(ask, decision_id=decision_id)
 
         with mock.patch.object(picker, "_input", unavailable):
             self.assertEqual(self.launch("ask\n1\n"), 1, self.output.getvalue())
@@ -848,7 +848,7 @@ class Terminal(Base):
             with self.subTest(outcome=outcome):
                 events = []
 
-                def report(state, detail="", _events=events):
+                def report(state, detail="", *, prompt=None, clear_prompt=None, _events=events):
                     _events.append(("state", state, detail))
 
                 def fake_select(labels, multiple, _outcome=outcome, _events=events):
@@ -902,6 +902,56 @@ class Terminal(Base):
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           timeout=2, check=False),
             ])
+
+    def test_picker_publishes_and_clears_exact_prompt_id(self):
+        """Bug (#4515 slice 1): picker._input must publish a structured pick prompt and clear only its own ID on exit/cancel."""
+        calls = []
+        ask = {
+            "header": "Target",
+            "question": "Which branch?",
+            "options": [{"label": "main", "description": "Default"}, {"label": "dev", "description": "Staging"}],
+            "multiple": True,
+        }
+
+        def record(state, detail="", *, prompt=None, clear_prompt=None):
+            calls.append((state, detail, prompt, clear_prompt))
+
+        with mock.patch.object(common, "report_term_state", side_effect=record), \
+                mock.patch.object(picker, "_select", side_effect=EOFError), \
+                self.assertRaises(EOFError):
+            picker._input(ask, decision_id="dec-42")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][:2], ("waiting", "question"))
+        self.assertEqual(calls[0][2], {
+            "id": "pick:dec-42",
+            "kind": "pick",
+            "cli": "foreman",
+            "title": "Target",
+            "command": "",
+            "body": "Which branch?",
+            "choices": [
+                {"id": "1", "label": "main", "description": "Default"},
+                {"id": "2", "label": "dev", "description": "Staging"},
+            ],
+            "multiSelect": True,
+            "allowOther": True,
+        })
+        self.assertEqual(calls[1], ("working", "", None, "pick:dec-42"))
+
+        # Verify common.report_term_state forwards --prompt and --clear-prompt to term-state.sh.
+        expected_script = os.path.join(os.path.dirname(common.CODE), "hooks", "term-state.sh")
+        with mock.patch("subprocess.run") as run_mock, \
+                mock.patch.dict(os.environ, {"TMUX": "/tmp/ct-1/tmux.sock,1,0", "TMUX_PANE": "%9"}, clear=True):
+            common.report_term_state("waiting", "question", prompt={"id": "pick:1", "kind": "pick"})
+            common.report_term_state("working", clear_prompt="pick:1")
+        self.assertEqual(run_mock.call_args_list, [
+            mock.call(["bash", expected_script, "set", "--prompt", '{"id":"pick:1","kind":"pick"}', "waiting", "question"],
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      timeout=2, check=False),
+            mock.call(["bash", expected_script, "set", "--clear-prompt", "pick:1", "working"],
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      timeout=2, check=False),
+        ])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: HTTP handler, query parser, local root resolution, and remote dispatch
 # for GET /api/terms/<id>/chat (normalization lives in dashboard_server_term_chat_norm.py).
+import json
 import os
 import sqlite3
 import sys
@@ -119,32 +120,48 @@ def term_capture_chat(session_id, *, cursor=None, tail=False):
     import dashboard_server_term as _term
     import dashboard_server_term_grants as _term_grants
     import dashboard_server_term_host as _term_host
+    import dashboard_server_term_prompt as _prompt
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
-    run = _term.term_tmux_run('display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_PANE_FMT)
+    run = _term.term_tmux_run(
+        'display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_PANE_FMT,
+        ';', 'display-message', '-p', '-t', f'={session_id}:', _prompt.TERM_CHAT_PROMPT_META_FMT,
+    )
     _term._term_check_tmux_rc(run, session_id, 'could not inspect terminal session')
-    meta = _parse_pane_meta(run.stdout)
+    lines = (run.stdout or '').splitlines()
+    meta = _parse_pane_meta(lines[0] if lines else '')
+    prompt_meta = _prompt.parse_prompt_meta(lines[1] if len(lines) > 1 else '')
     refuse = _term_grants._term_refuse
     if meta is None:
         raise refuse(f'terminal session not found: {session_id}', 404, 'not-found')
     source = _resolve_chat_source(meta)
     if source is None:
         raise refuse('chat transcript is not supported for this session', 400, 'chat-unsupported')
+    now = time.time()
+    screen = None
+    if meta.get('paneId') and _prompt.needs_prompt_screen(prompt_meta, meta, now):
+        cap = _term.term_tmux_run('capture-pane', '-p', '-J', '-t', meta['paneId'])
+        if cap.returncode == 0:
+            screen = cap.stdout
+    active_prompt = _prompt.resolve_active_prompt(prompt_meta, meta, screen=screen, now=now)
+    prompt_bytes = len(json.dumps({'prompt': active_prompt}, separators=(',', ':')).encode('utf-8'))
     wi = _watch_idle_mod()
     lane_run = _lane_run_mod()
     claude_roots = [os.path.join(wi.config_dir(), 'projects')]
-    agy_roots = [str(f) for f in lane_run.antigravity_folders(Path.home(), time.time())]
+    agy_roots = [str(f) for f in lane_run.antigravity_folders(Path.home(), now)]
     foreman_roots = _allowed_foreman_roots()
     if source == 'foreman' and not meta.get('foremanDir'):
         meta = dict(meta, foremanDir=_local_resolve_foreman_dir(meta))
     try:
-        return read_chat_from_meta(
+        res = read_chat_from_meta(
             session_id, meta, cursor=cursor, tail=tail,
             claude_roots=claude_roots, agy_roots=agy_roots, foreman_roots=foreman_roots,
             claude_candidates_fn=lambda sid, cwd: wi.transcripts(sid, project_dir=cwd),
             codex_find_fn=lambda root, sid: _find_codex_rollout(root, sid, lane_run.rollouts),
-            max_bytes=_term_host.TERM_HISTORY_MAX_BYTES,
+            max_bytes=max(0, _term_host.TERM_HISTORY_MAX_BYTES - prompt_bytes),
         )
+        res['prompt'] = active_prompt
+        return res
     except FileNotFoundError as exc:
         raise refuse(str(exc), 404, 'not-found') from None
     except ValueError as exc:

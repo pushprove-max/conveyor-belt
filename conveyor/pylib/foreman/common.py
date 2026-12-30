@@ -950,12 +950,19 @@ def keptblocked(live, repos, after=None):
     return out
 
 
-def report_term_state(state, detail=""):
+def report_term_state(state, detail="", *, prompt=None, clear_prompt=None):
     """Report live Foreman terminal state to conveyor-term tmux options."""
     if not (os.environ.get("TMUX") and os.environ.get("TMUX_PANE")):
         return
     script = os.path.join(os.path.dirname(CODE), "hooks", "term-state.sh")
-    argv = ["bash", script, "set", state, detail] if detail else ["bash", script, "set", state]
+    argv = ["bash", script, "set"]
+    if prompt is not None:
+        argv.extend(["--prompt", json.dumps(prompt, separators=(",", ":"))])
+    if clear_prompt is not None:
+        argv.extend(["--clear-prompt", clear_prompt])
+    argv.append(state)
+    if detail:
+        argv.append(detail)
     try:
         subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=2, check=False)

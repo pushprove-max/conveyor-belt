@@ -712,9 +712,10 @@ def term_host_capture_history(session_id, line_count):
 
 
 def term_host_capture_chat(session_id, *, cursor=None, tail=False):
-    """Read normalized chat transcript from a remote build-host session in one isolated SSH call."""
+    """Read normalized chat transcript and active pane prompt from a remote session in one isolated SSH call."""
     import dashboard_server_term_chat as _term_chat
     import dashboard_server_term_chat_norm as _term_chat_norm
+    import dashboard_server_term_prompt as _prompt
     refuse = _term_grants._term_refuse
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
@@ -722,26 +723,62 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
     _, target, _, _ = _term_require_remote_host()
     remote_sock = term_host_socket_path(target)
     pane_fmt = _term_chat_norm.TERM_CHAT_PANE_FMT
+    prompt_fmt = _prompt.TERM_CHAT_PROMPT_META_FMT
     foreman_roots = _term_chat._allowed_foreman_roots(remote=True)
     opts_json = json.dumps(
         {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots},
         separators=(',', ':'),
     )
+    q_sock = shlex.quote(remote_sock)
+    q_target = shlex.quote('=' + raw_sid + ':')
+    from dashboard_term_state import _AGENTS
+    agents_lit = repr(tuple(_AGENTS))
+    need_scr_py = (
+        'import sys;p=sys.argv[1].split("\\t");m=sys.argv[2].split("\\t");'
+        'eff=(m[7] if len(m)>7 and m[7] else (m[3] if len(m)>3 else ""));'
+        'kind=m[1] if len(m)>1 else "";'
+        'st=p[0] if p else "";det=p[1] if len(p)>1 else "";cmd=p[4] if len(p)>4 else "";'
+        f'wk=st=="working" or (st not in ("idle","working","done","waiting") and kind in {agents_lit});'
+        'print("1" if (st=="waiting" and det=="permission") or '
+        '(wk and (eff=="codex" or cmd=="codex" or cmd.startswith("codex-"))) else "0")'
+    )
+    pack_py = (
+        'import json,sys,time;'
+        'm=sys.argv[2].split("\\t");'
+        'raw=sys.stdin.read();'
+        's="\\n".join([l.strip().encode("utf-8")[:500].decode("utf-8","ignore") '
+        'for l in raw.splitlines() if l.strip()][-12:]) if raw else None;'
+        'print(json.dumps({"pmeta":sys.argv[1],"screen":s,"now":time.time(),'
+        '"kind":m[1] if len(m)>1 else ""},separators=(",",":")))'
+    )
     remote_cmd = (
         f'{_TERM_REMOTE_TMUX_RESOLVE} && '
-        f'meta=$("$t" -N -S {shlex.quote(remote_sock)} display-message -p -t {shlex.quote("=" + raw_sid + ":")} '
-        f'{shlex.quote(pane_fmt)}) && '
-        f'exec python3 -IS - "$meta" {shlex.quote(opts_json)}'
+        f'tab=$(printf "\\t") && '
+        f'meta=$("$t" -N -S {q_sock} display-message -p -t {q_target} {shlex.quote(pane_fmt)}) && '
+        f'pmeta=$("$t" -N -S {q_sock} display-message -p -t {q_target} {shlex.quote(prompt_fmt)}) && '
+        f'pane_id=${{meta%%"$tab"*}} && scr="" && '
+        f'need_scr=$(python3 -IS -c {shlex.quote(need_scr_py)} "$pmeta" "$meta") && '
+        f'if [ "$need_scr" = 1 ]; then '
+        f'case $pane_id in %?*) case ${{pane_id#%}} in *[!0-9]*) ;; *) '
+        f'scr=$("$t" -N -S {q_sock} capture-pane -p -J -S -40 -t "$pane_id" 2>/dev/null || true);; esac;; esac; fi && '
+        f'python3 -IS - "$meta" {shlex.quote(opts_json)} && '
+        f'printf "\\n\\036\\n" && '
+        f'printf "%s" "$scr" | python3 -IS -c {shlex.quote(pack_py)} "$pmeta" "$meta"'
     )
     with open(_term_chat_norm.__file__, 'r', encoding='utf-8') as f:
         script = f.read()
     argv = term_ssh_argv(target, remote_cmd, tty=False)
     run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat', stdin=script)
     _term_host_check_rc(run, session_id, target, 'could not read remote chat transcript', cached_sock=remote_sock)
-    if len(run.stdout.encode('utf-8')) > TERM_HISTORY_MAX_BYTES:
+    chat_raw, sep, prompt_raw = run.stdout.partition(_prompt.TERM_CHAT_PROMPT_SEP)
+    if not sep:
+        raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
+    if len(chat_raw.encode('utf-8')) > TERM_HISTORY_MAX_BYTES:
         raise refuse('remote chat response exceeded size limit', 502, 'transcript-failed')
+    if len(prompt_raw.encode('utf-8')) > _prompt.TERM_CHAT_PROMPT_WIRE_MAX_BYTES:
+        raise refuse('remote chat prompt exceeded size limit', 502, 'transcript-failed')
     try:
-        data = json.loads(run.stdout)
+        data = json.loads(chat_raw)
     except ValueError:
         raise refuse('invalid remote chat transcript response', 502, 'transcript-failed') from None
     if not isinstance(data, dict):
@@ -754,6 +791,19 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
         if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg:
             raise refuse(msg, 403, 'invalid-path')
         raise refuse(msg, 400, 'bad-transcript')
+    try:
+        pinfo = json.loads(prompt_raw)
+    except ValueError:
+        raise refuse('invalid remote chat prompt response', 502, 'transcript-failed') from None
+    if (not isinstance(pinfo, dict) or not isinstance(pinfo.get('pmeta'), str)
+            or (pinfo.get('screen') is not None and not isinstance(pinfo.get('screen'), str))
+            or not isinstance(pinfo.get('kind'), str)
+            or not isinstance(pinfo.get('now'), (int, float)) or isinstance(pinfo.get('now'), bool)):
+        raise refuse('invalid remote chat prompt response', 502, 'transcript-failed')
+    pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
+    data['prompt'] = _prompt.resolve_active_prompt(
+        pmeta, {'cli': data.get('source'), 'kind': pinfo['kind']}, screen=pinfo.get('screen'), now=pinfo['now'],
+    )
     return data
 
 

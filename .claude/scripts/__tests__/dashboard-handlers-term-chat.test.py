@@ -107,16 +107,21 @@ class TerminalChatTests(unittest.TestCase):
         self.assertIn(('term-chat', 'refused', 400, 'bad-body'), audits)
         self.assertIn(('term-chat', 'ok', None, None), audits)
 
-        # Verify remote helper builds isolated SSH call, passes script via stdin, and includes foremanRoots.
+        # Verify remote helper builds isolated SSH call, passes script via stdin, includes foremanRoots,
+        # and returns the resolved active prompt from the single SSH response.
+        p_sep = ds._term_host._prompt_sep() if hasattr(ds._term_host, '_prompt_sep') else '\n\x1e\n'
+        p_trailer = json.dumps({'pmeta': 'idle\t\t100\t100\tclaude\t0\t', 'screen': None, 'now': 105, 'kind': 'lane-fast'})
+        expected_res = dict(fake_res, prompt=None)
         with mock.patch.object(ds._term_host, '_term_require_remote_host',
                                return_value=('box', 'ops@box.example.com', '', {})), \
                 mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
                 mock.patch.object(ds._term_chat, '_allowed_foreman_roots',
                                   return_value=['/srv/app/conveyor/state/foreman']) as f_roots, \
                 mock.patch.object(ds._term_host, '_term_run_isolated_ssh',
-                                  return_value=subprocess.CompletedProcess(['ssh'], 0, json.dumps(fake_res), '')) as run_ssh:
+                                  return_value=subprocess.CompletedProcess(
+                                      ['ssh'], 0, json.dumps(fake_res) + p_sep + p_trailer, '')) as run_ssh:
             got = ds._term_host.term_host_capture_chat('host-ct-1', cursor='abc', tail=True)
-            self.assertEqual(got, fake_res)
+            self.assertEqual(got, expected_res)
             f_roots.assert_called_once_with(remote=True)
             self.assertIn('read_chat_from_meta', run_ssh.call_args.kwargs['stdin'])
             self.assertIn('ops@box.example.com', run_ssh.call_args.args[0])
@@ -479,15 +484,17 @@ class TerminalChatTests(unittest.TestCase):
         raw_bytes = rem.stdout.encode('utf-8')
         self.assertEqual(len(raw_bytes), ds._term_chat.TERM_CHAT_MAX_BYTES)
         self.assertFalse(raw_bytes.endswith(b'\n'))
+        trailer = '\n\x1e\n' + json.dumps({'pmeta': 'idle\t\t100\t100\tcodex\t0\t', 'screen': None, 'now': 105, 'kind': 'foreman'})
+        ok_rem = subprocess.CompletedProcess(['ssh'], 0, rem.stdout + trailer, '')
         with mock.patch.object(ds._term_host, '_term_require_remote_host',
                                return_value=('box', 'ops@box.example.com', '', {})), \
                 mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
                 mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[str(fdir)]), \
-                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', return_value=rem):
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', return_value=ok_rem):
             got = ds._term_host.term_host_capture_chat('host-ct-9')
-        self.assertEqual((got['source'], got['truncated'], len(got['events'])), ('foreman', True, 1))
-        # One byte past the 4 MiB cap must still be rejected with HTTP 502.
-        over = subprocess.CompletedProcess(['ssh'], 0, rem.stdout + ' ', '')
+        self.assertEqual((got['source'], got['truncated'], len(got['events']), got['prompt']), ('foreman', True, 1, None))
+        # One byte past the 4 MiB cap (or a missing prompt separator) must still be rejected with HTTP 502.
+        over = subprocess.CompletedProcess(['ssh'], 0, rem.stdout + ' ' + trailer, '')
         with mock.patch.object(ds._term_host, '_term_require_remote_host',
                                return_value=('box', 'ops@box.example.com', '', {})), \
                 mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \

@@ -862,3 +862,130 @@ test('opencode-foreman blocks nested opencode run and claims pane on resumed int
   assert.equal(opt('@conveyor_agent_session'), 'ses_continue')
   assert.equal(opt('@conveyor_agent_state'), 'working')
 })
+
+// Bug caught (#4515 slice 1): OpenCode permission.asked/question.asked must forward structured prompt JSON
+// through opencode-hook.sh state, and permission.replied/question.replied must clear only the matching prompt ID
+// (or ID-less auto prompt via clearPromptKind) so a late reply never clears a replacement prompt.
+test('OpenCode forwards structured prompts and protects replacement prompts from late replies', async t => {
+  const bodies = []
+  const hooks = {}
+  const toolHooks = {}
+  const session = { id: 'ses_oc', hook(name, fn) { hooks[name] = fn }, prompt() {} }
+  const tool = { hook(name, fn) { toolHooks[name] = fn } }
+  const saved = { TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE }
+  process.env.TMUX = '/tmp/conveyor-term/tmux.sock,1,0'
+  process.env.TMUX_PANE = '%5'
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  t.mock.method(childProcess, 'execFile', (_file, args, _options, done) => ({
+    kill() {},
+    stdin: {
+      on() {},
+      end(input) {
+        if (args[0] === 'state') bodies.push(JSON.parse(input))
+        done(null, '')
+      },
+    },
+  }))
+  const finished = Promise.withResolvers()
+  async function* subscribe() {
+    try {
+      yield {
+        type: 'permission.asked',
+        properties: { sessionID: 'ses_oc', id: 'per_1', title: 'Run shell', permission: 'bash', patterns: ['ls -la'], metadata: { command: 'ls -la' } },
+      }
+      yield {
+        type: 'question.asked',
+        properties: {
+          sessionID: 'ses_oc', requestID: 'que_2',
+          questions: [{ header: 'Choice', question: 'Which?', options: [{ label: 'One', description: 'First' }, 'Two'], multiple: true, custom: false }],
+        },
+      }
+      yield { type: 'permission.replied', properties: { sessionID: 'ses_oc', requestID: 'per_1' } }
+      yield { type: 'question.replied', properties: { sessionID: 'ses_oc', requestID: 'que_2' } }
+      yield { type: 'permission.replied', properties: { sessionID: 'ses_oc' } }
+      await toolHooks['execute.after']({ sessionID: 'ses_oc', callID: 'call_9', tool: 'read', input: {} })
+      await hooks.prompt({ sessionID: 'ses_oc', text: 'next' })
+      finished.resolve()
+    } catch (err) {
+      finished.reject(err)
+    }
+  }
+  const ctl = new AbortController()
+  t.after(() => ctl.abort())
+  await plugin.setup({ location: { directory: '/project' }, signal: ctl.signal, session, tool, event: { subscribe } })
+  await finished.promise
+  for (let i = 0; i < 12; i++) await Promise.resolve()
+
+  const perm = bodies.find(b => b.prompt?.id === 'opencode:per_1')
+  assert.ok(perm)
+  assert.equal(perm.prompt.kind, 'permission')
+  assert.equal(perm.prompt.cli, 'opencode')
+  assert.equal(perm.prompt.command, 'ls -la')
+  assert.equal(perm.prompt.choices.length, 3)
+
+  const q = bodies.find(b => b.prompt?.id === 'opencode:que_2')
+  assert.ok(q)
+  assert.equal(q.prompt.kind, 'question')
+  assert.equal(q.prompt.title, 'Choice')
+  assert.equal(q.prompt.body, 'Which?')
+  assert.equal(q.prompt.multiSelect, true)
+  assert.equal(q.prompt.allowOther, false)
+  assert.deepEqual(q.prompt.choices, [
+    { id: '1', label: 'One', description: 'First' },
+    { id: '2', label: 'Two', description: '' },
+  ])
+  assert.ok(bodies.some(b => b.clearPrompt === 'opencode:per_1'))
+  assert.ok(bodies.some(b => b.clearPrompt === 'opencode:que_2'))
+  assert.ok(bodies.some(b => b.clearPromptKind === 'opencode:permission'))
+  assert.ok(bodies.some(b => b.clearPrompt === 'opencode:call_9'))
+  assert.ok(bodies.some(b => b.clearPrompt === '*'))
+
+  // End-to-end through opencode-hook.sh state -> term-state.sh with stateful tmux stub.
+  const tmp = mkdtempSync(join(tmpdir(), 'oc-prompt-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const sock = join(tmp, 'conveyor-term', 'tmux.sock')
+  const optsDir = join(tmp, 'opts')
+  mkdirSync(join(tmp, 'conveyor-term'), { recursive: true })
+  mkdirSync(optsDir, { recursive: true })
+  childProcess.execFileSync('python3', [
+    '-S', '-c',
+    'import os, socket, sys; p = sys.argv[1]; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()',
+    sock,
+  ])
+  const hookScript = join(REPO_ROOT, 'hooks/opencode-hook.sh')
+  const tmuxStub = join(REPO_ROOT, 'hooks/term-state-tmux.helpers.sh')
+  const runState = payload => childProcess.spawnSync('bash', [hookScript, 'state'], {
+    env: {
+      ...process.env,
+      TMUX: `${sock},1,0`,
+      TMUX_PANE: '%6',
+      CONVEYOR_TERM_TMUX_BIN: tmuxStub,
+      TERM_STATE_TEST_OPTS: optsDir,
+      TERM_STATE_TEST_LOG: join(tmp, 'tmux.log'),
+    },
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+  })
+  const opt = name => (existsSync(join(optsDir, name)) ? readFileSync(join(optsDir, name), 'utf8').trim() : '')
+  runState({ session_id: 'oc-1', state: 'idle', start: true })
+  runState({ session_id: 'oc-1', state: 'waiting', detail: 'permission', prompt: perm.prompt })
+  runState({ session_id: 'oc-1', state: 'waiting', detail: 'question', prompt: q.prompt })
+  const active = JSON.parse(opt('@conveyor_agent_prompt'))
+  assert.equal(active.id, 'opencode:que_2')
+  assert.equal(active.rev, 2)
+  // Late reply for per_1 must not clear que_2.
+  runState({ session_id: 'oc-1', state: 'working', clearPrompt: 'opencode:per_1' })
+  assert.equal(JSON.parse(opt('@conveyor_agent_prompt')).id, 'opencode:que_2')
+  // ID-less reply must not clear explicit-ID que_2.
+  runState({ session_id: 'oc-1', state: 'working', clearPromptKind: 'opencode:question' })
+  assert.equal(JSON.parse(opt('@conveyor_agent_prompt')).id, 'opencode:que_2')
+  // Matching reply clears que_2 and preserves rev=2.
+  runState({ session_id: 'oc-1', state: 'working', clearPrompt: 'opencode:que_2' })
+  assert.equal(opt('@conveyor_agent_prompt'), '')
+  assert.equal(opt('@conveyor_agent_prompt_rev'), '2')
+})

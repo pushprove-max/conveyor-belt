@@ -2,6 +2,7 @@
 """Terminal input is the only source of owner messages and picker answers."""
 import json
 import os
+import secrets
 import subprocess
 import sys
 import termios
@@ -149,15 +150,29 @@ def _select(labels, multiple):
                 return chosen if multiple else [], text
 
 
-def _input(ask):
+def _input(ask, decision_id=None):
     print(ask["header"], ask["question"], sep="\n")
     labels = []
+    choices = []
     for i, option in enumerate(ask["options"], 1):
         labels.append(option["label"])
+        choices.append({"id": str(i), "label": option["label"], "description": option["description"]})
         print(f'{i}. {option["label"]}  {option["description"]}')
     print("Number to select, Enter to confirm, Tab for text, Esc to cancel.", flush=True)
+    prompt_id = f"pick:{decision_id}" if decision_id else f"pick:{secrets.token_hex(6)}"
+    prompt = {
+        "id": prompt_id,
+        "kind": "pick",
+        "cli": "foreman",
+        "title": ask["header"],
+        "command": "",
+        "body": ask["question"],
+        "choices": choices,
+        "multiSelect": bool(ask["multiple"]),
+        "allowOther": True,
+    }
     saved = termios.tcgetattr(sys.stdin) if sys.stdin.isatty() else None
-    common.report_term_state("waiting", "question")
+    common.report_term_state("waiting", "question", prompt=prompt)
     try:
         if saved:
             tty.setcbreak(sys.stdin, termios.TCSANOW)
@@ -165,7 +180,7 @@ def _input(ask):
     finally:
         if saved:
             termios.tcsetattr(sys.stdin, termios.TCSANOW, saved)
-        common.report_term_state("working")
+        common.report_term_state("working", clear_prompt=prompt_id)
         print(flush=True)
 
 
@@ -200,7 +215,7 @@ def _finish(history, call, choice, decline):
 
 def answer(history, call):
     try:
-        choice = _input(call["data"]["ask"])
+        choice = _input(call["data"]["ask"], decision_id=call["data"].get("decisionId"))
     except Message:
         if common.locked(_finish, history, call, None, "declined: the owner wrote a message instead") == 1:
             raise step.Pause("Could not confirm the holder.") from None

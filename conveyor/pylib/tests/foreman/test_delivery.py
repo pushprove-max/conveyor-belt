@@ -861,7 +861,7 @@ class Delivery(Interactive):
         first = "Message from the fast lane: ready\n"
         second = "/foreman off\n"
 
-        def answer(_):
+        def answer(_, decision_id=None):
             self.assertTrue(common.pending_put(second))
             self.assertEqual(Path(common.FD, "last-wake.txt").read_text(), first)
             return ["Yes"], ""
