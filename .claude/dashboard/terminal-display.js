@@ -87,11 +87,28 @@
     for (const entry of tabs.values()) syncThemeForEntry(entry, doc, win, theme);
   }
 
-  function syncFontSizeForAll(tabs, win) {
-    const size = effectiveFontSize(PREFS.readPrefs(win), win.innerWidth);
+  function chatFontScale(prefs, width) {
+    const base = window.DASH_TERM_UI.termFontSizeForWidth(width);
+    const size = effectiveFontSize(prefs, width);
+    if (!base || size === base) return 1;
+    return Number((size / base).toFixed(4));
+  }
+
+  function applyChatFontScale(shellEl, prefs, win) {
+    if (!shellEl || !shellEl.style || typeof shellEl.style.setProperty !== 'function') return 1;
+    const scale = chatFontScale(prefs, win.innerWidth);
+    shellEl.style.setProperty('--chat-font-scale', String(scale));
+    return scale;
+  }
+
+  function syncFontSizeForAll(tabs, win, shellEl) {
+    const prefs = PREFS.readPrefs(win);
+    const size = effectiveFontSize(prefs, win.innerWidth);
     for (const entry of tabs.values()) {
       if (entry.adapter && typeof entry.adapter.setFontSize === 'function') entry.adapter.setFontSize(size);
     }
+    applyChatFontScale(shellEl, prefs, win);
+    return size;
   }
 
   function setSegmented(container, attr, value) {
@@ -173,9 +190,13 @@
     ctx.prefs = PREFS.writePrefs(window, patch);
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
     if (patch && Object.keys(patch).length === 1 && 'viewMode' in patch) return;
+    applyChatFontScale(ctx.els.shell, ctx.prefs, window);
     const nextFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     for (const entry of ctx.state.tabs.values()) applyPrefsToEntry(ctx, entry);
-    if (nextFont !== prevFont) ctx.actions.fitVisibleEntries();
+    if (nextFont !== prevFont) {
+      ctx.actions.fitVisibleEntries();
+      if (typeof ctx.actions.onFontSizeChange === 'function') ctx.actions.onFontSizeChange();
+    }
   }
 
   function zoomShortcutDelta(ev) {
@@ -399,6 +420,7 @@
       prefs: PREFS.readPrefs(window),
     };
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    applyChatFontScale(ctx.els.shell, ctx.prefs, window);
     wirePopoverEvents(ctx);
     wireMoreEvents(ctx);
     document.addEventListener('click', (ev) => {
@@ -478,6 +500,7 @@
     collectDisplayEls,
     collectAllEls,
     effectiveFontSize,
+    chatFontScale,
     themeKeyOf,
     resolveTheme,
     resolveMountOptions,

@@ -5,7 +5,7 @@
   'use strict';
 
   const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
-  const FONT_SIZE_MIN = 11;
+  const FONT_SIZE_MIN = 8;
   const FONT_SIZE_MAX = 22;
   const SPLIT_RATIO_MIN = 20;
   const SPLIT_RATIO_MAX = 80;

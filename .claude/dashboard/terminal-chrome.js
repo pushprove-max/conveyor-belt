@@ -610,7 +610,7 @@
   }
 
   function syncAdaptersFontSize(ctx) {
-    window.DASH_TERM_DISPLAY.syncFontSizeForAll(ctx.state.tabs, window);
+    return window.DASH_TERM_DISPLAY.syncFontSizeForAll(ctx.state.tabs, window, ctx.els.shell);
   }
 
   function watchTheme(ctx) {

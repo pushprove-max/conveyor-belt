@@ -735,6 +735,13 @@
         if (isChatOpen(entry)) composer.syncInputHeight(entry);
       }
     };
+    const syncAfterFontSize = () => {
+      for (const entry of state.tabs.values()) {
+        if (!isChatOpen(entry)) continue;
+        if (composer) composer.syncInputHeight(entry);
+        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+      }
+    };
     window.addEventListener('resize', onViewportResize);
 
     return {
@@ -798,6 +805,7 @@
         return Boolean(composer && activeEntry && composer.handleEscape(activeEntry));
       },
       syncInputHeights: onViewportResize,
+      syncAfterFontSize,
       cleanup: () => {
         document.removeEventListener('visibilitychange', onVisibilityChange);
         lightbox.cleanup();

@@ -667,6 +667,7 @@
         syncViewportLayout();
         renderChrome();
         termChrome.syncAdaptersFontSize();
+        if (termChat) termChat.syncAfterFontSize();
       },
       onFit: fitVisibleEntries,
       onVvResize: () => { if (termChat) termChat.syncInputHeights(); },
@@ -799,7 +800,7 @@
   });
   termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
     els, state,
-    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, openRename: (id, opener) => termRename.open(id, opener), pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
+    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, onFontSizeChange: () => { if (termChat) termChat.syncAfterFontSize(); }, openRename: (id, opener) => termRename.open(id, opener), pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
   });
   termSplit = window.DASH_TERM_SPLIT.createTermSplit({
     els,

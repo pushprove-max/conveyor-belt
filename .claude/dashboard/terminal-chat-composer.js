@@ -28,9 +28,12 @@
 
   function readInputMetrics(input, coarse) {
     const cs = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(input) : null;
-    const rawLh = cs ? parseFloat(cs.lineHeight) : NaN;
-    const rawFs = cs ? parseFloat(cs.fontSize) : NaN;
-    const fallbackFs = coarse ? COARSE_FONT_PX : DESKTOP_FONT_PX;
+    const rawLhStr = cs ? String(cs.lineHeight || '').trim() : '';
+    const rawLh = /px$/i.test(rawLhStr) ? parseFloat(rawLhStr) : NaN;
+    const rawFsStr = cs ? String(cs.fontSize || '').trim() : '';
+    const rawFs = /px$/i.test(rawFsStr) ? parseFloat(rawFsStr) : NaN;
+    const scale = window.DASH_TERM_DISPLAY.chatFontScale(window.CT_TERM_PREFS.readPrefs(window), window.innerWidth);
+    const fallbackFs = coarse ? Math.max(COARSE_FONT_PX, DESKTOP_FONT_PX * scale) : DESKTOP_FONT_PX * scale;
     const lineHeight = Number.isFinite(rawLh) && rawLh > 0
       ? rawLh
       : (Number.isFinite(rawFs) && rawFs > 0 ? rawFs : fallbackFs) * INPUT_LINE_HEIGHT_RATIO;

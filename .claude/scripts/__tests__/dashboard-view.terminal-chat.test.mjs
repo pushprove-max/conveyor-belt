@@ -1819,11 +1819,11 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     assert.equal(metaEnter.defaultPrevented, true);
     assert.deepEqual(sent[2], { text: 'cmd\nmsg', attachments: [], paneId: '%8' });
 
-    // CSS gives .chat-input 16px inside @media (pointer: coarse) after its base rule, plus ellipsis placeholder.
+    // CSS gives .chat-input max(16px, scaled) inside @media (pointer: coarse) after its base rule, plus ellipsis placeholder.
     const css = readDash('terminal.css');
     const baseIdx = css.indexOf('.chat-input {');
-    const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*16px/);
-    assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: 16px under @media (pointer: coarse) after the base rule');
+    const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*max\(16px,\s*calc\(12\.5px\s*\*\s*var\(--chat-font-scale,\s*1\)\)\)/);
+    assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: max(16px, calc(12.5px * var(--chat-font-scale, 1))) under @media (pointer: coarse) after the base rule');
     assert.match(css, /\.chat-input::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/);
   } finally {
     page.close();
@@ -2239,4 +2239,132 @@ test('Chat colors known code fences safely, preserves exact Copy code, skips unk
   } finally {
     page.close();
   }
+});
+
+// Bug it catches (#4565): Display font size stopped at 11 px and never scaled Chat text or composer height.
+test('Display font size reaches 8 px, persists on reload, scales Chat via --chat-font-scale, and keeps tail-follow pinned', async () => {
+  const session = sessionRow({ id: 'ct-font', chatSupported: true });
+  const events = [
+    { id: 'u1', kind: 'user', text: 'first line' },
+    { id: 'a1', kind: 'assistant', text: 'reply line' },
+  ];
+  const makePage = (savedPrefs) => bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify(savedPrefs));
+    },
+  });
+
+  const page = await makePage({ viewMode: 'chat' });
+  try {
+    const { w, doc } = page;
+    const shell = doc.getElementById('term-shell');
+    assert.equal(shell.style.getPropertyValue('--chat-font-scale'), '1');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-font"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    let scrollH = 600;
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, get: () => scrollH });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, get: () => 200 });
+    stream.scrollTop = 400;
+
+    // Step down from phone default 12 px to 8 px; button disables at 8 px.
+    doc.getElementById('btn-display').click();
+    const dec = doc.getElementById('btn-display-font-dec');
+    const inc = doc.getElementById('btn-display-font-inc');
+    const reset = doc.getElementById('btn-display-font-reset');
+    const val = doc.getElementById('display-font-val');
+    for (let i = 0; i < 4; i += 1) dec.click();
+    assert.equal(val.textContent, '8 px');
+    assert.equal(dec.disabled, true);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, 8);
+    assert.equal(shell.style.getPropertyValue('--chat-font-scale'), String(Number((8 / 12).toFixed(4))));
+
+    // While tailFollow is true, font size change keeps stream scrolled to bottom.
+    scrollH = 720;
+    inc.click();
+    assert.equal(val.textContent, '9 px');
+    assert.equal(stream.scrollTop, 720);
+
+    // While scrolled up (tailFollow false), font size change does not jump to bottom.
+    stream.scrollTop = 100;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0');
+    inc.click();
+    assert.equal(stream.scrollTop, 100);
+
+    // Cmd+- clamps at 8 px, and Reset restores default (scale 1).
+    const input = doc.querySelector('.chat-input');
+    input.focus();
+    for (let i = 0; i < 5; i += 1) {
+      input.dispatchEvent(new w.KeyboardEvent('keydown', { key: '-', metaKey: true, bubbles: true, cancelable: true }));
+    }
+    assert.equal(val.textContent, '8 px');
+    assert.equal(shell.style.getPropertyValue('--chat-font-scale'), String(Number((8 / 12).toFixed(4))));
+
+    // Unevaluated calc()/max() from getComputedStyle falls back to scaled font size (not unscaled 12.5 px).
+    const origGetCS = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el) => (el === input
+      ? { lineHeight: 'normal', fontSize: 'calc(12.5px * var(--chat-font-scale, 1))', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', boxSizing: 'border-box' }
+      : origGetCS(el));
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => 220 });
+    input.value = 'a\nb\nc\nd\ne\nf\ng\nh\ni';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const scaledLine = 12.5 * Number((8 / 12).toFixed(4)) * 1.4;
+    assert.equal(input.style.height, `${Math.round(Math.ceil(8 * scaledLine))}px`);
+
+    reset.click();
+    assert.equal(val.textContent, '12 px');
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, null);
+    assert.equal(shell.style.getPropertyValue('--chat-font-scale'), '1');
+
+    // Cmd+0 also resets to 1 after zooming up.
+    inc.click();
+    assert.equal(shell.style.getPropertyValue('--chat-font-scale'), String(Number((13 / 12).toFixed(4))));
+    input.focus();
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: '0', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(shell.style.getPropertyValue('--chat-font-scale'), '1');
+  } finally {
+    page.close();
+  }
+
+  // Reload keeps saved 8 px and applies --chat-font-scale immediately.
+  const reloaded = await makePage({ viewMode: 'chat', fontSize: 8 });
+  try {
+    assert.equal(reloaded.doc.getElementById('term-shell').style.getPropertyValue('--chat-font-scale'), String(Number((8 / 12).toFixed(4))));
+    assert.equal(reloaded.doc.getElementById('display-font-val').textContent, '8 px');
+    assert.equal(reloaded.doc.getElementById('btn-display-font-dec').disabled, true);
+  } finally {
+    reloaded.close();
+  }
+
+  // CSS contract: no browser layout in jsdom, so check conversation font rules directly.
+  const css = readDash('terminal.css');
+  assert.match(css, /\.shell-app\s*\{[^}]*--chat-font-scale:\s*1;/);
+  const mustScale = [
+    '.pane-chat', '.chat-input', '.chat-empty', '.chat-empty-title', '.chat-empty-sub',
+    '.chat-inline-code', '.chat-table', '.chat-code', '.chat-code-pre', '.chat-fold',
+    '.chat-thinking-text', '.chat-tool-out', '.chat-tool-target', '.chat-diff-stats', '.chat-diff',
+    '.chat-thumb', '.chat-img-card', '.chat-img-hint', '.chat-img-err', '.chat-run-sum', '.chat-step-sum',
+    '.chat-run-meta', '.chat-step-meta',
+    '.chat-step > pre', '.chat-meta', '.chat-prompt-title', '.chat-prompt-meta',
+    '.chat-prompt-muted', '.chat-prompt-body', '.chat-prompt-cmd', '.chat-prompt-opt',
+    '.chat-prompt-num', '.chat-prompt-opt-desc', '.chat-prompt-other',
+  ];
+  for (const sel of mustScale) {
+    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = [...css.matchAll(new RegExp(`(^|[,\\s])${escaped}(?:\\s*,[^\\{]*)?\\s*\\{([^}]*)\\}`, 'gm'))];
+    const hasScaled = matches.some((m) => /font-size:\s*calc\(\d+(?:\.\d+)?px\s*\*\s*var\(--chat-font-scale,\s*1\)\)/.test(m[2]));
+    assert.ok(hasScaled, `expected ${sel} to scale font-size by --chat-font-scale`);
+  }
+  const diagIdx = css.indexOf('.chat-code,\n.chat-diagram {');
+  assert.ok(diagIdx >= 0, 'diagram base rule must stay fixed');
+  assert.doesNotMatch(css.slice(diagIdx, css.indexOf('}', diagIdx)), /--chat-font-scale/);
+  const diagSrcIdx = css.indexOf('.chat-code-pre,\n.chat-diagram-src {');
+  assert.ok(diagSrcIdx >= 0, 'diagram source base rule must stay fixed');
+  assert.doesNotMatch(css.slice(diagSrcIdx, css.indexOf('}', diagSrcIdx)), /--chat-font-scale/);
 });

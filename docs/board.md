@@ -237,8 +237,10 @@ shows the host name, **remote** or **local**.
     wins. Changing this choice does not switch open sessions.
   - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
     ANSI palettes that keep yellow, cyan, and green legible.
-  - **Font size** steps from 11 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
-    phones). With focus in the terminal, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
+  - **Font size** steps from 8 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
+    phones). It scales both the terminal and **Chat** in proportion. Diagrams and the buttons and bars around the
+    conversation keep their sizes, and on a touch screen the **Chat** text box stays at least 16 px. With focus in the
+    terminal or **Chat**, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
   - **Contrast** switches between **Standard** and **Enhanced** (`minimumContrastRatio` of `1` or `4.5`).
   - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
   - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
