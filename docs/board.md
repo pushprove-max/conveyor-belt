@@ -2477,8 +2477,10 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
   the Tests page does. Click **Show the flaky files on the Tests page** in the heading to open the Tests tab
   with only the Flaky files shown. An address with `?tab=tests&filter=flaky` opens the same view.
-- **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
-  folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
+- **Plugin problems** in Health Checks shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in
+  its folder. Each file has one row, with its notes under the first line, the line that says what the buttons do, and a
+  link to the file in small text at the end of the row. There is no separate Plugin Problems section. Each note shows
+  the time, the card and what the Foreman saw. A note about a model with no built-in
   price has no row when a note that says it was filed names the same model: the filed note shows in its place. Fix the
   problem, or file it as an issue
   in the repository of Conveyor. Then click **Dismiss** to remove that note from `plugin-bugs.md`, unless you filed it
@@ -2496,7 +2498,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   the notes says why until the page loads again. For a filed note, that line also has the link to the issue. For a
   project that this machine has no checkout of, the Board keeps these copies in `<stateDir>/foreman/` when it is the
   host file's own project and the host file sets `stateDir`, and otherwise in `foremen/<project>/` in the Board's folder.
-  When no note is left and no line shows under the notes (a link to a filed issue, or a warning), the pane goes away.
+  With notes from more than one project, each project's row shows its own notes and results.
+  When no note is left and no line shows under the notes (a link to a filed issue, or a warning), the row goes away.
 - To file a note, click **File on GitHub** in its row. A preview opens below the note. The title is the first clause
   of the note. A note made only of an unchecked cause takes its title from the first clause of the cause. The body holds
   the note, the plugin version, the engine commit and the system, then a "## Done when" section with one bullet. Keep
@@ -2519,8 +2522,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   nothing and shows the new row. Accepting a hit does not change the terms file, and the Board logs only the count of
   accepted hits for each kind. A token hit has no **Accept** button, and the Board refuses any request that accepts a
   token hit.
-- When the issue is filed, the note leaves the list and `plugin-bugs.md`, and the pane shows a link to the new issue
-  until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
+- When the issue is filed, the note leaves the list and `plugin-bugs.md`, and the row stays visible in Health Checks
+  with a link to the new issue until you load the page again, also when no note is left. If the Board files the issue
+  but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
 - **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project. It reports whether
