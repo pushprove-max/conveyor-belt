@@ -639,26 +639,36 @@
     alwaysShow: opts.alwaysShow !== false,
   });
 
+  function shortHome(path) {
+    return path.replace(/^(?:\/(?:Users|home)\/[^/]+|\/root|\$HOME)(?=\/|$)/, '~');
+  }
+
   function healthLauncherRow(cu, run) {
     const l = isObj(cu.launcher) ? cu.launcher : null;
-    const lp = (l && nonEmpty(l.path)) || '~/.local/bin/conveyor';
-    if (!l || !nonEmpty(l.state)) {
-      return healthRow('cli-launcher', 'CLI launcher', { label: 'Not read', tone: 'quiet', spinner: false }, 'CLI launcher state was not read.');
-    }
+    if (!l || !nonEmpty(l.state)) return null;
+    const fromHost = cu.launcherFromHost === true;
+    const rawLp = nonEmpty(l.path) || '~/.local/bin/conveyor';
+    const lp = fromHost ? shortHome(rawLp) : rawLp;
+    const where = fromHost ? (isObj(cu.host) && nonEmpty(cu.host.name)) || 'the build host' : '';
     if (l.state === 'user-managed') {
+      if (fromHost) {
+        return healthRow('cli-launcher', 'CLI launcher', { label: 'Synced', tone: 'ok', spinner: false },
+          `\`${lp}\` is a regular file on ${where} (refreshed on each Conveyor update).`);
+      }
       const dv = isObj(cu.current) ? nonEmpty(cu.current.defaultVersion) : '';
       const dvVer = dv && run.commit && sameCommit(dv, run.commit) && run.version ? run.version : (fmtVersion(dv) || run.version || shortSha(dv) || 'current install');
       return healthRow('cli-launcher', 'CLI launcher', { label: 'Synced', tone: 'ok', spinner: false }, `\`${lp}\` and \`default-version\` point to \`${dvVer}\` (refreshed on each Conveyor update).`);
     }
     if (l.state === 'homebrew') {
       const target = nonEmpty(l.target);
-      return healthRow('cli-launcher', 'CLI launcher', { label: 'Homebrew', tone: 'quiet', spinner: false }, `\`${lp}\` is a symlink${target ? ` to \`${target}\`` : ''}. Conveyor leaves it unchanged.`);
+      return healthRow('cli-launcher', 'CLI launcher', { label: 'Homebrew', tone: 'quiet', spinner: false }, `\`${lp}\` is a symlink${target ? ` to \`${target}\`` : ''}${fromHost ? ` on ${where}` : ''}. Conveyor leaves it unchanged.`);
     }
     if (l.state === 'absent') {
-      return healthRow('cli-launcher', 'CLI launcher', { label: 'Not found', tone: 'quiet', spinner: false }, `\`${lp}\` does not exist on this machine.`);
+      return healthRow('cli-launcher', 'CLI launcher', { label: 'Not found', tone: 'quiet', spinner: false },
+        fromHost ? `\`${lp}\` does not exist on ${where}. It is optional.` : `\`${lp}\` does not exist on this machine.`);
     }
-    return healthRow('cli-launcher', 'CLI launcher', { label: 'Unmanaged', tone: 'warn', spinner: false }, `\`${lp}\` is not a regular file or symlink. Conveyor leaves it unchanged.`, {
-      next: `Check \`${lp}\` on the host if you expect Conveyor to refresh it on updates.`,
+    return healthRow('cli-launcher', 'CLI launcher', { label: 'Unmanaged', tone: 'warn', spinner: false }, `\`${lp}\` is not a regular file or symlink${fromHost ? ` on ${where}` : ''}. Conveyor leaves it unchanged.`, {
+      next: `Check \`${lp}\` on ${fromHost ? where : 'the host'} if you expect Conveyor to refresh it on updates.`,
     });
   }
 
@@ -675,7 +685,8 @@
   }
 
   function healthPinnedRow(cu) {
-    const pinned = Array.isArray(cu.projects) ? cu.projects.filter((p) => isObj(p) && p.pinned === true && nonEmpty(p.repo)) : [];
+    if (!Array.isArray(cu.projects)) return null;
+    const pinned = cu.projects.filter((p) => isObj(p) && p.pinned === true && nonEmpty(p.repo));
     if (!pinned.length) {
       return healthRow('pinned-projects', 'Pinned projects', { label: 'None', tone: 'ok', spinner: false },
         'No project pins a Conveyor commit in `.conveyor/project.json`.');
@@ -760,10 +771,12 @@
         alwaysShow: false,
       }));
     }
-    rows.push(healthLauncherRow(cu, run));
+    const launcher = healthLauncherRow(cu, run);
+    if (launcher) rows.push(launcher);
     const svc = healthServiceRow(cu, run);
     if (svc) rows.push(svc);
-    rows.push(healthPinnedRow(cu));
+    const pinned = healthPinnedRow(cu);
+    if (pinned) rows.push(pinned);
     return rows;
   }
 
@@ -816,52 +829,6 @@
     }
     if (state === 'draining') out.push({ label: 'Cancel pending Conveyor update', hint: 'Admin only', group: 'Update', act: 'update-cancel' });
     if (state === 'blocked') out.push({ label: 'Retry Conveyor update', hint: 'Admin only', group: 'Update', act: 'update-retry' });
-    return out;
-  }
-
-  function validatePinSha(raw) {
-    const s = nonEmpty(raw).toLowerCase();
-    if (!FULL_SHA_RE.test(s)) return { ok: false, error: 'Enter a 40-character hexadecimal commit SHA.' };
-    return { ok: true, sha: s };
-  }
-
-  function versionActionFor(admin, isRunning, isPinned, isPrevious, fullSha, runningIdx, idx) {
-    if (!admin) return null;
-    if (isRunning && isPinned) return { kind: 'unpin', label: 'Unpin', primary: false };
-    if (isRunning) return fullSha ? { kind: 'pin-current', label: 'Pin here', primary: false } : null;
-    if (!fullSha) return null;
-    if (isPrevious || (runningIdx >= 0 && idx > runningIdx)) return { kind: 'rollback', label: 'Rollback & pin', primary: false };
-    return { kind: 'pin', label: 'Switch & pin', primary: true };
-  }
-
-  function versionMatchesQuery(version, commit, notes, q) {
-    if (!q) return true;
-    return version.toLowerCase().includes(q) || commit.includes(q) || notes.toLowerCase().includes(q);
-  }
-
-  // Maps a GET /api/update/versions response to filtered table rows with admin-gated actions.
-  function versionsRowsOf(resp, cu, opts = {}) {
-    if (!isObj(resp) || !Array.isArray(resp.versions)) return [];
-    const admin = resolveAdmin(opts);
-    const q = nonEmpty(opts.query).toLowerCase();
-    const run = runningOf(cu);
-    const pin = pinOf(cu);
-    const runningCommit = nonEmpty(resp.running).toLowerCase() || run.commit.toLowerCase();
-    const prevCommit = nonEmpty(resp.previous).toLowerCase();
-    const rawList = resp.versions.filter((v) => isObj(v) && (nonEmpty(v.commit) || nonEmpty(v.version)));
-    const runningIdx = rawList.findIndex((v) => v.running === true || (runningCommit && sameCommit(nonEmpty(v.commit).toLowerCase(), runningCommit)));
-    const out = [];
-    rawList.forEach((v, idx) => {
-      const commit = nonEmpty(v.commit).toLowerCase();
-      const version = fmtVersion(v.version) || shortSha(commit);
-      const notes = typeof v.notes === 'string' ? v.notes.trim() : '';
-      if (!versionMatchesQuery(version, commit, notes, q)) return;
-      const isRunning = idx === runningIdx;
-      const isPinned = Boolean(v.pinned === true || (pin && pin.commit && sameCommit(commit, pin.commit.toLowerCase())));
-      const isPrevious = Boolean(v.previous === true || (prevCommit && sameCommit(commit, prevCommit)));
-      const action = versionActionFor(admin, isRunning, isPinned, isPrevious, FULL_SHA_RE.test(commit), runningIdx, idx);
-      out.push({ version, rawVersion: nonEmpty(v.version), commit, shortCommit: shortSha(commit), local: v.local === true, isRunning, isPinned, isPrevious, notes, action });
-    });
     return out;
   }
 
@@ -934,18 +901,6 @@
     return STEP_DEFS.map(([num, title, desc]) => ({ num, title, desc, status: stepStatusFor(num, state, w) }));
   }
 
-  function previousVersionOf(cu, versionsData) {
-    if (isObj(versionsData) && Array.isArray(versionsData.versions)) {
-      const prevCommit = nonEmpty(versionsData.previous).toLowerCase();
-      const row = versionsData.versions.find((v) => isObj(v) && (v.previous === true || (prevCommit && sameCommit(nonEmpty(v.commit).toLowerCase(), prevCommit))));
-      if (row) {
-        const commit = nonEmpty(row.commit).toLowerCase();
-        return { version: fmtVersion(row.version) || shortSha(commit), rawVersion: nonEmpty(row.version), commit, shortCommit: shortSha(commit) };
-      }
-    }
-    return null;
-  }
-
   function rulesStatusChipOf(cu) {
     if (!isObj(cu)) return { label: 'Not read', tone: 'quiet' };
     const state = stateOf(cu);
@@ -966,8 +921,10 @@
     isObj,
     nonEmpty,
     isHex,
+    FULL_SHA_RE,
     sameCommit,
     isAdmin,
+    resolveAdmin,
     shortSha,
     fmtVersion,
     pinOf,
@@ -983,15 +940,12 @@
     validateWindow, windowClock,
     skipTagOf,
     stepperOf,
-    previousVersionOf,
     rulesStatusChipOf,
     bannerOf,
     pulsePipOf,
     pulseBlockOf,
     healthChecksOf,
     paletteEntriesOf,
-    validatePinSha,
-    versionsRowsOf,
     UPDATE_INTERVALS,
     MUTATING_ACTS: Array.from(MUTATING_ACTS),
   });

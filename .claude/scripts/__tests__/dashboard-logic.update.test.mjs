@@ -6,9 +6,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/update-rules.js', import.meta.url), 'utf8');
+const versionsSrc = readFileSync(new URL('../../dashboard/parts/update-versions.js', import.meta.url), 'utf8');
 const scopeSrc = readFileSync(new URL('../../dashboard/parts/update-scope.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_APP: { schedule: () => ({ local: (s) => s === '03:00-05:00' ? '8:30 AM-10:30 AM' : assert.fail(s), abbr: 'IST' }) } } };
 vm.runInNewContext(src, ctx);
+vm.runInNewContext(versionsSrc, ctx);
 vm.runInNewContext(scopeSrc, ctx);
 const R = ctx.window.UPDATE_RULES;
 const plain = (x) => JSON.parse(JSON.stringify(x));
@@ -422,10 +424,61 @@ test('healthChecksOf covers update states, drift, launcher modes, pinned project
 
   const absentLauncher = plain(R.healthChecksOf(baseCu({ launcher: { path: '$HOME/.local/bin/conveyor', state: 'absent', target: null } }), { me: ADMIN }));
   assert.equal(absentLauncher[1].chip.label, 'Not found');
+  assert.match(absentLauncher[1].text, /`\$HOME\/\.local\/bin\/conveyor` does not exist on this machine\./);
 
   const otherLauncher = plain(R.healthChecksOf(baseCu({ launcher: { path: '$HOME/.local/bin/conveyor', state: 'other', target: null } }), { me: ADMIN }));
   assert.equal(otherLauncher[1].chip.label, 'Unmanaged');
   assert.equal(otherLauncher[1].chip.tone, 'warn');
+
+  // Bug it catches: checkout Boards showing "Not read" / "Pinned projects: None" when launcher or projects are absent,
+  // or saying "this machine" / exposing a home path when the launcher came from the build machine.
+  const hostBase = {
+    policy: { mode: 'notify', channel: 'main', when: 'idle' },
+    channel: 'main',
+    checkedAt: '2026-12-20T12:00:00Z',
+    error: null,
+    skipped: null,
+    drift: false,
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: null },
+  };
+  const noLauncherNoProjects = plain(R.healthChecksOf(hostBase, { me: ADMIN }));
+  assert.deepEqual(noLauncherNoProjects.map((r) => r.label), ['Conveyor version', 'Board & Terminal service']);
+
+  const hostAbsent = plain(R.healthChecksOf({
+    ...hostBase,
+    launcherFromHost: true,
+    launcher: { path: '/home/dev/.local/bin/conveyor', state: 'absent', target: null },
+  }, { me: ADMIN }));
+  assert.deepEqual(hostAbsent.map((r) => r.label), ['Conveyor version', 'CLI launcher', 'Board & Terminal service']);
+  assert.equal(hostAbsent[1].chip.label, 'Not found');
+  assert.equal(hostAbsent[1].text, '`~/.local/bin/conveyor` does not exist on build-linux. It is optional.');
+
+  const hostMacSynced = plain(R.healthChecksOf({
+    ...hostBase,
+    launcherFromHost: true,
+    launcher: { path: '/Users/dev/.local/bin/conveyor', state: 'user-managed', target: null },
+  }, { me: ADMIN }));
+  assert.equal(hostMacSynced[1].chip.label, 'Synced');
+  assert.equal(hostMacSynced[1].text, '`~/.local/bin/conveyor` is a regular file on build-linux (refreshed on each Conveyor update).');
+
+  const hostBrew = plain(R.healthChecksOf({
+    ...hostBase,
+    launcherFromHost: true,
+    launcher: { path: '/opt/homebrew/bin/conveyor', state: 'homebrew', target: '../Cellar/conveyor/1.61.0/bin/conveyor' },
+  }, { me: ADMIN }));
+  assert.equal(hostBrew[1].chip.label, 'Homebrew');
+  assert.equal(hostBrew[1].text, '`/opt/homebrew/bin/conveyor` is a symlink to `../Cellar/conveyor/1.61.0/bin/conveyor` on build-linux. Conveyor leaves it unchanged.');
+
+  const hostOtherNoName = plain(R.healthChecksOf({
+    ...hostBase,
+    host: { name: '', version: '1.61.0', commit: SHA_OLD },
+    launcherFromHost: true,
+    launcher: { path: '$HOME/.local/bin/conveyor', state: 'other', target: null },
+  }, { me: ADMIN }));
+  assert.equal(hostOtherNoName[1].chip.label, 'Unmanaged');
+  assert.match(hostOtherNoName[1].text, /`~\/\.local\/bin\/conveyor` is not a regular file or symlink on the build host\./);
+  assert.match(hostOtherNoName[1].next, /on the build host/);
 
   const pinnedCu = baseCu({
     pin: { version: '1.60.0', commit: SHA_PIN, at: '2026-12-20T11:00:00Z', by: 'owner', reason: 'Hold' },

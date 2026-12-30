@@ -673,6 +673,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(cu["host"], {"name": "devbox", "version": "1.61.0", "commit": host_sha})
         self.assertEqual(cu["board"], {"version": "1.61.0", "commit": host_sha})
         self.assertEqual(cu["autoSkipReason"], "outside-window")
+        self.assertNotIn("launcherFromHost", cu)
 
     def test_checkout_lost_host_policy_and_check(self):
         conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
@@ -680,9 +681,21 @@ class SnapshotPanelsTest(unittest.TestCase):
                   "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)), "error": None}
         conv["records"][0]["snap"]["health"]["machineUpdate"] = update
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        result = self._run_py_panels("full", paths)
-        cu = json.loads(result)["panels"]["health"]["data"]["conveyorUpdate"]
+        cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
         self.assertEqual({key: cu[key] for key in update}, update)
+        self.assertNotIn("launcher", cu)
+        self.assertNotIn("launcherFromHost", cu)
+        launcher = {"path": "~/.local/bin/conveyor", "state": "absent", "target": None}
+        conv["records"][0]["snap"]["health"]["machineUpdate"] = {**update, "launcher": launcher}
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual(cu["launcher"], launcher)
+        self.assertTrue(cu["launcherFromHost"])
+        conv["records"][0]["snap"]["health"]["machineUpdate"] = {**update, "launcher": None}
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertNotIn("launcher", cu)
+        self.assertNotIn("launcherFromHost", cu)
 
     def test_conveyor_update_drift_and_odd_inputs(self):
         """Bug caught: SSH host-vs-Board version/commit drift misreported, checkout mode losing drift, or invalid/symlink

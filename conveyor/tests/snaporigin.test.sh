@@ -9,17 +9,23 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh" # snapsamenow()
 
-# Bug it catches: remote Boards lost the machine policy and last failed check in transit.
+# Bug it catches: remote Boards lost the machine policy, last failed check, or CLI launcher state in transit.
 t_snapmachineupdate() {
   setup '[]'
-  local config=$T/$CASE/xdg cache=$T/$CASE/cache
-  mkdir -p "$config/conveyor" "$cache/conveyor"
+  local config=$T/$CASE/xdg cache=$T/$CASE/cache home=$T/$CASE/home
+  mkdir -p "$config/conveyor" "$cache/conveyor" "$home"
   jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}], updates: {mode:"notify", channel:"main"}}' \
     > "$config/conveyor/host.json" || fail "no host"
   echo '{"channel":"main","checkedAt":"2026-12-28T09:20:00Z","error":"check failed"}' > "$cache/conveyor/update-check.json"
-  XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache snapfresh | jq -e '.health.machineUpdate |
+  HOME=$home XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache snapfresh | jq -e '.health.machineUpdate |
     .policy.mode == "notify" and .policy.channel == "main" and .channel == "main" and
-    .checkedAt == "2026-12-28T09:20:00Z" and .error == "check failed"' >/dev/null || fail "snapshot lost the machine update"
+    .checkedAt == "2026-12-28T09:20:00Z" and .error == "check failed" and
+    .launcher.state == "absent" and .launcher.path == "~/.local/bin/conveyor" and .launcher.target == null' >/dev/null \
+    || fail "snapshot lost the machine update or absent launcher"
+  mkdir -p "$home/.local/bin" && : > "$home/.local/bin/conveyor" || fail "could not create launcher file"
+  HOME=$home XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache snapfresh | jq -e '.health.machineUpdate.launcher |
+    .state == "user-managed" and .path == "~/.local/bin/conveyor" and .target == null' >/dev/null \
+    || fail "snapshot missed the user-managed launcher"
 }
 
 # Bug it catches: an idle snapshot kept the old check after self-update published a new one.

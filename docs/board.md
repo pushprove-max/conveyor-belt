@@ -2550,10 +2550,12 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
     **Sync Board** to match the build host. Members see **Admin only**.
   - **CLI launcher**: shows whether `~/.local/bin/conveyor` is **Synced** (a regular file refreshed on each update),
-    **Homebrew** (a symlink left unchanged), **Not found**, or **Unmanaged** (left unchanged with a warning).
+    **Homebrew** (a symlink left unchanged), **Not found**, or **Unmanaged** (left unchanged with a warning). When
+    the Board has no update record of its own, this row reports the build machine's launcher and names that machine.
+    If the record omits `launcher`, this row does not appear.
   - **Board & Terminal service**: shows the read-only install that the Board and `conveyor-term` run from.
   - **Pinned projects**: lists each project that pins `plugin.commit` in `.conveyor/project.json`. Machine-wide
-    updates leave pinned projects unchanged.
+    updates leave pinned projects unchanged. If the record omits the project list, this row does not appear.
 
   On a checkout Board without update status, **Dashboard code** stays unchanged.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
