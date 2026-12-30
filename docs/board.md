@@ -4508,7 +4508,7 @@ issue number, as a link, and the issue title.
 ## Tests page
 
 The Tests page shows the rows from the last read while Conveyor reads new ones.
-If the tests have changed since that read, the top row tells you how old the rows are.
+If the tests have changed since that read, each Tests view shows "Data from <time>. The Board reads the new data now." at the top. The page asks again every 5 seconds while the build runs. The line goes away when the new data comes.
 If the read fails, the Board shows the reason and tries again after a minute while you keep the page open.
 If Conveyor has no rows to show yet, the page says **Reading the tests**.
 
@@ -5636,6 +5636,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - Each view starts with its name, the project and the active count. The line below gives the expiry
   and when the Board read the list. Real bugs never expire. **What is a self-heal?** opens the guide.
   **Rules › Self-heals** opens **Automation & Foreman** for the project in **Show**. Set **Self-heals expiry** there.
+  When the list is from an older revision, the tab shows "Data from <time>. The Board reads the new data now." at the top and asks again every 5 seconds while the build runs. The line goes away when the new data comes.
   When a read fails, the tab keeps the last list and its read time.
 - **Checks & Auto-Fix** actions (`view=tools`): holds **Audit patterns**, **Run check now**, **Run comment fix with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
   With several projects in **Show**, the two tools list the last run and cost for each project. Choose one project to start a run.
