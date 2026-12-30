@@ -608,8 +608,12 @@
     else if (entry.adapter && typeof entry.adapter.blur === 'function') entry.adapter.blur();
   }
 
+  function isChatTarget(target) {
+    return Boolean(target && typeof target.closest === 'function' && target.closest('.pane-chat'));
+  }
+
   function isEditableOutsidePanes(ctx, target) {
-    if (!target || ctx.els.paneHost.contains(target)) return false;
+    if (!target || (ctx.els.paneHost.contains(target) && !isChatTarget(target))) return false;
     const tag = target.tagName ? target.tagName.toUpperCase() : '';
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
   }
@@ -934,6 +938,7 @@
     activeEntryOf,
     isEntryConnected,
     isInputBlocked,
+    isChatTarget,
     clearEntryTouchSelection,
     clearTouchSelection,
     shouldFocusTerminal,

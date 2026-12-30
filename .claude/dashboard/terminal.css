@@ -1933,6 +1933,13 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   margin: 8px 12px 0;
   flex-shrink: 0;
 }
+.chat-stream-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .chat-stream {
   flex: 1 1 auto;
   min-height: 0;
@@ -1941,6 +1948,192 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.chat-latest-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 5;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--accent);
+  background: var(--chrome-2);
+  color: var(--accent);
+  font: 600 11.5px/1.3 var(--font);
+  cursor: pointer;
+  box-shadow: var(--shadow-menu);
+}
+.chat-latest-btn[hidden] {
+  display: none;
+}
+.chat-queue {
+  margin: 0 12px 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--info-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.chat-queue[hidden] {
+  display: none;
+}
+.chat-queue-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-queue-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--chrome-border);
+  border-radius: 6px;
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+  padding: 4px 7px;
+  font: 12px/1.4 var(--font);
+  resize: vertical;
+}
+.chat-queue-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.chat-comp {
+  padding: 8px 12px;
+  border-top: 1px solid var(--chrome-border);
+  background: var(--term-bg);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-comp-err {
+  margin: 0;
+}
+.chat-comp-status {
+  font-size: 11.5px;
+  color: var(--chrome-muted);
+}
+.chat-comp-status[hidden] {
+  display: none;
+}
+.chat-cbox {
+  border: 1px solid var(--chrome-border);
+  border-radius: 9px;
+  background: var(--chrome-2);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-pills[hidden] {
+  display: none;
+}
+.chat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 7px;
+  background: var(--chrome-bg);
+  font-size: 11px;
+}
+.chat-pill-thumb-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.chat-pill-thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 4px;
+  display: block;
+}
+.chat-pill-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.chat-pill-rm {
+  border: 0;
+  background: transparent;
+  color: var(--chrome-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+.chat-pill-rm:hover {
+  color: var(--bad);
+}
+.chat-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--chrome-text);
+  resize: none;
+  font: 12.5px/1.4 var(--font);
+  padding: 0;
+  outline: none;
+  min-height: 20px;
+}
+.chat-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.chat-cbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.chat-cacts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pane-chat .btn-pri {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.pane-chat .btn-bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.pane-chat .tbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.chat-passive-note {
+  font-size: 10.5px;
+  color: var(--chrome-muted);
+}
+.chat-passive-note[hidden] {
+  display: none;
 }
 .chat-empty {
   color: var(--chrome-muted);

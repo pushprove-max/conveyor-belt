@@ -612,6 +612,7 @@
   }
 
   function isInteractiveOutsidePanes(ctx, target) {
+    if (window.DASH_TERM_UI.isChatTarget(target)) return true;
     if (!target || (ctx.els.paneHost && ctx.els.paneHost.contains(target))) return false;
     if (window.DASH_TERM_UI.isEditableOutsidePanes(ctx, target)) return true;
     return Boolean(typeof target.closest === 'function' && target.closest(INTERACTIVE_OUTSIDE_SEL));

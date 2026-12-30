@@ -6,6 +6,12 @@
 
   const POLL_WORKING_MS = 1500;
   const POLL_IDLE_MS = 5000;
+  const TAIL_THRESHOLD_PX = 24;
+
+  function isNearBottom(stream) {
+    if (!stream) return true;
+    return stream.scrollHeight - stream.clientHeight - stream.scrollTop <= TAIL_THRESHOLD_PX;
+  }
 
   function isChatSupported(session) {
     return Boolean(session && session.chatSupported === true);
@@ -137,16 +143,78 @@
       return Boolean(state.activeId && isEntryChatMode(state.activeId));
     }
 
-    function pollIntervalFor(entry) {
+    function agentStateOf(entry) {
       const session = sessionOf(entry.id);
-      const eff = entry.status === 'ended' ? 'ended' : (session && session.dead ? 'exited' : entry.status);
+      if (!session) return null;
+      const eff = entry.status === 'ended' ? 'ended' : (session.dead ? 'exited' : entry.status);
       const statusApi = window.CT_TERM_STATUS;
       const statusForAgent = eff === 'connecting' ? 'idle' : eff;
       const agent = statusApi && typeof statusApi.resolveSessionAgentStatus === 'function'
         ? statusApi.resolveSessionAgentStatus(session, entry, statusForAgent)
         : null;
-      return agent && agent.state === 'working' ? POLL_WORKING_MS : POLL_IDLE_MS;
+      return agent ? agent.state : null;
     }
+
+    function pollIntervalFor(entry) {
+      return agentStateOf(entry) === 'working' ? POLL_WORKING_MS : POLL_IDLE_MS;
+    }
+
+    function syncTailFollowUi(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !chat.latestBtn) return;
+      chat.latestBtn.hidden = chat.tailFollow;
+    }
+
+    function scrollToBottom(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !chat.stream) return;
+      chat.programmaticScroll = true;
+      chat.stream.scrollTop = chat.stream.scrollHeight;
+      chat.lastScrollTop = chat.stream.scrollTop;
+      chat.programmaticScroll = false;
+      syncTailFollowUi(entry);
+    }
+
+    function onStreamScroll(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !chat.stream || chat.programmaticScroll) return;
+      const st = chat.stream.scrollTop;
+      if (isNearBottom(chat.stream)) {
+        chat.tailFollow = true;
+      } else if (st < chat.lastScrollTop) {
+        chat.tailFollow = false;
+      }
+      chat.lastScrollTop = st;
+      syncTailFollowUi(entry);
+    }
+
+    function refreshSoon(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !canPoll(entry)) return;
+      if (chat.pollInFlight) {
+        chat.pollRefreshQueued = true;
+        return;
+      }
+      stopPolling(entry);
+      pollOnce(entry);
+    }
+
+    const composerApi = window.DASH_TERM_CHAT_COMPOSER;
+    const composer = composerApi ? composerApi.createTermChatComposer({
+      state,
+      actions,
+      sessionOf,
+      isChatOpen,
+      agentStateOf,
+      openLightbox,
+      onBeforeSend: (entry) => {
+        if (entry && entry.chat) {
+          entry.chat.tailFollow = true;
+          scrollToBottom(entry);
+        }
+      },
+      onAfterSend: (entry) => refreshSoon(entry),
+    }) : null;
 
     function openLightbox({ src, alt, opener }) {
       if (!els.chatLightbox || !els.chatLightboxImg) return;
@@ -185,25 +253,54 @@
       errBanner.className = 'tbanner warn chat-error';
       errBanner.setAttribute('role', 'alert');
       errBanner.hidden = true;
+      const streamWrap = document.createElement('div');
+      streamWrap.className = 'chat-stream-wrap';
       const stream = document.createElement('div');
       stream.className = 'chat-stream';
       const empty = document.createElement('div');
       empty.className = 'chat-empty';
       empty.textContent = 'Loading transcript…';
       stream.append(empty);
-      wrap.append(errBanner, stream);
+      const latestBtn = document.createElement('button');
+      latestBtn.type = 'button';
+      latestBtn.className = 'chat-latest-btn';
+      latestBtn.textContent = '↓ Latest';
+      latestBtn.setAttribute('aria-label', 'Scroll to latest message');
+      latestBtn.hidden = true;
+      streamWrap.append(stream, latestBtn);
+      wrap.append(errBanner, streamWrap);
       entry.pane.append(wrap);
       entry.chat = {
         wrap,
         errBanner,
+        streamWrap,
         stream,
+        latestBtn,
         events: [],
         cursor: null,
         pollTimer: null,
         pollSeq: 0,
         pollInFlight: false,
+        pollRefreshQueued: false,
         loadedOnce: false,
+        tailFollow: true,
+        lastScrollTop: 0,
+        programmaticScroll: false,
+        composer: composer ? composer.createComposerState() : null,
       };
+      stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
+      // img load events do not bubble, so capture phase is required to keep tail-follow pinned.
+      stream.addEventListener('load', (ev) => {
+        if (ev.target && ev.target.tagName === 'IMG' && entry.chat && entry.chat.tailFollow) {
+          scrollToBottom(entry);
+        }
+      }, true);
+      latestBtn.addEventListener('click', () => {
+        if (!entry.chat) return;
+        entry.chat.tailFollow = true;
+        scrollToBottom(entry);
+      });
+      if (composer) composer.ensureDom(entry);
       return entry.chat;
     }
 
@@ -236,6 +333,8 @@
         onOpenLightbox: openLightbox,
       });
       chat.stream.append(frag);
+      if (chat.tailFollow) scrollToBottom(entry);
+      else syncTailFollowUi(entry);
     }
 
     function stopPolling(entry) {
@@ -295,11 +394,20 @@
       chat.errBanner.hidden = true;
       chat.errBanner.textContent = '';
       if (data && typeof data === 'object') {
+        if (chat.composer && typeof data.paneId === 'string' && data.paneId) {
+          chat.composer.paneId = data.paneId;
+        }
         const nextEvents = mergeChatEvents(chat.events, data.events, Boolean(data.reset));
         const changed = Boolean(data.reset) || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
         chat.events = nextEvents;
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
+      }
+      if (composer) composer.syncAgentState(entry);
+      if (chat.pollRefreshQueued) {
+        chat.pollRefreshQueued = false;
+        if (canPoll(entry)) pollOnce(entry);
+        return;
       }
       scheduleNextPoll(entry);
     }
@@ -312,6 +420,14 @@
       if (chat) chat.wrap.hidden = !open;
       if (entry.adapter && typeof entry.adapter.setSurfaceHidden === 'function') {
         entry.adapter.setSurfaceHidden(open);
+      }
+      if (composer && chat) {
+        if (!state.unlocked || state.unloading) composer.cancelUploads(entry, true);
+        composer.render(entry);
+      }
+      if (open && chat) {
+        if (chat.tailFollow) scrollToBottom(entry);
+        else syncTailFollowUi(entry);
       }
       if (canPoll(entry)) {
         if (!chat.pollInFlight && (!chat.loadedOnce || chat.pollTimer === null)) {
@@ -446,16 +562,32 @@
         ensureChatDom(entry);
         ensurePaneToggle(entry);
       },
-      disposeEntry: (entry) => stopPolling(entry),
+      disposeEntry: (entry) => {
+        stopPolling(entry);
+        if (composer) composer.cancelUploads(entry, false);
+      },
       syncEntrySurface,
       syncToggles,
       syncAll,
+      syncAgentState: (entry) => { if (composer && entry) composer.syncAgentState(entry); },
+      stageChatFiles: (id, files) => {
+        const entry = state.tabs.get(id);
+        if (composer && entry) return composer.stageFiles(entry, files);
+      },
+      openChatAttach: (id) => {
+        const entry = state.tabs.get(id);
+        if (composer && entry) composer.openAttach(entry);
+      },
       setEntryMode,
       toggleActiveMode,
       handleShortcut,
       openLightbox,
       closeLightbox,
-      handleEscape: () => closeLightbox(true),
+      handleEscape: () => {
+        if (closeLightbox(true)) return true;
+        const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
+        return Boolean(composer && activeEntry && composer.handleEscape(activeEntry));
+      },
       cleanup: () => document.removeEventListener('visibilitychange', onVisibilityChange),
     };
   }
@@ -463,6 +595,8 @@
   window.DASH_TERM_CHAT = Object.freeze({
     POLL_WORKING_MS,
     POLL_IDLE_MS,
+    TAIL_THRESHOLD_PX,
+    isNearBottom,
     isChatSupported,
     resolveInitialMode,
     isChatToggleShortcut,

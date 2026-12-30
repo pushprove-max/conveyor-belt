@@ -146,6 +146,7 @@
     window.DASH_TERM_STATUS.forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
     if (entry) updatePaneHead(ctx, entry, session);
     if (ctx.els.tabList.querySelector('#term-switch')) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
+    if (entry && typeof ctx.actions.onAgentStateChange === 'function') ctx.actions.onAgentStateChange(entry);
   }
 
   function refreshSession(ctx, id) {
@@ -695,7 +696,7 @@
   }
 
   function focusEntry(ctx, entry) {
-    if (!entry || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
+    if (!entry || entry.viewMode === 'chat' || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
     if (!ctx.actions.shouldFocusTerminal()) return;
     entry.adapter.focusQuiet();
   }

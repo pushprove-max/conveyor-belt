@@ -56,6 +56,7 @@
   function openMenu(ctx, ev) {
     const { els, state, actions } = ctx;
     if (!els.ctxMenu || ev.shiftKey || state.openModal || actions.isHistoryOpen() || actions.isPulseSheetOpen()) return;
+    if (window.DASH_TERM_UI.isChatTarget(ev.target)) return;
     const pane = ev.target && ev.target.closest ? ev.target.closest('.pane') : null;
     if (!pane || !els.paneHost.contains(pane)) return;
     const sid = pane.dataset.sessionId;

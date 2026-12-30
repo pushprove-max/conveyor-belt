@@ -585,7 +585,7 @@
     if (termUi && termUi.handleFindShortcut(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;
     if (termUi && termUi.handleHardwareKeydown(ev)) return;
-    if (ev.key === 'Escape' && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
+    if (ev.key === 'Escape' && !ev.isComposing && ev.keyCode !== 229 && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       if (state.openModal) {
         ev.preventDefault();
         setModalState(state.openModal, false);
@@ -726,6 +726,7 @@
       applyPendingOpen: maybeApplyPendingOpen,
       openNewModal: (spec) => termModals.openNewModal(spec),
       openUnlockModal: () => termModals.openUnlockModal(),
+      onAgentStateChange: (entry) => { if (termChat) termChat.syncAgentState(entry); },
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({
@@ -759,6 +760,8 @@
       startFresh: (s) => termExited.startFresh(s),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       isActiveChatMode: () => Boolean(termChat && termChat.isActiveChatMode()),
+      stageChatFiles: (id, files) => { if (termChat) return termChat.stageChatFiles(id, files); },
+      openChatAttach: (id) => { if (termChat) termChat.openChatAttach(id); },
       syncMoreMenu: () => { if (termDesktop) termDesktop.syncMoreMenu(); },
       openDisplay: () => { if (termDesktop) termDesktop.openDisplay(); },
       copyAttachCommand: () => { if (termDesktop) return termDesktop.copyAttachCommand(); },
@@ -811,6 +814,7 @@
     state,
     actions: {
       fetchJson,
+      postJson,
       isEntryVisible,
       focusQuiet,
       focusEntry,

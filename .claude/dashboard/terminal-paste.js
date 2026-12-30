@@ -96,7 +96,7 @@
 
   function handlePasteEvent(ctx, ev) {
     const ui = window.DASH_TERM_UI;
-    if (ui.isInputBlocked(ctx) || isFindBarTarget(ctx, ev.target)) return;
+    if (ui.isInputBlocked(ctx) || isFindBarTarget(ctx, ev.target) || ui.isChatTarget(ev.target)) return;
     const entry = ui.activeEntryOf(ctx.state);
     const session = ui.activeSessionOf(ctx.state);
     if (!session || !ui.isEntryConnected(entry) || !entry.adapter) return;

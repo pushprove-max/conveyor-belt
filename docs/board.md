@@ -366,6 +366,32 @@ shows the host name, **remote** or **local**.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
   even if you used another CLI in that pane. A nested `opencode run` leaves the pane status alone,
   including when it uses the shared OpenCode service.
+- **Chat ⇄ Terminal** switches any live Claude, Codex, OpenCode, Antigravity, or non-Claude Foreman session in place
+  between a formatted transcript and the raw terminal without restarting the CLI or closing the tmux connection.
+  Plain shells hide the toggle. On desktop, use the **[Chat | Terminal]** toggle in the toolbar (or in each pane header
+  during **Split**, so one pane can show Chat while the other shows Terminal). On phones (390 px), use the compact
+  **[Chat | Term]** pill in the header. Press `Cmd+Shift+J` on macOS or `Ctrl+Shift+J` on Linux and Windows to flip the
+  active pane. Conveyor saves your chosen view per device and per CLI in your browser.
+- While Chat covers a desktop pane, Conveyor pauses WebGL rendering and keeps output parsing active so the live session
+  stays connected. On phones, Chat attaches passively (`?passive=1`, using `tmux attach-session -f ignore-size`) so
+  opening Chat on a phone never shrinks a desktop tmux window.
+- Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, horizontally scrollable GFM tables,
+  language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line` links,
+  isolated Mermaid and `termaid` blocks, and collapsible thinking and tool/diff runs. Uploaded images appear as inline
+  thumbnails in your messages, and agent-referenced images appear as inline cards served through the session file
+  endpoint; select any image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
+- The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
+  to add a line break. On phones, Chat uses the system keyboard directly and hides the 7×2 terminal touch bar until you
+  select **Term**.
+- Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
+  paste. Chat stages attachments as removable pills (with thumbnails for images) and sends your text and paths together
+  through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste paths directly into the prompt.
+- While the agent works, the composer swaps **Send** for **Queue** and shows **Stop (Esc)** (which sends
+  `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
+  **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
+  when the agent settles to idle or done.
+- Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
+  tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
   panes to resize them; the terminal sends one resize when you release the pointer. Focus the divider and press arrow
   keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
