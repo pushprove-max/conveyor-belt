@@ -943,6 +943,25 @@ Tests:
     note. To add the browser, run `npx playwright install chromium`.
 
   The pictures and the run count go when the card ends.
+- `term` lists, reads, messages, and waits on managed `conveyor-term` sessions. Every call uses the `conveyor-term`
+  socket checks (mode `0700`, owner match, non-symlink, `-N`, and no inherited `TMUX`) and matches exact session IDs
+  (`=<id>`). It rejects unknown or duplicate flags with exit 2.
+  - `term list [--json]` prints the managed sessions on `conveyor-term`. With `--json`, it prints a JSON array whose
+    entries hold `id`, `repo`, `kind`, `cli`, `label`, `state`, `detail`, `note`, `paneCount`, `dead`, and
+    `attachedCount`. State and multi-pane waiting aggregation match the Board's live terminal status. With no
+    sessions, a running server exits 0 and prints `[]` with `--json` or nothing without it. A missing or unsafe socket
+    exits non-zero.
+  - `term read <id> [--lines <N>] [--pane <pane-id>]` prints recent plain-text output from the active pane (or the
+    named pane `%<digits>` of that session) with wrapped lines joined (`capture-pane -p -J`). `--lines` defaults to
+    200 and accepts 1 to 10,000. It does not attach a client.
+  - `term send <id> --text <string> [--enter] [--interrupt] [--pane <pane-id>]` sends literal text
+    (`send-keys -l --`), optional `C-c` (`--interrupt`), and optional `Enter` (`--enter`) to a live pane. It escapes
+    a trailing `;` so tmux sends it as literal text. When the target pane is dead, it prints an error and exits 1.
+    At least one of non-empty `--text`, `--enter`, or `--interrupt` is required.
+  - `term wait <id> --for <idle|waiting|done|exit> [--timeout <seconds>]` polls the session state every 1 second
+    until it matches. `--timeout` defaults to 300 seconds and accepts 1 to 86,400. It exits 0 when the state matches
+    (or when the session is dead or absent for `--for exit`), 124 on timeout, and 1 if the session exits or disappears
+    before matching `idle`, `waiting`, or `done`.
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes

@@ -31,6 +31,14 @@ import dashboard_server_term_state as _term_state
 import dashboard_server_term_upload as _term_upload
 import dashboard_server_term_ws as _term_ws
 import dashboard_server_term_ws_proto as _term_ws_proto
+from dashboard_term_state import (
+    _TERM_TMUX_ABSENT,
+    TERM_SESSION_ID,
+    TERM_TMUX_LIST_FMT,
+    TERM_TMUX_PANES_STATE_FMT,
+    term_apply_dead_sessions,
+    term_parse_session_fields,
+)
 
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
@@ -40,22 +48,8 @@ TERM_PRUNE_BODY = 16384   # POST /api/terms/prune: {sessionIds: [...]}
 TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
-TERM_SESSION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
-TERM_TMUX_LIST_FMT = (
-    '#{session_name}\t#{session_created}\t#{session_attached}\t'
-    '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
-    '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
-    '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
-    '#{pane_current_command}\t#{window_activity}\t#{window_width}\t#{window_height}\t'
-    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}'
-)
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
-TERM_TMUX_PANES_STATE_FMT = (
-    '#{session_name}\t#{pane_dead}\t#{pane_id}\t#{pane_index}\t#{window_active}\t#{pane_active}\t'
-    '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
-    '#{@conveyor_agent_done_at}\t#{pane_current_command}\t#{window_activity}\t#{@conveyor_agent_note}'
-)
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
 
 # Serializes local session creation and kill against the conveyor-term tmux server.
@@ -72,14 +66,6 @@ def term_wsproto():
         return None
 
 
-_TERM_TMUX_ABSENT = (
-    'tmux socket absent',
-    'socket directory is missing',
-    'no server running',
-    'error connecting to',
-    'tmux not found',
-    'xdg_runtime_dir is unset',
-)
 _TERM_TMUX_NOT_FOUND = (
     "can't find session",
     'no such session',
@@ -140,40 +126,13 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
-    parts = line.split('\t', 20)
-    parts += [''] * (21 - len(parts))
-    sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
-    if not sid:
+    item, sock_path = term_parse_session_fields(
+        line, panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
+    )
+    if item is None:
         return None
-    dead = pane_dead_s == '1'
-    exit_status = int(dead_status_s) if dead and dead_status_s.isdigit() else None
-    attached = int(attached_s) if attached_s.isascii() and attached_s.isdigit() else 0
-    item = {
-        'id': sid,
-        'kind': kind or 'external',
-        'repo': repo or None,
-        'label': label or sid,
-        'owner': owner or None,
-        'createdAt': _auth.stamp(int(created_s)) if created_s.isdigit() else None,
-        'attached': attached,
-        'attachedCount': attached,
-        'dead': dead,
-        'exitStatus': exit_status,
-    }
-    if parts[17].isascii() and parts[17].isdigit() and int(parts[17]) > 0:
-        item['cols'] = int(parts[17])
-    if parts[18].isascii() and parts[18].isdigit() and int(parts[18]) > 0:
-        item['rows'] = int(parts[18])
-    if cli:
-        item['cli'] = cli
-    if mode:
-        item['mode'] = mode
-    fields = (kind, *parts[12:17])
-    key = (sid, created_s, *fields)
-    if panes is not None and not dead:
-        panes[key] = item
-    item.update(_term_state.term_agent_state(*fields, done_at=parts[19], note=parts[20]))
-    attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
+    item['attachedCount'] = item['attached']
+    attach_cmd = term_attach_command(sock_path, item['id']) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
     return item
@@ -191,20 +150,10 @@ def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
 
 
 def _term_apply_dead_sessions(sessions, stdout, id_prefix='', *, active_overrides=None):
-    rows = [line.split('\t', 12) for line in stdout.splitlines()]
-    live = {row[0] for row in rows if len(row) >= 2 and row[1] != '1'}
-    for s in sessions:
-        if not s.get('dead'):
-            continue
-        raw_sid = s['id'][len(id_prefix):] if id_prefix and s['id'].startswith(id_prefix) else s['id']
-        if raw_sid in live:
-            s['dead'] = False
-            s['exitStatus'] = None
-        else:
-            for key in ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'agentSource'):
-                s.pop(key, None)
-    _term_state.aggregate_session_panes(sessions, rows, id_prefix=id_prefix, active_overrides=active_overrides)
-    return sessions
+    return term_apply_dead_sessions(
+        sessions, stdout, id_prefix=id_prefix, active_overrides=active_overrides,
+        aggregate_fn=_term_state.aggregate_session_panes,
+    )
 
 
 def _term_list_error(run, require_service=False):

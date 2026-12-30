@@ -259,6 +259,7 @@ cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices 
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
 cmd hidden hidden.sh 'hidden put <issue> <path> <file> --says <sentence> | hidden list <issue> | hidden drop <issue>'
 cmd shots shots.sh 'shots <mockup.html> <page.html> [--data <snapshot.json>]'
+cmd term term.sh 'term list [--json] | term read <id> [--lines <N>] [--pane <pane-id>] | term send <id> --text <string> [--enter] [--interrupt] [--pane <pane-id>] | term wait <id> --for <idle|waiting|done|exit> [--timeout <seconds>]'
 cmd testrules testrules.sh -
 cmd testpaths testpaths.sh -
 cmd plugin-issue plugin-issue.sh -

@@ -31,6 +31,7 @@ import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
+from dashboard_term_state import term_kill_pg as _term_kill_pg
 
 TERM_WS_CHUNK_SIZE = 16 * 1024    # 16 KiB binary WS frame chunks for PTY output
 TERM_WS_HIGH_WATER = 256 * 1024   # pause PTY reads when unacked output reaches 256 KiB
@@ -95,15 +96,7 @@ def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None, *, pa
 
 
 def _term_kill_attach_pg(proc, sig):
-    try:
-        os.killpg(proc.pid, sig)
-    except ProcessLookupError:
-        return
-    except OSError:
-        try:
-            proc.send_signal(sig)
-        except OSError:
-            pass
+    _term_kill_pg(proc, sig)
 
 
 def _term_reap_attach(proc):
