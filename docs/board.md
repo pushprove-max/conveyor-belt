@@ -166,7 +166,15 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane**, **Research lane**
+terminal** to open the **New terminal** dialog. Select a project's heading to collapse or expand the sessions under
+it. The arrow points down when open and right when collapsed. A collapsed heading keeps its place, shows the number of
+sessions after the project name (for example, `api (2)`), and shows an amber dot with the count of sessions waiting
+for you and a lavender dot with the count of sessions that finished a turn and are unread. An open heading shows
+neither. Each dot clears when its session no longer waits or you open the session. Collapse state is saved per project
+in this browser, or kept until the page closes when browser storage is unavailable. Collapsing a project hides its
+rows only: it keeps open sessions running and accepting input, keeps tabs and alerts unchanged, does not auto-expand
+when a session opens or starts, and still lets you move the collapsed project with its handle. The phone session list
+uses the same arrow, counts, indicators, and saved state. Use **Session** to pick **Foreman**, **Fast lane**, **Research lane**
 or **Shell** (default: **Foreman**). For **Foreman**, **Fast lane** and **Research lane**, **CLI** lists only agent
 CLIs (**Claude Code**, **Codex**, **OpenCode** and **Antigravity**). For **Shell**, the second field becomes
 **Where** with **This machine** and **Build host (SSH)** (non-multiplexed SSH: `ControlMaster=no`, `ControlPath=none`),

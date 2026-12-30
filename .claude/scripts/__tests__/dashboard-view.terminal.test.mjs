@@ -4165,7 +4165,10 @@ test('remote-only repos disable shell-local, default to shell-host, and render s
     doc.getElementById('new-close').click();
 
     // Rail headers render buildbox for remote repo and local for local repo.
-    const heads = [...doc.querySelectorAll('.srail-head')].map((h) => [...h.querySelectorAll(':scope > span')].map((c) => c.textContent));
+    const heads = [...doc.querySelectorAll('.srail-head')].map((h) => [
+      h.querySelector('.srail-name').textContent,
+      h.querySelector('.srail-tag').textContent,
+    ]);
     assert.deepEqual(heads, [['remote', 'buildbox'], ['local', 'local']]);
 
     // Activating the shell-host session renders buildbox in status bar and pane head.
@@ -8550,5 +8553,213 @@ test('right-button press and release are blocked on local and SSH panes while me
     }
   } finally {
     page.close();
+  }
+});
+
+// Bug it catches (#4590): collapsing one project in the session list must hide only its rows, keep state across
+// refresh/reload and in memory when storage fails, show count and waiting/unread-done badges only while collapsed,
+// leave the open session connected and accepting input, allow moving collapsed projects, and work on phone layout.
+test('session rail collapses projects with count, waiting/done badges, persistence, and phone parity', async () => {
+  const key = 'conveyor-terminal-collapsed-repos-1';
+  const sessions = [
+    { id: 's-p1-wait', kind: 'foreman', cli: 'claude', repo: 'alpha', label: 'alpha foreman', agentState: 'idle' },
+    { id: 's-p1-done', kind: 'lane-research', cli: 'codex', repo: 'alpha', label: 'alpha research', agentState: 'idle' },
+    { id: 's-p2-open', kind: 'shell-local', repo: 'beta', label: 'beta shell', agentState: 'idle' },
+  ];
+  let hidden = false;
+  let focused = true;
+  let ticketSeq = 0;
+  let savedOrder = null;
+  const makeFetch = () => (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map((s) => ({ ...s })), targets: [], foremen: [] });
+    }
+    if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map((s) => ({ ...s })) });
+    if (url === '/api/terms/ticket') return jsonResp({ ticket: `tok-${++ticketSeq}` });
+    if (url === '/api/terms/order' && method === 'POST') {
+      savedOrder = JSON.parse(opts.body).order;
+      return jsonResp({ order: savedOrder });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+  const setupCommon = (w, stored) => {
+    captureActivityTimer(w);
+    Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+    Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+    w.document.hasFocus = () => focused;
+    if (stored !== undefined) w.localStorage.setItem(key, stored);
+  };
+  const secOf = (doc, repo) => [...doc.querySelectorAll('.srail-sec')].find((el) => el.dataset.repo === repo);
+  const toggleOf = (doc, repo) => secOf(doc, repo).querySelector('.srail-toggle');
+
+  let persisted;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => setupCommon(w),
+    fetchHandler: makeFetch(),
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    // Open both projects: no count and no notification badges on headings.
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'true');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-arrow').textContent, '▾');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-count'), null);
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badges'), null);
+    assert.equal(doc.querySelectorAll('#srail-list .sitem').length, 3);
+
+    // Open a session in alpha so we verify collapsing does not drop or block it.
+    doc.querySelector('.sitem[data-session-id="s-p1-wait"] .sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    sockets[0].sent.length = 0;
+
+    // Collapse alpha: hides only alpha rows, beta stays visible, arrow turns right, count shows (2), focus stays on toggle.
+    toggleOf(doc, 'alpha').focus();
+    toggleOf(doc, 'alpha').click();
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'false');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-arrow').textContent, '▸');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-name').textContent, 'alpha (2)');
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-label'), 'alpha, collapsed');
+    assert.equal(doc.activeElement, toggleOf(doc, 'alpha'));
+    assert.equal(secOf(doc, 'alpha').querySelectorAll('.sitem').length, 0);
+    assert.equal(secOf(doc, 'beta').querySelectorAll('.sitem').length, 1);
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 3);
+    assert.equal(sockets[0].readyState, 1);
+
+    // Active session in the collapsed project still accepts input.
+    adapters[0].emitInput('ls\n');
+    assert.ok(sockets[0].sent.length > 0, 'collapsed open session must still send input');
+
+    // Collapsed project can still be moved with its grip handle via ArrowDown.
+    secOf(doc, 'alpha').querySelector('.rail-grip').dispatchEvent(
+      new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    );
+    await settle();
+    assert.deepEqual([...doc.querySelectorAll('.srail-sec')].map((el) => el.dataset.repo), ['beta', 'alpha']);
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(savedOrder, ['s-p2-open', 's-p1-wait', 's-p1-done']);
+
+    // Trigger one waiting and one unread finished-turn session while alpha is collapsed.
+    hidden = false;
+    focused = false;
+    sessions[0].agentState = 'waiting';
+    await w.activityTimer.fn();
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-waiting').textContent, '1');
+    assert.ok(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-waiting .dot-warn.dot-waiting'));
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-done'), null);
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-label'), 'alpha, collapsed, 1 waiting');
+
+    sessions[1].agentState = 'done';
+    sessions[1].agentDoneAt = '2026-12-30T14:00:00Z';
+    await w.activityTimer.fn();
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-waiting').textContent, '1');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-done').textContent, '1');
+    assert.ok(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-done .dot-done'));
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-label'), 'alpha, collapsed, 1 waiting, 1 finished');
+
+    // Refresh via visibilitychange keeps alpha collapsed with both indicators.
+    hidden = false;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'false');
+    assert.equal(secOf(doc, 'alpha').querySelectorAll('.sitem').length, 0);
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-waiting').textContent, '1');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-done').textContent, '1');
+
+    // Opening the done session from the tab bar does NOT expand alpha, and focusing it clears the lavender dot.
+    doc.querySelector('.gtab[data-session-id="s-p1-done"] .gtab-sel').click();
+    await settle();
+    focused = true;
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'false');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-done'), null);
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-waiting').textContent, '1');
+
+    // Resolving the waiting session clears the amber dot.
+    sessions[0].agentState = 'idle';
+    await w.activityTimer.fn();
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badges'), null);
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-label'), 'alpha, collapsed');
+
+    // Expanding alpha restores its rows and hides count/badges; wait/done on open project show neither on heading.
+    sessions[0].agentState = 'waiting';
+    await w.activityTimer.fn();
+    toggleOf(doc, 'alpha').click();
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'true');
+    assert.equal(secOf(doc, 'alpha').querySelectorAll('.sitem').length, 2);
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-count'), null);
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badges'), null);
+
+    // Collapse again and persist for reload check.
+    toggleOf(doc, 'alpha').click();
+    persisted = w.localStorage.getItem(key);
+    assert.deepEqual(JSON.parse(persisted), ['alpha']);
+  } finally {
+    page.close();
+  }
+
+  // Reload keeps collapsed state from localStorage.
+  const reloaded = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => setupCommon(w, persisted),
+    fetchHandler: makeFetch(),
+  });
+  try {
+    assert.equal(toggleOf(reloaded.doc, 'alpha').getAttribute('aria-expanded'), 'false');
+    assert.equal(secOf(reloaded.doc, 'alpha').querySelectorAll('.sitem').length, 0);
+    assert.equal(secOf(reloaded.doc, 'beta').querySelectorAll('.sitem').length, 1);
+  } finally {
+    reloaded.close();
+  }
+
+  // Phone layout keeps the same arrow, collapsed state, and live badge refresh.
+  sessions[0].agentState = 'idle';
+  sessions[1].agentState = 'idle';
+  sessions[1].agentDoneAt = '';
+  const phone = await bootTerminalPage({
+    width: 390,
+    setup: (w) => setupCommon(w, persisted),
+    fetchHandler: makeFetch(),
+  });
+  try {
+    const { w, doc } = phone;
+    doc.getElementById('term-switch').click();
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'false');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-arrow').textContent, '▸');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-name').textContent, 'alpha (2)');
+    assert.equal(secOf(doc, 'alpha').querySelectorAll('.sitem').length, 0);
+    sessions[0].agentState = 'waiting';
+    await w.activityTimer.fn();
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-badge.is-waiting').textContent, '1');
+    toggleOf(doc, 'alpha').click();
+    assert.equal(toggleOf(doc, 'alpha').getAttribute('aria-expanded'), 'true');
+    assert.equal(toggleOf(doc, 'alpha').querySelector('.srail-arrow').textContent, '▾');
+    assert.equal(secOf(doc, 'alpha').querySelectorAll('.sitem').length, 2);
+  } finally {
+    phone.close();
+  }
+
+  // When localStorage throws, collapse state still lasts in memory until the page closes.
+  const noStore = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      setupCommon(w);
+      Object.defineProperty(w, 'localStorage', {
+        configurable: true,
+        get() { throw new Error('storage blocked'); },
+      });
+    },
+    fetchHandler: makeFetch(),
+  });
+  try {
+    const { doc } = noStore;
+    assert.equal(toggleOf(doc, 'beta').getAttribute('aria-expanded'), 'true');
+    toggleOf(doc, 'beta').click();
+    assert.equal(toggleOf(doc, 'beta').getAttribute('aria-expanded'), 'false');
+    assert.equal(secOf(doc, 'beta').querySelectorAll('.sitem').length, 0);
+  } finally {
+    noStore.close();
   }
 });

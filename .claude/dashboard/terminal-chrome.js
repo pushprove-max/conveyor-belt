@@ -153,6 +153,7 @@
   function refreshMarkers(ctx, session, entry) {
     if (!session) return;
     window.DASH_TERM_STATUS.forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
+    window.DASH_TERM_RAIL.refreshHead(ctx, session.repo || 'other', effectiveStatus);
     if (entry) updatePaneHead(ctx, entry, session);
     if (ctx.els.tabList.querySelector('#term-switch')) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
     if (entry && typeof ctx.actions.onAgentStateChange === 'function') ctx.actions.onAgentStateChange(entry);
@@ -251,7 +252,7 @@
   function renderRail(ctx) {
     const { els, state } = ctx;
     if (state.railDrag) return;
-    if (window.DASH_TERM_STATUS.refreshPhoneRows(ctx, refreshMarker)) return;
+    if (window.DASH_TERM_STATUS.refreshPhoneRows(ctx, refreshMarker, repo => window.DASH_TERM_RAIL.refreshHead(ctx, repo, effectiveStatus))) return;
     const focused = document.activeElement?.dataset.railKey;
     els.srail.querySelector('strong').textContent = `Terminals (${state.sessions.length})`;
     els.srailList.textContent = '';
@@ -287,7 +288,7 @@
       els.srailList.appendChild(box);
     }
     if (focused) {
-      const grip = [...els.srailList.querySelectorAll('.rail-grip')].find(el => el.dataset.railKey === focused);
+      const grip = [...els.srailList.querySelectorAll('.rail-grip, .srail-toggle')].find(el => el.dataset.railKey === focused);
       if (grip) ctx.actions.focusQuiet(grip);
       else if (state.railOpener) ctx.actions.focusQuiet(els.railClose);
     }
@@ -296,20 +297,17 @@
   function buildRailSection(ctx, repo, list, count) {
     const sec = document.createElement('div');
     sec.className = 'srail-sec';
+    sec.dataset.repo = repo;
     const head = document.createElement('div');
     head.className = 'srail-head';
-    const name = document.createElement('span');
-    name.textContent = repo;
-    const tag = document.createElement('span');
-    tag.textContent = railSectionTag(list);
-    if (count > 1) head.append(window.DASH_TERM_STATUS.railGrip(ctx, repo));
-    head.append(name);
-    if (!ctx.state.phoneLayout) head.append(tag);
+    window.DASH_TERM_RAIL.fillHead(head, ctx, repo, list, count, effectiveStatus, () => renderRail(ctx));
     sec.appendChild(head);
-    for (const session of list) {
-      const row = buildRailItem(ctx, session);
-      if (list.length > 1) row.prepend(window.DASH_TERM_STATUS.railGrip(ctx, repo, session));
-      sec.appendChild(row);
+    if (!window.DASH_TERM_RAIL.isCollapsed(ctx.state, repo)) {
+      for (const session of list) {
+        const row = buildRailItem(ctx, session);
+        if (list.length > 1) row.prepend(window.DASH_TERM_STATUS.railGrip(ctx, repo, session));
+        sec.appendChild(row);
+      }
     }
     return sec;
   }

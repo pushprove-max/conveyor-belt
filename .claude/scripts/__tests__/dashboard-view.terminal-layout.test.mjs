@@ -553,7 +553,7 @@ test('phone switcher keeps waiting sessions reachable and preserves the open ter
     button.click();
     assert.equal(get('srail').getAttribute('role'), 'dialog');
     assert.equal(doc.querySelector('.srail-title strong').textContent, 'Terminals (4)');
-    assert.deepEqual([...doc.querySelectorAll('.srail-head')].map(el => el.textContent), ['api', 'web']);
+    assert.deepEqual([...doc.querySelectorAll('.srail-head .srail-name')].map(el => el.textContent), ['api', 'web']);
     assert.deepEqual([...doc.querySelectorAll('.sitem-sub')].map(el => el.textContent), ['Working', 'Idle', 'Waiting for input', 'Idle']);
     const ids = selector => [...doc.querySelectorAll(selector)].map(el => el.dataset.sessionId);
     const rows = ids('.sitem');

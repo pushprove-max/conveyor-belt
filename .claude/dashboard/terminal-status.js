@@ -236,10 +236,11 @@
   }
 
   // Socket events also render the chrome. Keep the sheet's buttons mounted across those updates.
-  function refreshPhoneRows(ctx, refreshMarker) {
+  function refreshPhoneRows(ctx, refreshMarker, refreshHead) {
     const { state, els } = ctx;
     const phone = state.phoneLayout;
-    const key = phone && JSON.stringify([state.unlocked, state.activeId, state.foremen,
+    const collapsed = phone ? window.DASH_TERM_RAIL.collapsedList(state) : null;
+    const key = phone && JSON.stringify([state.unlocked, state.activeId, state.foremen, collapsed,
       window.DASH_TERM_STATE.sessionsInRailOrder(state).map(({ id, repo, kind, cli, host, label }) => [id, repo, kind, cli, host, label])]);
     const unchanged = phone && key === ctx.phoneRowsKey;
     ctx.phoneRowsKey = key;
@@ -249,6 +250,11 @@
       const session = sessions.get(row.dataset.sessionId);
       row.classList.toggle('sitem-dead', Boolean(session.dead));
       refreshMarker(row, session, state.tabs.get(session.id));
+    }
+    if (refreshHead) {
+      for (const sec of els.srailList.querySelectorAll('.srail-sec')) {
+        if (sec.dataset.repo) refreshHead(sec.dataset.repo);
+      }
     }
     return true;
   }
