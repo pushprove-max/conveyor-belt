@@ -86,14 +86,13 @@
     if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
     const tokens = usage.tokens;
     if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0) return null;
-    const limit = typeof usage.limit === 'number' && Number.isFinite(usage.limit) && usage.limit > 0
-      ? usage.limit
-      : null;
+    const hasLimit = typeof usage.limit === 'number' && Number.isFinite(usage.limit) && usage.limit > 0;
+    const limit = hasLimit && tokens <= usage.limit ? usage.limit : null;
     let pct = null;
-    if (typeof usage.pct === 'number' && Number.isFinite(usage.pct) && usage.pct >= 0) {
-      pct = Math.min(100, Math.round(usage.pct));
-    } else if (limit !== null) {
-      pct = Math.min(100, Math.round((tokens * 100) / limit));
+    if (limit !== null) {
+      pct = Math.round((tokens * 100) / limit);
+    } else if (usage.limit == null && typeof usage.pct === 'number' && Number.isFinite(usage.pct) && usage.pct >= 0 && usage.pct <= 100) {
+      pct = Math.round(usage.pct);
     }
     const level = pct === null ? 'ok' : (pct >= 80 ? 'bad' : (pct >= 65 ? 'warn' : 'ok'));
     return { tokens, limit, pct, level };
@@ -502,13 +501,16 @@
         setText(dom.ctxDetailEl, usage.limit !== null ? ` · ${formatTokens(usage.tokens)} / ${formatTokens(usage.limit)}` : '');
       } else {
         dom.ctxTrack.hidden = true;
+        dom.ctxFill.className = 'ctx-fill';
+        dom.ctxFill.style.width = '0%';
         dom.ctxTxtWrap.className = 'muted sbar-chat-ctx-txt';
-        setText(dom.ctxPctEl, formatTokens(usage.tokens));
+        setText(dom.ctxPctEl, `${formatTokens(usage.tokens)} tokens`);
         dom.ctxDetailEl.hidden = true;
         setText(dom.ctxDetailEl, '');
       }
     } else {
       dom.ctxWrap.hidden = true;
+      dom.ctxFill.className = 'ctx-fill';
       dom.ctxFill.style.width = '0%';
       setText(dom.ctxPctEl, '');
       setText(dom.ctxDetailEl, '');

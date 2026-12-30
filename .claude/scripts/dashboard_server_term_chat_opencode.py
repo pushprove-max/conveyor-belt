@@ -44,8 +44,8 @@ def _nonneg_int(value):
 def _usage_entry(tokens, limit=None):
     if type(tokens) is not int or tokens < 0:
         return None
-    lim = limit if type(limit) is int and limit > 0 else None
-    pct = min(100, round(tokens * 100 / lim)) if lim is not None else None
+    lim = limit if type(limit) is int and limit > 0 and tokens <= limit else None
+    pct = round(tokens * 100 / lim) if lim is not None else None
     return {'tokens': tokens, 'limit': lim, 'pct': pct}
 
 

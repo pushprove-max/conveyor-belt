@@ -4116,8 +4116,8 @@ test('Option A chat status line renders live state, timer, model/effort, mode, q
   }
 });
 
-// Bug it catches (#4630): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
-// or warn/bad thresholds (>= 65% / >= 80%) failed to highlight the context meter.
+// Bug it catches (#4630, #4661): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
+// warn/bad thresholds (>= 65% / >= 80%) failed to highlight the meter, or missing/exceeded windows still showed a red 100% bar.
 test('Option A caches usage across empty incremental polls, omits meter when absent, and applies warn/bad thresholds', async () => {
   const session = sessionRow({ id: 'ct-ctx', cli: 'antigravity', model: '', effort: '', mode: '', agentState: 'working', chatSupported: true });
   const replies = [
@@ -4125,7 +4125,11 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
     { source: 'antigravity', cursor: 'c2', reset: false, usage: { tokens: 144_000, limit: 200_000, pct: 72 }, events: [] },
     { source: 'antigravity', cursor: 'c3', reset: false, events: [] },
     { source: 'antigravity', cursor: 'c4', reset: false, usage: { tokens: 172_000, limit: 200_000, pct: 86 }, events: [] },
-    { source: 'antigravity', cursor: 'c5', reset: true, events: [] },
+    { source: 'antigravity', cursor: 'c5', reset: false, usage: { tokens: 245_500, limit: null, pct: null }, events: [] },
+    { source: 'antigravity', cursor: 'c6', reset: false, usage: { tokens: 250_000, limit: 200_000, pct: 100 }, events: [] },
+    { source: 'antigravity', cursor: 'c7', reset: false, usage: { tokens: 229_745, limit: 1_000_000, pct: 23 }, events: [] },
+    { source: 'antigravity', cursor: 'c8', reset: false, usage: { tokens: 100_000, limit: 200_000, pct: 50 }, events: [] },
+    { source: 'antigravity', cursor: 'c9', reset: true, events: [] },
   ];
   let timers;
   const page = await bootTerminalPage({
@@ -4176,6 +4180,42 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
     assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill bad');
     assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), true);
     assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 172k / 200k');
+
+    // No window -> tokens only, no bar, no percentage, no red bar/text.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-track').hidden, true);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '0%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), false);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('muted'), true);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '246k tokens');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').hidden, true);
+
+    // Tokens above window -> tokens only, no bar, no percentage, never capped at 100%.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-track').hidden, true);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), false);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '250k tokens');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').hidden, true);
+
+    // 229,745 / 1,000,000 -> 23% ok bar.
+    await firePoll();
+    assert.equal(sbar.querySelector('.ctx-track').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '23%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '23%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 230k / 1M');
+
+    // 100,000 / 200,000 -> 50% ok bar.
+    await firePoll();
+    assert.equal(sbar.querySelector('.ctx-track').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '50%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '50%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 100k / 200k');
 
     // Reset without usage clears cached usage and hides meter.
     await firePoll();

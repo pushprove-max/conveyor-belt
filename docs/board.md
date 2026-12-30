@@ -483,7 +483,12 @@ shows the host name, **remote** or **local**.
   dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
   relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
   right side shows the model (or CLI name) and effort, the permission mode chip, a context meter when usage data is
-  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. On screens
+  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. For Claude
+  sessions, the context window comes from the newest `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or
+  `~/.claude` on the session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
+  `model_context_window` in the session log. When no window is known (including OpenCode sessions, or when the model
+  list cannot be read or has no entry) or when the token count is above the window, the line shows only the token
+  count (for example, `246k tokens`) with no bar and no percentage. On screens
   960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
   sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
