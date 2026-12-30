@@ -717,7 +717,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dot-working, .dot-waiting, .chat-step.is-now > .chat-step-sum svg { animation: none; }
+  .dot-working, .dot-waiting, .chat-pending-ring, .chat-step.is-now > .chat-step-sum svg { animation: none; }
   .term-progress.is-indeterminate .term-progress-fill {
     animation: none;
     transform: scaleX(1);
@@ -2489,6 +2489,23 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-ububble-pending {
   opacity: 0.65;
+}
+.chat-pending-cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(11px * var(--chat-font-scale, 1));
+  font-weight: 600;
+  color: var(--chrome-muted);
+}
+.chat-pending-ring {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--info) 30%, transparent);
+  border-top-color: var(--info);
+  animation: agent-spin 1s linear infinite;
+  flex-shrink: 0;
 }
 .chat-utext {
   white-space: pre-wrap;

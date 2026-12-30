@@ -617,11 +617,13 @@
   }
 
   function buildEmptyEl(doc, chat, onOpenTerminal) {
-    const empty = h(doc, 'div', 'chat-empty');
-    if (!chat.loadedOnce) {
-      empty.textContent = 'Loading transcript…';
-      return empty;
+    if (!chat.loadedOnce) return h(doc, 'div', 'chat-empty', 'Loading transcript…');
+    if (chat.newSessionAt && chat.emptyReason !== 'chat-unsupported') {
+      const ms = Date.parse(String(chat.newSessionAt));
+      const label = Number.isFinite(ms) ? `New session · ${LOCAL_T_FMT.format(new Date(ms))}` : 'New session';
+      return h(doc, 'div', 'chat-meta chat-new-session', label);
     }
+    const empty = h(doc, 'div', 'chat-empty');
     if (chat.emptyReason === 'chat-unsupported') {
       const btn = h(doc, 'button', 'tbtn chat-empty-btn', 'Open Terminal');
       btn.type = 'button';

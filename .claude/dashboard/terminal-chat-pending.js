@@ -7,6 +7,93 @@
 
   const SYS_REMINDER_RE = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi;
   const IMAGE_MARKER_RE = /[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image(?:\s*#|\s+)[1-9]\d*\])[ \t]*/gi;
+  const SLASH_COMMAND_RE = /^\/[^\s/]+(?:\s|$)/;
+  const SESSION_RESET_CMD_RE = /^\/(?:clear|new)(?:\s|$)/;
+  const PENDING_COMMAND_TTL_MS = 10000;
+
+  function isSlashCommand(text) {
+    if (typeof text !== 'string') return false;
+    return SLASH_COMMAND_RE.test(text.trimStart());
+  }
+
+  function isSessionResetCommand(text) {
+    if (typeof text !== 'string') return false;
+    return SESSION_RESET_CMD_RE.test(text.trimStart());
+  }
+
+  function clearPendingTimer(item, clearTimerFn) {
+    if (!item || item.commandTimer === null || item.commandTimer === undefined) return;
+    const timer = item.commandTimer;
+    item.commandTimer = null;
+    if (typeof clearTimerFn === 'function') clearTimerFn(timer);
+  }
+
+  function clearPendingTimers(items, clearTimerFn) {
+    if (!Array.isArray(items)) return;
+    for (const item of items) clearPendingTimer(item, clearTimerFn);
+  }
+
+  function firstEventTsMs(events) {
+    if (!Array.isArray(events)) return NaN;
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      const ms = parseStateMs(ev.ts);
+      if (Number.isFinite(ms)) return ms;
+    }
+    return NaN;
+  }
+
+  function isNewerUserEventForCommand(ev, pending) {
+    if (!ev || ev.kind !== 'user' || !pending || !pending.isCommand || !pending.accepted) return false;
+    if (ev.id && pending.knownUserIds && pending.knownUserIds.has(ev.id)) return false;
+    const evMs = parseStateMs(ev.ts);
+    if (Number.isFinite(evMs) && Number.isFinite(pending.sentAtMs)) {
+      return evMs >= pending.sentAtMs;
+    }
+    return true;
+  }
+
+  function isNewSessionReset({ isReset, hadSessionResetCmd, prevAgentSid, nextAgentSid, nextEvents }) {
+    if (!isReset) return false;
+    if (hadSessionResetCmd) return true;
+    if (prevAgentSid && nextAgentSid && prevAgentSid !== nextAgentSid) return true;
+    return !Array.isArray(nextEvents) || nextEvents.length === 0;
+  }
+
+  function interleavePendingEvents(events, pending) {
+    const base = Array.isArray(events) ? events : [];
+    if (!Array.isArray(pending) || !pending.length) return base;
+    const baseTs = base.map((ev) => (ev && typeof ev === 'object' ? parseStateMs(ev.ts) : NaN));
+    const inserts = new Map();
+    const tail = [];
+    for (const p of pending) {
+      if (!p) continue;
+      let idx = -1;
+      if (Number.isFinite(p.sentAtMs)) {
+        for (let i = 0; i < baseTs.length; i += 1) {
+          if (Number.isFinite(baseTs[i]) && baseTs[i] > p.sentAtMs) {
+            idx = i;
+            break;
+          }
+        }
+      }
+      if (idx >= 0) {
+        let bucket = inserts.get(idx);
+        if (!bucket) { bucket = []; inserts.set(idx, bucket); }
+        bucket.push(p);
+      } else {
+        tail.push(p);
+      }
+    }
+    const merged = [];
+    for (let i = 0; i < base.length; i += 1) {
+      const bucket = inserts.get(i);
+      if (bucket) merged.push(...bucket);
+      merged.push(base[i]);
+    }
+    if (tail.length) merged.push(...tail);
+    return merged;
+  }
 
   function escapeRegExp(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -94,7 +181,7 @@
     return eventMatchesPendingRun(ev, pending ? [pending] : []);
   }
 
-  function reconcilePending(chat) {
+  function reconcilePending(chat, clearTimerFn) {
     if (!chat || !chat.pending.length) return false;
     const usedIds = new Set();
     let minIdx = 0;
@@ -122,6 +209,7 @@
       if (matchedIdx >= 0) {
         const matched = chat.events[matchedIdx];
         if (matched.id) usedIds.add(matched.id);
+        for (let m = s; m <= matchedEnd; m += 1) clearPendingTimer(chat.pending[m], clearTimerFn);
         // Any send after the matched run must only match events strictly after matchedIdx on later polls.
         for (let i = minIdx; i <= matchedIdx; i += 1) {
           const ev = chat.events[i];
@@ -137,10 +225,49 @@
         s += 1;
       }
     }
+    // Check newer user events for accepted commands before adding newly matched usedIds to knownUserIds.
+    const finalKept = [];
+    for (const p of kept) {
+      if (p && p.isCommand && p.accepted && chat.events.some((ev) => isNewerUserEventForCommand(ev, p))) {
+        clearPendingTimer(p, clearTimerFn);
+        continue;
+      }
+      finalKept.push(p);
+    }
     if (usedIds.size) {
-      for (const p of kept) {
+      for (const p of finalKept) {
         for (const id of usedIds) p.knownUserIds.add(id);
       }
+    }
+    const changed = finalKept.length !== chat.pending.length;
+    chat.pending = finalKept;
+    if (!chat.pending.length) {
+      chat.fastPollUntil = 0;
+      chat.fastPollsLeft = 0;
+    }
+    return changed;
+  }
+
+  function reconcilePendingOnReset(chat, nextEvents, clearTimerFn) {
+    if (!chat || !chat.pending.length) return false;
+    const firstTsMs = firstEventTsMs(nextEvents);
+    const kept = [];
+    for (const p of chat.pending) {
+      if (!p) continue;
+      const dropCmd = Boolean(p.accepted && p.isCommand);
+      const dropPreBoundary = Boolean(
+        p.accepted
+        && (p.sentBeforeSessionReset
+          || (!p.afterSessionReset
+            && Number.isFinite(firstTsMs) && Number.isFinite(p.sentAtMs) && p.sentAtMs < firstTsMs)),
+      );
+      if (dropCmd || dropPreBoundary) {
+        clearPendingTimer(p, clearTimerFn);
+        continue;
+      }
+      if (p.knownUserIds && typeof p.knownUserIds.clear === 'function') p.knownUserIds.clear();
+      p.afterSessionReset = false;
+      kept.push(p);
     }
     const changed = kept.length !== chat.pending.length;
     chat.pending = kept;
@@ -170,9 +297,22 @@
     return needsPoll;
   }
 
-  function clearExpiredPending(chat, pollSeq) {
+  function clearExpiredPending(chat, pollSeq, nowMs, clearTimerFn) {
     if (!chat || !chat.pending.length) return false;
-    const kept = chat.pending.filter((p) => !(p.accepted && p.expireAfterPoll && pollSeq > p.expireAfterPollSeq));
+    const now = Number.isFinite(nowMs) ? nowMs : NaN;
+    const kept = [];
+    for (const p of chat.pending) {
+      const turnExpired = Boolean(p.accepted && p.expireAfterPoll && pollSeq > p.expireAfterPollSeq);
+      const cmdExpired = Boolean(
+        p.accepted && p.isCommand && Number.isFinite(now) && Number.isFinite(p.commandExpireAtMs)
+        && now >= p.commandExpireAtMs,
+      );
+      if (turnExpired || cmdExpired) {
+        clearPendingTimer(p, clearTimerFn);
+        continue;
+      }
+      kept.push(p);
+    }
     if (kept.length === chat.pending.length) return false;
     chat.pending = kept;
     if (!chat.pending.length) {
@@ -222,6 +362,14 @@
 
   window.DASH_TERM_CHAT_PENDING = Object.freeze({
     SEND_WORKING_WINDOW_MS,
+    PENDING_COMMAND_TTL_MS,
+    isSlashCommand,
+    isSessionResetCommand,
+    clearPendingTimer,
+    clearPendingTimers,
+    firstEventTsMs,
+    isNewSessionReset,
+    interleavePendingEvents,
     createSendWorking,
     isSendWorkingActive,
     isStateNewerThanSend,
@@ -232,6 +380,7 @@
     eventMatchesPendingRun,
     userEventMatchesPending,
     reconcilePending,
+    reconcilePendingOnReset,
     markPendingTurnState,
     clearExpiredPending,
   });

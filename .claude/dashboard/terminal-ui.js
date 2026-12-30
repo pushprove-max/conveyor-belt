@@ -688,6 +688,7 @@
       historyAlternateOn: false,
       historyMode: 'lines',
       historyEvents: [],
+      historyArchivedEvents: [],
       historyHasMore: false,
       historyBeforeCursor: null,
       historyOlderLoading: false,

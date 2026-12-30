@@ -361,7 +361,10 @@
     if (ui.historyMode === 'chat') {
       const session = state.sessions.find((s) => s.id === ui.historySessionId) || null;
       const cliLabel = window.DASH_TERM_UI.sessionCliLabel(session);
-      const lines = ui.historyLoaded ? formatChatHistoryLines(ui.historyEvents, cliLabel, session && session.repo) : [];
+      const allEvents = Array.isArray(ui.historyArchivedEvents) && ui.historyArchivedEvents.length
+        ? ui.historyArchivedEvents.concat(ui.historyEvents)
+        : ui.historyEvents;
+      const lines = ui.historyLoaded ? formatChatHistoryLines(allEvents, cliLabel, session && session.repo) : [];
       const emptyMsg = typeof emptyOverride === 'string'
         ? emptyOverride
         : (ui.historyLoaded ? 'No conversation yet.' : 'Loading conversation…');
@@ -385,6 +388,7 @@
     ui.historyAlternateOn = false;
     ui.historyMode = 'lines';
     ui.historyEvents = [];
+    ui.historyArchivedEvents = [];
     ui.historyHasMore = false;
     ui.historyBeforeCursor = null;
     ui.historyOlderLoading = false;
@@ -402,6 +406,11 @@
     const entry = window.DASH_TERM_UI.activeEntryOf(state);
     if (entry && entry.adapter && window.DASH_TERM_UI.shouldFocusTerminal(ctx)) actions.focusEntry(entry);
     else actions.focusQuiet(els.btnHistory);
+  }
+
+  function archivedEventsOf(ctx, sessionId) {
+    const entry = ctx.state && ctx.state.tabs ? ctx.state.tabs.get(sessionId) : null;
+    return entry && entry.chat && Array.isArray(entry.chat.archivedEvents) ? entry.chat.archivedEvents.slice() : [];
   }
 
   async function fetchChatHistory(ctx, sessionId, seq) {
@@ -423,8 +432,16 @@
         return;
       }
       if (kind === 'no-transcript') {
+        const archived = archivedEventsOf(ctx, sessionId);
+        ui.historyArchivedEvents = archived;
+        ui.historyEvents = [];
         actions.setErr(els.historyError, '');
-        drawHistory(ctx, 'No conversation yet.');
+        if (archived.length) {
+          drawHistory(ctx);
+          els.historyBody.scrollTop = els.historyBody.scrollHeight;
+        } else {
+          drawHistory(ctx, 'No conversation yet.');
+        }
         return;
       }
       actions.setErr(els.historyError, err && err.message ? err.message : 'Could not load conversation.');
@@ -432,6 +449,7 @@
       return;
     }
     if (!isCurrentHistory(ctx, sessionId, seq, 'chat')) return;
+    ui.historyArchivedEvents = archivedEventsOf(ctx, sessionId);
     ui.historyEvents = Array.isArray(data && data.events) ? data.events.slice() : [];
     ui.historyHasMore = Boolean(data && data.hasMore);
     ui.historyBeforeCursor = typeof (data && data.beforeCursor) === 'string' && data.beforeCursor
@@ -471,6 +489,10 @@
       return;
     }
     if (data.reset) {
+      const archived = archivedEventsOf(ctx, sessionId);
+      if (archived.length >= (Array.isArray(ui.historyArchivedEvents) ? ui.historyArchivedEvents.length : 0)) {
+        ui.historyArchivedEvents = archived;
+      }
       ui.historyEvents = Array.isArray(data.events) ? data.events.slice() : [];
       ui.historyHasMore = Boolean(data.hasMore);
       ui.historyBeforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
@@ -498,6 +520,7 @@
     ui.historyAlternateOn = false;
     ui.historyMode = 'lines';
     ui.historyEvents = [];
+    ui.historyArchivedEvents = [];
     ui.historyHasMore = false;
     ui.historyBeforeCursor = null;
     ui.historyOlderLoading = false;

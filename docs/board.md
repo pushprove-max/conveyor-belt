@@ -273,7 +273,8 @@ shows the host name, **remote** or **local**.
   controls. When the alternate screen is active, tmux has no lines, and the session supports Chat, the title says
   **History · Conversation**, a notice says `This CLI keeps no terminal lines, so History shows the conversation.`, and
   the overlay shows the conversation as plain text with the newest text at the bottom. Select **Load earlier** to add
-  older messages until none remain; the button turns off when no earlier page is left. When the alternate screen is
+  older messages until none remain; the button turns off when no earlier page is left. After `/clear` or `/new`,
+  **History** keeps earlier messages from before the reset while that tab stays open. When the alternate screen is
   active, tmux has no lines, and the session has no Chat, **History** shows `This program keeps its own history` and
   hides the search field and the load button.
 - **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
@@ -497,17 +498,20 @@ shows the host name, **remote** or **local**.
   before your text so the CLI attaches it as a picture, and other file paths stay in the text. Between two pastes,
   Conveyor waits until the pane screen changes, for up to 1 second, before it continues. Uploads in **Terminal** mode
   still paste paths directly into the prompt.
-- On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
-  box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
-  until a new transcript message ends with its text (including when consecutive sends are combined into one message),
-  then replaces the dimmer bubble with the full transcript message. An accepted message with no match clears after the
-  next turn ends. If the send fails, the
-  bubble disappears, your text and files return to the text box (before any new text you typed, on their own lines), and
-  the error line shows.
+- On **Send**, your message appears at once in a dimmer bubble with its files, placed before transcript messages dated
+  after its send, and the text box clears right away so you can keep typing. A message that starts with a slash command
+  (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears
+  at the first matching transcript message, a new session, a newer user message, turn end, or 10 seconds after
+  acceptance. Reloading the page never brings a waiting command back. For other messages, the page checks every
+  0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including when consecutive sends
+  are combined into one message), then replaces the dimmer bubble with the full transcript message. An accepted
+  message with no match clears after the next turn ends. If a send fails, the bubble disappears, your text and files
+  return to the text box (before any new text you typed, on their own lines), and the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
-  `POST /api/terms/<id>/chat/stop`). Right after a send is accepted, Chat treats the agent as working until the Board
-  reports a newer state, for up to 10 seconds, so **Queue** shows right away and a second message goes into the queue.
+  `POST /api/terms/<id>/chat/stop`). Right after a non-command send is accepted, Chat treats the agent as working until
+  the Board reports a newer state, for up to 10 seconds, so **Queue** shows right away and a second message goes into
+  the queue.
   You can queue more than one follow-up message; each row shows in order with
   **Edit** (**Save** or **Cancel**), **Send now** to send that row right away, and **×** to remove it. With more than
   three rows, the queue scrolls inside. **Edit** grows with the text up to 8 lines (then scrolls inside) and puts the
@@ -537,7 +541,9 @@ shows the host name, **remote** or **local**.
 - Chat opens with the newest 200 events. Scrolling within one screen of the top loads the previous 200 events while
   keeping the top visible message in place. That quiet line says `Loading older messages` while a page loads, `Could not
   load older messages` with **Try again** if a load fails, and `Start of the session` at the start.
-- A session with no transcript shows `No conversation yet` and `Messages show here when the agent starts.` A shell with
+- After `/clear` or `/new`, an empty new session shows one quiet `New session` line with the time. Earlier messages
+  disappear from Chat and stay in **History** for that tab until you reload. A session with no transcript before any
+  reset shows `No conversation yet` and `Messages show here when the agent starts.` A shell with
   no agent shows `This session has no agent. Use the terminal view.` with **Open Terminal**. Other errors keep their
   own text.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
