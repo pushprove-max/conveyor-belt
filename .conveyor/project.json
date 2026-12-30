@@ -191,6 +191,7 @@
     "parts/plan-mockup.js": ".conveyor/rules/board-state.md",
     "parts/ct-shell*.js": ".conveyor/rules/board-plan.md",
     "conveyor/foreman/filing-*.sh": ".conveyor/rules/guards.md",
+    "conveyor/foreman/files.jq": ".conveyor/rules/guards.md",
     "conveyor/pylib/foreman/filing*.py": ".conveyor/rules/guards.md",
     "conveyor/pylib/foreman/common_filing.py": ".conveyor/rules/guards.md",
     "conveyor/foreman/stop.sh": ".conveyor/rules/foreman-process.md",

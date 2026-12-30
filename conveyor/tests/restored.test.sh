@@ -424,7 +424,7 @@ t_foremanprocessrules() {
   [ "$RC" = 0 ] || fail "Foreman card rules: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: only the filing shims got guard rules, leaving Python gate edits with records rules alone.
+# Bug it catches: only the filing shims got guard rules, leaving files.jq and Python gate edits without guards.md.
 t_filingguardrules() {
   setup '[]'
   tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
@@ -435,7 +435,10 @@ t_filingguardrules() {
       expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
         [[ $rules == *"$expected"* ]] || { echo "$file did not receive $rule"; exit 1; }
     done
-  done'
+  done
+  expected=$(cat "$MAIN/.conveyor/rules/guards.md") && [ -n "$expected" ] &&
+    rules=$(cardrules "{\"title\":\"conveyor/foreman/files.jq\"}") &&
+    [[ $rules == *"$expected"* ]] || { echo "conveyor/foreman/files.jq did not receive guards"; exit 1; }'
   [ "$RC" = 0 ] || fail "filing card rules: $(cat "$T/$CASE/run.out")"
 }
 
