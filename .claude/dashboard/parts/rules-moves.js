@@ -128,6 +128,7 @@
     'land-as': (a) => (a[0] === 'pr' ? 'land as one pull request' : 'land on main'),
     'pr-merge': (a) => `merge the pull request ${PRMERGE[a[0]] || a[0]}`,
     'push-check': (a) => `test before a push ${a[0]}`,
+    'push-ci': (a) => `remote checks ${a[0]}`,
     onboarded: () => 'setup finished',
     force: (a) => `build #${a[0]} before the issues it waits on land`,
     depends: (a) => `#${a[0]} ${a[1] === 'add' ? 'depends on' : 'no longer depends on'} ${a.slice(2).map((n) => `#${n}`).join(', ')}`,
@@ -224,6 +225,7 @@
     'land-as': (r, action, a) => { r.landAs = a[0] === 'default' ? null : a[0]; return [r, 'land-as']; },
     'pr-merge': (r, action, a) => { r.prMerge = a[0] === 'default' ? null : a[0]; return [r, 'pr-merge']; },
     'push-check': (r, action, a) => { r.pushCheck = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-check']; },
+    'push-ci': (r, action, a) => { r.pushCi = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-ci']; },
     onboarded: (r, action, a) => { r.onboarded = { at: new Date(Date.now()).toISOString(), rules: a.slice() }; return [r, ONB]; },
   };
   // The rules changed by a `rules` action (guessed), and the row of the first.
@@ -446,7 +448,7 @@
     relnotes: ['relnotes', 'rules.relnotes'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
     split: R('split'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
-    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
+    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], 'push-ci': ['pushCi'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), willcheck: R('willcheck'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
     releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
@@ -460,7 +462,7 @@
   // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
   const ROWFIND = {
     cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude', guard5h: 'guard usage claude five hour',
-    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', pushbatch: 'github tests',
+    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', 'push-ci': 'github actions ci remote checks', pushbatch: 'github tests',
     builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
     'heals-check-first': 'claude codex opencode antigravity self-heals', 'heals-check-second': 'claude codex opencode antigravity self-heals',
     'heals-fix-fixer': 'claude codex opencode antigravity self-heals', 'heals-fix-judge': 'claude codex opencode antigravity self-heals',

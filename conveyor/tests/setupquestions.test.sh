@@ -519,3 +519,74 @@ s.handle_request()')
     --argjson json "$OUT" <<<"$OUT" >/dev/null || fail "subscription answers emitted extra route flags (rc=$RC): out=$OUT err=$ERR"
   [ ! -s "$log" ] || fail "nomodel route --questions --json called an AI CLI: $(cat "$log")"
 }
+
+# Bug caught: setup offered .github/workflows protection without both push.ci and workflow files,
+# added .github/workflows to lint.policy without user acceptance, or asked again once protected.
+t_lintworkflows() {
+  local pack b log matched; local -a _pol
+  doctor_sample
+  pack=$S/.conveyor/project.json
+  b=$T/$CASE/bin; log=$T/$CASE/cli.log
+  sq_nocli "$b" "$log"
+
+  # Write a valid pack first without push.ci or workflow files.
+  sq_run env PATH="$b:$PATH" bash "$X" setup --owner example --product src/ --test 'bash a.test.sh' --fast-lane no --research-lane no --spine no --file-command no --test-patterns no --test-map no --survey no --pin
+  [ "$RC" = 0 ] || fail "base setup failed (rc=$RC): $OUT $ERR"
+
+  # 1. Workflow files alone (no push.ci): --lint-workflows is NOT offered.
+  mkdir -p "$S/.github/workflows"
+  printf 'name: ci\n' > "$S/.github/workflows/ci.yml"
+  git -C "$S" add .github/workflows/ci.yml && git -C "$S" commit -qm "add workflow"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'all(.flag != "--lint-workflows")' <<<"$OUT" >/dev/null \
+    || fail "offered --lint-workflows without push.ci: $OUT $ERR"
+
+  # 2. push.ci alone (no workflow files): --lint-workflows is NOT offered.
+  git -C "$S" rm -qr .github/workflows && git -C "$S" commit -qm "remove workflow"
+  jq '.push.ci = ["ci-gate"]' "$pack" > "$pack.new" && mv "$pack.new" "$pack"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'all(.flag != "--lint-workflows")' <<<"$OUT" >/dev/null \
+    || fail "offered --lint-workflows without workflow files: $OUT $ERR"
+
+  # 3. Both push.ci and workflow files present (unprotected): offered with safeDefault false and detected "no".
+  mkdir -p "$S/.github/workflows"
+  printf 'name: ci\n' > "$S/.github/workflows/ci.yml"
+  git -C "$S" add .github/workflows/ci.yml && git -C "$S" commit -qm "restore workflow"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--lint-workflows")) | length == 1 and .[0].choices == ["yes","no"] and .[0].detected == "no" and .[0].safeDefault == false' <<<"$OUT" >/dev/null \
+    || fail "missing or wrong --lint-workflows offer: $OUT $ERR"
+
+  # 4. Declining (--lint-workflows no) leaves lint.policy unchanged.
+  sq_run env PATH="$b:$PATH" bash "$X" setup --fast-lane no --research-lane no --spine no --file-command no --test-patterns no --test-map no --lint-workflows no
+  [ "$RC" = 0 ] || fail "setup --lint-workflows no failed (rc=$RC): $OUT $ERR"
+  jq -e '((.lint.policy // []) | index(".github/workflows")) == null' "$pack" >/dev/null \
+    || fail "--lint-workflows no modified lint.policy: $(cat "$pack")"
+
+  # 5. Accepting (--lint-workflows yes) adds .github/workflows to lint.policy.
+  sq_run env PATH="$b:$PATH" bash "$X" setup --fast-lane no --research-lane no --spine no --file-command no --test-patterns no --test-map no --lint-workflows yes
+  [ "$RC" = 0 ] || fail "setup --lint-workflows yes failed (rc=$RC): $OUT $ERR"
+  jq -e '(.lint.policy // []) | index(".github/workflows") != null' "$pack" >/dev/null \
+    || fail "--lint-workflows yes did not add .github/workflows to lint.policy: $(cat "$pack")"
+
+  # 6. Once protected, --lint-workflows is no longer offered.
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'all(.flag != "--lint-workflows")' <<<"$OUT" >/dev/null \
+    || fail "still offered --lint-workflows after protection: $OUT $ERR"
+
+  # 7. Exclusion under .github/workflows makes it unprotected again, so setup offers it (keep unrelated exclusion).
+  jq '.lint.policy += [":(exclude).github/workflows/ci.yml", ":(exclude)docs/generated"]' "$pack" > "$pack.new" && mv "$pack.new" "$pack"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'any(.flag == "--lint-workflows")' <<<"$OUT" >/dev/null || fail "did not offer --lint-workflows with exclusion: $OUT $ERR"
+  # 8. Bug (E1): setupworkflows() left workflow exclusions intact on --lint-workflows yes, falsely confirming protection.
+  sq_run env PATH="$b:$PATH" bash "$X" setup --fast-lane no --research-lane no --spine no --file-command no --test-patterns no --test-map no --lint-workflows yes
+  [ "$RC" = 0 ] && [[ $OUT == *':(exclude).github/workflows/ci.yml'* ]] || fail "setup --lint-workflows yes failed or hid removal (rc=$RC): $OUT $ERR"
+  jq -e '((.lint.policy // []) | map(select(. == ".github/workflows")) | length == 1) and ((.lint.policy // []) | index(":(exclude).github/workflows/ci.yml") == null) and ((.lint.policy // []) | index(":(exclude)docs/generated") != null)' "$pack" >/dev/null || fail "wrong lint.policy after removing exclusion: $(cat "$pack")"
+  printf '# changed\n' >> "$S/.github/workflows/ci.yml"
+  git -C "$S" add .github/workflows/ci.yml
+  mapfile -d '' -t _pol < <(jq -j '(.lint.policy // [])[] + "\u0000"' "$pack")
+  matched=$(git -C "$S" diff --cached --name-only -- "${_pol[@]}")
+  git -C "$S" reset -q HEAD -- .github/workflows/ci.yml && git -C "$S" checkout -q -- .github/workflows/ci.yml
+  [ "$matched" = '.github/workflows/ci.yml' ] || fail "lint.policy still excluded workflow: matched=$matched policy=$(jq -c '.lint.policy' "$pack")"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'all(.flag != "--lint-workflows")' <<<"$OUT" >/dev/null || fail "still offered --lint-workflows after fix: $OUT $ERR"
+}

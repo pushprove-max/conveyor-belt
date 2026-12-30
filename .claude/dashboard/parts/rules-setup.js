@@ -50,6 +50,8 @@
     'heals-fix-fixer': 'each Self-heals step starts on its default model',
     'heals-fix-judge': 'each Self-heals step starts on its default model',
     'heals-fix-second': 'each Self-heals step starts on its default model',
+    pushCi: 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
+    'push-ci': 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'p3fix']);

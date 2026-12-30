@@ -122,7 +122,7 @@
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
-      ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
+      ['prepush', 'Pre-push verification', 'push-check', 'push-ci', 'pushbatch']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'guard5h', 'cardusd', 'issueusd', 'dayusd']]],
     ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking & Skip GitHub issues', ...STANDING.map(([k]) => `standing-${k}`),
       'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'batchsize', 'harmbatch', 'healbatch']]],
@@ -291,6 +291,7 @@
     if (action === 'review-account') return ['review-account', typeof c.reviewAccount === 'string' && c.reviewAccount ? [c.reviewAccount] : []];
     if (action === 'start') return a[0] === 'collaborator' ? ['start', ['collaborator', c.startCollaborator === 'queue' ? 'queue' : 'held']] : ['start', [c.start === 'held' ? 'held' : 'queue']];
     if (action === 'push-check') return ['push-check', [typeof c.pushCheck === 'boolean' ? (c.pushCheck ? 'on' : 'off') : 'default']];
+    if (action === 'push-ci') return ['push-ci', [typeof c.pushCi === 'boolean' ? (c.pushCi ? 'on' : 'off') : 'default']];
     if (action === 'dep-guard') return ['dep-guard', [c.depGuard === false ? 'off' : 'on']];
     return null;
   }
@@ -602,7 +603,7 @@
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
   const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models', 'relnotes']);
+    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits', 'pick-models', 'relnotes']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
   // Last change here of project repo loses its Undo when it is still the change of time at, whose Undo the engine refused
@@ -784,6 +785,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-lanes', shared), window.DASH_APP.use('rules-modelfind', shared));
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-tracker', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-landing', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
@@ -809,14 +811,15 @@
       },
     };
   });
-  // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
+  // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js) and whether the viewer is admin.
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
+  const redrawKey = () => `${spineKey()}|${window.DASH_APP.update?.isAdmin() ? 'a' : 'm'}`;
   function bareOf(d) {
-    if (S.bareFor && S.bareFor[0] === d) return S.bareFor[1];
+    if (S.bareFor && S.bareFor[0] === d) return S.bareFor[1] + (window.DASH_APP.update?.isAdmin() ? '|a' : '|m');
     const o = d && d.others && typeof d.others === 'object' ? Object.fromEntries(Object.entries(d.others).map(([k, v]) => [k, noRead(v)])) : undefined;
     const key = JSON.stringify(Object.assign(noRead(d) || {}, o ? { others: o } : {})) + spineKey();
     S.bareFor = [d, key];
-    return key;
+    return key + (window.DASH_APP.update?.isAdmin() ? '|a' : '|m');
   }
 
   // A new snapshot is the record and what it produces. It replaces the record the host answered with once the
@@ -855,7 +858,7 @@
       // A panel that shows a part with the same content (S.idle: the part that drew nothing, with the Card Spine then
       // shown, and the Spine each panel drew since) draws nothing either; a Tests part alone that brings a new Spine or
       // run time draws it (spineKey), and a later one that brings back the Spine before it draws it again.
-      const spine = spineKey(), idle = S.idle && S.idle[0] === d ? S.idle : null;
+      const spine = redrawKey(), idle = S.idle && S.idle[0] === d ? S.idle : null;
       if (drawn && idle && (idle[2].has(id) ? idle[2].get(id) : idle[1]) === spine) return;
       if (idle) idle[2].set(id, spine);
       draw(id || undefined); return;
@@ -866,7 +869,7 @@
     const key = bareOf(d), saved = waits(d, ctx);
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.moved.size || saved)) {
       S.raw = [d, read, view.repo]; S.d = view; S.read = read; S.ctx = ctx;
-      S.idle = [d, spineKey(), new Map()];
+      S.idle = [d, redrawKey(), new Map()];
       suite.suiteAgain(ctl());
       return;
     }
