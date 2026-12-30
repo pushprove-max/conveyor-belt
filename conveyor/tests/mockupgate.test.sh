@@ -82,6 +82,11 @@ t_mockuplargestyles() {
   printf "<div title='<style>'></div><h2>Pulse</h2><pre>Pay</pre>" > "$d/attrstyle.html"
   printf '<div title="<!--"></div><h2>Pulse</h2><pre>Pay</pre>' > "$d/attrcmt.html"
   printf '<style>/* <div x=" */</style><img alt=""><h2>Pulse</h2><pre>Pay</pre>' > "$d/cssquote.html"
+  # Bug caught (E3): a quoted attribute containing </script> or </style> on the opening tag closed raw-text mode early,
+  # letting JS/CSS strings open style mode and hide frames after them.
+  printf '<script data-x="</script>">const tag = "<style>";</script><h2>Pulse</h2><pre>Pay</pre>' > "$d/scriptattr.html"
+  printf "<script data-x='</script>'>const tag = '<style>';</script><h2>Pulse</h2><pre>Pay</pre>" > "$d/scriptattrs.html"
+  printf '<style data-x="</style>">body{}</style><h2>Pulse</h2><pre>Pay</pre>' > "$d/styleattr.html"
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in "d=$d"'
     [ "$(wc -c < "$d/none.html")" -gt 400000 ] || { echo "the mockup is not large"; exit 1; }
@@ -94,7 +99,7 @@ t_mockuplargestyles() {
     [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "eatstyle: $out"; exit 8; }
     out=$(mockupframes "$d/cmtstyle.html" 2>&1) || { echo "cmtstyle: $out"; exit 9; }
     [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "cmtstyle: $out"; exit 10; }
-    for f in cssstyle jsstyle cssscript attrscript attrstyle attrcmt cssquote; do
+    for f in cssstyle jsstyle cssscript attrscript attrstyle attrcmt cssquote scriptattr scriptattrs styleattr; do
       out=$(mockupframes "$d/$f.html" 2>&1) || { echo "$f: $out"; exit 11; }
       [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "$f: $out"; exit 12; }
     done'

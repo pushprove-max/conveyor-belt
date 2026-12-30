@@ -536,6 +536,23 @@ class SuiteTrend(unittest.TestCase):
         self.assertIs(s_bad["populationChanged"], True)
         self.assertEqual(s_bad["skip"], {"skipped": None, "todo": None, "reportingFiles": 0, "totalFiles": None})
 
+    def test_suite_plan_after_picks_first_qualifying_run(self):
+        """Bug caught: spsnap() sorted qualifying runs after landed newest-first, so a later run replaced the first run's SAVES comparison."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st, _ = fixture(d, True)
+            s3 = gitdo(main, "rev-parse", "HEAD")
+            write(os.path.join(st, "suiteruns.jsonl"), jl(
+                {"time": "2026-11-05T00:00:00Z", "wall": 40, "files": {"a": {"cpu": 100}}},
+                {"time": "2026-11-09T00:00:00Z", "wall": 30, "sha": s3, "files": {"a": {"cpu": 95}}},
+                {"time": "2026-11-09T05:00:00Z", "wall": 20, "sha": s3, "files": {"a": {"cpu": 85}}},
+            ))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+            self.assertEqual(rc, 0, err.getvalue()[-2000:])
+            after = jqv.loads(out.getvalue())["tests"]["suitePlan"]["after"]
+            self.assertEqual(after, {"time": "2026-11-09T00:00:00Z", "wall": 30, "cpu": 95})
+
     def test_comparison_preview_bounds_and_slower_top_five(self):
         """Bug caught: preview exceeds 10 per bucket, slower exceeds 5 or includes faster/missing/invalid timings, or comparison embeds file maps."""
         prev_files: dict[str, dict[str, object]] = {f"sf{i:02d}": {"result": "ok"} for i in range(12)}

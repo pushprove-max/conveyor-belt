@@ -5,21 +5,23 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # A remapped read lost every pass, or reused a stale pass after the source changed.
+# Bug caught: bwrap --tmpfs and --symlink (used by buildersandbox.sh) failed the tracer with "unsupported sandbox option".
 t_tcsandbox() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null && command -v bwrap >/dev/null || return 0
   bwrap --bind / / -- true || { echo "tcsandbox: cannot create a user namespace" >&2; return 0; }
   setup '[]'
   tune '.test.cache = "manifest" | .test.cardSpine = ["box.test.sh"] | .test.fileCommand = "bash"'
-  mkdir "$STUB/box" || fail "cannot make the sandbox mount point"
-  fx_wt 'echo edit >> a.txt' dep one box.test.sh \
-    'bwrap --bind / / --ro-bind "$PWD" "$STUB/box" -- cat "$STUB/box/dep" >> "$STUB/starts"'
+  mkdir "$STUB/box" "$STUB/tmp" "$R/sub" || fail "cannot make the sandbox mount points"
+  fx_wt 'echo edit >> a.txt' dep one sub/s sub-one box.test.sh \
+    'bwrap --bind / / --ro-bind "$PWD" "$STUB/box" --tmpfs "$STUB/tmp" --symlink "$PWD/dep" "$STUB/tmp/dep.link" --ro-bind "$PWD/sub" "$STUB/tmp/sub" -- sh -c '\''cat "$1/dep"; cat "$2/dep.link"; cat "$2/sub/s"'\'' _ "$STUB/box" "$STUB/tmp" >> "$STUB/starts"'
   # Only dispatch shows both the skipped second run and the new read on the third.
   # shellcheck disable=SC2016 # expanded by fx_in
   fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
     tests "$FXWT" && rm -f "$FXWT.rerun" && tests "$FXWT" &&
       grep -q "kept from the run at" "$FXWT.testlog/cache" || exit 10
-    echo two > "$FXWT/dep" && rm -f "$FXWT.rerun" && tests "$FXWT"'
-  [ "$RC" = 0 ] && [ "$(cat "$STUB/starts")" = $'one\ntwo' ] ||
+    echo two > "$FXWT/dep" && rm -f "$FXWT.rerun" && tests "$FXWT" || exit 11
+    echo sub-two > "$FXWT/sub/s" && rm -f "$FXWT.rerun" && tests "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/starts")" = $'one\none\nsub-one\ntwo\ntwo\nsub-one\ntwo\ntwo\nsub-two' ] ||
     fail "sandbox cache missed reuse or the source edit ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test" "$STUB/starts")"
 }
 

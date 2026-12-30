@@ -19,7 +19,8 @@ T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/dashboard-limit-wait-test.XXXXXX)" && pwd 
 trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # The host file and the account reads' folder are XDG's when set, ahead of the test's HOME: inherited, they are the owner's.
-unset XDG_CONFIG_HOME XDG_CACHE_HOME CLAUDE_CONFIG_DIR CONVEYOR_CLAUDE_PROFILES
+# Unset XDG_DATA_HOME and CONVEYOR_MAIN too so dashboard_limit_probes.py never inspects the host's cards.jsonl or conveyor-cards.
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME CLAUDE_CONFIG_DIR CONVEYOR_CLAUDE_PROFILES CONVEYOR_MAIN
 H=$T/home MAIN=$T/main OUT=$T/out
 mkdir -p "$H/.claude" "$MAIN" "$T/empty" "$T/fm" "$T/direct"
 git -C "$MAIN" init -q -b main
@@ -78,7 +79,7 @@ collect
 # A kept failure other than a 429 (here a network error, 300 s from its `next`) says nothing of the endpoint's wait:
 # the guard's fresh read after a card lands, which passes the same folder, asks at once.
 jq -n --argjson n $(($(date +%s) + 300)) '{at: 0, next: $n, body: null, bodyAt: null, error: "network error"}' > "$T/direct/$NAME"
-HOME=$H CONVEYOR_HOST_OS=Linux python3 "$LIM" fetch "$H/.claude" "$T/direct" > "$T/fresh.json" 2>"$T/fresh.err" \
+HOME=$H CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN=$MAIN python3 "$LIM" fetch "$H/.claude" "$T/direct" > "$T/fresh.json" 2>"$T/fresh.err" \
   && [ "$(asks)" = 3 ] && jq -e '.seven_day.utilization == 45' "$T/fresh.json" >/dev/null \
   || fail "a kept network error held a fetch back: asked $(asks), $(cat "$T/fresh.err")"
 
@@ -101,7 +102,7 @@ EOF
 # with a kept deadline 3.4 s ahead, the retry-at was a second past the deadline's own second, and the collect in that
 # second did not ask. The wait is rounded down (at least 1: dashboard.sh reads 0 as no wait named), so NOW + wait is
 # never past floor(deadline). fetch() is called with the clock fixed: a real collect's fraction of a second cannot be.
-python3 - "$SOURCE/.claude/scripts" "$T/r26" "$H/.claude" <<'EOF' || fail "fetch named a wait that ends after the second of the kept deadline"
+HOME=$H CONVEYOR_MAIN=$MAIN python3 - "$SOURCE/.claude/scripts" "$T/r26" "$H/.claude" <<'EOF' || fail "fetch named a wait that ends after the second of the kept deadline"
 import contextlib, io, json, sys, time
 sys.path.insert(0, sys.argv[1])
 import dashboard_limit as d

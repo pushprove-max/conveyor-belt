@@ -3523,7 +3523,7 @@ not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, w
 also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
 every file at or before its start, or null with none), `landed` (the time the last of its filed cards landed, once
 each has a landed line; a card retried after it was filed lands as the new card that picked its entry again; null
-until then, and with none filed) and `after` (`{time, wall, cpu}`: the newest full-suite run that ran every file on a
+until then, and with none filed) and `after` (`{time, wall, cpu}`: the first full-suite run that ran every file on a
 commit that holds the landed commit of each filed card, or null). `tests.suiteNow` is what the Suite speed box shows
 now: `run` (the newest whole-suite run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took
 from start to end, `files` how many files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the

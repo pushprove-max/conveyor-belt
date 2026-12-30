@@ -107,7 +107,7 @@ JUDGEREFUSED='if .refused and .failed then .failed += ", the guard refused the t
 # Keeps the stall unread note only when try 1 has no readable usage, without double-counting sec.
 judgefold() { # <first json> <result json> <fallback model> <total sec>
   local r
-  r=$(jq -c --arg m "$3" 'if $m != "" then .model //= $m else . end' <<<"$2") || return 1
+  r=$(jq -c --argjson f "$1" --arg m "$3" '(if ($f.spent.model // "") != "" then $f.spent.model else $m end) as $fm | if $fm != "" then .model //= $fm else . end' <<<"$2") || return 1
   jq -c --argjson f "$1" --argjson s "$4" "$BOTHTRIES"'
     | .sec //= $s
     | if ($f.spent.usage | type) != "object" and (($f.spent.unread | strings) // "") != "" then

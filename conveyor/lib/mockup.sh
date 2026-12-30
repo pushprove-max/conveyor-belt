@@ -123,19 +123,20 @@ mockupframes() { # <html file>
     # Each heading and <pre> with the text up to its own end tag. One lazy search for both passes the limit of the regex
     # engine on a large file with a tag that no end tag closes (a <pre> in a style comment), so the tags are paired
     # here. Start tags use lookahead so a <style inside a CSS comment cannot consume </style>; <script> is skipped
-    # like <style> so a quoted <style> inside it cannot open one; comments and quoted tag attributes do not open either.
+    # like <style> so a quoted <style> inside it cannot open one; comments and quoted tag attributes (including on
+    # <style> and <script> opening tags) do not open or close either.
     def blocks: . as $h
       | (reduce (match("<!--|-->|<(?:style|script)(?=[\\s/>])|</(?:style|script)\\s*>|<(?=[a-zA-Z/!?])|>|\"|\u0027"; "gi") | {t: (.string | ascii_downcase), a: .offset, b: (.offset + .length)}) as $x
-          ({s: null, sa: 0, c: false, tag: false, q: null, r: []};
+          ({s: null, stag: null, sa: 0, c: false, tag: false, q: null, r: []};
           if .s != null then (.s as $s | if ($x.t | startswith("</" + $s)) then .r += [{a: .sa, b: $x.b}] | .s = null else . end)
           elif .c then (if $x.t == "-->" then .c = false else . end)
           elif .q != null then (if $x.t == .q then .q = null else . end)
-          elif .tag then (if $x.t == "\"" or $x.t == "\u0027" then .q = $x.t elif $x.t == ">" then .tag = false else . end)
+          elif .tag then (if $x.t == "\"" or $x.t == "\u0027" then .q = $x.t elif $x.t == ">" then .tag = false | (if .stag != null then .s = .stag | .stag = null else . end) else . end)
           elif $x.t == "<!--" then .c = true
-          elif ($x.t == "<style" or $x.t == "<script") then . += {s: $x.t[1:], sa: $x.a}
+          elif ($x.t == "<style" or $x.t == "<script") then . += {stag: $x.t[1:], sa: $x.a, tag: true}
           elif $x.t == "<" then .tag = true
           else . end)
-        | if .s != null then .r + [{a: .sa, b: ($h | length)}] else .r end) as $st
+        | if .s != null or .stag != null then .r + [{a: .sa, b: ($h | length)}] else .r end) as $st
       | [match("</(h[1-6]|pre)\\s*>"; "gi") | {n: (.captures[0].string | ascii_downcase), a: .offset, b: (.offset + .length)}] as $ends
       | foreach (match("<(h[1-6]|pre)(?:\\s[^>]*)?>"; "gi") | {n: .captures[0].string, a: .offset, b: (.offset + .length)}) as $o ({p: 0};
           .e = null

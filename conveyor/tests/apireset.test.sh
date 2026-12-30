@@ -273,6 +273,20 @@ t_acctstatepick() {
   jq -c '[.[] | select(.number == 10)]' "$STUB/issues.json" > "$STUB/only10.json"
   out=$(loop pick --dry --issues "$STUB/only10.json" --state "$ST" 2>"$T/$CASE/dry4.err") || fail "pick --dry only10 failed: $(cat "$T/$CASE/dry4.err")"
   [ ! -s "$T/$CASE/dry4.err" ] && [ -z "$out" ] || fail "pick --dry did not hold default-Claude issue (#10) when Claude is limited: '$out' $(cat "$T/$CASE/dry4.err")"
+  # E2 (default limited, per-card codex) with pending main-red fix and queued issue-0 card: pickrequest() must omit reds
+  # and entries (which run on the limited default seat) so they cannot occupy the slot ahead of per-card override #11,
+  # while still forwarding parents metadata from entries.
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'c=$(jq -c . "$ST/control.json")
+    jq -cn "{reds:[{sha:\"abc1234\",card:\"c-red\",cases:[{case:\"a.test: one\"}],time:\"2026-01-01T00:00:00Z\"}]}" > "$MAINRED"
+    pickentries=$(jq -cn "[{id:\"e1\",card:\"e1\",title:\"Queued issue 0\",body:\"Body.\",held:false,parent:11,pdeps:[12]}]")
+    req=$(pickrequest "$(<"$STUB/issues.json")" "" "$c")
+    echo "$req" > "$STUB/pickreq.json"
+    ans=$(recordask upnext <<<"$req")
+    echo "$ans" > "$STUB/pickans.json"'
+  [ "$RC" = 0 ] && jq -e '.reds == [] and .entries == [] and .parents == {"11": [12]}' "$STUB/pickreq.json" >/dev/null \
+    && jq -e '(.ready | map(.id)) == [11]' "$STUB/pickans.json" >/dev/null \
+    || fail "pickrequest() sent default-seat reds or entries while default builder seat is blocked, or dropped parents: $(cat "$STUB/pickreq.json" "$STUB/pickans.json" "$T/$CASE/run.out" 2>&1)"
   # E2 + E5: turneligible() and turnpicks() proceed for per-card Codex override and stop with waits/api when none exists.
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in 'healsonce() { return 0; }; ghwait() { return 1; }; issuesaved() { issues=$(<"$STUB/issues.json"); return 0; }

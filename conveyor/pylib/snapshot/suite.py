@@ -171,7 +171,7 @@ def landedof(p, ls):
 
 
 def after(f, shas, runs):
-    """spafter(): the newest run whose commit holds each of the shas, None with none."""
+    """spafter(): the first (oldest) run whose commit holds each of the shas, None with none."""
     for r in runs:
         if all(git(f, "-C", f.main, "merge-base", "--is-ancestor", s, r["sha"]) is not None for s in shas):
             return r["run"]
@@ -195,7 +195,7 @@ def spsnap(f, k, c):
         if p["landed"] is not None:
             shas = unique([x["sha"] for b in by for x in b])
             runs = sort_by([x for x in su if isnum(x.get("wall")) and isinstance(x.get("sha"), str) and test(x["sha"], SHA)
-                            and isinstance(x.get("time"), str) and jcmp(x["time"], p["landed"]) > 0], lambda x: x.get("time"))[::-1]
+                            and isinstance(x.get("time"), str) and jcmp(x["time"], p["landed"]) > 0], lambda x: x.get("time"))
             if all(isinstance(s, str) and test(s, SHA) for s in shas):
                 p["after"] = after(f, shas, [{"sha": x["sha"], "run": short(suitetimed([x]))} for x in runs])
     except (JqError, TypeError):

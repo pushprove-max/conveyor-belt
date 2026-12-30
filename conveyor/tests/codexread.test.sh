@@ -275,6 +275,32 @@ t_judgestallstartfail() {
     || fail "try 2 start failure lost try 1 usage or reported a false model switch: $(cat "$STUB/j")"
   jq -se 'length == 1 and .[0].step.step == "judge" and .[0].step.of == "sort" and .[0].step.model == "gpt-a" and .[0].step.usage.output == 4 and (.[0].step.alsoUsed == null) and .[0].step.unread == "the token usage of the last attempt could not be read"' "$ST/heals-spend.jsonl" >/dev/null \
     || fail "heals-spend.jsonl missed stalled try 1 when try 2 failed to start: $(cat "$ST/heals-spend.jsonl")"
+  # Bug it catches (#4530 E2, family-name seat): when try 1 resolves Codex family name "sol" to "gpt-6.2-sol" and try 2
+  # fails pre-launch with no .model, judgefold() filled .model from raw seat "sol" instead of $f.spent.model, triggering
+  # a false model-switch unread/alsoUsed and dropping .usage.
+  fx_in 'REVIEW_PAUSE=0
+    rm -f "$FXWT.stalled" "$ST/heals-spend.jsonl"
+    judgerun() {
+      echo stopped > "$1.stalled"
+      echo "gpt-6.2-sol" > "$1.rv/model"
+      echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":40,\"cached_input_tokens\":0,\"output_tokens\":4}}" > "$1.judge.events"
+      SECONDS=$((SECONDS + 12)); return 1
+    }
+    orig_judgetry=$(declare -f judgetry)
+    eval "${orig_judgetry/judgetry ()/orig_judgetry ()}"
+    judgetry() {
+      if [ -e "$1.stalled" ]; then
+        jq -cn "{failed: \"codexmodel failed after proxy drop\"}"
+        return 1
+      fi
+      orig_judgetry "$@"
+    }
+    j=$(CALLSTEP=sort CALLSEAT="{\"agent\":\"codex\",\"model\":\"sol\",\"effort\":\"medium\"}" judgecall "$FXWT" instructions brief); jrc=$?
+    printf "%s\n" "$j" > "$STUB/jf"
+    [ "$jrc" = 1 ]'
+  [ "$RC" = 0 ] || fail "judgecall did not return 1 for family-name seat when try 2 failed to start (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.model == "gpt-6.2-sol" and .usage.output == 4 and .tokens.codex == 44 and (.alsoUsed == null) and .unread == "the token usage of the last attempt could not be read" and .failed == "codexmodel failed after proxy drop"' "$STUB/jf" >/dev/null \
+    || fail "family-name try 2 start failure triggered false model switch or lost resolved model: $(cat "$STUB/jf")"
 }
 
 t_codexcheckjudge() {

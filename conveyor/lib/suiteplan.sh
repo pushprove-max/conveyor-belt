@@ -628,7 +628,7 @@ sphost() { # <value, JSON>
 # filed cards landed, once each has a landed line in the card records (recs()), the ended list (endedrecs()) or the
 # landed list (landedall()), else null (also with none filed); a card filed with no GitHub issue counts as landed by
 # its own landed line or by that of a card that picked its entry again after a retry (the entry on the new card's
-# picked line, testpick()), after: the newest full-suite run timed whole whose commit holds each filed card's landed
+# picked line, testpick()), after: the first full-suite run timed whole whose commit holds each filed card's landed
 # commit (spafter()), {time, wall, cpu}, else null}; null with none, or when the records do not read (as testacts()
 # lists none then). Only the runs on or after the test history's start count (histstart(), lib/testfiles.sh).
 # SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()), set in lib/testfiles.sh, where the Tests part's
@@ -660,11 +660,11 @@ spsnap() {
     | .landed = ($by | map([.[].time | strings] | max) | if length > 0 and all(. != null) then max else null end)
     | .after = null
     | .afterOf = (if .landed == null then null else .landed as $t | {shas: ([$by[][].sha] | unique), runs: ($su | map(objects | select((.wall | numbers) and (.sha | strings | test("^[0-9a-f]{7,64}$")) and (.time | strings) > $t))
-        | sort_by(.time) | reverse | map({sha, run: ([.] | suitetimed | {time, wall, cpu})}))}
+        | sort_by(.time) | map({sha, run: ([.] | suitetimed | {time, wall, cpu})}))}
         | if all(.shas[]; type == "string" and test("^[0-9a-f]{7,64}$")) then . else null end end)' <<<"$p" 2>/dev/null) && [ -n "$p" ] || { echo null; return; }
   spafter "$p"
 }
-# The plan's after (spsnap()): the newest of afterOf.runs whose commit holds each commit of afterOf.shas, the filed
+# The plan's after (spsnap()): the first of afterOf.runs whose commit holds each commit of afterOf.shas, the filed
 # cards' landed commits, so a full-suite run that ended after the cards landed but tested an earlier commit (a release
 # run started before them) is not taken for one after them. A landed line with no commit gives none (afterOf null).
 spafter() { # <plan, with afterOf>

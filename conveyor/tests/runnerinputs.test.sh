@@ -33,7 +33,8 @@ t_runnerinputs() {
     esac
     : > "$CONVEYOR_TEST_TIMES"
     : > ../reads
-    bash conveyor.test.sh "${args[@]}" || fail "$mode run failed"
+    local out
+    out=$(bash conveyor.test.sh "${args[@]}" 2>&1) || fail "$mode run failed: $out"
     [ "$(cut -f1 "$CONVEYOR_TEST_TIMES")" = "$expected" ] || fail "$mode times: $(cat "$CONVEYOR_TEST_TIMES")"
     if [ "$mode" != whole ] && [ -n "${CONVEYOR_DEPS_OUT:-}" ]; then
       grep -Fxq 'F tests/a.test.sh' ../reads && ! grep -Ex 'D tests|F tests/b\.test\.sh' ../reads ||
