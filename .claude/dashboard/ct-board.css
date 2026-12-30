@@ -412,14 +412,16 @@
 /* Phone (under 600px): Overwrite's menu and button, last in the line (rules-presets.js), take a line of their own. */
 @media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; } }
 .rules-refused { flex-basis: 100%; font-size: var(--fs-sm); color: var(--bad); }
-.rules-suite, .rules-suite-kinds { flex-basis: 100%; display: grid; gap: var(--sp-1); }
-.rules-suite-kinds { grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); }
-.rules-suite-kind { display: grid; gap: var(--sp-1); text-align: left; padding: var(--sp-2); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
-.rules-suite-kind:has(input:checked) { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-.rules-suite-kind:has(input:checked) .board-from { color: inherit; } /* --muted on the --accent fill is 1.04:1 to 1.17:1 */
-.rules-suite-kind:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rules-suite { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 .rules-suite-fact { margin: 0; }
+.rules-row[data-parent="suite"] { margin-left: 22px; }
+dialog.rules-wf-modal { max-width: 720px; width: min(720px, calc(100vw - 24px)); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+dialog.rules-wf-modal h3, dialog.rules-wf-modal p { margin: 0; }
+dialog.rules-wf-modal::backdrop { background: var(--modal-scrim); }
+.rules-wf-code { margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.55 var(--mono); overflow: auto; max-height: 60vh; }
+.rules-wf-end { justify-content: flex-end; gap: 8px; }
+@media (max-width: 760px) { .rules-row[data-parent="suite"] { margin-left: 0; } }
 /* Rules -> Issue tracker (parts/rules-tracker.js) */
 .tracker-head, .tracker-card-head, .tracker-test-head, .tracker-save-bar, .tracker-detect-bar, .tracker-profile-row {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);

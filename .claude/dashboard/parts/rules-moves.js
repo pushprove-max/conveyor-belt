@@ -103,7 +103,7 @@
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
     'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
     'build-prompt': (a) => (a[0] === 'lean' ? 'builds start lean' : 'builds start with all card rules'),
-    'suite-machine': (a) => `release suite on ${a[0] === 'ssh' ? `${a[1]} over ssh` : a[0] === 'devbox' ? 'a Namespace Devbox' : 'this machine'}`,
+    'suite-machine': (a) => `release suite on ${a[0] === 'ssh' ? `${a[1]} over ssh` : a[0] === 'devbox' ? 'a Namespace Devbox' : a[0] === 'actions' ? `GitHub Actions (${a[1] === '--machines' && a[2] ? a[2] : 12} machines)` : 'this machine'}`,
     model: seatWords,
     reviewer: seatWords,
     relnotes: seatWords,
@@ -202,6 +202,7 @@
       // An Undo of a devbox change sends the set-up time it had (--setup-at): the row drawn before the answer keeps it.
       const at = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : undefined);
       r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: at('--dir') || suiteDefault('dir') }
+        : a[0] === 'actions' ? { kind: 'actions', machines: Number(at('--machines') || 12) }
         : a[0] === 'devbox' ? { kind: 'devbox', size: at('--size') || suiteDefault('size'), tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: suiteDefault('idleStop'), box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
       return [r, 'suite'];
     },

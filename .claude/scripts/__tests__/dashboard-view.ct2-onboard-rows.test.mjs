@@ -509,16 +509,15 @@ test('v2 Setup: Keep as shown and Next wait while a row shows a change not saved
   const belt = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.ok(!belt.some((p) => p.action === 'cap'), `onboard-next after onboard-keep-lanes sends no cap change: ${JSON.stringify(belt)}`);
   toStep(w, 'Testing & checks');
-  // A real click: the box's redraw on a click took the radio out before its change fired, and the pick was lost.
-  const radio = (k) => act(box(w), `suite-${k}`).click();
-  radio('ssh');
+  const pickKind = (k) => { const s = act(box(w), 'suite-kind'); s.value = k; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
+  pickKind('ssh');
   const target = act(box(w), 'suite-ssh-target');
   target.value = 'ci@build.example.com'; target.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with an ssh box typed sends nothing');
   assert.equal(rowOf(w, 'suite').dataset.set, 'false', 'onboard-keep-suite with an ssh box typed does not set Release suite runs on');
   assert.match(note(), /Release suite runs on: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with an ssh box typed sends nothing');
-  radio('local');
+  pickKind('local');
   const nexts = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.ok(!step(w).includes('Testing & checks') && !nexts.some((p) => p.action === 'suite-machine'),
     `onboard-next once the ssh box is cancelled moves on and sends no suite machine: ${JSON.stringify(nexts)}`);
@@ -668,4 +667,82 @@ test('v2 Setup: Quiet hours as the one new rule at Off with an empty field saves
   assert.ok(finishPosts[0].args.includes('quiet'), 'Finish confirms quiet');
   assert.equal(box(w).hidden, true, 'New rules box closes after quiet is confirmed');
   assert.equal(w.document.getElementById('onboard-line').hidden, true, 'New rules line hides after quiet is confirmed');
+});
+
+// Bug it catches (#4613): Release suite runs on had no GitHub Actions option, child rows, workflow dialog, or
+// two-click Merge #n button for the workflow pull request.
+test('Rules: GitHub Actions shows child rows, workflow states, dialog, and two-click Merge #n', async () => {
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
+  d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 12 };
+  const w = rulesPage();
+  w.DASH_APP.update = { isAdmin: () => true };
+  let checkJson = {
+    kind: 'actions', name: 'GitHub Actions (12 machines)', ok: false, machines: 12,
+    needs: [{ need: 'Actions enabled', ok: true, detail: 'enabled' }, { need: 'GitHub login', ok: true, detail: 'ok' }, { need: 'Workflow file', ok: false, detail: 'missing' }],
+    workflow: { state: 'missing', pr: null, url: null, blob: null },
+    probe: { state: 'not_run', runId: null, url: null },
+  };
+  const setReply = (text, ok = true) => { w.reply = { ok, status: ok ? 200 : 400, text: () => Promise.resolve(text) }; };
+  const origPost = w.fetch;
+  const seenPosts = [];
+  w.fetch = (url, init) => {
+    const body = init && init.body ? JSON.parse(init.body) : {};
+    if (body.action) seenPosts.push(body);
+    if (body.action === 'suite-machine-check') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve(JSON.stringify(checkJson)) });
+    if (body.action === 'suite-workflow-show') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve('name: Conveyor release suite\n') });
+    if (body.action === 'suite-workflow-add') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve('pull request #418') });
+    if (body.action === 'suite-workflow-merge') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve('merged #418') });
+    return origPost(url, init);
+  };
+  deliver(w, d);
+  await new Promise((r) => setTimeout(r, 20));
+  const panel = w.document.getElementById('panel-rules');
+  assert.ok(panel.querySelector('[data-rule="suite-machines"]'), 'GitHub machines at once row rendered');
+  assert.match(panel.querySelector('[data-rule="suite-workflow"]').textContent, /Not in this project/);
+  assert.match(panel.querySelector('[data-rule="suite-connection"]').textContent, /Actions on.*Login ready/);
+
+  // Open dialog, verify YAML, Cancel changes nothing
+  seenPosts.length = 0;
+  act(panel, 'suite-wf-add').click();
+  await new Promise((r) => setTimeout(r, 10));
+  const dlg = w.document.querySelector('dialog.rules-wf-modal');
+  assert.ok(dlg, 'Add the workflow file dialog opens');
+  assert.match(dlg.textContent, /name: Conveyor release suite/);
+  assert.equal(seenPosts.filter((p) => p.action === 'suite-workflow-add').length, 0);
+  act(dlg, 'suite-wf-cancel').click();
+  assert.equal(w.document.querySelector('dialog.rules-wf-modal'), null, 'Cancel closes dialog');
+
+  // Switch to in_pr state and verify two-click Merge #418
+  checkJson = {
+    ...checkJson,
+    workflow: { state: 'in_pr', pr: 418, url: 'https://github.com/example/app/pull/418', blob: null },
+  };
+  setReply(JSON.stringify(checkJson));
+  act(panel, 'suite-check').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(panel.querySelector('[data-rule="suite-workflow"]').textContent, /In pull request #418/);
+  seenPosts.length = 0;
+  act(panel, 'suite-wf-merge').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(seenPosts.filter((p) => p.action === 'suite-workflow-merge').length, 0, 'first click only arms Merge #418');
+  const armedBtn = act(panel, 'suite-wf-merge');
+  assert.ok(armedBtn.hasAttribute('data-armed'), 'armed Merge #418 sets data-armed so auto-reload waits');
+  assert.equal(armedBtn.getAttribute('data-guard'), 'spend', 'armed Merge #418 uses guarded()');
+  assert.equal(armedBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(armedBtn.getAttribute('aria-label'), 'Click again to merge #418');
+  armedBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seenPosts.filter((p) => p.action === 'suite-workflow-merge').map((p) => p.args), [['418']], 'second click posts merge #418');
+
+  // Verify on_default + failed probe link
+  checkJson = {
+    ...checkJson,
+    workflow: { state: 'on_default', pr: null, url: null, blob: 'abc' },
+    probe: { state: 'failed', runId: 'p1', url: 'https://github.com/example/app/actions/runs/555' },
+  };
+  act(panel, 'suite-check').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(panel.querySelector('[data-rule="suite-workflow"]').textContent, /On main/);
+  assert.match(panel.querySelector('[data-rule="suite-connection"]').textContent, /Test job failed/);
+  assert.equal(panel.querySelector('[data-rule="suite-connection"] a').href, 'https://github.com/example/app/actions/runs/555');
 });

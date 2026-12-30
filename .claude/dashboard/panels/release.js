@@ -29,6 +29,7 @@
 (() => {
   // The version's form and when Release without tests is offered: parts/release-skip.js, which the Pulse pane uses too.
   const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
+  const ACTIONS = window.DASH_APP.use('release-actions');
   const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
   const PAGE = 10;         // the changes shown at a time
   const typed = new Map();  // repo -> the version typed, kept through a redraw
@@ -73,6 +74,7 @@
   // ssh by its host; null for this machine (the default) or a rule that is unreadable.
   function ruleOf(sm) {
     if (!sm || typeof sm !== 'object') return null;
+    if (sm.kind === 'actions') return { kind: 'actions', name: `GitHub Actions (${Number.isInteger(sm.machines) ? sm.machines : 12} machines)` };
     if (sm.kind === 'devbox') return { kind: 'devbox', name: `Namespace Devbox${sm.size ? ` ${sm.size}` : ''}` };
     if (sm.kind === 'ssh' && typeof sm.target === 'string' && sm.target) return { kind: 'ssh', name: sm.target.replace(/^.*@/, '') };
     return null;
@@ -670,7 +672,10 @@
     const ciPrepKind = /remote CI .*is red:/i.test(ciPrep) ? 'red' : /remote CI .*is pending:/i.test(ciPrep) ? 'pending' : '';
     const go = h('div', 'release-go');
     let s2;
-    if (s.going) {
+    if (s.going && s.suite && ACTIONS.isActions(run)) {
+      const ar = ACTIONS.runParts(h, ctx, run, { repo: rec.repo, version: v }, send);
+      s2 = step(ctx, 'Full suite', { state: s.openSuiteState }, ar.line, ...ar.extra);
+    } else if (s.going) {
       const line = h('span', null, s.mapping ? `${s.mapFailed ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
         : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `${run.step} of ${run.version} ${s.doing.said} · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
@@ -719,6 +724,9 @@
       }
       s2 = step(ctx, 'Full suite', { state: 'failed' }, `Not started on ${(mc && mc.name) || 'its machine'}`, ...machineLines(h, ctx, s.cur, true), fix,
         remote && reason ? null : reasonsList(h, reason ? [reason] : why[1], repoUrl), here);
+    } else if (s.cur && s.failed && ACTIONS.isActions(s.cur)) {
+      const af = ACTIONS.failedParts(h, ctx, s.cur, data, { repo: rec.repo, version: v }, send);
+      s2 = step(ctx, 'Full suite', { state: 'failed' }, af.line, ...af.extra, reasonsList(h, why[1], repoUrl));
     } else if (s.cur && (s.passed || s.failed || s.moved)) {
       const c = s.cur, line = h('span', null, `${s.failed ? 'Failed' : 'Passed'} on ${short(c.sha)}`);
       if (typeof c.ended === 'string') line.append(' · ', ctx.since(c.ended, ' ago'));
@@ -767,13 +775,14 @@
     const ciPending = !relDone && !!(ci && ci.mode === 'on' && ci.state === 'pending');
     const ciStrip3 = !relDone && ci && ci.mode !== 'unconfigured' ? ciView.remoteCiStrip(rec, { context: 'release' }) : null;
     const state = relDone ? 'done' : relFailed ? 'failed' : ciPending ? 'now' : waits ? 'waiting' : 'ready';
-    const s3Label = state === 'waiting' && s.failed && notes ? 'Waits for step 2' : ciPending && !relFailed ? 'Waiting on checks' : '';
+    const actFail = !!(s.failed && ACTIONS.isActions(s.cur) && !relDone && VERSION.test(v) && notes && !s.going && !s.closing);
+    const s3Label = state === 'waiting' && s.failed && notes && !actFail ? 'Waits for step 2' : ciPending && !relFailed ? 'Waiting on checks' : '';
     const s3 = step(ctx, 'Release', { state, label: s3Label },
       relDone ? `v${v} is tagged and on GitHub`
         : summary ? ctx.text.fill(h('span'), `Creates the tag v${v} and publishes the notes.`)
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
       ciPending ? ciView.releaseCiNote(ci, 'candidate-pending') : null, ciStrip3,
-      waits && !relDone && !(summary && notes) ? h('p', 'row-meta', `Blocked: ${waits}`) : null, reasonsList(h, why[2], repoUrl));
+      waits && !relDone && (!summary || !notes || actFail || s.going || s.closing) ? h('p', 'row-meta', `Blocked: ${actFail && ACTIONS.sha7(s.cur.sha) ? `the suite failed on ${ACTIONS.sha7(s.cur.sha)}` : waits}`) : null, reasonsList(h, why[2], repoUrl));
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
     if (notes && s.passed) {
@@ -790,7 +799,7 @@
       s2.append(p);
     }
     const actions = h('div', 'release-tools');
-    if (!summary) s3.append(actions);
+    if (!summary || actFail) s3.append(actions);
     const steps = h('ol', 'rows release-steps');
     steps.append(s1, s2, s3);
     // The run button (its label follows the state) sends release-run prep
@@ -831,7 +840,7 @@
     ctx.twice(btn, 'spend', ask, () => {
       if (VERSION.test(v)) start(['prep', v], what, true);
     });
-    for (const parent of summary ? [] : [go, actions]) {
+    for (const parent of summary && !actFail ? [] : actFail ? [actions] : [go, actions]) {
       const top = parent === go;
       const rel = h('button', top ? 'btn' : 'btn btn-primary', waits && top ? `Release ${v}: ${waits}` : `Release ${v}`);
       rel.type = 'button'; rel.dataset.act = 'release'; rel.disabled = !!waits;

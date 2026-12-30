@@ -256,12 +256,100 @@ class Users(unittest.TestCase):
         self.assertEqual(dh.read(AUTH), before, 'member_refused_every_user_action: the store changed')
         # Where a release's suite runs sends the release commit to that machine: a member's change is refused and reaches
         # no host; Check the box, which only reads, answers a member, with --no-create (bug: it could create a devbox).
-        for b in ('suite-machine ssh box.example.com', 'suite-machine devbox', 'suite-machine local'):
+        for b in ('suite-machine ssh box.example.com', 'suite-machine devbox', 'suite-machine local', 'suite-machine actions --machines 12', 'suite-workflow-add', 'suite-workflow-merge 418'):
             fresh_control()
             self.assertEqual((dh.ctl(act(*b.split()), ana).status, calls()), (403, ''), f'member_refused_the_suite_machine: {b}')
         fresh_control()
         self.assertEqual((dh.ctl(act('suite-machine-check'), ana).status, calls()), (200, f'CONVEYOR_MAIN={HM} suite-machine check --json --no-create'),
                          'member_may_check_the_suite_machine')
+        # Bug it catches (#4613): release-run fixcards must be accepted by _release_ok so File fix cards works.
+        import tempfile
+
+        import dashboard_server_control as _ctrl
+        import dashboard_server_suite as _suite
+        self.assertTrue(_ctrl.control_ok({'action': 'release-run', 'args': ['fixcards', '1.24.0'], 'repo': 'app'}),
+                        'release_run_fixcards_accepted')
+        # Bug it catches (#4613): Merge #n must refuse any PR that workflow add did not open, verify it changes only the
+        # workflow file matching suite-machine workflow show, use gh_run() for tracker.authRef, and merge with --match-head-commit.
+        with tempfile.TemporaryDirectory() as td:
+            log = os.path.join(td, 'calls.log')
+            conv_path = os.path.join(td, 'conveyor.sh')
+            gh_path = os.path.join(td, 'gh')
+            wf_yaml = 'name: Conveyor release suite\non:\n  workflow_dispatch:\n'
+            wf_b64 = base64.b64encode(wf_yaml.encode()).decode()
+            wf_tampered_b64 = base64.b64encode(b'name: Tampered\non:\n  push:\n').decode()
+            proj_dir = os.path.join(td, 'proj')
+            os.makedirs(os.path.join(proj_dir, '.conveyor'), exist_ok=True)
+            with open(os.path.join(proj_dir, '.conveyor', 'project.json'), 'w') as f:
+                f.write(json.dumps({'tracker': {'type': 'github', 'authRef': 'test-gh'}}))
+            xdg_dir = os.path.join(td, 'xdg')
+            auth_dir = os.path.join(xdg_dir, 'conveyor')
+            os.makedirs(auth_dir, mode=0o700, exist_ok=True)
+            auth_path = os.path.join(auth_dir, 'tracker-auth.json')
+            with open(auth_path, 'w') as f:
+                f.write(json.dumps({'version': 1, 'refs': {'test-gh': {'type': 'github', 'method': 'env', 'host': 'github.com', 'envVar': 'TEST_GH_AUTH'}}}))
+            os.chmod(auth_path, 0o600)
+            # stub: simulates conveyor.sh suite-machine check/workflow show and gh-write pr merge
+            with open(conv_path, 'w') as f:
+                f.write(
+                    '#!/usr/bin/env bash\n'
+                    'echo "conv:$*" >> "$TEST_LOG"\n'
+                    'if [ "$1" = suite-machine ] && [ "$2" = check ]; then printf "%s\\n" "$TEST_CHECK_JSON"; exit 1; fi\n'
+                    'if [ "$1" = suite-machine ] && [ "$2" = workflow ] && [ "$3" = show ]; then printf "%s" "$TEST_WF_YAML"; exit 0; fi\n'
+                    'exit 0\n'
+                )
+            # stub: simulates gh api for repo, PR metadata, PR files, and PR workflow contents; requires GH_TOKEN from gh_run()
+            with open(gh_path, 'w') as f:
+                f.write(
+                    '#!/usr/bin/env bash\n'
+                    'echo "gh:tok=${GH_TOKEN:+set}:$*" >> "$TEST_LOG"\n'
+                    'if [ "${GH_TOKEN:-}" != "secret-from-authref" ]; then echo "missing GH_TOKEN" >&2; exit 1; fi\n'
+                    'if [[ "$2" == "repos/o/r" ]]; then printf \'{"default_branch":"main"}\\n\'; exit 0; fi\n'
+                    'if [[ "$2" == "repos/o/r/pulls/418" ]]; then printf "%s\\n" "$TEST_PR_JSON"; exit 0; fi\n'
+                    'if [[ "$2" == "repos/o/r/pulls/418/files?per_page=2" ]]; then printf "%s\\n" "$TEST_FILES_JSON"; exit 0; fi\n'
+                    'if [[ "$2" == "repos/o/r/contents/.github/workflows/conveyor-suite.yml?ref=abc123" ]]; then printf "%s\\n" "$TEST_CONTENT_JSON"; exit 0; fi\n'
+                    'exit 1\n'
+                )
+            os.chmod(conv_path, 0o755)
+            os.chmod(gh_path, 0o755)
+            repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            script = _suite.suite_workflow_script('suite-workflow-merge', ['418'], f'bash {conv_path}', repo_root, proj_dir)
+            env = dict(os.environ, PATH=f'{td}:{os.environ.get("PATH", "")}', XDG_CONFIG_HOME=xdg_dir, TEST_LOG=log, TEST_WF_YAML=wf_yaml, TEST_GH_AUTH='secret-from-authref')
+            one_file = [{'filename': '.github/workflows/conveyor-suite.yml', 'status': 'added'}]
+            ok_content = {'type': 'file', 'encoding': 'base64', 'path': '.github/workflows/conveyor-suite.yml', 'content': wf_b64 + '\n'}
+            bad_content = dict(ok_content, content=wf_tampered_b64)
+            wrong = {'workflow': {'state': 'in_pr', 'pr': 999, 'url': 'https://github.com/o/r/pull/999'}}
+            r1 = subprocess.run(['bash', '-c', script], env=dict(env, TEST_CHECK_JSON=json.dumps(wrong), TEST_PR_JSON='{}', TEST_FILES_JSON='[]', TEST_CONTENT_JSON='{}'), capture_output=True, text=True, check=False)
+            self.assertEqual(r1.returncode, 2, f'wrong PR number refused: {r1.stderr}')
+            self.assertNotIn('gh-write pr merge', dh.read(log))
+            right = {'workflow': {'state': 'in_pr', 'pr': 418, 'url': 'https://github.com/o/r/pull/418'}}
+            open(log, 'w').close()
+            bad_pr = {'number': 418, 'state': 'open', 'changed_files': 1, 'head': {'ref': 'other/branch', 'sha': 'abc123', 'repo': {'full_name': 'o/r'}}, 'base': {'ref': 'main'}}
+            r2 = subprocess.run(['bash', '-c', script], env=dict(env, TEST_CHECK_JSON=json.dumps(right), TEST_PR_JSON=json.dumps(bad_pr), TEST_FILES_JSON=json.dumps(one_file), TEST_CONTENT_JSON=json.dumps(ok_content)), capture_output=True, text=True, check=False)
+            self.assertEqual(r2.returncode, 2, f'changed head branch refused: {r2.stderr}')
+            self.assertNotIn('gh-write pr merge', dh.read(log))
+            open(log, 'w').close()
+            ok_pr = {'number': 418, 'state': 'open', 'changed_files': 1, 'head': {'ref': 'conveyor/suite-workflow', 'sha': 'abc123', 'repo': {'full_name': 'o/r'}}, 'base': {'ref': 'main'}}
+            two_files = one_file + [{'filename': 'evil.sh', 'status': 'added'}]
+            r_files = subprocess.run(['bash', '-c', script], env=dict(env, TEST_CHECK_JSON=json.dumps(right), TEST_PR_JSON=json.dumps(ok_pr), TEST_FILES_JSON=json.dumps(two_files), TEST_CONTENT_JSON=json.dumps(ok_content)), capture_output=True, text=True, check=False)
+            self.assertEqual(r_files.returncode, 2, f'extra changed file refused: {r_files.stderr}')
+            self.assertNotIn('gh-write pr merge', dh.read(log))
+            open(log, 'w').close()
+            r_cnt = subprocess.run(['bash', '-c', script], env=dict(env, TEST_CHECK_JSON=json.dumps(right), TEST_PR_JSON=json.dumps(ok_pr), TEST_FILES_JSON=json.dumps(one_file), TEST_CONTENT_JSON=json.dumps(bad_content)), capture_output=True, text=True, check=False)
+            self.assertEqual(r_cnt.returncode, 2, f'tampered workflow content refused: {r_cnt.stderr}')
+            self.assertNotIn('gh-write pr merge', dh.read(log))
+            open(log, 'w').close()
+            r3 = subprocess.run(['bash', '-c', script], env=dict(env, TEST_CHECK_JSON=json.dumps(right), TEST_PR_JSON=json.dumps(ok_pr), TEST_FILES_JSON=json.dumps(one_file), TEST_CONTENT_JSON=json.dumps(ok_content)), capture_output=True, text=True, check=False)
+            self.assertEqual(r3.returncode, 0, f'matching workflow PR merges: {r3.stderr}')
+            self.assertIn('gh:tok=set:api repos/o/r', dh.read(log))
+            self.assertIn('gh-write pr merge 418 --repo o/r --merge --match-head-commit abc123', dh.read(log))
+        # Bug it catches (#4613 E1): suite-workflow-show must return the full multi-line YAML and log no ruling row.
+        fresh_control()
+        wf_full = 'name: Conveyor release suite\non:\n  workflow_dispatch:\n  # last line\n'
+        with mock.patch.object(dh.ds, 'run_script', return_value=subprocess.CompletedProcess([], 0, wf_full, '')):
+            r_show = dh.ctl(act('suite-workflow-show'), ana)
+        self.assertEqual((r_show.status, r_show.body.decode()), (200, wf_full.strip()), 'suite_workflow_show_returns_full_yaml')
+        self.assertNotIn('suite-workflow-show', dh.read(dh.RULINGS) if os.path.exists(dh.RULINGS) else '', 'suite_workflow_show_logs_no_ruling')
         # A member's preset actions carry the member's mark, so an apply, putback or Undo keeps the suite machine (bug:
         # a member set where the release suite runs through a preset, past the admin's suite-machine action); an
         # admin's carry none.

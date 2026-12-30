@@ -9,28 +9,35 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
+  const DEFAULT_MACHINES = 12;
+  const MAX_MACHINES = 256;
   // A devbox's default size from control-defaults.json via the snapshot (shared suiteDefault() in parts/rules-moves.js).
   const size0 = () => suiteDefault('size');
   const TARGET = /^[A-Za-z0-9._][A-Za-z0-9._@-]*$/;  // control suite-machine's ssh target
   const FOLDER = /^(~|~?\/[A-Za-z0-9._/@+-]*)$/;     // its --dir: ~, a folder under ~/ or a full path
-  const AGAIN = 15000;  // ms: how soon a devbox's missing login is read again
+  const AGAIN = 15000;  // ms: how soon a devbox's missing login or GitHub Actions check is read again
   const KINDS = [
     ['local', 'This machine', (n) => `The build machine, ${n === null ? 'its' : n} test slots. The default.`],
+    ['actions', 'GitHub Actions', () => 'Standard Linux machines split the test files, longest first.'],
     ['devbox', 'Namespace Devbox', () => 'A devbox leased for the run, given back after it.'],
     ['ssh', 'Linux box over ssh', () => 'Any Linux machine the build machine reaches with ssh.'],
   ];
   // The last check: {repo, key (the rule it was for), at, rec (the lines) or error}; OUT: one is under way. An ssh box
-  // picked and not yet saved: draft {repo, target, dir}.
-  let LAST = null, OUT = false, DRAFT = null, BUSY = false;
+  // picked and not yet saved: draft {repo, target, dir}. WF_ERR: last merge refusal.
+  let LAST = null, OUT = false, DRAFT = null, BUSY = false, WF_ERR = null;
 
+  const isAdmin = () => Boolean(window.DASH_APP && window.DASH_APP.update && window.DASH_APP.update.isAdmin());
+  const safeHref = (u) => (typeof u === 'string' && window.DASH_APP.text.issueUrl(u) ? u : null);
   const rec = (c) => (c && c.suiteMachine && typeof c.suiteMachine === 'object' ? c.suiteMachine : { kind: 'local' });
-  const kindOf = (c) => (['devbox', 'ssh'].includes(rec(c).kind) ? rec(c).kind : 'local');
+  const kindOf = (c) => (['actions', 'devbox', 'ssh'].includes(rec(c).kind) ? rec(c).kind : 'local');
+  const machinesOf = (m) => (m && Number.isInteger(m.machines) && m.machines >= 1 && m.machines <= MAX_MACHINES ? m.machines : DEFAULT_MACHINES);
   // The size's CPUs: its name is <cpus>x<GB>.
   const cpusOf = (size) => { const m = /^([0-9]+)x[0-9]+$/.exec(size); return m ? Number(m[1]) : null; };
   // The arguments of control suite-machine that make a record's rule.
   function argsOf(m) {
+    if (m.kind === 'actions') return ['actions', '--machines', String(machinesOf(m))];
     if (m.kind === 'devbox') {
       // The set-up time goes back with the box (an Undo of a change to this machine), or the Box row loses it.
       return ['devbox'].concat(text(m.size) ? ['--size', m.size] : [], text(m.box) ? ['--box', m.box] : [], Number.isNaN(Date.parse(text(m.setupAt))) ? [] : ['--setup-at', m.setupAt]);
@@ -53,7 +60,7 @@
   // read them, else a devbox's CPUs), else null (this machine: the note says nothing).
   function suiteSlots(c) {
     const k = kindOf(c), got = checked(c) ? num(checked(c).slots) : null;
-    if (k === 'local') return null;
+    if (k === 'local' || k === 'actions') return null;
     return { kind: k, n: got !== null ? got : k === 'devbox' ? cpusOf(text(rec(c).size)) : null };
   }
 
@@ -134,8 +141,12 @@
   function presetMachine(name, cur, on, c, put, typed) {
     const h = S.ctx.h, m = cur && typeof cur === 'object' ? cur : { kind: 'local' }, mine = rec(c);
     const from = (id) => (m.kind === id ? m : mine.kind === id ? Object.fromEntries(Object.entries(mine).filter(([x]) => x !== 'setupAt'))
-      : id === 'ssh' ? { kind: 'ssh', target: '', dir: '' } : id === 'devbox' ? { kind: 'devbox', size: size0() } : { kind: 'local' });
+      : id === 'ssh' ? { kind: 'ssh', target: '', dir: '' } : id === 'devbox' ? { kind: 'devbox', size: size0() } : id === 'actions' ? { kind: 'actions', machines: DEFAULT_MACHINES } : { kind: 'local' });
     const out = [seg(name, ...KINDS.map(([id, words]) => choice(words, `preset-set-suiteMachine-${id}`, `${name}: ${words}`, on && m.kind === id, () => put(from(id)))))];
+    if (on && m.kind === 'actions') {
+      const n = machinesOf(m);
+      return out.concat([stepper('GitHub machines at once', String(n), () => put({ ...m, machines: Math.max(1, n - 1) }), () => put({ ...m, machines: Math.min(MAX_MACHINES, n + 1) }), n > 1, n < MAX_MACHINES)]);
+    }
     if (on && m.kind === 'devbox') {
       const { sel, box } = devboxPicks(m, c, (size, b) => { const next = { ...m, size }; delete next.box; put(b ? { ...next, box: b } : next); });
       const fact = (t, x) => { const l = h('label', 'rules-suite-field'); l.append(h('span', 'board-from', t), ' ', x); return l; };
@@ -334,58 +345,208 @@
     el.append(row('pushbatch', name, 'cards that land are not pushed one by one: when the run is due, the tests run on main, and the cards are pushed together when they pass',
       seg(name, bOn, bOff), sub, note));
   }
-  // A radio of the choice, labelled with its name and what it means. group: the name of its radio group, one a draw of
-  // the row (GROUPS), so the setup's row and the Rules panel's row, both in the page, are two groups.
-  let GROUPS = 0;
-  function kindRadio(k, name, what, shown, pick, group) {
-    const h = S.ctx.h, lab = h('label', 'rules-suite-kind'), i = h('input');
-    i.type = 'radio'; i.name = group; i.value = k; i.dataset.act = `suite-${k}`; i.checked = k === shown;
-    i.addEventListener('change', () => { if (i.checked) pick(k); });
-    lab.append(i, h('strong', null, name), h('span', 'board-from', what));
-    return lab;
+  function workflowDialog(c, isUpdate, opener) {
+    const h = S.ctx.h, repo = S.d.repo;
+    const dlg = h('dialog', 'modal-card wide rules-wf-modal');
+    dlg.setAttribute('aria-label', isUpdate ? 'Update the workflow file' : 'Add the workflow file');
+    const head = h('header', 'ct-between');
+    head.append(h('h3', null, isUpdate ? 'Update the workflow file' : 'Add the workflow file'), S.ctx.chip(isUpdate ? 'Update' : 'New file', isUpdate ? 'warn' : 'info'));
+    const intro = h('p', 'row-meta', 'Conveyor filled it with the setup and test commands of this project. It gets no secrets and can only read the code.');
+    const pre = h('pre', 'rules-wf-code', 'Loading workflow file…');
+    const err = h('p', 'rules-refused');
+    err.setAttribute('role', 'alert');
+    err.hidden = true;
+    const foot = h('div', 'ct-row-wrap rules-wf-end');
+    const cancel = button('Cancel', 'btn-quiet', 'suite-wf-cancel', 'Cancel', () => { dlg.close ? dlg.close() : dlg.remove(); });
+    const confirm = button(isUpdate ? 'Update the file' : 'Add the file', 'btn-primary', 'suite-wf-confirm', isUpdate ? 'Update the workflow file' : 'Add the workflow file', () => {
+      confirm.disabled = true; cancel.disabled = true; err.hidden = true;
+      post('suite-workflow-add', [], repo).then((r) => {
+        if (!r.ok) {
+          err.textContent = `Not added: ${r.said}`; err.hidden = false;
+          confirm.disabled = !isAdmin(); cancel.disabled = false;
+          return;
+        }
+        dlg.close ? dlg.close() : dlg.remove();
+        check(c, ['--no-create'], false);
+      }, () => {
+        err.textContent = 'Not added: the host did not answer'; err.hidden = false;
+        confirm.disabled = !isAdmin(); cancel.disabled = false;
+      });
+    });
+    confirm.disabled = true;
+    foot.append(cancel, confirm);
+    dlg.append(head, intro, pre, err, foot);
+    dlg.addEventListener('close', () => {
+      dlg.remove();
+      if (opener && opener.isConnected && !opener.disabled) S.ctx.focusQuiet(opener);
+    });
+    document.body.append(dlg);
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    post('suite-workflow-show', [], repo).then((r) => {
+      if (!dlg.isConnected) return;
+      if (!r.ok) {
+        pre.textContent = '';
+        err.textContent = `Could not load workflow file: ${r.said}`; err.hidden = false;
+        return;
+      }
+      pre.textContent = r.said;
+      if (isAdmin()) confirm.disabled = false;
+    }, () => {
+      if (!dlg.isConnected) return;
+      pre.textContent = '';
+      err.textContent = 'Could not load workflow file: the host did not answer'; err.hidden = false;
+    });
+  }
+  function childRow(key, name, what, ...kids) {
+    const h = S.ctx.h, el = h('div', 'rules-row'), head = h('div', 'rules-key'), ctlBox = h('div', 'rules-ctl');
+    el.dataset.rule = key;
+    el.dataset.parent = 'suite';
+    head.append(h('span', 'board-label', name), h('span', 'rules-what', what));
+    ctlBox.append(...kids.filter(Boolean));
+    el.append(head, ctlBox);
+    return el;
+  }
+  function actionsRows(el, c) {
+    const h = S.ctx.h, m = rec(c), n = machinesOf(m), l = last(c), admin = isAdmin(), repo = S.d.repo;
+    // 1. GitHub machines at once (stepper)
+    const mRow = row('suite-machines', 'GitHub machines at once', 'Conveyor splits the test files between them, longest first. Standard Linux machines are free for a public repository. A private one uses its Actions minutes.',
+      stepper('GitHub machines at once', String(n),
+        () => { if (n > 1) send('suite-machine', ['actions', '--machines', String(n - 1)]); },
+        () => { if (n < MAX_MACHINES) send('suite-machine', ['actions', '--machines', String(n + 1)]); },
+        admin && n > 1, admin && n < MAX_MACHINES));
+    mRow.dataset.parent = 'suite';
+    el.append(mRow);
+    // 2. Workflow file
+    const wf = l && l.rec && l.rec.workflow && typeof l.rec.workflow === 'object' ? l.rec.workflow : null;
+    const wfState = wf ? wf.state : '';
+    const wfPr = wf && Number.isInteger(wf.pr) && wf.pr > 0 ? wf.pr : null;
+    const wfKids = [];
+    if (!l || !l.rec || !wf) {
+      wfKids.push(S.ctx.chip(l && !l.rec ? 'Could not check' : 'Not checked', l && !l.rec ? 'bad' : 'quiet'));
+    } else if (wfState === 'missing') {
+      const b = button('Add the file', 'btn-primary', 'suite-wf-add', 'Add the workflow file', () => workflowDialog(c, false, b));
+      b.disabled = !admin || !!S.probe;
+      if (!admin) b.title = 'Only an admin adds the release suite workflow file.';
+      wfKids.push(S.ctx.chip('Not in this project', 'warn'), b);
+    } else if (wfState === 'outdated') {
+      const b = button('Update the file', 'btn-primary', 'suite-wf-update', 'Update the workflow file', () => workflowDialog(c, true, b));
+      b.disabled = !admin || !!S.probe;
+      if (!admin) b.title = 'Only an admin updates the release suite workflow file.';
+      wfKids.push(S.ctx.chip('Update ready', 'warn'), b);
+    } else if (wfState === 'in_pr' && wfPr !== null) {
+      const b = guarded(`suite-wf-merge:${repo}:${wfPr}`, 'spend', `Merge #${wfPr}`, `Click again to merge #${wfPr}`, 'suite-wf-merge', `Merge pull request #${wfPr}`, () => {
+        if (!admin || OUT || S.probe) return;
+        OUT = true; WF_ERR = null; draw();
+        post('suite-workflow-merge', [String(wfPr)], repo).then((r) => {
+          OUT = false;
+          if (!r.ok) { WF_ERR = { repo, text: r.said }; draw(); return; }
+          check(c, [], false);
+        }, () => {
+          OUT = false; WF_ERR = { repo, text: 'the host did not answer' }; draw();
+        });
+      });
+      b.classList.add('btn-primary');
+      b.disabled = !admin || OUT || !!S.probe;
+      if (!admin) b.title = 'Only an admin merges the workflow pull request.';
+      wfKids.push(S.ctx.chip(`In pull request #${wfPr}`, 'info'), b);
+    } else if (wfState === 'on_default') {
+      wfKids.push(S.ctx.chip('On main', 'ok'));
+    } else {
+      wfKids.push(S.ctx.chip('Could not check', 'bad'));
+    }
+    if (WF_ERR && WF_ERR.repo === repo) {
+      const no = h('div', 'rules-refused');
+      no.setAttribute('role', 'alert');
+      no.append(h('span', null, 'Not merged: '), S.ctx.textRows(WF_ERR.text, 'rules-suite-said', 'Copy the reply'));
+      wfKids.push(no);
+    }
+    el.append(childRow('suite-workflow', 'Workflow file', '.github/workflows/conveyor-suite.yml. It runs only when Conveyor starts it.', ...wfKids));
+    // 3. GitHub connection
+    const connKids = [];
+    if (l && l.rec) {
+      const needs = Array.isArray(l.rec.needs) ? l.rec.needs : [];
+      const actNeed = needs.find((x) => x.need === 'Actions enabled');
+      const logNeed = needs.find((x) => x.need === 'GitHub login');
+      if (actNeed) connKids.push(S.ctx.chip(actNeed.ok ? 'Actions on' : 'Actions off', actNeed.ok ? 'ok' : 'bad'));
+      if (logNeed) connKids.push(S.ctx.chip(logNeed.ok ? 'Login ready' : 'Login missing', logNeed.ok ? 'ok' : 'bad'));
+      const probe = l.rec.probe && typeof l.rec.probe === 'object' ? l.rec.probe : null;
+      if (probe && probe.state === 'passed') connKids.push(S.ctx.chip('Test job passed', 'ok'));
+      else if (probe && probe.state === 'running') connKids.push(S.ctx.chip('Test job running', 'info'));
+      else if (probe && probe.state === 'failed') {
+        connKids.push(S.ctx.chip('Test job failed', 'bad'));
+        const url = safeHref(probe.url);
+        if (url) {
+          const a = h('a', 'btn btn-quiet', 'Open job');
+          a.href = url; a.target = '_blank'; a.rel = 'noopener';
+          connKids.push(a);
+        }
+      }
+    } else if (l && !l.rec) {
+      connKids.push(S.ctx.chip('Check failed', 'bad'));
+    } else {
+      connKids.push(S.ctx.chip('Not checked', 'quiet'));
+    }
+    const checkBtn = button('Check now', 'btn-quiet', 'suite-check', 'Check GitHub Actions connection', () => check(c, []));
+    checkBtn.disabled = OUT || !!S.probe;
+    connKids.push(checkBtn);
+    if (l && !l.rec) {
+      const no = h('div', 'rules-refused');
+      no.setAttribute('role', 'alert');
+      no.append(h('span', null, 'The check did not run: '), S.ctx.textRows(l.error, 'rules-suite-said', 'Copy the reply'));
+      connKids.push(no);
+    }
+    el.append(childRow('suite-connection', 'GitHub connection', 'What Conveyor needs to start a run and read its result.', ...connKids));
   }
   function rulesSuite(el, c) {
     const h = S.ctx.h, now = kindOf(c), shown = drafting() ? 'ssh' : now;
     BUSY = OUT;
-    const slots = S.cores && typeof S.cores.slots === 'number' ? S.cores.slots : null;
-    const group = h('div', 'rules-suite-kinds');
-    group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Release suite runs on');
+    const sel = h('select', 'field board-select');
+    sel.dataset.act = 'suite-kind';
+    sel.setAttribute('aria-label', 'Release suite runs on');
     const pick = (k) => {
       if (k === shown) return;
+      if (typeof S.armed === 'string' && S.armed.startsWith('suite-wf-merge:')) S.armed = null;
+      WF_ERR = null;
       if (k === 'ssh') { DRAFT = { repo: S.d.repo, target: '', dir: '' }; draw(); return; }
       DRAFT = null;
       if (k === now) { draw(); return; }  // back to the saved choice from an ssh box picked and not saved
-      send('suite-machine', [k]);
+      send('suite-machine', k === 'actions' ? ['actions', '--machines', String(DEFAULT_MACHINES)] : [k]);
     };
-    GROUPS += 1;
-    const gname = `suite-kind-${GROUPS}`;
-    KINDS.forEach(([k, name, what]) => group.append(kindRadio(k, name, what(slots), shown, pick, gname)));
+    KINDS.forEach(([k, name]) => {
+      const o = h('option', null, name);
+      o.value = k; o.selected = k === shown;
+      sel.append(o);
+    });
+    sel.addEventListener('change', () => pick(sel.value));
     // An ssh box picked and not saved is a draft: the setup does not keep the row as shown while it is (onbConfirm).
-    group.dataset.draft = String(drafting());
-    el.append(row('suite', 'Release suite runs on', 'the machine a release\'s full suite runs on', group, fields(c, shown, now, slots)));
+    sel.dataset.draft = String(drafting());
+    const extra = shown === 'actions' || shown === 'local' ? null : fields(c, shown, now);
+    el.append(row('suite', 'Release suite runs on', 'Where a release runs the full test suite. A release waits until this place is ready. It never moves the suite to another place by itself.', sel, extra));
+    if (shown === 'actions' && !drafting()) actionsRows(el, c);
     again(c);
   }
-  // A devbox saved is checked when it is shown (its login is what the row needs), and again while the login is missing.
-  // Also asked by the Rules panel for a refresh that draws nothing, so the login retry does not wait on a redraw. Not for
+  // A devbox or GitHub Actions saved is checked when it is shown, and again while missing login or probe running.
+  // Also asked by the Rules panel for a refresh that draws nothing, so the retry does not wait on a redraw. Not for
   // the setup's probe draw (S.probe, rules-setup.js): that draw shows nothing.
   function again(c, quiet) {
-    const l = last(c);
-    if (kindOf(c) === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) {
+    const l = last(c), k = kindOf(c);
+    if (k === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) {
+      Promise.resolve().then(() => check(c, ['--no-create'], quiet));
+    } else if (k === 'actions' && !S.probe && !drafting() && !OUT && (!l || (l.rec && l.rec.probe && l.rec.probe.state === 'running' && Date.now() - l.at > AGAIN))) {
       Promise.resolve().then(() => check(c, ['--no-create'], quiet));
     }
   }
   // What the chosen machine shows under the choices: its texts or fields, the buttons and the last check's lines.
-  function fields(c, shown, now, slots) {
+  function fields(c, shown, now) {
     const h = S.ctx.h, box = h('div', 'rules-suite');
     let off = false;
-    if (shown === 'local') box.append(h('p', 'board-from', `The suite runs here, as now. Its test files share the ${slots === null ? '' : `${slots} `}test slots with the cards.`));
     if (shown === 'devbox') off = devbox(box, c);
     if (shown === 'ssh') ssh(box, c);
     const go = button('Check the box', 'btn-quiet', 'suite-check', 'Check the release suite machine', () => check(c, []));
     // Off in the setup's preview of a machine not saved (S.probe, rules-setup.js): the check reads the saved machine.
-    go.disabled = OUT || off || shown !== now || shown === 'local' || drafting() || !!S.probe;
+    go.disabled = OUT || off || shown !== now || drafting() || !!S.probe;
     const back = shown === 'devbox' ? button('Use this machine', 'btn-quiet', 'suite-use-local', 'Run the release suite on this machine', () => send('suite-machine', ['local'])) : null;
-    if (shown !== 'local') box.append(go);
+    box.append(go);
     if (back) box.append(back);
     const out = lines(c);
     if (out && shown === now) box.append(out);
@@ -493,7 +654,7 @@
     rulesBuildPrompt(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber } = shared);
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded } = shared);
     // The suite machine's kinds and its control: the Presets editor's rows and preview.
     return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, TESTSKIPBAD, SOLOBAD, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
