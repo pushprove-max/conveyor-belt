@@ -74,7 +74,7 @@
   const AREA = /^[A-Za-z0-9._/-]{1,60}$/;  // the name after the pack's area prefix, as dashboard_server.py's RULE takes it
   const KIND = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;  // a finding kind the judge always accepts, as dashboard_server.py's KIND takes it
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a role's model, as dashboard_server.py's MODEL takes it
-  const KINDS_MAX = 20;   // the kinds one `judge always` takes (dashboard_server.py)
+  const KINDS_MAX = 20;   // the kinds one `judge always` takes (dashboard_server_base.py)
   const RELEASE_MAX = 50; // the issues one release takes (dashboard_server.py)
   // The standing kinds of routine yes (the pack's auto.standing, conveyor/lib/standing.sh): key, name, what it does.
   const STANDING = [

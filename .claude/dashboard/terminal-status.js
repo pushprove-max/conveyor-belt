@@ -362,91 +362,18 @@
   const baseTitle = document.title;
 
   const rules = window.CT_NOTIFY_RULES;
+  const push = () => window.CT_PUSH;
   const seen = new Set();
   let previous;
   let lastMessage;
   let notify;
   let sendAlert;
-  let pushKeyBytes = null;
-  let pushKeyError = '';
   let pushSub = null;
-  let lastViewing = { endpoint: '', sessionId: null, at: 0 };
-
-  function hasPushManager() {
-    return Boolean(window.pushManager
-      && typeof window.pushManager.subscribe === 'function'
-      && typeof window.pushManager.getSubscription === 'function');
-  }
-
-  function decodeVapidKey(base64String) {
-    const pad = '='.repeat((4 - (base64String.length % 4)) % 4);
-    const raw = window.atob((base64String + pad).replace(/-/g, '+').replace(/_/g, '/'));
-    const out = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
-    return out;
-  }
-
-  async function readPushReply(res) {
-    let text = '';
-    let data = null;
-    if (typeof res.text === 'function') {
-      text = await res.text();
-      if (text) {
-        try { data = JSON.parse(text); } catch { data = null; }
-      }
-    } else if (typeof res.json === 'function') {
-      try { data = await res.json(); } catch { data = null; }
-    }
-    return { ok: Boolean(res.ok), status: res.status || 0, data, text };
-  }
-
-  async function postPush(path, body, opts) {
-    const res = await window.fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      ...(opts || {}),
-    });
-    return readPushReply(res);
-  }
-
-  function pushReplyReason(reply) {
-    return reply?.data?.message || reply?.text || `HTTP ${reply?.status || 0}`;
-  }
-
-  async function loadPushKey() {
-    if (!hasPushManager() || typeof window.fetch !== 'function') return null;
-    if (pushKeyBytes) return pushKeyBytes;
-    try {
-      const reply = await readPushReply(await window.fetch('/api/push/key'));
-      if (!reply.ok || !reply.data?.publicKey) {
-        pushKeyError = reply.text || `HTTP ${reply.status}`;
-        return null;
-      }
-      pushKeyBytes = decodeVapidKey(reply.data.publicKey);
-      pushKeyError = '';
-      return pushKeyBytes;
-    } catch (err) {
-      pushKeyError = err?.message || 'request failed';
-      return null;
-    }
-  }
 
   async function hydratePushSub() {
-    if (!hasPushManager()) return null;
+    if (!push().hasPushManager()) return null;
     try { pushSub = await window.pushManager.getSubscription(); } catch { pushSub = null; }
     return pushSub;
-  }
-
-  function reportViewing(sessionId, keepalive = false) {
-    if (!pushSub?.endpoint || typeof window.fetch !== 'function') return;
-    const sid = sessionId || null;
-    const now = Date.now();
-    if (!keepalive && sid === lastViewing.sessionId && pushSub.endpoint === lastViewing.endpoint
-        && (!sid || now - lastViewing.at < 5000)) return;
-    lastViewing = { endpoint: pushSub.endpoint, sessionId: sid, at: now };
-    Promise.resolve(postPush('/api/push/viewing', { endpoint: pushSub.endpoint, sessionId: sid },
-      keepalive ? { keepalive: true } : undefined)).catch(() => {});
   }
 
   function initAlerts(activateSession, showNotice) {
@@ -495,8 +422,8 @@
     }
 
     async function subscribeFromClick(prefs) {
-      const vapidKey = pushKeyBytes || await loadPushKey();
-      if (!vapidKey) return showNotice('Could not read push key from the Board. ' + (pushKeyError || 'unavailable'));
+      const vapidKey = push().keyBytes() || await push().loadPushKey();
+      if (!vapidKey) return showNotice('Could not read push key from the Board. ' + (push().keyError() || 'unavailable'));
       let sub;
       try {
         sub = await window.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });
@@ -508,13 +435,13 @@
         return showNotice('Could not subscribe to push notifications. Invalid subscription returned.');
       }
       try {
-        const reply = await postPush('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
-        if (!reply.ok) return showNotice('Could not save push subscription on the Board. ' + pushReplyReason(reply));
+        const reply = await push().post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
+        if (!reply.ok) return showNotice('Could not save push subscription on the Board. ' + push().replyReason(reply));
       } catch (err) {
         return showNotice('Could not save push subscription on the Board. ' + (err?.message || 'request failed'));
       }
       pushSub = sub;
-      lastViewing = { endpoint: '', sessionId: null, at: 0 };
+      push().resetViewing();
     }
 
     async function syncOrUnsubscribe(prefs) {
@@ -523,8 +450,8 @@
       const anyOn = prefs.enabled && (prefs.events.needs || prefs.events.suite || prefs.events.idle || prefs.events.terminal);
       if (anyOn) {
         try {
-          const reply = await postPush('/api/push/prefs', { endpoint: sub.endpoint, prefs });
-          if (!reply.ok) showNotice('Could not update push settings. ' + pushReplyReason(reply));
+          const reply = await push().post('/api/push/prefs', { endpoint: sub.endpoint, prefs });
+          if (!reply.ok) showNotice('Could not update push settings. ' + push().replyReason(reply));
         } catch (err) {
           showNotice('Could not update push settings. ' + (err?.message || 'request failed'));
         }
@@ -541,38 +468,38 @@
       }
       if (sub.endpoint) {
         try {
-          const reply = await postPush('/api/push/unsubscribe', { endpoint: sub.endpoint });
-          if (!reply.ok) errors.push('Could not remove push subscription on the Board. ' + pushReplyReason(reply));
+          const reply = await push().post('/api/push/unsubscribe', { endpoint: sub.endpoint });
+          if (!reply.ok) errors.push('Could not remove push subscription on the Board. ' + push().replyReason(reply));
         } catch (err) {
           errors.push('Could not remove push subscription on the Board. ' + (err?.message || 'request failed'));
         }
       }
       pushSub = null;
-      lastViewing = { endpoint: '', sessionId: null, at: 0 };
+      push().resetViewing();
       if (errors.length) showNotice(errors.join(' '));
     }
 
     refresh();
-    if (hasPushManager()) {
-      loadPushKey();
+    if (push().hasPushManager()) {
+      push().loadPushKey();
       hydratePushSub();
       if (!embedded) {
         document.addEventListener('visibilitychange', () => {
-          if (document.hidden && lastViewing.sessionId) reportViewing(null, true);
+          if (document.hidden && push().hasViewing()) push().reportViewing(pushSub, null, true);
         });
         window.addEventListener('pagehide', () => {
-          if (lastViewing.sessionId) reportViewing(null, true);
+          if (push().hasViewing()) push().reportViewing(pushSub, null, true);
         });
       }
     }
     window.addEventListener('storage', ev => {
       if (ev.key === key || ev.key === null) {
         refresh();
-        if (hasPushManager()) hydratePushSub();
+        if (push().hasPushManager()) hydratePushSub();
       }
     });
     button.addEventListener('click', async () => {
-      const usePush = hasPushManager();
+      const usePush = push().hasPushManager();
       let next;
       let on;
       if (usePush) {
@@ -620,9 +547,9 @@
       if (usePush) {
         if (pushSub?.endpoint) {
           try {
-            const reply = await postPush('/api/push/prefs', { endpoint: pushSub.endpoint, prefs: next });
+            const reply = await push().post('/api/push/prefs', { endpoint: pushSub.endpoint, prefs: next });
             if (reply.status === 404) await subscribeFromClick(next);
-            else if (!reply.ok) showNotice('Could not update push settings. ' + pushReplyReason(reply));
+            else if (!reply.ok) showNotice('Could not update push settings. ' + push().replyReason(reply));
           } catch (err) {
             showNotice('Could not update push settings. ' + (err?.message || 'request failed'));
           }
@@ -668,7 +595,7 @@
     const title = count ? `(${count} waiting) ${baseTitle}` : baseTitle;
     if (document.title !== title) document.title = title;
     const active = !document.hidden && document.hasFocus() ? state.activeId : null;
-    reportViewing(active);
+    push().reportViewing(pushSub, active);
     rules.rearmTerminalSeen(waitingSessions, seen);
     const events = rules.terminalDiff(previous, waitingSessions, notify, seen, active);
     previous = state.unlocked ? waitingSessions : null;

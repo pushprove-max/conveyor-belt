@@ -6150,6 +6150,100 @@ test('Terminal Alerts defers localStorage write until pushManager subscribe and 
   } finally { close(); }
 });
 
+// Bug it catches (F1, F2, F3, F4): terminal-status.js drifting onto a local push helper copy, changing Terminal
+// key-read wording, or adding page-hide viewing listeners when embedded.
+test('Terminal delegates push helpers to CT_PUSH, keeps its own key-read wording, and skips page-hide reports when embedded', async () => {
+  const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+  const sub = {
+    endpoint: 'https://push.example/term-shared',
+    toJSON: () => ({ endpoint: 'https://push.example/term-shared', keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+    unsubscribe: async () => true,
+  };
+  let keyFail = true;
+  let saveFail = true;
+  const { close, button, w, doc } = await alertsPage(undefined);
+  try {
+    w.pushManager = { getSubscription: async () => null, subscribe: async () => sub };
+    const origFetch = w.fetch;
+    w.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === '/api/push/key') {
+        return keyFail
+          ? { ok: false, status: 503, text: async () => 'key unavailable' }
+          : { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+      }
+      if (u === '/api/push/subscribe' && saveFail) {
+        return { ok: false, status: 500, text: async () => 'save exploded' };
+      }
+      if (u.startsWith('/api/push/')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      return origFetch(url, init);
+    };
+    const seen = { loadPushKey: 0, post: [], replyReason: 0, reportViewing: [] };
+    for (const name of ['loadPushKey', 'post', 'replyReason', 'reportViewing']) {
+      const orig = w.CT_PUSH[name];
+      w.CT_PUSH[name] = (...args) => {
+        if (name === 'post') seen.post.push(args[0]);
+        else if (name === 'reportViewing') seen.reportViewing.push([args[1], Boolean(args[2])]);
+        else seen[name] += 1;
+        return orig(...args);
+      };
+    }
+    installNotifyStub(w, 'granted');
+    button.click();
+    await settle();
+    assert.ok(seen.loadPushKey >= 1, 'Terminal must load push key via CT_PUSH.loadPushKey');
+    assert.equal(doc.getElementById('term-notice-text').textContent, 'Could not read push key from the Board. key unavailable');
+
+    keyFail = false;
+    button.click();
+    await settle();
+    button.click();
+    await settle();
+    assert.ok(seen.post.includes('/api/push/subscribe'), 'Terminal must POST subscribe via CT_PUSH.post');
+    assert.ok(seen.replyReason >= 1, 'Terminal must format error reason via CT_PUSH.replyReason');
+    assert.match(doc.getElementById('term-notice-text').textContent, /save exploded/);
+
+    saveFail = false;
+    button.click();
+    await settle();
+    button.click();
+    await settle();
+    doc.hasFocus = () => true;
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    assert.ok(seen.reportViewing.length >= 1, 'Terminal must report viewed session via CT_PUSH.reportViewing');
+  } finally { close(); }
+
+  // Embedded Terminal with pushManager present at boot must not register visibilitychange or pagehide viewing reports.
+  const embeddedReports = [];
+  const full = makeLastSessionFetch(() => [{ id: 'a', agentState: 'working' }]);
+  const emb = await bootTerminalPage({
+    setup(win) {
+      captureActivityTimer(win);
+      Object.defineProperty(win, 'self', { configurable: true, value: {} });
+      Object.defineProperty(win, 'parent', { configurable: true, value: { postMessage() {} } });
+      win.pushManager = { getSubscription: async () => sub, subscribe: async () => sub };
+      installNotifyStub(win, 'granted');
+      win.focus = () => {};
+    },
+    fetchHandler(url, init) {
+      if (String(url) === '/api/push/key') return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) });
+      if (String(url).startsWith('/api/push/')) return Promise.resolve({ ok: true, status: 200, text: async () => '{}' });
+      return full(url, init);
+    },
+  });
+  try {
+    emb.w.CT_PUSH.reportViewing(sub, 'a');
+    assert.equal(emb.w.CT_PUSH.hasViewing(), true);
+    const orig = emb.w.CT_PUSH.reportViewing;
+    emb.w.CT_PUSH.reportViewing = (...args) => { embeddedReports.push(args); return orig(...args); };
+    Object.defineProperty(emb.doc, 'hidden', { configurable: true, value: true });
+    emb.doc.dispatchEvent(new emb.w.Event('visibilitychange'));
+    emb.w.dispatchEvent(new emb.w.Event('pagehide'));
+    assert.deepEqual(embeddedReports, [], 'embedded Terminal must not add page-hide/visibilitychange viewing reports');
+  } finally { emb.close(); }
+});
+
 function captureActivityTimer(w) {
   w.setInterval = (fn, ms) => {
     w.activityTimer = { fn, ms };

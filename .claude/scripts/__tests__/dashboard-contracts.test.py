@@ -11,6 +11,7 @@ namespace."""
 import importlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -340,6 +341,35 @@ class DependsMaxContract(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, f'app.js load failed: {proc.stderr}')
         browser_max = json.loads(proc.stdout)
         self.assertEqual(browser_max, dh.ds.DEPENDS_MAX)
+
+
+def _read_kinds_max(source):
+    code = re.sub(r'/\*.*?\*/', '', source, flags=re.DOTALL)
+    code = re.sub(r'//[^\n]*', '', code)
+    matches = re.findall(r'\b(?:const|let|var)\s+KINDS_MAX\s*=\s*([^\s;,]+)', code)
+    if len(matches) != 1:
+        raise AssertionError(f'expected exactly 1 KINDS_MAX definition in panels/rules.js, found {len(matches)}: {matches!r}')
+    raw = matches[0]
+    if not raw.isdigit():
+        raise AssertionError(f'expected integer KINDS_MAX in panels/rules.js, got {raw!r}')
+    return int(raw)
+
+
+class KindsMaxContract(unittest.TestCase):
+    # Bug it catches (F5): browser KINDS_MAX in panels/rules.js drifted from server KINDS_MAX in
+    # dashboard_server_base.py, was removed or duplicated, or kept a stale comment naming dashboard_server.py.
+    def test_browser_kinds_max_matches_server(self):
+        rules_js = os.path.join(ROOT, '.claude', 'dashboard', 'panels', 'rules.js')
+        with open(rules_js, encoding='utf-8') as fh:
+            source = fh.read()
+        self.assertEqual(_read_kinds_max(source), dh.ds.KINDS_MAX)
+        self.assertEqual(dh.ds.KINDS_MAX, 20)
+        line = next(ln for ln in source.splitlines() if re.search(r'\bconst\s+KINDS_MAX\b', ln))
+        self.assertIn('dashboard_server_base.py', line)
+        with self.assertRaises(AssertionError):
+            _read_kinds_max('const OTHER = 1;')
+        with self.assertRaises(AssertionError):
+            _read_kinds_max('const KINDS_MAX = 20;\nconst KINDS_MAX = 20;')
 
 
 if __name__ == '__main__':

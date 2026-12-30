@@ -619,3 +619,73 @@ test('sendTest unsubscribes browser on service 410 and labels Board 404 separate
   await settle();
   assert.equal(stub.created.length, 1, 'local Notification resumes once dead push subscription is unsubscribed');
 });
+
+// Bug it catches (F1, F2, F3, F4): ct-notify.js drifting onto a local push helper copy or changing Board key-read wording.
+test('Board delegates push key, POST, reason, and viewing calls to CT_PUSH and keeps its own key-read wording', async () => {
+  const w = v2();
+  installNotifyStub(w, 'granted');
+  let keyFail = true;
+  let saveFail = true;
+  const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+  const sub = {
+    endpoint: 'https://push.example/board-shared',
+    toJSON: () => ({ endpoint: 'https://push.example/board-shared', keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+    unsubscribe: async () => true,
+  };
+  w.pushManager = {
+    getSubscription: async () => null,
+    subscribe: async () => sub,
+  };
+  w.fetch = async (url) => {
+    const u = String(url);
+    if (u === '/api/push/key') {
+      return keyFail
+        ? { ok: false, status: 503, text: async () => 'key unavailable' }
+        : { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+    }
+    if (u === '/api/push/subscribe' && saveFail) {
+      return { ok: false, status: 500, text: async () => 'save exploded' };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  const seen = { loadPushKey: 0, post: [], replyReason: 0, reportViewing: [] };
+  for (const name of ['loadPushKey', 'post', 'replyReason', 'reportViewing']) {
+    const orig = w.CT_PUSH[name];
+    w.CT_PUSH[name] = (...args) => {
+      if (name === 'post') seen.post.push(args[0]);
+      else if (name === 'reportViewing') seen.reportViewing.push([args[1], Boolean(args[2])]);
+      else seen[name] += 1;
+      return orig(...args);
+    };
+  }
+
+  $(w, '#customize-open').click();
+  await settle();
+  const enabled = $(w, '#notify-enabled');
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(seen.loadPushKey >= 1, 'Board must load push key via CT_PUSH.loadPushKey');
+  assert.equal($(w, '#notify-hint').textContent, 'Could not read push key from the Board: key unavailable');
+
+  keyFail = false;
+  $(w, '#notify-enabled').checked = false;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  $(w, '#notify-enabled').checked = true;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.ok(seen.post.includes('/api/push/subscribe'), 'Board must POST subscribe via CT_PUSH.post');
+  assert.ok(seen.replyReason >= 1, 'Board must format error reason via CT_PUSH.replyReason');
+  assert.match($(w, '#notify-hint').textContent, /save exploded/);
+
+  saveFail = false;
+  $(w, '#notify-enabled').checked = false;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  $(w, '#notify-enabled').checked = true;
+  $(w, '#notify-enabled').dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  w.CT_NOTIFY.onTerminalSessions([{ id: 'sess-1' }], 'sess-1');
+  assert.deepEqual(seen.reportViewing.at(-1), ['sess-1', false], 'Board must report viewed session via CT_PUSH.reportViewing');
+});
