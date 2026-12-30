@@ -202,6 +202,8 @@ EOF'
 }
 
 # A refused fix needs the retry brief even when the last session is still warm. Check the stored fix line too.
+# Bug: an API-retried warm fix whose retryid() resumed s-warm after ctx became null and then hit fixlost() recorded
+# fixResumeMiss "ctx" instead of "empty-reply".
 t_fixapiresume() {
   setup '[]'
   tune '.tunables.apiPause = 0'
@@ -215,8 +217,18 @@ t_fixapiresume() {
   [ "$(cat "$STUB/stop-marker")" = warm ] || fail "a stopped fix retry would count the build again"
   [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-warm"* ]] && grep -q "^Your session was cut off" "$STUB/retry" &&
     [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(sed -n 3p "$STUB/sessions") != *--resume* ]] &&
-    jq -e '.resumed == 1 and .resumeLost' "$T/$CASE/line" >/dev/null ||
-    fail "refused fix did not resume with the retry brief: $(cat "$STUB/sessions" "$T/$CASE/line")"
+    jq -e '.resumed == 1 and .resumeLost and .fixSession == "lost" and .fixResumeMiss == "empty-reply"' "$T/$CASE/line" >/dev/null ||
+    fail "refused fix did not resume with the retry brief or record empty-reply miss: $(cat "$STUB/sessions" "$T/$CASE/line")"
+}
+
+# Bug: an API-retried warm fix whose retryid() resumed s-warm after ctx became null recorded fixSession "lost" and
+# fixResumeMiss "ctx" instead of "resume" with no miss reason.
+t_fixapiresumeok() {
+  fsrefused '{type:"assistant",session_id:"s-warm",message:{model:"m"}},
+    {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' ''
+  [ "$(grep -c -- "--resume s-warm" "$STUB/sessions")" = 2 ] &&
+    jq -e '.resumed == 1 and .resumedFix and .fixSession == "resume" and (.fixResumeMiss == null)' "$T/$CASE/line" >/dev/null ||
+    fail "API-retried warm fix that resumed s-warm did not record fixSession resume without fixResumeMiss: $(cat "$STUB/sessions" "$T/$CASE/line")"
 }
 
 # Bug it catches: with `control fix-session fresh`, a review fix still resumed the card's warm build session, or its

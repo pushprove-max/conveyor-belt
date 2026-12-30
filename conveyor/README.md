@@ -887,8 +887,9 @@ to `guardSec` once, even if several issues wait. Time between samples while the 
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),
-only when both ran on the same model. For each, the last session must have ended 280
-seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
+only when both ran on the same model. A Claude or Antigravity fix session may continue for up to 30 minutes after the
+last session ended; OpenCode fixes, Claude keep-warm pings and extra P2 rounds must have ended 280 seconds ago or less.
+Each also requires a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
 its own part of the prompt: What the review will check (when on), the earlier attempts at the issue, the fix
 instructions and the findings. It does not get the card's
 brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since

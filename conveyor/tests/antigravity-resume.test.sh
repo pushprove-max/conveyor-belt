@@ -298,3 +298,93 @@ EOF
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'rc=0 left=1.3' ] \
     || fail "usdstop() after resumed agy fix did not leave \$1.30 of \$4 (double-counted first session): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug: antigravity fixes fell through to FIXRESUMEAGE=280 on launch (losing warm sessions after lint/test/review),
+# or resumed past 1800s, with .p2warm, without launch, or when compacted/ctx/model/account guards should reject.
+t_agylaunchwindow() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'w=$T/$CASE/w
+    unset EPOCHSECONDS
+    EPOCHSECONDS=10000
+    now=$EPOCHSECONDS
+    ok=$(jq -cn --argjson e "$now" "{id:\"cv-1\",agent:\"antigravity\",end:\$e,ctx:119999,model:\"gem-1\",account:\"\",step:\"build\"}")
+    chk() {
+      printf "%s\n" "$2" > "$w.claudelast"
+      rm -f "$w.p2warm"; [ -z "${6:-}" ] || : > "$w.p2warm"
+      printf "%s=[%s]\n" "$1" "$(fixresume "$w" "${3:-gem-1}" "${4:-}" antigravity "" "" "${5-launch}")"
+    }
+    chk age281 "$(jq -c ".end -= 281" <<<"$ok")"
+    chk age1799 "$(jq -c ".end -= 1799" <<<"$ok")"
+    chk age1800 "$(jq -c ".end -= 1800" <<<"$ok")"
+    chk age1801 "$(jq -c ".end -= 1801" <<<"$ok")"
+    chk p2warm "$(jq -c ".end -= 281" <<<"$ok")" "" "" launch 1
+    chk nolaunch "$(jq -c ".end -= 281" <<<"$ok")" "" "" ""
+    chk compacted "$(jq -c ".end -= 281 | .compacted = true" <<<"$ok")"
+    chk ctx120k "$(jq -c ".end -= 281 | .ctx = 120000" <<<"$ok")"
+    chk model "$(jq -c ".end -= 281" <<<"$ok")" gem-2
+    chk account "$(jq -c ".end -= 281" <<<"$ok")" gem-1 other'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' \
+    'age281=[cv-1]' 'age1799=[cv-1]' 'age1800=[cv-1]' 'age1801=[]' 'p2warm=[]' \
+    'nolaunch=[]' 'compacted=[]' 'ctx120k=[]' 'model=[]' 'account=[]')" ] \
+    || fail "antigravity launch fixresume() window/guards wrong (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: when session1() fell back to fixSession "lost", no fixResumeMiss reason was recorded (or a resumed/fresh fix
+# carried one), hiding why fixes restarted cold.
+t_fixresumemiss() {
+  agywarm
+  G=$STUB sandboxstubs
+  fx_in '
+    base=$(jq -cn --argjson e "$EPOCHSECONDS" "{id:\"cv-1\",agent:\"antigravity\",end:\$e,ctx:60000,model:\"gem-1\",account:\"\",step:\"build\"}")
+    run1() {
+      printf "%s\n" "$2" > "$FXWT.claudelast"
+      [ -n "$2" ] || rm -f "$FXWT.claudelast"
+      line=$(session1 "$FXWT" "the fix brief" fix fix) || exit 6
+      printf "%s=%s\n" "$1" "$(jq -c "[.fixSession, .fixResumeMiss // null, .resumeLost // null]" <<<"$line")"
+    }
+    run1 age "$(jq -c ".end -= 1801" <<<"$base")"
+    run1 ctx "$(jq -c ".ctx = 120000" <<<"$base")"
+    run1 compacted "$(jq -c ".compacted = true" <<<"$base")"
+    run1 model "$(jq -c ".model = \"gem-2\"" <<<"$base")"
+    run1 account "$(jq -c ".account = \"other\"" <<<"$base")"
+    run1 agent "$(jq -c ".agent = \"codex\"" <<<"$base")"
+    run1 missing ""
+    # Resumed fix hits error of no turns -> fixlost() -> fresh try records empty-reply.
+    session1 "$FXWT" brief build > /dev/null || exit 4
+    bid=$(jq -r .id "$FXWT.claudelast")
+    nxt=$(( $(wc -l < "$STUB/calls") + 1 ))
+    echo "echo '\''{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"conversation $bid not found\"}}'\''; exit 1" > "$STUB/agy-$nxt"
+    echo "empty-reply=$(session1 "$FXWT" "the fix brief" fix fix 2>/dev/null | jq -c "[.fixSession, .fixResumeMiss // null, .resumeLost // null]")"
+    # Happy path: resumed fix omits fixResumeMiss.
+    echo "resume=$(session1 "$FXWT" "the fix brief" fix fix | jq -c "[.fixSession, .fixResumeMiss // null]")"
+    # Fresh rule omits fixResumeMiss.
+    jq -c ".fixSession = \"fresh\"" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+    echo "fresh=$(session1 "$FXWT" "the fix brief" fix fix | jq -c "[.fixSession, .fixResumeMiss // null]")"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' \
+    'age=["lost","age",null]' 'ctx=["lost","ctx",null]' 'compacted=["lost","compacted",null]' \
+    'model=["lost","model",null]' 'account=["lost","account",null]' 'agent=["lost","agent",null]' \
+    'missing=["lost","missing",null]' 'empty-reply=["lost","empty-reply",true]' \
+    'resume=["resume",null]' 'fresh=["fresh",null]')" ] \
+    || fail "fixResumeMiss from agy session1() wrong (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Verify Claude tools mismatch through session1() on the same fixture.
+  fx_in 'jq -c ".fixSession = \"resume\" | .fix = {cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+    s=$(seat fix) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || exit 4
+    { read -r model; read -r dir; read -r _; } <<<"$r"
+    jq -cn --arg m "$model" --arg d "$dir" --argjson t "$(cltools "$FXWT")" --argjson e "$EPOCHSECONDS" \
+      "{id:\"s-warm\",agent:\"claude\",model:\$m,account:\$d,end:\$e,ctx:1,step:\"build\"} + (\$t | .disallowed = \"other\")" > "$FXWT.claudelast"
+    session1 "$FXWT" "the fix brief" fix fix | jq -c "[.fixSession, .fixResumeMiss // null]"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '["lost","tools"]' ] \
+    || fail "fixResumeMiss tools mismatch from Claude session1() wrong (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: APIFOLD dropped the first try's fixResumeMiss when an API retry ran fresh and wrote no reason of its own.
+t_fixresumemissfold() {
+  agywarm
+  G=$STUB sandboxstubs
+  echo 'echo "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}"; exit 1' > "$STUB/agy-1"
+  fx_in 'jq -cn --argjson e "$((EPOCHSECONDS - 1801))" "{id:\"cv-1\",agent:\"antigravity\",end:\$e,ctx:60000,model:\"gem-1\",account:\"\",step:\"build\"}" > "$FXWT.claudelast"
+    session "$FXWT" "the fix brief" fix fix'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls")" = 2 ] && ! grep -q -- '--conversation' "$STUB/calls" \
+    && [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.fixSession, .fixResumeMiss // null]')" = '["lost","age"]' ] \
+    || fail "APIFOLD did not carry fixResumeMiss from refused try (exit $RC): $(cat "$STUB/calls") / $(cat "$T/$CASE/run.out")"
+}

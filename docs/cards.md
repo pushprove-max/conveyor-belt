@@ -1239,13 +1239,13 @@ A review after a fix gets the findings that the fix was told to fix and the find
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined
 findings again only with a new, concrete reason.
 
-A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) for up to 30 minutes after it ends, even if the prompt cache has expired. With the rule Fix session at `fresh`
+A Claude or Antigravity fix session for review findings or for failed tests continues the card's last session
+(`claude --resume` or `agy --conversation`) for up to 30 minutes after it ends, even if the prompt cache has expired. With the rule Fix session at `fresh`
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
 starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
 with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
 Claude keep-warm requests and extra P2 rounds still require a session that ended at most 280 seconds ago.
-OpenCode and Antigravity fixes have the same 280-second limit.
+OpenCode fixes have the same 280-second limit.
 When the API refuses a continued Claude or Codex fix, Conveyor can retry it on the same session.
 A Codex fix can continue a thread that ended up to 1,800 seconds ago by default. Set the limit in the pack's
 `tunables.codexResumeAge`. The session must have run on the same CLI, model and account as the fix and had a context
@@ -1256,6 +1256,8 @@ when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
 brief as a new session. Its line in the card's steps shows `resumedFix: true`. The line of each fix for review
 findings or failed tests shows `fixSession`: `resume`, `fresh`, or `lost` when no session was there to continue.
+When `fixSession` is `lost`, `fixResumeMiss` names why: `missing`, `agent`, `model`, `account`, `age`, `ctx`,
+`compacted`, `tools`, or `empty-reply`.
 A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat, with
 either value of Fix session. These
 are the fixes for the project's checks, lint, the persisted-contract check, a change with no linked test,

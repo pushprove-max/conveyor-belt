@@ -80,7 +80,7 @@ GOOD = [
     line("blocked", "blocked", hidden={"commit": "a" * 40, "patchId": None, "files": [{"path": "t/h.test.sh", "rc": 1, "seconds": 2}], "pass": False, "seen": True}),
     line("start", of="build", answerAt=ANSWER),
     line("build", willcheckLockSec=1.25, willcheckSec=2.5, buildPrompt="lean"),
-    line("fix", willcheckSec=1, fixSession="fresh"),
+    line("fix", willcheckSec=1, fixSession="lost", fixResumeMiss="age"),
     line("start", of="test", before="review"),
     line("test", "fail", reused=False, brokeMain="c0", skipped="owner", checks=True, ended="failed", before="review",
          refused="refused full run: x", wait=1, slotWait=None, run=2, slotsFree=0, carried=[], partial=[], ran=["a"],
@@ -216,7 +216,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn -hidden",
     "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
     "filed": "-asked -followups -outside",
-    "fix": "-fixSession -willcheckSec",
+    "fix": "-fixResumeMiss -fixSession -willcheckSec",
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
     "landed": "-diff -rollout -testedits -waitSec -passedOn",
     "lint": "-lint.gate",
@@ -244,13 +244,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix", "now", "codexCorrection",
-           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing"}
+           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "now", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
+            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "fixResumeMiss", "buildPrompt", "hidden",
             "timedOut", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection"}
 
 

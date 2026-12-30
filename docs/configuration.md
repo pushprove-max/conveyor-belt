@@ -2432,7 +2432,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   findings ([Cards](cards.md)).
   `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
   card records shows the value it ran with as `fixSession`: `resume`, `fresh`, or `lost` when no session was there to
-  resume. `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
+  resume (with `fixResumeMiss` naming why). `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
 - `buildPrompt`: the card rules each builder gets, `full` (all rules) or `lean` (short rules).
   A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
   sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),

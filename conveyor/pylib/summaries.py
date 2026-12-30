@@ -49,7 +49,7 @@ CREATE INDEX ended_issue ON ended(issue);
 CREATE TABLE invalid(src TEXT,card TEXT,why TEXT,PRIMARY KEY(src,card)) WITHOUT ROWID
 """
 SCHEMA_VERSION = hashlib.sha256(SCHEMA.encode()).hexdigest()
-RULE_VERSION = 11
+RULE_VERSION = 12
 PRICE_SCRIPT = Path(__file__).resolve().parents[2] / ".claude/scripts/dashboard_limit_pricing.py"
 PRICE_LOCK = threading.RLock()
 
