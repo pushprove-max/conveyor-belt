@@ -861,3 +861,74 @@ test('multi-repo Push/Suite clicks clear conflicting ?project=, steer to ev.repo
   await settle();
   assert.equal(focused, 1, 'Plan notification onclick calls DASH_FOCUS.focusWindow()');
 });
+
+// Bug it catches (#4637): Preferences keeps the 6-step .local cert guide when GET /api/remote reports Tailscale active,
+// or fails to open CT_ACCOUNT on the remote tab when Set up on iPhone is clicked.
+test('Preferences replaces .local cert guide with Set up on iPhone when /api/remote reports enabled', async () => {
+  const w = v2({ list: [], width: 390 });
+  const opened = [];
+  w.CT_ACCOUNT = { ...w.CT_ACCOUNT, open: (from, tab) => opened.push({ id: from && from.id, tab }) };
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: true, origin: 'https://studio.example.ts.net' }) };
+  installNotifyStub(w, 'denied');
+  $(w, '#customize-open').click();
+  await settle();
+
+  const btn = $(w, '#iphone-remote-setup');
+  assert.ok(btn, 'Set up on iPhone button renders when GET /api/remote reports enabled');
+  assert.equal($(w, '#iphone-cert'), null, '.local certificate link is replaced');
+  assert.equal($(w, '.notify-iphone-steps'), null, '.local 6-step list is replaced');
+  btn.click();
+  assert.deepEqual(opened, [{ id: 'iphone-remote-setup', tab: 'remote' }]);
+});
+
+// Bug it catches (#4637): on a *.ts.net origin, Preferences waits on or unnecessarily calls /api/remote before showing
+// the Set up on iPhone shortcut.
+test('Preferences shows Set up on iPhone on *.ts.net without fetching /api/remote', async () => {
+  let remoteFetches = 0;
+  const wTs = v2({ list: [], width: 390, origin: 'https://studio.example.ts.net' });
+  const origFetch = wTs.fetch;
+  wTs.fetch = (u, opt) => {
+    if (u === '/api/remote') remoteFetches += 1;
+    return origFetch(u, opt);
+  };
+  const openedTs = [];
+  wTs.CT_ACCOUNT = { ...wTs.CT_ACCOUNT, open: (from, tab) => openedTs.push({ id: from && from.id, tab }) };
+  $(wTs, '#customize-open').click();
+  await settle();
+  assert.equal(remoteFetches, 0, '*.ts.net host does not need to probe /api/remote');
+  assert.ok($(wTs, '#iphone-remote-setup'));
+  $(wTs, '#iphone-remote-setup').click();
+  assert.deepEqual(openedTs, [{ id: 'iphone-remote-setup', tab: 'remote' }]);
+});
+
+// Bug it catches (#4637): probeRemote() leaves remoteEnabled stuck true after /api/remote flips to enabled: false.
+test('Preferences restores .local cert guide when /api/remote switches to enabled: false', async () => {
+  const w = v2({ list: [], width: 390 });
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: true }) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.ok($(w, '#iphone-remote-setup'), 'starts in Tailscale mode');
+
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: false }) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.equal($(w, '#iphone-remote-setup'), null);
+  assert.equal($(w, '#iphone-cert')?.getAttribute('href'), '/conveyor.cer');
+  assert.equal($(w, '.notify-iphone-steps')?.querySelectorAll('li').length, 6);
+});
+
+// Bug it catches (#4637): probeRemote() leaves remoteEnabled stuck true when /api/remote answers 403 (non-admin member).
+test('Preferences restores .local cert guide when /api/remote switches to 403', async () => {
+  const w = v2({ list: [], width: 390 });
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: true }) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.ok($(w, '#iphone-remote-setup'), 'starts in Tailscale mode');
+
+  w.remoteReply = { ok: false, status: 403, json: async () => ({}) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.equal($(w, '#iphone-remote-setup'), null);
+  assert.equal($(w, '#iphone-cert')?.getAttribute('href'), '/conveyor.cer');
+  assert.equal($(w, '.notify-iphone-steps')?.querySelectorAll('li').length, 6);
+});

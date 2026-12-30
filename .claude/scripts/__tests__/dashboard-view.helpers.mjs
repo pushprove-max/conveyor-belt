@@ -433,11 +433,11 @@ export function mockFeed(w, opened) {
   };
 }
 
-export function boot({ doc = null, store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null, at = 'index.html' } = {}) {
+export function boot({ doc = null, store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null, at = 'index.html', origin = 'https://dash.test' } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const src = doc || (page ? read(page) : html);
-  const w = new JSDOM(src, { url: `https://dash.test/${at}${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
+  const w = new JSDOM(src, { url: `${origin}/${at}${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
   w.navigations = 0;
   // jsdom cannot navigate: a page that goes to the login, or reloads itself, is seen as this report.
   virtualConsole.on('jsdomError', (e) => { if (/navigation/.test(e.message)) w.navigations += 1; else throw e; });
@@ -601,6 +601,10 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     if (url === '/api/terms?state=1') {
       assert.equal(opt, undefined, 'terminal capability is read with a plain GET');
       return Promise.resolve(w.termsReply || { ok: true, status: 200, json: () => Promise.resolve({ mode: 'off', enrolled: false, unlocked: false }) });
+    }
+    if (url === '/api/remote') {
+      assert.equal(opt, undefined, 'remote access status is read with a plain GET');
+      return Promise.resolve(w.remoteReply || { ok: false, status: 404, json: () => Promise.resolve({}) });
     }
     if (url === 'me') {
       assert.equal(opt, undefined, 'current user role is read with a plain GET');

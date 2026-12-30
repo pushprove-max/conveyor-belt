@@ -1398,8 +1398,10 @@ If the browser blocks notifications or does not support them, Preferences shows 
 the page. Browsers without `window.pushManager` keep the in-page notifications. Click a notification to focus the Board
 window and open the matching **Needs you** filter, **Live Floor › Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
-Under **Notifications**, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app on an
-iPhone:
+Under **Notifications**, **Set up on iPhone** adapts to how you reach the Board:
+
+- On a `*.ts.net` address, or when Tailscale remote access is turned on, select **Set up on iPhone** to open **Account & Security › Remote access** and pair your iPhone without installing a certificate profile.
+- When Tailscale remote access is off, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app over `.local`:
 
 1. Open the Board by its `.local` name.
 2. Select **Get certificate** to download the Board's public certificate.
@@ -1413,6 +1415,15 @@ key is never served. Trust covers this Mac's key, and you can remove the profile
 
 If the Board has an older certificate without `serverAuth`, the next start of the Board replaces it so iOS can trust
 it. Each browser will ask about the new certificate once.
+
+When you open a pairing link (`/login?pair=1#pair=...`) from **Remote access**, `/login` removes the `#pair=` code from
+the address bar before it redirects and waits for you to confirm before it uses the code:
+
+- In Safari on an iPhone or iPad, `/login` shows your 8-character code with **Copy code**, steps to tap **Share › Add to Home Screen › Add**, and **Just use Safari (skip push notifications)**.
+- When you open **Conveyor** from your iPhone or iPad Home Screen while signed out, `/login` opens the pairing code form first with **Trust this iPhone** (or **Trust this iPad**) and **Sign in with password instead**.
+- On Android, on a desktop browser, or after **Just use Safari**, `/login` shows **Trust this device?** with the computer name, an editable device name, **Trust this device**, and **Cancel**.
+- After pairing succeeds, `/login` shows a connected status, **Enable push notifications** (when the browser supports Web Push), and **Open Conveyor**.
+- If a pairing code is invalid, expired, or already used, `/login` shows a warning with **Enter a new code** and **Sign in with password**.
 
 The Board and Pulse use a WebSocket for live changes. You can keep several tabs open without making a click
 wait for a free HTTP connection.

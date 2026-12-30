@@ -78,8 +78,8 @@ class Users(unittest.TestCase):
     def test_login_page_loads_the_focus_helpers_with_no_login(self):
         # Bug: login.html loads focus.js (the Board's focus helpers) before login.js; behind the login, the login
         # page's script stops at its first focus call. The login page's files load with no login; the Board does not.
-        paths = ('/focus.js', '/refusals.js', '/login.js', '/index.html')
-        self.assertEqual([self.status(None, p) for p in paths], [200, 200, 200, 302])
+        paths = ('/focus.js', '/refusals.js', '/parts/ct-push.js', '/login.js', '/index.html')
+        self.assertEqual([self.status(None, p) for p in paths], [200, 200, 200, 200, 302])
 
     def test_manifest_and_icons_public_and_linked(self):
         # Bug it catches (#4576): manifest/icons return 404 or wrong MIME type, require login, are omitted from
