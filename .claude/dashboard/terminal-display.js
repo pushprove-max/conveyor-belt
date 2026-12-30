@@ -20,6 +20,16 @@
       moreMenu: byId('more-menu'),
       moreSummary: byId('more-summary'),
       moreList: byId('more-list'),
+      btnFind: byId('btn-find'),
+      btnUpload: byId('btn-upload'),
+      btnHistory: byId('btn-history'),
+      btnPulse: byId('btn-pulse'),
+      btnPopout: byId('btn-popout'),
+      btnMoreFind: byId('btn-more-find'),
+      btnMoreUpload: byId('btn-more-upload'),
+      btnMoreHistory: byId('btn-more-history'),
+      btnMorePulse: byId('btn-more-pulse'),
+      btnMorePopout: byId('btn-more-popout'),
       btnMoreCopyId: byId('btn-more-copy-id'),
       btnMoreCopyAttach: byId('btn-more-copy-attach'),
       btnMoreRename: byId('btn-more-rename'),
@@ -95,6 +105,7 @@
 
   function renderPopover(els, prefs, width) {
     if (!els.displayPopover) return;
+    setSegmented(els.displayPopover, 'data-default-view', prefs.viewMode);
     setSegmented(els.displayPopover, 'data-palette', prefs.palette);
     setSegmented(els.displayPopover, 'data-contrast', prefs.contrast);
     setSegmented(els.displayPopover, 'data-cursor', prefs.cursorStyle);
@@ -129,6 +140,7 @@
     els.btnDisplay.classList.toggle('on', next);
     els.btnDisplay.setAttribute('aria-expanded', String(next));
     if (next) {
+      ctx.prefs = PREFS.readPrefs(window);
       renderPopover(els, ctx.prefs, window.innerWidth);
       const first = els.displayPopover.querySelector('button:not(:disabled), input:not(:disabled)');
       if (first) actions.focusQuiet(first);
@@ -160,6 +172,7 @@
     const prevFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     ctx.prefs = PREFS.writePrefs(window, patch);
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    if (patch && Object.keys(patch).length === 1 && 'viewMode' in patch) return;
     const nextFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     for (const entry of ctx.state.tabs.values()) applyPrefsToEntry(ctx, entry);
     if (nextFont !== prevFont) ctx.actions.fitVisibleEntries();
@@ -215,6 +228,22 @@
     ctx.actions.showNotice(okMsg);
   }
 
+  function syncOverflowItem(target, src, stateKey) {
+    if (!target || !src) return;
+    target.hidden = Boolean(src.hidden);
+    if (target.tagName === 'A') {
+      const href = src.getAttribute('href');
+      if (href) target.setAttribute('href', href);
+      return;
+    }
+    target.disabled = Boolean(src.disabled);
+    target.classList.toggle('on', src.classList.contains('on'));
+    if (stateKey) {
+      const val = src.getAttribute(stateKey);
+      if (val !== null) target.setAttribute(stateKey, val);
+    }
+  }
+
   function syncMoreMenu(ctx) {
     const { els, state } = ctx;
     const session = window.DASH_TERM_UI.activeSessionOf(state);
@@ -222,6 +251,11 @@
     const hasSession = Boolean(state.unlocked && session);
     const hasEntry = Boolean(state.unlocked && entry && entry.adapter);
     const hasAttach = Boolean(state.unlocked && session && typeof session.attachCommand === 'string' && session.attachCommand);
+    syncOverflowItem(els.btnMoreFind, els.btnFind, 'aria-expanded');
+    syncOverflowItem(els.btnMoreUpload, els.btnUpload);
+    syncOverflowItem(els.btnMoreHistory, els.btnHistory, 'aria-pressed');
+    syncOverflowItem(els.btnMorePulse, els.btnPulse, 'aria-expanded');
+    syncOverflowItem(els.btnMorePopout, els.btnPopout);
     if (els.btnMoreCopyId) els.btnMoreCopyId.disabled = !hasSession;
     if (els.btnMoreCopyAttach) els.btnMoreCopyAttach.disabled = !hasAttach;
     if (els.btnMoreRename) els.btnMoreRename.disabled = !hasSession;
@@ -271,7 +305,8 @@
     els.displayPopover.addEventListener('click', (ev) => {
       const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!btn || btn.disabled) return;
-      if (btn.dataset.palette) updatePrefs(ctx, { palette: btn.dataset.palette });
+      if (btn.dataset.defaultView) updatePrefs(ctx, { viewMode: btn.dataset.defaultView });
+      else if (btn.dataset.palette) updatePrefs(ctx, { palette: btn.dataset.palette });
       else if (btn.dataset.contrast) updatePrefs(ctx, { contrast: btn.dataset.contrast });
       else if (btn.dataset.cursor) updatePrefs(ctx, { cursorStyle: btn.dataset.cursor });
     });
@@ -317,6 +352,21 @@
         window.DASH_TERM_UI.setSendkeyOpen(els, false);
       }
     });
+    for (const [item, src] of [
+      [els.btnMoreFind, els.btnFind],
+      [els.btnMoreUpload, els.btnUpload],
+      [els.btnMoreHistory, els.btnHistory],
+      [els.btnMorePulse, els.btnPulse],
+    ]) {
+      if (!item || !src) continue;
+      item.addEventListener('click', () => {
+        setMoreOpen(els, false);
+        if (!src.disabled && !src.hidden) src.click();
+      });
+    }
+    if (els.btnMorePopout) {
+      els.btnMorePopout.addEventListener('click', () => setMoreOpen(els, false));
+    }
     if (els.btnMoreCopyId) {
       els.btnMoreCopyId.addEventListener('click', () => { setMoreOpen(els, false); copySessionId(ctx); });
     }

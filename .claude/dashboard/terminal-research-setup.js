@@ -91,7 +91,7 @@
   }
 
   function setSetupControlsDisabled(els, disabled) {
-    for (const el of [els.newProject, els.newSession, els.newCli, els.newModel, els.newEffort, els.newMode]) {
+    for (const el of [els.newProject, els.newSession, els.newCli, els.newWhere, els.newModel, els.newEffort, els.newMode]) {
       if (el) el.disabled = disabled;
     }
   }

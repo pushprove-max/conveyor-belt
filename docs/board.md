@@ -102,8 +102,9 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 the Board's top strip, before **Live Floor**, and opens by default on a bare Board address (without `?tab=`, `?view=`,
 `?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
 **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
-shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
-hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
+shells stay connected. Inside the Board, duplicate **Board ↗** and **Pulse ↗** links stay hidden, **Pulse** opens the
+Pulse dock inside the Terminal tab (closed at start), and **Pop out ↗** opens the standalone page in a new tab with
+the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
@@ -112,8 +113,8 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
 - **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
   `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
   tab).
-- `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
-  host configured.
+- `/terminal?open=shell-host&repo=<repo>` preselects **Shell** and **Build host (SSH)** when that project has a remote
+  build host configured.
 - `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
 - `/terminal?session=<id>&view=chat` or `view=terminal` opens that session in **Chat** or **Terminal** mode without
   changing the saved default.
@@ -165,11 +166,12 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane** or **Research lane**
-(default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
-non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
-lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
-selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
+terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane**, **Research lane**
+or **Shell** (default: **Foreman**). For **Foreman**, **Fast lane** and **Research lane**, **CLI** lists only agent
+CLIs (**Claude Code**, **Codex**, **OpenCode** and **Antigravity**). For **Shell**, the second field becomes
+**Where** with **This machine** and **Build host (SSH)** (non-multiplexed SSH: `ControlMaster=no`, `ControlPath=none`),
+each shown only when the project allows it. **Research lane** enables all four agent CLIs and selects
+`lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
 from the models the selected CLI reported on this host (`clis.json`). OpenCode models keep
 their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
@@ -177,12 +179,14 @@ their `opencode:` prefix, and Antigravity effort variants are grouped under one 
 omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
 the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
 terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
-disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects that offer no
+disabled for **Shell** (**This machine** and **Build host (SSH)**) and unconfigured **Research lane** projects that offer no
 setup option. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
-guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
-(SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
-and accept only **Auto**. At 820 pixels
+guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Shell** (**This machine** and
+**Build host (SSH)**) and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
+and accept only **Auto**. One summary box below the fields says what will start. A second box appears only when a
+Foreman already runs in another terminal or a check fails (such as no listed models for **Research lane** or a dirty
+registered folder). At 820 pixels
 wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
@@ -206,9 +210,9 @@ failed first setup saves no choice in the host file. A project with no main chec
 says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
 permission check, origin check, session lock and model validation as starting a terminal.
 
-For a project with only a remote build-host target, **+ New terminal** hides **Login shell** and selects
-**Build-host shell (SSH)** by default, except in Fast and Research lanes. In Fast and Research lanes, or for a project
-without a remote build-host target, **Build-host shell (SSH)** stays hidden. Active build-host shell sessions show the
+For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
+and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active
+build-host shell sessions show the
 build host's name in place of `LOCAL` in the status bar and pane header, and in place of `local` in the left rail
 header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
 local and remote sessions, the rail header shows each label separated by a comma. On a phone, each shell row
@@ -222,9 +226,15 @@ shows the host name, **remote** or **local**.
   match. Select `Aa` to match case, or `.*` to search by regular expression. The search bar limits queries to 500
   characters. Invalid regular expressions show **Invalid regex** without stopping the terminal. Press `Escape` or
   select **×** to close the strip and clear highlights. Focus returns to the terminal, or to the **Find** button on
-  phones and touch screens when **KB** is off.
+  phones and touch screens when the on-screen keyboard is off. In **Chat**, **Find** searches the loaded messages
+  with the same bar, arrows, `Aa`, and `.*` buttons. It marks each match, opens a closed fold when the active match
+  is inside it, and clears the marks on close. While earlier pages remain, **Search older messages** loads them one
+  page at a time until it finds a match or reaches the start of the session.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
+  - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
+    With nothing saved, it is **Terminal**. Sessions with no Chat open in Terminal, and `?view=` in the address still
+    wins. Changing this choice does not switch open sessions.
   - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
     ANSI palettes that keep yellow, cyan, and green legible.
   - **Font size** steps from 11 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
@@ -234,22 +244,27 @@ shows the host name, **remote** or **local**.
   - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
     changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
 - **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
-  (or **Pop out ↗** inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**, **Copy
+  (with **Pop out ↗** beside it inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**,
+  **Copy
   session ID**, **Copy attach command**, **Rename session…**, **Reset terminal**, and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
-  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
+  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls. When the
+  alternate screen is active and tmux has no lines, History shows `This program keeps its own history` and, for a
+  session that supports Chat, **Open Chat**.
 - **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
   `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
-- Right-click inside a terminal pane to open the context menu. Hold `Shift` and right-click to open the browser's own
-  menu. Use the arrow keys, `Home`, `End`, `Enter`, and `Escape` to move through and close the menu. It offers
-  **Copy link / path** (only when you right-click a link), **Copy selection**, **Paste**, **Select All**, **Copy
-  context** (up to the last 800 rows with soft-wrapped lines joined), **Clear local scrollback**, **Reset terminal**,
-  **Copy session ID**, and **Copy attach command**. **Reset terminal** clears stuck mouse, alternate-screen,
-  bracketed-paste, synchronized-output, `modifyOtherKeys`, and Kitty keyboard modes inside the browser without
-  closing the tmux session.
+- Right-click inside a terminal pane to open only the page's context menu. The page keeps the right-button press and
+  release away from tmux and the running program on both local and build-host sessions, even when mouse reporting is
+  on. Left-click, middle-click, wheel scrolling, and text selection work as before. Hold `Shift` and right-click to
+  open the browser's own menu (the session still gets no right-button events). Use the arrow keys, `Home`, `End`,
+  `Enter`, and `Escape` to move through and close the menu. It offers **Copy link / path** (only when you right-click
+  a link), **Copy selection**, **Paste**, **Select All**, **Copy context** (up to the last 800 rows with soft-wrapped
+  lines joined), **Clear local scrollback**, **Reset terminal**, **Copy session ID**, and **Copy attach command**.
+  **Reset terminal** clears stuck mouse, alternate-screen, bracketed-paste, synchronized-output, `modifyOtherKeys`,
+  and Kitty keyboard modes inside the browser without closing the tmux session.
 - Select **Upload** to send files to the active terminal on this machine or a build host. You can also drag files
   onto a connected pane. Check the session name and host before you drop them. In **Split**, the pane under the
   pointer becomes active and receives the files. Drops outside the workspace do nothing.
@@ -270,7 +285,7 @@ shows the host name, **remote** or **local**.
   it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
   native paste. `Ctrl+Shift+V` also reads from the clipboard. If the browser blocks clipboard access or returns
   no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field.
-- In a local session, paste one PNG, JPEG, GIF or WebP image up to 10 MiB. Conveyor saves it with mode `0600`
+- In a local session, paste one PNG, JPEG, GIF or WebP image up to 25 MiB. Conveyor saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder. It pastes the path and a space
   into the prompt. Each image upload removes images older than 24 hours.
   If you paste a document, several files together or an image into a build host session, Conveyor sends the
@@ -375,22 +390,48 @@ shows the host name, **remote** or **local**.
   Plain shells hide the toggle. On desktop, use the **[Chat | Terminal]** toggle in the toolbar (or in each pane header
   during **Split**, so one pane can show Chat while the other shows Terminal). On phones (390 px), use the compact
   **[Chat | Term]** pill in the header. Press `Cmd+Shift+J` on macOS or `Ctrl+Shift+J` on Linux and Windows to flip the
-  active pane. Conveyor saves your chosen view per device and per CLI in your browser.
+  active pane. A switch changes only that session until the page loads again. To pick the view sessions open in, set
+  **Default view** in **Display**.
 - While Chat covers a desktop pane, Conveyor pauses WebGL rendering and keeps output parsing active so the live session
   stays connected. On phones, Chat attaches passively (`?passive=1`, using `tmux attach-session -f ignore-size`) so
   opening Chat on a phone never shrinks a desktop tmux window.
-- Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, horizontally scrollable GFM tables,
-  language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line` links,
-  isolated Mermaid and `termaid` blocks, and collapsible thinking and tool/diff runs. Uploaded images appear as inline
-  thumbnails in your messages, and agent-referenced images appear as inline cards served through the session file
-  endpoint; select any image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
-- The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
-  to add a line break. On phones, Chat uses the system keyboard directly and hides the 7×2 terminal touch bar until you
-  select **Term**.
+- Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, aligned and horizontally scrollable GFM
+  tables, language-tagged fenced code blocks with **Copy code** and colors for known languages, colored diffs,
+  clickable `http(s):` and `path:line` links, math formulas (`$$...$$`, `\[...\]`, `math` fences and `\(...\)`), and
+  `mermaid` and `termaid` diagrams for both your messages and the agent's. Each drawing, code-coloring and math library
+  loads once from the Board's own server when the first message near the view needs it. Code blocks with an unknown
+  language, no language, or too many lines or bytes stay plain, and **Copy code** copies the exact source. Diagrams
+  draw inside a frame with no network and `sandbox="allow-scripts"` only, in the page's light or dark theme, up to
+  480 px high; select **Source** to switch between the drawing and the text, or tap the drawing to open it large.
+  A diagram that fails to draw shows its source text and `Could not draw this diagram`. Single `$` signs (such as
+  prices or shell variables) stay as text, math never runs inside code, formulas with errors show their source text,
+  and wide formulas scroll sideways inside their own box. While the agent still writes a message, unclosed fences and
+  formulas stay as text. Tool calls and thoughts with
+  text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
+  count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
+  and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows
+  below the run with a spinner and elapsed time until its result folds in. Empty thoughts and empty system records show
+  no row. Machine messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead
+  of a user bubble. Single pictures show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
+  high. Pictures stored in the transcript load through `/api/terms/<id>/chat/media` so they keep showing after a
+  temporary file is gone, and messages that also name the file show it once. Video and sound files (MP4, WebM, MOV,
+  MP3, M4A, WAV, OGG) show a player with browser controls, no autoplay, and byte-range support; PDF and other files
+  show a card with kind icon, name, size, and **Open**. One 25 MiB limit applies to pasting, attaching, uploading,
+  showing files, and decoded transcript images; files over the limit show `Too large to show here` with their size.
+  Select any picture to open the zoom lightbox: tap again for real size with panning, pinch to zoom on a phone, use
+  arrows when a message has more than one picture, and close with **Close**, a backdrop click, or `Escape`.
+- The Chat composer is a native multiline text field that grows with your text up to 8 lines (and at most 40% of the
+  visible height above the keyboard), scrolls inside after that, and returns to its first height after you send or clear
+  the text. On desktop, press `Enter` outside IME composition to send, or `Shift+Enter` to add a line break. On touch
+  screens, `Enter` starts a new line and **Send** sends. `Ctrl+Enter` and `Cmd+Enter` always send. On phones, Chat
+  uses the system keyboard directly, shows `View only size: your desktop keeps its own size`, and hides the terminal
+  touch bar until you select **Term**.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
-  paste. Chat stages attachments as removable pills (with thumbnails for images) and sends your text and paths together
-  through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste paths directly into the prompt.
-- While the agent works, the composer swaps **Send** for **Queue** and shows **Stop (Esc)** (which sends
+  paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
+  sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
+  paths directly into the prompt.
+- While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
+  **Stop (Esc)** on desktop (which sends
   `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
   **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
   when the agent settles to idle or done.
@@ -398,7 +439,10 @@ shows the host name, **remote** or **local**.
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
-  focus is not in another input field. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
+  focus is not in another input field. Question text and option descriptions show line breaks, Markdown, and clickable
+  `http(s):` links that open in a new tab; opening a link in an option description does not select the option. In the
+  conversation, a Claude question fold uses the heading `Question` and shows the chosen answer under the question once
+  you answer. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
   number plus `Enter` and `Tab` plus custom text plus `Enter` for the Foreman picker), consumes the prompt, and returns
   `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice
@@ -406,6 +450,12 @@ shows the host name, **remote** or **local**.
   it in one tap.
 - Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
   tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
+- Chat opens with the newest 200 events. Scrolling within one screen of the top loads the previous 200 events while
+  keeping the top visible message in place. That quiet line says `Loading older messages` while a page loads, `Could not
+  load older messages` with **Try again** if a load fails, and `Start of the session` at the start.
+- A session with no transcript shows `No conversation yet` and `Messages show here when the agent starts.` A shell with
+  no agent shows `This session has no agent. Use the terminal view.` with **Open Terminal**. Other errors keep their
+  own text.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
   panes to resize them; the terminal sends one resize when you release the pointer. Focus the divider and press arrow
   keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
@@ -413,10 +463,20 @@ shows the host name, **remote** or **local**.
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
   show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
   the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
-  closing **Split**.
-- On phones (700 pixels wide or less) and touch screens (coarse pointer), a fixed 7×2 touch bar above the status line
-  does not scroll horizontally. Row 1 has **KB**, **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**. Row 2 has
-  the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. Tap **^C** to send `0x03` directly,
+  closing **Split**. When **Pulse** is open on a desktop, the panes and **History** use the width that remains. If
+  either side-by-side pane would be narrower than 360 pixels, the panes stack until you close **Pulse** or widen the
+  space, and then your split direction and ratio return.
+- On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line shows 14
+  keys, each 32 pixels high, and does not scroll horizontally. Below 600 pixels wide it shows two rows of seven keys.
+  Row 1 has the keyboard icon button (**Toggle keyboard**), **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**.
+  Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
+  all 14 keys sit in one row. On touch screens under 500 pixels high, the top bar uses one row up to 32 pixels high,
+  the bottom status row hides, and the touch bar puts all 14 keys in one 28-pixel row to leave room for the terminal.
+  On touch screens, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
+  rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
+  **Pulse**, and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
+  status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
+  the connection state and **End** visible. Tap **^C** to send `0x03` directly,
   or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
   for text, images or other files. If the browser blocks clipboard access or returns no text or image, the
   **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field to send text or
@@ -433,19 +493,24 @@ shows the host name, **remote** or **local**.
 - **More Controls** also includes the **Auto**, **Fit**, and **Wide (Passive)** viewport sizing selector. The choice is
   saved in your browser across reloads. Touch screens default to **Auto**: opening a session with no other viewer uses
   **Fit** (phone width), and opening a session with an active desktop viewer uses passive **Wide** (`?passive=1`, using
-  `tmux attach-session -f ignore-size`). Passive **Wide** keeps the desktop grid, lets you pan sideways, shows the
-  column count in a strip above the terminal, and offers **Fit phone** to switch to **Fit** with one tap. Passive
-  connections and hidden tabs do not send resize requests.
-- On phones and touch screens, touch scrolling on the normal screen coasts after you lift your finger and stops on your next touch. When you scroll above the bottom of the buffer, a **↓ Latest** button appears at the bottom right. Tap **↓ Latest** to jump back to the bottom without sending any keystrokes. When a program turns on mouse reporting, touch scrolling sends SGR wheel events only when DECSET `1006` is active and uses legacy X10 or VT200 wheel events otherwise.
+  `tmux attach-session -f ignore-size`). Passive **Wide** keeps the desktop grid, lets you pan sideways and vertically,
+  shows the column count in a strip above the terminal, and offers **Fit phone** to switch to **Fit** with one tap.
+  Passive connections and hidden tabs do not send resize requests.
+- On phones and touch screens, touch scrolling on the normal screen coasts after you lift your finger and stops on your next touch. When you scroll above the bottom of the buffer, a **↓ Latest** button appears at the bottom right. Tap **↓ Latest** to jump back to the bottom without sending any keystrokes. In a writable local or remote session, **↓ Latest** also appears after a swipe up enters tmux copy mode. Tap it to leave copy mode and return to the newest line; leaving copy mode another way also hides it. A view without write access hides this button. When a program turns on mouse reporting, touch scrolling sends SGR wheel events only when DECSET `1006` is active and uses legacy X10 or VT200 wheel events otherwise, and tmux copy mode's **↓ Latest** button does not appear while that program handles the swipe.
 - Press and hold inside the terminal on a touch screen to select text and show handles with **Copy**, **Select All** and **Cancel**. **Select All** selects the loaded buffer. Drag a selection handle into the top or bottom 40 px edge zone to auto-scroll while you drag.
 - On phones and touch screens, the terminal keeps the on-screen keyboard closed by default so tapping tmux controls or
-  touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. On an iPad or
-  tablet with a hardware keyboard, pressing a physical key unlocks terminal typing without tapping **KB**, while
-  touch-only taps keep the on-screen keyboard locked. Both the
-  **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select **KB** again to close
-  it. Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **KB** off. Closing the
-  system keyboard also turns **KB** off so other buttons do not reopen it. On phones (700 pixels wide or less), the
-  terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
+  touch-bar keys does not open it. Select the keyboard icon button (**Toggle keyboard**) to open the on-screen
+  keyboard and focus the terminal. On an iPad or tablet with a hardware keyboard, pressing a physical key unlocks
+  terminal typing without tapping the keyboard icon button, while touch-only taps keep the on-screen keyboard locked.
+  Both the **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. While the keyboard is
+  open on a touch screen, the status bar, the Wide strip, and the Board page tabs hide to give more room. In **Auto**,
+  **Fit**, and passive **Wide**, the view keeps the cursor row at the bottom above the touch bar. If the cursor column
+  moves out of view, the view pans sideways to show it. If you scroll by hand, the view stays where you put it until
+  the next key press or a tap on **↓ Latest**. Select the keyboard icon button again to close it. When the keyboard
+  closes, the hidden bars return and the terminal fills the pane down to the touch bar with the last row at the bottom.
+  Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns the on-screen keyboard off. Closing the system keyboard also turns it off so other buttons do not reopen it. On
+  phones (700 pixels wide or less), the terminal also uses smaller text. When embedded in the Board, the terminal bars
+  are more compact.
 - At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
@@ -495,18 +560,22 @@ shows the host name, **remote** or **local**.
 Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
 terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
 and saved-log evidence). `/terminal` does not open a second live event feed of its own. When `/terminal` is embedded
-inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state does not auto-open.
+inside the Board tab, the **Pulse** button stays beside **Pop out ↗** and a saved dock state does not auto-open; Pulse
+opens only when you select **Pulse**.
 
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
   the viewport width).
-- In **Split** mode, Pulse docks beside the panes when at least 1,100 pixels remain and overlays them otherwise.
+- In **Split** mode on a desktop, Pulse docks beside the panes and **History** so it covers neither. When either
+  side-by-side pane would be narrower than 360 pixels, the panes stack vertically until you close Pulse or widen the
+  space. Your saved split direction and ratio return then.
 - On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal, moves focus inside the
   sheet, and disables input outside the sheet until closed.
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
-- Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
-  to the active terminal, or to the **Pulse** button on phones and touch screens when **KB** is off.
+- Changing the light or dark theme updates the dock immediately. Choose **Close Pulse** (or **Pulse**) to close the
+  pane, remove the iframe, and restore focus to the active terminal, or to the **Pulse** button on phones and touch
+  screens when the on-screen keyboard is off.
 
 ### Mermaid diagrams
 

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootTerminalPage, jsonResp, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
-import { settle } from './dashboard-view.helpers.mjs';
+import { makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DASH = path.join(HERE, '..', '..', 'dashboard');
@@ -114,9 +114,7 @@ test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shi
     assert.equal(wsBefore.closed, closedBefore, 'WebSocket must not close on Chat toggle');
     assert.equal(adapterBefore.disposed, false, 'adapter must not dispose on Chat toggle');
     assert.deepEqual(adapterBefore.surfaceHiddenCalls.at(-1), true, 'WebGL surface parks on Chat open');
-    const saved = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
-    assert.equal(saved.viewMode, 'chat', 'device viewMode persists in localStorage');
-    assert.equal(saved.chatByCli.claude, 'chat');
+    assert.equal(w.localStorage.getItem('conveyor-terminal-prefs-1'), null, 'Ctrl+Shift+J must not persist a default view');
 
     // Split mode exposes per-pane toggles and lets pane 1 stay Chat while pane 2 stays Terminal.
     doc.getElementById('btn-split').click();
@@ -131,6 +129,7 @@ test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shi
     await settle();
     assert.equal(pane1.classList.contains('is-chat-open'), true);
     assert.equal(pane2.classList.contains('is-chat-open'), false);
+    assert.equal(w.localStorage.getItem('conveyor-terminal-prefs-1'), null, 'pane toggle must not persist a default view');
   } finally {
     page.close();
   }
@@ -142,7 +141,7 @@ test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shi
     setup: (w) => {
       loadLinksHelper(w);
       Object.defineProperty(w, 'self', { configurable: true, value: {} });
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -168,7 +167,7 @@ test('mobile 390px Chat shows compact toggle, hides touch bar, and attaches pass
     fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events: [] }] }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ mobileSizing: 'fit', viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ mobileSizing: 'fit', viewMode: 'chat' }));
     },
   });
   try {
@@ -210,7 +209,7 @@ test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden,
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -229,9 +228,8 @@ test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden,
     await settle();
     await settle();
     assert.match(chatCalls()[1].url, /cursor=c1$/);
-    assert.equal(doc.querySelector('.chat-tool-status').textContent, 'ok');
-    assert.equal(doc.querySelector('.chat-tool-name').textContent, 'read_file', 'rev-2 merge must keep rev-1 tool name');
-    assert.equal(doc.querySelector('.chat-tool-target').textContent, 'a.js', 'rev-2 merge must keep rev-1 tool target');
+    assert.equal(doc.querySelectorAll('.chat-step.is-now').length, 0, 'completed call leaves active row');
+    assert.equal(doc.querySelector('.chat-step .chat-step-label').textContent, 'Read a.js', 'rev-2 merge must keep rev-1 tool name and target');
     assert.match(doc.querySelector('details.chat-tools summary').textContent, /Read 1 file/, 'rev-2 merge must keep summary category');
 
     // Switch session idle -> schedules 5s poll (programStatus idle on connected socket).
@@ -348,7 +346,7 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
     fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -387,16 +385,26 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
     assert.ok(stream.querySelector('.chat-code[data-lang="diff"] .chat-diff-add'));
     assert.ok(stream.querySelector('.chat-code[data-lang="diff"] .chat-diff-del'));
 
-    // Isolated Mermaid and termaid blocks.
-    assert.equal(stream.querySelector('.chat-diagram[data-diagram="mermaid"]').dataset.isolated, 'true');
-    assert.equal(stream.querySelector('.chat-diagram[data-diagram="termaid"]').dataset.isolated, 'true');
+    // Mermaid and termaid diagram blocks: no Isolated badge, Source toggle present.
+    const merBlock = stream.querySelector('.chat-diagram[data-diagram="mermaid"]');
+    const terBlock = stream.querySelector('.chat-diagram[data-diagram="termaid"]');
+    assert.ok(merBlock, 'mermaid diagram block must render');
+    assert.ok(terBlock, 'termaid diagram block must render');
+    assert.equal(merBlock.querySelector('.chat-diagram-badge'), null, 'Isolated badge must be removed');
+    assert.ok(merBlock.querySelector('.chat-source-btn'), 'mermaid block must have Source toggle');
+    assert.ok(terBlock.querySelector('.chat-source-btn'), 'termaid block must have Source toggle');
 
-    // Thinking fold and grouped consecutive tool runs with diff counts (edit_file + apply_patch + MultiEdit).
-    assert.match(stream.querySelector('details.chat-thinking summary').textContent, /Thought for 5s/);
+    // Single folded run combines thoughts with text and tools; diff steps show +6 / -5 counts.
     const toolFold = stream.querySelector('details.chat-tools');
-    assert.match(toolFold.querySelector('summary').textContent, /Read 2 files · Edited 3 files · Ran 1 command/);
-    assert.match(toolFold.querySelector('.chat-diff-add').textContent, /\+6/);
-    assert.match(toolFold.querySelector('.chat-diff-del').textContent, /-5/);
+    assert.match(toolFold.querySelector('summary').textContent, /Read 2 files, edited 3 files, ran 1 command, thought once/);
+    assert.equal(toolFold.querySelectorAll('.chat-step').length, 7, '6 tool calls + 1 non-empty thought in one run');
+    assert.match(toolFold.querySelector('.chat-thinking-text').textContent, /Comparing transcript formats/);
+    let totalAdd = 0;
+    let totalDel = 0;
+    for (const el of toolFold.querySelectorAll('.chat-step-meta .chat-diff-add')) totalAdd += Number(el.textContent.slice(1));
+    for (const el of toolFold.querySelectorAll('.chat-step-meta .chat-diff-del')) totalDel += Number(el.textContent.slice(1));
+    assert.equal(totalAdd, 6);
+    assert.equal(totalDel, 5);
     assert.equal(toolFold.querySelectorAll('.chat-diff').length, 3, 'edit_file, apply_patch, and MultiEdit all render diffs');
 
     // Inline uploaded image thumbnail in user bubble + agent-referenced image card.
@@ -497,7 +505,7 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
     }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -512,6 +520,15 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
     assert.equal(shell.classList.contains('active-chat-open'), true, 'mobile Chat hides terminal touch bar');
     assert.equal(input.readOnly, false, 'mobile Chat uses native editable keyboard');
     assert.equal(input.getAttribute('inputmode'), null, 'mobile Chat must not suppress OS keyboard');
+    // AutoFill/password-manager opt-outs without disabling autocorrect, swipe typing, or dictation (#4546 D6).
+    for (const [k, v] of [['autocomplete', 'off'], ['data-1p-ignore', 'true'], ['data-lpignore', 'true'], ['data-bwignore', 'true'], ['data-form-type', 'other']]) {
+      assert.equal(input.getAttribute(k), v, `.chat-input ${k}`);
+    }
+    assert.equal(input.getAttribute('name'), null);
+    assert.equal(input.getAttribute('id'), null);
+    assert.notEqual(input.getAttribute('autocorrect'), 'off');
+    assert.notEqual(input.getAttribute('autocapitalize'), 'off');
+    assert.notEqual(input.getAttribute('spellcheck'), 'false');
     assert.equal(doc.querySelector('.chat-attach-btn').textContent, '+ Photo / File');
     assert.equal(doc.querySelector('.chat-passive-note').hidden, false, 'mobile passive note shows in Chat');
 
@@ -585,7 +602,7 @@ test('file picker, drag-drop, and clipboard image staging submit together via /c
     }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -709,7 +726,7 @@ test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and au
     }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -743,6 +760,14 @@ test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and au
     doc.querySelector('.chat-queue-edit').click();
     const editInput = doc.querySelector('.chat-queue-input');
     assert.equal(editInput.value, 'First follow-up');
+    assert.equal(editInput.getAttribute('autocomplete'), 'off');
+    assert.equal(editInput.getAttribute('data-1p-ignore'), 'true');
+    assert.equal(editInput.getAttribute('data-lpignore'), 'true');
+    assert.equal(editInput.getAttribute('data-bwignore'), 'true');
+    assert.equal(editInput.getAttribute('data-form-type'), 'other');
+    assert.equal(editInput.getAttribute('name'), null);
+    assert.equal(editInput.getAttribute('id'), null);
+    assert.notEqual(editInput.getAttribute('autocorrect'), 'off');
     editInput.value = 'Edited follow-up';
     doc.querySelector('.chat-queue-save').click();
     assert.match(doc.querySelector('.chat-queue-text').textContent, /Edited follow-up/);
@@ -810,7 +835,7 @@ test('per-pane tail-follow stays pinned through streaming and image loads, detac
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat', codex: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -894,7 +919,7 @@ test('queue edit survives polls/input, auto-sends after settle during edit or di
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -1007,7 +1032,7 @@ test('Chat preserves native contextmenu and reuses attachment pill thumbnail nod
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -1057,6 +1082,1160 @@ test('Chat preserves native contextmenu and reuses attachment pill thumbnail nod
     doc.querySelector('.pane[data-session-id="ct-raw"] .gcanvas').dispatchEvent(termMenuEv);
     assert.equal(termMenuEv.defaultPrevented, true, 'Terminal contextmenu opens custom menu');
     assert.equal(doc.getElementById('term-ctx-menu').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4545, E1/E2/E3): machine messages showed as user bubbles, empty system/thought/assistant
+// rows broke runs, steps showed as separate boxes without descriptions/failures/spinner, open runs collapsed
+// and jumped on poll, split-poll tool results dropped durationSec, leading image-refs after tool/thinking
+// attached to the prior user bubble, and attached pictures leaked /var/ or [Image text.
+test('Chat folds steps into one run, shows machine lines/folds, live spinner, open-run persistence, and attached pictures', async () => {
+  const events1 = [
+    {
+      id: 'u1',
+      kind: 'user',
+      rev: 1,
+      text: 'The chat is broken [Image #1] [Image #2]',
+      images: [
+        { path: '/var/folders/a/shot1.png', name: 'shot1.png' },
+        { path: '/var/folders/a/shot2.png', name: 'shot2.png' },
+      ],
+    },
+    { id: 'u2', kind: 'user', rev: 1, text: 'Why did <task-notification> show up?' },
+    { id: 'm-empty', kind: 'meta', rev: 1, metaType: 'system', text: '' },
+    { id: 'a1', kind: 'assistant', rev: 1, text: 'Checking now.' },
+    { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
+    { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
+    { id: 'th-empty', kind: 'thinking', rev: 1, text: '   ' },
+    { id: 'a-blank', kind: 'assistant', rev: 1, text: '\n\n' },
+    { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
+    { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
+    { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
+    { id: 'm-notif', kind: 'meta', rev: 1, metaType: 'task-notification', text: 'Background command "Prep" completed (exit code 0)' },
+    { id: 'm-hook', kind: 'meta', rev: 1, metaType: 'hook', text: 'Stop hook feedback', detail: 'Fix lint finding' },
+    { id: 'a2', kind: 'assistant', rev: 1, text: 'Done.' },
+  ];
+  const events2 = [
+    { id: 'b5', kind: 'tool', rev: 2, tool: '', input: null, output: 'passed', status: 'ok', ts: '2026-12-30T05:00:05Z' },
+  ];
+  let timers;
+  const session = sessionRow({ id: 'ct-4545', agentState: 'working', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions: [session],
+      chatReplies: [
+        { cursor: 'c1', reset: false, events: events1 },
+        { cursor: 'c2', reset: false, events: events2 },
+      ],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4545"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    // D9: one user bubble with two small pictures and no /var/ or [Image text; broken image shows Picture not available.
+    const bubbles = stream.querySelectorAll('.chat-ububble');
+    assert.equal(bubbles.length, 2, 'only typed user messages render as user bubbles');
+    assert.equal(bubbles[0].querySelectorAll('.chat-thumb').length, 2);
+    assert.doesNotMatch(bubbles[0].textContent, /\/var\/|\[Image/);
+    bubbles[0].querySelectorAll('.chat-thumb img')[1].dispatchEvent(new w.Event('error'));
+    assert.equal(bubbles[0].querySelectorAll('.chat-thumb .chat-img-err')[1].textContent, 'Picture not available');
+    assert.doesNotMatch(bubbles[0].textContent, /shot2\.png|\/var\//);
+
+    // D4: typed message quoting <task-notification> stays a user bubble.
+    assert.equal(bubbles[1].textContent, 'Why did <task-notification> show up?');
+
+    // D1, D2, D3: summary line with no tags, hook feedback closed fold, and no empty "system" row.
+    const metaLines = [...stream.querySelectorAll('.chat-meta')];
+    assert.equal(metaLines.length, 1);
+    assert.equal(metaLines[0].textContent, 'Background command "Prep" completed (exit code 0)');
+    assert.doesNotMatch(metaLines[0].textContent, /<|tid-|\/tmp\//);
+    const hookFold = stream.querySelector('details.chat-meta-fold');
+    assert.equal(hookFold.open, false);
+    assert.equal(hookFold.querySelector('summary').textContent, 'Stop hook feedback');
+    assert.equal(hookFold.querySelector('pre').textContent, 'Fix lint finding');
+
+    // D5, D6, D7, E2: one closed line for 4 Bash calls + empty thought and blank assistant skipped + 1 failed.
+    const runFolds = stream.querySelectorAll('details.chat-run-fold');
+    assert.equal(runFolds.length, 1, 'blank assistant text must not split the run');
+    const runFold = runFolds[0];
+    assert.equal(runFold.open, false);
+    assert.match(runFold.querySelector('.chat-run-label').textContent, /^Ran 4 commands$/);
+    assert.equal(runFold.querySelector('.chat-err').textContent, '1 failed');
+    assert.equal(stream.querySelectorAll('.chat-thinking-text').length, 0, 'empty thought renders no line');
+    assert.deepEqual(
+      [...stream.querySelectorAll('.chat-abubble')].map((b) => b.textContent.trim()),
+      ['Checking now.', 'Done.'],
+      'blank assistant text must not render an empty bubble',
+    );
+
+    // Open the run and verify 4 step descriptions + output inside.
+    runFold.open = true;
+    const steps = runFold.querySelectorAll('.chat-step');
+    assert.deepEqual(
+      [...steps].map((s) => s.querySelector('.chat-step-label').textContent),
+      ['Search tags', 'Check hooks', 'Inspect images', 'Verify fail'],
+    );
+    assert.equal(steps[0].querySelector('pre').textContent, 'hit-1');
+    assert.equal(steps[3].querySelector('.chat-err').textContent, 'failed');
+
+    // D8, E1: pending step shows below the run with spinner; when result arrives in a later poll without
+    // durationSec, mergeChatEvents preserves start ts and computes durationSec (5s -> 12s run total).
+    const activeStep = stream.querySelector('.chat-run > details.chat-step.is-now');
+    assert.ok(activeStep, 'pending call shows under the run');
+    assert.equal(activeStep.querySelector('.chat-step-label').textContent, 'Run unit tests');
+    let sh = 900;
+    let st = 250;
+    Object.defineProperties(stream, {
+      scrollHeight: { configurable: true, get: () => sh },
+      clientHeight: { configurable: true, get: () => 200 },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = v; } },
+    });
+    st = 500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    st = 200;
+    stream.dispatchEvent(new w.Event('scroll'));
+    sh = 1100;
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'spinner disappears once result arrives');
+    const updatedFold = stream.querySelector('details.chat-run-fold');
+    assert.equal(updatedFold.open, true, 'open run stays open across poll');
+    assert.match(updatedFold.querySelector('.chat-run-label').textContent, /^Ran 5 commands$/);
+    assert.equal(updatedFold.querySelector('.chat-run-time').textContent, '12s', 'split-poll tool duration adds to run total');
+    assert.equal(updatedFold.querySelectorAll('.chat-step')[4].querySelector('.chat-step-meta').textContent, '5s');
+    assert.equal(st, 200, 'detached scroll position does not jump on update');
+
+    // E1/E4 unit edge cases: preserve start ts & durationSec only on pending -> ok/error; ignore re-emits, partial pending output, unknown status, and clock skew.
+    const m = w.DASH_TERM_CHAT.mergeChatEvents;
+    const tStart = '2026-12-30T05:00:10Z';
+    const tEnd = '2026-12-30T05:00:14Z';
+    const mergedOk = m(
+      [{ id: 't1', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't1', kind: 'tool', rev: 2, status: 'ok', ts: tEnd, tool: '', output: 'ok' }],
+      false,
+    )[0];
+    assert.equal(mergedOk.ts, tStart);
+    assert.equal(mergedOk.durationSec, 4);
+    const mergedKeep = m([mergedOk], [{ id: 't1', kind: 'tool', rev: 3, status: 'ok', ts: '2026-12-30T05:00:20Z', durationSec: undefined, output: 'ok2' }], false)[0];
+    assert.equal(mergedKeep.durationSec, 4);
+    const mergedErr = m(
+      [{ id: 't2', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't2', kind: 'tool', rev: 2, status: 'error', ts: tEnd, isError: true, output: null }],
+      false,
+    )[0];
+    assert.equal(mergedErr.ts, tStart);
+    assert.equal(mergedErr.durationSec, 4);
+    const mergedSkew = m(
+      [{ id: 't3', kind: 'tool', rev: 1, status: 'pending', ts: tEnd, tool: 'Bash', output: null }],
+      [{ id: 't3', kind: 'tool', rev: 2, status: 'ok', ts: tStart, output: 'ok' }],
+      false,
+    )[0];
+    assert.equal(mergedSkew.durationSec, undefined);
+    const mergedPending = m(
+      [{ id: 't4', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't4', kind: 'tool', rev: 2, status: 'pending', ts: tEnd, output: 'partial' }],
+      false,
+    )[0];
+    assert.equal(mergedPending.durationSec, undefined);
+    // E4: re-emitting an already-completed OpenCode tool with newer msg time_updated must not invent durationSec.
+    const mergedReemit = m(
+      [{ id: 'm2:2', kind: 'tool', rev: 2200, status: 'ok', ts: '1970-01-01T00:00:02.200Z', tool: 'shell', output: 'ok' }],
+      [{ id: 'm2:2', kind: 'tool', rev: 32200, status: 'ok', ts: '1970-01-01T00:00:32.200Z', tool: 'shell', output: 'ok' }],
+      false,
+    )[0];
+    assert.equal(mergedReemit.ts, '1970-01-01T00:00:02.200Z');
+    assert.equal(mergedReemit.durationSec, undefined);
+    // Unknown non-terminal status must not compute durationSec either.
+    const mergedUnknown = m(
+      [{ id: 't5', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't5', kind: 'tool', rev: 2, status: 'running', ts: tEnd, output: 'partial' }],
+      false,
+    )[0];
+    assert.equal(mergedUnknown.durationSec, undefined);
+
+    // E3: tool or thinking without assistant text resets lastUserIdx so u2's leading image-ref stays with u2.
+    const attach = w.DASH_TERM_CHAT_RUN.attachImageRefs;
+    const imgRef = { id: 'ir', kind: 'meta', metaType: 'image-ref', images: [{ path: '/var/folders/b/u2.png', name: 'u2.png' }] };
+    for (const mid of [
+      { id: 'tl', kind: 'tool', tool: 'Bash', status: 'ok' },
+      { id: 'th', kind: 'thinking', text: 'checking' },
+      { id: 'th0', kind: 'thinking', text: '' },
+    ]) {
+      const out = attach([
+        { id: 'u1', kind: 'user', text: 'first' },
+        mid,
+        imgRef,
+        { id: 'u2', kind: 'user', text: 'second' },
+      ]);
+      const users = out.filter((ev) => ev.kind === 'user');
+      assert.equal(users[0].images, undefined, `${mid.kind} must prevent u2 image-ref from attaching to u1`);
+      assert.deepEqual(Array.from(users[1].images, (i) => i.path), ['/var/folders/b/u2.png'], `${mid.kind} must keep u2 image-ref for u2`);
+    }
+    const kept = attach([
+      { id: 'u1', kind: 'user', text: 'first' },
+      { id: 'ms', kind: 'meta', metaType: 'system', text: '' },
+      imgRef,
+    ]);
+    assert.deepEqual(Array.from(kept[0].images, (i) => i.path), ['/var/folders/b/u2.png'], 'empty system meta must not block trailing image-ref');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4549 D1/D2/D5/D6/D7/D8/D9): transcript images didn't dedup against gone paths,
+// tool-result images didn't show in open step with picture sign, video/audio/PDF didn't render players/cards,
+// user bubbles showed raw Markdown, tables ignored separator alignment, and lightbox lacked arrows/zoom.
+test('Chat renders transcript/tool images, video/audio/PDF cards, formatted user bubbles, aligned tables, and lightbox gallery', async () => {
+  const ref1 = 'j:a1b2c3d4:0:c.0';
+  const ref2 = 'j:a1b2c3d4:120:t.0.1';
+  const ref3 = 'j:a1b2c3d4:240:c.0';
+  const events = [
+    {
+      id: 'u-md',
+      kind: 'user',
+      rev: 1,
+      text: 'Line one\nLine two\n\n- item a\n- item b\n\n```js\nconst x = 1;\n```\n\nhttps://example.com/ok\n<img onerror=alert(1) src=x> [Image: source: /gone/dup.png]',
+      images: [{ ref: ref1, mime: 'image/png', size: 1024 }],
+    },
+    {
+      id: 'u-grid',
+      kind: 'user',
+      rev: 1,
+      text: 'Two shots',
+      images: [
+        { ref: ref1, mime: 'image/png', size: 512 },
+        { ref: ref3, mime: 'image/jpeg', size: 2048 },
+      ],
+    },
+    {
+      id: 'u-big',
+      kind: 'user',
+      rev: 1,
+      text: 'Oversized pic',
+      images: [{ ref: 'j:a1b2c3d4:400:c.0', mime: 'image/png', size: 26 * 1024 * 1024, tooLarge: true }],
+    },
+    {
+      id: 't-pic',
+      kind: 'tool',
+      rev: 2,
+      tool: 'Read',
+      input: { file_path: '/tmp/shot.png' },
+      output: 'loaded',
+      status: 'ok',
+      images: [{ ref: ref2, mime: 'image/png', size: 2048 }],
+    },
+    {
+      id: 'a-media',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        'Clip: /tmp/demo.mp4',
+        'Audio: [voice](/tmp/note.mp3)',
+        'Doc: [spec](/tmp/spec.pdf)',
+        'Remote: ![ext](https://example.com/pic.png)',
+        'Remote vid: [vid](https://example.com/v.mp4)',
+        '',
+        '| Col L | Col R | Col C |',
+        '|:--|--:|:--:|',
+        '| a | 1 | c |',
+      ].join('\n'),
+    },
+  ];
+  const session = sessionRow({ id: 'ct-4549', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4549"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    const bubbles = stream.querySelectorAll('.chat-ububble');
+
+    // D8: user bubble formats list, code block, https link, single line break, and keeps raw HTML as text.
+    assert.ok(bubbles[0].querySelector('.chat-list li'));
+    assert.ok(bubbles[0].querySelector('.chat-code[data-lang="js"]'));
+    assert.ok(bubbles[0].querySelector('a[href="https://example.com/ok"]'));
+    assert.equal(bubbles[0].querySelectorAll('img[onerror]').length, 0);
+    assert.match(bubbles[0].textContent, /<img onerror=alert\(1\) src=x>/);
+    assert.match(bubbles[0].querySelector('.chat-p').textContent, /Line one\nLine two/);
+
+    // D5: transcript ref + gone [Image: source: ...] dedups to exactly one picture served via /chat/media.
+    const u0Thumbs = bubbles[0].querySelectorAll('.chat-thumb');
+    assert.equal(u0Thumbs.length, 1);
+    assert.equal(u0Thumbs[0].querySelector('img').getAttribute('src'), `/api/terms/ct-4549/chat/media?ref=${encodeURIComponent(ref1)}`);
+
+    // Grid layout for 2+ pictures and lightbox gallery arrows + actual-size toggle.
+    assert.ok(bubbles[1].querySelector('.chat-pics.is-grid'));
+    const gThumbs = bubbles[1].querySelectorAll('.chat-thumb');
+    assert.equal(gThumbs.length, 2);
+    gThumbs[0].click();
+    const lb = doc.getElementById('chat-lightbox');
+    assert.equal(lb.hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-prev').hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-count').textContent, '1 / 2');
+    doc.getElementById('chat-lightbox-next').click();
+    assert.equal(doc.getElementById('chat-lightbox-count').textContent, '2 / 2');
+    assert.equal(doc.getElementById('chat-lightbox-img').getAttribute('src'), `/api/terms/ct-4549/chat/media?ref=${encodeURIComponent(ref3)}`);
+    doc.getElementById('chat-lightbox-img').click();
+    assert.ok(doc.getElementById('chat-lightbox-img').classList.contains('is-actual'));
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('chat-lightbox-count').textContent, '1 / 2');
+    assert.equal(doc.getElementById('chat-lightbox-img').classList.contains('is-actual'), false);
+    doc.getElementById('chat-lightbox-close').click();
+    assert.equal(lb.hidden, true);
+
+    // D6: tooLarge descriptor renders Too large to show here with size.
+    assert.match(bubbles[2].textContent, /Too large to show here \(26\.0 MiB\)/);
+
+    // D2: tool result picture appears inside the step with a picture sign on its summary.
+    const step = stream.querySelector('.chat-step');
+    assert.ok(step.querySelector('.chat-step-img-sign'));
+    const stepImg = step.querySelector('.chat-thumb img');
+    assert.ok(stepImg);
+    assert.equal(stepImg.getAttribute('src'), `/api/terms/ct-4549/chat/media?ref=${encodeURIComponent(ref2)}`);
+
+    // D7: MP4 and MP3 render <video controls> and <audio controls> without autoplay; PDF renders card with Open.
+    const video = stream.querySelector('video.chat-video');
+    assert.ok(video);
+    assert.equal(video.controls, true);
+    assert.equal(video.autoplay, false);
+    assert.equal(video.hasAttribute('autoplay'), false);
+    assert.equal(video.getAttribute('src'), '/api/terms/ct-4549/file?path=%2Ftmp%2Fdemo.mp4');
+
+    const audio = stream.querySelector('audio.chat-audio');
+    assert.ok(audio);
+    assert.equal(audio.controls, true);
+    assert.equal(audio.autoplay, false);
+    assert.equal(audio.getAttribute('src'), '/api/terms/ct-4549/file?path=%2Ftmp%2Fnote.mp3');
+
+    const pdfCard = stream.querySelector('.chat-media-card.is-pdf');
+    assert.ok(pdfCard);
+    assert.equal(pdfCard.querySelector('.chat-media-open').textContent, 'Open');
+    assert.equal(pdfCard.querySelector('.chat-media-open').getAttribute('href'), '/api/terms/ct-4549/file?path=%2Ftmp%2Fspec.pdf');
+
+    // External URLs stay safe links, never loaded in img/video/audio.
+    assert.ok(stream.querySelector('a[href="https://example.com/pic.png"]'));
+    assert.ok(stream.querySelector('a[href="https://example.com/v.mp4"]'));
+    assert.equal(stream.querySelectorAll('img[src^="https://"], video[src^="https://"], audio[src^="https://"]').length, 0);
+
+    // D9: table alignment from separator line |:--|--:|:--:|.
+    const ths = stream.querySelectorAll('.chat-table thead th');
+    const tds = stream.querySelectorAll('.chat-table tbody td');
+    assert.equal(ths[0].style.textAlign, 'left');
+    assert.equal(ths[1].style.textAlign, 'right');
+    assert.equal(ths[2].style.textAlign, 'center');
+    assert.equal(tds[1].style.textAlign, 'right');
+
+    // Bug (#4549 E4/E5/E6/E8/E9) regression checks.
+    const md = w.DASH_TERM_CHAT_MD;
+    // E4: bare local image path renders once; backticked and Markdown image paths do not duplicate transcript refs.
+    const bareBubble = md.renderUserBubble(doc, { id: 'u-bare', kind: 'user', text: 'Check /tmp/conveyor-term-images/ct-1/shot.png' }, { sessionId: 'ct-4549' });
+    assert.equal(bareBubble.querySelectorAll('.chat-thumb').length, 1);
+    assert.equal(bareBubble.querySelectorAll('.chat-img-card').length, 0);
+    const refDupBubble = md.renderUserBubble(doc, {
+      id: 'u-refdup',
+      kind: 'user',
+      text: 'See `/tmp/a/shot.png` and ![shot](/tmp/a/shot.png)',
+      images: [{ ref: ref1, mime: 'image/png', name: 'shot.png', size: 100 }],
+    }, { sessionId: 'ct-4549' });
+    assert.equal(refDupBubble.querySelectorAll('.chat-thumb').length, 1);
+    assert.equal(refDupBubble.querySelectorAll('.chat-img-card').length, 0);
+
+    // E5: renderUserBubble preserves indentation in fenced code blocks and nested lists.
+    const indentBubble = md.renderUserBubble(doc, {
+      id: 'u-indent',
+      kind: 'user',
+      text: '```python\ndef f():\n    return 1\n```\n\n- top\n  - nested',
+    }, { sessionId: 'ct-4549' });
+    assert.match(indentBubble.querySelector('.chat-code-pre code').textContent, /\n    return 1/);
+    assert.match(indentBubble.textContent, /nested/);
+
+    // E6: backticked local video, audio, PDF, and archive paths render players/cards.
+    const btMedia = md.renderAssistantBubble(doc, {
+      id: 'a-bt',
+      kind: 'assistant',
+      text: '`/tmp/demo.mp4` `/tmp/note.mp3` `/tmp/spec.pdf` `/tmp/pkg.zip`',
+    }, { sessionId: 'ct-4549' });
+    assert.ok(btMedia.querySelector('video.chat-video'));
+    assert.ok(btMedia.querySelector('audio.chat-audio'));
+    assert.ok(btMedia.querySelector('.chat-media-card.is-pdf'));
+    assert.ok(btMedia.querySelector('.chat-media-card.is-file'));
+
+    // E8: lightbox pan drag >3px clears panDrag on pointerup even when click does not fire on img.
+    gThumbs[0].click();
+    const lbImg = doc.getElementById('chat-lightbox-img');
+    const lbBody = doc.getElementById('chat-lightbox-body');
+    assert.equal(lbImg.draggable, false);
+    lbImg.click();
+    assert.equal(lbImg.classList.contains('is-actual'), true);
+    lbBody.scrollLeft = 10;
+    lbBody.scrollTop = 20;
+    const pEv = (type, x, y, extra = {}) => Object.assign(new w.Event(type, { bubbles: true }), { clientX: x, clientY: y, button: 0, ...extra });
+    lbBody.dispatchEvent(pEv('pointerdown', 100, 100));
+    lbBody.dispatchEvent(pEv('pointermove', 80, 70));
+    assert.equal(lbBody.scrollLeft, 30);
+    assert.equal(lbBody.scrollTop, 50);
+    doc.dispatchEvent(pEv('pointerup', 80, 70));
+    lbBody.dispatchEvent(pEv('pointermove', 40, 20));
+    assert.equal(lbBody.scrollLeft, 30, 'panDrag must not remain active after pointerup');
+    assert.equal(lbBody.scrollTop, 50, 'panDrag must not remain active after pointerup');
+    doc.getElementById('chat-lightbox-close').click();
+
+    // E9: assistant multi-image grid caps .chat-img-preview at 240px in terminal.css.
+    const css = readDash('terminal.css');
+    assert.match(css, /\.chat-pics\.is-grid\s+\.chat-thumb-img,\s*\.chat-pics\.is-grid\s+\.chat-img-preview\s*\{[^}]*max-height:\s*240px/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4558): Display had no Default view control, switching Chat / Term overwrote the saved default,
+// changing the default risked switching open sessions, or a leftover chatByCli entry overrode viewMode.
+test('Display Default view sets saved viewMode without switching open sessions and Chat / Term leaves it unchanged', async () => {
+  const sessions = [
+    sessionRow({ id: 'ct-claude', cli: 'claude', label: 'claude-s', chatSupported: true }),
+    sessionRow({ id: 'ct-codex', cli: 'codex', label: 'codex-s', chatSupported: true }),
+    sessionRow({ id: 'ct-sh', kind: 'shell-local', cli: 'shell-local', label: 'plain shell', chatSupported: false }),
+  ];
+  const router = makeChatRouter({ sessions, chatReplies: [{ cursor: 'c1', reset: false, events: [] }] });
+  const page = await bootTerminalPage({ width: 1280, fetchHandler: router, setup: loadLinksHelper });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    const pane = doc.querySelector('.pane[data-session-id="ct-claude"]');
+    assert.equal(pane.classList.contains('is-chat-open'), false);
+
+    doc.getElementById('btn-display').click();
+    const btnChat = doc.querySelector('#display-popover [data-default-view="chat"]');
+    const btnTerm = doc.querySelector('#display-popover [data-default-view="terminal"]');
+    assert.equal(btnTerm.getAttribute('aria-pressed'), 'true');
+    assert.equal(btnChat.getAttribute('aria-pressed'), 'false');
+
+    btnChat.click();
+    assert.equal(btnChat.getAttribute('aria-pressed'), 'true');
+    assert.equal(btnTerm.getAttribute('aria-pressed'), 'false');
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).viewMode, 'chat');
+    assert.equal(pane.classList.contains('is-chat-open'), false, 'open session keeps its view when default changes');
+  } finally {
+    page.close();
+  }
+
+  // Reload with viewMode: 'chat': every chat-supported CLI opens in Chat, plain shell opens in Terminal,
+  // and switching with toolbar or mobile Chat / Term does not overwrite viewMode.
+  const reloaded = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: router,
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = reloaded;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), true);
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-codex"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-codex"]').classList.contains('is-chat-open'), true);
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-sh"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-sh"]').classList.contains('is-chat-open'), false);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), false);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).viewMode, 'chat');
+  } finally {
+    reloaded.close();
+  }
+
+  // Old saved chatByCli is ignored on open and in Display.
+  const legacy = await bootTerminalPage({
+    width: 390,
+    fetchHandler: router,
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'terminal', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc } = legacy;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), false);
+    doc.getElementById('btn-display').click();
+    assert.equal(doc.querySelector('#display-popover [data-default-view="terminal"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(doc.querySelector('#display-popover [data-default-view="chat"]').getAttribute('aria-pressed'), 'false');
+    // Mobile Chat / Term switches only this session without writing viewMode.
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="chat"]').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), true);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).viewMode, 'terminal');
+  } finally {
+    legacy.close();
+  }
+});
+
+// Bug it catches (#4553): composer stayed fixed height instead of growing to 8 lines / 40% viewport
+// and scrolling after, failed to reset after send or clear, or stopped keeping tail-follow pinned.
+test('composer grows to 8 lines, caps at 40% visualViewport and scrolls, keeps tail-follow, and resets on send/clear', async () => {
+  const sent = [];
+  const session = sessionRow({ id: 'ct-grow', cli: 'claude', label: 'grow-s', agentState: 'idle' });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%4', cursor: 'c1', reset: false, events: [{ id: 'u1', kind: 'user', text: 'hi' }] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%4' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, value: 800 });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-grow"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    const stream = doc.querySelector('.chat-stream');
+    let lineH = 20;
+    const origGetCS = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el) => {
+      if (el === input) {
+        return {
+          lineHeight: `${lineH}px`,
+          fontSize: '12.5px',
+          paddingTop: '0px',
+          paddingBottom: '0px',
+          borderTopWidth: '0px',
+          borderBottomWidth: '0px',
+          boxSizing: 'border-box',
+        };
+      }
+      return origGetCS(el);
+    };
+    const scrollHeights = { value: 40 };
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => scrollHeights.value });
+    let streamScrollH = 1000;
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, get: () => streamScrollH });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, get: () => 400 });
+
+    // Start at bottom (scrollHeight - clientHeight = 600 keeps tailFollow = true while below 1000).
+    // Growing to 8 lines must call scrollToBottom via onInputResize, advancing scrollTop from 600 to 1000.
+    stream.scrollTop = 600;
+    stream.dispatchEvent(new w.Event('scroll'));
+    scrollHeights.value = 160;
+    input.value = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px', '8 lines must ask for 8 lines of height');
+    assert.equal(input.style.overflowY, 'hidden', '8 lines must not scroll yet');
+    assert.equal(stream.scrollTop, 1000, 'tail-follow stays at bottom while box grows');
+
+    // 20 lines stays capped at 8 lines (160px) and scrolls inside.
+    scrollHeights.value = 400;
+    input.value = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px', '20 lines must stay capped at 8 lines');
+    assert.equal(input.style.overflowY, 'auto', '20 lines must scroll inside');
+
+    // Smaller visualViewport (keyboard open) caps height at 40% of visible height (300 * 0.4 = 120px).
+    const vv = new w.EventTarget();
+    vv.height = 300;
+    Object.defineProperty(w, 'visualViewport', { configurable: true, value: vv });
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(input.style.height, '120px', 'small viewport caps box at 40% of visible height');
+    assert.equal(input.style.overflowY, 'auto');
+
+    // Restore tall viewport and confirm deleting all text returns to first height without yanking scrolled-up user.
+    vv.height = 800;
+    stream.scrollTop = 100;
+    stream.dispatchEvent(new w.Event('scroll'));
+    scrollHeights.value = 40;
+    input.value = '';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '', 'clearing draft returns box to first height');
+    assert.equal(input.style.overflowY, 'hidden');
+    assert.equal(stream.scrollTop, 100, 'shrinking must not yank scrolled-up reader');
+
+    // Grow again and send: after send, box returns to its first height.
+    scrollHeights.value = 160;
+    input.value = Array.from({ length: 8 }, (_, i) => `send ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px');
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(input.value, '');
+    assert.equal(input.style.height, '', 'after send, box returns to first height');
+    assert.equal(input.style.overflowY, 'hidden');
+
+    // Desktop Enter sends and Shift+Enter does not; Ctrl+Enter and Cmd+Enter also send; Stop shows (Esc).
+    assert.equal(input.getAttribute('enterkeyhint'), null);
+    assert.equal(doc.querySelector('.chat-stop-btn').textContent, 'Stop (Esc)');
+    assert.match(input.placeholder, /^Message grow-s… Enter sends · Shift\+Enter newline$/);
+    input.value = 'desk\nline';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const shEnter = new w.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(shEnter);
+    await settle();
+    assert.equal(sent.length, 1, 'Shift+Enter on desktop must not send');
+    const cmdEnter = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(cmdEnter);
+    await settle();
+    await settle();
+    assert.equal(sent.length, 2, 'Cmd+Enter on desktop sends');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4553): touch screens (pointer: coarse) submitted on Enter with no way to type a
+// newline, showed jargon ("native keyboard", "ignore-size", "Stop (Esc)"), and used 12.5px text.
+test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain words show, and CSS sets 16px', async () => {
+  const sent = [];
+  const session = sessionRow({ id: 'ct-touch', cli: 'claude', label: 'a-very-long-session-name-for-phone', agentState: 'working' });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%8', cursor: 'c1', reset: false, events: [] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%8' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.matchMedia = (q) => ({
+        matches: /\(pointer:\s*coarse\)/.test(q),
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+      });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-touch"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    assert.equal(input.getAttribute('enterkeyhint'), 'enter', 'touch keyboard shows return key');
+    assert.equal(input.placeholder, 'Message a-very-long-session-name-for-phone');
+    assert.equal(doc.querySelector('.chat-stop-btn').textContent, 'Stop');
+    assert.equal(doc.querySelector('.chat-passive-note').textContent, 'View only size: your desktop keeps its own size');
+    const chatText = doc.querySelector('.pane-chat').textContent;
+    assert.doesNotMatch(chatText, /native keyboard|ignore-size/i);
+    assert.doesNotMatch(input.placeholder, /native keyboard|ignore-size/i);
+
+    // Working session: Queue button queues via Send/Queue click, not plain Enter.
+    input.value = 'first\nsecond';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const plainEnter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(plainEnter);
+    await settle();
+    assert.equal(plainEnter.defaultPrevented, false, 'touch Enter must keep native newline');
+    assert.equal(doc.querySelector('.chat-queue').hidden, true, 'touch Enter must not queue or send');
+    assert.equal(sent.length, 0);
+
+    // Switch session idle so we can verify Send button + Ctrl+Enter + Cmd+Enter send immediately.
+    session.agentState = 'idle';
+    page.sockets[0].open();
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
+
+    const idleEnter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(idleEnter);
+    await settle();
+    assert.equal(idleEnter.defaultPrevented, false, 'touch Enter sends nothing when idle');
+    assert.equal(sent.length, 0);
+
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.deepEqual(sent, [{ text: 'first\nsecond', attachments: [], paneId: '%8' }]);
+
+    // Ctrl+Enter sends on touch even with IME guard intact.
+    input.value = 'ctrl\nmsg';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(sent.length, 1, 'IME Ctrl+Enter must not send');
+    const ctrlEnter = new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(ctrlEnter);
+    await settle();
+    await settle();
+    assert.equal(ctrlEnter.defaultPrevented, true);
+    assert.deepEqual(sent[1], { text: 'ctrl\nmsg', attachments: [], paneId: '%8' });
+
+    // Cmd+Enter also sends on touch.
+    input.value = 'cmd\nmsg';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const metaEnter = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(metaEnter);
+    await settle();
+    await settle();
+    assert.equal(metaEnter.defaultPrevented, true);
+    assert.deepEqual(sent[2], { text: 'cmd\nmsg', attachments: [], paneId: '%8' });
+
+    // CSS gives .chat-input 16px inside @media (pointer: coarse) after its base rule, plus ellipsis placeholder.
+    const css = readDash('terminal.css');
+    const baseIdx = css.indexOf('.chat-input {');
+    const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*16px/);
+    assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: 16px under @media (pointer: coarse) after the base rule');
+    assert.match(css, /\.chat-input::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (main-red #4553 / #3930 D2): removing the duplicate visualViewport listener from
+// terminal-chat.js must still resize open Chat composers immediately on standalone visualViewport resize.
+test('standalone visualViewport resize resizes open Chat composer through the single viewport listener', async () => {
+  let vv;
+  const session = sessionRow({ id: 'ct-vv-chat', cli: 'claude', label: 'vv-chat', agentState: 'idle' });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%9', cursor: 'c1', reset: false, events: [{ id: 'u1', kind: 'user', text: 'hi' }] }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+      vv = makeFakeVisualViewport(w, { height: 800 });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-vv-chat"]').click();
+    await settle();
+    await settle();
+
+    assert.equal(vv.counts.resize, 1, 'standalone /terminal must attach exactly one visualViewport resize listener');
+
+    const input = doc.querySelector('.chat-input');
+    const origGetCS = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el) => {
+      if (el === input) {
+        return { lineHeight: '20px', fontSize: '16px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', boxSizing: 'border-box' };
+      }
+      return origGetCS(el);
+    };
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => 400 });
+    input.value = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px');
+
+    // Pinch-zoom (scale > 1.01) is ignored.
+    vv.scale = 1.5;
+    vv.height = 300;
+    vv.emit('resize');
+    assert.equal(input.style.height, '160px', 'pinch-zoom must not resize the Chat composer');
+
+    // Soft-keyboard shrink without a window resize immediately caps the composer at 40% of vv.height (300 * 0.4 = 120px).
+    vv.scale = 1;
+    vv.height = 300;
+    vv.emit('resize');
+    assert.equal(input.style.height, '120px', 'standalone visualViewport resize must cap open Chat composer immediately');
+    assert.equal(input.style.overflowY, 'auto');
+
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal(vv.counts.resize, 0, 'pagehide must remove the single visualViewport resize listener');
+  } finally {
+    page.close();
+  }
+});
+
+test('Chat plain messages ask for none of the diagram, code or math libraries', async () => {
+  // Bug it catches (#4554): eagerly loading mermaid, highlight.js, or KaTeX on /terminal load or plain text.
+  const session = sessionRow({ id: 'ct-plain', chatSupported: true });
+  const events = [
+    { id: 'u1', kind: 'user', text: 'It costs $5 or $6 and `$HOME` is plain.' },
+    { id: 'a1', kind: 'assistant', text: 'No diagrams, fenced code, or formulas here.' },
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc, calls } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-plain"]').click();
+    await settle();
+    await settle();
+    assert.equal(calls.some((c) => /\/vendor\/(mermaid|highlight|katex)\//.test(String(c.url))), false);
+    assert.equal(doc.querySelectorAll('script[src*="/vendor/mermaid/"],script[src*="/vendor/highlight/"],script[src*="/vendor/katex/"]').length, 0);
+    assert.equal(doc.querySelectorAll('link[href*="/vendor/katex/"]').length, 0);
+    assert.match(doc.querySelector('.chat-stream').textContent, /It costs \$5 or \$6/);
+    assert.equal(doc.querySelector('.chat-stream .chat-inline-code').textContent, '$HOME');
+    assert.equal(doc.querySelectorAll('.chat-math').length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports errors, and blocks >50k or forged payloads', async () => {
+  // Bug it catches (#4554): missing allow-scripts-only sandbox, leaking allow-same-origin, trusting extra postMessage
+  // fields, failing to toggle Source, missing failure message, or sending >50k diagrams to Mermaid.
+  const session = sessionRow({ id: 'ct-diag', chatSupported: true });
+  const big = 'A-->B\n'.repeat(8400); // > 50,000 chars
+  const events = [
+    {
+      id: 'a1',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        '```mermaid',
+        'graph LR; A["<img src=x onerror=alert(1)>"]-->B;',
+        '```',
+        '',
+        '```mermaid',
+        'not valid mermaid',
+        '```',
+        '',
+        '```mermaid',
+        big,
+        '```',
+      ].join('\n'),
+    },
+    {
+      id: 'u1',
+      kind: 'user',
+      rev: 1,
+      text: '```termaid\nflowchart TD; X-->Y;\n```',
+    },
+  ];
+  let mermaidFetches = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts, calls) => {
+      if (String(url) === '/vendor/mermaid/mermaid.min.js') {
+        mermaidFetches += 1;
+        return Promise.resolve({ ok: true, status: 200, text: async () => '/* mermaid stub */' });
+      }
+      return makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] })(url, opts, calls);
+    },
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-diag"]').click();
+    await settle();
+    await settle();
+    await settle();
+
+    // Library fetched once even with multiple diagrams (and user bubble termaid).
+    assert.equal(mermaidFetches, 1);
+
+    const blocks = [...doc.querySelectorAll('.chat-diagram')];
+    assert.equal(blocks.length, 4);
+    const [okBlock, errBlock, bigBlock, userBlock] = blocks;
+
+    // >50,000 chars stays as text with no iframe and no Source button.
+    assert.equal(bigBlock.querySelector('iframe'), null);
+    assert.equal(bigBlock.querySelector('.chat-source-btn'), null);
+
+    // Eligible diagrams create sandbox="allow-scripts" ONLY iframes with strict no-network CSP.
+    for (const blk of [okBlock, errBlock, userBlock]) {
+      const fr = blk.querySelector('iframe.chat-diagram-frame');
+      assert.ok(fr, 'eligible diagram must create iframe');
+      assert.equal(fr.getAttribute('sandbox'), 'allow-scripts');
+      assert.equal(fr.getAttribute('sandbox').includes('allow-same-origin'), false);
+      assert.match(fr.srcdoc, /default-src 'none'/);
+      assert.match(fr.srcdoc, /connect-src 'none'/);
+      assert.match(fr.srcdoc, /securityLevel:"strict"/);
+      assert.equal(blk.querySelector('.chat-diagram-badge'), null);
+    }
+
+    // Bug it catches (#4554): tall inline diagram clipped because #out vertical padding was not subtracted from SVG max-height.
+    const okFrameDoc = new w.DOMParser().parseFromString(okBlock.querySelector('iframe.chat-diagram-frame').srcdoc, 'text/html');
+    const okStyle = okFrameDoc.querySelector('style').textContent;
+    const outRule = okStyle.match(/#out\{([^}]+)\}/);
+    const padMatch = outRule && outRule[1].match(/padding:(\d+(?:\.\d+)?)px/);
+    const inlineSvgRule = okStyle.match(/body\.mode-inline\s+#out\s+svg\{([^}]+)\}/);
+    const maxHMatch = inlineSvgRule && inlineSvgRule[1].match(/max-height:(\d+(?:\.\d+)?)px/);
+    assert.ok(padMatch, '#out must declare pixel padding in the diagram frame document');
+    assert.ok(maxHMatch, 'body.mode-inline #out svg must declare pixel max-height in the diagram frame document');
+    const padY = Number(padMatch[1]) * 2;
+    const svgMaxH = Number(maxHMatch[1]);
+    assert.ok(
+      svgMaxH + padY <= 480,
+      `inline SVG max-height (${svgMaxH}px) + #out vertical padding (${padY}px) must be at most 480px`,
+    );
+
+    // No <img> element injected into the parent page from the diagram label.
+    assert.equal(doc.querySelectorAll('.chat-stream img[onerror]').length, 0);
+
+    // Simulate frame reply with forged extra field (svg): parent must ignore it.
+    const okFrame = okBlock.querySelector('iframe.chat-diagram-frame');
+    const okId = okFrame.dataset.diagramId;
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: okFrame.contentWindow,
+      data: { type: 'diagram-result', id: okId, ok: true, height: 180, svg: '<img src=x onerror=alert(1)>' },
+    }));
+    assert.equal(okBlock.dataset.diagramState, undefined, 'extra fields in postMessage must be rejected');
+
+    // Valid height+ok reply swaps drawing in and enables Source toggle.
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: okFrame.contentWindow,
+      data: { type: 'diagram-result', id: okId, ok: true, height: 180 },
+    }));
+    assert.equal(okBlock.dataset.diagramState, 'drawn');
+    assert.equal(okBlock.querySelector('.chat-diagram-stage').hidden, false);
+    assert.equal(okBlock.querySelector('.chat-diagram-src').hidden, true);
+    assert.equal(okFrame.style.height, '180px');
+
+    const srcBtn = okBlock.querySelector('.chat-source-btn');
+    assert.equal(srcBtn.hidden, false);
+    assert.equal(srcBtn.textContent, 'Source');
+    srcBtn.click();
+    assert.equal(okBlock.querySelector('.chat-diagram-stage').hidden, true);
+    assert.equal(okBlock.querySelector('.chat-diagram-src').hidden, false);
+    assert.equal(srcBtn.getAttribute('aria-pressed'), 'true');
+    srcBtn.click();
+    assert.equal(okBlock.querySelector('.chat-diagram-stage').hidden, false);
+    assert.equal(okBlock.querySelector('.chat-diagram-src').hidden, true);
+    assert.equal(srcBtn.getAttribute('aria-pressed'), 'false');
+
+    // Tapping diagram opens lightbox in sandboxed diagram mode.
+    okBlock.querySelector('.chat-diagram-open').click();
+    const lb = doc.getElementById('chat-lightbox');
+    assert.equal(lb.hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-img').hidden, true);
+    const lbFrame = doc.querySelector('#chat-lightbox-diagram iframe');
+    assert.ok(lbFrame);
+    assert.equal(lbFrame.getAttribute('sandbox'), 'allow-scripts');
+    doc.getElementById('chat-lightbox-close').click();
+    assert.equal(lb.hidden, true);
+
+    // Bug it catches (#4554 E2): scrolling up left stream.dataset.tailFollow at '1', so adjustScrollForSwap()
+    // skipped scrollTop compensation and the view jumped when a diagram above the viewport swapped in.
+    const stream = doc.querySelector('.pane[data-session-id="ct-diag"] .chat-stream');
+    let st = 800;
+    Object.defineProperties(stream, {
+      scrollHeight: { configurable: true, get: () => 1000 },
+      clientHeight: { configurable: true, get: () => 200 },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = v; } },
+    });
+    stream.getBoundingClientRect = () => ({ top: 100, height: 200 });
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1');
+    st = 300;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'scrolling up must clear stream.dataset.tailFollow');
+    const userFrame = userBlock.querySelector('iframe.chat-diagram-frame');
+    userBlock.getBoundingClientRect = () => ({ top: 20, height: 180 });
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: userFrame.contentWindow,
+      data: { type: 'diagram-result', id: userFrame.dataset.diagramId, ok: true, height: 180 },
+    }));
+    assert.equal(st, 480, 'diagram swap above viewport after scrolling up must compensate scrollTop by height delta');
+
+    // Failure reply keeps source text visible and shows quiet line.
+    const errFrame = errBlock.querySelector('iframe.chat-diagram-frame');
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: errFrame.contentWindow,
+      data: { type: 'diagram-result', id: errFrame.dataset.diagramId, ok: false, height: 0 },
+    }));
+    assert.equal(errBlock.dataset.diagramState, 'error');
+    assert.equal(errBlock.querySelector('.chat-diagram-stage').hidden, true);
+    assert.equal(errBlock.querySelector('.chat-diagram-src').hidden, false);
+    assert.equal(errBlock.querySelector('.chat-diagram-err').hidden, false);
+    assert.equal(errBlock.querySelector('.chat-diagram-err').textContent, 'Could not draw this diagram');
+  } finally {
+    page.close();
+  }
+});
+
+test('Chat colors known code fences safely, preserves exact Copy code, skips unknown/oversized, sets math, and keeps unclosed/unchanged messages stable', async () => {
+  // Bug it catches (#4554): missing highlight.js coloring or KaTeX math, guessing unknown languages, coloring >2k lines,
+  // leaking <img onerror=...> from code/math, parsing unclosed streaming fences/math, or redrawing unchanged messages.
+  const copied = [];
+  const pySrc = 'def add(a, b):\n    # <img src=x onerror=alert(1)>\n    return a + b';
+  const longPy = Array.from({ length: 2001 }, (_, i) => `x${i} = ${i}`).join('\n');
+  const events1 = [
+    {
+      id: 'a1',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        '```python',
+        pySrc,
+        '```',
+        '',
+        '```nosuchlang',
+        'foo = 1',
+        '```',
+        '',
+        '```python',
+        longPy,
+        '```',
+        '',
+        '```diff',
+        '-old',
+        '+new',
+        '```',
+        '',
+        '$$x^2$$',
+        '',
+        '\\[y^2\\]',
+        '',
+        '```math',
+        '\\frac{a}{b}',
+        '```',
+        '',
+        'Inline \\(x^2\\) and bad \\(\\notacommand\\) and XSS \\(<img src=x onerror=alert(1)>\\).',
+        '',
+        'Prices $5 or $6 and code `$HOME` and `\\(x\\)`.',
+      ].join('\n'),
+    },
+    {
+      id: 'a2',
+      kind: 'assistant',
+      rev: 1,
+      text: '```python\ndef partial():\n    return 1\n\n$$x + 1',
+    },
+  ];
+  const events2 = [
+    {
+      id: 'a3',
+      kind: 'assistant',
+      rev: 1,
+      text: 'A later message.',
+    },
+  ];
+  let replyIdx = 0;
+  const replies = [
+    { cursor: 'c1', reset: false, events: events1 },
+    { cursor: 'c2', reset: false, events: events2 },
+  ];
+  const session = sessionRow({ id: 'ct-rich', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: { writeText: async (t) => { copied.push(t); } },
+    fetchHandler: (url, opts, calls) => {
+      if (String(url).includes('/chat?')) {
+        const r = replies[Math.min(replyIdx, replies.length - 1)];
+        replyIdx += 1;
+        return Promise.resolve({ ok: true, status: 200, json: async () => r });
+      }
+      return makeChatRouter({ sessions: [session] })(url, opts, calls);
+    },
+    setup: (w) => {
+      // Load real vendored highlight.min.js and katex.min.js so assertions test real library output.
+      w.eval(readDash('vendor/highlight/highlight.min.js'));
+      w.eval(readDash('vendor/katex/katex.min.js'));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-rich"]').click();
+    await settle();
+    await settle();
+    await settle();
+
+    // Known python fence gets colored spans, exact text, exact Copy code, zero injected <img>.
+    const pyBlocks = [...doc.querySelectorAll('.chat-code[data-lang="python"]')];
+    assert.equal(pyBlocks.length, 3);
+    const [pyOk, pyLong, pyOpen] = pyBlocks;
+    assert.ok(pyOk.querySelectorAll('span.hljs-keyword').length >= 2, 'python fence must highlight keywords');
+    assert.equal(pyOk.querySelector('code').textContent, pySrc);
+    pyOk.querySelector('.chat-copy-btn').click();
+    await settle();
+    assert.deepEqual(copied, [pySrc]);
+
+    // Unknown language stays plain with no hljs spans.
+    const unkBlock = doc.querySelector('.chat-code[data-lang="nosuchlang"]');
+    assert.equal(unkBlock.querySelectorAll('[class^="hljs-"]').length, 0);
+
+    // >2,000 lines stays plain.
+    assert.equal(pyLong.querySelectorAll('[class^="hljs-"]').length, 0);
+    assert.equal(pyLong.querySelector('code').dataset.hlDone, 'skip');
+
+    // Diff keeps its present diff look.
+    assert.ok(doc.querySelector('.chat-code[data-lang="diff"] .chat-diff-add'));
+    assert.ok(doc.querySelector('.chat-code[data-lang="diff"] .chat-diff-del'));
+
+    // Unclosed streaming fence and unclosed $$ stay plain text.
+    assert.equal(pyOpen.dataset.open, '1');
+    assert.equal(pyOpen.querySelectorAll('[class^="hljs-"]').length, 0);
+    assert.match(pyOpen.closest('.chat-abubble').textContent, /\$\$x \+ 1/);
+
+    // Formulas render via KaTeX; invalid math falls back to source text; prices/shell vars unchanged.
+    const displayMaths = [...doc.querySelectorAll('.chat-math-display')];
+    assert.equal(displayMaths.length, 3);
+    for (const dm of displayMaths) {
+      assert.ok(dm.querySelector('.katex'), 'display math must render .katex DOM');
+    }
+    const inlineMaths = [...doc.querySelectorAll('.chat-math-inline')];
+    assert.equal(inlineMaths.length, 3);
+    assert.ok(inlineMaths[0].querySelector('.katex'), 'inline \\(x^2\\) must render .katex DOM');
+    assert.equal(inlineMaths[1].classList.contains('chat-math-err'), true, 'invalid math must show error fallback');
+    assert.equal(inlineMaths[1].textContent, '\\(\\notacommand\\)');
+    assert.equal(doc.querySelectorAll('.chat-stream img[onerror]').length, 0, 'XSS payload must not create <img onerror>');
+    assert.match(doc.querySelector('.chat-stream').textContent, /Prices \$5 or \$6/);
+    const inlineCodes = [...doc.querySelectorAll('.chat-inline-code')].map((el) => el.textContent);
+    assert.ok(inlineCodes.includes('$HOME'));
+    assert.ok(inlineCodes.includes('\\(x\\)'));
+
+    // Wait: confirm unchanged message DOM node is reused when a new message arrives on next poll.
+    const a1Before = doc.querySelector('.chat-abubble[data-group-key="a:a1"]');
+    assert.ok(a1Before);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    await settle();
+    await settle();
+    const a1After = doc.querySelector('.chat-abubble[data-group-key="a:a1"]');
+    assert.equal(a1After, a1Before, 'unchanged message must keep its exact DOM node across polls');
+    assert.ok(doc.querySelector('.chat-abubble[data-group-key="a:a3"]'));
   } finally {
     page.close();
   }

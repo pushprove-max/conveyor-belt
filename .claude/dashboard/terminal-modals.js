@@ -18,10 +18,13 @@
     shell: 'shell-local',
     'shell-host': 'shell-host',
   });
-  const OPEN_LANE_KIND_MAP = Object.freeze({
+  const OPEN_SESSION_KIND_MAP = Object.freeze({
     'lane-fast': 'lane-fast',
     'lane-research': 'lane-research',
     research: 'lane-research',
+    shell: 'shell',
+    'shell-local': 'shell',
+    'shell-host': 'shell',
   });
   const NEW_LANE_KINDS = new Set(['lane-fast', 'lane-research']);
   const POLICY_MODE_LABELS = Object.freeze({
@@ -92,9 +95,13 @@
     return Object.prototype.hasOwnProperty.call(POLICY_MODE_LABELS, mode) ? POLICY_MODE_LABELS[mode] : POLICY_MODE_LABELS.off;
   }
 
-  function resolveOpenLaneKind(rawKind) {
-    if (!rawKind || !Object.prototype.hasOwnProperty.call(OPEN_LANE_KIND_MAP, rawKind)) return null;
-    return OPEN_LANE_KIND_MAP[rawKind];
+  function resolveOpenSessionKind(rawKind) {
+    if (!rawKind || !Object.prototype.hasOwnProperty.call(OPEN_SESSION_KIND_MAP, rawKind)) return null;
+    return OPEN_SESSION_KIND_MAP[rawKind];
+  }
+
+  function activeTargetValue(state, els) {
+    return state.newKind === 'shell' ? els.newWhere.value : els.newCli.value;
   }
 
   function mappedOpenCli(rawKind) {
@@ -211,7 +218,7 @@
     return { hasLocal, hasHost, allowHost, allowLocal: !remoteOnly, remoteOnly };
   }
 
-  function resolveCliValue(current, isResearch, configured, policy, setup, keepSetupCli) {
+  function resolveCliValue(current, isResearch, configured, setup, keepSetupCli) {
     if (isResearch) {
       if (configured) return configured;
       if (setup && setup.status === 'setup') {
@@ -220,14 +227,24 @@
       }
       return (!current || isShellCli(current)) ? 'claude' : current;
     }
-    if (!policy.allowHost && current === 'shell-host') return 'shell-local';
-    if (policy.remoteOnly && (!current || current === 'shell-local')) return 'shell-host';
-    return current;
+    return isShellCli(current) ? 'claude' : current;
+  }
+
+  function syncWhereOptions(ctx, policy) {
+    const { els } = ctx;
+    els.newWhereLocal.hidden = !policy.allowLocal;
+    els.newWhereLocal.disabled = !policy.allowLocal;
+    els.newWhereHost.hidden = !policy.allowHost;
+    els.newWhereHost.disabled = !policy.allowHost;
+    const cur = els.newWhere.value;
+    if (!policy.allowHost && cur === 'shell-host') els.newWhere.value = 'shell-local';
+    else if (policy.remoteOnly && cur !== 'shell-host') els.newWhere.value = 'shell-host';
+    else if (!isShellCli(cur)) els.newWhere.value = policy.remoteOnly ? 'shell-host' : 'shell-local';
   }
 
   function syncModeField(ctx) {
     const { els, state } = ctx;
-    const hide = !supportsYoloMode(state.newKind, els.newCli.value);
+    const hide = !supportsYoloMode(state.newKind, activeTargetValue(state, els));
     els.newModeRow.hidden = hide;
     els.newMode.disabled = hide;
     if (hide) els.newMode.value = 'auto';
@@ -236,7 +253,7 @@
   function syncNewSubmit(ctx) {
     const { els, state, actions } = ctx;
     const repo = els.newProject.value;
-    const cli = els.newCli.value;
+    const cli = activeTargetValue(state, els);
     const isResearch = state.newKind === 'lane-research';
     const configured = isResearch ? researchCliForRepo(state, repo) : null;
     const setupEligible = isResearch && isResearchSetupEligible(state, repo);
@@ -334,7 +351,7 @@
   function syncModelField(ctx) {
     const { els, state } = ctx;
     const repo = els.newProject.value;
-    const cli = els.newCli.value;
+    const cli = activeTargetValue(state, els);
     const kind = state.newKind || 'foreman';
     const isResearch = kind === 'lane-research';
     const configured = isResearch ? researchCliForRepo(state, repo) : null;
@@ -368,8 +385,20 @@
   function syncCliOptions(ctx) {
     const { els, state } = ctx;
     const kind = state.newKind || 'foreman';
+    const isShell = kind === 'shell';
     const isResearch = kind === 'lane-research';
     const repo = els.newProject.value;
+    const policy = shellTargetPolicy(state, repo);
+    els.newCliRow.hidden = isShell;
+    els.newWhereRow.hidden = !isShell;
+    els.newWhere.disabled = !isShell;
+    syncWhereOptions(ctx, policy);
+    if (isShell) {
+      els.newCli.disabled = true;
+      syncModeField(ctx);
+      syncModelField(ctx);
+      return;
+    }
     const configured = isResearch ? researchCliForRepo(state, repo) : null;
     const setup = isResearch && !configured ? researchSetupForRepo(state, repo) : null;
     const setupEligible = Boolean(setup && setup.status === 'setup');
@@ -377,18 +406,7 @@
       && els.newCli.dataset.kind === kind
       && els.newCli.dataset.repo === repo
       && els.newCli.dataset.setup === '1';
-    const policy = shellTargetPolicy(state, repo);
-    for (const opt of els.newCli.querySelectorAll('option')) {
-      if (opt === els.newCliHost) continue;
-      const keep = isResearch
-        ? opt.value !== 'shell-local'
-        : (opt.value !== 'shell-local' || policy.allowLocal);
-      opt.disabled = !keep;
-      opt.hidden = !keep;
-    }
-    els.newCliHost.hidden = !policy.allowHost;
-    els.newCliHost.disabled = !policy.allowHost;
-    els.newCli.value = resolveCliValue(els.newCli.value, isResearch, configured, policy, setup, keepSetupCli);
+    els.newCli.value = resolveCliValue(els.newCli.value, isResearch, configured, setup, keepSetupCli);
     els.newCli.dataset.kind = kind;
     els.newCli.dataset.repo = repo;
     els.newCli.dataset.setup = setupEligible ? '1' : '';
@@ -408,72 +426,46 @@
       }
       const activeCli = isValidAgentCli(cli) ? cli : configured;
       const label = window.DASH_TERM_UI.sessionCliLabel({ cli: activeCli });
-      return { title: `Research lane · ${label}`, desc: `Opens the guarded Research lane worktree for ${repo}.` };
+      return { title: `Research lane · ${label}`, desc: `Research lane with ${label} in the guarded Research lane worktree for ${repo}.` };
     }
     if (!cli) return { title: 'CLI required', desc: 'Select a CLI to start a terminal.' };
     if (state.newKind === 'lane-fast') {
       const label = window.DASH_TERM_UI.sessionCliLabel({ cli });
-      return { title: `Fast lane · ${label}`, desc: `Opens the verified Fast lane worktree for ${repo}.` };
+      return { title: `Fast lane · ${label}`, desc: `Fast lane with ${label} in the verified Fast lane worktree for ${repo}.` };
     }
     if (cli === 'shell-local') {
-      return { title: 'Local shell · Local', desc: `Interactive login shell in ${repo}.` };
+      return { title: 'Shell · This machine', desc: `Interactive login shell in ${repo}.` };
     }
     if (cli === 'shell-host') {
-      return { title: 'Build-host shell · Remote SSH', desc: 'Isolated SSH shell on the remote build host.' };
+      return { title: 'Shell · Build host (SSH)', desc: 'Isolated SSH shell on the remote build host conveyor-term service.' };
     }
     const label = window.DASH_TERM_UI.sessionCliLabel({ cli });
-    const fm = foremanForRepo(state, repo);
-    return {
-      title: `Foreman · ${label}`,
-      desc: fm && fm.external
-        ? 'Running in another terminal. Take over from the session rail.'
-        : `Launches the Foreman in ${repo}.`,
-    };
+    return { title: `Foreman · ${label}`, desc: `Foreman with ${label} in ${repo}.` };
   }
 
   function updateCliNote(ctx) {
     const { els, state, actions } = ctx;
-    const summary = choiceSummaryFor(state, els.newProject.value, els.newCli.value);
+    const repo = els.newProject.value;
+    const cli = activeTargetValue(state, els);
+    const summary = choiceSummaryFor(state, repo, cli);
     actions.setText(els.newChoiceTitle, summary.title);
     actions.setText(els.newChoiceDesc, summary.desc);
-    if (state.newKind === 'lane-fast') {
-      actions.setText(els.newCliNote, 'Starting here opens the verified Fast lane worktree for the selected project.');
-      els.newCliNote.hidden = false;
-      return;
-    }
-    if (state.newKind === 'lane-research') {
-      const repo = els.newProject.value;
+    let note = '';
+    if (repo && state.newKind === 'lane-research') {
       const configured = researchCliForRepo(state, repo);
       const setup = !configured ? researchSetupForRepo(state, repo) : null;
-      const activeCli = isValidAgentCli(els.newCli.value) ? els.newCli.value : (configured || (setup && setup.defaultCli) || 'claude');
-      const noModels = Boolean((configured || (setup && setup.status === 'setup')) && modelsForRepoCli(state, repo, activeCli).length === 0);
-      const note = !configured
-        ? researchSetupMod().researchSetupNote(
-          setup, repo, activeCli, noModels, activeResearchDirty(state, repo), Boolean(state.researchSetupError),
-        )
-        : (noModels
-          ? `No models are listed for ${activeCli} on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.`
-          : `Starting here launches the guarded Research lane (${activeCli}) in the verified Research lane worktree.`);
-      actions.setText(els.newCliNote, note);
-      els.newCliNote.hidden = false;
-      return;
+      const activeCli = isValidAgentCli(cli) ? cli : (configured || (setup && setup.defaultCli) || 'claude');
+      if ((configured || (setup && setup.status === 'setup')) && modelsForRepoCli(state, repo, activeCli).length === 0) {
+        note = `No models are listed for ${activeCli} on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.`;
+      }
+    } else if (repo && cli && state.newKind !== 'lane-fast' && state.newKind !== 'shell' && !isShellCli(cli)) {
+      const fm = foremanForRepo(state, repo);
+      if (fm && fm.external) {
+        note = 'Running in another terminal. Use Take over in the session rail to move it here.';
+      }
     }
-    if (els.newCli.value === 'shell-local') {
-      els.newCliNote.hidden = true;
-      return;
-    }
-    if (els.newCli.value === 'shell-host') {
-      actions.setText(els.newCliNote, 'Opens an isolated SSH shell on the remote build host conveyor-term service.');
-      els.newCliNote.hidden = false;
-      return;
-    }
-    const fm = foremanForRepo(state, els.newProject.value);
-    if (fm && fm.external) {
-      actions.setText(els.newCliNote, 'Running in another terminal. Use Take over in the session rail to move it here.');
-    } else {
-      actions.setText(els.newCliNote, 'Starting here launches the official Foreman in the selected project checkout.');
-    }
-    els.newCliNote.hidden = false;
+    actions.setText(els.newCliNote, note);
+    els.newCliNote.hidden = !note;
   }
 
   function fillNewProjectSelect(ctx, openSpec) {
@@ -521,23 +513,26 @@
     state.researchSetupRunning = false;
     state.researchSetupDirty = null;
     const rawKind = openSpec && openSpec.kind;
-    state.newKind = resolveOpenLaneKind(rawKind);
-    els.newSession.value = state.newKind || 'foreman';
+    state.newKind = resolveOpenSessionKind(rawKind);
     els.newMode.value = 'auto';
     fillNewProjectSelect(ctx, openSpec);
+    const mapped = mappedOpenCli(rawKind);
+    const policy = shellTargetPolicy(state, els.newProject.value);
+    if (!state.newKind && !mapped && policy.remoteOnly) state.newKind = 'shell';
+    els.newSession.value = state.newKind || 'foreman';
     delete els.newCli.dataset.kind;
     delete els.newCli.dataset.repo;
     delete els.newCli.dataset.setup;
     syncCliOptions(ctx);
-    const mapped = mappedOpenCli(rawKind);
-    const policy = shellTargetPolicy(state, els.newProject.value);
     const canUseMapped = mapped && state.newKind !== 'lane-research'
       && (mapped !== 'shell-host' || policy.allowHost)
       && (mapped !== 'shell-local' || policy.allowLocal);
-    if (canUseMapped) {
+    if (state.newKind === 'shell') {
+      if (canUseMapped && isShellCli(mapped)) els.newWhere.value = mapped;
+      else if (policy.remoteOnly) els.newWhere.value = 'shell-host';
+      else els.newWhere.value = 'shell-local';
+    } else if (canUseMapped && !isShellCli(mapped)) {
       els.newCli.value = mapped;
-    } else if (policy.remoteOnly) {
-      els.newCli.value = 'shell-host';
     }
     syncModeField(ctx);
     syncModelField(ctx);
@@ -861,7 +856,7 @@
     state.researchSetupError = false;
     state.researchSetupDirty = null;
     actions.setErr(els.newError, '');
-    state.newKind = resolveOpenLaneKind(els.newSession.value);
+    state.newKind = resolveOpenSessionKind(els.newSession.value);
     syncCliOptions(ctx);
     updateCliNote(ctx);
   }
@@ -880,6 +875,11 @@
     });
     els.newSession.addEventListener('change', () => handleSessionChange(ctx));
     els.newCli.addEventListener('change', () => {
+      syncModeField(ctx);
+      syncModelField(ctx);
+      updateCliNote(ctx);
+    });
+    els.newWhere.addEventListener('change', () => {
       syncModeField(ctx);
       syncModelField(ctx);
       updateCliNote(ctx);

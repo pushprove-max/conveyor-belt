@@ -144,7 +144,7 @@
     const chatOpen = Boolean(ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode());
     const entry = window.DASH_TERM_UI.activeEntryOf(state);
     const isWide = Boolean(entry && entry.passive && !chatOpen);
-    els.wideStrip.hidden = !isWide;
+    els.wideStrip.hidden = !isWide || Boolean(ctx.ui && ctx.ui.keyboardOpen);
     if (isWide && els.wideStripCols) {
       const cols = Number.isInteger(entry.cols) && entry.cols > 0 ? entry.cols : 80;
       els.wideStripCols.textContent = `Wide · ${cols} cols`;

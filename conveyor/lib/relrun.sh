@@ -19,6 +19,25 @@ RELREV='def rev(r): [(r // 0) + 1, (now * 1000 | floor)] | max;'
 # owner's stop in lib/fulltest.sh.
 # shellcheck disable=SC2034 # RELCOVOFF is read by lib/relcov.sh, lib/pick.sh and lib/fulltest.sh
 RELCOVOFF='.state = (.endState // .state) | del(.coverage, .endState)'
+# RELREASONS: a jq def, relreasons: the reasons of release/run.json from relrun()'s stderr (relend(),
+# commands/release-prep.sh), leaving out test-cache lines (tc:, cachedeps:, "the test cache did not keep", and
+# manifest-check errors under testcache/v1/) and push-check progress lines ("before the push, ...", "before the push
+# of <sha>, ...", "the push check is off ...", and "after the failed push of <sha>: ..."). Those lines stay in stderr
+# (release/run.log). Any other "conveyor: " line is kept, including failed: <file> lines that release-run fixcards
+# reads.
+# shellcheck disable=SC2034 # RELREASONS is read by commands/release-prep.sh
+RELREASONS='def relreasons:
+  [split("\n")[] | select(. != "")
+    | select(
+        (startswith("tc: ")
+         or startswith("cachedeps: ")
+         or startswith("conveyor: the test cache did not keep ")
+         or . == "conveyor: the push check is off (push.check, control push-check): no test file runs before the push"
+         or test("^conveyor: before the push(,| of [0-9a-f]+,) ")
+         or test("^conveyor: after the failed push of [0-9a-f]+: [0-9]+ files? that failed and [0-9]+ selected for [0-9]+ landings? since; [0-9]+ passed there and do not run again$")
+         or ((startswith("conveyor: ") | not) and test("^(.*/)?testcache/v1/[0-9a-f]{16}-(([0-9a-f]{40}|[0-9a-f]{64})-)?[0-9a-f]{64}(\\.calls |, |: )")))
+        | not)
+    | sub("^conveyor: [a-z-]+: (refused, nothing tagged or released: )?"; "")];'
 relrunjq() {
   local f=$CARDS/release/run.json lk t='' rc=1 p=''
   [ "${1:-}" != --print ] || { p=1; shift; }

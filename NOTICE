@@ -24,3 +24,15 @@ Copyright (c) 2025 Siqi Chen, licensed under the MIT License (both in conveyor/r
 This product includes termaid 0.16.0 (https://github.com/fasouto/termaid), from its claude-plugin branch at commit
 9f58359f1bb9d537c0e1208d879de46659c11f22, in conveyor/vendor/termaid/, Copyright (c) 2026 Fabio Souto, licensed under
 the MIT License (see conveyor/vendor/termaid/LICENSE).
+
+This product includes mermaid 12.4.1 (https://mermaid.js.org), in .claude/dashboard/vendor/mermaid/,
+Copyright (c) 2014 - 2022 Knut Sveidqvist, licensed under the MIT License
+(see .claude/dashboard/vendor/mermaid/LICENSE).
+
+This product includes highlight.js 11.12.0 (@highlightjs/cdn-assets 11.12.0; https://highlightjs.org),
+in .claude/dashboard/vendor/highlight/, Copyright (c) 2006, Ivan Sagalaev, licensed under the BSD-3-Clause License
+(see .claude/dashboard/vendor/highlight/LICENSE).
+
+This product includes KaTeX 0.19.1 (https://katex.org), in .claude/dashboard/vendor/katex/,
+Copyright (c) 2013-2020 Khan Academy and other contributors, licensed under the MIT License
+(see .claude/dashboard/vendor/katex/LICENSE).

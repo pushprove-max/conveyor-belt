@@ -701,6 +701,10 @@ class FacadePatchPropagation(unittest.TestCase):
             sentinel = object()
             with patch.object(h.ds, name, sentinel):
                 self.assertIs(getattr(h.ds._handler, name), sentinel, f'_handler.{name} kept stale from-import copy')
+        for name in ('HERE', 'MAX_ANSWER_BODY', 'answer_ok', 'drop_unsent', 'log_ruling', 'read_unsent', 'record_ledger'):
+            sentinel = object()
+            with patch.object(h.ds, name, sentinel):
+                self.assertIs(getattr(h.ds._answer, name), sentinel, f'_answer.{name} kept stale from-import copy')
 
 
 class WholeDismissControl(unittest.TestCase):

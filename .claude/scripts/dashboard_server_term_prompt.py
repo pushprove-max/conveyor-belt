@@ -94,19 +94,20 @@ def normalize_prompt(raw):
     raw_choices = obj.get('choices', [])
     if not isinstance(raw_choices, list):
         return None
+    keep_newlines = kind != 'permission'
     choices = []
     for item in raw_choices[:TERM_CHAT_PROMPT_CHOICES_MAX]:
         if not isinstance(item, dict):
             return None
         cid = item.get('id')
         label = _sanitize_agent_text(item.get('label', ''), max_bytes=200)
-        desc = _sanitize_agent_text(item.get('description', ''), max_bytes=200)
+        desc = _sanitize_agent_text(item.get('description', ''), max_bytes=200, keep_newlines=keep_newlines)
         if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or not label:
             return None
         choices.append({'id': cid, 'label': label, 'description': desc})
     title = _sanitize_agent_text(obj.get('title', ''), max_bytes=120)
     command = _sanitize_agent_text(obj.get('command', ''), max_bytes=500)
-    body = _sanitize_agent_text(obj.get('body', ''), max_bytes=800)
+    body = _sanitize_agent_text(obj.get('body', ''), max_bytes=800, keep_newlines=keep_newlines)
     if not title:
         title = 'Permission requested' if kind == 'permission' else ('Question' if kind == 'question' else 'Select an option')
     return {

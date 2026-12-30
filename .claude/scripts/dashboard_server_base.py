@@ -47,6 +47,7 @@ SHOT_LIMIT = 90        # GET /shot: dashboard.sh --shot's one ssh command (its S
 # GET /shot: a screenshot a card kept, named by its content (keepshots(), lib/push.sh); the card is a CARD id.
 SHOT = re.compile(r'([0-9a-f]{40,64})\.(png|jpg|gif|webp)')
 SHOT_TYPES = {'png': 'image/png', 'jpg': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp'}
+TERM_MEDIA_MAX_BYTES = 25 * 1024 * 1024  # 25 MiB limit for pasted, uploaded, displayed, and transcript media
 BENCH_LIMIT = 90       # GET /bench: dashboard.sh --bench's one ssh command (its SSH_LIMIT, 60 s) and its check
 ANSWER_KEYS = {'id', 'answer', 'askedAt', 'repo'}
 DECISION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$')

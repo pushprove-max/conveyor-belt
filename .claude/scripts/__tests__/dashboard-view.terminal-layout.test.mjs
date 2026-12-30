@@ -2,6 +2,7 @@
 // jsdom tests for /terminal 2-pane horizontal Split layout (>= 1100px) and phone rail sheet +
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { cases, cssAt, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp, makeFakeTermAdapter, resizeWindow, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
@@ -657,13 +658,19 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     const sent = () => sockets[0].sent.map((x) => JSON.parse(x));
     const start = sockets[0].sent.length;
 
-    // Fixed 7x2 touch bar order: Row 1 (KB, Esc, Ctrl, ^C, Tab, Paste, More), Row 2 (←, ↓, ↑, →, ⌫, Upload, Enter).
+    // Touch bar order: Row 1 (Keyboard icon, Esc, Ctrl, ^C, Tab, Paste, More), Row 2 (←, ↓, ↑, →, ⌫, Upload, Enter).
     const touchBtns = [...doc.querySelectorAll('#touch-bar .touch-key')];
     assert.deepEqual(
       touchBtns.map((b) => b.dataset.touchKey),
       ['Keyboard', 'Esc', 'Ctrl', 'CtrlC', 'Tab', 'Paste', 'More', 'Left', 'Down', 'Up', 'Right', 'Backspace', 'Upload', 'Enter'],
     );
-    assert.equal(keyBtn('Keyboard').textContent.trim(), 'KB');
+    const kbBtn = keyBtn('Keyboard');
+    assert.equal(kbBtn.textContent.trim(), '');
+    assert.equal(kbBtn.getAttribute('aria-label'), 'Toggle keyboard');
+    assert.equal(kbBtn.getAttribute('aria-pressed'), 'false');
+    const kbSvg = kbBtn.querySelector('svg');
+    assert.ok(kbSvg, 'Keyboard button must render an inline SVG icon');
+    assert.equal(kbSvg.getAttribute('aria-hidden'), 'true');
     assert.equal(keyBtn('CtrlC').textContent.trim(), '^C');
     assert.equal(keyBtn('Backspace').textContent.trim(), '⌫');
     assert.equal(keyBtn('Right').textContent.trim(), '→');
@@ -2611,13 +2618,30 @@ test('split mode collapses rail by default, toggles rail without exiting split, 
   }
 });
 
-// Bug it catches (#4503 D1): touch bar regresses to horizontal scrolling, <44px targets, or misses 7x2 grid layout.
-test('terminal.css configures .touch-bar as a fixed 7x2 grid with >=44px targets and zero horizontal overflow', () => {
+// Bug it catches (#4546 D7, D8): touch bar stays at 44px keys, scrolls sideways, misses the 600px
+// 7x2 -> 14x1 switch, loses key colors/borders/radius, or drops currentColor 18px SVG styling.
+test('terminal.css configures .touch-bar as 7x2 below 600px and 14x1 from 600px with 32px keys and 18px SVG icon', () => {
   const sheet = read('terminal.css');
   const phone = cssAt(390, sheet);
+  const belowBreak = cssAt(599, sheet);
+  const atBreak = cssAt(600, sheet);
+  const wide660 = cssAt(660, sheet);
+  const wide676 = cssAt(676, sheet);
   assert.match(phone, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);/);
+  assert.doesNotMatch(phone, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(14,\s*minmax\(0,\s*1fr\)\);/);
+  assert.doesNotMatch(belowBreak, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(14,\s*minmax\(0,\s*1fr\)\);/);
+  for (const s of [atBreak, wide660, wide676]) {
+    assert.match(s, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(14,\s*minmax\(0,\s*1fr\)\);/);
+    assert.match(s, /\.touch-bar\s*\{[^}]*overflow-x:\s*hidden;/);
+  }
   assert.match(phone, /\.touch-bar\s*\{[^}]*overflow-x:\s*hidden;/);
-  assert.match(phone, /\.touch-key\s*\{[^}]*min-height:\s*44px;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*height:\s*32px;[^}]*min-height:\s*32px;/);
+  assert.match(phone, /\.shell-app\.embedded\s+\.touch-key\s*\{[^}]*height:\s*32px;\s*min-height:\s*32px;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*border-radius:\s*8px;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*background:\s*var\(--chrome-2\);/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*border:\s*1px solid var\(--chrome-border\);/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*color:\s*var\(--chrome-text\);/);
+  assert.match(phone, /\.touch-key\s+svg\s*\{[^}]*width:\s*18px;[^}]*stroke:\s*currentColor;/);
   assert.match(phone, /\.mod-strip\s*\{[^}]*display:\s*flex;/);
 });
 
@@ -3313,5 +3337,516 @@ test('visibilitychange refits visible non-passive terminals opened or resized wh
     assert.deepEqual(resizeFrames(sockets[1]), []);
   } finally {
     page.close();
+  }
+});
+
+// Bug it catches (#4551, D3): session tabs shrank to ~3 chars at 1280px instead of scrolling horizontally,
+// omitted the full session name from the tab button title, or failed to scroll a newly activated tab into view.
+test('session tabs keep full title, scroll horizontally inside tab-list, and reveal the newly active tab', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'conveyor-belt', label: 'conveyor-belt foreman' },
+    { id: 's-2', kind: 'lane-fast', cli: 'codex', repo: 'conveyor-belt', label: 'conveyor-belt fast lane' },
+    { id: 's-3', kind: 'shell-local', repo: 'api', label: 'api shell long name' },
+  ];
+  const page = await bootLayoutPage({ width: 1280, sessions });
+  try {
+    const { w, doc } = page;
+    const scrolled = [];
+    w.Element.prototype.scrollIntoView = function recordScroll(opts) {
+      scrolled.push({ id: this.dataset?.sessionId || null, opts: opts ? { ...opts } : opts });
+    };
+
+    const tabList = doc.getElementById('tab-list');
+    const tabBtn = (id) => doc.querySelector(`.gtab[data-session-id="${id}"] .gtab-sel`);
+
+    // Initial render: each tab button's title contains its full session name and labels use .gtab-label.
+    for (const s of sessions) {
+      const btn = tabBtn(s.id);
+      assert.ok(btn, `missing tab button for ${s.id}`);
+      assert.ok(btn.title.includes(s.label), `expected title "${btn.title}" to contain "${s.label}"`);
+      assert.equal(btn.querySelector('.gtab-label').textContent, s.label);
+    }
+
+    // Activating a session brings its tab into view.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    assert.deepEqual(scrolled.at(-1), { id: 's-1', opts: { block: 'nearest', inline: 'nearest' } });
+    assert.ok(tabBtn('s-1').title.includes('conveyor-belt foreman'));
+
+    // Background chrome re-render preserves horizontal scrollLeft and does not re-scroll the active tab.
+    const countAfterActivate = scrolled.length;
+    tabList.scrollLeft = 120;
+    doc.getElementById('btn-rail').click();
+    assert.equal(tabList.scrollLeft, 120);
+    assert.equal(scrolled.length, countAfterActivate);
+
+    // Activating a different session scrolls that tab into view.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-3"]').click();
+    await settle();
+    await settle();
+    assert.equal(scrolled.length, countAfterActivate + 1);
+    assert.deepEqual(scrolled.at(-1), { id: 's-3', opts: { block: 'nearest', inline: 'nearest' } });
+
+    // CSS rule check: jsdom has no layout engine, so check tab overflow/sizing rules in terminal.css directly.
+    const sheet = read('terminal.css');
+    const wide = cssAt(1280, sheet);
+    assert.match(wide, /\.tab-list\s*\{[^}]*overflow-x:\s*auto;/);
+    assert.match(wide, /\.gtab\s*\{[^}]*flex:\s*0 0 auto;/);
+    assert.match(wide, /\.gtab-label\s*\{[^}]*max-width:\s*14ch;/);
+    assert.match(wide, /\.gtab\.active\s+\.gtab-label\s*\{[^}]*max-width:\s*24ch;/);
+    assert.match(cssAt(700, sheet), /\.tab-list\s*\{[^}]*overflow-x:\s*visible;/);
+    assert.equal(tabList.contains(doc.getElementById('btn-new')), false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4546 D3/D5): .pane.is-wide .gcanvas clipped vertical overflow with overflow-y: hidden,
+// .xterm stayed height: 100%, and keyboard-open did not hide #sbar or #wide-strip on touch screens.
+test('terminal.css allows vertical scroll in Wide panes and hides status/Wide bars while keyboard is open on touch', () => {
+  // Stylesheet check: jsdom performs no layout or media-query scrolling.
+  const css = read('terminal.css');
+  const wideCanvas = css.match(/\.pane\.is-wide\s+\.gcanvas\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(wideCanvas, /overflow-x:\s*auto;/);
+  assert.match(wideCanvas, /overflow-y:\s*auto;/);
+  assert.match(wideCanvas, /touch-action:\s*pan-x pan-y;/);
+  const wideXterm = css.match(/\.pane\.is-wide\s+\.gcanvas\s*>\s*\.xterm\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(wideXterm, /height:\s*max-content;/);
+  assert.match(wideXterm, /min-height:\s*100%;/);
+  const mediaMatch = css.match(/@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*700px\)\s*\{([^}]*\{[^}]*\}[^}]*)\}/)?.[1] || '';
+  assert.match(mediaMatch, /\.shell-app\.keyboard-open\s+\.sbar,\s*\.shell-app\.keyboard-open\s+\.wide-strip\s*\{\s*display:\s*none;\s*\}/);
+});
+
+// Bug it catches (#4546 D3/D4/D5): opening the keyboard in passive Wide left the cursor row clipped, sent no
+// parent tab-hide message, failed to follow row/column updates, let mouse wheel resume following, or failed
+// to restore #sbar/#wide-strip and scroll/refresh on close.
+test('passive Wide keeps cursor row/col in view during keyboard open, pauses on manual scroll, and restores on close', async () => {
+  const sessions = [
+    { id: 'desk', label: 'Desktop', kind: 'shell-local', cli: 'claude', active: true, dead: false, cols: 135, rows: 50, attachedCount: 2 },
+  ];
+  const posted = [];
+  const parentWin = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+  const adapters = [];
+  const baseFactory = makeFakeTermAdapter(adapters);
+  const page = await bootTerminalPage({
+    width: 390,
+    termAdapter: baseFactory,
+    fetchHandler(url, opts) {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-desk' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup(w) {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const shell = doc.getElementById('term-shell');
+    const sbar = doc.getElementById('sbar');
+    const wideStrip = doc.getElementById('wide-strip');
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    const resizeFrames = (ws) => ws.sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'resize');
+
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const ad = adapters[0];
+    const canvas = doc.querySelector('.pane[data-session-id="desk"] .gcanvas');
+    // 50 rows x 16px = 800px, 12 visible rows x 16px = 192px; 135 cols x 8px = 1080px, 390px wide.
+    Object.defineProperties(canvas, {
+      clientWidth: { configurable: true, value: 390 },
+      clientHeight: { configurable: true, value: 192 },
+      scrollWidth: { configurable: true, value: 1080 },
+      scrollHeight: { configurable: true, value: 800 },
+    });
+    ad.cellWidth = 8;
+    ad.cellHeight = 16;
+    ad.cursor = { col: 10, row: 48, viewportY: 0, baseY: 0 };
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(sbar.hidden, false);
+
+    // Bug E1: with keyboard closed, key presses and non-wheel mouse events must not jump scrollTop or refresh.
+    canvas.scrollTop = 0;
+    const closedRefresh = ad.refreshCalls;
+    ad.emitInput('\x1b[A');
+    ad.emitInput('\x1b[<0;10;5M');
+    assert.equal(canvas.scrollTop, 0);
+    assert.equal(ad.refreshCalls, closedRefresh);
+
+    // Open keyboard: hides chrome, notifies parent, sends no resize, brings row 48 to bottom ((48+1)*16 - 192 = 592).
+    kbdBtn.click();
+    assert.equal(shell.classList.contains('keyboard-open'), true);
+    assert.equal(sbar.hidden, true);
+    assert.equal(wideStrip.hidden, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { msg: { type: 'conveyor-term-keyboard-state', open: true }, origin: w.location.origin });
+    assert.equal(canvas.scrollTop, 592);
+    assert.equal(canvas.scrollLeft, 0);
+    assert.deepEqual(resizeFrames(sockets[0]), []);
+    assert.equal(ad.fitCalls, 0);
+
+    // Async scroll event matching programmatic scrollTop must NOT pause following.
+    canvas.dispatchEvent(new w.Event('scroll'));
+    assert.equal(ad.followPaused, false);
+
+    // Cursor moves to row 45 on redraw -> view moves to (45+1)*16 - 192 = 544.
+    ad.cursor.row = 45;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollTop, 544);
+
+    // Cursor column moves out of view (col 60 -> right = 61*8 = 488 > 390) -> pans scrollLeft to 98.
+    ad.cursor.col = 60;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollLeft, 98);
+
+    // Cursor column moves back left of viewport (col 2 -> left = 16 < 98) -> pans scrollLeft back to 16.
+    ad.cursor.col = 2;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollLeft, 16);
+
+    // Manual scroll pauses following: redraw moving cursor to row 48 leaves scrollTop at 120.
+    canvas.scrollTop = 120;
+    canvas.dispatchEvent(new w.Event('scroll'));
+    assert.equal(ad.followPaused, true);
+    ad.cursor.row = 48;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollTop, 120);
+
+    // Mouse wheel escape sequence as userInput must NOT resume following.
+    ad.emitInput('\x1b[<64;10;5M');
+    assert.equal(ad.followPaused, true);
+    assert.equal(canvas.scrollTop, 120);
+
+    // A real key press resumes following and returns to row 48 (592).
+    ad.emitInput('a');
+    assert.equal(ad.followPaused, false);
+    assert.equal(canvas.scrollTop, 592);
+
+    // Manual scroll + ↓ Latest resumes following and returns to cursor row 45 (544).
+    canvas.scrollTop = 80;
+    canvas.dispatchEvent(new w.Event('scroll'));
+    assert.equal(ad.followPaused, true);
+    ad.cursor.row = 45;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollTop, 80);
+    ad.emitLatest();
+    assert.equal(ad.followPaused, false);
+    assert.equal(canvas.scrollTop, 544);
+
+    // Closing keyboard restores #sbar and #wide-strip, notifies parent, puts last row at bottom (800-192=608), and refreshes.
+    const refreshBefore = ad.refreshCalls;
+    kbdBtn.click();
+    assert.equal(shell.classList.contains('keyboard-open'), false);
+    assert.equal(sbar.hidden, false);
+    assert.equal(wideStrip.hidden, false);
+    assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { msg: { type: 'conveyor-term-keyboard-state', open: false }, origin: w.location.origin });
+    assert.equal(canvas.scrollTop, 608);
+    assert.ok(ad.refreshCalls > refreshBefore);
+    assert.deepEqual(resizeFrames(sockets[0]), []);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4546 D3/D5): Fit/Auto sessions scrolled up in scrollback did not jump to the cursor row
+// when opening the keyboard, or did not refit/refresh when closing it.
+test('Fit mode scrolls to bottom on keyboard open and refits and refreshes on keyboard close', async () => {
+  const sessions = [
+    { id: 'solo', label: 'Solo', kind: 'shell-local', cli: 'claude', active: true, dead: false, cols: 80, rows: 30, attachedCount: 0 },
+  ];
+  const adapters = [];
+  const baseFactory = makeFakeTermAdapter(adapters);
+  const page = await bootTerminalPage({
+    width: 390,
+    termAdapter: baseFactory,
+    fetchHandler(url, opts) {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-solo' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const ad = adapters[0];
+    ad.cursor = { col: 0, row: 11, viewportY: 5, baseY: 20 };
+    const fitBefore = ad.fitCalls;
+    const refreshBefore = ad.refreshCalls;
+
+    // Bug E1: with keyboard closed, non-wheel mouse events and key presses must not jump scrollback or refresh.
+    const closedSbCalls = ad.scrollToBottomCalls;
+    ad.emitInput('\x1b[<0;10;5M');
+    ad.emitInput('\x1b[A');
+    assert.equal(ad.cursor.viewportY, 5);
+    assert.equal(ad.scrollToBottomCalls, closedSbCalls);
+    assert.equal(ad.refreshCalls, refreshBefore);
+
+    kbdBtn.click();
+    assert.equal(doc.getElementById('sbar').hidden, true);
+    assert.ok(ad.fitCalls > fitBefore);
+    assert.ok(ad.scrollToBottomCalls >= 1);
+    assert.equal(ad.cursor.viewportY, 20);
+
+    // Manual scroll up in xterm scrollback pauses following until next key press.
+    ad.cursor.viewportY = 12;
+    ad.emitScroll();
+    assert.equal(ad.followPaused, true);
+    const sbCalls = ad.scrollToBottomCalls;
+    ad.emitCursorChange();
+    assert.equal(ad.scrollToBottomCalls, sbCalls);
+    ad.emitInput('x');
+    assert.equal(ad.followPaused, false);
+    assert.ok(ad.scrollToBottomCalls > sbCalls);
+
+    kbdBtn.click();
+    assert.equal(doc.getElementById('sbar').hidden, false);
+    assert.ok(ad.refreshCalls > refreshBefore);
+  } finally {
+    page.close();
+  }
+});
+
+// Helper: parse terminal.css into CSSOM rules and read declarations matching a condition and selector.
+function parseTerminalSheet(sheet) {
+  const win = new JSDOM('').window;
+  const style = win.document.createElement('style');
+  style.textContent = sheet;
+  win.document.head.append(style);
+  return {
+    close: () => win.close(),
+    rulesIn(condText) {
+      const want = condText ? condText.replace(/\s+/g, ' ').trim() : '';
+      const out = [];
+      for (const rule of style.sheet.cssRules) {
+        if (!want && rule.type === 1) out.push(rule);
+        if (want && rule.type === 4 && rule.conditionText.replace(/\s+/g, ' ').trim() === want) {
+          for (const inner of rule.cssRules) if (inner.type === 1) out.push(inner);
+        }
+      }
+      return out;
+    },
+    decl(condText, selector, prop) {
+      let val = '';
+      for (const rule of this.rulesIn(condText)) {
+        if (rule.selectorText.split(',').some((s) => s.trim() === selector)) {
+          const got = rule.style.getPropertyValue(prop);
+          if (got) val = got.trim();
+        }
+      }
+      return val;
+    },
+  };
+}
+
+// Bug it catches (#4550 D3/D6): landscape touch screens under 500 px high kept the 38 px top bar,
+// the 26 px status row, and 32 px touch keys (leaving only ~5 terminal rows at 844x390), and
+// narrow landscape wrapped the tab strip onto a second line.
+test('touch landscape (< 500 px high) uses a 32 px top bar, hides .sbar, puts 14 keys in one 28 px row, and fits >= 12 rows at 844x390', () => {
+  // Stylesheet CSSOM check: jsdom performs no layout or media-query evaluation.
+  const css = parseTerminalSheet(read('terminal.css'));
+  try {
+    const land = '(pointer: coarse) and (max-height: 499px)';
+    assert.equal(css.decl(land, '.tbar', 'height'), '32px');
+    assert.equal(css.decl(land, '.tbar', 'max-height'), '32px');
+    assert.equal(css.decl(land, '.tbar', 'flex-wrap'), 'nowrap');
+    assert.equal(css.decl(land, '.shell-app.embedded .tbar', 'height'), '32px');
+    assert.equal(css.decl(land, '.tbar .tbtn', 'height'), '30px');
+    assert.equal(css.decl(land, '.sbar', 'display'), 'none');
+    assert.equal(css.decl(land, '.touch-bar', 'grid-template-columns'), 'repeat(14, minmax(0px, 1fr))');
+    assert.equal(css.decl(land, '.touch-key', 'height'), '28px');
+    assert.equal(css.decl(land, '.shell-app.embedded .touch-key', 'height'), '28px');
+    assert.equal(css.decl(land, '.touch-bar', 'padding'), '2px 4px');
+    assert.equal(css.decl(land, '.gcanvas', 'padding'), '4px 8px');
+
+    const narrowLand = '(pointer: coarse) and (max-height: 499px) and (max-width: 700px)';
+    assert.equal(css.decl(narrowLand, '.tab-strip', 'order'), '0');
+    assert.equal(css.decl(narrowLand, '.tab-strip', 'width'), 'auto');
+    assert.equal(css.decl(narrowLand, '.tab-strip button', 'height'), '28px');
+
+    // Arithmetic row check at 844x390 with the existing landscape font size (15 px, > 700 px wide) and keyboard closed.
+    const viewportH = 390;
+    const tbarH = parseInt(css.decl(land, '.tbar', 'height'), 10);
+    const touchKeyH = parseInt(css.decl(land, '.touch-key', 'height'), 10);
+    const touchPadV = 2 * 2 + 1; // 2px top + 2px bottom + 1px border-top
+    const canvasPadV = 4 * 2; // 4px top + 4px bottom
+    const availH = viewportH - tbarH - (touchKeyH + touchPadV) - canvasPadV;
+    // xterm.js default lineHeight 1.0 at 15 px font size produces ~18-20 px rows; assert >= 12 even at 22 px.
+    const rowsAt22px = Math.floor(availH / 22);
+    assert.ok(rowsAt22px >= 12, `expected >= 12 rows at 844x390 (avail ${availH}px -> ${rowsAt22px} rows at 22px)`);
+  } finally {
+    css.close();
+  }
+});
+
+// Bug it catches (#4550 D4): below 600 px on a remote session, #sbar-session lacked ellipsis truncation,
+// #sbar-state and the right group could shrink/overlap, and #sbar-lock ("Board session") stayed visible at 390 px.
+test('status bar hides #sbar-lock below 600 px, truncates long names, and prevents overlap while keeping #sbar-lock at >= 600 px', () => {
+  // Stylesheet CSSOM check: jsdom performs no layout or media-query evaluation.
+  const sheet = read('terminal.css');
+  const css = parseTerminalSheet(sheet);
+  try {
+    assert.equal(css.decl('', '.sbar-group', 'overflow'), 'hidden');
+    assert.equal(css.decl('', '.sbar-group:last-child', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#sbar-state', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#btn-sbar-end', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#sbar-dot', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#sbar-session', 'min-width'), '0px');
+    assert.equal(css.decl('', '#sbar-session', 'overflow'), 'hidden');
+    assert.equal(css.decl('', '#sbar-session', 'text-overflow'), 'ellipsis');
+    assert.equal(css.decl('', '#sbar-session', 'white-space'), 'nowrap');
+
+    for (const width of [390, 599]) {
+      const below = cssAt(width, sheet);
+      assert.match(below, /#sbar-lock\s*\{[^}]*display:\s*none;/, `width ${width} must hide #sbar-lock`);
+    }
+    for (const width of [600, 1280]) {
+      const atOrAbove = cssAt(width, sheet);
+      assert.doesNotMatch(atOrAbove, /#sbar-lock\s*\{[^}]*display:\s*none;/, `width ${width} must keep #sbar-lock`);
+    }
+  } finally {
+    css.close();
+  }
+});
+
+// Bug it catches (#4550 D5): at 390 px the logo stayed visible and .tbar-right wrapped buttons onto a second row,
+// while hiding buttons without overflow entries in #more-list would make tools unreachable on a phone.
+test('below 600 px the top bar hides logo and overflows extra tools into #more-list with synced state and delegation', async () => {
+  const sheet = read('terminal.css');
+  const at390 = cssAt(390, sheet);
+  assert.match(at390, /\.tbar\s+\.brand-mini[^{]*\{[^}]*display:\s*none;/);
+  assert.match(at390, /\.tbar-right\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(at390, /\.more-phone-tools\s*\{[^}]*display:\s*block;/);
+  for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-pulse', 'btn-popout']) {
+    assert.match(at390, new RegExp(`#${id}[^{]*\\{[^}]*display:\\s*none;`), `#${id} should move to More below 600 px`);
+  }
+  const at600 = cssAt(600, sheet);
+  assert.doesNotMatch(at600, /\.more-phone-tools\s*\{[^}]*display:\s*block;/);
+  assert.doesNotMatch(at600, /\.tbar\s+\.brand-mini[^{]*\{[^}]*display:\s*none;/);
+
+  const sessions = [{ id: 's-mob', kind: 'shell-local', repo: 'api', label: 'api shell', host: 'build-host' }];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-mob', sessionId: 's-mob', expiresIn: 15 });
+      }
+      if (target.startsWith('/api/terms/s-mob/history')) {
+        return jsonResp({ lines: ['hello'] });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const more = doc.getElementById('more-menu');
+    // Remote session label renders Connected and End while #sbar-lock holds Board session (hidden by CSS below 600 px).
+    doc.querySelector('#srail-list .sitem[data-session-id="s-mob"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Board session');
+    assert.equal(doc.getElementById('btn-sbar-end').hidden, false);
+
+    // Opening #more-menu syncs disabled/hidden/href state onto overflow mirror items.
+    const btnPopout = doc.getElementById('btn-popout');
+    const btnPulse = doc.getElementById('btn-pulse');
+    btnPopout.hidden = false;
+    btnPopout.setAttribute('href', '/terminal?session=s-mob');
+    btnPulse.hidden = true;
+    more.open = true;
+    more.dispatchEvent(new page.w.Event('toggle'));
+    assert.equal(doc.getElementById('btn-more-find').disabled, false);
+    assert.equal(doc.getElementById('btn-more-upload').disabled, false);
+    assert.equal(doc.getElementById('btn-more-history').disabled, false);
+    assert.equal(doc.getElementById('btn-more-pulse').hidden, true);
+    assert.equal(doc.getElementById('btn-more-popout').hidden, false);
+    assert.equal(doc.getElementById('btn-more-popout').getAttribute('href'), '/terminal?session=s-mob');
+
+    // Clicking overflow Find closes More and opens the real Find bar.
+    doc.getElementById('btn-more-find').click();
+    assert.equal(more.open, false);
+    assert.equal(doc.getElementById('find-bar').hidden, false);
+
+    // Clicking overflow History closes More and opens the real History overlay.
+    doc.getElementById('btn-find-close').click();
+    more.open = true;
+    more.dispatchEvent(new page.w.Event('toggle'));
+    doc.getElementById('btn-more-history').click();
+    await settle();
+    assert.equal(more.open, false);
+    assert.equal(doc.getElementById('history-ov').hidden, false);
+
+    // Clicking overflow Pulse delegates when visible.
+    doc.getElementById('btn-history-close').click();
+    btnPulse.hidden = false;
+    more.open = true;
+    more.dispatchEvent(new page.w.Event('toggle'));
+    assert.equal(doc.getElementById('btn-more-pulse').hidden, false);
+    doc.getElementById('btn-more-pulse').click();
+    assert.equal(more.open, false);
+    assert.equal(doc.getElementById('pulse-pane').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4550): touch targets stayed 26 px / 27 px on phones, or touch rules could leak onto desktop
+// or regress the #4546 portrait touch-key sizing, colors, borders, or border radii.
+test('touch screens use 32 px top-bar buttons and 40 px menu rows while preserving desktop sizing, #4546 touch keys, colors, borders, and radii', () => {
+  const sheet = read('terminal.css');
+  const css = parseTerminalSheet(sheet);
+  try {
+    // Touch sizes
+    assert.equal(css.decl('(pointer: coarse)', '.tbar .tbtn', 'height'), '32px');
+    assert.equal(css.decl('(pointer: coarse)', '.shell-app.embedded .tbar .tbtn', 'height'), '32px');
+    assert.equal(css.decl('(pointer: coarse)', '.mitem', 'min-height'), '40px');
+    assert.equal(css.decl('(pointer: coarse)', '.more-popover', 'overflow-y'), 'auto');
+
+    // Desktop sizing unchanged
+    assert.equal(css.decl('', '.tbar', 'height'), '38px');
+    assert.equal(css.decl('', '.tbtn', 'height'), '26px');
+    assert.equal(css.decl('', '.mitem', 'min-height'), '');
+    assert.equal(css.decl('', '.sbar', 'height'), '26px');
+    assert.equal(css.decl('', '.more-phone-tools', 'display'), 'none');
+
+    // Portrait touch keys from #4546 unchanged (32 px, 7x2 below 600 px, 14x1 from 600 px)
+    assert.equal(css.decl('', '.touch-key', 'height'), '32px');
+    assert.equal(css.decl('', '.touch-bar', 'grid-template-columns'), 'repeat(7, minmax(0px, 1fr))');
+    assert.equal(css.decl('(min-width: 600px)', '.touch-bar', 'grid-template-columns'), 'repeat(14, minmax(0px, 1fr))');
+
+    // Existing colors, borders, and corner sizes preserved
+    assert.equal(css.decl('', '.touch-key', 'border-radius'), '8px');
+    assert.equal(css.decl('', '.touch-key', 'background'), 'var(--chrome-2)');
+    assert.equal(css.decl('', '.touch-key', 'border'), '1px solid var(--chrome-border)');
+    assert.equal(css.decl('', '.tbtn', 'border-radius'), '6px');
+    assert.equal(css.decl('', '.mitem', 'border-radius'), '5px');
+    assert.equal(css.decl('', '.sbar', 'border-top'), '1px solid var(--chrome-border)');
+    assert.equal(css.decl('', '.tbar', 'border-bottom'), '1px solid var(--chrome-border)');
+  } finally {
+    css.close();
   }
 });

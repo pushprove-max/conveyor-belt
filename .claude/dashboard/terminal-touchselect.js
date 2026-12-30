@@ -391,8 +391,18 @@
     return (container && typeof container.closest === 'function' && container.closest('.pane')) || container;
   }
 
+  function canWriteCopyMode(h) {
+    return Boolean(h && typeof h.canCopyModeWrite === 'function' && h.canCopyModeWrite());
+  }
+
+  function latestVisible(state, term, h) {
+    if (state.disposed) return false;
+    if (state.copyMode && canWriteCopyMode(h)) return true;
+    return isScrolledUp(term) || Boolean(state.followPaused);
+  }
+
   function syncLatestBtn(ts, state, term, container) {
-    if (state.disposed || !isScrolledUp(term)) {
+    if (!latestVisible(state, term, ts.latestHelpers)) {
       if (ts.latestBtn) ts.latestBtn.hidden = true;
       return;
     }
@@ -416,8 +426,14 @@
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
       if (state.disposed) return;
       stopInertia(ts, state);
+      state.followPaused = false;
+      if (state.copyMode && canWriteCopyMode(h)) {
+        state.copyMode = false;
+        if (typeof h.onExitCopyMode === 'function') h.onExitCopyMode();
+      }
       if (typeof term.scrollToBottom === 'function') term.scrollToBottom();
       else if (typeof term.scrollLines === 'function') term.scrollLines(readBaseY(term) - readViewportY(term));
+      if (typeof h.onLatest === 'function') h.onLatest();
       syncLatestBtn(ts, state, term, container);
       if (ts.active) positionOverlay(ts, state, term, container, h);
     }, false);
@@ -756,6 +772,11 @@
     return Boolean(el.closest('.pane.is-wide'));
   }
 
+  function isVerticallyScrollable(el) {
+    return Boolean(el && typeof el.scrollHeight === 'number' && typeof el.clientHeight === 'number'
+      && el.scrollHeight > el.clientHeight + 1);
+  }
+
   function handleTouchMove(ts, state, term, el, helpers, ev) {
     if (state.touch.id === null || !ev) return;
     const t = helpers.findTouchById(ev.touches, state.touch.id);
@@ -788,7 +809,7 @@
       if (Math.hypot(dx, dy) <= TOUCH_MOVE_CANCEL_PX) return;
       helpers.clearTouchTimer(state);
       state.touch.tapClear = false;
-      if (isWidePane(el) && Math.abs(dx) > Math.abs(dy)) {
+      if (isWidePane(el) && (Math.abs(dx) > Math.abs(dy) || isVerticallyScrollable(el))) {
         ts.panX = true;
         return;
       }
@@ -888,6 +909,7 @@
     return {
       clear: clearAll,
       preserve: (fn) => preserveSelection(ts, fn),
+      syncLatest: () => syncLatestBtn(ts, state, term, el),
       resize(colsChanged, prevRows, runResize) {
         resizeWithSelection(ts, state, term, el, helpers, clearAll, colsChanged, prevRows, runResize);
         syncLatestBtn(ts, state, term, el);

@@ -600,4 +600,28 @@ run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_2","t
 eq "$(opt_get @conveyor_agent_prompt)" "" "Bash PostToolUse with tool_use_id cleared permission_prompt notification"
 eq "$(opt_get @conveyor_agent_state)" "working" "permission_prompt clear restored working"
 
+# Bug caught (#4547): PermissionRequest for AskUserQuestion arrives after PreToolUse and must not replace
+# the question prompt or lose its options/line breaks, while PermissionRequest for Bash still makes a permission prompt.
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"p-ask"}'
+run_ts claude PreToolUse <<<'{"session_id":"p-ask","tool_use_id":"tu-q1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"header":"Docs","question":"Check this:\nhttps://example.com/a\nProceed?","options":[{"label":"Yes","description":"See\nhttps://example.com/yes"},{"label":"No","description":"Skip"}],"multiSelect":false}]}}'
+pq=$(opt_get @conveyor_agent_prompt)
+jq -e '
+  .id == "claude:tu-q1" and .rev == 1 and .kind == "question" and .cli == "claude" and
+  .body == "Check this:\nhttps://example.com/a\nProceed?" and
+  (.choices | length) == 2 and
+  .choices[0].label == "Yes" and .choices[0].description == "See\nhttps://example.com/yes" and
+  .choices[1].label == "No"
+' <<<"$pq" >/dev/null || fail "bad multiline AskUserQuestion prompt: $pq"
+reset_logs
+run_ts claude PermissionRequest <<<'{"session_id":"p-ask","tool_use_id":"tu-q1","tool_name":"AskUserQuestion","tool_input":{}}'
+eq "$(opt_get @conveyor_agent_prompt)" "$pq" "PermissionRequest for AskUserQuestion preserved question prompt"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "1" "PermissionRequest for AskUserQuestion did not bump rev"
+eq "$(opt_get @conveyor_agent_state)" "waiting" "PermissionRequest for AskUserQuestion kept waiting state"
+eq "$(opt_get @conveyor_agent_detail)" "question" "PermissionRequest for AskUserQuestion kept question detail"
+run_ts claude PermissionRequest <<<'{"session_id":"p-ask","tool_use_id":"tu-b1","tool_name":"Bash","tool_input":{"command":"ls"}}'
+pb=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude:tu-b1" and .rev == 2 and .kind == "permission" and .title == "Bash" and (.choices | length) == 3' <<<"$pb" >/dev/null || fail "PermissionRequest for Bash did not produce permission prompt: $pb"
+
 echo "ok"

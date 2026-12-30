@@ -18,15 +18,27 @@
   const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
   const SEP = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
   const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+  const VIDEO_EXT_RE = /\.(?:mp4|webm|mov)$/i;
+  const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg)$/i;
+  const PDF_EXT_RE = /\.pdf$/i;
+  const DOC_EXT_RE = /\.(?:pdf|zip|tar|gz|tgz|7z|rar|dmg|pkg|bin|docx?|xlsx?|pptx?|csv)$/i;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const MEDIA_ICONS = {
+    pdf: 'M4 2h6l3 3v9H4zM10 2v3h3M6 9h4M6 11.5h3',
+    video: 'M2.5 4h8v8h-8zM10.5 6.5l3-1.5v6l-3-1.5',
+    audio: 'M3 6.5h2.5L9 3.5v9L5.5 9.5H3zM11 6a2.5 2.5 0 0 1 0 4',
+    file: 'M4 2h6l3 3v9H4zM10 2v3h3',
+  };
   const DIAGRAM_LANGS = new Set(['mermaid', 'termaid']);
   const DIFF_LANGS = new Set(['diff', 'patch', 'udiff']);
-  const READ_TOOLS = new Set(['read', 'read_file', 'view_file', 'glob', 'grep', 'ls', 'list_dir', 'find_by_name', 'grep_search']);
-  const EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'edit_file', 'write_file', 'replace_in_file', 'multi_replace_file_content', 'write_to_file', 'apply_patch']);
-  const RUN_TOOLS = new Set(['bash', 'shell', 'run_command', 'exec_command', 'act', 'request']);
-  const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;
-  const BARE_ABS_IMG_RE = /(?:^|[\s(])(\/[^\s"'<>()]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s),.;:!?])/gi;
+  const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
+  const RUN = window.DASH_TERM_CHAT_RUN;
+  const DRAW = window.DASH_TERM_CHAT_DRAW;
   const INLINE_TOKEN_RE = new RegExp(
     `${CODE_SPAN.source}`
+    + '|\\$\\$([\\s\\S]+?)\\$\\$'
+    + '|(?<!\\\\)\\\\\\[([\\s\\S]+?)\\\\\\]'
+    + '|(?<!\\\\)\\\\\\(([\\s\\S]+?)\\\\\\)'
     + '|!\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)'
     + '|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)'
     + '|\\*\\*(\\S(?:[\\s\\S]*?\\S)?)\\*\\*'
@@ -44,6 +56,9 @@
     if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
   }
+
+  const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;
+  const BARE_ABS_IMG_RE = /(?:^|[\s(])(\/[^\s"'<>()]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s),.;:!?])/gi;
 
   function safeHttpUrl(raw) {
     return window.CT_TERM.safeLinkUrl(raw, {});
@@ -63,10 +78,73 @@
     return fileHref(sessionId, cleaned, null);
   }
 
-  function isImagePath(raw) {
+  function chatMediaHref(sessionId, ref) {
+    if (!sessionId || typeof ref !== 'string' || !ref.trim() || window.CT_TERM.hasControlChar(ref)) return null;
+    return `/api/terms/${encodeURIComponent(sessionId)}/chat/media?ref=${encodeURIComponent(ref.trim())}`;
+  }
+
+  function hasNoScheme(cleaned) {
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleaned);
+  }
+
+  function matchesLocalExt(raw, re) {
     if (typeof raw !== 'string') return false;
     const trimmed = raw.trim();
-    return Boolean(trimmed && !window.CT_TERM.hasControlChar(trimmed) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && IMAGE_EXT_RE.test(trimmed));
+    return Boolean(trimmed && !window.CT_TERM.hasControlChar(trimmed) && hasNoScheme(trimmed) && re.test(trimmed));
+  }
+
+  function isImagePath(raw) {
+    return matchesLocalExt(raw, IMAGE_EXT_RE);
+  }
+
+  function isVideoPath(raw) {
+    return matchesLocalExt(raw, VIDEO_EXT_RE);
+  }
+
+  function isAudioPath(raw) {
+    return matchesLocalExt(raw, AUDIO_EXT_RE);
+  }
+
+  function isPdfPath(raw) {
+    return matchesLocalExt(raw, PDF_EXT_RE);
+  }
+
+  function mediaKindForPath(raw) {
+    if (isImagePath(raw)) return 'image';
+    if (isVideoPath(raw)) return 'video';
+    if (isAudioPath(raw)) return 'audio';
+    if (isPdfPath(raw)) return 'pdf';
+    if (matchesLocalExt(raw, DOC_EXT_RE)) return 'file';
+    return null;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return '';
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KiB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+
+  function normImgExt(mimeOrPath) {
+    const s = String(mimeOrPath || '').toLowerCase();
+    if (s.includes('png') || s.endsWith('.png')) return 'png';
+    if (s.includes('jpeg') || s.includes('jpg') || s.endsWith('.jpg') || s.endsWith('.jpeg')) return 'jpg';
+    if (s.includes('gif') || s.endsWith('.gif')) return 'gif';
+    if (s.includes('webp') || s.endsWith('.webp')) return 'webp';
+    if (s.endsWith('.svg')) return 'svg';
+    return '';
+  }
+
+  function kindSvg(doc, kind, cls) {
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    if (cls) svg.setAttribute('class', cls);
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', MEDIA_ICONS[kind] || MEDIA_ICONS.file);
+    svg.append(p);
+    return svg;
   }
 
   function baseName(p) {
@@ -79,32 +157,114 @@
   }
 
   function extractUploadedImages(ev) {
-    const found = [];
-    const seen = new Set();
-    const push = (rawPath, alt) => {
-      if (!isImagePath(rawPath) || seen.has(rawPath)) return;
-      seen.add(rawPath);
-      found.push({ path: rawPath, alt: alt || baseName(rawPath) });
+    const refItems = [];
+    const pathItems = [];
+    const seenRef = new Set();
+    const seenPath = new Set();
+    const pushRef = (item) => {
+      if (!item || typeof item.ref !== 'string' || !item.ref.trim() || seenRef.has(item.ref)) return;
+      seenRef.add(item.ref);
+      refItems.push({
+        ref: item.ref,
+        mime: typeof item.mime === 'string' ? item.mime : '',
+        size: Number.isFinite(item.size) ? item.size : null,
+        name: typeof item.name === 'string' ? item.name : '',
+        alt: (typeof item.name === 'string' && item.name) ? item.name : 'Image',
+        tooLarge: Boolean(item.tooLarge),
+        ext: normImgExt(item.mime || item.name),
+      });
+    };
+    const pushPath = (rawPath, alt, size) => {
+      if (!isImagePath(rawPath) || seenPath.has(rawPath)) return;
+      seenPath.add(rawPath);
+      pathItems.push({
+        path: rawPath,
+        alt: alt || baseName(rawPath),
+        size: Number.isFinite(size) ? size : null,
+        ext: normImgExt(rawPath),
+      });
     };
     const arrays = [ev && ev.attachments, ev && ev.images];
     for (const arr of arrays) {
       if (!Array.isArray(arr)) continue;
       for (const item of arr) {
-        if (typeof item === 'string') push(item, '');
-        else if (item && typeof item === 'object' && typeof item.path === 'string') {
-          push(item.path, typeof item.name === 'string' ? item.name : '');
+        if (typeof item === 'string') pushPath(item, '', null);
+        else if (item && typeof item === 'object') {
+          if (typeof item.ref === 'string' && item.ref) pushRef(item);
+          else if (typeof item.path === 'string') {
+            pushPath(item.path, typeof item.name === 'string' ? item.name : '', item.size);
+          }
         }
       }
     }
     const text = typeof (ev && ev.text) === 'string' ? ev.text : '';
+    for (const m of text.matchAll(IMAGE_REF_RE)) {
+      pushPath(m[1].trim(), '', null);
+    }
     for (const m of text.matchAll(QUOTED_ABS_PATH_RE)) {
       const p = unescapeSingleQuoted(m[1]);
-      if (isImagePath(p)) push(p, '');
+      if (isImagePath(p)) pushPath(p, '', null);
     }
     for (const m of text.matchAll(BARE_ABS_IMG_RE)) {
-      push(m[1], '');
+      pushPath(m[1], '', null);
     }
-    return found;
+    if (!refItems.length) return pathItems;
+    // Deduplicate path copies of a pasted picture already present as a transcript ref.
+    const usedPathIdx = new Set();
+    for (const r of refItems) {
+      if (r.name) {
+        const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && p.alt === r.name);
+        if (matchIdx >= 0) usedPathIdx.add(matchIdx);
+      }
+    }
+    for (const r of refItems) {
+      if (r.name) continue;
+      const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && (!r.ext || p.ext === r.ext));
+      if (matchIdx >= 0) {
+        usedPathIdx.add(matchIdx);
+        r.alt = pathItems[matchIdx].alt;
+      }
+    }
+    const out = refItems.slice();
+    for (let i = 0; i < pathItems.length; i += 1) {
+      if (!usedPathIdx.has(i)) out.push(pathItems[i]);
+    }
+    return out;
+  }
+
+  function dedupedImageSets(imgs) {
+    const paths = new Set();
+    const names = new Set();
+    for (const im of imgs) {
+      if (!im) continue;
+      if (im.path) paths.add(im.path);
+      if (im.ref && im.alt && im.alt !== 'Image') names.add(im.alt);
+    }
+    return { paths, names };
+  }
+
+  function shouldSkipImage(filePath, opts) {
+    if (!filePath) return false;
+    if (opts.skipImagePaths && opts.skipImagePaths.has(filePath)) return true;
+    if (opts.skipImageNames && opts.skipImageNames.has(baseName(filePath))) return true;
+    return false;
+  }
+
+  function extractAttachedFiles(ev) {
+    const out = [];
+    const seen = new Set();
+    for (const arr of [ev && ev.attachments, ev && ev.files]) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        const rawPath = typeof item === 'string' ? item : (item && typeof item === 'object' ? item.path : null);
+        if (!rawPath || typeof rawPath !== 'string' || !hasNoScheme(rawPath.trim()) || isImagePath(rawPath) || seen.has(rawPath)) continue;
+        seen.add(rawPath);
+        const name = (item && typeof item === 'object' && typeof item.name === 'string' && item.name) || baseName(rawPath);
+        const size = (item && typeof item === 'object' && Number.isFinite(item.size)) ? item.size : null;
+        out.push({ path: rawPath, name, size, kind: mediaKindForPath(rawPath) || 'file' });
+      }
+    }
+    return out;
   }
 
   function copyCodeText(btn, text) {
@@ -125,71 +285,179 @@
     );
   }
 
-  function parseDiffLines(text) {
-    const lines = String(text || '').split('\n');
-    let added = 0;
-    let removed = 0;
-    const out = [];
-    for (const line of lines) {
-      let kind = 'ctx';
-      if (line.startsWith('@@')) kind = 'hunk';
-      else if (line.startsWith('+') && !line.startsWith('+++')) { kind = 'add'; added += 1; }
-      else if (line.startsWith('-') && !line.startsWith('---')) { kind = 'del'; removed += 1; }
-      out.push({ kind, text: line });
-    }
-    return { lines: out, added, removed };
+  const {
+    parseDiffLines,
+    buildDiffEl,
+    extractTextDiff,
+    computeToolSummary,
+    renderToolGroup,
+    renderThinking,
+    renderMeta,
+    attachImageRefs,
+  } = RUN;
+
+  function tooLargeText(size) {
+    const sz = formatBytes(size);
+    return sz ? `Too large to show here (${sz})` : 'Too large to show here';
   }
 
-  function buildDiffEl(doc, diffData) {
-    const box = h(doc, 'pre', 'chat-diff');
-    for (const item of diffData.lines) {
-      const cls = item.kind === 'add' ? 'chat-diff-add'
-        : item.kind === 'del' ? 'chat-diff-del'
-        : item.kind === 'hunk' ? 'chat-diff-hunk'
-        : 'chat-diff-ctx';
-      box.append(h(doc, 'div', cls, item.text));
+  function probeTooLarge(src, onTooLarge, onOther) {
+    if (typeof window.fetch !== 'function') {
+      onOther();
+      return;
     }
-    return box;
+    window.fetch(src, { method: 'GET', headers: { Range: 'bytes=0-0' }, credentials: 'same-origin' }).then(
+      (resp) => {
+        if (resp && resp.status === 413) {
+          const hdr = resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('X-File-Size') : null;
+          onTooLarge(hdr ? Number(hdr) : null);
+        } else {
+          onOther();
+        }
+      },
+      () => onOther(),
+    );
+  }
+
+  function resolveItemSrc(sessionId, item) {
+    if (!item) return null;
+    if (item.ref) return chatMediaHref(sessionId, item.ref);
+    if (item.path) return fileImageHref(sessionId, item.path);
+    return null;
   }
 
   function buildImageCard(doc, opts) {
-    const { sessionId, path, alt, className, onOpenLightbox } = opts;
-    const src = fileImageHref(sessionId, path);
-    const label = alt || baseName(path);
+    const { sessionId, path, ref, alt, size, tooLarge, className, onOpenLightbox, galleryItems, galleryIndex } = opts;
+    const isThumb = className === 'chat-thumb';
+    const label = alt || (path ? baseName(path) : 'Image');
+    if (tooLarge) {
+      const box = h(doc, 'div', `${className || 'chat-img-card'} is-broken`);
+      box.append(h(doc, 'span', 'chat-img-err', tooLargeText(size)));
+      return box;
+    }
+    const src = ref ? chatMediaHref(sessionId, ref) : fileImageHref(sessionId, path);
     if (!src) {
-      return h(doc, 'span', null, `${label} (${path})`);
+      return isThumb
+        ? h(doc, 'span', 'chat-img-err', 'Picture not available')
+        : h(doc, 'span', null, label);
     }
     const btn = h(doc, 'button', className || 'chat-img-card');
     btn.type = 'button';
-    btn.dataset.imagePath = path;
+    if (path) btn.dataset.imagePath = path;
+    if (ref) btn.dataset.imageRef = ref;
     btn.dataset.imageSrc = src;
     btn.setAttribute('aria-label', `Zoom image ${label}`);
 
-    const img = h(doc, 'img', className === 'chat-thumb' ? 'chat-thumb-img' : 'chat-img-preview');
+    const img = h(doc, 'img', isThumb ? 'chat-thumb-img' : 'chat-img-preview');
     img.src = src;
     img.alt = label;
     img.loading = 'lazy';
-
-    const cap = h(doc, 'span', 'chat-img-cap');
-    cap.append(
-      h(doc, 'strong', null, label),
-      h(doc, 'span', 'chat-img-hint', className === 'chat-thumb' ? 'click to zoom' : 'Click to zoom ↗'),
-    );
+    img.decoding = 'async';
+    img.addEventListener('load', () => {
+      img.classList.add('is-loaded');
+    });
 
     const errNote = h(doc, 'span', 'chat-img-err');
     errNote.hidden = true;
     img.addEventListener('error', () => {
       img.hidden = true;
       btn.classList.add('is-broken');
-      errNote.textContent = `Could not load image: ${label}`;
+      if (isThumb) btn.disabled = true;
+      errNote.textContent = isThumb ? 'Picture not available' : `Could not load image: ${label}`;
       errNote.hidden = false;
+      probeTooLarge(src, (sz) => {
+        errNote.textContent = tooLargeText(sz || size);
+      }, () => {});
     });
 
-    btn.append(img, errNote, cap);
+    btn.append(img, errNote);
+    if (!isThumb) {
+      const cap = h(doc, 'span', 'chat-img-cap');
+      cap.append(
+        h(doc, 'strong', null, label),
+        h(doc, 'span', 'chat-img-hint', size ? `${formatBytes(size)} · Click to zoom ↗` : 'Click to zoom ↗'),
+      );
+      btn.append(cap);
+    }
     btn.addEventListener('click', () => {
-      if (typeof onOpenLightbox === 'function') onOpenLightbox({ src, alt: label, path, opener: btn });
+      if (btn.classList.contains('is-broken')) return;
+      if (typeof onOpenLightbox === 'function') {
+        const items = Array.isArray(galleryItems) && galleryItems.length ? galleryItems : [{ src, alt: label }];
+        const index = Number.isInteger(galleryIndex) ? galleryIndex : 0;
+        onOpenLightbox({ src, alt: label, path, opener: btn, items, index });
+      }
     });
     return btn;
+  }
+
+  function renderMediaPics(doc, items, opts = {}) {
+    const list = Array.isArray(items) ? items : [];
+    const pics = h(doc, 'div', list.length >= 2 ? 'chat-pics is-grid' : 'chat-pics');
+    const galleryItems = [];
+    const resolved = list.map((it) => {
+      const src = it && !it.tooLarge ? resolveItemSrc(opts.sessionId, it) : null;
+      const alt = (it && (it.alt || it.name || (it.path ? baseName(it.path) : ''))) || 'Image';
+      const gIdx = src ? galleryItems.length : -1;
+      if (src) galleryItems.push({ src, alt });
+      return { it, alt, gIdx };
+    });
+    for (const { it, alt, gIdx } of resolved) {
+      pics.append(buildImageCard(doc, {
+        sessionId: opts.sessionId,
+        path: it && it.path,
+        ref: it && it.ref,
+        alt,
+        size: it && it.size,
+        tooLarge: Boolean(it && it.tooLarge),
+        className: opts.className || 'chat-thumb',
+        onOpenLightbox: opts.onOpenLightbox,
+        galleryItems,
+        galleryIndex: gIdx >= 0 ? gIdx : 0,
+      }));
+    }
+    return pics;
+  }
+
+  function buildMediaCard(doc, opts) {
+    const { sessionId, path, name, size, kind } = opts;
+    const href = fileHref(sessionId, path, null);
+    const label = name || baseName(path);
+    const card = h(doc, 'div', `chat-img-card chat-media-card is-${kind}`);
+    const head = h(doc, 'div', 'chat-media-head');
+    head.append(kindSvg(doc, kind, 'chat-media-icon'));
+    const meta = h(doc, 'span', 'chat-media-meta');
+    meta.append(h(doc, 'strong', null, label));
+    const szText = formatBytes(size);
+    if (szText) meta.append(h(doc, 'span', 'chat-img-hint', szText));
+    head.append(meta);
+    if (href) {
+      const openLink = makeSafeLink(doc, href, 'Open', true);
+      openLink.className = 'chat-file-link chat-media-open';
+      head.append(openLink);
+    }
+    card.append(head);
+
+    if (href && (kind === 'video' || kind === 'audio')) {
+      const player = h(doc, kind, kind === 'video' ? 'chat-video' : 'chat-audio');
+      player.src = href;
+      player.controls = true;
+      player.autoplay = false;
+      player.removeAttribute('autoplay');
+      player.preload = 'metadata';
+      const errNote = h(doc, 'span', 'chat-img-err chat-media-err');
+      errNote.hidden = true;
+      player.addEventListener('error', () => {
+        player.hidden = true;
+        card.classList.add('is-broken');
+        errNote.textContent = `Could not load ${label}`;
+        errNote.hidden = false;
+        probeTooLarge(href, (sz) => {
+          errNote.textContent = tooLargeText(sz || size);
+        }, () => {});
+      });
+      card.append(player, errNote);
+    }
+    return card;
   }
 
   function makeSafeLink(doc, href, label, isFile) {
@@ -219,9 +487,12 @@
         const end = start + m.text.length;
         if (start > last) node.append(text.slice(last, start));
         const href = fileHref(opts.sessionId, m.filePath, m.line);
-        if (href && !isImagePath(m.filePath)) {
-          node.append(makeSafeLink(doc, href, m.text, true));
-        } else if (href && isImagePath(m.filePath) && opts.inlineImages !== false) {
+        const mkind = mediaKindForPath(m.filePath);
+        if (mkind === 'image' && shouldSkipImage(m.filePath, opts)) {
+          last = end;
+          continue;
+        }
+        if (href && mkind === 'image' && opts.inlineImages !== false) {
           node.append(buildImageCard(doc, {
             sessionId: opts.sessionId,
             path: m.filePath,
@@ -229,6 +500,15 @@
             className: 'chat-img-card',
             onOpenLightbox: opts.onOpenLightbox,
           }));
+        } else if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
+          node.append(buildMediaCard(doc, {
+            sessionId: opts.sessionId,
+            path: m.filePath,
+            name: baseName(m.filePath),
+            kind: mkind,
+          }));
+        } else if (href) {
+          node.append(makeSafeLink(doc, href, m.text, true));
         } else {
           node.append(m.text);
         }
@@ -268,13 +548,25 @@
         const fm = !opts.insideLink && opts.sessionId ? singleFileMatch(codeText) : null;
         if (fm) {
           const href = fileHref(opts.sessionId, fm.filePath, fm.line);
-          if (href && isImagePath(fm.filePath) && opts.inlineImages !== false) {
-            node.append(buildImageCard(doc, {
+          const mkind = mediaKindForPath(fm.filePath);
+          if (href && mkind === 'image' && opts.inlineImages !== false) {
+            if (shouldSkipImage(fm.filePath, opts)) {
+              node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));
+            } else {
+              node.append(buildImageCard(doc, {
+                sessionId: opts.sessionId,
+                path: fm.filePath,
+                alt: baseName(fm.filePath),
+                className: 'chat-img-card',
+                onOpenLightbox: opts.onOpenLightbox,
+              }));
+            }
+          } else if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
+            node.append(buildMediaCard(doc, {
               sessionId: opts.sessionId,
               path: fm.filePath,
-              alt: baseName(fm.filePath),
-              className: 'chat-img-card',
-              onOpenLightbox: opts.onOpenLightbox,
+              name: baseName(fm.filePath),
+              kind: mkind,
             }));
           } else if (href) {
             node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));
@@ -284,14 +576,26 @@
         } else {
           node.append(h(doc, 'code', 'chat-inline-code', codeText));
         }
-      } else if (m[3] !== undefined && m[4] !== undefined) {
-        const alt = m[3];
-        const target = m[4];
+      } else if (m[3] !== undefined || m[4] !== undefined) {
+        const tex = m[3] !== undefined ? m[3] : m[4];
+        node.append(DRAW && typeof DRAW.buildMathEl === 'function'
+          ? DRAW.buildMathEl(doc, tex.trim(), true, m[0], Boolean(tex.trim()))
+          : m[0]);
+      } else if (m[5] !== undefined) {
+        const tex = m[5];
+        node.append(DRAW && typeof DRAW.buildMathEl === 'function'
+          ? DRAW.buildMathEl(doc, tex.trim(), false, m[0], Boolean(tex.trim()))
+          : m[0]);
+      } else if (m[6] !== undefined && m[7] !== undefined) {
+        const alt = m[6];
+        const target = m[7];
         if (opts.insideLink) {
           node.append(alt || baseName(target));
         } else {
           const imgHref = fileImageHref(opts.sessionId, target);
-          if (imgHref) {
+          if (imgHref && shouldSkipImage(target.trim(), opts)) {
+            // Already rendered in .chat-pics above.
+          } else if (imgHref) {
             node.append(buildImageCard(doc, {
               sessionId: opts.sessionId,
               path: target,
@@ -305,9 +609,9 @@
             else node.append(m[0]);
           }
         }
-      } else if (m[5] !== undefined && m[6] !== undefined) {
-        const label = m[5];
-        const target = m[6];
+      } else if (m[8] !== undefined && m[9] !== undefined) {
+        const label = m[8];
+        const target = m[9];
         if (opts.insideLink) {
           appendInline(doc, node, label, opts);
         } else {
@@ -320,7 +624,15 @@
           } else {
             const fm = opts.sessionId ? singleFileMatch(target) : null;
             const href = fm ? fileHref(opts.sessionId, fm.filePath, fm.line) : null;
-            if (href) {
+            const mkind = fm ? mediaKindForPath(fm.filePath) : null;
+            if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
+              node.append(buildMediaCard(doc, {
+                sessionId: opts.sessionId,
+                path: fm.filePath,
+                name: (typeof label === 'string' && label.trim()) ? label : baseName(fm.filePath),
+                kind: mkind,
+              }));
+            } else if (href) {
               const a = makeSafeLink(doc, href, h(doc, 'span'), true);
               appendInline(doc, a.firstChild, label, innerOpts);
               node.append(a);
@@ -330,20 +642,20 @@
             }
           }
         }
-      } else if (m[7] !== undefined || m[8] !== undefined) {
+      } else if (m[10] !== undefined || m[11] !== undefined) {
         const el = h(doc, 'strong');
-        appendInline(doc, el, m[7] ?? m[8], opts);
+        appendInline(doc, el, m[10] ?? m[11], opts);
         node.append(el);
-      } else if (m[9] !== undefined || m[10] !== undefined) {
+      } else if (m[12] !== undefined || m[13] !== undefined) {
         const el = h(doc, 'em');
-        appendInline(doc, el, m[9] ?? m[10], opts);
+        appendInline(doc, el, m[12] ?? m[13], opts);
         node.append(el);
-      } else if (m[11] !== undefined) {
+      } else if (m[14] !== undefined) {
         const el = h(doc, 'del');
-        appendInline(doc, el, m[11], opts);
+        appendInline(doc, el, m[14], opts);
         node.append(el);
-      } else if (m[12] !== undefined) {
-        const [cleanUrl, punct] = trimTrailingUrlPunct(m[12]);
+      } else if (m[15] !== undefined) {
+        const [cleanUrl, punct] = trimTrailingUrlPunct(m[15]);
         const safeUrl = !opts.insideLink ? safeHttpUrl(cleanUrl) : null;
         if (safeUrl) node.append(makeSafeLink(doc, safeUrl, cleanUrl, false));
         else node.append(cleanUrl);
@@ -366,7 +678,8 @@
 
   function opensBlock(lines, i) {
     const l = lines[i];
-    return FENCE.test(l) || HEAD.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l);
+    return FENCE.test(l) || HEAD.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l)
+      || Boolean(DRAW && DRAW.matchMathBlock(lines, i));
   }
 
   function fenceEnd(lines, i) {
@@ -377,57 +690,44 @@
     return [j, j < lines.length];
   }
 
-  function buildFenceEl(doc, lang, body) {
-    const low = String(lang || '').trim().toLowerCase();
-    const isDiagram = DIAGRAM_LANGS.has(low);
-    const wrap = h(doc, isDiagram ? 'figure' : 'div', isDiagram ? 'chat-diagram' : 'chat-code');
-    if (isDiagram) {
-      wrap.dataset.diagram = low;
-      wrap.dataset.isolated = 'true';
-    } else if (low) {
-      wrap.dataset.lang = low;
-    }
-    const head = h(doc, 'div', 'chat-code-head');
-    const meta = h(doc, 'span', 'chat-code-lang', low || 'text');
-    if (isDiagram) {
-      const badge = h(doc, 'span', 'chat-diagram-badge', 'Isolated');
-      const left = h(doc, 'span', 'chat-code-left');
-      left.append(meta, badge);
-      head.append(left);
-    } else {
-      head.append(meta);
-    }
-    const copyBtn = h(doc, 'button', 'tbtn chat-copy-btn', 'Copy code');
-    copyBtn.type = 'button';
-    copyBtn.addEventListener('click', () => copyCodeText(copyBtn, body));
-    head.append(copyBtn);
-    wrap.append(head);
+  function buildFenceEl(doc, lang, body, closed = true, opts = {}) {
+    return DRAW.buildFenceEl(doc, lang, body, closed, opts, {
+      h, copyCodeText, buildDiffEl, parseDiffLines, diagramLangs: DIAGRAM_LANGS, diffLangs: DIFF_LANGS,
+    });
+  }
 
-    if (DIFF_LANGS.has(low)) {
-      wrap.append(buildDiffEl(doc, parseDiffLines(body)));
-    } else {
-      const pre = h(doc, 'pre', isDiagram ? 'chat-diagram-src' : 'chat-code-pre');
-      pre.append(h(doc, 'code', low ? `language-${low}` : null, body));
-      wrap.append(pre);
-    }
-    return wrap;
+  function cellAlign(sep) {
+    const t = String(sep || '').trim();
+    const left = t.startsWith(':');
+    const right = t.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return '';
   }
 
   function buildTableEl(doc, lines, i, opts) {
     const head = cells(lines[i]);
+    const aligns = cells(lines[i + 1]).map(cellAlign);
     const wrap = h(doc, 'div', 'chat-table-wrap');
     const table = h(doc, 'table', 'chat-table');
     const thead = h(doc, 'thead');
     const tbody = h(doc, 'tbody');
     const hr = h(doc, 'tr');
-    for (const c of head) hr.append(appendInline(doc, h(doc, 'th'), c, opts));
+    for (let k = 0; k < head.length; k += 1) {
+      const th = h(doc, 'th');
+      if (aligns[k]) { th.style.textAlign = aligns[k]; th.dataset.align = aligns[k]; }
+      hr.append(appendInline(doc, th, head[k], opts));
+    }
     thead.append(hr);
     let j = i + 2;
     while (j < lines.length && lines[j].trim() && lines[j].includes('|') && !opensBlock(lines, j)) {
       const row = cells(lines[j]);
       const tr = h(doc, 'tr');
       for (let k = 0; k < head.length; k += 1) {
-        tr.append(appendInline(doc, h(doc, 'td'), row[k] ?? '', opts));
+        const td = h(doc, 'td');
+        if (aligns[k]) { td.style.textAlign = aligns[k]; td.dataset.align = aligns[k]; }
+        tr.append(appendInline(doc, td, row[k] ?? '', opts));
       }
       tbody.append(tr);
       j += 1;
@@ -480,10 +780,16 @@
       const fm = FENCE.exec(line);
       if (fm) {
         const lang = line.slice(fm[0].length).trim().split(/\s+/)[0] || '';
-        const [end] = fenceEnd(lines, i);
+        const [end, closed] = fenceEnd(lines, i);
         const body = lines.slice(i + 1, end).join('\n');
-        root.append(buildFenceEl(doc, lang, body));
+        root.append(buildFenceEl(doc, lang, body, closed, opts));
         i = Math.min(end + 1, lines.length);
+        continue;
+      }
+      const mathBlk = DRAW ? DRAW.matchMathBlock(lines, i) : null;
+      if (mathBlk) {
+        root.append(DRAW.buildMathEl(doc, mathBlk.tex, true, mathBlk.raw, mathBlk.closed));
+        i = mathBlk.next;
         continue;
       }
       const hm = HEAD.exec(line);
@@ -536,230 +842,129 @@
     return root;
   }
 
-  function diffFromPair(oldText, newText) {
-    const oldLines = String(oldText || '').split('\n');
-    const newLines = String(newText || '').split('\n');
-    const out = [];
-    for (const l of oldLines) out.push({ kind: 'del', text: `- ${l}` });
-    for (const l of newLines) out.push({ kind: 'add', text: `+ ${l}` });
-    return { lines: out, added: newLines.length, removed: oldLines.length };
-  }
-
-  function hasPatchMarker(text) {
-    return /^\*\*\* (?:Begin Patch|(?:Update|Add|Delete) File:)/m.test(text);
-  }
-
-  function isPatchLike(text) {
-    return hasPatchMarker(text)
-      || /^@@ /m.test(text)
-      || (/^\+/m.test(text) && /^-/m.test(text));
-  }
-
-  function diffFromEditObj(obj) {
-    if (!obj || typeof obj !== 'object') return null;
-    if (typeof obj.old_string === 'string' && typeof obj.new_string === 'string') {
-      return diffFromPair(obj.old_string, obj.new_string);
-    }
-    if (typeof obj.old_str === 'string' && typeof obj.new_str === 'string') {
-      return diffFromPair(obj.old_str, obj.new_str);
-    }
-    if (typeof obj.Target === 'string' && typeof obj.Replacement === 'string') {
-      return diffFromPair(obj.Target, obj.Replacement);
-    }
-    return null;
-  }
-
-  function extractTextDiff(ev) {
-    const inp = ev && ev.input;
-    const isEditTool = classifyTool(ev && ev.tool) === 'edit';
-    if (typeof inp === 'string' && (hasPatchMarker(inp) || (isEditTool && isPatchLike(inp)))) {
-      const parsed = parseDiffLines(inp);
-      if (parsed.added || parsed.removed) return parsed;
-    }
-    if (inp && typeof inp === 'object') {
-      const single = diffFromEditObj(inp);
-      if (single) return single;
-      const editList = Array.isArray(inp.edits) && inp.edits.length ? inp.edits
-        : (Array.isArray(inp.Edits) && inp.Edits.length ? inp.Edits : null);
-      if (editList) {
-        const lines = [];
-        let added = 0;
-        let removed = 0;
-        for (const edit of editList) {
-          const d = diffFromEditObj(edit);
-          if (!d) continue;
-          lines.push(...d.lines);
-          added += d.added;
-          removed += d.removed;
-        }
-        if (lines.length) return { lines, added, removed };
-      }
-      if (typeof inp.patch === 'string' && inp.patch.trim()) return parseDiffLines(inp.patch);
-      if (typeof inp.diff === 'string' && inp.diff.trim()) return parseDiffLines(inp.diff);
-      const patchText = typeof inp.input === 'string' ? inp.input
-        : (typeof inp.command === 'string' ? inp.command : '');
-      if (patchText && (hasPatchMarker(patchText) || (isEditTool && isPatchLike(patchText)))) {
-        const parsed = parseDiffLines(patchText);
-        if (parsed.added || parsed.removed) return parsed;
-      }
-    }
-    const out = typeof (ev && ev.output) === 'string' ? ev.output : '';
-    if (out && (/^@@ /m.test(out) || (/^\+/m.test(out) && /^-/m.test(out)))) {
-      const parsed = parseDiffLines(out);
-      if (parsed.added || parsed.removed) return parsed;
-    }
-    return null;
-  }
-
-  function classifyTool(toolName) {
-    const low = String(toolName || '').trim().toLowerCase();
-    if (READ_TOOLS.has(low)) return 'read';
-    if (EDIT_TOOLS.has(low)) return 'edit';
-    if (RUN_TOOLS.has(low)) return 'run';
-    return 'other';
-  }
-
-  function toolTarget(ev) {
-    const inp = ev && ev.input;
-    if (typeof inp === 'string') return inp.slice(0, 120);
-    if (!inp || typeof inp !== 'object') return '';
-    return String(inp.file_path || inp.Path || inp.path || inp.CommandLine || inp.command || inp.cmd || inp.query || '').slice(0, 120);
-  }
-
-  function plural(n, word) {
-    return `${n} ${word}${n === 1 ? '' : 's'}`;
-  }
-
-  function computeToolSummary(events) {
-    let reads = 0;
-    let edits = 0;
-    let runs = 0;
-    let others = 0;
-    let added = 0;
-    let removed = 0;
-    for (const ev of events) {
-      const kind = classifyTool(ev.tool);
-      if (kind === 'read') reads += 1;
-      else if (kind === 'edit') edits += 1;
-      else if (kind === 'run') runs += 1;
-      else others += 1;
-      const d = extractTextDiff(ev);
-      if (d) { added += d.added; removed += d.removed; }
-    }
-    const parts = [];
-    if (reads) parts.push(`Read ${plural(reads, 'file')}`);
-    if (edits) parts.push(`Edited ${plural(edits, 'file')}`);
-    if (runs) parts.push(`Ran ${plural(runs, 'command')}`);
-    if (others) parts.push(`${plural(others, 'tool call')}`);
-    return { label: parts.join(' · ') || 'Tools', added, removed };
-  }
-
-  function renderToolGroup(doc, events, opts = {}) {
-    const summaryInfo = computeToolSummary(events);
-    const details = h(doc, 'details', 'chat-fold chat-tools');
-    const summary = h(doc, 'summary', 'chat-fold-sum');
-    summary.append(h(doc, 'span', 'chat-fold-label', summaryInfo.label));
-    if (summaryInfo.added || summaryInfo.removed) {
-      const stats = h(doc, 'span', 'chat-diff-stats');
-      stats.append(
-        h(doc, 'span', 'chat-diff-add', `+${summaryInfo.added}`),
-        ' ',
-        h(doc, 'span', 'chat-diff-del', `-${summaryInfo.removed}`),
-      );
-      summary.append(stats);
-    }
-    const body = h(doc, 'div', 'chat-fold-body');
-    for (const ev of events) {
-      const item = h(doc, 'div', 'chat-tool-item');
-      const head = h(doc, 'div', 'chat-tool-head');
-      head.append(h(doc, 'strong', 'chat-tool-name', ev.tool || 'tool'));
-      const tgt = toolTarget(ev);
-      if (tgt) head.append(h(doc, 'code', 'chat-tool-target', tgt));
-      const status = ev.status || (ev.isError ? 'error' : 'ok');
-      const chip = h(doc, 'span', `chip chat-tool-status ${status === 'error' ? 'chip-bad' : status === 'pending' ? 'chip-warn' : 'chip-ok'}`, status);
-      head.append(chip);
-      item.append(head);
-      const diff = extractTextDiff(ev);
-      if (diff) item.append(buildDiffEl(doc, diff));
-      else if (typeof ev.output === 'string' && ev.output.trim()) {
-        item.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
-      }
-      body.append(item);
-    }
-    details.append(summary, body);
-    if (opts.defaultOpen) details.open = true;
-    return details;
-  }
-
-  function renderThinking(doc, ev) {
-    const details = h(doc, 'details', 'chat-fold chat-thinking');
-    const text = String((ev && ev.text) || '');
-    const firstLine = text.split('\n').find((l) => l.trim()) || 'reasoning';
-    const preview = firstLine.trim().slice(0, 72);
-    const dur = ev && Number.isFinite(ev.durationSec) && ev.durationSec > 0 ? ` for ${Math.round(ev.durationSec)}s` : '';
-    const summary = h(doc, 'summary', 'chat-fold-sum', `Thought${dur} — ${preview}`);
-    const body = h(doc, 'div', 'chat-fold-body');
-    body.append(h(doc, 'pre', 'chat-thinking-text', text));
-    details.append(summary, body);
-    return details;
-  }
-
   function renderUserBubble(doc, ev, opts = {}) {
     const bubble = h(doc, 'article', 'chat-ububble');
-    const text = String((ev && ev.text) || '').trim();
-    if (text) bubble.append(h(doc, 'div', 'chat-utext', text));
+    if (ev && ev.id) bubble.dataset.evId = ev.id;
     const imgs = extractUploadedImages(ev);
-    for (const img of imgs) {
-      bubble.append(buildImageCard(doc, {
+    const files = extractAttachedFiles(ev);
+    let text = String((ev && ev.text) || '');
+    if (imgs.length) {
+      text = text.replace(/[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image\s*#\d+\])[ \t]*/gi, (m) => (/^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : ''));
+    }
+    text = text.replace(/\n{3,}/g, '\n\n').trim();
+    if (imgs.length) {
+      bubble.append(renderMediaPics(doc, imgs, Object.assign({}, opts, { className: 'chat-thumb' })));
+    }
+    for (const f of files) {
+      bubble.append(buildMediaCard(doc, {
         sessionId: opts.sessionId,
-        path: img.path,
-        alt: img.alt,
-        className: 'chat-thumb',
-        onOpenLightbox: opts.onOpenLightbox,
+        path: f.path,
+        name: f.name,
+        size: f.size,
+        kind: f.kind,
       }));
+    }
+    if (text) {
+      const body = h(doc, 'div', 'chat-utext');
+      const { paths: skipImagePaths, names: skipImageNames } = dedupedImageSets(imgs);
+      const mdOpts = (skipImagePaths.size || skipImageNames.size)
+        ? Object.assign({}, opts, { skipImagePaths, skipImageNames })
+        : opts;
+      body.append(renderMarkdown(doc, text, mdOpts));
+      bubble.append(body);
     }
     return bubble;
   }
 
   function renderAssistantBubble(doc, ev, opts = {}) {
     const box = h(doc, 'article', 'chat-abubble');
-    box.append(renderMarkdown(doc, ev && ev.text, opts));
+    if (ev && ev.id) box.dataset.evId = ev.id;
+    const imgs = Array.isArray(ev && ev.images) ? ev.images.filter((im) => im && im.ref) : [];
+    if (imgs.length) {
+      box.append(renderMediaPics(doc, imgs, Object.assign({}, opts, { className: 'chat-img-card' })));
+    }
+    if (String((ev && ev.text) || '').trim()) {
+      box.append(renderMarkdown(doc, ev && ev.text, opts));
+    }
     return box;
   }
 
   function renderEventGroups(doc, events, opts = {}) {
     const frag = doc.createDocumentFragment();
-    const list = Array.isArray(events) ? events : [];
-    let i = 0;
-    while (i < list.length) {
-      const ev = list[i];
-      if (!ev || typeof ev !== 'object') { i += 1; continue; }
+    const list = attachImageRefs(Array.isArray(events) ? events : []);
+    let run = [];
+    const tagGroup = (el, key, sig) => {
+      if (el && el.dataset) {
+        el.dataset.groupKey = key;
+        el.dataset.groupSig = sig;
+      }
+      return el;
+    };
+    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || ''));
+    const flushRun = () => {
+      if (!run.length) return;
+      const runEl = renderToolGroup(doc, run, opts);
+      const rKey = `run:${(run[0] && run[0].id) || run.length}`;
+      tagGroup(runEl, rKey, run.map(sigOf).join('||'));
+      frag.append(runEl);
+      run = [];
+    };
+    for (let idx = 0; idx < list.length; idx += 1) {
+      const ev = list[idx];
+      if (!ev || typeof ev !== 'object') continue;
       if (ev.kind === 'tool') {
-        const group = [];
-        while (i < list.length && list[i] && list[i].kind === 'tool') {
-          group.push(list[i]);
-          i += 1;
-        }
-        frag.append(renderToolGroup(doc, group, opts));
+        run.push(ev);
         continue;
       }
       if (ev.kind === 'thinking') {
-        frag.append(renderThinking(doc, ev));
-      } else if (ev.kind === 'user') {
-        frag.append(renderUserBubble(doc, ev, opts));
-      } else if (ev.kind === 'assistant') {
-        frag.append(renderAssistantBubble(doc, ev, opts));
+        if (String(ev.text || '').trim()) run.push(ev);
+        continue;
+      }
+      if (ev.kind === 'meta') {
+        const metaEl = renderMeta(doc, ev, opts);
+        if (!metaEl) continue;
+        flushRun();
+        frag.append(tagGroup(metaEl, `m:${ev.id || idx}`, sigOf(ev)));
+        continue;
+      }
+      if (ev.kind === 'assistant') {
+        const hasImgs = Array.isArray(ev.images) && ev.images.length > 0;
+        if (!String(ev.text || '').trim() && !hasImgs) continue;
+        flushRun();
+        frag.append(tagGroup(renderAssistantBubble(doc, ev, opts), `a:${ev.id || idx}`, sigOf(ev)));
+        continue;
+      }
+      flushRun();
+      if (ev.kind === 'user') {
+        frag.append(tagGroup(renderUserBubble(doc, ev, opts), `u:${ev.id || idx}`, sigOf(ev)));
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
+        if (ev.id) fold.dataset.evId = ev.id;
         fold.open = true;
-        fold.append(h(doc, 'summary', 'chat-fold-sum', `Prompt · ${ev.tool || 'input'}`));
-        fold.append(h(doc, 'div', 'chat-fold-body', String(ev.text || '')));
-        frag.append(fold);
-      } else {
-        frag.append(h(doc, 'div', 'chat-meta', String(ev.text || ev.metaType || '')));
+        const heading = ev.tool === 'AskUserQuestion' ? 'Question' : `Prompt · ${ev.tool || 'input'}`;
+        fold.append(h(doc, 'summary', 'chat-fold-sum', heading));
+        const body = h(doc, 'div', 'chat-fold-body');
+        body.append(renderMarkdown(doc, String(ev.text || ''), opts));
+        const ans = ev.promptId
+          ? list.find((other) => other && other !== ev && (
+            (other.kind === 'tool' && other.callId === ev.promptId && other.status !== 'pending'
+              && typeof other.output === 'string' && other.output.trim())
+            || (other.kind === 'meta' && other.metaType === 'pick'
+              && other.decisionId !== undefined && String(other.decisionId) === String(ev.promptId)
+              && String(other.text || '').trim())
+          ))
+          : null;
+        let ansText = '';
+        if (ans) {
+          ansText = String(ans.kind === 'tool' ? ans.output : ans.text).trim();
+          body.append(h(doc, 'div', 'chat-prompt-answer', ansText));
+        }
+        fold.append(body);
+        const ansSig = DRAW ? DRAW.textHash(ansText) : ansText;
+        frag.append(tagGroup(fold, `p:${ev.id || idx}`, `${sigOf(ev)}|ans:${ansSig}`));
       }
-      i += 1;
     }
+    flushRun();
     return frag;
   }
 
@@ -767,8 +972,15 @@
     safeHttpUrl,
     fileHref,
     fileImageHref,
+    chatMediaHref,
     isImagePath,
+    isVideoPath,
+    isAudioPath,
+    isPdfPath,
+    mediaKindForPath,
+    formatBytes,
     extractUploadedImages,
+    renderMediaPics,
     parseDiffLines,
     extractTextDiff,
     computeToolSummary,

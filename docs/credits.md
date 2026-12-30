@@ -21,6 +21,15 @@ them:
   draws Mermaid diagrams as Unicode or ASCII box-drawing art in Claude Code replies and from the command line, a copy
   of its `claude-plugin` branch at commit `9f58359f1bb9d537c0e1208d879de46659c11f22` (`v0.16.0`) in
   `conveyor/vendor/termaid/`.
+- [Mermaid](https://mermaid.js.org) (`mermaid` 12.4.1) by Knut Sveidqvist and contributors, MIT license
+  (`.claude/dashboard/vendor/mermaid/LICENSE`): draws `mermaid` and `termaid` diagrams in the Board's Chat view, a copy
+  in `.claude/dashboard/vendor/mermaid/`.
+- [highlight.js](https://highlightjs.org) (`@highlightjs/cdn-assets` 11.12.0) by Ivan Sagalaev and contributors,
+  BSD-3-Clause license (`.claude/dashboard/vendor/highlight/LICENSE`): colors fenced code blocks in the Board's Chat
+  view, a copy in `.claude/dashboard/vendor/highlight/`.
+- [KaTeX](https://katex.org) (`katex` 0.19.1) by Khan Academy and contributors, MIT license
+  (`.claude/dashboard/vendor/katex/LICENSE`): sets math formulas in the Board's Chat view, a copy in
+  `.claude/dashboard/vendor/katex/`.
 
 Conveyor features are built on these works, which Conveyor does not copy:
 

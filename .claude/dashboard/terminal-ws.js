@@ -125,6 +125,10 @@
     const ws = entry && entry.ws;
     if (!ws || ws.readyState !== 1) return false;
     ws.send(JSON.stringify(payload));
+    if (payload && payload.type === 'userInput' && typeof entry.onUserKey === 'function'
+        && !window.DASH_TERM_VIEWPORT?.isMouseWheelSeq?.(payload.data)) {
+      entry.onUserKey();
+    }
     return true;
   }
 
@@ -149,9 +153,16 @@
     entry.pendingAckBytes = 0;
   }
 
+  function clearEntryCopyMode(entry) {
+    if (!entry) return;
+    entry.copyMode = false;
+    if (entry.adapter && typeof entry.adapter.setCopyMode === 'function') entry.adapter.setCopyMode(false);
+  }
+
   function closeEntryWs(entry) {
     if (!entry) return false;
     entry.progress = null;
+    clearEntryCopyMode(entry);
     clearProbeTimer(entry);
     clearPendingAck(entry);
     if (!entry.ws) return false;
@@ -206,6 +217,20 @@
     if (msg.type === 'pong') {
       return Object.keys(msg).every((k) => k === 'type') ? { type: 'pong' } : null;
     }
+    if (msg.type === 'copyMode') {
+      if (!Object.keys(msg).every((k) => k === 'type' || k === 'inMode')) return null;
+      return typeof msg.inMode === 'boolean' ? { type: 'copyMode', inMode: msg.inMode } : null;
+    }
+    if (msg.type === 'size') {
+      if (!Object.keys(msg).every((k) => k === 'type' || k === 'cols' || k === 'rows')) return null;
+      if (!Number.isInteger(msg.cols) || msg.cols < WS_MIN_COLS || msg.cols > WS_MAX_COLS) return null;
+      if (!Number.isInteger(msg.rows) || msg.rows < WS_MIN_ROWS || msg.rows > WS_MAX_ROWS) return null;
+      return { type: 'size', cols: msg.cols, rows: msg.rows };
+    }
+    if (msg.type === 'error') {
+      if (!Object.keys(msg).every((k) => k === 'type' || k === 'message')) return null;
+      return typeof msg.message === 'string' && msg.message.trim() ? { type: 'error', message: msg.message } : null;
+    }
     if (msg.type !== 'exited') return null;
     if (!Object.keys(msg).every((k) => k === 'type' || k === 'exitStatus')) return null;
     const rawStatus = msg.exitStatus;
@@ -219,6 +244,30 @@
       if (!msg) return;
       if (msg.type === 'pong') {
         clearProbeTimer(entry);
+        return;
+      }
+      if (msg.type === 'copyMode') {
+        entry.copyMode = msg.inMode;
+        if (entry.adapter && typeof entry.adapter.setCopyMode === 'function') entry.adapter.setCopyMode(msg.inMode);
+        return;
+      }
+      if (msg.type === 'size') {
+        if (!entry.passive) return;
+        const prevCols = entry.cols;
+        const prevRows = entry.rows;
+        if (!applyDesktopGrid(entry, { cols: msg.cols, rows: msg.rows })) return;
+        if (entry.adapter && typeof entry.adapter.refresh === 'function') entry.adapter.refresh();
+        if (ctx.ui && ctx.ui.keyboardOpen && window.DASH_TERM_VIEWPORT?.syncEntryCursor) {
+          window.DASH_TERM_VIEWPORT.syncEntryCursor(entry, true, window);
+        }
+        if (entry.cols !== prevCols || entry.rows !== prevRows) ctx.actions.renderChrome();
+        return;
+      }
+      if (msg.type === 'error') {
+        closeEntryWs(entry);
+        window.DASH_TERM_UI.clearEntryTouchSelection(entry);
+        window.DASH_TERM_STATE.setEntryStatus(entry, 'error', msg.message);
+        ctx.actions.renderChrome();
         return;
       }
       entry.exitStatus = msg.exitStatus;
@@ -355,6 +404,7 @@
       entry.ws = null;
       entry.progress = null;
       entry.programStatus = null;
+      clearEntryCopyMode(entry);
       clearReconnectTimer(entry);
       clearProbeTimer(entry);
       clearPendingAck(entry);
@@ -537,6 +587,7 @@
     clearReconnectTimer,
     clearProbeTimer,
     clearPendingAck,
+    clearEntryCopyMode,
     closeEntryWs,
     loadExitOutput,
     parseWsControlMessage,

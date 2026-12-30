@@ -7,6 +7,7 @@ import errno
 import html
 import json
 import os
+import re
 import shlex
 import socket
 import stat
@@ -19,7 +20,7 @@ import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_policy as _term_policy
 
-TERM_FILE_MAX_BYTES = 20 * 1024 * 1024  # 20 MiB file read limit
+TERM_FILE_MAX_BYTES = _base.TERM_MEDIA_MAX_BYTES  # 25 MiB file read limit
 TERM_FILE_MAX_LINE = 10_000_000
 TERM_FILE_SSH_TIMEOUT = 30
 TERM_FILE_SANDBOX_CSP = (
@@ -38,8 +39,16 @@ _TERM_FILE_TYPES = {
     '.gif': (_base.SHOT_TYPES['gif'], False),
     '.webp': (_base.SHOT_TYPES['webp'], False),
     '.pdf': ('application/pdf', False),
+    '.mp4': ('video/mp4', False),
+    '.webm': ('video/webm', False),
+    '.mov': ('video/quicktime', False),
+    '.mp3': ('audio/mpeg', False),
+    '.m4a': ('audio/mp4', False),
+    '.wav': ('audio/wav', False),
+    '.ogg': ('audio/ogg', False),
     **{ext: ('text/plain; charset=utf-8', False) for ext in _TERM_FILE_TEXT_EXTS},
 }
+_TERM_FILE_RANGE_RE = re.compile(r'^bytes=(\d*)-(\d*)$')
 _TERM_FILE_REMOTE_ERR_CODES = frozenset({403, 404, 413, 500})
 _TERM_FILE_ERR_HEADERS = {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'}
 
@@ -72,7 +81,7 @@ if stat.S_ISDIR(st.st_mode):
 if not stat.S_ISREG(st.st_mode):
     err(403, 'Path is not a regular file.')
 if st.st_size > lim:
-    err(413, 'File is too large (max 20 MB).')
+    err(413, f'File is too large (max 25 MiB).|{st.st_size}')
 flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
 try:
     fd = os.open(real, flags)
@@ -85,10 +94,10 @@ with os.fdopen(fd, 'rb') as f:
     if not stat.S_ISREG(fst.st_mode):
         err(403, 'Path is not a regular file.')
     if fst.st_size > lim:
-        err(413, 'File is too large (max 20 MB).')
+        err(413, f'File is too large (max 25 MiB).|{fst.st_size}')
     data = f.read(lim + 1)
 if len(data) > lim:
-    err(413, 'File is too large (max 20 MB).')
+    err(413, f'File is too large (max 25 MiB).|{len(data)}')
 print('OK ' + json.dumps(real))
 sys.stdout.write(base64.b64encode(data).decode('ascii'))
 """
@@ -185,8 +194,46 @@ def _term_file_map_os_error(err):
     return refuse('Could not access file.', 500, 'file-error')
 
 
-def _term_file_read_bytes(raw_path, max_bytes=None):
-    """Resolve raw_path with realpath and read up to max_bytes from a regular readable local file."""
+def _term_file_too_large(size_bytes=None):
+    exc = _term_grants._term_refuse('File is too large (max 25 MiB).', 413, 'file-too-large')
+    if size_bytes is not None:
+        exc.file_size = int(size_bytes)
+    return exc
+
+
+def _term_file_is_range_type(ctype):
+    return isinstance(ctype, str) and ctype.startswith(('video/', 'audio/'))
+
+
+def _term_file_parse_range(header_val, total_len):
+    """Parse a single HTTP Range header into ('full', None, None), ('slice', start, end),
+    ('ignore', None, None), or ('invalid', None, None)."""
+    if not header_val:
+        return ('full', None, None)
+    m = _TERM_FILE_RANGE_RE.fullmatch(header_val.strip())
+    if not m:
+        return ('ignore', None, None)
+    raw_start, raw_end = m.group(1), m.group(2)
+    if not raw_start and not raw_end:
+        return ('invalid', None, None)
+    if total_len <= 0:
+        return ('invalid', None, None)
+    if not raw_start:
+        suffix = int(raw_end)
+        if suffix <= 0:
+            return ('invalid', None, None)
+        return ('slice', max(0, total_len - suffix), total_len - 1)
+    start = int(raw_start)
+    if start >= total_len:
+        return ('invalid', None, None)
+    end = total_len - 1 if not raw_end else min(int(raw_end), total_len - 1)
+    if start > end:
+        return ('invalid', None, None)
+    return ('slice', start, end)
+
+
+def _term_file_read_bytes(raw_path, max_bytes=None, range_header=None):
+    """Resolve raw_path with realpath and read up to max_bytes (or a validated Range slice) locally."""
     lim = TERM_FILE_MAX_BYTES if max_bytes is None else max_bytes
     refuse = _term_grants._term_refuse
     real = os.path.realpath(raw_path)
@@ -199,7 +246,7 @@ def _term_file_read_bytes(raw_path, max_bytes=None):
     if not stat.S_ISREG(st.st_mode):
         raise refuse('Path is not a regular file.', 403, 'file-forbidden')
     if st.st_size > lim:
-        raise refuse('File is too large (max 20 MB).', 413, 'file-too-large')
+        raise _term_file_too_large(st.st_size)
     flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
     try:
         fd = os.open(real, flags)
@@ -212,11 +259,19 @@ def _term_file_read_bytes(raw_path, max_bytes=None):
         if not stat.S_ISREG(fst.st_mode):
             raise refuse('Path is not a regular file.', 403, 'file-forbidden')
         if fst.st_size > lim:
-            raise refuse('File is too large (max 20 MB).', 413, 'file-too-large')
+            raise _term_file_too_large(fst.st_size)
+        if range_header is not None and _term_file_is_range_type(_TERM_FILE_TYPES.get(os.path.splitext(real)[1].lower(), ('', False))[0]):
+            mode, start, end = _term_file_parse_range(range_header, fst.st_size)
+            if mode == 'invalid':
+                return real, b'', (mode, fst.st_size, None, None)
+            if mode == 'slice':
+                f.seek(start)
+                data = f.read(end - start + 1)
+                return real, data, (mode, fst.st_size, start, start + len(data) - 1 if data else end)
         data = f.read(lim + 1)
     if len(data) > lim:
-        raise refuse('File is too large (max 20 MB).', 413, 'file-too-large')
-    return real, data
+        raise _term_file_too_large(len(data))
+    return real, data, ('full', len(data), None, None)
 
 
 def _term_file_tmux_args(sid, path):
@@ -252,8 +307,17 @@ def _term_file_parse_remote_output(text, max_bytes):
                 or int(parts[1]) not in _TERM_FILE_REMOTE_ERR_CODES or not parts[2] or rest):
             raise refuse('unexpected remote file reply', 502, 'tmux-failed')
         code = int(parts[1])
+        msg = parts[2]
+        file_size = None
+        if code == 413 and '|' in msg:
+            m_msg, m_sz = msg.rsplit('|', 1)
+            if m_sz.isascii() and m_sz.isdigit():
+                msg, file_size = m_msg, int(m_sz)
         reason = {403: 'file-forbidden', 404: 'file-not-found', 413: 'file-too-large'}.get(code, 'file-error')
-        raise refuse(parts[2], code, reason)
+        exc = refuse(msg, code, reason)
+        if file_size is not None:
+            exc.file_size = file_size
+        raise exc
     if not head.startswith('OK '):
         raise refuse('unexpected remote file reply', 502, 'tmux-failed')
     try:
@@ -267,7 +331,7 @@ def _term_file_parse_remote_output(text, max_bytes):
     except (UnicodeEncodeError, binascii.Error, ValueError):
         raise refuse('unexpected remote file reply', 502, 'tmux-failed') from None
     if len(data) > max_bytes:
-        raise refuse('File is too large (max 20 MB).', 413, 'file-too-large')
+        raise _term_file_too_large(len(data))
     return real, data
 
 
@@ -325,20 +389,24 @@ def _term_file_local_path(session_id, path):
     return path
 
 
-def _term_file_reply_err(handler, user, status, reason, msg, grant_user=None, session_id=None):
+def _term_file_reply_err(handler, user, status, reason, msg, grant_user=None, session_id=None,
+                         *, action='term-file', extra_headers=None):
     extra = {'sessionId': session_id} if session_id is not None else {}
-    handler._term_audit('term-file', user, grant_user or '-', result='refused', status=status, reason=reason, **extra)
-    return handler.reply(status, msg, dict(_TERM_FILE_ERR_HEADERS))
+    handler._term_audit(action, user, grant_user or '-', result='refused', status=status, reason=reason, **extra)
+    headers = dict(_TERM_FILE_ERR_HEADERS)
+    if extra_headers:
+        headers.update(extra_headers)
+    return handler.reply(status, msg, headers)
 
 
-def term_file_get(handler, path):
-    """GET /api/terms/<id>/file?path=<path>: serve a regular readable file from the session's machine."""
-    session_id = _term._term_subpath_session_id(path, '/file')
+def _term_file_check_auth(handler, action, session_id):
+    """Shared auth, grant, admin, and session-id gate for /file and /chat/media."""
     store = _auth.read_store()
     user = handler.authed(store)
     if not user:
-        return _term_file_reply_err(handler, '-', 401, 'unauthenticated', 'log in to use terminals',
-                                    session_id=session_id)
+        _term_file_reply_err(handler, '-', 401, 'unauthenticated', 'log in to use terminals',
+                             session_id=session_id, action=action)
+        return None, None
     grant = _term_grants.term_check_grant(
         handler.headers.get('Cookie', ''),
         peer_ip=handler.client_address[0],
@@ -351,26 +419,57 @@ def term_file_get(handler, path):
     if grant is None:
         state = _term_policy.term_policy_state(store, _term_policy.read_term_policy())
         if state['enabled'] and state['mode'] == 'local' and _auth.role_of(store, user) != 'admin':
-            return _term_file_reply_err(handler, user, 403, 'admin-required',
-                                        'admin access is required to use terminals', session_id=session_id)
-        return _term_file_reply_err(handler, user, 403, 'grant-required',
-                                    'terminal access is locked: unlock terminals first', session_id=session_id)
+            _term_file_reply_err(handler, user, 403, 'admin-required',
+                                 'admin access is required to use terminals',
+                                 session_id=session_id, action=action)
+            return None, None
+        _term_file_reply_err(handler, user, 403, 'grant-required',
+                             'terminal access is locked: unlock terminals first',
+                             session_id=session_id, action=action)
+        return None, None
     if not _term.TERM_SESSION_ID.fullmatch(session_id):
-        return _term_file_reply_err(handler, user, 400, 'bad-body', 'invalid terminal session id',
-                                    grant_user=grant['user'])
+        _term_file_reply_err(handler, user, 400, 'bad-body', 'invalid terminal session id',
+                             grant_user=grant['user'], action=action)
+        return None, None
+    return user, grant
+
+
+def _term_file_send_raw(handler, code, ctype, data, headers):
+    """Send raw bytes without gzip compression (preserves HTTP byte-range and binary media integrity)."""
+    handler.send_response(code)
+    handler.send_header('Content-Type', ctype)
+    handler.send_header('Content-Length', str(len(data)))
+    for k, v in headers.items():
+        handler.send_header(k, v)
+    handler.end_headers()
+    handler.wfile.write(data)
+
+
+def term_file_get(handler, path):
+    """GET /api/terms/<id>/file?path=<path>: serve a regular readable file from the session's machine."""
+    session_id = _term._term_subpath_session_id(path, '/file')
+    user, grant = _term_file_check_auth(handler, 'term-file', session_id)
+    if user is None:
+        return None
     raw_path, target_line = _term_file_parse_query(urllib.parse.urlsplit(handler.path).query)
     if raw_path is None:
         return _term_file_reply_err(handler, user, 400, 'bad-body', 'invalid terminal file path',
                                     grant_user=grant['user'], session_id=session_id)
+    range_hdr = handler.headers.get('Range')
+    range_info = ('full', 0, None, None)
     try:
         if _term_host.term_is_remote_session_id(session_id):
             real_path, data = _term_file_read_remote(session_id, raw_path)
+            range_info = ('full', len(data), None, None)
         else:
-            real_path, data = _term_file_read_bytes(_term_file_local_path(session_id, raw_path))
+            real_path, data, range_info = _term_file_read_bytes(
+                _term_file_local_path(session_id, raw_path), range_header=range_hdr,
+            )
         ctype, sandbox_csp = _term_file_content_type(real_path, data)
     except _auth.Refused as e:
+        eh = {'X-File-Size': str(e.file_size)} if getattr(e, 'file_size', None) is not None else None
         return _term_file_reply_err(handler, user, e.code, _term._term_refusal_reason(e), str(e),
-                                    grant_user=grant['user'], session_id=session_id)
+                                    grant_user=grant['user'], session_id=session_id, extra_headers=eh)
     if target_line is not None and ctype == 'text/plain; charset=utf-8':
         try:
             text = data.decode('utf-8')
@@ -384,6 +483,30 @@ def term_file_get(handler, path):
     if sandbox_csp:
         headers['Content-Security-Policy'] = TERM_FILE_SANDBOX_CSP
         headers['Referrer-Policy'] = 'no-referrer'
+    if _term_file_is_range_type(ctype):
+        headers['Accept-Ranges'] = 'bytes'
+        mode, total_len, start, end = range_info
+        if range_hdr and mode == 'full':
+            mode, start, end = _term_file_parse_range(range_hdr, total_len)
+            if mode == 'slice':
+                data = data[start:end + 1]
+        if mode == 'invalid':
+            headers['Content-Range'] = f'bytes */{total_len}'
+            handler._term_audit('term-file', user, grant['user'], result='refused', status=416,
+                                reason='range-not-satisfiable', sessionId=session_id)
+            return _term_file_send_raw(handler, 416, 'text/plain; charset=utf-8', b'', headers)
+        if mode == 'slice':
+            headers['Content-Range'] = f'bytes {start}-{end}/{total_len}'
+            handler._term_audit('term-file', user, grant['user'], result='ok', mode=grant['mode'],
+                                sessionId=session_id, contentType=ctype, bytes=len(data), status=206)
+            return _term_file_send_raw(handler, 206, ctype, data, headers)
+        handler._term_audit('term-file', user, grant['user'], result='ok', mode=grant['mode'],
+                            sessionId=session_id, contentType=ctype, bytes=len(data))
+        return _term_file_send_raw(handler, 200, ctype, data, headers)
+    if ctype.startswith('image/') or ctype == 'application/pdf':
+        handler._term_audit('term-file', user, grant['user'], result='ok', mode=grant['mode'],
+                            sessionId=session_id, contentType=ctype, bytes=len(data))
+        return _term_file_send_raw(handler, 200, ctype, data, headers)
     handler._term_audit('term-file', user, grant['user'], result='ok', mode=grant['mode'],
                         sessionId=session_id, contentType=ctype, bytes=len(data))
     body = handler.reply_head(200, ctype, data, headers)

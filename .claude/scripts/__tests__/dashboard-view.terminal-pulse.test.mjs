@@ -291,7 +291,7 @@ test('session expiry after mount shows Sign in again on blocked frame load, wind
   }
 });
 
-// Bug it catches (#3718, D2): scope toggle failed to encode repo into /pulse?project=<repo> or update Open Pulse,
+// Bug it catches (#3718, D2): scope toggle failed to encode repo into /pulse?project=<repo>,
 // or remounted the iframe automatically when switching terminal tabs instead of on click only.
 test('scope switches between /pulse and /pulse?project=<encoded repo> on click only', async () => {
   const sessions = [
@@ -303,7 +303,6 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
     const { doc, sockets } = page;
     const btnRepo = doc.getElementById('btn-pulse-repo');
     const btnAll = doc.getElementById('btn-pulse-all');
-    const openLink = doc.getElementById('pulse-open-link');
 
     assert.equal(btnRepo.disabled, true);
     doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
@@ -316,17 +315,13 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
     await settle();
     await settle();
     assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
-    assert.equal(openLink.getAttribute('href'), '/pulse');
-    assert.equal(openLink.getAttribute('target'), '_blank');
-    assert.match(openLink.getAttribute('rel') || '', /noopener/);
 
-    // Switch to This repo -> remounts with encoded repo query and updates Open Pulse link.
+    // Switch to This repo -> remounts with encoded repo query.
     btnRepo.click();
     await settle();
     await settle();
     const repoIframe = doc.querySelector('#pulse-frame-host iframe');
     assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Fmy%20repo');
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Fmy%20repo');
 
     // Switching terminal tab does NOT remount the iframe.
     doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
@@ -347,7 +342,6 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
     await settle();
     await settle();
     assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
-    assert.equal(openLink.getAttribute('href'), '/pulse');
   } finally {
     page.close();
   }
@@ -442,17 +436,28 @@ test('storage events for conveyor-board-layout-2 sync /terminal data-theme and r
   }
 });
 
-// Bug it catches (#3718, D3): Split squeezed both terminal panes below 1100px instead of overlaying Pulse,
-// or stayed in overlay even when remaining width reached >= 1100px.
-test('Split uses pulse-overlay when remaining width < 1100px and docks at >= 1100px while keeping both panes visible', async () => {
+// Bug it catches (#4551, D2): Pulse overlaid Split panes and History at 1280px instead of docking beside them,
+// failed to stack side-by-side panes when either would be under 360px, or overwrote/failed to restore the user's
+// split direction and ratio when Pulse closed.
+test('Pulse docks beside Split at 1280px, stacks panes under 360px, and restores direction and ratio on close', async () => {
   const sessions = [
     { id: 's-1', kind: 'shell-local', repo: 'api', label: 'Pane 1' },
     { id: 's-2', kind: 'shell-local', repo: 'web', label: 'Pane 2' },
   ];
-  const page = await bootPulsePage({ width: 1400, sessions });
+  const page = await bootPulsePage({
+    width: 1280,
+    sessions,
+    setup(w) {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ splitRatio: 65, splitOrientation: 'horizontal' }));
+    },
+  });
   try {
     const { w, doc, sockets } = page;
     const shell = doc.getElementById('term-shell');
+    const paneHost = doc.getElementById('pane-host');
+    const divider = doc.getElementById('split-divider');
+    const pulsePane = doc.getElementById('pulse-pane');
+    const resizer = doc.getElementById('pulse-resizer');
 
     doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
     await settle();
@@ -463,21 +468,72 @@ test('Split uses pulse-overlay when remaining width < 1100px and docks at >= 110
     await settle();
     sockets[1].open();
 
-    // 1400 - 360 = 1040 < 1100 -> overlay, both split panes stay visible.
+    const orientBtn = doc.querySelector('.pane[data-session-id="s-1"] .pane-act-orient');
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(shell.classList.contains('split-auto-stacked'), false);
+    assert.equal(paneHost.style.getPropertyValue('--split-ratio'), '65');
+    assert.equal(orientBtn.disabled, false);
+
+    // 1280 - 360 - 6 = 914px (907px minus divider); 35% = 317.45px < 360px -> docks (no overlay) and auto-stacks.
     doc.getElementById('btn-pulse').click();
     await settle();
     await settle();
-    assert.equal(shell.classList.contains('split-mode'), true);
-    assert.equal(shell.classList.contains('pulse-overlay'), true);
-    assert.equal(doc.querySelector('.pane[data-session-id="s-1"]').hidden, false);
-    assert.equal(doc.querySelector('.pane[data-session-id="s-2"]').hidden, false);
-
-    // 1460 - 360 = 1100 >= 1100 -> docked beside Split panes.
-    resizeWindow(w, 1460, installFakeTimers(w));
-    assert.equal(shell.classList.contains('pulse-overlay'), false);
     assert.equal(shell.classList.contains('pulse-open'), true);
+    assert.equal(shell.classList.contains('pulse-overlay'), false);
+    assert.equal(shell.classList.contains('split-vertical'), true);
+    assert.equal(shell.classList.contains('split-auto-stacked'), true);
+    assert.equal(divider.getAttribute('aria-orientation'), 'horizontal');
+    assert.equal(orientBtn.disabled, true);
     assert.equal(doc.querySelector('.pane[data-session-id="s-1"]').hidden, false);
     assert.equal(doc.querySelector('.pane[data-session-id="s-2"]').hidden, false);
+    assert.equal(pulsePane.hidden, false);
+    assert.equal(resizer.hidden, false);
+
+    // Stored user prefs must stay intact while auto-stacked.
+    const saved = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
+    assert.equal(saved.splitRatio, 65);
+    assert.equal(saved.splitOrientation, 'horizontal');
+
+    // In stacked auto mode, ArrowDown/ArrowUp adjust ratio along the vertical axis.
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '70');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+
+    // Closing Pulse restores the user's side-by-side direction and 65/35 ratio.
+    doc.getElementById('btn-pulse-close').click();
+    await settle();
+    assert.equal(shell.classList.contains('pulse-open'), false);
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(shell.classList.contains('split-auto-stacked'), false);
+    assert.equal(divider.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(paneHost.style.getPropertyValue('--split-ratio'), '65');
+    assert.equal(paneHost.style.getPropertyValue('--split-rest'), '35');
+    assert.equal(orientBtn.disabled, false);
+
+    // At 50/50 with rail collapsed at 1280px (453.5px each >= 360px), Pulse docks without stacking.
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    assert.equal(paneHost.style.getPropertyValue('--split-ratio'), '50');
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(shell.classList.contains('split-auto-stacked'), false);
+
+    // Opening the rail (254px) leaves (1280 - 254 - 360 - 6 - 7)/2 = 326.5px < 360px -> auto-stacks.
+    doc.getElementById('btn-rail').click();
+    assert.equal(shell.classList.contains('rail-collapsed'), false);
+    assert.equal(shell.classList.contains('split-vertical'), true);
+    assert.equal(shell.classList.contains('split-auto-stacked'), true);
+
+    // Collapsing the rail restores side-by-side; widening Pulse to 560px leaves 353.5px < 360px -> auto-stacks.
+    doc.getElementById('btn-rail').click();
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    resizer.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    assert.equal(pulsePane.style.width, '560px');
+    assert.equal(shell.classList.contains('split-vertical'), true);
+    assert.equal(shell.classList.contains('split-auto-stacked'), true);
   } finally {
     page.close();
   }
@@ -626,17 +682,17 @@ test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste 
 });
 
 // CSP/stylesheet check: jsdom enforces neither <meta> CSP nor CSS layout rules, so check text directly.
-// Bug it catches (#3851): terminal.html still shipped a <meta http-equiv="Content-Security-Policy"> tag blocking
-// addons, WebAssembly decoders, inline images, or fonts; or terminal.css missed pulse-overlay, pulse-sheet, or
-// data-theme rules.
-test('terminal.html has no meta CSP tag and terminal.css defines dock/theme rules', () => {
+// Bug it catches (#3851, #4551): terminal.html still shipped a <meta http-equiv="Content-Security-Policy"> tag
+// blocking addons, WebAssembly decoders, inline images, or fonts; terminal.css still defined pulse-overlay
+// (letting Pulse cover Split panes and History at 1280px); or it missed pulse-sheet or data-theme rules.
+test('terminal.html has no meta CSP tag and terminal.css defines dock/theme rules without pulse-overlay', () => {
   const html = read('terminal.html');
   assert.doesNotMatch(html, /<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy/i);
 
   const sheet = read('terminal.css');
   assert.match(sheet, /:root\[data-theme="dark"\]/);
   assert.match(sheet, /:root\[data-theme="light"\]/);
-  assert.match(sheet, /\.shell-app\.pulse-overlay\s+\.pulse-dock/);
+  assert.doesNotMatch(sheet, /\.shell-app\.pulse-overlay\b/);
   assert.match(cssAt(700, sheet), /\.shell-app\.pulse-sheet\s+\.pulse-dock/);
   assert.match(cssAt(700, sheet), /\.shell-app\.pulse-sheet\s+\.pulse-resizer\s*\{\s*display:\s*none;\s*\}/);
 });
@@ -737,47 +793,50 @@ test('/login iframe load does not stay trapped on non-401 and stops after one re
   }
 });
 
-// Bug it catches (#3765, D3): in repo scope, switching active terminal tabs left #pulse-open-link pointing at the old repo.
-test('pulse-open-link refreshes in repo scope on active tab switch without remounting the iframe', async () => {
-  const sessions = [
-    { id: 's-1', kind: 'shell-local', repo: 'org/alpha', label: 'alpha' },
-    { id: 's-2', kind: 'shell-local', repo: 'web beta', label: 'beta' },
-    { id: 's-3', kind: 'shell-local', repo: '', label: 'no repo' },
-  ];
-  const page = await bootPulsePage({ width: 1280, sessions });
+// Bug it catches (#4548): the Pulse panel head still showed a redundant Open Pulse link and an unlabelled × close button.
+test('Pulse panel head omits Open Pulse, labels Close Pulse, and returns focus to Pulse on phone close', async () => {
+  const sessions = [{ id: 's-mob', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
+  const page = await bootPulsePage({ width: 390, sessions });
   try {
-    const { doc, sockets } = page;
-    const openLink = doc.getElementById('pulse-open-link');
+    const { w, doc, sockets } = page;
+    const btnPulse = doc.getElementById('btn-pulse');
+    const pulsePane = doc.getElementById('pulse-pane');
 
-    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    doc.getElementById('btn-rail').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-mob"]').click();
     await settle();
     await settle();
     sockets[0].open();
-    doc.getElementById('btn-pulse').click();
-    await settle();
-    await settle();
-    doc.getElementById('btn-pulse-repo').click();
-    await settle();
-    await settle();
-    const repoIframe = doc.querySelector('#pulse-frame-host iframe');
-    assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Falpha');
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Falpha');
 
-    // Switching to s-2 updates the Open Pulse link to web beta while keeping the iframe on org/alpha.
-    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    btnPulse.click();
     await settle();
     await settle();
-    sockets[1].open();
-    assert.equal(doc.querySelector('#pulse-frame-host iframe'), repoIframe);
-    assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Falpha');
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=web%20beta');
 
-    // Switching to a repo-less session keeps the pinned repo link so Open Pulse still matches the mounted iframe.
-    doc.querySelector('#srail-list .sitem[data-session-id="s-3"]').click();
+    const head = pulsePane.querySelector('.pulse-dock-bar');
+    const closeBtn = doc.getElementById('btn-pulse-close');
+    const scope = head.querySelector('.pulse-scope');
+    assert.equal(doc.getElementById('pulse-open-link'), null);
+    assert.doesNotMatch(head.textContent, /Open Pulse/i);
+    assert.equal(closeBtn.textContent.trim(), 'Close Pulse');
+    assert.equal(closeBtn.getAttribute('aria-label'), 'Close Pulse');
+    assert.equal(closeBtn.getAttribute('title'), 'Close Pulse');
+    assert.ok(scope.contains(doc.getElementById('btn-pulse-all')));
+    assert.ok(scope.contains(doc.getElementById('btn-pulse-repo')));
+    assert.equal(head.firstElementChild, scope);
+    assert.ok(head.lastElementChild.contains(closeBtn));
+
+    // CSS rule check: jsdom does not compute stylesheet flex wrapping, so check terminal.css directly.
+    const sheet = read('terminal.css');
+    assert.doesNotMatch(sheet, /\.pulse-open-link\b/);
+    assert.match(sheet, /\.pulse-close-btn\s*\{[^}]*font-size:\s*11px/);
+
+    closeBtn.click();
     await settle();
-    await settle();
-    sockets[2].open();
-    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Falpha');
+    assert.equal(pulsePane.hidden, true);
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(doc.activeElement, btnPulse);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-pulse-1')).open, false);
   } finally {
     page.close();
   }

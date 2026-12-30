@@ -113,7 +113,7 @@ t_checkspoolstop() {
   local d=$T/$CASE s p evp pid status scanners=() started=() ready=0
   checksfixture
   scanners+=(.conveyor/checks/{readme-pages,claude-md,no-actions}.sh)
-  packcopy conveyor/lib/{testaction,splithelpers,issueform,tracker}.sh conveyor/pylib/fences.py
+  packcopy conveyor/lib/{testaction,tasess,splithelpers,issueform,tracker}.sh conveyor/pylib/fences.py
   mkdir "$d/tmp" && ev_open up || fail "cannot make scanner barrier"
   for s in "${scanners[@]}"; do
     cat > "$R/$s" <<'EOF' || fail "cannot write $s"
@@ -145,4 +145,30 @@ EOF
   [ "$status" = 143 ] && [ "$ready" = 6 ] && [ "${#started[@]}" = 6 ] && rmdir "$d/tmp" \
     && diff <(sort "$d/started") <(sort "$d/ended") \
     || fail "TERM returned $status with ${#started[@]} scanners or leftover buffers: $(cat "$d/out")"
+}
+
+# The read tracer replaced Bash's source builtin, dropping prefix assignments like TESTACTS='' after the first command.
+t_checkspooltraced() {
+  local d=$T/$CASE so out
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps requires Linux and gcc
+  mkdir -p "$d/root" "$d/cache" "$d/state" || fail "cannot make tracer dirs"
+  so=$(STATE=$d/state . "$SRC/lib/testcache.sh" && HERE=$SRC CODE=$SRC XDG_CACHE_HOME=$d/cache cachedeps) \
+    || fail "could not build the dependency tracer"
+  printf '%s\n' 'echo "inner=${TESTACTS-UNSET}:${INNER-UNSET}"' > "$d/root/inner.sh" || fail "cannot write inner.sh"
+  printf '%s\n' 'echo "before=${TESTACTS-UNSET}"' 'INNER=1 . "$1/inner.sh"' \
+    'echo "after=${TESTACTS-UNSET}:${INNER-UNSET}"' 'return 7' > "$d/root/outer.sh" || fail "cannot write outer.sh"
+  out=$(LD_PRELOAD=$so CONVEYOR_DEPS_ROOT=$d/root CONVEYOR_DEPS_OUT=$d/reads bash -u -c \
+    'TESTACTS="" source "$1/outer.sh" "$1"; rc=$?; echo "rc=$rc after_src=${TESTACTS-UNSET}"; X=old; X=new source "$1/inner.sh"; echo "restored=$X"' _ "$d/root" 2>&1) \
+    || fail "traced source failed: $out"
+  [ "$out" = "$(printf '%s\n' 'before=' 'inner=:1' 'after=:UNSET' 'rc=7 after_src=UNSET' 'inner=UNSET:UNSET' 'restored=old')" ] \
+    || fail "traced source dropped or leaked prefix env: $out"
+  grep -qxF 'L outer.sh' "$d/reads" && grep -qxF 'L inner.sh' "$d/reads" && grep -qxF 'B inner.sh' "$d/reads.calls" \
+    || fail "tracer source wrapper did not trace outer.sh and inner.sh"
+  out=$(LD_PRELOAD=$so CONVEYOR_DEPS_ROOT=$d/root CONVEYOR_DEPS_OUT=$d/posix bash --posix -u -c \
+    'TESTACTS=kept . "$1/inner.sh"; echo "posix=${TESTACTS-UNSET}"' _ "$d/root" 2>&1) \
+    || fail "traced posix dot failed: $out"
+  [ "$out" = "$(printf '%s\n' 'inner=kept:UNSET' 'posix=kept')" ] \
+    || fail "traced posix dot lost prefix env: $out"
+  grep -qxF 'L inner.sh' "$d/posix" && grep -qxF 'B inner.sh' "$d/posix.calls" \
+    || fail "tracer source wrapper did not trace posix dot inner.sh"
 }

@@ -3,6 +3,7 @@
 // and WS stream rendering at end of ws open, rail toggle (Full Width), ?open= preselection without
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { cases, cssAt, installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
@@ -77,9 +78,9 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     assert.ok(claudeOpt, 'expected Claude Code option');
     cliSel.value = claudeOpt.value;
     cliSel.dispatchEvent(new page.w.Event('change'));
-    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
     assert.doesNotMatch(doc.getElementById('modal-new').textContent, /Following|later updates/i);
-    assert.match(doc.getElementById('new-cli-note').textContent, /launches the official Foreman/i);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Foreman with Claude Code in api\./i);
 
     findButton(doc, 'Start terminal').click();
     await settle();
@@ -1198,7 +1199,7 @@ test('GET /api/terms foremenError displays in notice banner and stays across tab
 // Bug it catches (#3711): /terminal?open=lane-fast&repo=<repo> submitted foreman or shell-local instead of lane-fast.
 test('?open=lane-fast&repo= preselects without spawning and posts lane-fast with selected cli', async () => {
   const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
-  const created = { id: 's-lf', kind: 'lane-fast', repo: 'api', cli: 'shell-local', label: 'api fast lane (shell)' };
+  const created = { id: 's-lf', kind: 'lane-fast', repo: 'api', cli: 'codex', label: 'api fast lane (codex)' };
   const posted = [];
   const page = await bootPage('https://localhost:8443/terminal?open=lane-fast&repo=api', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
@@ -1214,27 +1215,29 @@ test('?open=lane-fast&repo= preselects without spawning and posts lane-fast with
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   });
   try {
-    const { doc, w } = page;
+    const { doc } = page;
     assert.deepEqual(posted, [], 'deep link must not auto-spawn on load');
     assert.equal(doc.getElementById('modal-new').hidden, false);
     assert.equal(doc.getElementById('new-project').value, 'api');
+    assert.equal(doc.getElementById('new-session').value, 'lane-fast');
+    assert.equal(doc.getElementById('new-cli-row').hidden, false);
+    assert.equal(doc.getElementById('new-where-row').hidden, true);
     assert.equal(doc.getElementById('new-cli').value, 'codex');
-    assert.match(doc.getElementById('new-cli-note').textContent, /Fast lane worktree/);
-    doc.getElementById('new-cli').value = 'shell-local';
-    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
-    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+    assert.deepEqual([...doc.getElementById('new-cli').options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Fast lane worktree/);
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
     findButton(doc, 'Start terminal').click();
     await settle();
     await settle();
-    assert.deepEqual(posted, [{ kind: 'lane-fast', repo: 'api', cli: 'shell-local' }]);
+    assert.deepEqual(posted, [{ kind: 'lane-fast', repo: 'api', cli: 'codex' }]);
   } finally {
     page.close();
   }
 });
 
-// Bug it catches (#3713, E1): New terminal modal kept #new-cli-host hidden and disabled even when GET /api/terms
-// returned a shell-host target, showed no SSH note, or failed to map ?open=shell-host.
-test('?open=shell-host&repo= enables build-host option when configured, shows SSH note, and posts shell-host', async () => {
+// Bug it catches (#3713, #4551 slice 3): New terminal modal kept #new-where-host hidden and disabled even when
+// GET /api/terms returned a shell-host target, failed to map ?open=shell-host to Session: Shell + Where, or showed a second box.
+test('?open=shell-host&repo= selects Shell and Build host (SSH), hides second box, and posts shell-host', async () => {
   const targets = [
     { kind: 'shell-local', repo: 'api', label: 'api shell' },
     { kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' },
@@ -1256,22 +1259,29 @@ test('?open=shell-host&repo= enables build-host option when configured, shows SS
   });
   try {
     const { doc, w } = page;
-    const hostOpt = doc.getElementById('new-cli-host');
+    const whereSel = doc.getElementById('new-where');
+    const hostOpt = doc.getElementById('new-where-host');
     assert.deepEqual(posted, [], 'deep link must not auto-spawn on load');
     assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-session').value, 'shell');
+    assert.equal(doc.getElementById('new-cli-row').hidden, true);
+    assert.equal(doc.getElementById('new-where-row').hidden, false);
     assert.equal(hostOpt.hidden, false);
     assert.equal(hostOpt.disabled, false);
     assert.equal(doc.getElementById('new-project').value, 'api');
-    assert.equal(doc.getElementById('new-cli').value, 'shell-host');
-    assert.equal(doc.getElementById('new-cli-note').hidden, false);
-    assert.match(doc.getElementById('new-cli-note').textContent, /isolated SSH shell/i);
-
-    doc.getElementById('new-cli').value = 'shell-local';
-    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
+    assert.equal(whereSel.value, 'shell-host');
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Shell · Build host (SSH)');
+    assert.match(doc.getElementById('new-choice-desc').textContent, /isolated SSH shell/i);
     assert.equal(doc.getElementById('new-cli-note').hidden, true);
-    doc.getElementById('new-cli').value = 'shell-host';
-    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
-    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+
+    whereSel.value = 'shell-local';
+    whereSel.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Shell · This machine');
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
+    whereSel.value = 'shell-host';
+    whereSel.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Shell · Build host (SSH)');
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
 
     findButton(doc, 'Start terminal').click();
     await settle();
@@ -1282,9 +1292,9 @@ test('?open=shell-host&repo= enables build-host option when configured, shows SS
   }
 });
 
-// Bug it catches (#3713, E1): single-machine installs with no shell-host target or lane-fast modal still exposed
-// or preselected the shell-host CLI option.
-test('shell-host option stays hidden and disabled without a shell-host target or in lane-fast modal', async () => {
+// Bug it catches (#3713, #4551 slice 3): single-machine installs with no shell-host target exposed Build host (SSH),
+// or lane-fast modal showed Where or shell options in CLI.
+test('Build host (SSH) stays hidden and disabled without a shell-host target and Where stays hidden in lane-fast modal', async () => {
   const localOnly = await bootPage('https://localhost:8443/terminal?open=shell-host&repo=api', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
       return jsonResp({
@@ -1300,11 +1310,12 @@ test('shell-host option stays hidden and disabled without a shell-host target or
   });
   try {
     const { doc } = localOnly;
-    const hostOpt = doc.getElementById('new-cli-host');
+    const hostOpt = doc.getElementById('new-where-host');
     assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-session').value, 'shell');
     assert.equal(hostOpt.hidden, true);
     assert.equal(hostOpt.disabled, true);
-    assert.notEqual(doc.getElementById('new-cli').value, 'shell-host');
+    assert.equal(doc.getElementById('new-where').value, 'shell-local');
   } finally {
     localOnly.close();
   }
@@ -1324,11 +1335,11 @@ test('shell-host option stays hidden and disabled without a shell-host target or
   });
   try {
     const { doc } = laneFast;
-    const hostOpt = doc.getElementById('new-cli-host');
     assert.equal(doc.getElementById('modal-new').hidden, false);
-    assert.equal(hostOpt.hidden, true);
-    assert.equal(hostOpt.disabled, true);
+    assert.equal(doc.getElementById('new-where-row').hidden, true);
+    assert.equal(doc.getElementById('new-where').disabled, true);
     assert.equal(doc.getElementById('new-cli').value, 'codex');
+    assert.deepEqual([...doc.getElementById('new-cli').options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
   } finally {
     laneFast.close();
   }
@@ -1368,14 +1379,10 @@ test('?open=lane-research&repo= selects lanes.research.cli first, enables all fo
     const cliSel = doc.getElementById('new-cli');
     assert.equal(cliSel.value, 'codex');
     assert.equal(cliSel.disabled, false);
-    const noteText = doc.getElementById('new-cli-note').textContent;
-    assert.match(noteText, /Research lane \(codex\)/);
-    assert.doesNotMatch(noteText, /\.conveyor\/project\.json/);
-    for (const opt of cliSel.options) {
-      const expectOff = opt.value === 'shell-local' || opt.value === 'shell-host';
-      assert.equal(opt.disabled, expectOff, `option ${opt.value} disabled mismatch`);
-      assert.equal(opt.hidden, expectOff, `option ${opt.value} hidden mismatch`);
-    }
+    const noteEl = doc.getElementById('new-cli-note');
+    assert.equal(noteEl.hidden, true);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Research lane with Codex/i);
+    assert.deepEqual([...cliSel.options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
 
     // Switching to a project without lanes.research disables submit and CLI select.
     const projSel = doc.getElementById('new-project');
@@ -1383,7 +1390,8 @@ test('?open=lane-research&repo= selects lanes.research.cli first, enables all fo
     projSel.dispatchEvent(new w.Event('change'));
     assert.equal(cliSel.disabled, true);
     assert.equal(doc.getElementById('new-submit').disabled, true);
-    assert.match(doc.getElementById('new-cli-note').textContent, /not configured/i);
+    assert.match(doc.getElementById('new-choice-title').textContent, /not configured/i);
+    assert.equal(noteEl.hidden, true);
 
     // Switching back to api restores codex and submits lane-research.
     projSel.value = 'api';
@@ -1395,14 +1403,16 @@ test('?open=lane-research&repo= selects lanes.research.cli first, enables all fo
     await settle();
     assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'codex', model: 'cx-1' }]);
 
-    // Opening New terminal normally restores all local CLI options including shell-local.
+    // Opening New terminal normally keeps CLI to agent choices; Shell offers only This machine for local targets.
     doc.getElementById('btn-new').click();
     assert.equal(cliSel.disabled, false);
-    for (const opt of cliSel.options) {
-      const expectOff = opt.value === 'shell-host';
-      assert.equal(opt.disabled, expectOff, `option ${opt.value} disabled mismatch`);
-      assert.equal(opt.hidden, expectOff, `option ${opt.value} hidden mismatch`);
-    }
+    assert.deepEqual([...cliSel.options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
+    doc.getElementById('new-session').value = 'shell';
+    doc.getElementById('new-session').dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-where-local').disabled, false);
+    assert.equal(doc.getElementById('new-where-local').hidden, false);
+    assert.equal(doc.getElementById('new-where-host').disabled, true);
+    assert.equal(doc.getElementById('new-where-host').hidden, true);
   } finally {
     page.close();
   }
@@ -1846,13 +1856,16 @@ test('failed /me shows read-only policy notice without editable controls', async
   }
 });
 
-// Bug it catches (#3735): embedded /terminal kept duplicate Board/Pulse links and Pulse dock toggle, lacked Pop out,
-// or auto-opened a nested /pulse iframe from saved standalone state.
-test('embedded /terminal hides duplicate chrome, shows Pop out with query, and suppresses nested Pulse dock', async () => {
+// Bug it catches (#3735, #4557): embedded /terminal kept duplicate Board/Pulse links, lacked Pop out,
+// hid #btn-pulse, auto-opened a nested /pulse iframe from saved standalone state, or failed to toggle Pulse on click.
+test('embedded /terminal hides duplicate links, shows Pulse before Pop out without auto-open, and toggles Pulse on click', async () => {
   const page = await bootTerminalPage({
     url: 'https://localhost:8443/terminal?open=foreman&repo=api',
     fetchHandler: (url, opts) => {
       const method = (opts && opts.method) || 'GET';
+      if (url === '/me' && method === 'GET') {
+        return jsonResp({ user: 'local', role: 'admin', local: true });
+      }
       if (url === '/api/terms' && method === 'GET') {
         return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
       }
@@ -1864,17 +1877,41 @@ test('embedded /terminal hides duplicate chrome, shows Pop out with query, and s
     },
   });
   try {
-    const { doc } = page;
+    const { doc, calls } = page;
     assert.equal(doc.getElementById('term-shell').classList.contains('embedded'), true);
     assert.equal(doc.querySelector('.tbar .brand-mini').hidden, true);
     assert.equal(doc.querySelector('.tbar a.nav-link[href="/"]').hidden, true);
     assert.equal(doc.querySelector('.tbar a.nav-link[href="/pulse"]').hidden, true);
-    assert.equal(doc.getElementById('btn-pulse').hidden, true);
-    assert.equal(doc.getElementById('pulse-pane').hidden, true, 'nested Pulse dock must not auto-open when embedded');
+    const btnPulse = doc.getElementById('btn-pulse');
     const popout = doc.getElementById('btn-popout');
+    const pulsePane = doc.getElementById('pulse-pane');
+    assert.equal(btnPulse.hidden, false);
+    assert.equal(btnPulse.nextElementSibling, popout);
+    assert.equal(btnPulse.textContent.trim(), 'Pulse');
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
+    assert.equal(btnPulse.classList.contains('on'), false);
+    assert.equal(pulsePane.hidden, true, 'nested Pulse dock must not auto-open when embedded');
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(calls.filter((c) => c.url === '/me').length, 0);
     assert.equal(popout.hidden, false);
     assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api');
     assert.equal(popout.getAttribute('target'), '_blank');
+
+    btnPulse.click();
+    await settle();
+    await settle();
+    assert.equal(calls.filter((c) => c.url === '/me').length, 1);
+    assert.equal(pulsePane.hidden, false);
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'true');
+    assert.equal(btnPulse.classList.contains('on'), true);
+    assert.equal(doc.querySelector('#pulse-frame-host iframe')?.getAttribute('src'), '/pulse');
+
+    btnPulse.click();
+    await settle();
+    assert.equal(pulsePane.hidden, true);
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
+    assert.equal(btnPulse.classList.contains('on'), false);
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
   } finally {
     page.close();
   }
@@ -3414,7 +3451,7 @@ test('invalid researchClis and empty cli disable submit, unconfigured repo focus
     assert.equal(cliSel.disabled, true);
     assert.equal(submitBtn.disabled, true);
     assert.equal(focusLog.at(-1), projSel);
-    assert.match(noteEl.textContent, /not configured/i);
+    assert.equal(noteEl.hidden, true);
     assert.match(pickedEl.textContent, /Research lane · Not configured/);
     assert.match(pickedEl.textContent, /bad/);
 
@@ -3435,26 +3472,36 @@ test('invalid researchClis and empty cli disable submit, unconfigured repo focus
     assert.match(pickedEl.textContent, /Research lane · Codex/);
     assert.match(pickedEl.textContent, /ok/);
 
-    // Normal New terminal mode updates .choice.picked for shell-local, Foreman CLI, shell-host, and empty cli.
+    // Normal New terminal mode updates .choice.picked for Shell (Where), Foreman CLI (with external note), and empty cli.
     doc.getElementById('new-close').click();
     doc.getElementById('btn-new').click();
+    const sessionSel = doc.getElementById('new-session');
+    const whereSel = doc.getElementById('new-where');
     projSel.value = 'ok';
     projSel.dispatchEvent(new w.Event('change'));
-    cliSel.value = 'shell-local';
-    cliSel.dispatchEvent(new w.Event('change'));
-    assert.match(pickedEl.textContent, /Local shell · Local/);
+    sessionSel.value = 'shell';
+    sessionSel.dispatchEvent(new w.Event('change'));
+    whereSel.value = 'shell-local';
+    whereSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Shell · This machine/);
     assert.match(pickedEl.textContent, /ok/);
+    assert.equal(noteEl.hidden, true);
+    whereSel.value = 'shell-host';
+    whereSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Shell · Build host \(SSH\)/);
+    assert.equal(noteEl.hidden, true);
+    sessionSel.value = 'foreman';
+    sessionSel.dispatchEvent(new w.Event('change'));
     cliSel.value = 'claude';
     cliSel.dispatchEvent(new w.Event('change'));
     assert.match(pickedEl.textContent, /Foreman · Claude Code/);
-    assert.match(pickedEl.textContent, /another terminal/i);
-    cliSel.value = 'shell-host';
-    cliSel.dispatchEvent(new w.Event('change'));
-    assert.match(pickedEl.textContent, /Build-host shell · Remote SSH/);
+    assert.equal(noteEl.hidden, false);
+    assert.match(noteEl.textContent, /another terminal/i);
     cliSel.value = '';
     projSel.dispatchEvent(new w.Event('change'));
     assert.equal(submitBtn.disabled, true);
     assert.match(pickedEl.textContent, /CLI required/);
+    assert.equal(noteEl.hidden, true);
   } finally {
     page.close();
   }
@@ -4073,42 +4120,48 @@ test('remote-only repos disable shell-local, default to shell-host, and render s
   try {
     const { w, doc } = page;
     const projSel = doc.getElementById('new-project');
+    const sessionSel = doc.getElementById('new-session');
     const cliSel = doc.getElementById('new-cli');
-    const localOpt = [...cliSel.options].find((o) => o.value === 'shell-local');
-    const hostOpt = doc.getElementById('new-cli-host');
+    const whereSel = doc.getElementById('new-where');
+    const localOpt = doc.getElementById('new-where-local');
+    const hostOpt = doc.getElementById('new-where-host');
 
-    // Opening ?open=shell-local&repo=remote on a remote-only repo disables shell-local and defaults to shell-host.
+    // Opening ?open=shell-local&repo=remote on a remote-only repo selects Session: Shell, disables This machine, and defaults to Build host (SSH).
     assert.equal(doc.getElementById('modal-new').hidden, false);
     assert.equal(projSel.value, 'remote');
+    assert.equal(sessionSel.value, 'shell');
     assert.equal(localOpt.disabled, true);
     assert.equal(localOpt.hidden, true);
     assert.equal(hostOpt.disabled, false);
     assert.equal(hostOpt.hidden, false);
-    assert.equal(cliSel.value, 'shell-host');
+    assert.equal(whereSel.value, 'shell-host');
     assert.equal(doc.getElementById('new-submit').disabled, false);
 
-    // Switching to local-only repo re-enables shell-local and hides/disables shell-host.
+    // Switching to local-only repo re-enables This machine and hides/disables Build host (SSH).
     projSel.value = 'local';
     projSel.dispatchEvent(new w.Event('change'));
     assert.equal(localOpt.disabled, false);
     assert.equal(localOpt.hidden, false);
     assert.equal(hostOpt.disabled, true);
     assert.equal(hostOpt.hidden, true);
-    assert.equal(cliSel.value, 'shell-local');
+    assert.equal(whereSel.value, 'shell-local');
 
-    // Switching back to remote-only repo defaults back to shell-host and disables shell-local.
+    // Switching back to remote-only repo defaults back to Build host (SSH) and disables This machine.
     projSel.value = 'remote';
     projSel.dispatchEvent(new w.Event('change'));
     assert.equal(localOpt.disabled, true);
-    assert.equal(cliSel.value, 'shell-host');
+    assert.equal(whereSel.value, 'shell-host');
 
-    // Reopening with no openSpec after selecting claude still defaults remote-only repo to shell-host.
+    // Reopening with no openSpec after selecting Foreman + claude still defaults remote-only repo to Shell + Build host (SSH).
+    sessionSel.value = 'foreman';
+    sessionSel.dispatchEvent(new w.Event('change'));
     cliSel.value = 'claude';
     doc.getElementById('new-close').click();
     doc.getElementById('btn-new').click();
     assert.equal(projSel.value, 'remote');
+    assert.equal(sessionSel.value, 'shell');
     assert.equal(localOpt.disabled, true);
-    assert.equal(cliSel.value, 'shell-host');
+    assert.equal(whereSel.value, 'shell-host');
     doc.getElementById('new-close').click();
 
     // Rail headers render buildbox for remote repo and local for local repo.
@@ -4736,26 +4789,27 @@ test('New terminal Session field picks Fast lane, updates options and note, and 
     doc.getElementById('btn-new').click();
     const sessionSel = doc.getElementById('new-session');
     const cliSel = doc.getElementById('new-cli');
-    const hostOpt = doc.getElementById('new-cli-host');
+    const whereRow = doc.getElementById('new-where-row');
     assert.equal(sessionSel.value, 'foreman');
-    assert.equal(hostOpt.hidden, false);
+    assert.equal(whereRow.hidden, true);
+    assert.deepEqual([...cliSel.options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
 
     cliSel.value = 'codex';
     cliSel.dispatchEvent(new w.Event('change'));
     sessionSel.value = 'lane-fast';
     sessionSel.dispatchEvent(new w.Event('change'));
-    assert.equal(hostOpt.hidden, true);
-    assert.equal(hostOpt.disabled, true);
+    assert.equal(whereRow.hidden, true);
     assert.equal(cliSel.value, 'codex');
     assert.match(doc.getElementById('new-choice-title').textContent, /Fast lane · Codex/);
-    assert.match(doc.getElementById('new-cli-note').textContent, /Fast lane worktree/);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Fast lane worktree/);
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
 
     // Closing resets Session back to Foreman so the next open does not carry Fast lane over.
     doc.getElementById('new-close').click();
     assert.equal(sessionSel.value, 'foreman');
     doc.getElementById('btn-new').click();
     assert.equal(sessionSel.value, 'foreman');
-    assert.equal(hostOpt.hidden, false);
+    assert.equal(whereRow.hidden, true);
 
     sessionSel.value = 'lane-fast';
     sessionSel.dispatchEvent(new w.Event('change'));
@@ -4822,18 +4876,14 @@ test('New terminal Session field picks Research lane, enables all four CLIs, pop
     sessionSel.dispatchEvent(new w.Event('change'));
     assert.equal(cliSel.value, 'opencode');
     assert.equal(cliSel.disabled, false);
-    for (const opt of cliSel.options) {
-      const expectOff = opt.value === 'shell-local' || opt.value === 'shell-host';
-      assert.equal(opt.hidden, expectOff, `option ${opt.value} hidden mismatch`);
-      assert.equal(opt.disabled, expectOff, `option ${opt.value} disabled mismatch`);
-    }
+    assert.deepEqual([...cliSel.options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
     // Research lane omits "CLI default" and selects lanes.research.model when allowed.
     assert.equal(modelRow.hidden, false);
     assert.equal(modelSel.disabled, false);
     assert.deepEqual([...modelSel.options].map((o) => o.value), ['opencode:p/m1', 'opencode:p/m2']);
     assert.equal(modelSel.value, 'opencode:p/m2');
     assert.match(doc.getElementById('new-choice-title').textContent, /Research lane · OpenCode/);
-    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /\.conveyor\/project\.json/);
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
 
     // Switching CLI keeps Research lane, updates summary/note/models, and picks the first model when researchModel is absent.
     cliSel.value = 'codex';
@@ -4841,8 +4891,8 @@ test('New terminal Session field picks Research lane, enables all four CLIs, pop
     assert.deepEqual([...modelSel.options].map((o) => o.value), ['cx-fast', 'cx-deep']);
     assert.equal(modelSel.value, 'cx-fast');
     assert.match(doc.getElementById('new-choice-title').textContent, /Research lane · Codex/);
-    assert.match(doc.getElementById('new-cli-note').textContent, /Research lane \(codex\)/);
-    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /\.conveyor\/project\.json/);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Research lane with Codex/i);
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
 
     modelSel.value = 'cx-deep';
     modelSel.dispatchEvent(new w.Event('change'));
@@ -4974,13 +5024,15 @@ test('New terminal Model offers CLI default for Foreman and Fast lane, posts sel
 
     // Shells hide and disable Model.
     btnNew.click();
+    change(sessionSel, 'shell');
     assert.equal(modelRow.hidden, true);
     assert.equal(modelSel.disabled, true);
-    change(cliSel, 'shell-host');
+    change(doc.getElementById('new-where'), 'shell-host');
     assert.equal(modelRow.hidden, true);
     assert.equal(modelSel.disabled, true);
 
     // Foreman + Claude defaults to CLI default (omits model), then sends picked model.
+    change(sessionSel, 'foreman');
     change(cliSel, 'claude');
     assert.equal(modelRow.hidden, false);
     assert.equal(modelSel.disabled, false);
@@ -5142,8 +5194,8 @@ test('?open=lane-research&repo= selects Research lane in New terminal Session fi
   }
 });
 
-// Bug it catches (#3836): adding the Session field changed Foreman + Local shell submission from {kind: 'shell-local', repo}.
-test('New terminal Session field keeps Foreman + Local shell posting shell-local without cli', async () => {
+// Bug it catches (#3836, #4551 slice 3): Session: Shell + Where: This machine must post shell-local without cli.
+test('New terminal Session field keeps Shell + This machine posting shell-local without cli', async () => {
   const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
   const created = { id: 's-new-sh', kind: 'shell-local', repo: 'api', label: 'api shell' };
   const posted = [];
@@ -5165,11 +5217,11 @@ test('New terminal Session field keeps Foreman + Local shell posting shell-local
     const { w, doc } = page;
     doc.getElementById('btn-new').click();
     const sessionSel = doc.getElementById('new-session');
-    const cliSel = doc.getElementById('new-cli');
-    sessionSel.value = 'foreman';
+    const whereSel = doc.getElementById('new-where');
+    sessionSel.value = 'shell';
     sessionSel.dispatchEvent(new w.Event('change'));
-    cliSel.value = 'shell-local';
-    cliSel.dispatchEvent(new w.Event('change'));
+    whereSel.value = 'shell-local';
+    whereSel.dispatchEvent(new w.Event('change'));
     findButton(doc, 'Start terminal').click();
     await settle();
     await settle();
@@ -5250,6 +5302,7 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
     const btnNew = doc.getElementById('btn-new');
     const sessionSel = doc.getElementById('new-session');
     const cliSel = doc.getElementById('new-cli');
+    const whereSel = doc.getElementById('new-where');
     const modeRow = doc.getElementById('new-mode-row');
     const modeSel = doc.getElementById('new-mode');
     const submit = () => findButton(doc, 'Start terminal').click();
@@ -5258,20 +5311,22 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
       el.dispatchEvent(new w.Event('change'));
     };
 
-    // Initial open defaults to Foreman + shell-local with Mode hidden/disabled and defaulted to Auto.
+    // Shell + This machine hides/disables Mode and omits mode from POST body.
     btnNew.click();
+    change(sessionSel, 'shell');
     assert.deepEqual([...modeSel.options].map((o) => [o.value, o.textContent]), [['auto', 'Auto'], ['yolo', 'YOLO']]);
     assert.equal(modeSel.value, 'auto');
-    assert.equal(cliSel.value, 'shell-local');
+    assert.equal(whereSel.value, 'shell-local');
     assert.equal(modeRow.hidden, true);
     assert.equal(modeSel.disabled, true);
     submit();
     await settle();
     await settle();
 
-    // shell-host hides/disables Mode and omits mode from POST body.
+    // Shell + Build host (SSH) hides/disables Mode and omits mode from POST body.
     btnNew.click();
-    change(cliSel, 'shell-host');
+    change(sessionSel, 'shell');
+    change(whereSel, 'shell-host');
     assert.equal(modeRow.hidden, true);
     assert.equal(modeSel.disabled, true);
     submit();
@@ -5303,18 +5358,10 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
       await settle();
     }
 
-    // Fast lane + Codex posts mode: 'yolo'; switching to Login shell hides Mode and omits mode.
+    // Fast lane shows only agent CLIs and Codex posts mode: 'yolo'.
     btnNew.click();
     change(sessionSel, 'lane-fast');
-    change(cliSel, 'shell-local');
-    assert.equal(modeRow.hidden, true);
-    assert.equal(modeSel.disabled, true);
-    submit();
-    await settle();
-    await settle();
-
-    btnNew.click();
-    change(sessionSel, 'lane-fast');
+    assert.deepEqual([...cliSel.options].map((o) => o.value), ['claude', 'codex', 'opencode', 'antigravity']);
     change(cliSel, 'codex');
     assert.equal(modeRow.hidden, false);
     assert.equal(modeSel.disabled, false);
@@ -5343,7 +5390,6 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
       { kind: 'foreman', repo: 'api', cli: 'codex' },
       { kind: 'foreman', repo: 'api', cli: 'opencode' },
       { kind: 'foreman', repo: 'api', cli: 'antigravity' },
-      { kind: 'lane-fast', repo: 'api', cli: 'shell-local' },
       { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' },
       { kind: 'lane-research', repo: 'api', cli: 'opencode', mode: 'yolo', model: 'opencode:p/m' },
     ]);
@@ -5695,9 +5741,31 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
 });
 
 // jsdom cannot run CSS animations. Both activity markers must respect reduced motion.
+// Bug it catches: a selector regrouping in terminal.css broke a strict regex even when both markers stayed disabled;
+// parse CSSOM so grouped or separate rules pass while missing, overridden, or narrowed media rules fail.
 test('reduced motion stops working spin and waiting pulse', () => {
-  const css = read('terminal.css');
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.dot-working,\s*\.dot-waiting\s*\{\s*animation:\s*none;/);
+  const dom = new JSDOM('');
+  try {
+    const style = dom.window.document.createElement('style');
+    style.textContent = read('terminal.css');
+    dom.window.document.head.append(style);
+    const reducedAnimation = (selector) => {
+      let name = '';
+      for (const rule of style.sheet.cssRules) {
+        if (rule.type !== 4 || rule.conditionText.replace(/\s+/g, ' ').trim() !== '(prefers-reduced-motion: reduce)') continue;
+        for (const inner of rule.cssRules) {
+          if (inner.selectorText?.split(',').some((s) => s.trim() === selector) && inner.style.animationName) {
+            name = inner.style.animationName;
+          }
+        }
+      }
+      return name;
+    };
+    assert.equal(reducedAnimation('.dot-working'), 'none', '.dot-working must stop animating under prefers-reduced-motion: reduce');
+    assert.equal(reducedAnimation('.dot-waiting'), 'none', '.dot-waiting must stop animating under prefers-reduced-motion: reduce');
+  } finally {
+    dom.window.close();
+  }
 });
 
 const boardKey = 'conveyor-board-layout-2';
@@ -6840,11 +6908,11 @@ test('New terminal dirty Research lane folder shows branch and count, supports C
     assert.equal(doc.getElementById('new-error').hidden, true);
     assert.equal(submitBtn.textContent, 'Use a new folder');
     assert.equal(cancelBtn.textContent, 'Cancel');
-    // Bug it catches (E2, #4011 slice 3): summary/note contradicted the Use a new folder button.
+    // Bug it catches (E2, #4011 slice 3; #4551 slice 3): summary contradicted Use a new folder, and #new-cli-note duplicated it as a third box.
     assert.doesNotMatch(doc.getElementById('new-choice-desc').textContent, /Uses \/srv\/custom-dirty/);
     assert.match(doc.getElementById('new-choice-desc').textContent, /Leaves \/srv\/custom-dirty untouched/);
-    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /Set up and start/);
-    assert.match(doc.getElementById('new-cli-note').textContent, /Use a new folder.*--new-folder/);
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
+    assert.equal(doc.getElementById('new-cli-note').textContent, '');
     assert.equal(startBodies.length, 0);
 
     // Switching projects clears the dirty banner and resets submit text.
@@ -7347,6 +7415,15 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
 
     doc.getElementById('btn-display').click();
     assert.equal(doc.getElementById('display-popover').hidden, false);
+    const firstRow = doc.querySelector('#display-popover .pop-row');
+    assert.equal(firstRow.querySelector('span').textContent, 'Default view');
+    assert.equal(firstRow.querySelector('[data-default-view="terminal"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(firstRow.querySelector('[data-default-view="chat"]').getAttribute('aria-pressed'), 'false');
+    const prefsBefore = adapters[0].prefsCalls.length;
+    firstRow.querySelector('[data-default-view="chat"]').click();
+    assert.equal(firstRow.querySelector('[data-default-view="chat"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(firstRow.querySelector('[data-default-view="terminal"]').getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].prefsCalls.length, prefsBefore, 'changing Default view must not re-apply prefs to open adapters');
     doc.querySelector('#display-popover [data-palette="light"]').click();
     doc.querySelector('#display-popover [data-contrast="enhanced"]').click();
     doc.querySelector('#display-popover [data-cursor="bar"]').click();
@@ -7371,8 +7448,7 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
       splitRatio: 50,
       splitOrientation: 'horizontal',
       mobileSizing: 'auto',
-      viewMode: 'terminal',
-      chatByCli: {},
+      viewMode: 'chat',
     });
     assert.equal(adapters[0].prefsCalls.at(-1).cursorStyle, 'bar');
     assert.equal(adapters[0].prefsCalls.at(-1).fontSize, 16);
@@ -8126,6 +8202,137 @@ test('phone rail rows omit .sitem-note across poll refreshes', async () => {
     assert.equal(row.querySelector('.sitem-note'), null);
     assert.equal(row.querySelector('.pane-pill'), null);
     assert.equal(row.querySelector('.unread-pip'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4546 E1): handleWsMessage called ctx.actions.setEntryError, which /terminal's termUi
+// ctx omits, throwing TypeError on an incoming error frame and leaving #banner-disc hidden.
+test('incoming WebSocket error frame displays #banner-disc on /terminal without reconnecting', async () => {
+  const sessions = [{ id: 's-err', cli: 'claude', label: 'err-s', cols: 135, rows: 45, attachedCount: 1 }];
+  let ticketCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && opts.method === 'POST') {
+        ticketCalls += 1;
+        return jsonResp({ ticket: `tok-err-${ticketCalls}` });
+      }
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-err"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    const ws = sockets[0];
+    ws.open();
+    ws.receive(JSON.stringify({ type: 'error', message: 'Could not read terminal window size.' }));
+    await settle();
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('banner-disc').className, 'tbanner bad');
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Could not read terminal window size\./);
+    ws.close(1011, 'window-size-error');
+    await settle();
+    assert.equal(ticketCalls, 1);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4551): right-button mousedown/mouseup reached xterm.js on local and SSH panes,
+// opening tmux's own menu alongside the page menu (and leaking on macOS Shift+Right-click).
+test('right-button press and release are blocked on local and SSH panes while menu, Escape, and other mouse events work', async () => {
+  const sessions = [
+    { id: 's-loc', kind: 'shell-local', repo: 'api', label: 'local shell' },
+    { id: 'host-ssh1', kind: 'shell-host', host: 'build-1', repo: 'api', label: 'ssh shell' },
+  ];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: `tok-${++ticketSeq}`, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const menu = doc.getElementById('term-ctx-menu');
+    for (let i = 0; i < sessions.length; i += 1) {
+      const sid = sessions[i].id;
+      doc.querySelector(`#srail-list .sitem[data-session-id="${sid}"]`).click();
+      await settle();
+      await settle();
+      sockets[i].open();
+      sockets[i].sent.length = 0;
+
+      const pane = doc.querySelector(`#pane-host .pane[data-session-id="${sid}"]`);
+      const screen = doc.createElement('div');
+      screen.className = 'xterm-screen';
+      pane.querySelector('.gcanvas').appendChild(screen);
+      const seen = [];
+      for (const type of ['mousedown', 'mouseup', 'wheel']) {
+        screen.addEventListener(type, (ev) => seen.push(`${type}:${ev.button ?? ''}`));
+      }
+
+      const rightDown = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 });
+      const rightUp = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2 });
+      screen.dispatchEvent(rightDown);
+      screen.dispatchEvent(rightUp);
+      assert.equal(rightDown.defaultPrevented, true, `${sid} right mousedown must be prevented`);
+      assert.equal(rightUp.defaultPrevented, true, `${sid} right mouseup must be prevented`);
+      assert.deepEqual(seen, [], `${sid} right press/release must not reach terminal`);
+      assert.deepEqual(sockets[i].sent, [], `${sid} right press/release must send zero bytes`);
+
+      const ctxEv = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      screen.dispatchEvent(ctxEv);
+      assert.equal(ctxEv.defaultPrevented, true, `${sid} contextmenu must open page menu`);
+      assert.equal(menu.hidden, false, `${sid} page menu must be visible`);
+
+      w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert.equal(menu.hidden, true, `${sid} Escape must close page menu`);
+
+      // Dragging right-button release outside #pane-host must still be swallowed.
+      const dragDown = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 });
+      screen.dispatchEvent(dragDown);
+      const outsideUp = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2 });
+      doc.body.dispatchEvent(outsideUp);
+      assert.equal(outsideUp.defaultPrevented, true, `${sid} dragged right mouseup must be swallowed`);
+
+      // Shift+Right-click swallows mouse press/release (macOS leak guard) while leaving contextmenu open for browser.
+      const shiftDown = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, shiftKey: true });
+      const shiftUp = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2, shiftKey: true });
+      const shiftCtx = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
+      screen.dispatchEvent(shiftDown);
+      screen.dispatchEvent(shiftUp);
+      screen.dispatchEvent(shiftCtx);
+      assert.equal(shiftDown.defaultPrevented, true);
+      assert.equal(shiftUp.defaultPrevented, true);
+      assert.equal(shiftCtx.defaultPrevented, false);
+      assert.equal(menu.hidden, true);
+      assert.deepEqual(seen, [], `${sid} Shift+Right-click must not reach terminal`);
+
+      // Left button, middle button, and wheel still pass through to terminal.
+      screen.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      screen.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+      screen.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }));
+      screen.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 1 }));
+      screen.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }));
+      assert.deepEqual(seen, ['mousedown:0', 'mouseup:0', 'mousedown:1', 'mouseup:1', 'wheel:0']);
+      assert.deepEqual(sockets[i].sent, [], `${sid} menu actions sent no stray bytes`);
+    }
   } finally {
     page.close();
   }

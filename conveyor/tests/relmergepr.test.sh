@@ -302,3 +302,108 @@ t_idlemergewhole() {
   [ "$(la_prst 7)" = MERGED ] && grep -qx "pr merge 7 --merge --match-head-commit $(git -C "$T/$CASE/origin" rev-parse main^2)" "$STUB/pr-calls" \
     || fail "idlemerge did not merge #7 when only ended cards and whole-10 were in the records: $(cat "$STUB/pr-calls"); $out"
 }
+
+# Issue 4544. Bug it catches: relend() put every non-empty stderr line from idle's pushtests() and the test cache into
+# release/run.json's .reasons (541 lines on 1.68.0's refused prep), burying the refusal. Test-cache and push-check
+# progress lines stay in release/run.log only, while refusals, real errors and failed: <file> lines stay in .reasons.
+t_relprepreasons() {
+  local run=$T/$CASE/cards/release/run.json log=$T/$CASE/cards/release/run.log err=$T/$CASE/relend.err
+  local ncommits
+  local h16=0123456789abcdef h40 h64 altlc=C
+  h40=$(printf 'a%.0s' {1..40}); h64=$(printf 'b%.0s' {1..64})
+  [ "${LC_CTYPE:-}" != C ] || altlc=C.UTF-8
+  la_relpr; tune '.push.prMerge = "idle" | .push.check = true | .test.cache = "manifest"'
+  printf 'used() { echo one; }\nunused() { echo spare; }\n' > "$R/helper.sh"
+  printf 'echo fix\n' > "$R/a.txt"
+  printf '. ./helper.sh\nused\n' > "$R/a.test.sh"
+  printf 'echo ok\n' > "$R/b.test.sh"
+  la_land 1
+  echo refused > "$STUB/merge-refuse"
+  mkdir -p "${run%/*}"
+  if [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null; then
+    # Store a pass of b.test.sh with a different LC_CTYPE (triggers "tc: b.test.sh: digest differs: env LC_CTYPE") and
+    # one of a.test.sh whose sourced helper function then changes (triggers "code changed since the pass"); the push
+    # run leaves an invalid manifest so fullstore emits "conveyor: the test cache did not keep".
+    # shellcheck disable=SC2016 # expanded inside fx_in
+    fx_in 'cd "$R" && . "$HERE/lib/fulltest.sh" && . "$HERE/lib/testcache.sh" || exit 9
+      so=$(cachedeps) || exit 10
+      fc=$(jq -r .test.fileCommand "$PACK") && TC_CMD=$(fullcmdkey "$R" "test.fileCommand: $fc" noreport) || exit 11
+      m1=$STUB/m1; m2=$STUB/m2; rm -f "$m1"* "$m2"*
+      CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m1 LD_PRELOAD=$so bash a.test.sh || exit 12
+      CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m2 LD_PRELOAD=$so bash b.test.sh || exit 13
+      tc_store "$R" a.test.sh "$m1" 0 || exit 14
+      TC_CMD=$(LC_CTYPE="'"$altlc"'" fullcmdkey "$R" "test.fileCommand: $fc" noreport) tc_store "$R" b.test.sh "$m2" 0 || exit 15'
+    [ "$RC" = 0 ] || fail "could not seed test cache passes: $(cat "$T/$CASE/run.out")"
+    printf 'used() { echo two; }\nunused() { echo spare; }\n' > "$R/helper.sh"
+    git -C "$R" add helper.sh && git -C "$R" commit -qm 'change helper'
+    printf 'printf "not a manifest\\n" > "$CONVEYOR_DEPS_OUT"\n' > "$STUB/test-cmd"
+  else
+    echo 'true' > "$STUB/test-cmd"
+  fi
+  git -C "$R" push -q origin HEAD:refs/heads/conveyor/landing || fail "could not push landing"
+  ncommits=$(git -C "$T/$CASE/origin" rev-list --count refs/heads/main..refs/heads/conveyor/landing)
+  local stop="the landing pull request #7 holds $ncommits landed commits that main on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again"
+  relpreprun > "$log" 2>&1; [ $? = 1 ] && [ ! -e "$STUB/full-at" ] \
+    || fail "release-prep did not stop before the suite: $(cat "$log")"
+  jq -e --arg s "$stop" '.reasons == ["conveyor: GitHub refused the merge of pull request #7, which stays open: refused", $s]' "$run" > /dev/null \
+    || fail "refused prep .reasons did not hold only the refusal lines: $(jq -c .reasons "$run"); log: $(cat "$log")"
+  grep -Fq "$stop" "$log" && grep -Fq 'conveyor: before the push of ' "$log" \
+    || fail "release/run.log lost the refusal or push-check progress line: $(cat "$log")"
+  if [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null; then
+    grep -Fq 'tc: b.test.sh: digest differs: env LC_CTYPE' "$log" \
+      && grep -Fq 'code changed since the pass' "$log" \
+      && grep -Fq 'conveyor: the test cache did not keep a.test.sh:' "$log" \
+      || fail "release/run.log did not keep the real test-cache lines: $(cat "$log")"
+  fi
+  # Direct relend() check for every filtered shape (including real stderr from pushtests() with push.check=false and
+  # pushresume(), plus plural resume wording) and every kept shape (including failed: <file>, a non-progress "after the
+  # failed push" error, and conveyor: lines that mention tc:, code changed since the pass, or a testcache/v1/ path).
+  tune '.push.check = false'
+  printf '%s\n' \
+    'tc: conveyor/tests/gitkeep.test.sh: digest differs: env LC_CTYPE' \
+    'cachedeps: the read-manifest tracer is unavailable on macOS' \
+    "$ST/testcache/v1/$h16-$h64, line 4, conveyor/lib/foo.sh: code changed since the pass" \
+    "$ST/testcache/v1/$h16-$h40-$h64, line 2, /etc/x: the input changed since the pass was kept" \
+    "$ST/testcache/v1/$h16-$h64: incomplete function record, counting whole files" \
+    "$ST/testcache/v1/$h16-$h64.calls line 1: invalid function mark" \
+    'conveyor: the test cache did not keep conveyor/tests/foo.test.sh: sandbox did not confirm tracing' \
+    'conveyor: before the push, Conveyor cannot start the read tracer. All selected files run without the test cache.' \
+    'conveyor: before the push of 0123456789ab, 2 test file(s) changed by the landings since the last push passed before with the same inputs and do not run again' \
+    'conveyor: before the push of 0123456789ab, 1 test file(s) changed by the landings since the last push run, each alone (1 landing(s) since the last push)' \
+    'conveyor: after the failed push of 012345678: 2 files that failed and 0 selected for 2 landings since; 0 passed there and do not run again' \
+    'conveyor: after the failed push of 012345678: cannot read results' \
+    'conveyor: release-prep: failed: conveyor/tests/foo.test.sh: line 12: boom' \
+    'conveyor: release: failed: conveyor/tests/testcache.test.sh: tc: mismatch' \
+    'conveyor: release-prep: failed: conveyor/tests/testcache.test.sh: code changed since the pass' \
+    "conveyor: release-prep: cannot read /tmp/testcache/v1/$h16-$h64: denied" \
+    'conveyor: cannot save the unkept count for Tests' \
+    "conveyor: release-prep: $stop" > "$err"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in 'cd "$R" && . "$HERE/lib/push.sh" && . "$HERE/lib/relrun.sh" || exit 9
+    sha=$(git rev-parse HEAD)
+    base=$(git rev-parse HEAD^)
+    pushtests c1 1 "$sha" "$base" 2>> "'"$err"'" || exit 10
+    resultkey=$(printf "a%.0s" {1..64})
+    failedrun=$STUB/resume-failed.json
+    jq -cn --arg sha "$sha" --arg key "$resultkey" "{sha:\$sha,key:\$key,chosen:[\"a.test.sh\",\"b.test.sh\"],failed:[\"a.test.sh\"],passed:[\"b.test.sh\"]}" > "$failedrun"
+    wt=$R lands=()
+    pushresume 2>> "'"$err"'" || exit 11
+    RELRUN=$CARDS/release/run.json RELSTARTED=1
+    relrec() { relrunjq "$@"; }
+    clock() { echo 2026-12-30T10:00:00Z; }
+    eval "$(awk "/^relend\(\) \{/,/^\}/" "$HERE/commands/release-prep.sh")"
+    relend 1 "'"$err"'"'
+  [ "$RC" = 0 ] || fail "pushtests/pushresume/relend failed: $(cat "$T/$CASE/run.out")"
+  grep -Fq 'conveyor: the push check is off (push.check, control push-check): no test file runs before the push' "$err" \
+    && grep -Fq 'conveyor: after the failed push of ' "$err" \
+    || fail "real pushtests() or pushresume() did not emit its progress line: $(cat "$err")"
+  jq -e --arg w "$stop" --arg h "$h16-$h64" '.reasons == [
+    "conveyor: after the failed push of 012345678: cannot read results",
+    "failed: conveyor/tests/foo.test.sh: line 12: boom",
+    "failed: conveyor/tests/testcache.test.sh: tc: mismatch",
+    "failed: conveyor/tests/testcache.test.sh: code changed since the pass",
+    "cannot read /tmp/testcache/v1/\($h): denied",
+    "conveyor: cannot save the unkept count for Tests",
+    $w
+  ]' "$run" > /dev/null || fail "relend .reasons kept a filtered line or dropped a kept line: $(jq -c .reasons "$run")"
+}

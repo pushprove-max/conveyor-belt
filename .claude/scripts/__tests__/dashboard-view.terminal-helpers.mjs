@@ -43,6 +43,9 @@ export function makeFakeTermAdapter(adapters) {
       const progressCbs = new Set();
       const programStatusCbs = new Set();
       const blurCbs = new Set();
+      const cursorCbs = new Set();
+      const scrollCbs = new Set();
+      const latestCbs = new Set();
       const searchResultCbs = new Set();
       const textarea = { kind: 'term-textarea', focus() {} };
       const rec = {
@@ -73,6 +76,12 @@ export function makeFakeTermAdapter(adapters) {
         bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
+        refreshCalls: 0,
+        scrollToBottomCalls: 0,
+        followPaused: false,
+        cellWidth: null,
+        cellHeight: null,
+        cursor: { col: 0, row: 0, viewportY: 0, baseY: 0 },
         disposed: false,
         dims: { cols: 80, rows: 24 },
         emitInput: (data) => { for (const cb of inputCbs) cb(data); },
@@ -81,8 +90,14 @@ export function makeFakeTermAdapter(adapters) {
         emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
         emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
         emitBlur: () => { for (const cb of [...blurCbs]) cb(); },
+        emitCursorChange: () => { for (const cb of [...cursorCbs]) cb(); },
+        emitScroll: () => { for (const cb of [...scrollCbs]) cb(); },
+        emitLatest: () => { for (const cb of [...latestCbs]) cb(); },
         emitSearchResults: (ev) => { for (const cb of [...searchResultCbs]) cb(ev); },
         get blurListeners() { return blurCbs.size; },
+        get cursorListeners() { return cursorCbs.size; },
+        get scrollListeners() { return scrollCbs.size; },
+        get latestListeners() { return latestCbs.size; },
         get searchResultListeners() { return searchResultCbs.size; },
       };
       const adapter = {
@@ -127,6 +142,27 @@ export function makeFakeTermAdapter(adapters) {
         onProgressChange(cb) { progressCbs.add(cb); return () => progressCbs.delete(cb); },
         onProgramStatusChange(cb) { programStatusCbs.add(cb); return () => programStatusCbs.delete(cb); },
         onBlur(cb) { blurCbs.add(cb); return () => blurCbs.delete(cb); },
+        onCursorChange(cb) { cursorCbs.add(cb); return () => cursorCbs.delete(cb); },
+        onScroll(cb) { scrollCbs.add(cb); return () => scrollCbs.delete(cb); },
+        onLatest(cb) { latestCbs.add(cb); return () => latestCbs.delete(cb); },
+        getCursorMetrics() {
+          return {
+            col: rec.cursor.col,
+            row: rec.cursor.row,
+            cols: rec.dims.cols,
+            rows: rec.dims.rows,
+            cellWidth: rec.cellWidth,
+            cellHeight: rec.cellHeight,
+            viewportY: rec.cursor.viewportY,
+            baseY: rec.cursor.baseY,
+          };
+        },
+        scrollToBottom() {
+          rec.scrollToBottomCalls += 1;
+          rec.cursor.viewportY = rec.cursor.baseY;
+        },
+        setFollowPaused(paused) { rec.followPaused = Boolean(paused); },
+        refresh() { rec.refreshCalls += 1; },
         resize(cols, rows) { rec.dims = { cols, rows }; return { cols, rows }; },
         fit() { rec.fitCalls += 1; rec.fontCalls.push('fit'); return { cols: 120, rows: 36 }; },
         paste(text) {
@@ -266,9 +302,12 @@ export async function bootTerminalPage({
   w.eval(read('terminal-viewport.js'));
   w.eval(read('terminal-panes.js'));
   w.eval(read('terminal-touchselect.js'));
+  w.eval(read('terminal-chat-run.js'));
+  w.eval(read('terminal-chat-draw.js'));
   w.eval(read('terminal-chat-md.js'));
   w.eval(read('terminal-chat-prompt.js'));
   w.eval(read('terminal-chat-composer.js'));
+  w.eval(read('terminal-chat-lightbox.js'));
   w.eval(read('terminal-chat.js'));
   w.eval(read('terminal.js'));
   await settle();

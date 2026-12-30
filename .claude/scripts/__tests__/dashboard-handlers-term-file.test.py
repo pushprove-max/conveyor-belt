@@ -127,10 +127,12 @@ class TerminalFileRoute(TmuxTestCase):
                     else:
                         r_unr = self._get_file(sid, secret, jar)
                     self.assertEqual(r_unr.status, 403)
-                    # Over 20 MB limit -> 413 (patch TERM_FILE_MAX_BYTES to avoid allocating 20 MB in unit test).
+                    # Over 25 MiB limit -> 413 with X-File-Size (patch TERM_FILE_MAX_BYTES to avoid allocating 25 MiB).
                     with mock.patch.object(ds, 'TERM_FILE_MAX_BYTES', 10):
                         r_big = self._get_file(sid, big, jar)
                     self.assertEqual((r_big.status, r_big.headers.get('X-Content-Type-Options')), (413, 'nosniff'))
+                    self.assertIn('25 MiB', r_big.text)
+                    self.assertEqual(r_big.headers.get('X-File-Size'), '11')
             finally:
                 os.chmod(secret, 0o600)
 
@@ -202,7 +204,7 @@ class TerminalFileRoute(TmuxTestCase):
         cold_ok = subprocess.CompletedProcess([], 0, f'{sock}\nOK "/srv/api/r.html"\n{html_b64}', '')
         cached_err_403 = subprocess.CompletedProcess([], 0, 'ERR 403 Path is a folder, not a file.\n', '')
         cached_err_404 = subprocess.CompletedProcess([], 0, 'ERR 404 File not found.\n', '')
-        cached_err_413 = subprocess.CompletedProcess([], 0, 'ERR 413 File is too large (max 20 MB).\n', '')
+        cached_err_413 = subprocess.CompletedProcess([], 0, 'ERR 413 File is too large (max 25 MiB).|99999999\n', '')
         cached_bad = subprocess.CompletedProcess([], 0, 'garbage\n', '')
         saved_cache = dict(ds._term_host._TERM_HOST_SOCK_CACHE)
         try:
@@ -306,6 +308,61 @@ class TerminalFileRoute(TmuxTestCase):
             for bad in ('0', '-1', 'abc', '1&line=2', '99999999', '9' * 4301, '0' * 4301 + '1'):
                 r_bad = dh.call('GET', f'/api/terms/{sid}/file?path={qpath}&line={bad}', b'', [('Host', H)], jar)
                 self.assertEqual(r_bad.status, 400, bad[:24])
+
+    def test_file_route_video_audio_range_and_unified_25mib_limit(self):
+        # Bug (#4549 D6/D7): video/audio returned 415 without byte ranges (needed by iOS),
+        # and image paste / file display / upload limits disagreed (10 / 20 / 25 MiB).
+        self.assertEqual(ds.TERM_MEDIA_MAX_BYTES, 25 * 1024 * 1024)
+        self.assertEqual(ds.TERM_FILE_MAX_BYTES, ds.TERM_MEDIA_MAX_BYTES)
+        self.assertEqual(ds.TERM_IMAGE_BODY, ds.TERM_MEDIA_MAX_BYTES)
+        self.assertEqual(ds.TERM_UPLOAD_BODY, ds.TERM_MEDIA_MAX_BYTES)
+
+        _, jar = dh.login()
+        sid = 'ct-media01'
+        ok_tmux = subprocess.CompletedProcess([], 0, '', '')
+        payload = b'0123456789abcdef'
+        expected_types = {
+            'clip.mp4': 'video/mp4',
+            'clip.webm': 'video/webm',
+            'clip.mov': 'video/quicktime',
+            'sound.mp3': 'audio/mpeg',
+            'sound.m4a': 'audio/mp4',
+            'sound.wav': 'audio/wav',
+            'sound.ogg': 'audio/ogg',
+        }
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ds, 'term_tmux_run', return_value=ok_tmux):
+            for name, ctype in expected_types.items():
+                fp = os.path.join(d, name)
+                with open(fp, 'wb') as f:
+                    f.write(payload)
+                r = self._get_file(sid, fp, jar)
+                self.assertEqual((r.status, r.headers.get('Content-Type')), (200, ctype))
+                self.assertEqual(r.headers.get('Accept-Ranges'), 'bytes')
+                self.assertEqual(r.body, payload)
+
+            mp4 = os.path.join(d, 'clip.mp4')
+            qmp4 = urllib.parse.quote(mp4, safe='')
+            # Range with Accept-Encoding: gzip must return raw 206 bytes without gzip corruption.
+            r_rng = dh.call('GET', f'/api/terms/{sid}/file?path={qmp4}', b'',
+                            [('Host', H), ('Range', 'bytes=2-5'), ('Accept-Encoding', 'gzip')], jar)
+            self.assertEqual(r_rng.status, 206)
+            self.assertEqual(r_rng.headers.get('Content-Range'), 'bytes 2-5/16')
+            self.assertIsNone(r_rng.headers.get('Content-Encoding'))
+            self.assertEqual(r_rng.body, b'2345')
+
+            r_open = dh.call('GET', f'/api/terms/{sid}/file?path={qmp4}', b'',
+                             [('Host', H), ('Range', 'bytes=12-')], jar)
+            self.assertEqual((r_open.status, r_open.headers.get('Content-Range'), r_open.body),
+                             (206, 'bytes 12-15/16', b'cdef'))
+
+            r_suf = dh.call('GET', f'/api/terms/{sid}/file?path={qmp4}', b'',
+                            [('Host', H), ('Range', 'bytes=-4')], jar)
+            self.assertEqual((r_suf.status, r_suf.headers.get('Content-Range'), r_suf.body),
+                             (206, 'bytes 12-15/16', b'cdef'))
+
+            r_bad = dh.call('GET', f'/api/terms/{sid}/file?path={qmp4}', b'',
+                            [('Host', H), ('Range', 'bytes=99-100')], jar)
+            self.assertEqual((r_bad.status, r_bad.headers.get('Content-Range')), (416, 'bytes */16'))
 
 
 if __name__ == '__main__':

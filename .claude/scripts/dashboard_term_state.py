@@ -71,13 +71,21 @@ def term_stamp_time(text):
         return None
 
 
-def _sanitize_agent_text(raw, *, max_bytes=None, max_chars=None):
+def _sanitize_agent_text(raw, *, max_bytes=None, max_chars=None, keep_newlines=False):
     if not isinstance(raw, str) or not raw:
         return ''
     text = _ANSI_RE.sub('', raw)
-    text = re.sub(r'[\t\r\n]+', ' ', text)
-    text = _UNSAFE_TEXT_RE.sub('', text)
-    text = re.sub(r'  +', ' ', text).strip()
+    if keep_newlines:
+        text = text.replace('\r\n', '\n').replace('\r', '\n')
+        text = '\n'.join(
+            re.sub(r'  +', ' ', _UNSAFE_TEXT_RE.sub('', re.sub(r'\t+', ' ', line))).strip()
+            for line in text.split('\n')
+        )
+        text = re.sub(r'\n{3,}', '\n\n', text).strip('\n')
+    else:
+        text = re.sub(r'[\t\r\n]+', ' ', text)
+        text = _UNSAFE_TEXT_RE.sub('', text)
+        text = re.sub(r'  +', ' ', text).strip()
     if not text:
         return ''
     if max_chars is not None and len(text) > max_chars:

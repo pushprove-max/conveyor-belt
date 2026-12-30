@@ -21,7 +21,7 @@ from . import common, filing_cause, plugin_issue
 HELP = """Use research-file <title> < <body file> to file held, or research-file --edit <issue> < <body file>.
 Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build.
 For ## Controls include ## Data and name the writer.
-Write Depends on: #12 alone on its line. Include every fact. Use tracked paths, GitHub links or --attach <file> (up to 10).
+Write Depends on: #12 alone on its line. Include every fact. Attach existing local files (under ~ or $HOME, untracked files under reports/, or an absolute path outside the project) with --attach <file> (up to 10) or --mockup <file>.
 For review.pageFiles give --mockup <file> or --no-mockup "<reason>". Name each --view-click "<click > click>" (initial for the first view) or --omit-view "<view>" and finish with --last.
 `conveyor.sh shots` captures only 1280px, 660px, 390px; do not require uncaptured viewport widths unless the issue defines a custom check command.
 Run research-file --mockup-update <issue> <file> after changes. Example: research-file "Update tabs" --mockup reports/research/tabs.html --last < body.md"""
@@ -65,14 +65,18 @@ def client(args):
         if a.rename and not req["body"] and not (a.mockup or a.attach or a.no_mockup):
             del req["body"]
     files = {}
+    attached = []
     for path in a.attach:
         name = Path(path).name
         if name in files or name == MOCK:
             p.error("duplicate or reserved attachment name " + name)
         files[name] = base64.b64encode(Path(path).read_bytes()).decode()
+        attached.append(os.path.abspath(path))
     if a.mockup:
         files[MOCK] = base64.b64encode(Path(a.mockup).read_bytes()).decode()
         req["source"] = os.path.abspath(a.mockup)
+    if attached:
+        req["attached"] = attached
     req.update(files=files, reason=a.no_mockup, clicks=a.view_click, omit=a.omit_view, last=a.last)
     print(json.dumps(req))
 
@@ -200,8 +204,80 @@ def recent(directory):
 # Read emphasized names as plain text without changing the issue or underscores inside paths.
 EMPHASIS = re.compile(r"(?<![\w/])(\*{1,3}|_{1,3})(?=\S)(.*?\S)\1(?![\w/]|\.\w)")
 PATH = re.compile(r"""(?<![^\s"'<>()[\]{}|`=:,])"""
-                  r"""(?:https?://|(?:localhost|127\.0\.0\.1):\d+|[A-Za-z]:[/\\]|(?:~|\$HOME)?/|\.\.?/|(?P<root>[^\s"'<>()[\]{}|`=:/,]+)/)"""
+                  r"""(?:https?://|(?:localhost|127\.0\.0\.1):\d+|[A-Za-z]:[/\\]|(?:~|\$HOME|\$\{HOME\})?/|\.\.?/|(?P<root>[^\s"'<>()[\]{}|`=:/,]+)/)"""
                   r"""[^\s"'<>()[\]{}|`]+|(?<![\w.])[\w.-]+\.(?:html?|js|mjs|css|json|md|sh|py|txt|png|svg|pdf|csv)\b""")
+
+
+def _is_under(path, root):
+    try:
+        return Path(path).is_relative_to(root)
+    except ValueError:
+        return False
+
+
+def _report_prefixes():
+    env = os.environ.get("CONVEYOR_RESEARCH_REPORTS")
+    rel = research_reports().rstrip("/")
+    prefixes = ["reports/"]
+    if rel and not os.path.isabs(rel):
+        prefixes.append(rel + "/")
+    if env and not os.path.isabs(env):
+        prefixes.append(env.rstrip("/") + "/")
+    return tuple(dict.fromkeys(prefixes))
+
+
+def _local_path(rel, report_prefixes):
+    home = os.environ.get("HOME", "")
+    if rel.startswith("~/"):
+        return os.path.join(home, rel[2:]) if home else None
+    if rel.startswith("$HOME/"):
+        return os.path.join(home, rel[6:]) if home else None
+    if rel.startswith("${HOME}/"):
+        return os.path.join(home, rel[8:]) if home else None
+    if os.path.isabs(rel):
+        return rel
+    if any(rel.startswith(p) for p in report_prefixes):
+        return os.path.abspath(rel)
+    return None
+
+
+def _checkout_roots(main):
+    roots = {os.path.realpath(main)}
+    try:
+        out = subprocess.check_output(["git", "-C", main, "worktree", "list", "--porcelain"],
+                                      stderr=subprocess.DEVNULL).decode("utf-8", "surrogateescape")
+    except (OSError, subprocess.CalledProcessError):
+        return roots
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            wt = line[9:]
+            if os.path.isdir(wt):
+                roots.add(os.path.realpath(wt))
+    return roots
+
+
+def _report_roots(roots):
+    out = set()
+    env = os.environ.get("CONVEYOR_RESEARCH_REPORTS")
+    rel = research_reports().rstrip("/")
+    if env and os.path.isabs(env):
+        out.add(os.path.realpath(env))
+    for root in roots:
+        out.add(os.path.realpath(os.path.join(root, "reports")))
+        if rel and not os.path.isabs(rel):
+            out.add(os.path.realpath(os.path.join(root, rel)))
+    return out
+
+
+def _is_tracked(real, roots, tracked_cache):
+    inside = [r for r in roots if _is_under(real, r)]
+    if not inside:
+        return False
+    root = max(inside, key=len)
+    if root not in tracked_cache:
+        out = subprocess.check_output(["git", "-C", root, "ls-files", "-z"]).decode("utf-8", "surrogateescape").split("\0")[:-1]
+        tracked_cache[root] = set(out)
+    return Path(real).relative_to(root).as_posix() in tracked_cache[root]
 
 
 def check(body, req, names, directory):
@@ -236,15 +312,18 @@ def check(body, req, names, directory):
             if done:
                 raise ValueError(f"line {i}: duplicate ## Done when")
             done = i
-    paths = {f: f for f in tracked}
-    folders = {"reports"}
+    html_paths = {}
     for f in tracked:
-        if "/" in f:
-            folders.add(f.split("/", 1)[0])
-        paths.setdefault(os.path.basename(f), f)
-        while "/" in f:
-            f = os.path.dirname(f)
-            paths[f] = f
+        if f.endswith(".html"):
+            html_paths[f] = f
+            html_paths.setdefault(os.path.basename(f), f)
+    given = {os.path.realpath(p) for p in (req.get("attached") or ())}
+    if req.get("source"):
+        given.add(os.path.realpath(req["source"]))
+    report_prefixes = _report_prefixes()
+    tracked_cache = {os.path.realpath(pack.parents[1]): set(tracked)}
+    roots = None
+    report_roots = None
     bad = []
     html = None
     if reason:
@@ -254,23 +333,28 @@ def check(body, req, names, directory):
             line = DEPREF.sub("", line)
         for hit in PATH.finditer(line.removeprefix(COMPARE).removeprefix(PICTURES)):
             path = hit.group().rstrip(".,;:!").split("#")[0]
-            if path.startswith("https://github.com/") or path in names - {MOCK}:
+            if path.startswith(("http://", "https://", "localhost:", "127.0.0.1:")):
                 continue
             rel = re.sub(r":\d+(?::\d+)?$", "", path.removeprefix("./").split("?")[0])
-            match = paths.get(rel.removesuffix("/"))
-            if match:
-                if match.endswith(".html") and not html:
-                    html = match + path[path.index("?"):] if "?" in path else match
+            match = html_paths.get(rel.removesuffix("/"))
+            if match and not html:
+                html = match + path[path.index("?"):] if "?" in path else match
+            expanded = _local_path(rel, report_prefixes)
+            if not expanded or not os.path.isfile(expanded):
                 continue
-            if hit["root"] and hit["root"] not in folders and not re.search(r"\.[a-zA-Z][\w-]*$", rel):
+            real = os.path.realpath(expanded)
+            if real in given:
                 continue
-            bad.append(f"line {i}: {path}")
+            if roots is None or report_roots is None:
+                roots = _checkout_roots(pack.parents[1])
+                report_roots = _report_roots(roots)
+            if not any(_is_under(real, r) for r in roots) or (
+                any(_is_under(real, r) for r in report_roots)
+                and not _is_tracked(real, roots, tracked_cache)
+            ):
+                bad.append(f"line {i}: {path}")
     if bad:
-        common.HOSTF = common.host_file()
-        plugin = plugin_issue.path_check("", str(pack.parents[1]), body)
-        if plugin:
-            bad.append(f"it names {plugin}, a file of the plugin")
-        raise ValueError("use a tracked path, GitHub link or --attach and its basename: " + ", ".join(bad))
+        raise ValueError("add --attach <file> for: " + ", ".join(bad))
     if "edit" in req and body.strip():
         filing = filing_cause.Filing()
         filing.dw, filing.text = body, common.unfenced(body)
@@ -344,7 +428,7 @@ def views(req, directory):
 
 
 def prepare(req, directory, target):
-    if not isinstance(req, dict) or req.keys() - {"title", "body", "edit", "update", "files", "reason", "clicks", "omit", "last", "source"}:
+    if not isinstance(req, dict) or req.keys() - {"title", "body", "edit", "update", "files", "attached", "reason", "clicks", "omit", "last", "source"}:
         raise ValueError("unknown filing request")
     if "edit" in req and req.get("title") and "body" not in req and not req.get("files") and req.get("reason") is None:
         print(json.dumps(req))
@@ -354,6 +438,12 @@ def prepare(req, directory, target):
     files = req.get("files", {})
     if not isinstance(files, dict) or (MOCK in files and req.get("reason") is not None):
         raise ValueError("give --mockup or --no-mockup")
+    attached = req.get("attached")
+    extra = files.keys() - {MOCK}
+    if attached is not None and (not isinstance(attached, list) or not all(isinstance(x, str) and os.path.isabs(x) for x in attached)):
+        raise ValueError("give the source path of each attachment")
+    if (attached or extra) and (not attached or len(attached) != len(extra) or {os.path.basename(x) for x in attached} != extra):
+        raise ValueError("give the source path of each attachment")
     for key in ("clicks", "omit"):
         labels = req.get(key, [])
         if not isinstance(labels, list) or not all(isinstance(x, str) and x.strip() and "\n" not in x and "\r" not in x for x in labels):
@@ -383,6 +473,7 @@ def prepare(req, directory, target):
             req["body"] += "\nStored files: " + key
         req.setdefault("index", {})["key"] = key
     req.pop("files", None)
+    req.pop("attached", None)
     print(json.dumps(req))
 
 

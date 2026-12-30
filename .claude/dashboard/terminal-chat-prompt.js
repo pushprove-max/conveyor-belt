@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure rules and docked permission/question/picker card UI above the /terminal Chat composer.
-// Reuses CT_TERM_STATUS.sanitizeProgramLabel for ANSI/control/bidi stripping and renders exclusively with textContent.
+// Reuses CT_TERM_STATUS.sanitizeProgramLabel for ANSI/control/bidi stripping and DASH_TERM_CHAT_MD.renderMarkdown for question text.
 (() => {
   'use strict';
 
@@ -24,6 +24,19 @@
     return '';
   }
 
+  function sanitizePromptMultiline(raw, maxLen = 800) {
+    if (typeof raw !== 'string') return '';
+    const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((line) => sanitizePromptText(line, maxLen));
+    const joined = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!joined) return '';
+    const chars = Array.from(joined);
+    return chars.length > maxLen ? chars.slice(0, maxLen).join('') : joined;
+  }
+
+  function appendRichText(parent, text, sessionId) {
+    parent.append(window.DASH_TERM_CHAT_MD.renderMarkdown(document, text, { sessionId, inlineImages: false }));
+  }
+
   function normalizeClientPrompt(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     if (typeof raw.id !== 'string' || !PROMPT_ID_RE.test(raw.id)) return null;
@@ -33,6 +46,7 @@
       ? raw.cli
       : '';
     if (!cli) return null;
+    const keepNewlines = raw.kind !== 'permission';
     const choices = [];
     if (Array.isArray(raw.choices)) {
       for (const item of raw.choices.slice(0, 12)) {
@@ -43,7 +57,7 @@
         choices.push({
           id: item.id,
           label,
-          description: sanitizePromptText(item.description, 200),
+          description: keepNewlines ? sanitizePromptMultiline(item.description, 200) : sanitizePromptText(item.description, 200),
         });
       }
     }
@@ -54,7 +68,7 @@
       cli,
       title: sanitizePromptText(raw.title, 120),
       command: sanitizePromptText(raw.command, 500),
-      body: sanitizePromptText(raw.body, 800),
+      body: keepNewlines ? sanitizePromptMultiline(raw.body, 800) : sanitizePromptText(raw.body, 800),
       choices,
       multiSelect: raw.multiSelect === true,
       allowOther: raw.allowOther === true,
@@ -206,12 +220,13 @@
         dom.errEl.hidden = !p.error;
       }
       const selSet = new Set(p.selected);
-      for (const [cid, btn] of dom.optButtons.entries()) {
+      for (const [cid, opt] of dom.optButtons.entries()) {
         const active = selSet.has(cid);
-        btn.classList.toggle('sel', active);
-        if (p.prompt.multiSelect) btn.setAttribute('aria-checked', String(active));
-        else btn.setAttribute('aria-pressed', String(active));
-        btn.disabled = p.submitting;
+        opt.row.classList.toggle('sel', active);
+        opt.row.classList.toggle('is-disabled', p.submitting);
+        if (p.prompt.multiSelect) opt.btn.setAttribute('aria-checked', String(active));
+        else opt.btn.setAttribute('aria-pressed', String(active));
+        opt.btn.disabled = p.submitting;
       }
       if (dom.otherInput) {
         if (dom.otherInput.value !== p.otherText) dom.otherInput.value = p.otherText;
@@ -274,12 +289,10 @@
       card.setAttribute('role', 'region');
       card.setAttribute('aria-label', 'Waiting for input in terminal');
       card.append(h(document, 'strong', 'chat-prompt-title', 'Waiting for input in TUI'));
-      card.append(h(
-        document,
-        'div',
-        'chat-prompt-muted',
-        prompt.body || 'This program opened a custom interactive menu.',
-      ));
+      const bodyEl = h(document, 'div', 'chat-prompt-muted');
+      if (prompt.body) appendRichText(bodyEl, prompt.body, entry.id);
+      else bodyEl.textContent = 'This program opened a custom interactive menu.';
+      card.append(bodyEl);
       const termBtn = makeTerminalBtn('tbtn btn-pri chat-prompt-term-btn is-full');
       termBtn.addEventListener('click', () => onSwitchToTerminal(entry.id));
       card.append(termBtn);
@@ -357,6 +370,8 @@
       syncInteractiveState(entry);
     }
 
+    let optDescSeq = 0;
+
     function renderQuestion(entry, dom, prompt, phone) {
       const card = h(document, 'div', 'chat-prompt-card is-question');
       card.setAttribute('role', 'region');
@@ -368,12 +383,17 @@
         head.append(h(document, 'span', 'chat-prompt-meta', prompt.multiSelect ? 'Select all that apply' : `Keys 1–${n} or tap`));
       }
       card.append(head);
-      if (prompt.body) card.append(h(document, 'div', 'chat-prompt-body', prompt.body));
+      if (prompt.body) {
+        const bodyEl = h(document, 'div', 'chat-prompt-body');
+        appendRichText(bodyEl, prompt.body, entry.id);
+        card.append(bodyEl);
+      }
 
       const optButtons = new Map();
       for (let i = 0; i < prompt.choices.length; i += 1) {
         const c = prompt.choices[i];
-        const btn = h(document, 'button', 'chat-prompt-opt');
+        const row = h(document, 'div', prompt.multiSelect ? 'chat-prompt-opt is-multi' : 'chat-prompt-opt');
+        const btn = h(document, 'button', 'chat-prompt-opt-hit');
         btn.type = 'button';
         btn.dataset.choiceId = c.id;
         btn.setAttribute('role', prompt.multiSelect ? 'checkbox' : 'button');
@@ -383,13 +403,25 @@
           btn.append(box);
         }
         btn.append(h(document, 'span', 'chat-prompt-num', String(i + 1)));
-        const copy = h(document, 'span', 'chat-prompt-opt-copy');
-        copy.append(h(document, 'span', 'chat-prompt-opt-label', c.label));
-        if (c.description) copy.append(h(document, 'span', 'chat-prompt-opt-desc', c.description));
-        btn.append(copy);
+        btn.append(h(document, 'span', 'chat-prompt-opt-label', c.label));
         btn.addEventListener('click', () => toggleChoice(entry, c.id));
-        card.append(btn);
-        optButtons.set(c.id, btn);
+        row.append(btn);
+        if (c.description) {
+          const desc = h(document, 'div', 'chat-prompt-opt-desc');
+          desc.id = `chat-prompt-opt-desc-${(optDescSeq += 1)}`;
+          appendRichText(desc, c.description, entry.id);
+          btn.setAttribute('aria-describedby', desc.id);
+          row.append(desc);
+        }
+        row.addEventListener('click', (ev) => {
+          if (ev.target && typeof ev.target.closest === 'function'
+            && ev.target.closest('a, button, input, select, textarea')) {
+            return;
+          }
+          toggleChoice(entry, c.id);
+        });
+        card.append(row);
+        optButtons.set(c.id, { row, btn });
       }
 
       let otherInput = null;

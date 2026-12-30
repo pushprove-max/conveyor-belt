@@ -203,19 +203,22 @@ class TermWsPumpUnitTests(unittest.TestCase):
             ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'], cols=90, rows=30)
         self.assertEqual(order, [('ws', (10, 90, 30)), ('popen',)])
 
-        # Bug (#4503): passive=1 query parsing accepted mixed dims/extras or passed TIOCSWINSZ / omitted -f ignore-size.
+        # Bug (#4503, #4546): passive=1 query accepted mixed dims/extras, omitted -f ignore-size,
+        # skipped initial tmux TIOCSWINSZ, or allowed client resize frames to mutate the passive PTY.
         self.assertEqual(ds._term_parse_ws_query(''), (None, None, False))
         self.assertEqual(ds._term_parse_ws_query('passive=1'), (None, None, True))
         self.assertEqual(ds._term_parse_ws_query('cols=80&rows=24'), (80, 24, False))
         for bad in ('passive=0', 'passive=true', 'passive=1&cols=80&rows=24', 'passive=1&passive=1', 'passive=1&x=1'):
             self.assertIsNone(ds._term_parse_ws_query(bad), f'expected None for {bad!r}')
+        with self.assertRaises(ValueError):
+            ds._term_spawn_attach('ct-0123456789ab', passive=True)
         with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
                 mock.patch.object(ds.os, 'close'), \
                 mock.patch.object(ds.os, 'set_blocking'), \
                 mock.patch.object(ds, '_term_set_winsize') as m_ws_p, \
                 mock.patch.object(ds.subprocess, 'Popen', return_value=fake_proc) as m_popen_p:
-            ds._term_spawn_attach('ct-0123456789ab', cols=46, rows=20, passive=True)
-        m_ws_p.assert_not_called()
+            ds._term_spawn_attach('ct-0123456789ab', cols=135, rows=46, passive=True)
+        m_ws_p.assert_called_once_with(10, 135, 46)
         argv = m_popen_p.call_args[0][0]
         self.assertEqual(argv[-5:], ['attach-session', '-f', 'ignore-size', '-t', '=ct-0123456789ab'])
         pump, _, _, _ = self._new_pump('ct-0123456789ab')
@@ -596,6 +599,191 @@ class TermWsPumpUnitTests(unittest.TestCase):
                 cli_ws2.receive_data(bytes(pump2.ws_out))
                 evs2 = list(cli_ws2.events())
                 self.assertEqual([(type(e), e.code) for e in evs2], [(ws_events.CloseConnection, 1000)])
+
+    def test_passive_window_size_parser_sync_and_fatal_error(self):
+        # Bug (#4546 D1/D2): passive window-size parsing missed status rows or accepted bad shapes,
+        # pump failed to emit initial/updated size frames or call TIOCSWINSZ on resize, or failed to
+        # emit an error frame and close when initial size could not be read.
+        self.assertEqual(ds._term_parse_window_size('135\t45\ton\n'), (135, 46))
+        self.assertEqual(ds._term_parse_window_size('135\t45\t1\n'), (135, 46))
+        self.assertEqual(ds._term_parse_window_size('135\t45\t2\n'), (135, 47))
+        self.assertEqual(ds._term_parse_window_size('135\t45\toff\n'), (135, 45))
+        self.assertEqual(ds._term_parse_window_size('135\t45\t0\n'), (135, 45))
+        for bad in ('', '135\t45\n', '135\t45\ton\nextra\n', '0\t45\ton\n', '135\t0\ton\n',
+                    '135\t45\t6\n', '135\t45\tweird\n', '501\t45\ton\n', '135\t200\ton\n'):
+            self.assertIsNone(ds._term_parse_window_size(bad), f'expected None for {bad!r}')
+
+        panes_out = '0\t\t1\t0\t90\t30\ton\n0\t\t1\t1\t135\t45\t2\n0\t\t0\t1\t80\t24\t2\n'
+        self.assertEqual(ds._term_parse_passive_status(panes_out), ((False, None), (135, 47)))
+        self.assertEqual(ds._term_parse_passive_status('0\t\t1\t1\t135\t45\tbad\n'), ((False, None), None))
+        self.assertEqual(ds._term_parse_passive_status('0\t\t1\t1\t135\t45\n'), (None, None))
+
+        class _CapSock:
+            def __init__(self):
+                self.sent = bytearray()
+
+            def send(self, buf):
+                self.sent.extend(buf)
+                return len(buf)
+
+        cap_sock = _CapSock()
+        pump, _, cli_ws, _ = self._new_pump('ct-passivesz01', sock=cap_sock)
+        pump.passive = True
+        pump.pty_size = (135, 46)
+        pump._pump_start(b'')
+        first_bytes = bytes(cap_sock.sent) + bytes(pump.ws_out)
+        cap_sock.sent.clear()
+        pump.ws_out.clear()
+        with mock.patch.object(ds, '_term_set_winsize') as m_ws:
+            pump._apply_pane_dead((False, None), time.monotonic(), size=(120, 41))
+        m_ws.assert_called_once_with(pump.master_fd, 120, 41)
+        self.assertEqual(pump.pty_size, (120, 41))
+        cli_ws.receive_data(first_bytes + bytes(pump.ws_out))
+        msgs = [json.loads(e.data) for e in cli_ws.events() if isinstance(e, ws_events.TextMessage)]
+        self.assertEqual(msgs, [
+            {'type': 'size', 'cols': 135, 'rows': 46},
+            {'type': 'size', 'cols': 120, 'rows': 41},
+        ])
+
+        err_sock = _CapSock()
+        err_pump, _, err_cli_ws, _ = self._new_pump('ct-passivesz02', sock=err_sock)
+        err_pump.passive = True
+        err_pump.pty_open = False
+        err_pump.fatal_error = 'Could not read terminal window size.'
+        err_pump._pump_start(b'')
+        err_cli_ws.receive_data(bytes(err_sock.sent) + bytes(err_pump.ws_out))
+        evs = list(err_cli_ws.events())
+        self.assertEqual(json.loads(evs[0].data), {'type': 'error', 'message': 'Could not read terminal window size.'})
+        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1011))
+
+    def test_copy_mode_control_allowlist_idle_tracking_stop_and_grant(self):
+        # Bug (#4550 slice 1): idle WS made copy-mode calls, tracking kept polling after copy mode ended
+        # or mouse-mode programs showed ↓ Latest, or revoked grants bypassed _require_grant on exitCopyMode.
+        self.assertEqual(ds._term_parse_control_msg('{"type":"copyModeTrack"}'), ('copyModeTrack', None))
+        self.assertEqual(ds._term_parse_control_msg('{"type":"exitCopyMode"}'), ('exitCopyMode', None))
+        for bad in ('{"type":"copyModeTrack","extra":1}', '{"type":"exitCopyMode","x":true}'):
+            self.assertEqual(ds._term_parse_control_msg(bad)[0], None)
+
+        self.assertEqual(ds._term_parse_copy_mode_status('copy-mode\t0\n'), (True, False))
+        self.assertEqual(ds._term_parse_copy_mode_status('\t1\n'), (False, True))
+        self.assertEqual(ds._term_parse_copy_mode_status('tree-mode\t0\n'), (False, False))
+        for bad_out in ('', 'copy-mode\n', 'copy-mode\t2\n', 'copy-mode\t0\nextra\n'):
+            self.assertIsNone(ds._term_parse_copy_mode_status(bad_out), f'expected None for {bad_out!r}')
+
+        def drain_msgs(pump, cli_ws):
+            raw = bytes(pump.ws_out)
+            pump.ws_out.clear()
+            if not raw:
+                return []
+            cli_ws.receive_data(raw)
+            return [json.loads(e.data) for e in cli_ws.events() if isinstance(e, ws_events.TextMessage)]
+
+        # 1. Idle pump makes zero copy-mode calls.
+        sid = 'ct-copymode001'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds._term, 'term_copy_mode_status', side_effect=AssertionError('idle call')):
+            pump._check_timers(time.monotonic() + 10.0)
+        self.assertIsNone(pump.next_copy_check)
+
+        # 2. Revoked grant closes 1008 on both copyModeTrack and exitCopyMode without touching tmux.
+        for frame in ('{"type":"copyModeTrack"}', '{"type":"exitCopyMode"}'):
+            gp, _, gws, _ = self._new_pump(sid)
+            with mock.patch.object(gp, '_grant_ok', return_value=False), \
+                    mock.patch.object(ds._term, 'term_exit_copy_mode', side_effect=AssertionError('no tmux')), \
+                    mock.patch.object(ds._term, 'term_copy_mode_status', side_effect=AssertionError('no tmux')):
+                gp._handle_control(frame)
+            self.assertTrue(gp.closing)
+            self.assertEqual(gp.close_reason, 'grant-revoked')
+            gws.receive_data(bytes(gp.ws_out))
+            self.assertEqual(next(iter(gws.events())).code, 1008)
+
+        # 3. Swipe enters copy mode -> emits true; leaving by another means -> emits false and stops tracking.
+        with mock.patch.object(pump, '_grant_ok', return_value=True):
+            pump._handle_control('{"type":"copyModeTrack"}')
+        self.assertTrue(pump._copy_track_active)
+        self.assertIsNotNone(pump.next_copy_check)
+        pump._apply_copy_probe((True, False), False, 1.0)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': True}])
+        self.assertTrue(pump._copy_track_active)
+        pump._apply_copy_probe((False, False), False, 1.5)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': False}])
+        self.assertFalse(pump._copy_track_active)
+        self.assertIsNone(pump.next_copy_check)
+
+        # 4. Program with mouse_any_flag=1 stops tracking immediately with no copyMode:true frame.
+        pump._start_copy_mode_track(2.0)
+        pump._apply_copy_probe((False, True), False, 2.2)
+        self.assertEqual(drain_msgs(pump, cli_ws), [])
+        self.assertFalse(pump._copy_track_active)
+        self.assertIsNone(pump.next_copy_check)
+
+        # 5. exitCopyMode bumps generation so a stale in-flight read probe cannot resurrect copyMode:true.
+        pump._apply_copy_probe((True, False), False, 3.0)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': True}])
+        stale_gen = pump._copy_probe_gen
+        released = threading.Event()
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds._term, 'term_exit_copy_mode', side_effect=lambda _: (released.set(), (False, False))[1]):
+            pump._handle_control('{"type":"exitCopyMode"}')
+            self.assertTrue(released.wait(timeout=2.0))
+            pump._copy_exit_thread.join(timeout=2.0)
+        with mock.patch.object(ds._term, 'term_copy_mode_status', return_value=(True, False)) as m_stale:
+            pump._run_copy_probe(stale_gen, False)
+        m_stale.assert_called_once_with(sid)
+        pump._check_copy_mode(3.1)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': False}])
+        self.assertFalse(pump._copy_mode)
+        self.assertFalse(pump._copy_track_active)
+        self.assertIsNone(pump.next_copy_check)
+
+    def test_large_user_input_paste_and_8kib_control_caps(self):
+        # Bug (#3756 D5): 8 KiB text cap closed large userInput pastes with 1009; resize/ack/ping stay capped at 8 KiB.
+        sid = 'ct-0123456789ab'
+        for payload, want_len in (('a' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN),
+                                  ('\x1b' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN)):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            with mock.patch.object(pump, '_grant_ok', return_value=True):
+                pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
+                    data=json.dumps({'type': 'userInput', 'data': payload}))))
+            self.assertFalse(pump.closing)
+            self.assertEqual(len(pump.pty_in), want_len)
+
+        # Decoded userInput over TERM_WS_MAX_PTY_IN closes 1013 (overflow), not 1009.
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=True):
+            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
+                data=json.dumps({'type': 'userInput', 'data': 'b' * (ds.TERM_WS_MAX_PTY_IN + 1)}))))
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'input-overflow')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        self.assertEqual(next(iter(cli_ws.events())).code, 1013)
+
+        pad = ' ' * (ds.TERM_WS_MAX_CONTROL_MSG + 1)
+        for bad in (json.dumps({'type': 'resize', 'cols': 80, 'rows': 24}) + pad,
+                    json.dumps({'type': 'ack', 'bytes': 16}) + pad,
+                    json.dumps({'type': 'ping'}) + pad,
+                    'x' * (ds.TERM_WS_MAX_CONTROL_MSG + 1),
+                    json.dumps({'type': 'userInput', 'data': 'z' * (ds.TERM_WS_MAX_PTY_IN * 6 + 100)})):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(data=bad)))
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'control-too-large')
+            cli_ws.receive_data(bytes(pump.ws_out))
+            self.assertEqual(next(iter(cli_ws.events())).code, 1009)
+
+    def test_binary_frame_runs_immediate_grant_check(self):
+        # Bug (#3756): BytesMessage skipped immediate _grant_ok(), queueing PTY input after grant revocation.
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=False) as m_grant:
+            pump._feed_ws_bytes(cli_ws.send(ws_events.BytesMessage(data=b'secret-input')))
+        m_grant.assert_called_once()
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'grant-revoked')
+        self.assertEqual(bytes(pump.pty_in), b'')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        self.assertEqual(next(iter(cli_ws.events())).code, 1008)
 
 
 if __name__ == '__main__':

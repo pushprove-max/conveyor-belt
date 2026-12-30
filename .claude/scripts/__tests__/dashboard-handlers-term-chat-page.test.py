@@ -1,0 +1,610 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for older-message paging, 4 MiB cap accuracy, and empty/unsupported headers on GET /api/terms/:id/chat."""
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import ds
+
+
+def _jsonl(records):
+    return ''.join(json.dumps(r) + '\n' for r in records)
+
+
+def _ok_tmux(stdout):
+    return subprocess.CompletedProcess(['tmux'], 0, stdout, '')
+
+
+def _make_opencode_db(db_path, session_id, count, *, pad=''):
+    with closing(sqlite3.connect(db_path)) as db:
+        db.executescript(
+            'CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, time_updated INTEGER);'
+            'CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, '
+            'time_updated INTEGER, data TEXT, PRIMARY KEY (session_id, message_id, ordinal));'
+        )
+        for i in range(count):
+            mid = f'm{i:04d}'
+            role = 'user' if i % 2 == 0 else 'assistant'
+            db.execute(
+                'INSERT INTO session_message VALUES (?, ?, ?, ?, ?)',
+                (mid, session_id, i, role, 1000 + i),
+            )
+            db.execute(
+                'INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (mid, session_id, 0, 'text', None, 1000 + i, json.dumps({'text': f'ev-{i}{pad}'})),
+            )
+        db.commit()
+
+
+class TerminalChatPagingTests(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def _claude_env(self, name, records):
+        roots = [str(self.tmp / name / 'projects')]
+        pdir = Path(roots[0]) / '-tmp-repo'
+        pdir.mkdir(parents=True)
+        tpath = pdir / 'c1.jsonl'
+        tpath.write_text(_jsonl(records), encoding='utf-8')
+        meta = {'paneId': '%1', 'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'c1',
+                'transcriptPath': str(tpath), 'cwd': '/tmp/repo'}
+        return roots, tpath, meta
+
+    def test_query_parser_validates_before_and_mutual_exclusivity(self):
+        # Bug (#4552 D1/D2): _parse_chat_query rejected before or allowed conflicting cursor+before / tail=1+before.
+        p = ds._term_chat._parse_chat_query
+        self.assertEqual(p(''), (None, False, None, True))
+        self.assertEqual(p('tail=1'), (None, True, None, True))
+        self.assertEqual(p('cursor=abc_1'), ('abc_1', False, None, True))
+        self.assertEqual(p('before=tok_2'), (None, False, 'tok_2', True))
+        self.assertEqual(p('before=tok_2&tail=0'), (None, False, 'tok_2', True))
+        self.assertEqual(p('cursor=abc_1&before=tok_2')[3], False)
+        self.assertEqual(p('tail=1&before=tok_2')[3], False)
+        self.assertEqual(p('before=bad!tok')[3], False)
+        self.assertEqual(p('before=')[3], False)
+        self.assertEqual(p('before=a&before=b')[3], False)
+
+    def test_700_event_claude_with_600kb_record_pages_in_order_and_preserves_live_cursor(self):
+        # Bug (#4552 D1/D2): 512 KB tail seek truncated a transcript with a 600 KB record near its end to ~4 rows.
+        records = []
+        big = 'x' * (600 * 1024)
+        for i in range(700):
+            role = 'user' if i % 2 == 0 else 'assistant'
+            text = f'ev-{i}:{big}' if i == 696 else f'ev-{i}'
+            records.append({'type': role, 'uuid': f'u{i:04d}', 'message': {'content': text}})
+        roots, tpath, meta = self._claude_env('c700', records)
+        # Verify the file is much larger than the old 512 KB seek and record 696 alone exceeds 512 KB.
+        self.assertGreater(len(json.dumps(records[696])), ds._term_chat.TERM_CHAT_TAIL_SEEK_BYTES)
+
+        p1 = ds._term_chat.read_chat_from_meta('ct-1', meta, tail=True, claude_roots=roots)
+        self.assertEqual(len(p1['events']), 200)
+        self.assertEqual(p1['hasMore'], True)
+        self.assertTrue(p1['beforeCursor'])
+        self.assertEqual(p1['reset'], False)
+        live_cur = p1['cursor']
+        self.assertTrue(live_cur)
+        pages = [p1['events']]
+
+        # Append a live message while older pages are being requested; live cursor sees only ev-700.
+        with open(tpath, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'type': 'user', 'uuid': 'u0700', 'message': {'content': 'ev-700'}}) + '\n')
+
+        bc = p1['beforeCursor']
+        for expected_len, expected_more in ((200, True), (200, True), (100, False)):
+            pg = ds._term_chat.read_chat_from_meta('ct-1', meta, before=bc, claude_roots=roots)
+            self.assertEqual(len(pg['events']), expected_len)
+            self.assertEqual(pg['hasMore'], expected_more)
+            self.assertEqual(pg['reset'], False)
+            self.assertEqual(pg['cursor'], '')
+            pages.insert(0, pg['events'])
+            bc = pg['beforeCursor']
+            if expected_more:
+                self.assertTrue(bc)
+            else:
+                self.assertIsNone(bc)
+
+        combined = [ev for grp in pages for ev in grp]
+        self.assertEqual(len(combined), 700)
+        self.assertEqual([ev['id'] for ev in combined], [f'u{i:04d}:0' for i in range(700)])
+
+        # Live cursor stays intact and returns only the newly appended event.
+        live = ds._term_chat.read_chat_from_meta('ct-1', meta, cursor=live_cur, claude_roots=roots)
+        self.assertEqual(live['reset'], False)
+        self.assertEqual([ev['id'] for ev in live['events']], ['u0700:0'])
+
+        # Passing a live cursor as before (or vice versa) resets instead of corrupting paging.
+        bad_dir = ds._term_chat.read_chat_from_meta('ct-1', meta, before=live_cur, claude_roots=roots)
+        self.assertEqual(bad_dir['reset'], True)
+        self.assertEqual(len(bad_dir['events']), 200)
+        self.assertEqual(bad_dir['hasMore'], True)
+
+        # Replacing the transcript file restarts the view on the next before request.
+        new_recs = [{'type': 'user', 'uuid': f'n{i:04d}', 'message': {'content': f'new-{i}'}} for i in range(5)]
+        tmp_path = tpath.with_suffix('.new')
+        tmp_path.write_text(_jsonl(new_recs), encoding='utf-8')
+        os.replace(tmp_path, tpath)
+        rep = ds._term_chat.read_chat_from_meta('ct-1', meta, before=p1['beforeCursor'], claude_roots=roots)
+        self.assertEqual(rep['reset'], True)
+        self.assertEqual([ev['id'] for ev in rep['events']], [f'n{i:04d}:0' for i in range(5)])
+        self.assertEqual(rep['hasMore'], False)
+        self.assertIsNone(rep['beforeCursor'])
+
+    def test_single_line_multi_event_before_skip_accumulates_without_gaps_or_dups(self):
+        # Bug (#4552 D1): cutting mid-line across a 500-event assistant record must track skip offset cleanly.
+        blocks = [{'type': 'text', 'text': f'b-{i}'} for i in range(500)]
+        roots, _, meta = self._claude_env('multi', [{'type': 'assistant', 'uuid': 'm1', 'message': {'content': blocks}}])
+        p1 = ds._term_chat.read_chat_from_meta('ct-1', meta, tail=True, claude_roots=roots)
+        p2 = ds._term_chat.read_chat_from_meta('ct-1', meta, before=p1['beforeCursor'], claude_roots=roots)
+        p3 = ds._term_chat.read_chat_from_meta('ct-1', meta, before=p2['beforeCursor'], claude_roots=roots)
+        self.assertEqual((len(p1['events']), len(p2['events']), len(p3['events'])), (200, 200, 100))
+        self.assertEqual((p1['hasMore'], p2['hasMore'], p3['hasMore']), (True, True, False))
+        self.assertIsNone(p3['beforeCursor'])
+        ids = [e['id'] for e in (p3['events'] + p2['events'] + p1['events'])]
+        self.assertEqual(ids, [f'm1:{i}' for i in range(500)])
+
+    def test_4mib_cap_and_before_markers_across_all_sources_and_remote(self):
+        # Bug (#4552 D4): dropping leading events at the 4 MiB cap without advancing beforeCursor caused permanent gaps.
+        cap = ds._term_chat.TERM_CHAT_MAX_BYTES
+        self.assertEqual(cap, 4 * 1024 * 1024)
+        big_pad = 'z' * (350 * 1024)
+
+        def collect_all(read_fn, expected_count):
+            cur_pg = read_fn(tail=True, before=None)
+            self.assertLessEqual(len(json.dumps(cur_pg, separators=(',', ':')).encode('utf-8')), cap)
+            all_pages = [cur_pg['events']]
+            saw_truncated = cur_pg['truncated']
+            bc = cur_pg['beforeCursor']
+            guard = 0
+            while cur_pg['hasMore']:
+                guard += 1
+                self.assertLess(guard, 40, 'paging loop did not terminate')
+                self.assertTrue(bc)
+                cur_pg = read_fn(tail=False, before=bc)
+                self.assertLessEqual(len(json.dumps(cur_pg, separators=(',', ':')).encode('utf-8')), cap)
+                self.assertEqual(cur_pg['cursor'], '')
+                self.assertEqual(cur_pg['reset'], False)
+                saw_truncated = saw_truncated or cur_pg['truncated']
+                all_pages.insert(0, cur_pg['events'])
+                bc = cur_pg['beforeCursor']
+            self.assertIsNone(bc)
+            self.assertTrue(saw_truncated, 'fixture must exercise the 4 MiB cap')
+            flat = [ev for grp in all_pages for ev in grp]
+            self.assertEqual(len(flat), expected_count)
+            self.assertEqual(len({ev['id'] for ev in flat}), expected_count)
+            return flat
+
+        # 1. Claude (20 events x 350 KB = ~7 MB > 4 MiB cap).
+        c_recs = [{'type': 'user', 'uuid': f'cl{i:02d}', 'message': {'content': f'c-{i}:{big_pad}'}} for i in range(20)]
+        c_roots, _, c_meta = self._claude_env('cap-claude', c_recs)
+        flat_c = collect_all(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-c', c_meta, tail=tail, before=before, claude_roots=c_roots), 20)
+        self.assertEqual([e['id'] for e in flat_c], [f'cl{i:02d}:0' for i in range(20)])
+
+        # 2. Codex (20 events x 350 KB + session_meta header check on before).
+        cx_root = self.tmp / 'codex'
+        cx_dir = cx_root / 'sessions' / '2026' / '12' / '30'
+        cx_dir.mkdir(parents=True)
+        cx_file = cx_dir / 'rollout-1-cx9.jsonl'
+        cx_recs = [{'type': 'session_meta', 'payload': {'id': 'cx9'}}] + [
+            {'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x-{i}:{big_pad}'}}
+            for i in range(20)
+        ]
+        cx_file.write_text(_jsonl(cx_recs), encoding='utf-8')
+        cx_meta = {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'cx9', 'transcriptPath': str(cx_file)}
+        collect_all(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-x', cx_meta, tail=tail, before=before, codex_root=cx_root), 21)
+        # Verify mismatched session_meta is still rejected on before load.
+        first_cx = ds._term_chat.read_chat_from_meta('ct-x', cx_meta, tail=True, codex_root=cx_root)
+        bad_cx = dict(cx_meta, agentSessionId='wrong')
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            ds._term_chat.read_chat_from_meta('ct-x', bad_cx, before=first_cx['beforeCursor'], codex_root=cx_root)
+
+        # 3. OpenCode (SQLite WAL readonly, 20 events x 350 KB).
+        oc_root = self.tmp / 'opencode'
+        oc_root.mkdir()
+        _make_opencode_db(oc_root / 'opencode.db', 'ses-cap', 20, pad=':' + big_pad)
+        oc_meta = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-cap'}
+        flat_oc = collect_all(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-o', oc_meta, tail=tail, before=before, opencode_root=oc_root), 20)
+        self.assertEqual([e['id'] for e in flat_oc], [f'm{i:04d}:0' for i in range(20)])
+
+        # 4. Antigravity (20 events x 350 KB).
+        ag_root = self.tmp / 'agy'
+        ag_dir = ag_root / 'brain' / 'ag9' / '.system_generated' / 'logs'
+        ag_dir.mkdir(parents=True)
+        ag_file = ag_dir / 'transcript.jsonl'
+        ag_recs = [{'step_type': 'agent_response', 'step_index': i, 'content': f'a-{i}:{big_pad}'} for i in range(20)]
+        ag_file.write_text(_jsonl(ag_recs), encoding='utf-8')
+        ag_meta = {'paneId': '%4', 'kind': 'lane-research', 'cli': 'antigravity', 'agentSessionId': 'ag9'}
+        flat_ag = collect_all(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-a', ag_meta, tail=tail, before=before, agy_roots=[str(ag_root)]), 20)
+        self.assertEqual([e['id'] for e in flat_ag], [f'agy:{i}:0' for i in range(20)])
+
+        # 5. Foreman (20 events x 350 KB, including paired request/result).
+        fm_dir = self.tmp / 'foreman'
+        fm_dir.mkdir()
+        fm_rows = [
+            {'seq': i + 1, 'kind': 'owner' if i % 2 == 0 else 'reply', 'turn': i + 1, 'mark': 'm1',
+             'data': {'text': f'f-{i}:{big_pad}'}}
+            for i in range(20)
+        ]
+        (fm_dir / 'turns.jsonl').write_text(_jsonl(fm_rows), encoding='utf-8')
+        fm_meta = {'paneId': '%5', 'kind': 'foreman', 'cli': 'codex', 'agentSessionId': 'm1',
+                   'foremanDir': str(fm_dir), 'foremanCli': 'codex'}
+        flat_fm = collect_all(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-f', fm_meta, tail=tail, before=before, foreman_roots=[str(fm_dir)]), 20)
+        self.assertEqual([e['id'] for e in flat_fm], [f'fm:{i + 1}' for i in range(20)])
+
+        # 6. Remote host (_remote_main + term_host_capture_chat forwarding before & enforcing 4 MiB cap).
+        norm_path = os.path.join(dh.ROOT, '.claude', 'scripts', 'dashboard_server_term_chat_norm.py')
+        pane_line = f'%5\tforeman\trepo\tcodex\tm1\t\t{fm_dir}\tcodex\tm1\t/tmp\t0'
+        r1 = subprocess.run(
+            [sys.executable, '-IS', norm_path, pane_line,
+             json.dumps({'sessionId': 'host-ct-f', 'tail': True, 'foremanRoots': [str(fm_dir)]})],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertLessEqual(len(r1.stdout.encode('utf-8')), cap)
+        r1_json = json.loads(r1.stdout)
+        self.assertEqual((r1_json['truncated'], r1_json['hasMore']), (True, True))
+        self.assertTrue(r1_json['beforeCursor'])
+
+        p_trailer = '\n\x1e\n' + json.dumps({'pmeta': 'idle\t\t100\t100\tcodex\t0\t', 'screen': None, 'now': 105, 'kind': 'foreman'})
+        r2 = subprocess.run(
+            [sys.executable, '-IS', norm_path, pane_line,
+             json.dumps({'sessionId': 'host-ct-f', 'before': r1_json['beforeCursor'], 'foremanRoots': [str(fm_dir)]})],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertLessEqual(len(r2.stdout.encode('utf-8')), cap)
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[str(fm_dir)]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh',
+                                  return_value=subprocess.CompletedProcess(['ssh'], 0, r2.stdout + p_trailer, '')) as run_ssh:
+            got = ds._term_host.term_host_capture_chat('host-ct-f', before=r1_json['beforeCursor'])
+        self.assertIn(r1_json['beforeCursor'], run_ssh.call_args.args[0][-1])
+        self.assertEqual((got['reset'], got['cursor']), (False, ''))
+        self.assertTrue(got['events'])
+
+    def test_opencode_and_foreman_event_paging_without_cap(self):
+        # Bug (#4552 D1/D4): OpenCode and Foreman must page 250 events into 200 + 50 with no gaps/duplicates.
+        oc_root = self.tmp / 'oc-250'
+        oc_root.mkdir()
+        _make_opencode_db(oc_root / 'opencode.db', 'ses-250', 250)
+        oc_meta = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-250'}
+        o1 = ds._term_chat.read_chat_from_meta('ct-o', oc_meta, tail=True, opencode_root=oc_root)
+        o2 = ds._term_chat.read_chat_from_meta('ct-o', oc_meta, before=o1['beforeCursor'], opencode_root=oc_root)
+        self.assertEqual((len(o1['events']), o1['hasMore'], len(o2['events']), o2['hasMore']), (200, True, 50, False))
+        self.assertEqual([e['id'] for e in (o2['events'] + o1['events'])], [f'm{i:04d}:0' for i in range(250)])
+
+        # Foreman paired request/result split across page boundary must still stay complete when merged.
+        fm_dir = self.tmp / 'fm-250'
+        fm_dir.mkdir()
+        rows = [{'seq': i, 'kind': 'owner', 'turn': i, 'mark': 'm1', 'data': {'text': f'o-{i}'}} for i in range(1, 50)]
+        rows.append({'seq': 50, 'kind': 'request', 'turn': 50, 'mark': 'm1', 'data': {'act': 'status'}})
+        rows.append({'seq': 51, 'kind': 'result', 'turn': 50, 'mark': 'm1', 'data': {'call': 50, 'ok': True}})
+        rows.extend({'seq': i, 'kind': 'reply', 'turn': i, 'mark': 'm1', 'data': {'text': f'r-{i}'}} for i in range(52, 252))
+        (fm_dir / 'turns.jsonl').write_text(_jsonl(rows), encoding='utf-8')
+        fm_meta = {'paneId': '%5', 'kind': 'foreman', 'cli': 'codex', 'agentSessionId': 'm1',
+                   'foremanDir': str(fm_dir), 'foremanCli': 'codex'}
+        f1 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, tail=True, foreman_roots=[str(fm_dir)])
+        f2 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, before=f1['beforeCursor'], foreman_roots=[str(fm_dir)])
+        self.assertEqual((len(f1['events']), f1['hasMore'], f2['hasMore']), (200, True, False))
+        self.assertIsNone(f2['beforeCursor'])
+        # f2 holds request(50) + result(51) as one paired tool event or f1 holds it; never lost.
+        all_ids = [e['id'] for e in (f2['events'] + f1['events'])]
+        self.assertIn('fm:call:50', all_ids)
+        self.assertEqual(len(all_ids), len(set(all_ids)))
+
+    def test_chat_error_reason_headers_distinguish_missing_transcript_and_shell(self):
+        # Bug (#4552 D5): raw FileNotFoundError and shell refusals lacked structured headers to separate them
+        # from terminal session not found errors.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+
+        agy_line = '%4\tlane-research\trepo\tantigravity\tag-missing\t\t\t\t\t/tmp\t0'
+        with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(agy_line + '\n')), \
+                mock.patch.object(ds._term_chat_norm, '_find_agy_transcript', return_value=None):
+            r_miss = dh.get('/api/terms/ct-agy/chat?tail=1', jar)
+        self.assertEqual(r_miss.status, 404)
+        self.assertEqual(r_miss.headers.get('X-Chat-Error-Reason'), 'no-transcript')
+
+        sh_line = '%6\tshell-local\trepo\tshell-local\t\t\t\t\t\t/tmp\t0'
+        with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(sh_line + '\n')):
+            r_sh = dh.get('/api/terms/ct-sh/chat?tail=1', jar)
+        self.assertEqual(r_sh.status, 400)
+        self.assertEqual(r_sh.headers.get('X-Chat-Error-Reason'), 'chat-unsupported')
+
+        # Bug (#4552 E5): remote shell's unsupported chat error mapped to bad-transcript instead of chat-unsupported.
+        rem_err = json.dumps({'error': 'invalid', 'message': 'chat transcript is not supported for this session'})
+        p_trailer = '\n\x1e\n' + json.dumps({'pmeta': 'idle\t\t100\t100\t\t0\t', 'screen': None, 'now': 105, 'kind': 'shell-local'})
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh',
+                                  return_value=subprocess.CompletedProcess(['ssh'], 0, rem_err + p_trailer, '')):
+            r_rem_sh = dh.get('/api/terms/host-ct-sh/chat?tail=1', jar)
+        self.assertEqual(r_rem_sh.status, 400)
+        self.assertEqual(r_rem_sh.headers.get('X-Chat-Error-Reason'), 'chat-unsupported')
+
+        with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux('')):
+            r_nosess = dh.get('/api/terms/ct-gone/chat?tail=1', jar)
+        self.assertEqual(r_nosess.status, 404)
+        self.assertIsNone(r_nosess.headers.get('X-Chat-Error-Reason'))
+
+    def test_parallel_tool_results_survive_page_boundary_across_sources(self):
+        # Bug (#4552 E2): cutting at events[cut_idx]'s creating line or seq dropped tool results written on later lines.
+        # 1. Claude same-line parallel tool_use blocks (c1, c2) with both tool_results on line 2.
+        same_line_recs = [
+            {'type': 'assistant', 'uuid': 'a1', 'message': {'content': [
+                {'type': 'tool_use', 'id': 'c1', 'name': 'bash', 'input': {'cmd': 'one'}},
+                {'type': 'tool_use', 'id': 'c2', 'name': 'bash', 'input': {'cmd': 'two'}},
+            ]}},
+            {'type': 'user', 'uuid': 'u1', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'out-1'},
+                {'type': 'tool_result', 'tool_use_id': 'c2', 'content': 'out-2'},
+            ]}},
+        ] + [{'type': 'user', 'uuid': f'n{i:03d}', 'message': {'content': f'm-{i}'}} for i in range(199)]
+        c_roots1, _, c_meta1 = self._claude_env('par-same', same_line_recs)
+        p1 = ds._term_chat.read_chat_from_meta('ct-1', c_meta1, tail=True, claude_roots=c_roots1)
+        p2 = ds._term_chat.read_chat_from_meta('ct-1', c_meta1, before=p1['beforeCursor'], claude_roots=c_roots1)
+        self.assertEqual(([e['id'] for e in p2['events']], p2['hasMore']), (['tool:c1'], False))
+        self.assertEqual((p2['events'][0]['status'], p2['events'][0]['output']), ('ok', 'out-1'))
+        self.assertEqual((p1['events'][0]['id'], p1['events'][0]['status'], p1['events'][0]['output']), ('tool:c2', 'ok', 'out-2'))
+
+        # 2. Claude separate-line tool_use (c1, c2) followed by separate-line tool_results.
+        sep_recs = [
+            {'type': 'assistant', 'uuid': 'a1', 'message': {'content': [{'type': 'tool_use', 'id': 'c1', 'name': 'bash', 'input': {}}]}},
+            {'type': 'assistant', 'uuid': 'a2', 'message': {'content': [{'type': 'tool_use', 'id': 'c2', 'name': 'bash', 'input': {}}]}},
+            {'type': 'user', 'uuid': 'u1', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'sep-1'}]}},
+            {'type': 'user', 'uuid': 'u2', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'c2', 'content': 'sep-2'}]}},
+        ] + [{'type': 'user', 'uuid': f'n{i:03d}', 'message': {'content': f'm-{i}'}} for i in range(199)]
+        c_roots2, _, c_meta2 = self._claude_env('par-sep', sep_recs)
+        p1 = ds._term_chat.read_chat_from_meta('ct-1', c_meta2, tail=True, claude_roots=c_roots2)
+        p2 = ds._term_chat.read_chat_from_meta('ct-1', c_meta2, before=p1['beforeCursor'], claude_roots=c_roots2)
+        self.assertEqual(([e['id'] for e in p2['events']], p2['hasMore']), (['tool:c1'], False))
+        self.assertEqual((p2['events'][0]['status'], p2['events'][0]['output']), ('ok', 'sep-1'))
+
+        # 3. Codex separate-line function_call (c1, c2) + function_call_output (c1, c2).
+        cx_root = self.tmp / 'par-codex'
+        cx_dir = cx_root / 'sessions' / '2026' / '12' / '30'
+        cx_dir.mkdir(parents=True)
+        cx_file = cx_dir / 'rollout-1-cxp.jsonl'
+        cx_recs = [
+            {'type': 'response_item', 'payload': {'type': 'function_call', 'call_id': 'xc1', 'name': 'sh', 'arguments': '{}'}},
+            {'type': 'response_item', 'payload': {'type': 'function_call', 'call_id': 'xc2', 'name': 'sh', 'arguments': '{}'}},
+            {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'xc1', 'output': 'cx-out-1'}},
+            {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'xc2', 'output': 'cx-out-2'}},
+        ] + [{'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x-{i}'}} for i in range(199)]
+        cx_file.write_text(_jsonl(cx_recs), encoding='utf-8')
+        cx_meta = {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'cxp', 'transcriptPath': str(cx_file)}
+        p1 = ds._term_chat.read_chat_from_meta('ct-x', cx_meta, tail=True, codex_root=cx_root)
+        p2 = ds._term_chat.read_chat_from_meta('ct-x', cx_meta, before=p1['beforeCursor'], codex_root=cx_root)
+        self.assertEqual(([e['id'] for e in p2['events']], p2['hasMore']), (['tool:xc1'], False))
+        self.assertEqual((p2['events'][0]['status'], p2['events'][0]['output']), ('ok', 'cx-out-1'))
+
+        # 4. Antigravity separate-line tool_call (c1, c2) + tool_result (c1, c2).
+        ag_root = self.tmp / 'par-agy'
+        ag_dir = ag_root / 'brain' / 'agp' / '.system_generated' / 'logs'
+        ag_dir.mkdir(parents=True)
+        ag_file = ag_dir / 'transcript.jsonl'
+        ag_recs = [
+            {'step_type': 'tool_call', 'step_index': 1, 'id': 'ac1', 'name': 'run', 'args': {}},
+            {'step_type': 'tool_call', 'step_index': 2, 'id': 'ac2', 'name': 'run', 'args': {}},
+            {'step_type': 'tool_result', 'step_index': 3, 'call_id': 'ac1', 'output': 'ag-out-1'},
+            {'step_type': 'tool_result', 'step_index': 4, 'call_id': 'ac2', 'output': 'ag-out-2'},
+        ] + [{'step_type': 'agent_response', 'step_index': 5 + i, 'content': f'a-{i}'} for i in range(199)]
+        ag_file.write_text(_jsonl(ag_recs), encoding='utf-8')
+        ag_meta = {'paneId': '%4', 'kind': 'lane-research', 'cli': 'antigravity', 'agentSessionId': 'agp'}
+        p1 = ds._term_chat.read_chat_from_meta('ct-a', ag_meta, tail=True, agy_roots=[str(ag_root)])
+        p2 = ds._term_chat.read_chat_from_meta('ct-a', ag_meta, before=p1['beforeCursor'], agy_roots=[str(ag_root)])
+        self.assertEqual(([e['id'] for e in p2['events']], p2['hasMore']), (['tool:ac1'], False))
+        self.assertEqual((p2['events'][0]['status'], p2['events'][0]['output']), ('ok', 'ag-out-1'))
+
+        # 5. Foreman separate-seq request (1, 2) + result (3, 4).
+        fm_dir = self.tmp / 'par-fm'
+        fm_dir.mkdir()
+        fm_rows = [
+            {'seq': 1, 'kind': 'request', 'turn': 1, 'mark': 'm1', 'data': {'act': 'one'}},
+            {'seq': 2, 'kind': 'request', 'turn': 1, 'mark': 'm1', 'data': {'act': 'two'}},
+            {'seq': 3, 'kind': 'result', 'turn': 1, 'mark': 'm1', 'data': {'call': 1, 'val': 'fm-1'}},
+            {'seq': 4, 'kind': 'result', 'turn': 1, 'mark': 'm1', 'data': {'call': 2, 'val': 'fm-2'}},
+        ] + [{'seq': 5 + i, 'kind': 'reply', 'turn': 5 + i, 'mark': 'm1', 'data': {'text': f'r-{i}'}} for i in range(199)]
+        (fm_dir / 'turns.jsonl').write_text(_jsonl(fm_rows), encoding='utf-8')
+        fm_meta = {'paneId': '%5', 'kind': 'foreman', 'cli': 'codex', 'agentSessionId': 'm1',
+                   'foremanDir': str(fm_dir), 'foremanCli': 'codex'}
+        p1 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, tail=True, foreman_roots=[str(fm_dir)])
+        p2 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, before=p1['beforeCursor'], foreman_roots=[str(fm_dir)])
+        self.assertEqual(([e['id'] for e in p2['events']], p2['hasMore']), (['fm:call:1'], False))
+        self.assertEqual(p2['events'][0]['status'], 'ok')
+        self.assertIn('fm-1', p2['events'][0]['output'])
+
+    def test_oversized_non_image_record_stays_in_offset_order_without_duplicates(self):
+        # Bug (#4552 E3): appending over_evs at the end of events duplicated oversized notices across page boundaries.
+        big = 'y' * (ds._term_chat.TERM_CHAT_MAX_LINE_BYTES + 1024)
+
+        def check_source(read_fn):
+            p1 = read_fn(tail=True, before=None)
+            p2 = read_fn(tail=False, before=p1['beforeCursor'])
+            self.assertEqual((len(p1['events']), len(p2['events'])), (200, 50))
+            self.assertEqual((p1['hasMore'], p2['hasMore']), (True, False))
+            self.assertEqual(p1['events'][0]['metaType'], 'oversized')
+            over_id = p1['events'][0]['id']
+            combined = p2['events'] + p1['events']
+            ids = [e['id'] for e in combined]
+            self.assertEqual(ids.count(over_id), 1)
+            self.assertEqual(len(ids), len(set(ids)))
+
+        c_recs = [{'type': 'user', 'uuid': f'u{i:03d}', 'message': {'content': f'm-{i}'}} for i in range(50)]
+        c_recs.append({'type': 'user', 'uuid': 'big', 'message': {'content': big}})
+        c_recs.extend({'type': 'user', 'uuid': f'u{i:03d}', 'message': {'content': f'm-{i}'}} for i in range(51, 250))
+        c_roots, _, c_meta = self._claude_env('over-claude', c_recs)
+        check_source(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-c', c_meta, tail=tail, before=before, claude_roots=c_roots))
+
+        cx_root = self.tmp / 'over-codex'
+        cx_dir = cx_root / 'sessions' / '2026' / '12' / '30'
+        cx_dir.mkdir(parents=True)
+        cx_file = cx_dir / 'rollout-1-cxo.jsonl'
+        cx_recs = [{'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x-{i}'}} for i in range(50)]
+        cx_recs.append({'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': big}})
+        cx_recs.extend({'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x-{i}'}} for i in range(51, 250))
+        cx_file.write_text(_jsonl(cx_recs), encoding='utf-8')
+        cx_meta = {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'cxo', 'transcriptPath': str(cx_file)}
+        check_source(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-x', cx_meta, tail=tail, before=before, codex_root=cx_root))
+
+        ag_root = self.tmp / 'over-agy'
+        ag_dir = ag_root / 'brain' / 'ago' / '.system_generated' / 'logs'
+        ag_dir.mkdir(parents=True)
+        ag_file = ag_dir / 'transcript.jsonl'
+        ag_recs = [{'step_type': 'agent_response', 'step_index': i, 'content': f'a-{i}'} for i in range(50)]
+        ag_recs.append({'step_type': 'agent_response', 'step_index': 50, 'content': big})
+        ag_recs.extend({'step_type': 'agent_response', 'step_index': i, 'content': f'a-{i}'} for i in range(51, 250))
+        ag_file.write_text(_jsonl(ag_recs), encoding='utf-8')
+        ag_meta = {'paneId': '%4', 'kind': 'lane-research', 'cli': 'antigravity', 'agentSessionId': 'ago'}
+        check_source(lambda tail, before: ds._term_chat.read_chat_from_meta(
+            'ct-a', ag_meta, tail=tail, before=before, agy_roots=[str(ag_root)]))
+
+    def test_before_cutoff_preserves_skip_when_last_end_shortens(self):
+        # Bug (F1 follow-up of #4552): _before_cutoff() dropped prev_skip when first_start < last_end < prev_end,
+        # duplicating previously paged events and reverting completed tools to pending (and naive k_kept + prev_skip
+        # would over-skip when only part of the previously trimmed events precede last_end).
+        # 1. Foreman proof input: all 200 trimmed events (fm:202..fm:401) have seq < last_end (403).
+        fm_dir = self.tmp / 'f1-fm'
+        fm_dir.mkdir()
+        fm_rows = [
+            {'seq': 1, 'kind': 'request', 'turn': 1, 'mark': 'm1', 'data': {'act': 'one'}},
+            {'seq': 2, 'kind': 'request', 'turn': 1, 'mark': 'm1', 'data': {'act': 'two'}},
+        ] + [
+            {'seq': s, 'kind': 'reply', 'turn': s, 'mark': 'm1', 'data': {'text': f'r-{s}'}}
+            for s in range(3, 402)
+        ] + [
+            {'seq': 402, 'kind': 'result', 'turn': 402, 'mark': 'm1', 'data': {'call': 1, 'val': 'fm-1'}},
+            {'seq': 403, 'kind': 'result', 'turn': 403, 'mark': 'm1', 'data': {'call': 2, 'val': 'fm-2'}},
+        ]
+        (fm_dir / 'turns.jsonl').write_text(_jsonl(fm_rows), encoding='utf-8')
+        fm_meta = {'paneId': '%5', 'kind': 'foreman', 'cli': 'codex', 'agentSessionId': 'm1',
+                   'foremanDir': str(fm_dir), 'foremanCli': 'codex'}
+        p1 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, tail=True, foreman_roots=[str(fm_dir)])
+        p2 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, before=p1['beforeCursor'], foreman_roots=[str(fm_dir)])
+        p3 = ds._term_chat.read_chat_from_meta('ct-f', fm_meta, before=p2['beforeCursor'], foreman_roots=[str(fm_dir)])
+        self.assertEqual((len(p1['events']), len(p2['events']), len(p3['events'])), (200, 200, 1))
+        self.assertEqual((p1['hasMore'], p2['hasMore'], p3['hasMore']), (True, True, False))
+        self.assertIsNone(p3['beforeCursor'])
+        combined = p3['events'] + p2['events'] + p1['events']
+        self.assertEqual(
+            [e['id'] for e in combined],
+            ['fm:call:1', 'fm:call:2'] + [f'fm:{s}' for s in range(3, 402)],
+        )
+        self.assertEqual((p3['events'][0]['status'], p2['events'][0]['status']), ('ok', 'ok'))
+
+        # 2. Claude 6-line proof input: line 1 c1, line 2 c2, line 3 200 text blocks, line 4 199 text blocks,
+        # line 5 result c1, line 6 result c2.
+        c_recs = [
+            {'type': 'assistant', 'uuid': 'a1', 'message': {'content': [{'type': 'tool_use', 'id': 'c1', 'name': 'bash', 'input': {}}]}},
+            {'type': 'assistant', 'uuid': 'a2', 'message': {'content': [{'type': 'tool_use', 'id': 'c2', 'name': 'bash', 'input': {}}]}},
+            {'type': 'assistant', 'uuid': 't3', 'message': {'content': [{'type': 'text', 'text': f'b3-{i}'} for i in range(200)]}},
+            {'type': 'assistant', 'uuid': 't4', 'message': {'content': [{'type': 'text', 'text': f'b4-{i}'} for i in range(199)]}},
+            {'type': 'user', 'uuid': 'r1', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'c1', 'content': 'out-1'}]}},
+            {'type': 'user', 'uuid': 'r2', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'c2', 'content': 'out-2'}]}},
+        ]
+        c_roots, _, c_meta = self._claude_env('f1-claude', c_recs)
+        cp1 = ds._term_chat.read_chat_from_meta('ct-c', c_meta, tail=True, claude_roots=c_roots)
+        cp2 = ds._term_chat.read_chat_from_meta('ct-c', c_meta, before=cp1['beforeCursor'], claude_roots=c_roots)
+        cp3 = ds._term_chat.read_chat_from_meta('ct-c', c_meta, before=cp2['beforeCursor'], claude_roots=c_roots)
+        self.assertEqual((len(cp1['events']), len(cp2['events']), len(cp3['events'])), (200, 200, 1))
+        self.assertEqual((cp1['hasMore'], cp2['hasMore'], cp3['hasMore']), (True, True, False))
+        self.assertIsNone(cp3['beforeCursor'])
+        c_combined = cp3['events'] + cp2['events'] + cp1['events']
+        expected_c = ['tool:c1', 'tool:c2'] + [f't3:{i}' for i in range(200)] + [f't4:{i}' for i in range(199)]
+        self.assertEqual([e['id'] for e in c_combined], expected_c)
+        self.assertEqual((cp3['events'][0]['status'], cp2['events'][0]['status']), ('ok', 'ok'))
+
+        # 3. Partial-overlap Foreman input: only 50 of 200 trimmed events have seq < last_end (253).
+        fm_part_dir = self.tmp / 'f1-fm-part'
+        fm_part_dir.mkdir()
+        fm_part_rows = [
+            {'seq': 1, 'kind': 'request', 'turn': 1, 'mark': 'm1', 'data': {'act': 'one'}},
+            {'seq': 2, 'kind': 'request', 'turn': 1, 'mark': 'm1', 'data': {'act': 'two'}},
+        ] + [
+            {'seq': s, 'kind': 'reply', 'turn': s, 'mark': 'm1', 'data': {'text': f'r-{s}'}}
+            for s in range(3, 252)
+        ] + [
+            {'seq': 252, 'kind': 'result', 'turn': 252, 'mark': 'm1', 'data': {'call': 1, 'val': 'fm-1'}},
+        ] + [
+            {'seq': s, 'kind': 'reply', 'turn': s, 'mark': 'm1', 'data': {'text': f'r-{s}'}}
+            for s in range(253, 403)
+        ] + [
+            {'seq': 403, 'kind': 'result', 'turn': 403, 'mark': 'm1', 'data': {'call': 2, 'val': 'fm-2'}},
+        ]
+        (fm_part_dir / 'turns.jsonl').write_text(_jsonl(fm_part_rows), encoding='utf-8')
+        fm_part_meta = {'paneId': '%5', 'kind': 'foreman', 'cli': 'codex', 'agentSessionId': 'm1',
+                        'foremanDir': str(fm_part_dir), 'foremanCli': 'codex'}
+        pp1 = ds._term_chat.read_chat_from_meta('ct-fp', fm_part_meta, tail=True, foreman_roots=[str(fm_part_dir)])
+        pp2 = ds._term_chat.read_chat_from_meta('ct-fp', fm_part_meta, before=pp1['beforeCursor'], foreman_roots=[str(fm_part_dir)])
+        pp3 = ds._term_chat.read_chat_from_meta('ct-fp', fm_part_meta, before=pp2['beforeCursor'], foreman_roots=[str(fm_part_dir)])
+        self.assertEqual((len(pp1['events']), len(pp2['events']), len(pp3['events'])), (200, 200, 1))
+        self.assertEqual((pp1['hasMore'], pp2['hasMore'], pp3['hasMore']), (True, True, False))
+        self.assertIsNone(pp3['beforeCursor'])
+        pp_combined = pp3['events'] + pp2['events'] + pp1['events']
+        expected_pp = (
+            ['fm:call:1', 'fm:call:2']
+            + [f'fm:{s}' for s in range(3, 252)]
+            + [f'fm:{s}' for s in range(253, 403)]
+        )
+        self.assertEqual([e['id'] for e in pp_combined], expected_pp)
+        self.assertEqual((pp3['events'][0]['status'], pp2['events'][0]['status']), ('ok', 'ok'))
+
+    def test_codex_duplicate_text_image_tracks_origin_across_cutoff(self):
+        # Bug (F2 follow-up of #4552): _normalize_codex() continued before _mark_new_origins() after appending an
+        # image event in the duplicate-text branch, causing KeyError in _before_cutoff().
+        cx_root = self.tmp / 'f2-codex'
+        cx_dir = cx_root / 'sessions' / '2026' / '12' / '30'
+        cx_dir.mkdir(parents=True)
+        cx_file = cx_dir / 'rollout-1-cxf2.jsonl'
+        cx_recs = [
+            {'type': 'response_item', 'payload': {'type': 'function_call', 'call_id': 'xc1', 'name': 'sh', 'arguments': '{}'}},
+            {'type': 'response_item', 'payload': {'type': 'function_call', 'call_id': 'xc2', 'name': 'sh', 'arguments': '{}'}},
+            {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'xc1', 'output': 'cx-out-1'}},
+            {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'xc2', 'output': 'cx-out-2'}},
+        ] + [
+            {'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'msg-{i}'}}
+            for i in range(197)
+        ] + [
+            {'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': 'final'}},
+            {'type': 'response_item', 'payload': {
+                'type': 'message', 'role': 'assistant',
+                'content': [
+                    {'type': 'text', 'text': 'final'},
+                    {'type': 'input_image', 'image_url': 'data:image/png;base64,iVBORw0KGgo='},
+                ],
+            }},
+        ]
+        cx_file.write_text(_jsonl(cx_recs), encoding='utf-8')
+        cx_meta = {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'cxf2', 'transcriptPath': str(cx_file)}
+        p1 = ds._term_chat.read_chat_from_meta('ct-x', cx_meta, tail=True, codex_root=cx_root)
+        p2 = ds._term_chat.read_chat_from_meta('ct-x', cx_meta, before=p1['beforeCursor'], codex_root=cx_root)
+        self.assertEqual((len(p1['events']), len(p2['events'])), (200, 1))
+        self.assertEqual((p1['hasMore'], p2['hasMore']), (True, False))
+        self.assertIsNone(p2['beforeCursor'])
+        self.assertTrue(p1['events'][-1]['id'].startswith('codex:mi:'))
+        self.assertEqual(len(p1['events'][-1]['images']), 1)
+        self.assertEqual((p2['events'][0]['id'], p2['events'][0]['status']), ('tool:xc1', 'ok'))
+        self.assertEqual((p1['events'][0]['id'], p1['events'][0]['status']), ('tool:xc2', 'ok'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -17,13 +17,6 @@
     return Boolean(session && session.chatSupported === true);
   }
 
-  function cliKeyFor(session) {
-    if (!session) return '';
-    if (session.kind === 'foreman' && session.cli && session.cli !== 'claude') return 'foreman';
-    const cli = typeof session.cli === 'string' ? session.cli.trim().toLowerCase() : '';
-    return cli || '';
-  }
-
   function parseViewParam(search) {
     const raw = (new URLSearchParams(search || '').get('view') || '').trim().toLowerCase();
     return raw === 'chat' || raw === 'terminal' ? raw : null;
@@ -34,10 +27,6 @@
     const view = parseViewParam(search);
     if (view) return view;
     const p = prefs || window.CT_TERM_PREFS.readPrefs(window);
-    const cli = cliKeyFor(session);
-    if (cli && p.chatByCli && Object.prototype.hasOwnProperty.call(p.chatByCli, cli)) {
-      return p.chatByCli[cli] === 'chat' ? 'chat' : 'terminal';
-    }
     return p.viewMode === 'chat' ? 'chat' : 'terminal';
   }
 
@@ -64,14 +53,42 @@
         const nextRev = Number.isFinite(ev.rev) ? ev.rev : 0;
         if (nextRev >= prevRev) {
           if (ev.kind === 'tool' && prev.kind === 'tool') {
-            list[idx] = Object.assign({}, prev, ev, {
+            const startTs = prev.ts || ev.ts;
+            let durationSec = Number.isFinite(ev.durationSec) && ev.durationSec >= 0 ? ev.durationSec
+              : (Number.isFinite(prev.durationSec) && prev.durationSec >= 0 ? prev.durationSec : undefined);
+            const finishedNow = prev.status === 'pending' && (ev.status === 'ok' || ev.status === 'error');
+            if (durationSec === undefined && finishedNow && prev.ts && ev.ts) {
+              const t0 = Date.parse(prev.ts);
+              const t1 = Date.parse(ev.ts);
+              if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
+                durationSec = Math.round(t1 - t0) / 1000;
+              }
+            }
+            const merged = Object.assign({}, prev, ev, {
               tool: ev.tool || prev.tool || '',
               input: ev.input !== null && ev.input !== undefined ? ev.input : prev.input,
               callId: ev.callId || prev.callId,
-              ts: ev.ts || prev.ts,
+              ts: startTs,
               output: ev.output !== null && ev.output !== undefined ? ev.output : prev.output,
               text: typeof ev.output === 'string' ? ev.output : (ev.text || prev.text || ''),
             });
+            const prevImgs = Array.isArray(prev.images) ? prev.images : [];
+            const nextImgs = Array.isArray(ev.images) ? ev.images : [];
+            if (prevImgs.length || nextImgs.length) {
+              const seen = new Set();
+              const combined = [];
+              for (const im of [...prevImgs, ...nextImgs]) {
+                if (!im || typeof im !== 'object') continue;
+                const key = im.ref ? `r:${im.ref}` : `p:${im.path || ''}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                combined.push(im);
+              }
+              merged.images = combined;
+            }
+            if (durationSec !== undefined) merged.durationSec = durationSec;
+            else delete merged.durationSec;
+            list[idx] = merged;
           } else {
             list[idx] = ev;
           }
@@ -89,8 +106,13 @@
       viewToggle: byId('view-toggle'),
       mobileViewToggle: byId('mobile-view-toggle'),
       chatLightbox: byId('chat-lightbox'),
+      chatLightboxBody: byId('chat-lightbox-body'),
       chatLightboxImg: byId('chat-lightbox-img'),
+      chatLightboxDiagram: byId('chat-lightbox-diagram'),
       chatLightboxCaption: byId('chat-lightbox-caption'),
+      chatLightboxCount: byId('chat-lightbox-count'),
+      chatLightboxPrev: byId('chat-lightbox-prev'),
+      chatLightboxNext: byId('chat-lightbox-next'),
       chatLightboxClose: byId('chat-lightbox-close'),
     };
   }
@@ -127,7 +149,8 @@
 
   function createTermChat(deps) {
     const { els, state, actions } = deps;
-    let lightboxOpener = null;
+    const lightbox = window.DASH_TERM_CHAT_LIGHTBOX.createChatLightbox({ els, actions });
+    const { openLightbox, closeLightbox } = lightbox;
 
     function sessionOf(id) {
       return state.sessions.find((s) => s.id === id) || null;
@@ -168,8 +191,9 @@
 
     function syncTailFollowUi(entry) {
       const chat = entry && entry.chat;
-      if (!chat || !chat.latestBtn) return;
-      chat.latestBtn.hidden = chat.tailFollow;
+      if (!chat) return;
+      if (chat.stream) chat.stream.dataset.tailFollow = chat.tailFollow ? '1' : '0';
+      if (chat.latestBtn) chat.latestBtn.hidden = chat.tailFollow;
     }
 
     function scrollToBottom(entry) {
@@ -193,6 +217,10 @@
       }
       chat.lastScrollTop = st;
       syncTailFollowUi(entry);
+      if (chat.loadedOnce && chat.hasMore && chat.beforeCursor && !chat.olderLoading && !chat.olderError
+          && st <= chat.stream.clientHeight) {
+        loadOlder(entry);
+      }
     }
 
     function refreshSoon(entry) {
@@ -231,34 +259,10 @@
         }
       },
       onAfterSend: (entry) => refreshSoon(entry),
+      onInputResize: (entry) => {
+        if (entry && entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+      },
     }) : null;
-
-    function openLightbox({ src, alt, opener }) {
-      if (!els.chatLightbox || !els.chatLightboxImg) return;
-      lightboxOpener = opener || document.activeElement;
-      els.chatLightboxImg.src = src;
-      els.chatLightboxImg.alt = alt || '';
-      if (els.chatLightboxCaption) els.chatLightboxCaption.textContent = alt || '';
-      els.chatLightbox.hidden = false;
-      if (els.chatLightboxClose && typeof actions.focusQuiet === 'function') {
-        actions.focusQuiet(els.chatLightboxClose);
-      }
-    }
-
-    function closeLightbox(restoreFocus) {
-      if (!els.chatLightbox || els.chatLightbox.hidden) return false;
-      els.chatLightbox.hidden = true;
-      if (els.chatLightboxImg) {
-        els.chatLightboxImg.removeAttribute('src');
-        els.chatLightboxImg.alt = '';
-      }
-      const opener = lightboxOpener;
-      lightboxOpener = null;
-      if (restoreFocus && opener && opener.isConnected && typeof actions.focusQuiet === 'function') {
-        actions.focusQuiet(opener);
-      }
-      return true;
-    }
 
     function ensureChatDom(entry) {
       if (!entry || entry.chat) return entry ? entry.chat : null;
@@ -295,6 +299,13 @@
         latestBtn,
         events: [],
         cursor: null,
+        hasMore: null,
+        beforeCursor: null,
+        olderLoading: false,
+        olderError: false,
+        olderSeq: 0,
+        olderPromise: null,
+        emptyReason: null,
         pollTimer: null,
         pollSeq: 0,
         pollInFlight: false,
@@ -303,10 +314,15 @@
         tailFollow: true,
         lastScrollTop: 0,
         programmaticScroll: false,
+        openFolds: new Set(),
         promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
+      syncTailFollowUi(entry);
       stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
+      stream._chatOnDiagramLoad = () => {
+        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+      };
       // img load events do not bubble, so capture phase is required to keep tail-follow pinned.
       stream.addEventListener('load', (ev) => {
         if (ev.target && ev.target.tagName === 'IMG' && entry.chat && entry.chat.tailFollow) {
@@ -336,24 +352,82 @@
       return seg;
     }
 
-    function renderChat(entry) {
+    function collectOpenFolds(chat) {
+      const keys = new Set();
+      for (const el of chat.stream.querySelectorAll('details[open]')) {
+        const key = el.dataset.runKey || el.dataset.stepId || el.dataset.foldKey;
+        if (key) keys.add(key);
+      }
+      chat.openFolds = keys;
+      return keys;
+    }
+
+    function chatRunApi() {
+      return window.DASH_TERM_CHAT_RUN;
+    }
+
+    function pageStatusElFor(entry) {
+      return chatRunApi().buildPageStatusEl(document, entry && entry.chat, () => {
+        if (!entry.chat) return;
+        entry.chat.olderError = false;
+        loadOlder(entry);
+      });
+    }
+
+    function syncPageStatusEl(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !chat.stream) return;
+      const cur = chat.stream.querySelector('.chat-page-status');
+      const next = pageStatusElFor(entry);
+      if (cur && next) cur.replaceWith(next);
+      else if (cur && !next) cur.remove();
+      else if (!cur && next) chat.stream.prepend(next);
+    }
+
+    function renderChat(entry, opts = {}) {
       const chat = ensureChatDom(entry);
       if (!chat) return;
-      chat.stream.textContent = '';
+      const openKeys = collectOpenFolds(chat);
+      const prevScrollTop = chat.stream.scrollTop;
+      const anchor = opts.anchor || null;
       if (!chat.events.length) {
-        const empty = document.createElement('div');
-        empty.className = 'chat-empty';
-        empty.textContent = chat.loadedOnce ? 'No transcript messages yet.' : 'Loading transcript…';
-        chat.stream.append(empty);
+        chat.stream.textContent = '';
+        chat.stream.append(chatRunApi().buildEmptyEl(
+          document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
+        ));
+        if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
         return;
       }
+      const statusEl = pageStatusElFor(entry);
       const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, {
         sessionId: entry.id,
         onOpenLightbox: openLightbox,
+        openKeys,
       });
-      chat.stream.append(frag);
-      if (chat.tailFollow) scrollToBottom(entry);
-      else syncTailFollowUi(entry);
+      const drawApi = window.DASH_TERM_CHAT_DRAW;
+      if (drawApi && typeof drawApi.reconcileStream === 'function') {
+        const curStatus = chat.stream.querySelector('.chat-page-status');
+        if (curStatus) curStatus.remove();
+        drawApi.reconcileStream(chat.stream, frag);
+      } else {
+        chat.stream.textContent = '';
+        chat.stream.append(frag);
+      }
+      if (statusEl) chat.stream.prepend(statusEl);
+      if (drawApi && typeof drawApi.observe === 'function') {
+        drawApi.observe(chat.stream, entry);
+      }
+      if (chat.tailFollow) {
+        scrollToBottom(entry);
+      } else {
+        chat.programmaticScroll = true;
+        if (anchor) chatRunApi().restoreScrollAnchor(chat.stream, anchor);
+        else chat.stream.scrollTop = prevScrollTop;
+        chat.lastScrollTop = chat.stream.scrollTop;
+        chat.programmaticScroll = false;
+        syncTailFollowUi(entry);
+      }
+      if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
     }
 
     function stopPolling(entry) {
@@ -365,6 +439,10 @@
       }
       chat.pollSeq += 1;
       chat.pollInFlight = false;
+      chat.olderSeq += 1;
+      const wasOlderLoading = chat.olderLoading;
+      chat.olderLoading = false;
+      if (wasOlderLoading) syncPageStatusEl(entry);
     }
 
     function canPoll(entry) {
@@ -386,13 +464,79 @@
       }, delay);
     }
 
+    function loadOlder(entry) {
+      if (!canPoll(entry)) return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null });
+      const chat = ensureChatDom(entry);
+      if (chat.olderLoading && chat.olderPromise) return chat.olderPromise;
+      if (!chat.hasMore || !chat.beforeCursor) {
+        return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
+      }
+      const seq = (chat.olderSeq += 1);
+      chat.olderLoading = true;
+      chat.olderError = false;
+      syncPageStatusEl(entry);
+      const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?before=${encodeURIComponent(chat.beforeCursor)}`;
+      const p = (async () => {
+        const res = { loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
+        let data;
+        try {
+          data = await actions.fetchJson(url);
+        } catch {
+          if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
+          chat.olderLoading = false;
+          if (!state.unlocked || state.unloading) { syncPageStatusEl(entry); return res; }
+          chat.olderError = true;
+          syncPageStatusEl(entry);
+          return Object.assign(res, { error: true });
+        }
+        if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
+        chat.olderLoading = false;
+        chat.olderError = false;
+        if (!state.unlocked || state.unloading) { syncPageStatusEl(entry); return res; }
+        if (data && typeof data === 'object') {
+          if (data.reset) {
+            chat.pollSeq += 1;
+            chat.pollInFlight = false;
+            chat.emptyReason = null;
+            chat.errBanner.hidden = true;
+            chat.errBanner.textContent = '';
+            if (chat.composer && typeof data.paneId === 'string' && data.paneId) chat.composer.paneId = data.paneId;
+            if (chat.openFolds) chat.openFolds.clear();
+            chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+            if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
+            chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
+            chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+            chat.tailFollow = true;
+            renderChat(entry);
+            if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) promptDock.applyPrompt(entry, data.prompt);
+            if (composer) composer.syncAgentState(entry);
+            scheduleNextPoll(entry);
+            return { loaded: true, error: false, reset: true, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
+          }
+          const anchor = chatRunApi().captureScrollAnchor(chat.stream);
+          chat.events = mergeChatEvents(data.events, chat.events, false);
+          chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
+          chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+          chat.tailFollow = false;
+          renderChat(entry, { anchor });
+          return { loaded: true, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
+        }
+        return res;
+      })().finally(() => {
+        if (chat.olderPromise === p) chat.olderPromise = null;
+      });
+      chat.olderPromise = p;
+      return p;
+    }
+
     async function pollOnce(entry) {
       if (!canPoll(entry)) return;
       const chat = ensureChatDom(entry);
       if (chat.pollInFlight) return;
       const seq = (chat.pollSeq += 1);
       chat.pollInFlight = true;
-      const qs = chat.cursor ? `cursor=${encodeURIComponent(chat.cursor)}` : 'tail=1';
+      const hadCursor = Boolean(chat.cursor);
+      const qs = hadCursor ? `cursor=${encodeURIComponent(chat.cursor)}` : 'tail=1';
       const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?${qs}`;
       let data;
       try {
@@ -402,24 +546,45 @@
         chat.pollInFlight = false;
         if (!state.unlocked || state.unloading) return;
         chat.loadedOnce = true;
-        chat.errBanner.textContent = err && err.message ? err.message : 'Could not load chat transcript.';
-        chat.errBanner.hidden = false;
+        const kind = chatRunApi().classifyChatError(err);
+        if (kind === 'no-transcript' || kind === 'chat-unsupported') {
+          chat.emptyReason = kind;
+          chat.errBanner.hidden = true;
+          chat.errBanner.textContent = '';
+        } else {
+          chat.emptyReason = null;
+          chat.errBanner.textContent = err && err.message ? err.message : 'Could not load chat transcript.';
+          chat.errBanner.hidden = false;
+        }
         renderChat(entry);
-        scheduleNextPoll(entry);
+        if (kind !== 'chat-unsupported') scheduleNextPoll(entry);
         return;
       }
       if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
       chat.pollInFlight = false;
       if (!state.unlocked || state.unloading) return;
       chat.loadedOnce = true;
+      chat.emptyReason = null;
       chat.errBanner.hidden = true;
       chat.errBanner.textContent = '';
       if (data && typeof data === 'object') {
         if (chat.composer && typeof data.paneId === 'string' && data.paneId) {
           chat.composer.paneId = data.paneId;
         }
-        const nextEvents = mergeChatEvents(chat.events, data.events, Boolean(data.reset));
-        const changed = Boolean(data.reset) || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
+        const isReset = Boolean(data.reset);
+        const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
+        if (isReset || !hadCursor) {
+          if (isReset) {
+            chat.olderSeq += 1;
+            chat.olderLoading = false;
+            chat.olderError = false;
+            chat.tailFollow = true;
+            if (chat.openFolds) chat.openFolds.clear();
+          }
+          chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
+          chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+        }
+        const changed = isReset || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
         chat.events = nextEvents;
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
@@ -495,22 +660,14 @@
     function setEntryMode(id, mode, opts = {}) {
       const session = sessionOf(id);
       const entry = state.tabs.get(id);
-      if (!entry || !isChatSupported(session)) return false;
       const next = mode === 'chat' ? 'chat' : 'terminal';
+      if (!entry || (next === 'chat' && !isChatSupported(session))) return false;
       const changed = entry.viewMode !== next;
       entry.viewMode = next;
-      if (opts.persist !== false) {
-        const prefs = window.CT_TERM_PREFS.readPrefs(window);
-        const patch = { viewMode: next };
-        const cli = cliKeyFor(session);
-        if (cli) {
-          patch.chatByCli = Object.assign({}, prefs.chatByCli, { [cli]: next });
-        }
-        window.CT_TERM_PREFS.writePrefs(window, patch);
-      }
       syncEntrySurface(entry);
       syncToggles();
       if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
+      if (changed && typeof actions.onChatModeChange === 'function') actions.onChatModeChange(entry);
       if (next === 'terminal' && changed) {
         if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
         if (!state.openModal && state.activeId === id) {
@@ -561,15 +718,6 @@
     wireToggleEl(els.viewToggle, false);
     wireToggleEl(els.mobileViewToggle, true);
 
-    if (els.chatLightboxClose) {
-      els.chatLightboxClose.addEventListener('click', () => closeLightbox(true));
-    }
-    if (els.chatLightbox) {
-      els.chatLightbox.addEventListener('click', (ev) => {
-        if (ev.target === els.chatLightbox) closeLightbox(true);
-      });
-    }
-
     const onVisibilityChange = () => {
       if (document.hidden || document.visibilityState === 'hidden') {
         for (const entry of state.tabs.values()) stopPolling(entry);
@@ -580,6 +728,14 @@
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const onViewportResize = () => {
+      if (!composer) return;
+      for (const entry of state.tabs.values()) {
+        if (isChatOpen(entry)) composer.syncInputHeight(entry);
+      }
+    };
+    window.addEventListener('resize', onViewportResize);
 
     return {
       isChatSupported,
@@ -607,6 +763,25 @@
         const entry = state.tabs.get(id);
         if (composer && entry) composer.openAttach(entry);
       },
+      getChatSearchState: (id) => {
+        const entry = state.tabs.get(id);
+        const chat = entry && entry.chat;
+        if (!chat || !isChatOpen(entry)) return null;
+        return {
+          id,
+          stream: chat.stream,
+          hasMore: Boolean(chat.loadedOnce && chat.hasMore && chat.beforeCursor),
+          beforeCursor: chat.beforeCursor || null,
+          olderLoading: Boolean(chat.olderLoading),
+          olderError: Boolean(chat.olderError),
+          loadedOnce: Boolean(chat.loadedOnce),
+        };
+      },
+      loadOlderPage: (id) => {
+        const entry = state.tabs.get(id);
+        if (!entry || !isChatOpen(entry)) return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null });
+        return loadOlder(entry);
+      },
       setEntryMode,
       toggleActiveMode,
       handleShortcut,
@@ -622,7 +797,12 @@
         const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
         return Boolean(composer && activeEntry && composer.handleEscape(activeEntry));
       },
-      cleanup: () => document.removeEventListener('visibilitychange', onVisibilityChange),
+      syncInputHeights: onViewportResize,
+      cleanup: () => {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        lightbox.cleanup();
+        window.removeEventListener('resize', onViewportResize);
+      },
     };
   }
 

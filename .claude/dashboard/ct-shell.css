@@ -641,4 +641,5 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 /* Coarse-pointer and phone controls outside the top bar (--ct-top-h) keep 44px touch targets. */
 @media (pointer: coarse), (max-width: 700px) {
   .sub-tab, .dock-fbtn, .ct-seg button, .seg button { min-height: 44px; }
+  .ct[data-ct-dest="terminal"].term-kbd-open .top-nav { display: none; }
 }

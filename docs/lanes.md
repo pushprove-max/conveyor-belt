@@ -103,7 +103,9 @@ It does not stop a command that changes the setting or uses the GitHub API throu
 In Fast and Research, use `research-file` for new issues and body edits. A new issue starts held.
 For example, run `research-file "Change the tabs" --mockup reports/research/tabs.html --attach notes.txt < body.md`.
 Use `--edit <issue>` in place of the title to replace the body. Include the facts the builder needs.
-Use tracked paths, GitHub links or the names of files you attach. Repeat `--attach <file>` for up to ten files.
+For any existing file named by a path under `~` or `$HOME`, any untracked file under `reports/`, or an absolute path
+outside a checkout of the project, pass `--attach <file>` or `--mockup <file>`. Repeat `--attach <file>` for up to ten
+files. Other paths and text pass without a check.
 The files stay on the build machine. The builder and reviewer get copies. Each part of a split issue
 and each follow-up gets the parent’s attachments even if the parent has no mockup.
 Write dependencies on their own line, for example

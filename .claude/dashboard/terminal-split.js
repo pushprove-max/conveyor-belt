@@ -7,6 +7,55 @@
 
   const PREFS = window.CT_TERM_PREFS;
   const SPLIT_STEP = 5;
+  const SPLIT_PANE_MIN_WIDTH = 360;
+  const RAIL_WIDTH = 254;
+  const PULSE_RESIZER_WIDTH = 6;
+  const SPLIT_DIVIDER_WIDTH = 7;
+
+  function availableSplitWidth({ viewportWidth, railOpen, pulseOpen, pulseWidth }) {
+    const vw = Number(viewportWidth);
+    if (!Number.isFinite(vw) || vw <= 0) return 0;
+    const rail = railOpen ? RAIL_WIDTH : 0;
+    const pulse = pulseOpen ? Math.max(0, Number(pulseWidth) || 0) + PULSE_RESIZER_WIDTH : 0;
+    return Math.max(0, vw - rail - pulse);
+  }
+
+  function shouldAutoStackSplit({ pulseOpen, orientation, ratio, availableWidth }) {
+    if (!pulseOpen || orientation === 'vertical') return false;
+    const total = Number(availableWidth);
+    if (!Number.isFinite(total) || total <= 0) return false;
+    const panesWidth = Math.max(0, total - SPLIT_DIVIDER_WIDTH);
+    const r = PREFS.clampSplitRatio(ratio);
+    const minPane = panesWidth * (Math.min(r, 100 - r) / 100);
+    return minPane < SPLIT_PANE_MIN_WIDTH;
+  }
+
+  function isAutoStacked(ctx) {
+    const { els, state, split, actions } = ctx;
+    if (!state.splitIds || state.splitZoomId) return false;
+    if (split.drag) return Boolean(split.drag.autoStacked);
+    const pulseOpen = typeof actions.isPulseDocked === 'function' ? Boolean(actions.isPulseDocked()) : false;
+    if (!pulseOpen || split.orientation === 'vertical') return false;
+    const vw = window.innerWidth;
+    const rectWidth = els.paneHost && typeof els.paneHost.getBoundingClientRect === 'function'
+      ? els.paneHost.getBoundingClientRect().width
+      : 0;
+    const railOpen = !state.railCollapsed && !window.DASH_TERM_UI.isRailSheetViewport(vw);
+    const pulseWidth = typeof actions.getPulseWidth === 'function' ? actions.getPulseWidth() : 0;
+    const availableWidth = rectWidth > 0
+      ? rectWidth
+      : availableSplitWidth({ viewportWidth: vw, railOpen, pulseOpen, pulseWidth });
+    return shouldAutoStackSplit({
+      pulseOpen,
+      orientation: split.orientation,
+      ratio: split.ratio,
+      availableWidth,
+    });
+  }
+
+  function effectiveOrientation(ctx) {
+    return isAutoStacked(ctx) ? 'vertical' : ctx.split.orientation;
+  }
 
   function orientationLabel(orientation) {
     return orientation === 'vertical' ? 'Cols ⇄' : 'Rows ⇅';
@@ -85,8 +134,10 @@
     const { els, state, split } = ctx;
     const active = Boolean(state.splitIds);
     const zoomed = Boolean(active && state.splitZoomId);
-    const isVert = split.orientation === 'vertical';
+    const autoStacked = active && !zoomed && isAutoStacked(ctx);
+    const isVert = autoStacked || split.orientation === 'vertical';
     els.shell.classList.toggle('split-vertical', active && isVert);
+    els.shell.classList.toggle('split-auto-stacked', autoStacked);
     els.shell.classList.toggle('split-zoomed', zoomed);
     if (els.paneHost) {
       if (active) {
@@ -115,14 +166,19 @@
     const { state, split } = ctx;
     const pair = state.splitIds;
     const zoomedId = pair ? state.splitZoomId : null;
+    const autoStacked = Boolean(pair && !zoomedId && isAutoStacked(ctx));
+    const orient = autoStacked ? 'vertical' : split.orientation;
     for (const [sid, entry] of state.tabs.entries()) {
       const c = entry.splitControls;
       if (!c) continue;
       const isFirst = Boolean(pair && pair[0] === sid);
       const isZoomed = Boolean(zoomedId && zoomedId === sid);
       c.btnOrient.hidden = !isFirst || Boolean(zoomedId);
-      c.btnOrient.textContent = orientationLabel(split.orientation);
-      c.btnOrient.title = orientationTitle(split.orientation);
+      c.btnOrient.disabled = autoStacked;
+      c.btnOrient.textContent = orientationLabel(orient);
+      c.btnOrient.title = autoStacked
+        ? 'Too narrow for side-by-side panes while Pulse is open'
+        : orientationTitle(orient);
       c.btnZoom.textContent = isZoomed ? 'Restore' : 'Zoom';
       c.btnZoom.title = isZoomed ? 'Restore split panes' : 'Zoom this pane';
       c.btnZoom.setAttribute('aria-pressed', String(isZoomed));
@@ -138,13 +194,14 @@
   function applyRatio(ctx, rawRatio, opts) {
     const next = PREFS.clampSplitRatio(rawRatio);
     ctx.split.ratio = next;
-    applyRatioDom(ctx);
+    if (opts && opts.fit) syncLayout(ctx);
+    else applyRatioDom(ctx);
     if (opts && opts.persist) persistPrefs(ctx.split);
     if (opts && opts.fit) ctx.actions.fitVisibleEntries();
   }
 
   function toggleOrientation(ctx) {
-    if (!ctx.state.splitIds) return;
+    if (!ctx.state.splitIds || isAutoStacked(ctx)) return;
     ctx.split.orientation = ctx.split.orientation === 'vertical' ? 'horizontal' : 'vertical';
     persistPrefs(ctx.split);
     syncLayout(ctx);
@@ -341,6 +398,7 @@
       if (!state.splitIds || state.splitZoomId) return;
       ev.preventDefault();
       const rect = els.paneHost.getBoundingClientRect();
+      const autoStacked = isAutoStacked(ctx);
       split.drag = {
         pointerId: ev.pointerId,
         startX: ev.clientX,
@@ -350,6 +408,8 @@
         pendingRatio: null,
         rafId: null,
         rect,
+        orientation: autoStacked ? 'vertical' : split.orientation,
+        autoStacked,
       };
       els.shell.classList.add('split-resizing');
       try { div.setPointerCapture?.(ev.pointerId); } catch { /* unsupported */ }
@@ -365,7 +425,7 @@
         clientY: ev.clientY,
         width: drag.rect.width,
         height: drag.rect.height,
-        orientation: split.orientation,
+        orientation: drag.orientation,
       });
       if (next === null || next === drag.lastRatio) return;
       drag.lastRatio = next;
@@ -402,7 +462,7 @@
     });
     div.addEventListener('keydown', (ev) => {
       if (!state.splitIds || state.splitZoomId) return;
-      const next = splitDividerKeyRatio(ev.key, split.ratio, split.orientation);
+      const next = splitDividerKeyRatio(ev.key, split.ratio, effectiveOrientation(ctx));
       if (next === null) return;
       ev.preventDefault();
       applyRatio(ctx, next, { fit: true, persist: true });
@@ -577,6 +637,9 @@
 
   window.DASH_TERM_SPLIT = Object.freeze({
     SPLIT_STEP,
+    SPLIT_PANE_MIN_WIDTH,
+    availableSplitWidth,
+    shouldAutoStackSplit,
     orientationLabel,
     orientationTitle,
     splitDividerKeyRatio,

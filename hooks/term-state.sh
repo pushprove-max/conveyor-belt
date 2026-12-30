@@ -42,6 +42,17 @@ read_owner() {
 }
 
 sanitize_note_jq='
+  def cap_bytes($max):
+    if utf8bytelength <= $max then .
+    else
+      reduce (explode[]) as $cp ({s:"", b:0, stop:false};
+        if .stop then .
+        else
+          ([$cp] | implode) as $c | ($c | utf8bytelength) as $cb |
+          if .b + $cb <= $max then {s:(.s + $c), b:(.b + $cb), stop:false}
+          else {s:.s, b:.b, stop:true} end
+        end) | .s | sub("[ \n]+$"; "")
+    end;
   def clean_text($max):
     if type != "string" then ""
     else
@@ -51,16 +62,16 @@ sanitize_note_jq='
       gsub("[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"; "") |
       gsub("  +"; " ") |
       sub("^ +"; "") | sub(" +$"; "") |
-      if utf8bytelength <= $max then .
-      else
-        reduce (explode[]) as $cp ({s:"", b:0, stop:false};
-          if .stop then .
-          else
-            ([$cp] | implode) as $c | ($c | utf8bytelength) as $cb |
-            if .b + $cb <= $max then {s:(.s + $c), b:(.b + $cb), stop:false}
-            else {s:.s, b:.b, stop:true} end
-          end) | .s | sub(" +$"; "")
-      end
+      cap_bytes($max)
+    end;
+  def clean_multiline($max):
+    if type != "string" then ""
+    else
+      gsub("\r\n?"; "\n") |
+      split("\n") | map(clean_text($max)) | join("\n") |
+      gsub("\n{3,}"; "\n\n") |
+      sub("^\n+"; "") | sub("\n+$"; "") |
+      cap_bytes($max)
     end;
   def clean_note: clean_text(80);
 '
@@ -145,7 +156,7 @@ normalize_prompt_json() {
       (if .kind == "permission" then "perm" elif .kind == "pick" then "pick" else "ask" end) + "-";
     def clean_id:
       if type == "string" and test("^[A-Za-z0-9._:-]{1,128}$") then . else "" end;
-    def clean_choice($idx):
+    def clean_choice($idx; $keep_nl):
       if type == "string" then
         (clean_text(200)) as $l |
         if $l == "" then empty else {id: ($idx | tostring), label: $l, description: ""} end
@@ -155,12 +166,13 @@ normalize_prompt_json() {
         else {
           id: (if (.id | type) == "string" and (.id | test("^[A-Za-z0-9._:-]{1,64}$")) then .id else ($idx | tostring) end),
           label: $l,
-          description: ((.description // "") | clean_text(200))
+          description: ((.description // "") | if $keep_nl then clean_multiline(200) else clean_text(200) end)
         } end
       else empty end;
     select(type == "object") |
     select((.kind // "") | IN("permission", "question", "pick")) |
     select((.cli // "") | IN("claude", "codex", "opencode", "antigravity", "foreman")) |
+    (.kind != "permission") as $keep_nl |
     (if ((.id // "") | clean_id) != "" then .id else auto_prefix + ($rev | tostring) end) as $pid |
     (if .kind == "permission" then "Permission requested" elif .kind == "pick" then "Select an option" else "Question" end) as $dtitle |
     {
@@ -170,8 +182,8 @@ normalize_prompt_json() {
       cli: .cli,
       title: (if ((.title // "") | clean_text(120)) != "" then (.title | clean_text(120)) else $dtitle end),
       command: ((.command // "") | clean_text(500)),
-      body: ((.body // "") | clean_text(800)),
-      choices: (if (.choices | type) == "array" then [(.choices[:12] | to_entries[]) | (.value | clean_choice(.key + 1))] else [] end),
+      body: ((.body // "") | if $keep_nl then clean_multiline(800) else clean_text(800) end),
+      choices: (if (.choices | type) == "array" then [(.choices[:12] | to_entries[]) | (.value | clean_choice(.key + 1; $keep_nl))] else [] end),
       multiSelect: (.multiSelect == true),
       allowOther: (.allowOther == true)
     } |
@@ -468,6 +480,7 @@ claude_mode() {
       else "" end;
     if type != "object" then empty
     elif (.agent_id | non_empty) or (.parent_session_id | non_empty) or ((.source // "") == "subagent") then empty
+    elif $event == "PermissionRequest" and ((.tool_name // "") | strings) == "AskUserQuestion" then empty
     else
       (.tool_use_id | valid_tuid) as $tuid |
       (.tool_name // "" | strings) as $t |

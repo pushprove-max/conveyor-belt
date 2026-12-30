@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,8 @@ TERM_TMUX_LIST_FMT = (
 )
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
+TERM_TMUX_PASSIVE_FMT = TERM_TMUX_DEAD_FMT + '\t#{window_width}\t#{window_height}\t#{status}'
+TERM_TMUX_COPY_MODE_FMT = '#{pane_mode}\t#{mouse_any_flag}'
 
 # Serializes local session creation and kill against the conveyor-term tmux server.
 TERM_LOCAL_SESSIONS_LOCK = threading.Lock()
@@ -381,6 +384,27 @@ def _term_parse_session_panes_dead(stdout):
     return True, active[0]
 
 
+def _term_parse_passive_status(stdout):
+    """Parse TERM_TMUX_PASSIVE_FMT lines from `list-panes -s` into (dead_status, window_size).
+    Reuses _term_parse_session_panes_dead and _term_parse_window_size; returns (None, None) on bad shape."""
+    if not stdout or stdout.endswith('\r'):
+        return None, None
+    dead_lines = []
+    active_size = None
+    for line in stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) != 7:
+            return None, None
+        dead_lines.append('\t'.join(parts[:4]))
+        if parts[2] == '1' and parts[3] == '1':
+            active_size = '\t'.join(parts[4:7])
+    dead = _term_parse_session_panes_dead('\n'.join(dead_lines))
+    if dead is None:
+        return None, None
+    size = _term_ws._term_ws_proto._term_parse_window_size(active_size)
+    return dead, size
+
+
 def term_pane_dead_status(session_id):
     """Check #{pane_dead} and #{pane_dead_status} across all panes of a local or remote session.
     Returns (True, active_exit_status_or_None) when all panes are dead, (False, None) when any pane is alive,
@@ -394,6 +418,68 @@ def term_pane_dead_status(session_id):
     if run.returncode != 0:
         return None
     return _term_parse_session_panes_dead(run.stdout)
+
+
+def term_passive_status(session_id):
+    """Check pane-dead state and active window (cols, pty_rows) including status rows for a passive view.
+    Returns (dead_status_or_None, size_or_None)."""
+    if _term_host.term_is_remote_session_id(session_id):
+        return _term_host.term_host_passive_status(session_id)
+    try:
+        run = term_tmux_run('list-panes', '-s', '-t', f'={session_id}', '-F', TERM_TMUX_PASSIVE_FMT, timeout=2)
+    except _auth.Refused:
+        return None, None
+    if run.returncode != 0:
+        return None, None
+    dead, size = _term_parse_passive_status(run.stdout)
+    if dead is not None and size is None:
+        print(f'dashboard: could not parse window size for {session_id}', file=sys.stderr, flush=True)
+    return dead, size
+
+
+def _term_parse_copy_mode_status(stdout):
+    """Parse TERM_TMUX_COPY_MODE_FMT into (in_copy_mode, mouse_any) or None on unexpected output."""
+    line = (stdout or '').rstrip('\r\n')
+    if '\n' in line or '\r' in line:
+        return None
+    parts = line.split('\t')
+    if len(parts) != 2 or parts[1] not in ('0', '1'):
+        return None
+    return parts[0] == 'copy-mode', parts[1] == '1'
+
+
+def _term_copy_mode_exit_args(tmux_sid):
+    """Build tmux args cancelling copy mode only when active and printing the resulting copy-mode status."""
+    target = f'={tmux_sid}:'
+    return [
+        'if-shell', '-F', '-t', target, '#{==:#{pane_mode},copy-mode}',
+        shlex.join(['send-keys', '-X', '-t', target, 'cancel']),
+        ';', 'display-message', '-p', '-t', target, TERM_TMUX_COPY_MODE_FMT,
+    ]
+
+
+def term_copy_mode_status(session_id):
+    """Read active-pane copy-mode and mouse-reporting flags for a local or remote session.
+    Returns (in_copy_mode, mouse_any), or None if unavailable/unprobed."""
+    if _term_host.term_is_remote_session_id(session_id):
+        return _term_host.term_host_copy_mode_status(session_id)
+    try:
+        run = term_tmux_run('display-message', '-p', '-t', f'={session_id}:', TERM_TMUX_COPY_MODE_FMT, timeout=2)
+    except _auth.Refused:
+        return None
+    return _term_parse_copy_mode_status(run.stdout) if run.returncode == 0 else None
+
+
+def term_exit_copy_mode(session_id):
+    """Cancel tmux copy mode (if active) on a local or remote session.
+    Returns (in_copy_mode, mouse_any), or None if unavailable/unprobed."""
+    if _term_host.term_is_remote_session_id(session_id):
+        return _term_host.term_host_exit_copy_mode(session_id)
+    try:
+        run = term_tmux_run(*_term_copy_mode_exit_args(session_id), timeout=2)
+    except _auth.Refused:
+        return None
+    return _term_parse_copy_mode_status(run.stdout) if run.returncode == 0 else None
 
 
 def _term_refusal_reason(err):
@@ -516,9 +602,11 @@ class Terms:
         return _term_ws.term_ws_serve(self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms, /api/terms/<id>/history, /api/terms/<id>/chat, and /api/terms/<id>/file."""
+        """GET /api/terms, /api/terms/<id>/history, /api/terms/<id>/chat, /api/terms/<id>/chat/media, and /api/terms/<id>/file."""
         if _term_file.term_is_file_path(path):
             return _term_file.term_file_get(self, path)
+        if _term_subpath_session_id(path, '/chat/media') is not None:
+            return _term_chat.term_chat_media_get(self, path)
         chat_sid = _term_subpath_session_id(path, '/chat')
         history_sid = _term_subpath_session_id(path, '/history')
         action = 'term-chat' if chat_sid is not None else ('term-history' if history_sid is not None else 'term-status')

@@ -102,8 +102,10 @@
     }
   }
 
+  let vvFitPending = false;
+
   function watchVisualViewport(opts) {
-    const { win, targetEl, heightVar, topVar, pinClass, onHeightChange } = opts;
+    const { win, targetEl, heightVar, topVar, pinClass, onHeightChange, onVvResize } = opts;
     const vv = win && win.visualViewport;
     if (!vv || !targetEl) return { sync: () => {}, dispose: () => {} };
     const vvState = { shrunkForKeyboard: false, lastHeight: null, lastVvH: null, lastWidth: null, baseHeight: null, minKbdHeight: null, pinned: false };
@@ -111,10 +113,18 @@
     const sync = (notifyHeight = true) => {
       const m = readVvMetrics(win, vv);
       if (!m) return;
-      applyVvState(opts, vvState, m);
-      if (vvState.lastHeight !== m.height) {
+      const heightChanged = vvState.lastHeight !== m.height;
+      const willSchedule = Boolean(heightChanged && notifyHeight && typeof onHeightChange === 'function');
+      if (willSchedule) vvFitPending = true;
+      try {
+        applyVvState(opts, vvState, m);
+      } finally {
+        if (willSchedule) vvFitPending = false;
+      }
+      if (heightChanged) {
         vvState.lastHeight = m.height;
-        if (notifyHeight && typeof onHeightChange === 'function') onHeightChange();
+        if (notifyHeight && typeof onVvResize === 'function') onVvResize();
+        if (willSchedule) onHeightChange();
       }
     };
 
@@ -249,7 +259,7 @@
   }
 
   function watchTerminalViewport(options) {
-    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = options;
+    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, onVvResize, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = options;
     const turns = watchTurns(options);
     let timer;
     const scheduleFit = () => {
@@ -270,6 +280,7 @@
         topVar: '--term-vv-top',
         pinClass: 'vv-pin',
         onHeightChange: scheduleFit,
+        onVvResize,
         isKeyboardOpen,
         isExternalInputFocused,
         onKeyboardDismissed,
@@ -293,8 +304,197 @@
     };
   }
 
+  function isMouseWheelSeq(data) {
+    if (typeof data !== 'string' || !data.startsWith('\x1b[')) return false;
+    const body = data.slice(2);
+    return /^<(?:64|65|66|67);\d+;\d+[Mm]$/.test(body)
+      || /^M[`abc]..$/.test(body);
+  }
+
+  function readBoxPadding(win, el) {
+    const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
+    const px = (prop) => (cs && typeof cs.getPropertyValue === 'function' ? (Number.parseFloat(cs.getPropertyValue(prop)) || 0) : 0);
+    return { top: px('padding-top'), right: px('padding-right'), bottom: px('padding-bottom'), left: px('padding-left') };
+  }
+
+  function cursorScrollTarget(metrics, box) {
+    if (!metrics || !box) return null;
+    const { col, row, cols, rows } = metrics;
+    const clientW = Number(box.clientWidth) || 0;
+    const clientH = Number(box.clientHeight) || 0;
+    const scrollW = Number(box.scrollWidth) || 0;
+    const scrollH = Number(box.scrollHeight) || 0;
+    const curLeft = Number(box.scrollLeft) || 0;
+    const padTop = Number(box.padTop) || 0;
+    const padRight = Number(box.padRight) || 0;
+    const padBottom = Number(box.padBottom) || 0;
+    const padLeft = Number(box.padLeft) || 0;
+    const maxTop = Math.max(0, scrollH - clientH);
+    const maxLeft = Math.max(0, scrollW - clientW);
+    const innerW = Math.max(0, scrollW - padLeft - padRight);
+    const innerH = Math.max(0, scrollH - padTop - padBottom);
+    const cellW = metrics.cellWidth > 0 ? metrics.cellWidth : (cols > 0 && innerW > 0 ? innerW / cols : 0);
+    const cellH = metrics.cellHeight > 0 ? metrics.cellHeight : (rows > 0 && innerH > 0 ? innerH / rows : 0);
+    let scrollTop = Number(box.scrollTop) || 0;
+    let scrollLeft = curLeft;
+    if (cellH > 0 && clientH > 0 && maxTop > 0) {
+      const rowBottom = padTop + (row + 1) * cellH + padBottom;
+      scrollTop = Math.min(maxTop, Math.max(0, Math.round(rowBottom - clientH)));
+    } else if (maxTop === 0) {
+      scrollTop = 0;
+    }
+    if (cellW > 0 && clientW > 0 && maxLeft > 0) {
+      const colLeft = padLeft + col * cellW;
+      const colRight = padLeft + (col + 1) * cellW + padRight;
+      if (colLeft < curLeft + padLeft) {
+        scrollLeft = Math.max(0, Math.round(colLeft - padLeft));
+      } else if (colRight > curLeft + clientW) {
+        scrollLeft = Math.min(maxLeft, Math.round(colRight - clientW));
+      }
+    } else if (maxLeft === 0) {
+      scrollLeft = 0;
+    }
+    return { scrollTop, scrollLeft };
+  }
+
+  function writeCanvasScroll(entry, nextTop, nextLeft) {
+    const el = entry && entry.canvas;
+    if (!el) return false;
+    let changed = false;
+    entry.expectedScrollTop = nextTop;
+    entry.expectedScrollLeft = nextLeft;
+    if (el.scrollTop !== nextTop) {
+      el.scrollTop = nextTop;
+      changed = true;
+    }
+    if (el.scrollLeft !== nextLeft) {
+      el.scrollLeft = nextLeft;
+      changed = true;
+    }
+    // Re-read in case the browser clamped scrollTop or scrollLeft.
+    entry.expectedScrollTop = el.scrollTop;
+    entry.expectedScrollLeft = el.scrollLeft;
+    return changed;
+  }
+
+  function revealEntryCursor(entry, win) {
+    if (!entry || entry.disposed || !entry.adapter || !entry.canvas || entry.followPaused) return false;
+    const metrics = typeof entry.adapter.getCursorMetrics === 'function' ? entry.adapter.getCursorMetrics() : null;
+    if (!metrics) return false;
+    if (!entry.passive && metrics.viewportY < metrics.baseY && typeof entry.adapter.scrollToBottom === 'function') {
+      entry.programmaticTermScroll = true;
+      try { entry.adapter.scrollToBottom(); } finally { entry.programmaticTermScroll = false; }
+    }
+    const el = entry.canvas;
+    const pad = readBoxPadding(win, el);
+    const target = cursorScrollTarget(metrics, {
+      clientWidth: el.clientWidth,
+      clientHeight: el.clientHeight,
+      scrollWidth: el.scrollWidth,
+      scrollHeight: el.scrollHeight,
+      scrollTop: el.scrollTop,
+      scrollLeft: el.scrollLeft,
+      padTop: pad.top,
+      padRight: pad.right,
+      padBottom: pad.bottom,
+      padLeft: pad.left,
+    });
+    if (!target) return false;
+    return writeCanvasScroll(entry, target.scrollTop, target.scrollLeft);
+  }
+
+  function restoreEntryScroll(entry) {
+    if (!entry || entry.disposed || !entry.canvas) return;
+    entry.followPaused = false;
+    if (entry.adapter && typeof entry.adapter.setFollowPaused === 'function') entry.adapter.setFollowPaused(false);
+    if (!entry.passive && entry.adapter && typeof entry.adapter.scrollToBottom === 'function') {
+      entry.programmaticTermScroll = true;
+      try { entry.adapter.scrollToBottom(); } finally { entry.programmaticTermScroll = false; }
+    }
+    const el = entry.canvas;
+    const maxTop = entry.passive ? Math.max(0, (Number(el.scrollHeight) || 0) - (Number(el.clientHeight) || 0)) : 0;
+    const nextLeft = entry.passive ? (Number(el.scrollLeft) || 0) : 0;
+    writeCanvasScroll(entry, maxTop, nextLeft);
+    if (entry.adapter && typeof entry.adapter.refresh === 'function') entry.adapter.refresh();
+  }
+
+  function pauseCursorFollow(entry) {
+    if (!entry || entry.disposed) return;
+    entry.expectedScrollTop = null;
+    entry.expectedScrollLeft = null;
+    if (entry.followPaused) return;
+    entry.followPaused = true;
+    if (entry.adapter && typeof entry.adapter.setFollowPaused === 'function') entry.adapter.setFollowPaused(true);
+  }
+
+  function handleCanvasScroll(entry, isKeyboardOpen) {
+    if (!entry || entry.disposed || !entry.canvas || !isKeyboardOpen) return false;
+    const el = entry.canvas;
+    const top = Number(el.scrollTop) || 0;
+    const left = Number(el.scrollLeft) || 0;
+    const expTop = entry.expectedScrollTop;
+    const expLeft = entry.expectedScrollLeft;
+    if (expTop !== null && expTop !== undefined && Math.abs(top - expTop) <= 1
+        && (expLeft === null || expLeft === undefined || Math.abs(left - expLeft) <= 1)) {
+      return false;
+    }
+    pauseCursorFollow(entry);
+    return true;
+  }
+
+  function handleTermScroll(entry, isKeyboardOpen) {
+    if (!entry || entry.disposed || !isKeyboardOpen || entry.programmaticTermScroll) return false;
+    const metrics = entry.adapter && typeof entry.adapter.getCursorMetrics === 'function'
+      ? entry.adapter.getCursorMetrics()
+      : null;
+    if (!metrics || !(metrics.viewportY < metrics.baseY)) return false;
+    pauseCursorFollow(entry);
+    return true;
+  }
+
+  function resumeCursorFollow(entry, isKeyboardOpen, win) {
+    if (!entry || entry.disposed) return;
+    entry.followPaused = false;
+    if (entry.adapter && typeof entry.adapter.setFollowPaused === 'function') entry.adapter.setFollowPaused(false);
+    if (isKeyboardOpen) revealEntryCursor(entry, win);
+    else restoreEntryScroll(entry);
+  }
+
+  function syncEntryCursor(entry, isKeyboardOpen, win) {
+    if (!entry || entry.disposed || !isKeyboardOpen) return false;
+    return revealEntryCursor(entry, win);
+  }
+
+  function syncKeyboardChrome(ctx) {
+    const { els, ui, actions } = ctx;
+    const open = Boolean(ui && ui.keyboardOpen);
+    if (els && els.shell && els.shell.classList) {
+      els.shell.classList.toggle('keyboard-open', open);
+    }
+    if (els && els.sbar) els.sbar.hidden = open;
+    if (ui.lastChromeKeyboardOpen === open) return;
+    const hadPrev = ui.lastChromeKeyboardOpen !== undefined;
+    ui.lastChromeKeyboardOpen = open;
+    if (!hadPrev && !open) return;
+    if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
+      window.parent.postMessage({ type: 'conveyor-term-keyboard-state', open }, window.location.origin);
+    }
+    if (actions && typeof actions.onKeyboardChromeChange === 'function') {
+      actions.onKeyboardChromeChange(open, { deferFit: vvFitPending });
+    }
+  }
+
   window.DASH_TERM_VIEWPORT = Object.freeze({
     watchVisualViewport,
     watchTerminalViewport,
+    isMouseWheelSeq,
+    cursorScrollTarget,
+    revealEntryCursor,
+    restoreEntryScroll,
+    handleCanvasScroll,
+    handleTermScroll,
+    resumeCursorFollow,
+    syncEntryCursor,
+    syncKeyboardChrome,
   });
 })();

@@ -53,16 +53,30 @@
     return true;
   }
 
-  function openMenu(ctx, ev) {
+  function contextTarget(ctx, ev) {
     const { els, state, actions } = ctx;
-    if (!els.ctxMenu || ev.shiftKey || state.openModal || actions.isHistoryOpen() || actions.isPulseSheetOpen()) return;
-    if (window.DASH_TERM_UI.isChatTarget(ev.target)) return;
+    if (!els.ctxMenu || state.openModal || actions.isHistoryOpen() || actions.isPulseSheetOpen()) return null;
+    if (window.DASH_TERM_UI.isChatTarget(ev.target)) return null;
     const pane = ev.target && ev.target.closest ? ev.target.closest('.pane') : null;
-    if (!pane || !els.paneHost.contains(pane)) return;
+    if (!pane || !els.paneHost.contains(pane)) return null;
     const sid = pane.dataset.sessionId;
     const entry = sid ? state.tabs.get(sid) : null;
-    const session = sid ? state.sessions.find((s) => s.id === sid) : null;
-    if (!entry || !entry.adapter || !state.unlocked) return;
+    if (!entry || !entry.adapter || !state.unlocked) return null;
+    return { sid, entry };
+  }
+
+  function blockRightButton(ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
+  function openMenu(ctx, ev) {
+    const { els, state, actions } = ctx;
+    if (ev.shiftKey) return;
+    const target = contextTarget(ctx, ev);
+    if (!target) return;
+    const { sid, entry } = target;
+    const session = state.sessions.find((s) => s.id === sid) || null;
     ev.preventDefault();
     ev.stopPropagation();
     actions.closeMenus();
@@ -206,15 +220,32 @@
       actions: deps.actions,
       linkTarget: null,
       targetId: null,
+      rightDown: false,
     };
     wireMenuActions(ctx);
+    // Keep right-button press and release away from xterm.js so tmux never opens its own menu.
+    // Intercept Shift+Right-click too because xterm.js ignores shiftKey on macOS mouse reporting.
+    ctx.els.paneHost.addEventListener('mousedown', (ev) => {
+      if (ev.button !== 2 || !contextTarget(ctx, ev)) return;
+      ctx.rightDown = true;
+      blockRightButton(ev);
+    }, true);
+    document.addEventListener('mouseup', (ev) => {
+      if (ev.button !== 2) return;
+      if (!ctx.rightDown && !contextTarget(ctx, ev)) return;
+      ctx.rightDown = false;
+      blockRightButton(ev);
+    }, true);
     ctx.els.paneHost.addEventListener('contextmenu', (ev) => openMenu(ctx, ev));
     document.addEventListener('pointerdown', (ev) => {
       if (ctx.els.ctxMenu && !ctx.els.ctxMenu.hidden && !ctx.els.ctxMenu.contains(ev.target)) {
         closeMenu(ctx, false);
       }
     });
-    window.addEventListener('blur', () => closeMenu(ctx, false));
+    window.addEventListener('blur', () => {
+      ctx.rightDown = false;
+      closeMenu(ctx, false);
+    });
     window.addEventListener('resize', () => closeMenu(ctx, false));
     return {
       close: (restoreFocus) => closeMenu(ctx, restoreFocus),
