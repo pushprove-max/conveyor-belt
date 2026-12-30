@@ -3,3 +3,8 @@
 *.test.sh merge=text
 *.test.py merge=text
 *.test.mjs merge=text
+
+# Bundled third-party libraries: the release privacy check passes over email addresses and private terms in them, while
+# still refusing tokens, keys and home paths.
+.claude/dashboard/vendor/** linguist-vendored
+conveyor/vendor/** linguist-vendored

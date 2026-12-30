@@ -29,7 +29,10 @@
 # - the privacy check (privacy/check.sh, with the host file's terms file, as gh_write() runs it) finds nothing in the
 #   tracked files, nor in the changes since the newest tag: each commit's message and the lines it adds outside
 #   compressed media files, so a hit a later commit removed is still one (a sign-off or co-author trailer's email
-#   that is the commit's own is not: relmessage), nor in notes saved in the state folder. It runs only when the repository is public on GitHub (privmode()): in a private one nothing is checked, notes included.
+#   that is the commit's own is not: relmessage), nor in notes saved in the state folder. In files with the git
+#   attribute linguist-vendored in the released commit (.gitattributes sets it for .claude/dashboard/vendor/** and
+#   conveyor/vendor/**), emails and private terms are passed over (tokens, keys and home paths are still refused). It
+#   runs only when the repository is public on GitHub (privmode()): in a private one nothing is checked, notes included.
 #   With --allow-commit <sha> (any number) --by <who>, the owner's choice: a hit in a named commit already on the
 #   remote's default branch is passed over (printed before the release; the record's allowed is {by, commits}); a
 #   named commit not on it is refused;
@@ -98,7 +101,7 @@
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1 # TACARDS and testpick() for the idle merge's queue check (idlequeue(), lib/push.sh)
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relprivacy.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -488,24 +491,6 @@ relrun() { # <function> <version>
 }
 relsaid() { local s; [ -n "${RELERR:-}" ] && s=$(($(wc -c < "$RELERR"))) || return 0; tail -c +$((RELSAID + 1)) "$RELERR" | head -c $((s - RELSAID)) >&"$RELFD"; RELSAID=$s; } # the stderr relrun() holds and has not printed, printed now to its own stderr (relend()'s reasons still read it all); none held with no relrun()
 # The newest vX.Y.Z tag, after the remote's branch and tags are fetched.
-# relmessage <commit>: the commit's message for the privacy check, with the email taken out of each Signed-off-by: or
-# Co-authored-by: trailer whose last <email> is the commit's own author or committer email (case aside), which the
-# commit already shows in its author fields. The rest of each such line, and every other email, is still checked.
-# A trailer is a line of the message's trailer block: its last paragraph, when that is not the subject's and each of
-# its lines is a `<token>: <value>` line or, after the first, one that starts with a space or tab (a folded value). Such
-# a line anywhere else in the message is checked whole.
-relmessage() {
-  local m; m=$(git log -1 --format='%ae%n%ce' "$1") || return 1
-  git log -1 --format=%B "$1" | RELA=${m%%$'\n'*} RELC=${m#*$'\n'} awk '
-    BEGIN { a = tolower(ENVIRON["RELA"]); c = tolower(ENVIRON["RELC"]) }
-    { l[NR] = $0 }
-    END { n = NR; while (n > 0 && l[n] ~ /^[[:space:]]*$/) n--; s = n; while (s > 0 && l[s] !~ /^[[:space:]]*$/) s--
-      t = s == 0 ? n + 1 : s + 1; for (i = s + 1; i <= n; i++) if (l[i] !~ /^[A-Za-z0-9][A-Za-z0-9-]*:/ && !(i > s + 1 && l[i] ~ /^[ \t]/)) t = n + 1
-      for (i = 1; i <= NR; i++) { $0 = l[i]
-        if (i >= t && tolower($0) ~ /^(signed-off-by|co-authored-by):/ && match($0, /<[^<>]*>[[:space:]]*$/)) {
-          e = substr($0, RSTART + 1, RLENGTH - 1); sub(/>[[:space:]]*$/, "", e); e = tolower(e); if (e != "" && (e == a || e == c)) $0 = substr($0, 1, RSTART - 1) }
-        print } }'
-}
 lasttag() { git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
 # The mod on the oldest Claude Code its plugin says it supports (issue 772). When <commit> is a Claude Code plugin
 # (.claude-plugin/plugin.json) and the commits since the newest vX.Y.Z tag (every file of <commit>, with no tag) change
@@ -739,7 +724,7 @@ relatmerge() { # <n>
   echo "pull request #$1 is merged as ${m:0:12}, but $BRANCH here is behind it, at ${h:0:12}, after one more try to bring it there: ${x:-$REMOTE/$BRANCH as fetched is not at the merge yet}"; return 1
 }
 release() { # <version>
-  local v=$1 sha last c rc out terms m='' name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
+  local v=$1 sha last c rc out terms m='' name t state st notes=docs/releases/$1.md why=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
   local P=$RELPLUGIN M=$RELMARKET tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release "$v" || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -811,18 +796,8 @@ release() { # <version>
   elif [ "$pmode" = public ] && [ -n "$nt" ] && [ -n "$saved" ] && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
     why+=("the privacy check finds something in the release notes, $src, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi
-  if [ "$pmode" = public ] && ! { [ -z "$terms" ] && termsnamed; }; then out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
-      || why+=("the privacy check finds something in the tracked files, or cannot read one: $(head -n 5 <<<"$out" | paste -sd ';' -)")
-    if [ -n "$last" ]; then
-      while read -r c; do # cut -c2-: the diff's "+" is no part of the line ("+@contextlib" read as an email); grep -a: a binary file's diff holds a NUL, and grep would print "binary file matches" (stderr: the record's reason, relend()), not its lines
-        { relmessage "$c"; git show --format= --no-color --no-ext-diff --text -U0 --diff-merges=first-parent "$c" -- \
-            ':(icase,glob,exclude)**/*.'{gif,mp4,png,jpg,jpeg,webm,webp} | grep -a '^+' | grep -avE '^\+\+\+ (b/|/dev/null)' | LC_ALL=C cut -c2-; } \
-          | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - > /dev/null; rc=${PIPESTATUS[1]} # the check's own: grep finding no added line is no hit
-        if [ "$rc" = 1 ] && [[ " ${allow[*]} " == *" $c "* ]]; then passed+=("$c"); continue; fi
-        [ "$rc" = 0 ] || hits+=("${c:0:12}$([ "$rc" = 1 ] || echo ' (the check failed)')")
-      done < <(git rev-list "$last..$sha")
-      [ ${#hits[@]} = 0 ] || why+=("the privacy check finds something in commits since $last: ${hits[*]} (run conveyor/privacy/check.sh on each to see where)")
-    fi
+  if [ "$pmode" = public ] && ! { [ -z "$terms" ] && termsnamed; }; then
+    relprivacy "$sha" "$last" "$terms"
   fi
   if ! pl=$(git ls-tree --name-only "$sha" -- "$P" "$M"); then why+=("the files of ${sha:0:12} could not be listed, so it is not known whether it is a Claude Code plugin")
   elif relplugin "$pl"; then pm=("$P" "$M"); name=$(jq -r .name "$P" 2>/dev/null) && [ -n "$(jq --arg n "$name" '.plugins[] | select(.name == $n)' "$M" 2>/dev/null)" ] || why+=("$M has no entry for the plugin $P names")
@@ -848,6 +823,7 @@ release() { # <version>
       || why+=("--anyway: the privacy check finds something in --by or the failed files and cases, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi
   if [ ${#why[@]} != 0 ]; then printf 'conveyor: release: refused, nothing tagged or released: %s\n' "${why[@]}" >&2; return 1; fi
+  relprivacy_report "$last"
   [ ${#passed[@]} = 0 ] || echo "conveyor: release: the privacy check passes over its hits in ${passed[*]}, on $REMOTE/$BRANCH, by $RELBY"
   # The suite last: it takes the longest, and a refusal above needs none of it. release-run skip runs none, and posts no status.
   if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite or remote CI checks on ${sha:0:12}, by $RELBY"

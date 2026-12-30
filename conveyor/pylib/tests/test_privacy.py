@@ -212,8 +212,12 @@ class PrivacyTests(unittest.TestCase):
                 fh.write("clean\n")
             sock = os.path.join(d, "sock")
             s = socket.socket(socket.AF_UNIX)
+            cwd = os.getcwd()
             try:
-                s.bind(sock)
+                # Bind relative to d so long TMPDIR paths stay within AF_UNIX sun_path limits.
+                os.chdir(d)
+                s.bind("sock")
+                os.chdir(cwd)
                 for args in (
                     ("--terms", os.path.join(d, "missing"), ok),
                     ("--terms", d, ok),
@@ -226,6 +230,7 @@ class PrivacyTests(unittest.TestCase):
                         rc, out, err = self._run_main(args)
                         self.assertEqual(rc, 2, (args, out, err))
             finally:
+                os.chdir(cwd)
                 s.close()
 
             rc, out, _ = self._run_main([], stdin_bytes=b"clean\n")
@@ -595,6 +600,71 @@ class PrivacyTests(unittest.TestCase):
         # Trace mismatch with actual jq decoded text fails closed.
         with self.assertRaises(privacy.PrivacyError):
             privacy.check_decoded_hits(raw_em, zed_raw, "different\n", em_dec_hits, 1, "body", zed_acc, tr_em)
+
+    def test_vendored_mode_skips_email_and_terms_keeps_home_and_token(self):
+        # Bug it catches (#4603): --vendored must pass over email and private term hits (reporting counts on stderr
+        # without matched text), still refuse home paths and tokens on stdout (exit 1), fail closed on errors (exit 2),
+        # and reject invalid flag combinations.
+        with tempfile.TemporaryDirectory() as d:
+            terms = os.path.join(d, "terms")
+            clean_v = os.path.join(d, "lib.min.js")
+            tok_v = os.path.join(d, "tok.min.js")
+            home_v = os.path.join(d, "home.min.js")
+            email = f"author{AT}gmail.com"
+            tok = "ghp_" + "a" * 36
+            home = f"{H}/alice/x"
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("case:Zed\n")
+            with open(clean_v, "w", encoding="utf-8") as fh:
+                fh.write(f"/* {email} */\nfunction Zed(){{}}\n")
+            with open(tok_v, "w", encoding="utf-8") as fh:
+                fh.write(f"/* {email} */\nconst k = '{tok}';\n")
+            with open(home_v, "w", encoding="utf-8") as fh:
+                fh.write(f"Zed\n{home}\n")
+
+            rc, out, err = self._run_main(["--terms", terms, "--vendored", clean_v])
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, b"")
+            self.assertEqual(err.decode("utf-8"), f"privacy: passed over 2 hits in {clean_v}\n")
+            self.assertNotIn(email, err.decode("utf-8"))
+            self.assertNotIn("Zed", err.decode("utf-8"))
+
+            rc, out, err = self._run_main(["--terms", terms, "--vendored", tok_v])
+            self.assertEqual(rc, 1)
+            self.assertEqual(out.decode("utf-8"), f"{tok_v}:2: token\n")
+            self.assertEqual(err.decode("utf-8"), f"privacy: passed over 1 hit in {tok_v}\n")
+            self.assertNotIn(tok, out.decode("utf-8"))
+
+            rc, out, err = self._run_main(["--terms", terms, "--vendored", home_v])
+            self.assertEqual(rc, 1)
+            self.assertEqual(out.decode("utf-8"), f"{home_v}:2: home path\n")
+            self.assertEqual(err.decode("utf-8"), f"privacy: passed over 1 hit in {home_v}\n")
+
+            # Without --vendored, email and private term still fail.
+            rc, out, err = self._run_main(["--terms", terms, clean_v])
+            self.assertEqual(rc, 1)
+            self.assertIn(f"{clean_v}:1: email", out.decode("utf-8"))
+            self.assertIn(f"{clean_v}:2: private term", out.decode("utf-8"))
+            self.assertEqual(err, b"")
+
+            # Missing file exits 2 with no passed-over note emitted.
+            rc, out, err = self._run_main(["--terms", terms, "--vendored", clean_v, os.path.join(d, "missing")])
+            self.assertEqual(rc, 2)
+            self.assertEqual(out, b"")
+            self.assertNotIn(b"passed over", err)
+
+            for bad_args in (
+                ("--vendored", "--vendored", clean_v),
+                ("--vendored", "--json", clean_v),
+                ("--json", "--vendored", clean_v),
+                ("--terms", terms, "--vendored", "--mask", "k"),
+                ("--terms", terms, "--mask", "k", "--vendored"),
+            ):
+                with self.subTest(args=bad_args):
+                    rc, out, err = self._run_main(bad_args)
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(out, b"")
+                    self.assertNotEqual(err, b"")
 
 
 if __name__ == "__main__":
