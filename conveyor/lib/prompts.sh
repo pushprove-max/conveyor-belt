@@ -573,7 +573,8 @@ rollouts() { # <file> <prefix>
 # (judged()): it holds no verdict and causes no fix round, and it is filed as a follow-up when the card lands
 # (followups(), from <worktree>.outside). A `SELFHEALS:` line is a finding of a kind kept off the belt that the judge
 # wrote to the self-heals list or the docs list (judged()): it holds no verdict, causes no fix round and is never filed.
-# A `NOTE:` line is a plain opening line above the first marked finding (reviewnotes()): it holds no verdict, causes no
+# A `NOTE:` line is a plain opening line above the first marked finding, or an unambiguous empty no-defect summary on a
+# `VERDICT: GO` review with no findings (reviewnotes()): it holds no verdict, causes no
 # fix round and is never filed, and its words stay in the record. Only the engine writes these lines: a line the
 # reviewer starts so is a finding (review()).
 # The lines a review's record line (reason) and a blocked card's comment leave out: the NEW CARD, UNPROVEN,

@@ -99,7 +99,10 @@ If Conveyor cannot find a light model, set the seat with the command above.
   At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
   the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
   unless a filing rule holds them or sends them to the self-heals list.
-  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+  consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+  changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+  (`repeat`) and never lands it. A later change, such as
   a test fix, lint fix or merge, still gets the review it needs.
   The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
   the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
@@ -661,7 +664,9 @@ in `declined.jsonl` of the state folder: its time, card, issue, the finding, who
 keeps its one line, which takes the later kind and reason. A line
 the reviewer itself starts with `DECLINED:` is a finding. When a review has a finding that starts with `[P0]` to `[P3]`,
 Conveyor marks each plain opening line above the first one as `NOTE:` so it stays in the record and does not count as a
-finding. Conveyor keeps `No [P0]-[P3] findings.` as a note on a line of its own. The line can name a Done-when item,
+finding. On a `VERDICT: GO` review with no findings, Conveyor also marks an unambiguous empty no-defect summary line
+(such as `I found no defects in this change.`) as `NOTE:`; lines that report missing verification or caveats stay findings.
+Conveyor keeps `No [P0]-[P3] findings.` as a note on a line of its own. The line can name a Done-when item,
 as in `No [P0]-[P3] findings on D4.` The note that a check command needs no test file must also stand alone.
 A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
 `STATUS:` unless it contains `[`. The review's record line holds each finding, the judge's

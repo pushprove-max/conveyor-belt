@@ -55,3 +55,59 @@ t_sameclassafterlint() {
   [ "$(tr '\n' ' ' < "$T/$CASE/whole")" = 'whole=yes whole= whole=yes ' ] \
     || fail "judged() was not told REVIEWWHOLE=yes for the reviews of the whole change (1 and 3) and empty for the review of the fix alone (2): $(cat "$T/$CASE/whole")"
 }
+
+# Bug it catches (#4532 D3): past reviewsmax, slightly moved/reworded P0/P1 defects in the same touched file kept
+# clearing stop="" in afterreview() and looping forever; 2 consecutive sameClass non-progress rounds must block
+# with work and findings kept (never landing), while untouched-file new P1s, reduced P0/P1 counts on touched files,
+# and [visible-unapproved] findings on different files must still get their fix round.
+t_sameclassbreaker() {
+  ckpt after_build
+  printf 'one\ntwo\nthree\nfour\n' > "$FXWT/a.txt" && echo b1 > "$FXWT/b.txt" && git -C "$FXWT" add a.txt b.txt || fail "could not stage files in c7"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$(declare -f told)"'
+    from="" fromk=""
+    c=c7 n=7 wt=$FXWT br="" sprompt="" rprompt="" sf="" sk="" pk="" pt="" mode="" kept="" fin="" finrev="" finend="{}" earlier="" earlyend="" pretold="" vmode=normal vrule=on heldto="" vis=no vfix=""
+    rounds=0 reviewcount="" atmax="" res="" rebased="" tfix="" pretfix="" lfix="" lintfixed="" privfix=0 p1fix="" p2warmed="" postmaxsc=0 rland="" tland="" rline="" ended="{}" fixed=0 refix="" fixtree="" ftree="" last="" stop="" isfu="" why="" rv=$REVIEWHEAD prv=""
+    issue=$(jq -c ".[0]" "$STUB/issues.json")
+    redbrief() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { return 1; }; warmon() { :; }; warmoff() { :; }
+    prereview() { go=""; }; pretest() { :; }; reviewlines() { :; }
+    runrev() {
+      pass=$1; go=end; shift
+      REVLINES=("$@")
+      reviewed() { printf "%s\n" "${REVLINES[@]}" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+      cardreview || exit 3
+      afterreview || exit 4
+      echo "p$pass:after=$after:stop=$stop:pm=$postmaxsc:sc=$sc"
+    }
+    # Pass 3 (at reviewsmax=3): 1 P1 in a.txt -> gets post-max fix round 3.
+    runrev 3 "[P1] a.txt:2 lock read before write"
+    fixtree=$(git -C "$wt" write-tree) && told 3 "echo f3 >> a.txt" && refix=3
+    # Pass 4 (past reviewsmax): reworded P1 moved to a.txt:3 -> sameClass+non-progress round 1 -> still gets fix round 4.
+    runrev 4 "[P1] a.txt:3 missing guard on lock"
+    fixtree=$(git -C "$wt" write-tree) && told 4 "echo f4 >> a.txt" && refix=4
+    # Pass 5 (past reviewsmax): new P1 in untouched b.txt (0 in a.txt) -> resets postmaxsc, gets fix round 5.
+    runrev 5 "[P1] b.txt:1 unhandled error in sibling"
+    # Verify [visible-unapproved] on a.txt then untouched b.txt does not trigger non-progress either.
+    fixtree=$(git -C "$wt" write-tree) && printf "[P1][visible-unapproved] a.txt:2 extra button\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" > "$wt.review" && told 5 "echo f5 >> a.txt" && refix=5
+    runrev 6 "[P1][visible-unapproved] b.txt:1 different unapproved label"
+    # Verify reducing P0/P1 count (2 -> 1) on touched file resets postmaxsc.
+    fixtree=$(git -C "$wt" write-tree) && printf "[P1] a.txt:1 first fault\n[P1] a.txt:2 second fault\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" > "$wt.review" && told 6 "echo f6 >> a.txt" && refix=6
+    runrev 7 "[P1] a.txt:2 only second fault remains"
+    # Now 2 consecutive non-progress sameClass rounds past reviewsmax (pass 8 then pass 9) -> escalates to blocked with kept work.
+    fixtree=$(git -C "$wt" write-tree) && told 7 "echo f7 >> a.txt" && refix=7
+    runrev 8 "[P1] a.txt:3 reworded fault alpha"
+    fixtree=$(git -C "$wt" write-tree) && told 8 "echo f8 >> a.txt" && refix=8
+    pass=9; go=end
+    reviewed() { printf "%s\n" "[P1] a.txt:4 reworded fault beta" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+    cardreview || exit 5
+    cardfix
+    echo "p9:after=$after:stop=$stop:pm=$postmaxsc:sc=$sc"'
+  [ "$RC" = 0 ] || fail "sameclassbreaker failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  want=$'p3:after=fix:stop=:pm=0:sc=false\np4:after=fix:stop=:pm=1:sc=true\np5:after=fix:stop=:pm=0:sc=true\np6:after=fix:stop=:pm=0:sc=true\np7:after=fix:stop=:pm=0:sc=false\np8:after=fix:stop=:pm=1:sc=true\np9:after=repeat:stop=repeat:pm=2:sc=true'
+  [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "unexpected breaker sequence:\nGOT:\n$(cat "$T/$CASE/run.out")\nWANT:\n$want"
+  [ -n "$(st 'select(.card == "c7" and .step == "blocked" and (.reason | startswith("the fix for [P1] a.txt:4 reworded fault beta did not hold after 8 rounds")))')" ] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "landed")')" ] \
+    && [ -s "$ST/kept/c7/c7.patch" ] && [ -s "$ST/kept/c7/c7.review" ] \
+    || fail "blocked card did not keep patch and findings or landed: $(st 'select(.card == "c7")')"
+}

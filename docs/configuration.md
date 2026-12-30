@@ -66,7 +66,10 @@ Some pack settings that this site names:
   At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
   the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
   unless a filing rule holds them or sends them to the self-heals list.
-  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+  consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+  changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+  (`repeat`) and never lands it. A later change, such as
   a test fix, lint fix or merge, still gets the review it needs.
   The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
   the card for its automatic retry. A failed test that a fix did not repair, a request for your yes

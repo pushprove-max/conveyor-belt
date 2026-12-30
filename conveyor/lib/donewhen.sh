@@ -755,7 +755,7 @@ fixedheals() { # <card> <worktree> [file]
           else moveto($fs[$t]; $l; .p; (.n | tonumber)) == null end)]'
 }
 # The review beside the worktree as its fix session is told it (FIX): every line but deferred findings and the DECLINED, MINOR, OUTSIDE, SELFHEALS, NOTE and ROLLOUT
-# ones (a rollout action is no defect, rollouts(); a NOTE line is an opening line, reviewnotes()), each finding led by its id (<numbered() lines>).
+# ones (a rollout action is no defect, rollouts(); a NOTE line is a non-finding note, reviewnotes()), each finding led by its id (<numbered() lines>).
 fixlines() { # <worktree> <numbered() lines> [deferred findings]
   grep -Ev "^(DECLINED|MINOR|OUTSIDE|SELFHEALS|NOTE):|^ROLLOUT: $ROLLOUT" "$1.review" | jq -Rr --rawfile deferred <(printf '%s' "${3:-}") --slurpfile n <(printf '%s\n' "$2") '($n | map({key: .line, value: .id}) | from_entries) as $m
     | (sub("^\\s+"; "") | sub("\\s+$"; "")) as $t
@@ -785,6 +785,19 @@ sameclass() { # <worktree> <round>
     | ($ls | split("\n") | map(select(. != "")) + $fs | unique) as $all
     | (map(.at | sub(":[0-9]+$"; "") | select(. != "") | pathsof($all; .) | select(length == 1 and IN($fs[]; .[0]))) | length) as $in
     | $in >= 2 or severe >= $b'
+}
+# Whether fix round <round> made no P0/P1 progress on the files its diff changed: true when round <round> was told
+# at least one P0 or P1 finding in those files (findings.jsonl, excluding tracked rows) and the review beside the
+# worktree still holds at least as many harm P0 or P1 findings (findings() | harmonly()) on those files.
+sameclassp1() { # <worktree> <round>
+  [ -s "$1.rounds/findings.jsonl" ] && [[ ${2:-} =~ ^[0-9]+$ ]] && [ -f "$1.rounds/$2.diff" ] || { echo false; return 0; }
+  findings "$1.review" | harmonly "$1" | jq -rs --argjson r "$2" --slurpfile h "$1.rounds/findings.jsonl" --rawfile d "$1.rounds/$2.diff" --rawfile ls <(git -C "$1" ls-files) "$MOVEJQ"'
+    ($d | files | map(.old, .new) | map(select(. != null)) | unique) as $fs
+    | ($ls | split("\n") | map(select(. != "")) + $fs | unique) as $all
+    | def touched: map(select((.level == "P0" or .level == "P1") and (((.at // "") | sub(":[0-9]+$"; "")) as $p | $p != "" and (pathsof($all; $p) | length == 1 and IN($fs[]; .[0]))))) | length;
+    ([$h[] | select(.round == $r and (.tracked | not))] | touched) as $b
+    | touched as $c
+    | $b > 0 and $c >= $b'
 }
 # The review beside the worktree's answers on the findings fix rounds were told, for its record line, one JSON array:
 # {id, answer: its finding again (numbered()), or "holds" for its `EARLIER: E<n> holds` line, first: the round, location

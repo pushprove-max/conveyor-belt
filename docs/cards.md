@@ -1375,7 +1375,10 @@ reasons above ends the loop at that review. The reason is
 At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
 the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
 unless a filing rule holds them or sends them to the self-heals list.
-It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+(`repeat`) and never lands it. A later change, such as
 a test fix, lint fix or merge, still gets the review it needs.
 The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
 the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
@@ -1429,8 +1432,9 @@ next card from it. `conveyor.sh retry <issue> --fresh` takes the blocked card.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
-`failed` and the reason. A review leaves no `judge` step if it has no findings, reuses the last review or
-skips the judge because of a P0 or P1 finding.
+`failed` and the reason. A review leaves no `judge` step if it has no findings, reuses the last review,
+skips the judge because of a P0 or P1 finding, or skips it for a P3-only review with `p3fix` off (when no
+Done-when hold is missing and no finding has an always-accepted tag, a list-routing tag or a docs path).
 
 A fix session gets each finding with its `E<n>` ID. When the review finds a finding again after a fix round for it, its
 earlier fix did not hold. The session is then told one more rule: do not make the same guess narrower. It must record the fact where it is

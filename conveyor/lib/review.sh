@@ -18,6 +18,7 @@
 . "${BASH_SOURCE[0]%/*}/shotfind.sh" || return 1 # shotfind(), which noshell() reads to skip empty screenshot folders
 . "${BASH_SOURCE[0]%/*}/reviewkeep.sh" || return 1 # reviewkeep(), keptnote(), kepterr(), nostartkept() and nostartsaid()
 . "${BASH_SOURCE[0]%/*}/reviewretry.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/reviewnotes.sh" || return 1 # reviewnotes() and p3onlyskip()
 # A review that would read what the card's last review read is not run again. Each review line holds the card's staged
 # change (patch, as cardpatch() gives it, and tree, heldtree()), the main commit the card sits on (main) and the hash of
 # what it is shown beside the diff, its trailers, D<n> lines, Assumed: lines and Reuse plan excerpt (seen). When a review is due and all four
@@ -81,26 +82,9 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
     t=$(apitries "$1" review "$1.events" codexreview "$1" "$br" "$ins" "$model" "$effort")
   fi; rc=$?; [ $rc != 0 ] || t=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$t" 2>/dev/null || printf '%s\n' "$t"); printf '%s\n' "$t"; [ ! -s "$1.spent" ] || { jq -c --arg a "$agent" 'if type == "object" then . + {cli: $a} else . end' "$1.spent" > "$1.spent.new" 2>/dev/null && mv -f "$1.spent.new" "$1.spent"; } || rm -f "$1.spent.new" # cli: the CLI the seat ran it on (the Card Inspector's model pill), on the fields it prints and on the spent ones a failed review leaves
   # A `DECLINED:`, `MINOR:`, `OUTSIDE:`, `SELFHEALS:` or `NOTE:` line is the engine's alone to write (NOTFINDING): one the reviewer wrote is a finding, as
-  # any line is. Plain opening lines above the first marked finding are then marked `NOTE:` by reviewnotes().
+  # any line is. Plain opening lines and unambiguous empty-GO summaries are then marked `NOTE:` by reviewnotes() (lib/reviewnotes.sh).
   [ $rc != 0 ] || [ ! -f "$1.review" ] || reviewnotes "$1.review" || { echo "the review could not be read"; return 1; }
   return $rc
-}
-# Strip reviewer-written engine prefixes. Keep plain openings and explicit non-findings as notes in the record.
-reviewnotes() { # <review file>
-  jq -rRn --arg nf "$NOTFINDING" '
-    def spoof: "^[[:space:]]*((DECLINED|MINOR|OUTSIDE|SELFHEALS|NOTE):[[:space:]]*)+";
-    def summary:
-      test("^No \\[P0\\]-\\[P3\\] findings( on D[1-9][0-9]*)?\\.$") or
-      test("^The note that (D[0-9]+) cites no test file is not a defect: \\1 is about a check command, not a test case\\.$");
-    [inputs | {s: test(spoof), t: sub(spoof; "")}] as $l
-    | ($l | map(.t | test("^[[:space:]]*\\[P[0-3]\\]")) | index(true)) as $first
-    | range(0; $l | length) as $i | $l[$i]
-    | if (.s | not) and ((.t | summary) or ($first != null and $i < $first
-          and (.t | test($nf) | not)
-          and (.t | test("\\[P[0-3]\\]|\\[E[0-9]+\\]|[A-Za-z0-9_./-]+:[0-9]+|Proof:") | not)
-          and (.t | test("^[[:space:]]*LIMIT CONFLICT:") | not)))
-      then "NOTE: " + (.t | sub("^[[:space:]]+"; ""))
-      else .t end' "$1" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
 }
 # A worktree put back after a Codex review or judge run with no Codex sandbox (codexsb()): its index and its files
 # restored from <tree>, the one it was given (everything is staged before a review), so a file the run staged, an
