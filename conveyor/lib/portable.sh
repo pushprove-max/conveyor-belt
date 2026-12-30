@@ -428,9 +428,22 @@ p_newer() { [ -n "$(find "$1" -newermt "@$(($(date +%s) - $2))" 2>/dev/null)" ];
 # watch.py asks ps the same way; the two must match.
 p_started() { local s; s=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null) || return 1; s=${s#"${s%%[![:space:]]*}"}; printf '%s\n' "${s%"${s##*[![:space:]]}"}"; } # <pid>
 
-# True when <pid> runs and started at <started> (p_started's answer when it was recorded). A zombie, ended but not yet
-# reaped by its parent, keeps its start time but does not run.
-p_alive() { [ -n "$2" ] && [ "$(p_started "$1")" = "$2" ] && [[ $(ps -o stat= -p "$1" 2>/dev/null) != *Z* ]]; } # <pid> <started>
+# True when <pid> runs and started at <started> (p_started's answer when it was recorded). Reads stat and lstart in
+# one LC_ALL=C ps call and trims lstart the same way as p_started so recorded starts and watch.py match (including
+# double spaces on one-digit days). A zombie, ended but not yet reaped by its parent, keeps its start time but does
+# not run.
+p_alive() { # <pid> <started>
+  local s st
+  [ -n "$2" ] || return 1
+  s=$(LC_ALL=C ps -o stat= -o lstart= -p "$1" 2>/dev/null) || return 1
+  s=${s#"${s%%[![:space:]]*}"}
+  st=${s%%[[:space:]]*}
+  [[ $st != *Z* ]] || return 1
+  s=${s#"$st"}
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  [ "$s" = "$2" ]
+}
 
 # bash 5.3 can list a job as running (`jobs -rp`) after its process has ended and been reaped, for good: one that
 # ends while a trapped signal (the loop's URG wake) cuts short a `wait -n`. A loop that counted such a job ran on with
