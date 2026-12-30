@@ -29,7 +29,7 @@
     Object.fromEntries(SEND_KEYS.map((item) => [item.label, item.bytes])),
   );
   const TOUCH_KEYS = Object.freeze([
-    Object.freeze({ id: 'Keyboard', label: 'KB', bytes: null }),
+    Object.freeze({ id: 'Keyboard', label: '', bytes: null }),
     Object.freeze({ id: 'Esc', label: 'Esc', bytes: '\x1b' }),
     Object.freeze({ id: 'Ctrl', label: 'Ctrl', bytes: null }),
     Object.freeze({ id: 'CtrlC', label: '^C', bytes: '\x03' }),

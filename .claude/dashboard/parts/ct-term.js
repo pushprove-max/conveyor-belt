@@ -655,6 +655,7 @@
       state.term = term;
       TERM_WEBGL.init(state, runtime.WebglAddon, opts, { loadAddon, disposeOne });
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
+      if (term.textarea) applyTextareaAutofillOff(term.textarea);
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
@@ -762,6 +763,17 @@
     if (state.disposed || !state.term || typeof state.term.getSelection !== 'function') return '';
     const text = state.term.getSelection();
     return typeof text === 'string' ? text : '';
+  }
+
+  function applyTextareaAutofillOff(ta) {
+    ta.setAttribute('autocomplete', 'off');
+    ta.setAttribute('autocorrect', 'off');
+    ta.setAttribute('autocapitalize', 'off');
+    ta.setAttribute('spellcheck', 'false');
+    ta.setAttribute('data-1p-ignore', 'true');
+    ta.setAttribute('data-lpignore', 'true');
+    ta.setAttribute('data-bwignore', 'true');
+    ta.setAttribute('data-form-type', 'other');
   }
 
   function applyInputMode(state, mode) {

@@ -222,7 +222,7 @@ shows the host name, **remote** or **local**.
   match. Select `Aa` to match case, or `.*` to search by regular expression. The search bar limits queries to 500
   characters. Invalid regular expressions show **Invalid regex** without stopping the terminal. Press `Escape` or
   select **×** to close the strip and clear highlights. Focus returns to the terminal, or to the **Find** button on
-  phones and touch screens when **KB** is off.
+  phones and touch screens when the on-screen keyboard is off.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
   - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
@@ -390,7 +390,7 @@ shows the host name, **remote** or **local**.
   file is gone), and agent-referenced images appear as inline cards served through the session file endpoint; select any
   image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
 - The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
-  to add a line break. On phones, Chat uses the system keyboard directly and hides the 7×2 terminal touch bar until you
+  to add a line break. On phones, Chat uses the system keyboard directly and hides the terminal touch bar until you
   select **Term**.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
   paste. Chat stages attachments as removable pills (with thumbnails for images) and sends your text and paths together
@@ -419,9 +419,11 @@ shows the host name, **remote** or **local**.
   show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
   the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
   closing **Split**.
-- On phones (700 pixels wide or less) and touch screens (coarse pointer), a fixed 7×2 touch bar above the status line
-  does not scroll horizontally. Row 1 has **KB**, **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**. Row 2 has
-  the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. Tap **^C** to send `0x03` directly,
+- On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line shows 14
+  keys, each 32 pixels high, and does not scroll horizontally. Below 600 pixels wide it shows two rows of seven keys.
+  Row 1 has the keyboard icon button (**Toggle keyboard**), **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**.
+  Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
+  all 14 keys sit in one row. Tap **^C** to send `0x03` directly,
   or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
   for text, images or other files. If the browser blocks clipboard access or returns no text or image, the
   **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field to send text or
@@ -444,13 +446,14 @@ shows the host name, **remote** or **local**.
 - On phones and touch screens, touch scrolling on the normal screen coasts after you lift your finger and stops on your next touch. When you scroll above the bottom of the buffer, a **↓ Latest** button appears at the bottom right. Tap **↓ Latest** to jump back to the bottom without sending any keystrokes. When a program turns on mouse reporting, touch scrolling sends SGR wheel events only when DECSET `1006` is active and uses legacy X10 or VT200 wheel events otherwise.
 - Press and hold inside the terminal on a touch screen to select text and show handles with **Copy**, **Select All** and **Cancel**. **Select All** selects the loaded buffer. Drag a selection handle into the top or bottom 40 px edge zone to auto-scroll while you drag.
 - On phones and touch screens, the terminal keeps the on-screen keyboard closed by default so tapping tmux controls or
-  touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. On an iPad or
-  tablet with a hardware keyboard, pressing a physical key unlocks terminal typing without tapping **KB**, while
-  touch-only taps keep the on-screen keyboard locked. Both the
-  **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select **KB** again to close
-  it. Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **KB** off. Closing the
-  system keyboard also turns **KB** off so other buttons do not reopen it. On phones (700 pixels wide or less), the
-  terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
+  touch-bar keys does not open it. Select the keyboard icon button (**Toggle keyboard**) to open the on-screen
+  keyboard and focus the terminal. On an iPad or tablet with a hardware keyboard, pressing a physical key unlocks
+  terminal typing without tapping the keyboard icon button, while touch-only taps keep the on-screen keyboard locked.
+  Both the **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select the keyboard
+  icon button again to close it. Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns
+  the on-screen keyboard off. Closing the system keyboard also turns it off so other buttons do not reopen it. On
+  phones (700 pixels wide or less), the terminal also uses smaller text. When embedded in the Board, the terminal bars
+  are more compact.
 - At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
@@ -512,7 +515,7 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Choose **Close Pulse** (or **Pulse**) to close the
   pane, remove the iframe, and restore focus to the active terminal, or to the **Pulse** button on phones and touch
-  screens when **KB** is off.
+  screens when the on-screen keyboard is off.
 
 ### Mermaid diagrams
 

@@ -539,6 +539,12 @@ test('terminal link clicks survive motion and output, while tmux receives drags 
     window.open = url => opened.push(url);
     adapter.onUserInput(data => inputs.push(data));
     await adapter.mount(host, { cols: 80, rows: 24 });
+    // Default mount (no opts.inputMode) still opts out of AutoFill and text correction (#4546 D6).
+    for (const [k, v] of [['autocomplete', 'off'], ['autocorrect', 'off'], ['autocapitalize', 'off'], ['spellcheck', 'false'], ['data-1p-ignore', 'true'], ['data-lpignore', 'true'], ['data-bwignore', 'true'], ['data-form-type', 'other']]) {
+      assert.equal(term.textarea.getAttribute(k), v, `term.textarea ${k}`);
+    }
+    assert.equal(term.textarea.getAttribute('name'), null);
+    assert.equal(term.textarea.getAttribute('id'), null);
     const { screen, mouse } = setMouseMetrics(term);
     const write = data => new Promise(resolve => adapter.write(data, resolve));
     const url = 'https://example.com/a';
@@ -1877,6 +1883,16 @@ test('CT_TERM locks textarea in none mode, suppresses focusQuiet while keeping p
     assert.ok(ta && screen, 'expected xterm textarea and screen');
     assert.equal(ta.inputMode, 'none');
     assert.equal(ta.getAttribute('inputmode'), 'none');
+    assert.equal(ta.getAttribute('autocomplete'), 'off');
+    assert.equal(ta.getAttribute('autocorrect'), 'off');
+    assert.equal(ta.getAttribute('autocapitalize'), 'off');
+    assert.equal(ta.getAttribute('spellcheck'), 'false');
+    assert.equal(ta.getAttribute('data-1p-ignore'), 'true');
+    assert.equal(ta.getAttribute('data-lpignore'), 'true');
+    assert.equal(ta.getAttribute('data-bwignore'), 'true');
+    assert.equal(ta.getAttribute('data-form-type'), 'other');
+    assert.equal(ta.getAttribute('name'), null);
+    assert.equal(ta.getAttribute('id'), null);
     assert.equal(ta.readOnly, true);
     assert.equal(ta.disabled, true);
 

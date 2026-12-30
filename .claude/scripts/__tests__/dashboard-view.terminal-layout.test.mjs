@@ -657,13 +657,19 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     const sent = () => sockets[0].sent.map((x) => JSON.parse(x));
     const start = sockets[0].sent.length;
 
-    // Fixed 7x2 touch bar order: Row 1 (KB, Esc, Ctrl, ^C, Tab, Paste, More), Row 2 (←, ↓, ↑, →, ⌫, Upload, Enter).
+    // Touch bar order: Row 1 (Keyboard icon, Esc, Ctrl, ^C, Tab, Paste, More), Row 2 (←, ↓, ↑, →, ⌫, Upload, Enter).
     const touchBtns = [...doc.querySelectorAll('#touch-bar .touch-key')];
     assert.deepEqual(
       touchBtns.map((b) => b.dataset.touchKey),
       ['Keyboard', 'Esc', 'Ctrl', 'CtrlC', 'Tab', 'Paste', 'More', 'Left', 'Down', 'Up', 'Right', 'Backspace', 'Upload', 'Enter'],
     );
-    assert.equal(keyBtn('Keyboard').textContent.trim(), 'KB');
+    const kbBtn = keyBtn('Keyboard');
+    assert.equal(kbBtn.textContent.trim(), '');
+    assert.equal(kbBtn.getAttribute('aria-label'), 'Toggle keyboard');
+    assert.equal(kbBtn.getAttribute('aria-pressed'), 'false');
+    const kbSvg = kbBtn.querySelector('svg');
+    assert.ok(kbSvg, 'Keyboard button must render an inline SVG icon');
+    assert.equal(kbSvg.getAttribute('aria-hidden'), 'true');
     assert.equal(keyBtn('CtrlC').textContent.trim(), '^C');
     assert.equal(keyBtn('Backspace').textContent.trim(), '⌫');
     assert.equal(keyBtn('Right').textContent.trim(), '→');
@@ -2611,13 +2617,30 @@ test('split mode collapses rail by default, toggles rail without exiting split, 
   }
 });
 
-// Bug it catches (#4503 D1): touch bar regresses to horizontal scrolling, <44px targets, or misses 7x2 grid layout.
-test('terminal.css configures .touch-bar as a fixed 7x2 grid with >=44px targets and zero horizontal overflow', () => {
+// Bug it catches (#4546 D7, D8): touch bar stays at 44px keys, scrolls sideways, misses the 600px
+// 7x2 -> 14x1 switch, loses key colors/borders/radius, or drops currentColor 18px SVG styling.
+test('terminal.css configures .touch-bar as 7x2 below 600px and 14x1 from 600px with 32px keys and 18px SVG icon', () => {
   const sheet = read('terminal.css');
   const phone = cssAt(390, sheet);
+  const belowBreak = cssAt(599, sheet);
+  const atBreak = cssAt(600, sheet);
+  const wide660 = cssAt(660, sheet);
+  const wide676 = cssAt(676, sheet);
   assert.match(phone, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);/);
+  assert.doesNotMatch(phone, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(14,\s*minmax\(0,\s*1fr\)\);/);
+  assert.doesNotMatch(belowBreak, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(14,\s*minmax\(0,\s*1fr\)\);/);
+  for (const s of [atBreak, wide660, wide676]) {
+    assert.match(s, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(14,\s*minmax\(0,\s*1fr\)\);/);
+    assert.match(s, /\.touch-bar\s*\{[^}]*overflow-x:\s*hidden;/);
+  }
   assert.match(phone, /\.touch-bar\s*\{[^}]*overflow-x:\s*hidden;/);
-  assert.match(phone, /\.touch-key\s*\{[^}]*min-height:\s*44px;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*height:\s*32px;[^}]*min-height:\s*32px;/);
+  assert.match(phone, /\.shell-app\.embedded\s+\.touch-key\s*\{[^}]*height:\s*32px;\s*min-height:\s*32px;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*border-radius:\s*8px;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*background:\s*var\(--chrome-2\);/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*border:\s*1px solid var\(--chrome-border\);/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*color:\s*var\(--chrome-text\);/);
+  assert.match(phone, /\.touch-key\s+svg\s*\{[^}]*width:\s*18px;[^}]*stroke:\s*currentColor;/);
   assert.match(phone, /\.mod-strip\s*\{[^}]*display:\s*flex;/);
 });
 

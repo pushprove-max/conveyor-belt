@@ -1303,7 +1303,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .mod-hint { margin-left: auto; color: var(--chrome-muted); white-space: nowrap; }
 
-/* Fixed 7x2 touch bar (phone viewports <= 700px and coarse-pointer screens) */
+/* Touch bar: 7x2 below 600px, 14x1 from 600px (phone viewports <= 700px and coarse-pointer screens) */
 .touch-bar {
   display: none;
   z-index: 15;
@@ -1316,7 +1316,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   overflow-x: hidden;
 }
 .touch-key {
-  min-height: 44px;
+  height: 32px;
+  min-height: 32px;
   min-width: 0;
   padding: 0 2px;
   border-radius: 8px;
@@ -1340,6 +1341,15 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .touch-key.locked { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .touch-key.danger { color: var(--bad); }
 .touch-key:disabled { opacity: 0.5; cursor: not-allowed; }
+.touch-key svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 /* Compact More bottom sheet for secondary touch terminal controls */
 .touch-more-backdrop {
@@ -1747,7 +1757,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .shell-app.embedded .tbar-left { padding-right: 4px; margin-right: 2px; border-right: 0; }
   .shell-app.embedded .tbtn { height: 24px; padding: 0 6px; }
   .shell-app.embedded .touch-bar { padding: 4px 6px; gap: 3px; }
-  .shell-app.embedded .touch-key { min-height: 44px; font-size: 11px; }
+  .shell-app.embedded .touch-key { height: 32px; min-height: 32px; font-size: 11px; }
   .shell-app.embedded .sbar { height: 22px; padding: 0 8px; font-size: 11px; }
   .tbar {
     height: auto;
@@ -1887,6 +1897,10 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     min-height: 32px;
     padding: 3px 6px 0;
   }
+}
+
+@media (min-width: 600px) {
+  .touch-bar { grid-template-columns: repeat(14, minmax(0, 1fr)); }
 }
 
 /* ---- Live Chat transcript overlay & [Chat | Terminal] toggles ---- */

@@ -516,6 +516,15 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
     assert.equal(shell.classList.contains('active-chat-open'), true, 'mobile Chat hides terminal touch bar');
     assert.equal(input.readOnly, false, 'mobile Chat uses native editable keyboard');
     assert.equal(input.getAttribute('inputmode'), null, 'mobile Chat must not suppress OS keyboard');
+    // AutoFill/password-manager opt-outs without disabling autocorrect, swipe typing, or dictation (#4546 D6).
+    for (const [k, v] of [['autocomplete', 'off'], ['data-1p-ignore', 'true'], ['data-lpignore', 'true'], ['data-bwignore', 'true'], ['data-form-type', 'other']]) {
+      assert.equal(input.getAttribute(k), v, `.chat-input ${k}`);
+    }
+    assert.equal(input.getAttribute('name'), null);
+    assert.equal(input.getAttribute('id'), null);
+    assert.notEqual(input.getAttribute('autocorrect'), 'off');
+    assert.notEqual(input.getAttribute('autocapitalize'), 'off');
+    assert.notEqual(input.getAttribute('spellcheck'), 'false');
     assert.equal(doc.querySelector('.chat-attach-btn').textContent, '+ Photo / File');
     assert.equal(doc.querySelector('.chat-passive-note').hidden, false, 'mobile passive note shows in Chat');
 
@@ -747,6 +756,14 @@ test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and au
     doc.querySelector('.chat-queue-edit').click();
     const editInput = doc.querySelector('.chat-queue-input');
     assert.equal(editInput.value, 'First follow-up');
+    assert.equal(editInput.getAttribute('autocomplete'), 'off');
+    assert.equal(editInput.getAttribute('data-1p-ignore'), 'true');
+    assert.equal(editInput.getAttribute('data-lpignore'), 'true');
+    assert.equal(editInput.getAttribute('data-bwignore'), 'true');
+    assert.equal(editInput.getAttribute('data-form-type'), 'other');
+    assert.equal(editInput.getAttribute('name'), null);
+    assert.equal(editInput.getAttribute('id'), null);
+    assert.notEqual(editInput.getAttribute('autocorrect'), 'off');
     editInput.value = 'Edited follow-up';
     doc.querySelector('.chat-queue-save').click();
     assert.match(doc.querySelector('.chat-queue-text').textContent, /Edited follow-up/);
