@@ -66,3 +66,39 @@ t_boardpoolnottest() {
   grep -qxF "$b" "$T/$CASE/files" && ! grep -qxF "$p" "$T/$CASE/files" \
     || fail "the Test step's list of a change to $p, a.txt and $b was not $b without $p: $(cat "$T/$CASE/files" "$T/$CASE/run.out" 2>&1)"
 }
+
+helperproofsetup() {
+  setup '[]'
+  jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
+  echo '{"reds":[{"card":"c7","push":{}}]}' > "$ST/mainred.json" || fail "the push repair"
+  mkdir -p "$R/__tests__"
+}
+
+# Bug it catches (#4560): bugtests() passed every changed file under __tests__/ to bugrun() as a test, so a helper
+# beside a test file (such as term-chain.mjs waiting on stdin) ran alone and hung both proof runs. With a named test
+# file (__tests__/a.test.py) and a helper (__tests__/helper.mjs), only a.test.py runs in both proof runs and both
+# trees hold the changed helper.
+t_bugproofhelper() {
+  helperproofsetup
+  # stub: record each file run and the helper content in the run worktree; fail without the fix (a.txt lacks two)
+  printf '%s\n' 'printf "%s\t%s\n" "$CONVEYOR_TEST_FILE" "$(cat __tests__/helper.mjs)" >> "$STUB/mainran"' \
+    '[ "$CONVEYOR_TEST_FILE" = __tests__/a.test.py ] && grep -qxF two a.txt' > "$STUB/mainrun-cmd" || fail "the run on main"
+  fx_wt 'echo two >> a.txt && echo "new helper" > __tests__/helper.mjs && echo "new test" > __tests__/a.test.py' \
+    __tests__/helper.mjs 'old helper' __tests__/a.test.py 'old test'
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/mainran" 2>/dev/null)" = $'__tests__/a.test.py\tnew helper\n__tests__/a.test.py\tnew helper' ] \
+    || fail "proof run with __tests__/a.test.py and __tests__/helper.mjs did not run only a.test.py with the changed helper in both trees (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches (#4560): filtering by testname must not drop folder-named tests when no changed test file matches
+# testname. A change with only __tests__/foo.js still runs that file in both proof runs.
+t_bugprooffolderonly() {
+  helperproofsetup
+  # stub: record each file run; fail without the fix (a.txt lacks two)
+  printf '%s\n' 'printf "%s\n" "$CONVEYOR_TEST_FILE" >> "$STUB/mainran"' \
+    'grep -qxF two a.txt' > "$STUB/mainrun-cmd" || fail "the run on main"
+  fx_wt 'echo two >> a.txt && echo new > __tests__/foo.js' __tests__/foo.js old
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/mainran" 2>/dev/null)" = $'__tests__/foo.js\n__tests__/foo.js' ] \
+    || fail "proof run with only __tests__/foo.js did not run it in both proof runs (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
+}

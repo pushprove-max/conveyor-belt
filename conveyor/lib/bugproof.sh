@@ -336,13 +336,24 @@ bugtests() { # <card> <worktree> <issue json>
     return 0
   fi
   mapfile -d '' -t tf < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=AM -z HEAD -- 2>/dev/null | testpaths -z)
+  ta=("${tf[@]}")
+  # When at least one changed test file is named as a test (SHAREDJQ testname), run only those; helpers in a test
+  # folder stay in ta so both proof runs still have them in the tree. When none is named so, all of them run.
+  if [ ${#tf[@]} != 0 ]; then
+    if out=$(printf '%s\0' "${tf[@]}" | jq -Rsc "$SHAREDJQ"'split("\u0000") | map(select(. != "")) | map(select(testname))'); then
+      [ "$out" = '[]' ] || mapfile -d '' -t tf < <(jq -j '.[] | . + "\u0000"' <<<"$out")
+    else
+      BUGWHY="could not filter the changed test files with testname"
+      printf '%s.\n' "${BUGWHY^}" > "$2.unfixed"; return 2
+    fi
+  fi
   # Product files whose change adds or changes inline tests (inlinekinds(), inlinesplit()) run too, with only their
   # test lines changed: the fix taken out. One whose test shares a changed line with the fix cannot be run so; when the
   # change has no other test to run, that is the reason (SHARED), and no run is made.
   while IFS= read -r -d '' f && IFS= read -r -d '' k; do
     inlinesplit "$2" "$f" "$k" > /dev/null; case $? in 0) ins+=("$f") iks+=("$k") ;; 3) sh=${sh:-$f} ;; esac
   done < <(inlinekinds "$2" 2>/dev/null)
-  fs=("${tf[@]}" "${ins[@]}") ta=("${tf[@]}")
+  fs=("${tf[@]}" "${ins[@]}")
   # At most test.cardFiles of them run, as in the card's run (testcap()); the files left out are not named as run, and
   # the result says so. Every test file of the change (ta) is still put on main's code: a file that runs may source one
   # left out, a test helper, and without it fails on the missing file, not on the bug.
