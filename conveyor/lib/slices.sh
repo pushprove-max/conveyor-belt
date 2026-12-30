@@ -60,7 +60,7 @@ SPLIT_TRIES=2
 # colon too; the first one) up to the next heading; its items are its bullets at the least indent (a nested bullet is
 # part of its item); with none, the inline form "Done when: <text>" (dwinline, lib/issueform.sh). A file path is a word
 # with a dot and an extension that starts with a letter, 2 characters or more before it (not e.g. or 4.7M; .claude/x.js).
-. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
+declare -F issueform >/dev/null || . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 SPLITSIZE="$DWINLINE"'def dwsect: [splits("\r?\n")] as $l
     | ([range($l | length) | select($l[.] | test("^\\s*(#{1,6}\\s*)?(\\*\\*)?(Done when|Acceptance criteria|Definition of done)(\\*\\*)?\\s*:?\\s*(\\*\\*)?\\s*:?\\s*$"; "i"))] | first) as $i
     | if $i == null then [] else $l[($i + 1):] | (map(test("^\\s*#{1,6}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
@@ -664,7 +664,7 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
   else jq -rn --arg l "$l" '$l + "\t" + ($ARGS.positional | map(tonumber) | tojson)' --args "${completed[@]}"; fi
 }
 JUDGELINE='{($k): .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end) + ($u // {} | del(.model))' # a split line ($k) with splitcall()'s model ($m) and use ($u); an under split asked no judge
-. "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # by its own path: a test sources this file alone, with no HERE
+declare -F ownbodied >/dev/null || . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # by its own path: a test sources this file alone, with no HERE
 . "${BASH_SOURCE[0]%/*}/whole.sh" || return 1 # wrgate(): the whole-feature review before a parent with parts closes (umbrellas())
 # The files of the staged change of <worktree>, documentation (*.md) left out, as a JSON list.
 growfiles() { git -C "$1" add -A && git -C "$1" diff --cached --no-renames --name-only HEAD -- . ':!*.md' | jq -Rsc 'split("\n") | map(select(. != ""))'; }

@@ -27,7 +27,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/../lib/tracker.sh" 
 # prints the journal and files nothing, until the owner says what GitHub holds for it: `plan file <id> --found <its
 # link>` (it is filed) or `plan file <id> --not-filed` (it is not). Then the filing goes on from the first issue not
 # filed. Sourced by commands/plan.sh after lib/planreview.sh.
-. "$HERE/lib/issueform.sh" || return 1
+declare -F issueform >/dev/null || . "$HERE/lib/issueform.sh" || return 1
 PFOK='def pfname: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 def pftext: type == "string" and (test("\u0000") | not);
 def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["issues", "mockup", "plan"]) == [])
@@ -116,9 +116,14 @@ pfplanissues() {
     draftpoint size "$k" null "conveyor: issue @$k of the batch is over $PFARGMAX bytes, the most one argument of a command may be on Linux: make it smaller; nothing filed" || return
   done
   s=$(pfplanargs "$d") && mapfile -t pa <<<"$s" && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$d/batch.json") || return 1
-  # Source in a subshell so even an oversized issue can be checked without passing it through exec.
+  # Source in a subshell so checking skips a second engine and even an oversized issue skips exec.
   if [ -n "$collect" ]; then
     ( . "$HERE/commands/parts.sh" draftissues "${pa[@]}" --check "${tb[@]}" ) < /dev/null
+    return
+  elif [ "${2:-}" = --check ]; then
+    # Probe execve with bash -c : (no conveyor.sh) so a batch over ARG_MAX fails naming bash before filing writes a journal.
+    CONVEYOR_MAIN=$MAIN bash -c : "$HERE/conveyor.sh" planissues "${pa[@]}" "${@:2}" "${tb[@]}" < /dev/null || return
+    ( . "$HERE/commands/parts.sh" planissues "${pa[@]}" "${@:2}" "${tb[@]}" ) < /dev/null
     return
   fi
   CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" planissues "${pa[@]}" "${@:2}" "${tb[@]}" < /dev/null

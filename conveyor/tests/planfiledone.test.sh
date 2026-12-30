@@ -37,6 +37,61 @@ t_planfileanswer() {
     [ "$(jq -s 'map(.title)' -c "$STUB/filed")" = "$(pf_journal '[.issues[].title]')" ] || fail "continued filing repeated a create: $(cat "$out")"
 }
 
+# Bug it catches: pfplanissues() ran bash conveyor.sh planissues ... --check in a second engine process even though
+# plan.sh already loaded the engine libraries.
+t_planpreflightnospawn() {
+  local wbin=$T/$CASE/wbin log=$T/$CASE/conveyor.log real_bash out=$T/$CASE/out xtrace=$T/$CASE/xtrace dups
+  pf_setup
+  real_bash=$(command -v bash) || fail "missing bash on PATH"
+  mkdir -p "$wbin" || fail "could not prepare bash wrapper dir"
+  printf '#!/bin/sh\ncase "$1" in */conveyor.sh) printf "%%s\\n" "$*" >> %q;; esac\nexec %q "$@"\n' "$log" "$real_bash" > "$wbin/bash"
+  chmod +x "$wbin/bash" && : > "$log" || fail "could not install bash wrapper"
+  PATH="$wbin:$PATH" CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan preflight "$PFID" > "$out" 2>&1 \
+    || fail "plan preflight failed: $(cat "$out")"
+  grep -q "plan $PFID passes each check of its filing; nothing filed" "$out" || fail "unexpected preflight output: $(cat "$out")"
+  [ "$(wc -l < "$log")" = 1 ] && grep -q 'conveyor\.sh plan preflight ' "$log" && ! grep -q ' planissues ' "$log" \
+    || fail "plan preflight started a second conveyor.sh process: $(cat "$log")"
+  # Verify parts.sh does not re-source issueform.sh or splithelpers.sh (already loaded by plan.sh).
+  BASH_XTRACEFD=7 PS4='+ ' CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash -x "$SRC/conveyor.sh" plan preflight "$PFID" > "$out" 2>&1 7> "$xtrace" \
+    || fail "plan preflight trace failed: $(cat "$out")"
+  grep -qE '^\++ \. .*/commands/parts\.sh planissues ' "$xtrace" || fail "trace did not capture parts.sh sourcing"
+  dups=$(awk '/^\++ \. .*\/commands\/parts\.sh planissues / { on = 1 } on && /^\++ \. .*\/(issueform|splithelpers)\.sh$/ { sub(/^\++ /, ""); print }' "$xtrace")
+  [ -z "$dups" ] || fail "parts.sh re-sourced already-loaded libraries: $dups"
+  pf_nowrite "plan preflight"
+  : > "$log"
+  PATH="$wbin:$PATH" CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan file "$PFID" > "$out" 2>&1 \
+    || fail "plan file failed: $(cat "$out")"
+  ! grep -q ' planissues .* --check ' "$log" && grep -q ' planissues ' "$log" \
+    || fail "plan file did not run --check in-process and filing in a second conveyor.sh: $(cat "$log")"
+}
+
+# Bug it catches: running planissues --check in a subshell bypassed execve, so a batch of 40 valid issues under
+# PFARGMAX that together exceed ARG_MAX passed preflight, then plan file wrote a journal and marked @1 ambiguous.
+t_planpreflightargmax() {
+  local pad out=$T/$CASE/out rc argmax sz
+  pf_setup_plain
+  argmax=$(getconf ARG_MAX) || fail "getconf ARG_MAX failed"
+  # Keep each body under the 131071-byte single-argument limit while pushing all 40 past ARG_MAX.
+  sz=$((argmax / 40 + 8000))
+  [ "$sz" -ge 60000 ] || sz=60000
+  [ "$sz" -le 131071 ] || sz=131071
+  pad=$(head -c "$((sz - ${#PFB2}))" /dev/zero | tr '\0' x)
+  printf '%s' "$PFB2$pad" > "$T/$CASE/b2" && printf '%s' "$PFB3N" > "$T/$CASE/b3" || fail "could not write padded bodies"
+  jq -nc --arg b1 "$PFB1" --rawfile b2 "$T/$CASE/b2" --rawfile b3 "$T/$CASE/b3" \
+    '{plan: "plain", issues: ([{title: "Plan stepper", body: $b1}, {title: "Plan batch store", body: $b2}] + [range(3; 40) | {title: "Part \(.)", body: $b2}] + [{title: "Start button", body: $b3}])}' > "$T/$CASE/batch.json" \
+    || fail "could not write 40-issue batch"
+  pf_put decision batch "$T/$CASE/batch.json"
+  rc=0
+  ( [ "$argmax" -le 2097152 ] || ulimit -s 8192; loop plan preflight "$PFID" ) > "$out" 2>&1 || rc=$?
+  [ "$rc" = 126 ] && grep -q 'bash: Argument list too long' "$out" && ! grep -q 'over 131071 bytes' "$out" \
+    || fail "plan preflight did not refuse a batch over ARG_MAX (exit $rc): $(tail -c 500 "$out")"
+  rc=0
+  ( [ "$argmax" -le 2097152 ] || ulimit -s 8192; loop plan file "$PFID" ) > "$out" 2>&1 || rc=$?
+  [ "$rc" = 126 ] && [ ! -e "$ST/plans/$PFID/filing/journal.json" ] \
+    || fail "plan file did not refuse over ARG_MAX before writing a journal (exit $rc): $(tail -c 500 "$out")"
+  pf_nowrite "plan preflight and plan file over ARG_MAX"
+}
+
 # Bug it catches: a resumed filing (planissues --filed, as pfplanissues() runs it) made the Data check of its frozen
 # bodies, so a mockup issue frozen before the `read again:` rule (no range, no trigger) and not yet filed, as after a
 # create that timed out and `plan file <id> --not-filed`, refused it and the rest of the plan was never filed.

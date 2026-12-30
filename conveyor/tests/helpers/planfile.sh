@@ -152,6 +152,16 @@ pf_round() {
     && mv -f "$tmp" "$d/reviews/1/round.json" \
     || { rm -f "$tmp"; fail "the round could not be written"; }
 }
+# <exit> <out file> <command...>: run command capturing combined output and require the exact exit code.
+pf_exit() {
+  local want=$1 out=$2 rc=0
+  shift 2
+  "$@" > "$out" 2>&1 || rc=$?
+  if [ "$rc" != "$want" ]; then
+    printf '\n[expected exit %s, got %s]\n' "$want" "$rc" >> "$out"
+    return 1
+  fi
+}
 # <why>: the case fails when anything was written to GitHub (an issue filed, a part attached) or a filing was kept.
 pf_nowrite() {
   [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/subs" ] && [ ! -e "$ST/plans/$PFID/filing" ] || fail "$1 wrote to GitHub or kept a filing: $(cat "$STUB/filed" "$STUB/subs" 2>/dev/null)"
