@@ -253,6 +253,7 @@
     const pol = policyOf(cu);
     if (pol.mode === 'off') return 'off';
     if (upd) return pol.mode === 'notify' ? 'available' : 'scheduled';
+    if (!lat) return 'unchecked';
     return 'uptodate';
   }
 
@@ -436,7 +437,7 @@
     const hidden = { visible: false, tone: 'info', state: 'none', chipLabel: '', chipTone: 'info', spinner: false, text: '', actions: [], readonlyNote: null, dismissKey: null };
     if (!isObj(cu)) return hidden;
     const state = stateOf(cu);
-    if (state === 'none' || state === 'uptodate' || state === 'off') return { ...hidden, state };
+    if (state === 'none' || state === 'uptodate' || state === 'unchecked' || state === 'off') return { ...hidden, state };
     const s = {
       cu,
       admin: resolveAdmin(opts),
@@ -485,7 +486,7 @@
 
   function failedCheckChip(cu, state, upd) {
     const error = nonEmpty(cu.error);
-    if (!error || upd || (state !== 'uptodate' && state !== 'off')) return null;
+    if (!error || upd || (state !== 'uptodate' && state !== 'unchecked' && state !== 'off')) return null;
     return { label: 'Check failed', tone: 'warn', spinner: false, error };
   }
 
@@ -496,6 +497,7 @@
     if (state === 'applying' && w) return { label: `${opVerb(w.kind)}…`, tone: 'info', spinner: true };
     if (upd && lat && state !== 'off') return { label: `${lat.version} available`, tone: 'info', spinner: false };
     if (drift.drift) return { label: 'Host / Board drift', tone: 'warn', spinner: false };
+    if (state === 'unchecked' || !lat) return { label: 'Not checked', tone: 'quiet', spinner: false };
     return { label: run.version ? `Up to date (${run.version})` : 'Up to date', tone: 'ok', spinner: false };
   }
 
@@ -557,12 +559,36 @@
     };
   }
 
+  const AUTO_MODE_TEXT = Object.freeze({
+    auto: 'Auto-update is on.',
+    notify: 'Auto-update only notifies.',
+    off: 'Auto-update is off.',
+  });
+
+  function serviceBehindDefault(cu) {
+    if (!isObj(cu) || (isObj(cu.current) && cu.current.machineState === 'checkout')) return null;
+    const raw = (isObj(cu.current) && nonEmpty(cu.current.defaultVersion)) || nonEmpty(cu.defaultVersion);
+    if (!raw || !isHex(raw.toLowerCase())) return null;
+    const defCommit = raw.toLowerCase();
+    const run = runningOf(cu);
+    if (!isHex(run.commit) || sameCommit(run.commit, defCommit)) return null;
+    return { runRef: shortSha(run.commit) || run.version, defRef: shortSha(defCommit), defCommit };
+  }
+
+  function healthBehindNote(behind, pol) {
+    const wait = pol.mode === 'auto' && pol.when === 'window' && pol.windowUtc
+      ? `quiet window \`${windowText(pol)}\``
+      : 'the belt to be idle';
+    return ` · Service runs \`${behind.runRef}\`; default is \`${behind.defRef}\` (waits for ${wait})`;
+  }
+
   function healthVerChip(state, pin, w) {
     if (state === 'blocked') return { label: 'Update blocked', tone: 'bad', spinner: false };
     if (state === 'pinned' && pin) return { label: `Pinned (${pin.version})`, tone: 'purple', spinner: false };
     if (state === 'draining' && w) return { label: w.kind === 'rollback' ? 'Draining for rollback' : 'Draining for update', tone: 'info', spinner: false };
     if (state === 'applying' && w) return { label: `${opVerb(w.kind)}…`, tone: 'info', spinner: true };
     if (state === 'off') return { label: 'Auto-update off', tone: 'quiet', spinner: false };
+    if (state === 'unchecked') return { label: 'Not checked', tone: 'quiet', spinner: false };
     if (state === 'uptodate') return { label: 'Up to date', tone: 'ok', spinner: false };
     return { label: 'Update available', tone: 'info', spinner: false };
   }
@@ -582,15 +608,22 @@
 
   function healthVerText(cu, state, pin, drift, run, lat, w, upd) {
     const base = healthHostLabel(drift, run);
-    const channel = policyOf(cu).channel;
+    const pol = policyOf(cu);
+    const channel = pol.channel;
     const tVer = (w && w.target.version) || (lat ? lat.version : '');
     if (state === 'pinned' && pin) {
       return `${base} · Auto-update paused while pinned${upd && lat && lat.version ? ` · \`${lat.version}\` is out` : ''}`;
     }
-    if (state === 'uptodate' || state === 'off') return channel ? `${base} · Machine-wide channel: ${channelLabel(channel)}` : base;
     if (state === 'blocked') return tVer ? `${base} · \`${tVer}\` stopped` : base;
     if (state === 'draining' || state === 'applying') return tVer ? `${base} · Target \`${tVer}\`` : base;
-    return lat && lat.version ? `${base} · \`${lat.version}\` is out` : base;
+    const behind = serviceBehindDefault(cu);
+    const behindNote = behind ? healthBehindNote(behind, pol) : '';
+    if (state === 'uptodate' || state === 'off' || state === 'unchecked') {
+      return (channel ? `${base} · Machine-wide channel: ${channelLabel(channel)}` : base) + behindNote;
+    }
+    const sameAsLat = behind && lat && isHex(lat.commit) && sameCommit(behind.defCommit, lat.commit);
+    const outNote = lat && lat.version && !sameAsLat ? ` · \`${lat.version}\` is out` : '';
+    return `${base}${outNote}${behindNote}`;
   }
 
   function healthBlockedNext(pin, ref, w, run, lat) {
@@ -603,9 +636,9 @@
 
   function healthAutoNext(pol, checkedPart, skipReason) {
     if (pol.mode === 'auto' && AUTO_SKIP_TEXT[skipReason]) return `${AUTO_SKIP_TEXT[skipReason]} ${checkedPart}.`;
-    if (pol.mode !== 'auto') return `Auto-update is ${pol.mode}. ${checkedPart}.`;
+    if (pol.mode !== 'auto') return `${AUTO_MODE_TEXT[pol.mode]} ${checkedPart}.`;
     const whenText = pol.when === 'window' && pol.windowUtc ? windowText(pol) : 'when idle';
-    return `Auto-update is auto (${whenText}). ${checkedPart}.`;
+    return `Auto-update is on (${whenText}). ${checkedPart}.`;
   }
 
   function healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, skipReason) {
@@ -622,8 +655,8 @@
       const when = typeof pinAgo === 'string' && pinAgo ? ` (${pinAgo})` : '';
       return `Pinned${pin.by ? ` by ${pin.by}` : ''}${when}. Unpin to resume ${pol.mode}.`;
     }
-    if (state === 'off') return `${checkedPart}. Auto-update is off.`;
-    if (state === 'uptodate') return `${checkedPart}. Auto-update is ${pol.mode}.`;
+    if (state === 'off') return `${checkedPart}. ${AUTO_MODE_TEXT.off}`;
+    if (state === 'uptodate' || state === 'unchecked') return `${checkedPart}. ${AUTO_MODE_TEXT[pol.mode]}`;
     return healthAutoNext(pol, checkedPart, skipReason);
   }
 
@@ -788,6 +821,7 @@
     else if (state === 'applying' && w) hint = `${opVerb(w.kind)}…`;
     else if (upd && lat) hint = `${lat.version} available`;
     else if (drift.drift) hint = 'Host / Board drift';
+    else if (state === 'unchecked' || !lat) hint = 'Not checked';
     else hint = run.version ? `Up to date (${run.version})` : 'Up to date';
     if (drift.drift && state !== 'uptodate' && hint !== 'Host / Board drift') hint += ' · Drift';
     return hint;
@@ -914,6 +948,7 @@
     if (upd && lat) return { label: `${run.version ? `${run.version} → ` : ''}${lat.version} available`, tone: 'info' };
     const failure = failedCheckChip(cu, state, upd);
     if (failure) return failure;
+    if (state === 'unchecked' || !lat) return { label: 'Not checked', tone: 'quiet' };
     return { label: run.version ? `Up to date (${run.version})` : 'Up to date', tone: 'ok' };
   }
 

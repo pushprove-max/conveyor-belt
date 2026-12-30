@@ -30,7 +30,7 @@ KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records
 snapinputs() {
   local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' fault='' swd=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
-    "$(_su_cache_path)"
+    "$(_su_cache_path)" "$DEFAULT_VERSION"
     "$ST/record.error" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   { { read -r mp && { read -r me || :; }; } < "$KEPTMAP"; } 2>/dev/null
   if [ -n "$mp" ]; then

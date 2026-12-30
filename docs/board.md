@@ -2547,7 +2547,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   reports Conveyor update status, Health replaces **Dashboard code** with these rows:
   - **Conveyor version**: shows the running version (or build host and Board versions), the machine-wide channel, and
     any active pin, drain, apply step, or block reason. If the Board has no update record, it shows the build
-    machine's policy and last check. A new check updates the Board even when no card runs.
+    machine's policy, last check, `latest` result, and default version. When no `latest` result is present, the row
+    says **Not checked** instead of **Up to date**. When the service runs an older version than the default one, the
+    row names both versions and what it waits for (the belt to be idle, or the quiet window). Under the row, the line
+    says how long ago the last check ran and whether auto-update is on, only notifies, or is off. A new check updates
+    the Board even when no card runs.
     If the policy is missing, you see **Update policy not known**.
     Everyone gets **Versions / Rollback** (or **View details**
     when blocked). Admins also get **Unpin** (when pinned) and **Check now** in the Health Checks heading. Members see **Admin only**.

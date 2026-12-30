@@ -726,7 +726,7 @@ def _conveyor_update(conv, records, inst, cupd, skipped, board_ver, board_root):
         for record in records or []:
             update = g(record, "snap", "health", "machineUpdate")
             if isinstance(update, dict):
-                cupd = {key: update.get(key) for key in ("policy", "channel", "checkedAt", "error")}
+                cupd = {key: update.get(key) for key in ("policy", "channel", "checkedAt", "latest", "defaultVersion", "error")}
                 if isinstance(update.get("launcher"), dict):
                     cupd["launcher"] = update["launcher"]
                     cupd["launcherFromHost"] = True

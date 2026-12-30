@@ -667,3 +667,55 @@ test('healthChecksOf surfaces machine-restart warnings and clears them once the 
   }), { me: ADMIN }));
   assert.equal(stoppedStale.some((r) => r.key === 'machine-restart'), true);
 });
+
+// Bug it catches (#4584): missing latest reported Up to date instead of Not checked, dropped Check failed on error,
+// hid a service running older than defaultVersion, or interpolated raw policy modes ("Auto-update is auto.").
+test('missing latest reports Not checked, older service names both versions and idle wait, and mode text is plain English', () => {
+  const noLat = baseCu({ latest: null, policy: { mode: 'auto', channel: 'main', when: 'idle' } });
+  assert.equal(R.stateOf(noLat), 'unchecked');
+  assert.equal(R.bannerOf(noLat, { me: ADMIN }).visible, false);
+  assert.equal(R.pulseBlockOf(noLat, { me: ADMIN, checkedAgo: '31 min ago' }).verChip.label, 'Not checked');
+  assert.equal(R.rulesStatusChipOf(noLat).label, 'Not checked');
+  assert.equal(R.paletteEntriesOf(noLat, { me: MEMBER })[0].hint, 'Not checked');
+  const [noLatRow] = plain(R.healthChecksOf(noLat, { me: ADMIN, checkedAgo: '31 min ago' }));
+  assert.equal(noLatRow.chip.label, 'Not checked');
+  assert.equal(noLatRow.chip.tone, 'quiet');
+  assert.equal(noLatRow.next, 'Checked 31 min ago. Auto-update is on.');
+
+  const failedNoLat = baseCu({ latest: null, error: 'rate limited', policy: { mode: 'notify', channel: 'main', when: 'idle' } });
+  assert.equal(R.healthChecksOf(failedNoLat, { me: ADMIN })[0].chip.label, 'Check failed');
+  assert.equal(R.pulseBlockOf(failedNoLat, { me: ADMIN }).verChip.label, 'Check failed');
+  assert.equal(R.rulesStatusChipOf(failedNoLat).label, 'Check failed');
+
+  const notifyNoLat = baseCu({ latest: null, policy: { mode: 'notify', channel: 'main', when: 'idle' } });
+  assert.equal(R.healthChecksOf(notifyNoLat, { me: ADMIN, checkedAgo: '5 min ago' })[0].next, 'Checked 5 min ago. Auto-update only notifies.');
+  const offNoLat = baseCu({ latest: null, policy: { mode: 'off', channel: 'main', when: 'idle' } });
+  assert.equal(R.healthChecksOf(offNoLat, { me: ADMIN, checkedAgo: '5 min ago' })[0].next, 'Checked 5 min ago. Auto-update is off.');
+  assert.equal(R.pulseBlockOf(offNoLat, { me: ADMIN }).verChip.label, 'Not checked');
+  assert.equal(R.paletteEntriesOf(offNoLat, { me: MEMBER })[0].hint, 'Not checked');
+  assert.equal(R.rulesStatusChipOf(offNoLat).label, 'Not checked');
+
+  const hostOnlyBehind = {
+    policy: { mode: 'auto', channel: 'main', when: 'idle' },
+    channel: 'main',
+    checkedAt: '2026-12-30T14:00:00Z',
+    latest: { version: 'bbbbbbb', commit: SHA_NEW },
+    defaultVersion: SHA_NEW,
+    error: null,
+    skipped: null,
+    drift: false,
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: null },
+  };
+  const [behindRow] = plain(R.healthChecksOf(hostOnlyBehind, { me: ADMIN, checkedAgo: '31 min ago' }));
+  assert.equal(behindRow.chip.label, 'Update available');
+  assert.match(behindRow.text, /Service runs `aaaaaaa`; default is `bbbbbbb` \(waits for the belt to be idle\)/);
+  assert.doesNotMatch(behindRow.text, /`bbbbbbb` is out/);
+  assert.equal(behindRow.next, 'Auto-update is on (when idle). Checked 31 min ago.');
+  assert.doesNotMatch(behindRow.next, /Auto-update is auto/);
+
+  const notifyAvail = { ...hostOnlyBehind, policy: { mode: 'notify', channel: 'main', when: 'idle' } };
+  assert.equal(R.healthChecksOf(notifyAvail, { me: ADMIN, checkedAgo: '31 min ago' })[0].next, 'Auto-update only notifies. Checked 31 min ago.');
+  const windowBehind = { ...hostOnlyBehind, policy: { mode: 'auto', channel: 'main', when: 'window', windowUtc: '03:00-05:00' } };
+  assert.match(R.healthChecksOf(windowBehind, { me: ADMIN, checkedAgo: '31 min ago' })[0].text, /waits for quiet window `8:30 AM-10:30 AM IST`/);
+});

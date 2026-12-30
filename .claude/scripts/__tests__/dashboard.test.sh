@@ -237,8 +237,8 @@ q '.panels.health.data.stream | .live == false and (.heardAt | fromdateiso8601) 
 # widgetshop's Claude reviewer, naming no review account, reviews on its builder's ---
 jq -cn '[{name: "default", listedAs: [], folder: "/srv/acct1", email: "noreply-a@example.com", inUse: true, default: true, usedPct: 12, fiveHourPct: 3, resetsAt: null, readAt: null, error: null},
   {name: "second", listedAs: ["second"], folder: "/srv/acct2", email: "noreply-b@example.com", inUse: false, default: false, usedPct: 95, fiveHourPct: 40, resetsAt: null, readAt: null, error: null}]' > "$T/ssh-accounts"
-answer "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
-  "$(snap '{"control":{"account":"second","reviewAccount":null},"modelSettings":{"reviewer":{"agent":"claude"}}}')" "$C_URL" 0
+answer "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
+  "$(snap '{"control":{"account":"second","reviewAccount":null},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"claude"}}}')" "$C_URL" 0
 rm -f "$OUT/cache/host-accounts" "$OUT/cache/host-accounts.retry"; : > "$T/ssh-accounts-calls"
 run
 q '.panels.health.data.accounts | .error == null and ([.list[] | select(.machine == "devbox") | [.name, .usedPct, .fiveHourPct, .email, .usedFor]]
@@ -253,16 +253,16 @@ q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | [.cards
 # as used, so Health warned for ever that the account was not read. A record's routes name the roles on the
 # subscription now: sample's on none (both on the API), widgetshop's on its reviewer alone (mixed). Only that
 # reviewer's account is used; the default login is used by no card, so Health gives it no warning.
-answer "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"reviewer":{"agent":"claude"}},"health":{"routes":{"subscription":{"roles":[]}}}}')" "$P_URL" 0 \
-  "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"reviewer":{"agent":"claude"}},"health":{"routes":{"subscription":{"roles":["reviewer"]}}}}')" "$C_URL" 0
+answer "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"claude"}},"health":{"routes":{"subscription":{"roles":[]}}}}')" "$P_URL" 0 \
+  "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"claude"}},"health":{"routes":{"subscription":{"roles":["reviewer"]}}}}')" "$C_URL" 0
 run
 q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | [.usedFor, .cards]]
     == [[["not used by the Conveyor"], false], [["cards of widgetshop: reviews"], true]]' \
   "a role on an API route uses no account: only a subscription role's account is used"
 # A card in flight keeps the account it started on: widgetshop's record now names none, but a card of it still
 # runs on the second (the snapshot's inFlight), so the second is not shown as unused.
-answer "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
-  "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"reviewer":{"agent":"claude"}},"inFlight":[{"account":"second","reviewAccount":null}],"accounts":["second"]}')" "$C_URL" 0
+answer "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
+  "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"claude"}},"inFlight":[{"account":"second","reviewAccount":null}],"accounts":["second"]}')" "$C_URL" 0
 run
 q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | .usedFor]
     == [["cards of sample: build and fix", "cards of widgetshop: build and fix", "cards of widgetshop: reviews"], ["cards in flight of widgetshop: build and fix", "cards in flight of widgetshop: reviews"]]' \
@@ -271,8 +271,8 @@ q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | [.cards
   "with the second listed in the host file (the snapshot's accounts), the default login has it to move its work to"
 # A card that started with a Claude reviewer on the second keeps reviewing on it after the reviewer is changed to
 # Codex: its worktree line names a review account only for a Claude reviewer, so the second is not shown as unused.
-answer "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
-  "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"reviewer":{"agent":"codex"}},"inFlight":[{"account":null,"reviewAccount":"second"}]}')" "$C_URL" 0
+answer "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
+  "$(snap '{"control":{"account":null,"reviewAccount":"second"},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"codex"}},"inFlight":[{"account":null,"reviewAccount":"second"}]}')" "$C_URL" 0
 run
 q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | .usedFor]
     == [["cards of sample: build and fix", "cards of widgetshop: build and fix"], ["cards in flight of widgetshop: reviews"]]' \
@@ -282,8 +282,8 @@ q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | .usedFo
 cp "$T/ssh-accounts" "$T/ssh-accounts.kept"
 jq -cn '[{name: "default", listedAs: [], folder: "/srv/acct1", email: "noreply-a@example.com", inUse: true, default: true, usedPct: 12, fiveHourPct: 3, resetsAt: null, readAt: null, error: null},
   {name: "default", listedAs: ["default"], folder: "/srv/second", email: "noreply-b@example.com", inUse: false, default: false, usedPct: 95, fiveHourPct: 40, resetsAt: null, readAt: null, error: null}]' > "$T/ssh-accounts"
-answer "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
-  "$(snap '{"control":{"account":"default","reviewAccount":null},"modelSettings":{"reviewer":{"agent":"claude"}}}')" "$C_URL" 0
+answer "$(snap '{"control":{"account":null,"reviewAccount":null},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"codex"}}}')" "$P_URL" 0 \
+  "$(snap '{"control":{"account":"default","reviewAccount":null},"modelSettings":{"builder":{"agent":"claude"},"reviewer":{"agent":"claude"}}}')" "$C_URL" 0
 rm -f "$OUT/cache/host-accounts" "$OUT/cache/host-accounts.retry"
 run
 q '[.panels.health.data.accounts.list[] | select(.machine == "devbox") | [.email, .usedFor]]

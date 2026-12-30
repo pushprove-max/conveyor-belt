@@ -105,18 +105,19 @@ def _account_uses(records, mine):
         ctl = g(r, "snap", "control") or {}
         p = g(r, "repo")
         inflight = each(g(r, "snap", "inFlight"), True)
+        b_cl = g(r, "snap", "modelSettings", "builder", "agent") == "claude"
         cl = g(r, "snap", "modelSettings", "reviewer", "agent") == "claude"
         roles = g(r, "snap", "health", "routes", "subscription", "roles")
         on = roles if roles is not None else ["builder", "reviewer"]
         bs, rs = "builder" in on, "reviewer" in on
-        b = bs and mine(g(ctl, "account"))
+        b = bs and b_cl and mine(g(ctl, "account"))
         ra = g(ctl, "reviewAccount")
         rv = rs and cl and mine(ra if ra is not None else g(ctl, "account"))
         if b:
             u.append(f"cards of {p}: build and fix")
         if rv:
             u.append(f"cards of {p}: reviews")
-        if bs and not b and any(mine(g(f, "account")) for f in inflight):
+        if bs and b_cl and not b and any(mine(g(f, "account")) for f in inflight):
             u.append(f"cards in flight of {p}: build and fix")
         if rs and not rv and any(
             mine(g(f, "reviewAccount")) if g(f, "reviewAccount") is not None else (cl and mine(g(f, "account")))

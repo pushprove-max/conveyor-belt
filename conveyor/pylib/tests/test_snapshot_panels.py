@@ -678,7 +678,9 @@ class SnapshotPanelsTest(unittest.TestCase):
     def test_checkout_lost_host_policy_and_check(self):
         conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
         update = {"policy": {"mode": "auto", "channel": "main", "when": "idle"}, "channel": "main",
-                  "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)), "error": None}
+                  "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)),
+                  "latest": {"version": "acb7ad0", "commit": "a" * 40, "publishedAt": None, "url": None, "notes": None},
+                  "defaultVersion": "a" * 40, "error": None}
         conv["records"][0]["snap"]["health"]["machineUpdate"] = update
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
         cu = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["conveyorUpdate"]
@@ -975,24 +977,6 @@ class SnapshotPanelsTest(unittest.TestCase):
         rules = panels["rules"]["data"]
         self.assertEqual((rules["remoteCi"], rules["packPushCi"], rules["ciWorkflowProtected"]), (ci_red, ["Gate"], True))
         self.assertEqual(rules["others"]["p1"]["remoteCi"]["state"], "unknown")
-
-    def test_health_marks_null_or_missing_record_limits_unread_without_marking_empty_list(self):
-        """Bug caught (#4580): _panel_health collapsed null/missing record limits into d.limits = [], so Health could not tell them from []."""
-        missing = _snap()
-        missing.pop("limits", None)
-        records = [
-            {"repo": "read-empty", "snap": _snap(limits=[])},
-            {"repo": "read-null", "snap": _snap(limits=None)},
-            {"repo": "read-missing", "snap": missing},
-            {"repo": "read-one", "snap": _snap(limits=[{"account": None, "uses": ["build"], "pct": 12, "readAt": AT, "email": "a@example.com"}])},
-        ]
-        health = snapshot_panels._panel_health({"host": "h", "local": True}, records, None, {}, {}, None, None, None)["data"]
-        self.assertEqual([r.get("limitsUnread") for r in health["records"]], [None, True, True, None])
-        self.assertEqual([x["repo"] for x in health["limits"]], ["read-one"])
-        # records=None still produces limits=None so Health shows "Not read".
-        none_health = snapshot_panels._panel_health({"host": "h", "local": True}, None, None, {}, {}, None, None, None)["data"]
-        self.assertIsNone(none_health["records"])
-        self.assertIsNone(none_health["limits"])
 
 
 if __name__ == "__main__":

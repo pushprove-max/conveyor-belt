@@ -469,6 +469,25 @@ test('Health renders Conveyor version checks when conveyorUpdate is present and 
   assert.match(admCmdk, /Unpin Conveyor/);
   assert.match(admCmdk, /Check for Conveyor updates now/);
   assert.match(searchCmdk(wDrift, 'sync board'), /Sync Board to v1\.61\.0/);
+
+  // Bug it catches (#4584): checkedAgoOf dropped "ago", missing latest showed Up to date, and auto mode printed "Auto-update is auto".
+  const dUnchecked = full();
+  health(dUnchecked).conveyorUpdate = {
+    checkedAt: iso(T0 - 31 * 60000),
+    channel: 'main',
+    latest: null,
+    defaultVersion: SHA_NEW,
+    policy: { mode: 'auto', channel: 'main', when: 'idle' },
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: null },
+    drift: false,
+  };
+  const wUnchecked = page(dUnchecked);
+  const unVer = dd(wUnchecked, 'Conveyor version');
+  assert.match(unVer.textContent, /Not checked/);
+  assert.doesNotMatch(unVer.textContent, /Up to date/);
+  assert.match(unVer.textContent, /Checked 31 min ago\. Auto-update is on\./);
+  assert.doesNotMatch(unVer.textContent, /Auto-update is auto/);
 });
 
 // Bug it catches (E1): ⌘K Rollback/Pin and Health Versions / Rollback / View details only navigated back to Health without opening a dialog or posting to /api/update/rollback or /api/update/pin.
