@@ -19,6 +19,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term_chat as _term_chat
+import dashboard_server_term_chat_io as _term_chat_io
 import dashboard_server_term_create as _term_create
 import dashboard_server_term_file as _term_file
 import dashboard_server_term_foreman as _term_foreman
@@ -86,11 +87,11 @@ def _term_tmux_matches(stderr, needles):
     return any(n in low for n in needles)
 
 
-def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT, action='tmux'):
+def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT, action='tmux', stdin=None):
     """Run a dashboard_term_service.sh subcommand (default `tmux`) and map TimeoutExpired/OSError to Refused."""
     refuse = _term_grants._term_refuse
     try:
-        return _control.run_script(['bash', TERM_SERVICE_SCRIPT, action, *args], timeout)
+        return _control.run_script(['bash', TERM_SERVICE_SCRIPT, action, *args], timeout, stdin=stdin)
     except subprocess.TimeoutExpired:
         raise refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
@@ -621,13 +622,22 @@ class Terms:
         if image_sid is not None:
             return ('term-image', self.own_origin(), 'own-origin',
                     lambda user, store: _term_image.term_image_handle(self, user, store, image_sid))
+        for suffix, action, fn in (
+            ('/chat/send', 'term-chat-send', _term_chat_io.term_chat_send_post),
+            ('/chat/stop', 'term-chat-stop', _term_chat_io.term_chat_stop_post),
+            ('/chat/reply', 'term-chat-reply', _term_chat_io.term_chat_reply_post),
+        ):
+            chat_sid = _term_subpath_session_id(path, suffix)
+            if chat_sid is not None:
+                return (action, self.own_page(), 'own-page',
+                        lambda user, store, f=fn, s=chat_sid: f(self, user, store, s))
         route = _TERM_POST_ROUTES.get(path)
         action = route[0] if route else 'term-post'
         run_fn = (lambda user, store: route[1](self, user, store)) if route else None
         return (action, self.own_page(), 'own-page', run_fn)
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,research/setup}] and /api/terms/<id>/{image,upload}:
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,research/setup}] and /api/terms/<id>/{image,upload,chat/{send,stop,reply}}:
         requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
         refusal."""
         upload_sid = _term_subpath_session_id(path, '/upload')

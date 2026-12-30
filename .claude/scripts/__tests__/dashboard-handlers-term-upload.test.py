@@ -245,7 +245,7 @@ class TerminalUploadRoute(unittest.TestCase):
             self.assertEqual((r_na.status, closed), (400, True))
 
     def test_auth_origin_grant_owner_foreman_remote_dead_and_missing(self):
-        # Bug (#4034, D2): upload bypassed auth/CSRF/grant/ownership checks or allowed non-Claude Foreman/dead.
+        # Bug (#4034, #4513 D4): upload enforces auth/CSRF/grant/ownership/dead checks and allows supported Foremen.
         self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         _, jar = dh.login()
         _, ana = dh.login(user='ana', password=PW2)
@@ -256,6 +256,9 @@ class TerminalUploadRoute(unittest.TestCase):
             _make_session('ct-own-none', owner=None),
             _make_session('ct-fc-claude', kind='foreman', cli='claude'),
             _make_session('ct-fc-codex', kind='foreman', cli='codex'),
+            _make_session('ct-fc-opencode', kind='foreman', cli='opencode'),
+            _make_session('ct-fc-agy', kind='foreman', cli='antigravity'),
+            _make_session('ct-fc-unknown', kind='foreman', cli='unknown'),
             _make_session('ct-dead', dead=True),
             _make_session('ct-rem-kind', kind='shell-host'),
         ]
@@ -278,10 +281,11 @@ class TerminalUploadRoute(unittest.TestCase):
             local_grant = ({'mode': 'local', 'enabled': True}, {'user': ds.LOCAL, 'mode': 'local'})
             with mock.patch.object(ds._term_grants, 'term_require_grant', return_value=local_grant):
                 self.assertEqual(self._upload('ct-own-other', 'a.txt', b'x', jar)[0].status, 200)
-            # Foreman: claude allowed (200), non-claude refused (409).
-            self.assertEqual(self._upload('ct-fc-claude', 'a.txt', b'x', jar)[0].status, 200)
-            r_codex, _ = self._upload('ct-fc-codex', 'a.txt', b'x', jar)
-            self.assertEqual((r_codex.status, r_codex.headers.get('Cache-Control')), (409, 'no-store'))
+            # Foreman: claude, codex, opencode, and antigravity allowed (200); unknown cli refused (409).
+            for fm_sid in ('ct-fc-claude', 'ct-fc-codex', 'ct-fc-opencode', 'ct-fc-agy'):
+                self.assertEqual(self._upload(fm_sid, 'a.txt', b'x', jar)[0].status, 200, fm_sid)
+            r_unknown, _ = self._upload('ct-fc-unknown', 'a.txt', b'x', jar)
+            self.assertEqual((r_unknown.status, r_unknown.headers.get('Cache-Control')), (409, 'no-store'))
             # Invalid remote ID, shell-host without a host- prefix, dead or missing session.
             self.assertEqual(self._upload('host-', 'a.txt', b'x', jar)[0].status, 400)
             self.assertEqual(self._upload('ct-rem-kind', 'a.txt', b'x', jar)[0].status, 409)

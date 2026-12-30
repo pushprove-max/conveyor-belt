@@ -21,6 +21,7 @@ import urllib.parse
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_term as _term
+import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
@@ -41,7 +42,7 @@ TERM_UPLOAD_BASENAME_RE = re.compile(r'^[0-9]{8}T[0-9]{6}Z-[0-9]+-[A-Za-z0-9._-]
 _TERM_UPLOAD_BAD_PCT_RE = re.compile(r'%(?![0-9A-Fa-f]{2})')
 _TERM_UPLOAD_UNSAFE_RE = re.compile(r'[^A-Za-z0-9._]+')
 _TERM_UPLOAD_REMOTE_TEMP = '/tmp'
-TERM_UPLOAD_FOREMAN_MSG = 'File upload is supported for Claude Foreman sessions only.'
+TERM_UPLOAD_FOREMAN_MSG = 'File upload is supported for Claude, Codex, OpenCode, and Antigravity Foreman sessions only.'
 
 _TERM_UPLOAD_SEM = threading.BoundedSemaphore(TERM_UPLOAD_MAX_CONCURRENT)
 _TERM_UPLOAD_LOCK = threading.Lock()
@@ -200,7 +201,7 @@ def _term_upload_check_session(handler, user, grant, session_id):
         term_upload_refuse(handler, user, 409, 'remote-session', 'Remote sessions require a host- session ID.',
                            session_id=session_id, close_unread=True)
         return None
-    if session.get('kind') == 'foreman' and session.get('cli') != 'claude':
+    if session.get('kind') == 'foreman' and session.get('cli') not in _term_foreman.TERM_FOREMAN_CLIS:
         term_upload_refuse(handler, user, 409, 'unsupported-session', TERM_UPLOAD_FOREMAN_MSG,
                            session_id=session_id, close_unread=True)
         return None

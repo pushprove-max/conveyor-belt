@@ -757,6 +757,76 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
     return data
 
 
+def _term_host_chat_ops(session_id):
+    import dashboard_server_term_chat_io as _io
+    raw_sid = term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        raise _term_grants._term_refuse('invalid terminal session id', 400, 'bad-body')
+    _, target, _, _ = _term_require_remote_host()
+    remote_sock = term_host_socket_path(target)
+    q_sock = shlex.quote(remote_sock)
+
+    def _inspect():
+        run = term_tmux_host_run(
+            target, remote_sock,
+            ['display-message', '-p', '-t', f'={raw_sid}:', _io.TERM_CHAT_MUTATE_PANE_FMT],
+        )
+        _term_host_check_rc(run, session_id, target, 'could not inspect remote terminal session',
+                            cached_sock=remote_sock)
+        return _io._parse_mutate_pane_meta(run.stdout)
+
+    def _paste(target_pane, buf_name, payload):
+        if not _io.TERM_PANE_ID_RE.fullmatch(target_pane) or not _io.TERM_CHAT_BUF_RE.fullmatch(buf_name):
+            raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
+        q_buf, q_pane = shlex.quote(buf_name), shlex.quote(target_pane)
+        script = (
+            f'{_TERM_REMOTE_TMUX_RESOLVE} && '
+            f'"$t" -N -S {q_sock} load-buffer -b {q_buf} - && '
+            f'{{ "$t" -N -S {q_sock} paste-buffer -d -b {q_buf} -p -t {q_pane} || '
+            f'{{ rc=$?; "$t" -N -S {q_sock} delete-buffer -b {q_buf} >/dev/null 2>&1 || true; exit "$rc"; }}; }}'
+        )
+        argv = term_ssh_argv(target, script, tty=False)
+        run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat paste', stdin=payload)
+        _term_host_check_rc(run, session_id, target, 'could not paste remote chat input', cached_sock=remote_sock)
+
+    def _send_keys(target_pane, specs):
+        if not _io.TERM_PANE_ID_RE.fullmatch(target_pane):
+            raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
+        cmds = [f'"$t" -N -S {q_sock} {shlex.join(_io._key_spec_argv(target_pane, spec))}' for spec in specs]
+        script = f'{_TERM_REMOTE_TMUX_RESOLVE} && ' + ' && '.join(cmds)
+        argv = term_ssh_argv(target, script, tty=False)
+        run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat key')
+        _term_host_check_rc(run, session_id, target, 'could not deliver remote chat keystroke', cached_sock=remote_sock)
+
+    return _io, _inspect, _paste, _send_keys
+
+
+def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
+    """Send chat input to a remote build-host session via the shared transactional runner."""
+    io_mod, inspect_fn, paste_fn, send_keys_fn = _term_host_chat_ops(session_id)
+    return io_mod._chat_send_with(
+        session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
+        inspect_fn=inspect_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
+    )
+
+
+def term_host_chat_stop(session_id, actor, *, pane_id=None):
+    """Cancel pending Enter and send Stop keystroke to a remote build-host session."""
+    io_mod, inspect_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
+    return io_mod._chat_stop_with(
+        session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, send_keys_fn=send_keys_fn,
+    )
+
+
+def term_host_chat_reply(session_id, actor, *, pane_id, prompt_id, keys, specs):
+    """Deliver a validated reply keystroke sequence to a remote build-host session."""
+    io_mod, inspect_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
+    return io_mod._chat_reply_with(
+        session_id, actor, pane_id=pane_id, prompt_id=prompt_id, keys=keys, specs=specs,
+        inspect_fn=inspect_fn, send_keys_fn=send_keys_fn,
+    )
+
+
 def term_host_check_session(session_id, *, passive=False):
     """Verify remote session existence over isolated SSH and return the exact ssh -tt attach argv."""
     raw_sid = term_strip_remote_session_id(session_id)
