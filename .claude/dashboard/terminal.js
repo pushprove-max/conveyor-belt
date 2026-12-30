@@ -796,6 +796,8 @@
       reconnectIfIdle,
       openRename: (id, opener) => termRename.open(id, opener),
       closeOtherMenus: () => { if (termDesktop) termDesktop.closeMenus(); if (termRename) termRename.close(false); },
+      isPulseDocked: () => Boolean(termPulse && termPulse.isDocked()),
+      getPulseWidth: () => (termPulse ? termPulse.getWidth() : 0),
     },
   });
   termPulse = window.DASH_TERM_PULSE.createTermPulse({
@@ -805,6 +807,7 @@
       setText,
       focusQuiet,
       syncPanesInert,
+      syncSplitLayout: () => { if (termSplit) termSplit.syncLayout(); },
       fitVisibleEntries,
       restoreFocus: restoreTermFocus,
       closeRailSheet: () => setRailSheetOpen(false),

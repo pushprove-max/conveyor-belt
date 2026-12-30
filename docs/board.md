@@ -430,7 +430,9 @@ shows the host name, **remote** or **local**.
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
   show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
   the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
-  closing **Split**.
+  closing **Split**. When **Pulse** is open on a desktop, the panes and **History** use the width that remains. If
+  either side-by-side pane would be narrower than 360 pixels, the panes stack until you close **Pulse** or widen the
+  space, and then your split direction and ratio return.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line shows 14
   keys, each 32 pixels high, and does not scroll horizontally. Below 600 pixels wide it shows two rows of seven keys.
   Row 1 has the keyboard icon button (**Toggle keyboard**), **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**.
@@ -520,7 +522,9 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
   the viewport width).
-- In **Split** mode, Pulse docks beside the panes when at least 1,100 pixels remain and overlays them otherwise.
+- In **Split** mode on a desktop, Pulse docks beside the panes and **History** so it covers neither. When either
+  side-by-side pane would be narrower than 360 pixels, the panes stack vertically until you close Pulse or widen the
+  space. Your saved split direction and ratio return then.
 - On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal, moves focus inside the
   sheet, and disables input outside the sheet until closed.
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.

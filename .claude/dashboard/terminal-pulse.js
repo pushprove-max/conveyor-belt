@@ -2,7 +2,7 @@
 // Collapsible, resizable right-hand /pulse dock controller for /terminal (#3718):
 // lazy unsandboxed iframe lifecycle, persisted open state and width, ?pulse=1 deep link,
 // /me auth check with 401 recovery (never treating non-401/SSE errors as logout),
-// All projects vs This repo scope switch (remount on click only), Split overlay vs dock,
+// All projects vs This repo scope switch (remount on click only), Split dock alongside panes,
 // phone full-height sheet with the terminal inert, and conveyor-board-layout-2 theme sync.
 (() => {
   'use strict';
@@ -41,13 +41,9 @@
     return '/pulse';
   }
 
-  function pulseLayoutMode({ open, width, viewportWidth, splitActive }) {
+  function pulseLayoutMode({ open, viewportWidth }) {
     if (!open) return 'closed';
     if (window.DASH_TERM_UI.isPhoneViewport(viewportWidth)) return 'sheet';
-    if (splitActive) {
-      const remaining = Number(viewportWidth) - Number(width);
-      return remaining >= window.DASH_TERM_UI.SPLIT_MIN_WIDTH ? 'dock' : 'overlay';
-    }
     return 'dock';
   }
 
@@ -248,13 +244,10 @@
     const effective = clampPulseWidth(pulse.width, vw);
     const mode = pulseLayoutMode({
       open: pulse.open,
-      width: effective,
       viewportWidth: vw,
-      splitActive: Boolean(state.splitIds),
     });
     pulse.mode = mode;
     els.shell.classList.toggle('pulse-open', mode !== 'closed');
-    els.shell.classList.toggle('pulse-overlay', mode === 'overlay');
     els.shell.classList.toggle('pulse-sheet', mode === 'sheet');
     els.pulsePane.hidden = mode === 'closed';
     els.pulseResizer.hidden = mode === 'closed' || mode === 'sheet';
@@ -270,6 +263,7 @@
     els.pulseResizer.setAttribute('aria-valuemax', String(max));
     els.pulseResizer.setAttribute('aria-valuenow', String(effective));
     actions.syncPanesInert();
+    if (typeof actions.syncSplitLayout === 'function') actions.syncSplitLayout();
     if (mode === 'sheet' && prevMode !== 'sheet') {
       if (state.railSheetOpen) actions.closeRailSheet();
       if (!els.pulsePane.contains(document.activeElement)) actions.focusQuiet(els.btnPulseClose);
@@ -446,7 +440,9 @@
       syncLayout: () => syncLayout(ctx),
       syncScopeUi: () => syncScopeUi(ctx),
       isOpen: () => ctx.pulse.open,
+      isDocked: () => ctx.pulse.mode === 'dock',
       isSheetOpen: () => ctx.pulse.mode === 'sheet',
+      getWidth: () => clampPulseWidth(ctx.pulse.width, window.innerWidth),
       handleEscape: () => {
         if (ctx.pulse.mode !== 'sheet') return false;
         setOpen(ctx, false, { persist: true, restoreFocus: true });

@@ -131,6 +131,13 @@
     return close;
   }
 
+  function syncTabTitle(el, session) {
+    const sel = el.matches('.gtab') ? el.querySelector('.gtab-sel') : null;
+    if (!sel) return;
+    const name = session.label || session.id;
+    sel.title = el.title ? `${name} · ${el.title}` : name;
+  }
+
   function refreshMarker(el, session, entry) {
     const marker = sessionMarker(session, entry, el);
     el.querySelector('.dot').replaceWith(marker.dot);
@@ -139,6 +146,7 @@
     else if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state, marker.liveTitle);
     window.DASH_TERM_STATUS.syncElementExtras(el, session, marker);
     window.DASH_TERM_STATUS.syncElementProgress(el, entry);
+    syncTabTitle(el, session);
   }
 
   function refreshMarkers(ctx, session, entry) {
@@ -191,6 +199,8 @@
       return;
     }
     els.tabList.setAttribute('role', 'tablist');
+    const prevScrollLeft = els.tabList.scrollLeft;
+    let activeTab = null;
     els.tabList.textContent = '';
     for (const session of window.DASH_TERM_STATE.sessionsInRailOrder(state)) {
       const entry = state.tabs.get(session.id);
@@ -208,13 +218,23 @@
       const markerObj = sessionMarker(session, entry, tab);
       if (entry) updatePaneHead(ctx, entry, session);
       const label = document.createElement('span');
+      label.className = 'gtab-label';
       label.textContent = name;
       sel.append(markerObj.dot, label);
       window.DASH_TERM_STATUS.fillTabExtras(sel, session, markerObj);
       tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
+      syncTabTitle(tab, session);
       window.DASH_TERM_STATUS.syncElementProgress(tab, entry);
       tab.addEventListener('click', () => { actions.activateSession(session.id); });
+      if (isActive) activeTab = tab;
       els.tabList.appendChild(tab);
+    }
+    els.tabList.scrollLeft = prevScrollLeft;
+    if (activeTab && state.activeId !== ctx.lastScrolledActiveId) {
+      ctx.lastScrolledActiveId = state.activeId;
+      activeTab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    } else if (!state.activeId) {
+      ctx.lastScrolledActiveId = null;
     }
   }
 
@@ -904,6 +924,7 @@
       els: deps.els,
       state: deps.state,
       actions: deps.actions,
+      lastScrolledActiveId: null,
     };
     return {
       renderTabs: () => renderTabs(ctx),

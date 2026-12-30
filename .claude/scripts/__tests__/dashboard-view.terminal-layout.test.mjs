@@ -3338,3 +3338,65 @@ test('visibilitychange refits visible non-passive terminals opened or resized wh
     page.close();
   }
 });
+
+// Bug it catches (#4551, D3): session tabs shrank to ~3 chars at 1280px instead of scrolling horizontally,
+// omitted the full session name from the tab button title, or failed to scroll a newly activated tab into view.
+test('session tabs keep full title, scroll horizontally inside tab-list, and reveal the newly active tab', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'conveyor-belt', label: 'conveyor-belt foreman' },
+    { id: 's-2', kind: 'lane-fast', cli: 'codex', repo: 'conveyor-belt', label: 'conveyor-belt fast lane' },
+    { id: 's-3', kind: 'shell-local', repo: 'api', label: 'api shell long name' },
+  ];
+  const page = await bootLayoutPage({ width: 1280, sessions });
+  try {
+    const { w, doc } = page;
+    const scrolled = [];
+    w.Element.prototype.scrollIntoView = function recordScroll(opts) {
+      scrolled.push({ id: this.dataset?.sessionId || null, opts: opts ? { ...opts } : opts });
+    };
+
+    const tabList = doc.getElementById('tab-list');
+    const tabBtn = (id) => doc.querySelector(`.gtab[data-session-id="${id}"] .gtab-sel`);
+
+    // Initial render: each tab button's title contains its full session name and labels use .gtab-label.
+    for (const s of sessions) {
+      const btn = tabBtn(s.id);
+      assert.ok(btn, `missing tab button for ${s.id}`);
+      assert.ok(btn.title.includes(s.label), `expected title "${btn.title}" to contain "${s.label}"`);
+      assert.equal(btn.querySelector('.gtab-label').textContent, s.label);
+    }
+
+    // Activating a session brings its tab into view.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    assert.deepEqual(scrolled.at(-1), { id: 's-1', opts: { block: 'nearest', inline: 'nearest' } });
+    assert.ok(tabBtn('s-1').title.includes('conveyor-belt foreman'));
+
+    // Background chrome re-render preserves horizontal scrollLeft and does not re-scroll the active tab.
+    const countAfterActivate = scrolled.length;
+    tabList.scrollLeft = 120;
+    doc.getElementById('btn-rail').click();
+    assert.equal(tabList.scrollLeft, 120);
+    assert.equal(scrolled.length, countAfterActivate);
+
+    // Activating a different session scrolls that tab into view.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-3"]').click();
+    await settle();
+    await settle();
+    assert.equal(scrolled.length, countAfterActivate + 1);
+    assert.deepEqual(scrolled.at(-1), { id: 's-3', opts: { block: 'nearest', inline: 'nearest' } });
+
+    // CSS rule check: jsdom has no layout engine, so check tab overflow/sizing rules in terminal.css directly.
+    const sheet = read('terminal.css');
+    const wide = cssAt(1280, sheet);
+    assert.match(wide, /\.tab-list\s*\{[^}]*overflow-x:\s*auto;/);
+    assert.match(wide, /\.gtab\s*\{[^}]*flex:\s*0 0 auto;/);
+    assert.match(wide, /\.gtab-label\s*\{[^}]*max-width:\s*14ch;/);
+    assert.match(wide, /\.gtab\.active\s+\.gtab-label\s*\{[^}]*max-width:\s*24ch;/);
+    assert.match(cssAt(700, sheet), /\.tab-list\s*\{[^}]*overflow-x:\s*visible;/);
+    assert.equal(tabList.contains(doc.getElementById('btn-new')), false);
+  } finally {
+    page.close();
+  }
+});
