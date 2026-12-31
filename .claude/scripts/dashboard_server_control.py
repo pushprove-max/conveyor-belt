@@ -371,7 +371,7 @@ def _settings_ok(a, v):
     if a == 'pick-models':  # the Rules tab's Pick settings: one seat's models, each <model>[=<min>-<max>], or clear
         return n >= 2 and v[0] in ('builder', 'reviewer', 'judge') and (v[1:] == ['clear'] or ('clear' not in v[1:] and all(pick_model_ok(x) for x in v[1:])))
     if a == 'split-limits':  # the Rules tab's limits of Split large issues: each <limit>=<n | default>
-        return 1 <= n <= 4 and all(_base.SPLIT_LIMIT.fullmatch(x) for x in v)
+        return 1 <= n <= 5 and all(_base.SPLIT_LIMIT.fullmatch(x) for x in v)
     if a == 'prices':  # the Rules tab's Model prices: one model's price, added model, display name or alias; an Undo's ends `from <the entry it expects: null or a JSON object>`
         v, n = ((v[:-2], n - 2) if v[-1] == 'null' or preset_json(v[-1]) else ([], 0)) if n >= 4 and v[-2] == 'from' else (v, n)
         return n >= 2 and MODEL.fullmatch(v[1]) is not None and (

@@ -730,15 +730,19 @@
       el.append(row(key, name, what, ...usdCtl(key, usd, `${S.d.repo}|${key}`, (n) => send('rules', [`${key}=${n || 'off'}`]))));
     });
   }
-  // The four limits of Split large issues (the pack's split.doneWhen, split.files, split.areas and split.chars, as
-  // splitShown has them: {n, from, default}), a row each under its switch, whatever the rule's setting: with the rule On
-  // or Shadow, an issue that reaches one goes to the Judge (Off checks no issue: splitcheck(), lib/slices.sh). Each
+  // The five limits of Split large issues (the pack's split.doneWhen, split.files, split.areas, split.chars and
+  // split.partFiles, as splitShown has them: {n, from, default}), a row each under its switch, whatever the rule's
+  // setting: with the rule On or Shadow, an issue that reaches one of the first four goes to the Judge (Off checks no
+  // issue: splitcheck(), lib/slices.sh); partFiles only tells the Judge how many files a slice may change. Each
   // label but the first starts with the rule's name, and the first is "Split an issue at this many Done-when items"; each
-  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the four rows too (index()). The field shows the limit in force, and the row says whether the pack sets it or the default counts;
+  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the five rows too (index()). The field shows the limit in force, and the row says whether the pack sets it or the default counts;
   // a limit the pack sets has Use default. A click sends `split-limits <limit>=<n>` (Use default: <limit>=default), its
-  // Undo the value it replaced. A snapshot with no packSplit (an older engine) shows none.
-  const SPLIT_LIMITS = [['doneWhen', 'Done-when items', 'Done-when items'], ['files', 'Files named', 'file paths'],
-    ['areas', 'Areas named', 'areas'], ['chars', 'Characters', 'characters in its title and body']];
+  // Undo the value it replaced. A snapshot with no packSplit (an older engine) shows none, and one with no partFiles
+  // the first four.
+  const toJudge = (what) => `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`;
+  const SPLIT_LIMITS = [['doneWhen', 'Done-when items', toJudge('Done-when items')], ['files', 'Files named', toJudge('file paths')],
+    ['areas', 'Areas named', toJudge('areas')], ['chars', 'Characters', toJudge('characters in its title and body')],
+    ['partFiles', 'Files per slice', 'the Judge is told to keep each slice to this many files, tests included and documentation (*.md) left out']];
   function rulesSplitLimits(el) {
     const ps = splitShown(), h = S.ctx.h;
     if (!ps) return;
@@ -747,7 +751,7 @@
       if (!x || (n === null && !dflt)) return;
       const was = dflt ? `${k}=default` : `${k}=${n}`, label = k === 'doneWhen' ? 'Split an issue at this many Done-when items' : `Split large issues: ${name}`;
       const to = (v) => () => { if (v !== was) send('split-limits', [v], null, ['split-limits', [was]]); };
-      const line = row(`split-${k.toLowerCase()}`, label, `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`,
+      const line = row(`split-${k.toLowerCase()}`, label, what,
         ruleNumber(`split-${k}`, label, n, (m) => to(`${k}=${m}`)(), 999999999, k === 'chars' ? 1000 : 1),
         h('span', 'board-from', dflt ? 'default' : 'set in the project files (.conveyor)'),
         dflt ? null : button('Use default', 'btn-quiet', `split-${k}-default`, `${label}: use the default`, to(`${k}=default`)));

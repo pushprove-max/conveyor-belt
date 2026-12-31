@@ -24,9 +24,9 @@ const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.p
 function snap(onboarded) {
   const d = full();
   d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded };
-  const lim = (n) => ({ n, from: 'default' });
+  const lim = (n) => ({ n, from: 'default', default: n });
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', standing: ['asked-fix'], pushCheck: true,
-    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'],
+    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000), partFiles: lim(10) }, accounts: ['second'],
     packReviews: { max: 3, min: 1, minorStop: true } });
   return d;
 }
@@ -259,14 +259,52 @@ test('Rules steppers send the typed value and the correct increment, and reject 
   assert.deepEqual(await args(() => type('batchsize', '12')), [['rules', 'batchsize=12']]);
 });
 
+// Bug it catches: split.partFiles (the files per slice) had no row, so it could only be set by hand in the pack; or its
+// row said, as the four others do, that an issue goes to the Judge at this number.
+test('Rules: Files per slice shows the limit in force, and a change, Use default and Undo each send split-limits', async () => {
+  const d = snap(null), w = rulesPage({ query: '?tab=rules&group=queue' });
+  deliver(w, d);
+  const row = () => shown(w, 'rules').querySelector('[data-rule="split-partfiles"]');
+  const field = () => act(row(), 'number-split-partFiles');
+  const args = async (fn) => (await sent(w, fn)).map((p) => [p.action, ...p.args]);
+  assert.equal(field().value, '10');
+  assert.match(row().textContent, /Split large issues: Files per slice/);
+  assert.match(row().textContent, /the Judge is told to keep each slice to this many files, tests included and documentation \(\*\.md\) left out/);
+  assert.doesNotMatch(row().textContent, /goes to the Judge/);
+  assert.deepEqual(await args(() => {
+    field().value = '4';
+    field().dispatchEvent(new w.Event('input'));
+    field().dispatchEvent(new w.Event('change'));
+  }), [['split-limits', 'partFiles=4']]);
+  assert.match(row().textContent, /set in the project files/);
+  assert.deepEqual(await args(() => act(row(), 'split-partFiles-default').click()), [['split-limits', 'partFiles=default']]);
+  assert.equal(field().value, '10', 'Use default shows the schema default again, not a blank field');
+  const undo = await sent(w, () => shown(w, 'rules').querySelector('.rules-last [data-act="undo"]').click());
+  assert.deepEqual(undo.map((p) => [p.action, p.args, p.undoes]),
+    [['split-limits', ['partFiles=4'], [['split-limits', ['partFiles=default']]]]]);
+});
+
+// Bug it catches: a snapshot of an older engine, which refuses partFiles, showed an empty Files per slice row.
+test('Rules: a snapshot with no partFiles shows the four other split limits only', () => {
+  const d = snap(null), w = rulesPage({ query: '?tab=rules&group=queue' });
+  const limits = () => drawnRows(w).map((r) => r.dataset.rule).filter((k) => k.startsWith('split-'));
+  const four = ['split-donewhen', 'split-files', 'split-areas', 'split-chars'];
+  deliver(w, d);
+  assert.deepEqual(limits(), [...four, 'split-partfiles']);
+  const older = clone(d);
+  delete older.panels.rules.data.packSplit.partFiles;
+  next(w, older);
+  assert.deepEqual(limits(), four);
+});
+
 test('v2 Setup: issue limits stay under Split large issues and an old grown setting adds no row', async () => {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   Object.assign(d.panels.rules.data.control.rules, { split: 'off', grown: 'on' });
   const w = rulesPage();
   deliver(w, d);
   const rows = drawnRows(w).map((r) => r.dataset.rule);
-  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('split') + 5),
-    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']);
+  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('split') + 6),
+    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'split-partfiles']);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   toStep(w, 'Queue & intake');
   assert.ok(!rows.includes('grown'));

@@ -91,7 +91,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const CONTROL_DEFAULTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'conveyor', 'lib', 'control-defaults.json'), 'utf8'));
 // The pack schema's default split limits (conveyor/schema/pack.schema.json), so the demo never drifts from the engine.
 const SPLIT_PROPS = JSON.parse(fs.readFileSync(path.join(ROOT, 'conveyor', 'schema', 'pack.schema.json'), 'utf8')).properties.split.properties;
-const PACK_SPLIT = Object.fromEntries(['doneWhen', 'files', 'areas', 'chars'].map((k) => [k, { n: SPLIT_PROPS[k].default, from: 'default', default: SPLIT_PROPS[k].default }]));
+const PACK_SPLIT = Object.fromEntries(['doneWhen', 'files', 'areas', 'chars', 'partFiles'].map((k) => [k, { n: SPLIT_PROPS[k].default, from: 'default', default: SPLIT_PROPS[k].default }]));
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // What the Rules part carries beside the control record (dashboard_panels.sh rulesOf; snapmain.py out()).
 const PACK = {

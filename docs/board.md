@@ -3424,7 +3424,7 @@ shows again. The group you chose, the
 search text and this filter stay only while the page is open.
 
 Some rules have an effect only through the rule above them. Such a rule shows indented under that rule. While that
-rule is off, the rule under it is dimmed, and a line says why. You can still change it. These are the four limits of
+rule is off, the rule under it is dimmed, and a line says why. You can still change it. These are the five limits of
 **Split large issues** (in a grid), **Findings the Judge always accepts** under **Judge**, **Merge pull request** under
 **Send landed cards to**, **Test files at once** under **Release suite mode**, **Skip Test step at 1 card at once**
 under **Run the Test step**, and when and which tests of **Batch pushes after combined tests**.
@@ -3942,12 +3942,14 @@ and the issue is built whole". On files the slices as follow-ups and as sub-issu
 as their umbrella until all its slices are closed. On files no slice, and builds the issue whole, when a slice of
 the issue's grown change that you opened is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
 
-Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
-named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
-issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect, and they show dimmed.
+Under **Split large issues** are five rows, one for each limit: **Split an issue at this many Done-when items**, **Files
+named**, **Areas named**, **Characters** and **Files per slice**. They show for each setting of the rule. With the rule
+On or Shadow, an issue that reaches one of the first four limits goes to the Judge. **Files per slice** limits each
+slice, not when an issue is split: the Judge is told to keep each slice to this many files, tests included and
+documentation (`*.md`) left out. With the rule Off, the limits have no effect, and they show dimmed.
 Each row shows the limit in force and says "set in the project files (.conveyor)" or "default". Type a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
-does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
+does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows, or only the first four.
 
 **Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
 each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.

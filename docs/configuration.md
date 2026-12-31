@@ -1435,13 +1435,14 @@ line instead, split at `; `. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. The defaults are
 6 Done-when items, 8 files, 4 areas and 5,000 characters. When the issue is under
 all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
-`conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
-sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
+`conveyor.sh split-limits` prints these four limits and `split.partFiles` (below), and
+`conveyor.sh split-limits files=5` or `files=default` sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
 When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab). The judge gets the issue
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
-files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
-answer.
+files, tests included, with documentation (`*.md`) left out. This limit is for each slice. It does not decide when an
+issue is split. Set it on the Rules tab (**Split large issues: Files per slice**) or with
+`conveyor.sh split-limits partFiles=4`. Conveyor does not count the files of an answer.
 
 The judge keeps the issue whole if all slices would have to wait their turn to change the same files.
 It combines a small slice with the slice it needs if the small slice changes only one file, changes 150 lines

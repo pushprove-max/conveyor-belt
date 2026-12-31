@@ -277,7 +277,7 @@
   // The rows that act only through the rule of another row: [that row (by its rule), its rows, whether that rule is
   // off now (c: the control record; r: its rules), the note the rows show while it is].
   const DEPS = [
-    ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
+    ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars', 'split-partfiles'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
     ['judge', ['judge-always'], (c) => c.judgeOn !== true, 'The Judge is Off: these kinds apply once it is On.'],
     ['land-as', ['pr-merge'], (c) => landNow(c) !== 'pr', 'Send landed cards to is Main: there is no pull request to merge.'],
     ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time unless you pick In parallel for it. Run full test suite and Push landed in Push & Checks still use this.'],

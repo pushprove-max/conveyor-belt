@@ -14,7 +14,7 @@
 // machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep cores; with "Test limits are on the Tests page.", #520), Build issues (P0, P1, P2, P3,
 // Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
-// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit),
+// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its limits that the snapshot's packSplit has: five, or four from an older engine),
 // Auto-pick models by card group (Off or
 // On; disabled the same way for a record with no rules.pick; and each seat's models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick),
 // Self-heals expiry (days), Auto-file docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Auto-push landed cards (On or Off;
@@ -114,7 +114,7 @@
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
-      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
+      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'split-partfiles']]],
     ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts', 'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'quiet', 'lanes'], ['host', 'Host resources', 'cores']]],

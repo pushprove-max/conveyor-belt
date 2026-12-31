@@ -1066,9 +1066,10 @@ Tests:
   apply writes the preset's rules to this project in one write, and `preset undo` puts back the rules that the last
   apply changed unless a check refuses the restored values
   ([Configuration](configuration.md#rules-presets)).
-- `split-limits` prints the four limits of the rule **Split large issues**, one a line, each with `pack` or
-  `default`. `split-limits files=5` sets one limit in the pack (`doneWhen`, `files`, `areas` or `chars`), and
-  `split-limits files=default` takes it out, so the default counts again. A value under 1 is refused, and the pack
+- `split-limits` prints the five limits of the rule **Split large issues**, one a line, each with `pack` or
+  `default`. `split-limits files=5` sets one limit in the pack (`doneWhen`, `files`, `areas`, `chars` or
+  `partFiles`), and `split-limits files=default` takes it out, so the default counts again. `partFiles` limits the
+  files of each slice. It does not decide when an issue is split. A value under 1 is refused, and the pack
   does not change ([Split large issues](configuration.md#split-large-issues)).
 - `prices` changes the model prices in the pack ([Configuration](configuration.md#the-pack)):
   - `prices set <model> <input> <output> <cache read> [<cache write>]` saves your price of one model, and

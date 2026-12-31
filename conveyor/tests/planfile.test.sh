@@ -563,3 +563,23 @@ t_planbatchnomockup() {
   x=$(loop plan list | jq -c '.[0].saved.mockup')
   [ "$x" = true ] || fail "plan list did not save a batch whose only Mockup lines line is fenced as needing no mockup: $x"
 }
+
+# Bug it catches: split.partFiles (the files per slice) was left out of split-limits and of the snapshot's packSplit, so
+# it could only be set by hand in the pack; or a value refused changed the pack.
+t_splitpartfiles() {
+  setup '[]'
+  local out v pack=$R/.conveyor/project.json
+  out=$(loop split-limits) && [ "$(tail -n 1 <<<"$out")" = 'partFiles 10 default' ] || fail "split-limits did not end with 'partFiles 10 default': $out"
+  loop split-limits partFiles=4 > /dev/null && [ "$(jq .split.partFiles "$pack")" = 4 ] || fail "split-limits partFiles=4 did not write split.partFiles 4: $(jq -c .split "$pack")"
+  out=$(loop split-limits) && grep -qx 'partFiles 4 pack' <<<"$out" || fail "split-limits did not print 'partFiles 4 pack': $out"
+  out=$(loop snapshot --fresh | jq -c .packSplit.partFiles)
+  [ "$out" = '{"n":4,"from":"pack","default":10}' ] || fail "the snapshot's packSplit does not have partFiles 4 from the pack: $out"
+  cp "$pack" "$T/$CASE/pack.was"
+  for v in 0 many; do
+    out=$(loop split-limits files=3 partFiles=$v 2>&1) && fail "split-limits partFiles=$v was not refused: $out"
+    grep -q 'split.partFiles is a whole number of 1 or more' <<<"$out" || fail "split-limits partFiles=$v was refused with no reason: $out"
+    cmp -s "$pack" "$T/$CASE/pack.was" || fail "split-limits partFiles=$v was refused but changed the pack: $(jq -c .split "$pack")"
+  done
+  loop split-limits partFiles=default > /dev/null && jq -e '.split // {} | has("partFiles") | not' "$pack" > /dev/null \
+    || fail "split-limits partFiles=default did not take split.partFiles out: $(jq -c .split "$pack")"
+}

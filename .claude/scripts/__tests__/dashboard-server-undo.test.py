@@ -25,6 +25,9 @@ class Undo(unittest.TestCase):
         # (#3923 D5), including CLI-explicit and default steps.
         for body, argv in (({**act('rules', 'healsdays=14'), 'undoes': [['rules', ['healsdays=45']]]}, 'control rules healsdays=14'),
                            ({**act('split-limits', 'files=6'), 'undoes': [['split-limits', ['files=8']]]}, 'split-limits files=6'),
+                           # All five limits in one save: the Board server refused partFiles, and any save of five.
+                           ({**act('split-limits', 'doneWhen=5', 'files=6', 'areas=3', 'chars=4000', 'partFiles=4'), 'undoes': [['split-limits', ['partFiles=default']]]},
+                            'split-limits doneWhen=5 files=6 areas=3 chars=4000 partFiles=4'),
                            ({**act('pick-models', 'reviewer', 'clear'), 'undoes': [['pick-models', ['reviewer', 'gpt-6-sol']]]}, 'pick models reviewer clear'),
                            ({**act('heals', 'check.second', 'default'),
                              'undoes': [['heals', ['check.second', 'opencode', 'openrouter/deepseek/deepseek-v4.1-flash-1017', 'high']]]},
