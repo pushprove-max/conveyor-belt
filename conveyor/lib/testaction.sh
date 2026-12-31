@@ -179,10 +179,12 @@ testcard() { # <test file> <title> <body> [held [<why it is held>] | foreman]
 # (testcardissue()), the pack's type and last priority when none, with an area label added when they have none (that
 # of <test file>, else of the file <body> names, else the map's other: filearea(), lib/areas.sh; none with no map); <parent> the issue a review follow-up or a split part
 # follows up (parent in the entry: a run limited by --only to that issue takes the card, testpick()). Prints the card's id. A card not held wakes the loop (wakeloop(), lib/control.sh), so a loop asleep on its timer picks it at once; a held one waits for its release, which wakes it then.
+# A caller whose filing rests on a value that can change before the lock is taken sets TCPUT to its own function, run
+# in place of tcput() with the same arguments: it checks the value again and calls tcput() (_cirepair_put(), lib/cirepair.sh).
 tcadd() { # <test file> <title> <body> <"held", "foreman" (held, asked for a Foreman session) or ""> [<label> [<labels json> [<parent issue>]]]
   local lock rc=0; mkdir -p "$TESTACTS" 2>/dev/null
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; no card started" >&2; return 1; }
-  tcput "$@" || rc=1; exec {lock}>&-; [ "$rc" != 0 ] || [ "${4:-}" = held ] || [ "${4:-}" = foreman ] || wakeloop; return $rc
+  "${TCPUT:-tcput}" "$@" || rc=1; exec {lock}>&-; [ "$rc" != 0 ] || [ "${4:-}" = held ] || [ "${4:-}" = foreman ] || wakeloop; return $rc
 }
 tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]' # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
   id=$(tcfree "$rec")

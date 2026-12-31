@@ -47,6 +47,7 @@ _TRACKER_OPS = frozenset({
 })
 _FORGE_OPS = frozenset({
     "repo_slug",
+    "repo_url",
     "repo_visibility",
     "pr_list",
     "pr_view",
@@ -57,6 +58,7 @@ _FORGE_OPS = frozenset({
     "commit_status_get",
     "commit_status_set",
     "ci_state",
+    "actions_get",
     "release_create",
 })
 

@@ -484,7 +484,8 @@ t_tamutrestart() {
   # shellcheck disable=SC2016 # expanded inside fx_in
   fx_in '
     unset SECONDS
-    SECONDS=0 serve=1 new= nopack= mtried=1000 stried=1000 utried=-1000
+    # Only the mutation worker may start: each other job of turnside() would set $! too.
+    SECONDS=0 serve=1 new= nopack= mtried=1000 stried=1000 citried=1000 autried=1000 utried=-1000
     mutheld() { return 0; }
     sleep() { read -r -t 10 _ <&6 || exit 1; exit 0; }
     mkfifo "$STUB/end-worker" && exec 6<>"$STUB/end-worker" || exit 1

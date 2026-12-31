@@ -22,13 +22,15 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   data.prices = [{ repo, models: ['sample'] }];
   data.unserved = [{ repo, kind: 'feature', count: 1 }];
   for (const kind of ['stopped', 'nightly', 'whole', 'pick']) entries[kind] = [base];
+  entries.remoteCi = [{ ...base, reason: 'Failed run: https://github.com/o/r/actions/runs/1', url: 'https://github.com/o/r/actions/runs/1' }];
   entries.heldCards = [{ ...base, issue: 0, card: 'c3-0', label: 'Held' }];
   entries.shutDeps = [{ ...base, dependency: 9 }];
   entries.covered = [{ ...base, sha: 'a'.repeat(40), priority: 'P2' }];
   const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const row = kind => $(w, `.needs-deck-canvas [data-group="${kind}"] .rows > li`);
   for (const kind of [...data.kinds.map(k => k.kind), 'decisions', 'pushes']) {
-    assert.ok(row(kind)?.querySelector('button:not(:disabled)'), kind + ' ' + $(w, '.needs-deck-canvas .state-detail')?.outerHTML);
+    // A remote check's row has no button: its action is the link of the failed run.
+    assert.ok(row(kind)?.querySelector(kind === 'remoteCi' ? '.reason a[href$="/actions/runs/1"]' : 'button:not(:disabled)'), kind + ' ' + $(w, '.needs-deck-canvas .state-detail')?.outerHTML);
   }
   const push = row('pushes');
   assert.match(push.textContent, /a\.test.*FAIL last.*b\.test.*ERROR second/);

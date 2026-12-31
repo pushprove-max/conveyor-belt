@@ -5,6 +5,8 @@
 
 CI_TIMEOUT=20
 
+declare -F cirepairsync >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/cirepair.sh" || return 1
+
 # Print push.ci from .conveyor/project.json as a compact JSON array ("[]" when omitted). Returns 1 on read error.
 cipack() {
   local raw=''
@@ -297,7 +299,7 @@ _ci_sha() {
 # snapshots). Keyed to pushed(), advancing to REMOTE/BRANCH once a landAs "pr" commit has merged there;
 # off and unconfigured modes make zero CI API calls.
 cifeedsync() { # <dir>
-  local d=$1 ctlv='' names='' len=0 sha='' unp=null ci='' json='' state='' parent='' pci='' lp=null
+  local d=$1 ctlv='' names='' len=0 sha='' unp=null ci='' json='' state='' parent='' pci='' lp=null rep=null
   ctlv=$(cictl) || {
     sha=$(pushed 2>/dev/null) || sha=''
     unp=$(_ci_unpushed "$sha")
@@ -350,6 +352,24 @@ cifeedsync() { # <dir>
     return
   }
   state=$(jq -r '.state // "unavailable"' <<<"$ci")
+  local rep_tmp='' rep_err='' rep_rc=0
+  if rep_tmp=$(mktemp); then
+    rep=$(cirepairsync "$sha" "$names" "$ci" 2>"$rep_tmp") || rep_rc=$?
+    rep_err=$(head -n 1 "$rep_tmp" 2>/dev/null || true)
+    [ "$rep_rc" = 0 ] || [ ! -s "$rep_tmp" ] || cat "$rep_tmp" >&2
+    rm -f "$rep_tmp"
+  else
+    rep=$(cirepairsync "$sha" "$names" "$ci") || rep_rc=$?
+  fi
+  if ! jq -e 'objects and (.checks | type == "object")' <<<"$rep" >/dev/null 2>&1; then
+    if [ "$state" = red ]; then
+      local rep_why=${rep_err:-"check repair failed (exit ${rep_rc:-1})"}
+      rep_why=${rep_why#conveyor: }
+      rep=$(_cirepair_error_summary null "$names" "$ci" "$rep_why") || rep=null
+    else
+      rep=null
+    fi
+  fi
   if [ "$state" = missing ] && parent=$(cireleaseparent "$sha") && [ -n "$parent" ] && [ "$parent" != "$sha" ]; then
     pci=$(cicheck "$parent" "$names") || pci=''
     if [ "$(jq -r '.state // ""' <<<"$pci" 2>/dev/null)" = green ]; then
@@ -357,9 +377,11 @@ cifeedsync() { # <dir>
         '{sha: $p, state: "green", url: ($pci.url // ""), identicalTree: true}') || lp=null
     fi
   fi
-  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" --argjson lp "$lp" \
+  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" --argjson lp "$lp" --argjson rep "$rep" \
     '{mode: "on", sha: (if ($ci.sha // "") != "" then $ci.sha else $s end), names: $n,
       state: ($ci.state // "unavailable"), reason: ($ci.reason // ""), url: ($ci.url // ""),
-      checks: ($ci.checks // []), unpushed: $u} + (if $lp != null then {landingParent: $lp} else {} end)') || return 1
+      checks: ($ci.checks // []), unpushed: $u}
+     + (if $lp != null then {landingParent: $lp} else {} end)
+     + (if $rep != null then {repair: $rep} else {} end)') || return 1
   _ci_write_feed "$d" "$json"
 }

@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from .. import daycost, dispatch, views
-from . import acts, health, healthin, hostcli, procs, records, stuck
+from . import acts, health, healthin, hostcli, procs, records, remoteci, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, localmidnight, todate
 from .timesplan import timesadd
@@ -520,4 +520,6 @@ def body(f, k, c, r, old, v):
     if isinstance(restart, dict) and isnum(restart.get("since")) and now - restart["since"] > 900:
         out["restartWait"] = restart["reason"]
     health.pushtitles(out, r, old)
-    return timesadd(f, health.withnames(out, health.names(r, old)))
+    res = timesadd(f, health.withnames(out, health.names(r, old)))
+    res["remoteCiNeeds"] = remoteci.cirepair_needs(f, c)
+    return res

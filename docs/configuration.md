@@ -3079,6 +3079,19 @@ Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-che
 `conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
 workflow files without manual YAML edits, and run resumable setup.
 
+When a chosen check of the last push is red and `cardChecksRepair` is on, Conveyor files one released card with no
+GitHub issue. It is not a `mainred` card: the belt keeps running and no other card waits for it. The card names the
+check, the failed job and step, the run link, the landed cards of that push, and the end of the job log (6,000
+characters at most, marked as data and not as instructions). When the job or log cannot be read, the card states why.
+The running loop (`conveyor.sh serve`) reads the checks once a minute, so the Board and the Foreman can be closed. If
+you turn repair off or a newer push goes out while Conveyor reads the log, it files no card for the old push.
+
+Conveyor files at most one fix card for each check and push. A later red push for the same check files nothing while
+its fix card is open or not yet in that push. After two landed fix cards in a row for the same check still fail,
+Conveyor files no third card and puts the check under **Needs you** with the run link. A green result sets the count
+to 0. A missing or unreadable check files nothing, and Conveyor never starts a failed workflow run for a push again
+by itself.
+
 When `cardChecksWorkflow` is set, Conveyor runs that workflow for each card after Review and Test, before the card
 lands. A card whose change has no file in `cardChecksPaths` lands with no run. The step of the card's records is
 `github`. Conveyor pushes the change to the branch `conveyor/ci/<card>`, and in a public repository the privacy check

@@ -22,6 +22,12 @@ from . import issues, procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
 from .issues import _gh_auth, trackertype
 from .jqv import floor, fromdate_or, isnum, loads, tostring
+from .remoteci import (  # noqa: F401
+    CI_STATES,
+    _ci_unknown,
+    normalize_remote_ci,
+    remoteci,
+)
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _DL = None
@@ -892,107 +898,6 @@ def _cli(argv):
         return 1
     print(why)
     return 0
-
-
-CI_STATES = frozenset({"green", "pending", "red", "missing", "unavailable", "none", "unknown"})
-
-
-def _ci_unknown(reason="remote CI status is unavailable"):
-    return {"mode": "unknown", "state": "unknown", "reason": reason}
-
-
-def normalize_remote_ci(raw):
-    """Validate and normalize a remoteCi payload from a snapshot or feed; missing or malformed data never yields green."""
-    if not isinstance(raw, dict):
-        return _ci_unknown()
-    mode = raw.get("mode")
-    if mode == "off":
-        return {"mode": "off"}
-    if mode == "unconfigured":
-        return {"mode": "unconfigured"}
-    if mode == "unknown":
-        r = raw.get("reason")
-        return _ci_unknown(r if isinstance(r, str) and r else "remote CI status is unavailable")
-    if mode != "on":
-        return _ci_unknown("remote CI feed has an unrecognized mode")
-    state = raw.get("state")
-    names = raw.get("names")
-    checks = raw.get("checks")
-    sha = raw.get("sha")
-    reason = raw.get("reason")
-    url = raw.get("url")
-    unp = raw.get("unpushed")
-    if (
-        state not in CI_STATES
-        or not isinstance(names, list)
-        or not all(isinstance(x, str) for x in names)
-        or not isinstance(checks, list)
-        or not isinstance(sha, str)
-        or not isinstance(reason, str)
-        or not isinstance(url, str)
-        or (unp is not None and (isinstance(unp, bool) or not isinstance(unp, int) or unp < 0))
-        or (state == "green" and not sha)
-    ):
-        return {
-            "mode": "on", "sha": sha if isinstance(sha, str) else "", "names": [],
-            "state": "unavailable", "reason": "cached CI feed is malformed", "url": "",
-            "checks": [], "unpushed": None,
-        }
-    out = {
-        "mode": "on", "sha": sha, "names": list(names), "state": state,
-        "reason": reason, "url": url, "checks": list(checks), "unpushed": unp,
-    }
-    lp = raw.get("landingParent")
-    if (
-        state == "missing" and isinstance(lp, dict) and lp.get("state") == "green"
-        and lp.get("identicalTree") is True and isinstance(lp.get("sha"), str) and lp["sha"]
-        and isinstance(lp.get("url"), str)
-    ):
-        out["landingParent"] = {"sha": lp["sha"], "state": "green", "url": lp["url"], "identicalTree": True}
-    return out
-
-
-def remoteci(f, c=None):
-    """Read cached remote CI state from <f.github>/ci without making network calls."""
-    ctl_val = c.get("pushCi") if isinstance(c, dict) else None
-    if ctl_val is False:
-        return {"mode": "off"}
-    if ctl_val is not None and not isinstance(ctl_val, bool):
-        return _ci_unknown("cannot read control.pushCi")
-    chosen = c.get("pushChecks") if isinstance(c, dict) else None
-    if chosen is not None and (not isinstance(chosen, list) or not all(isinstance(x, str) and x for x in chosen)):
-        return _ci_unknown("cannot read control.pushChecks")
-    if not chosen:
-        try:
-            pack_ci = f.get("push.ci")
-        except PackError:
-            return _ci_unknown("cannot read push.ci from .conveyor/project.json")
-        if pack_ci is not None and (not isinstance(pack_ci, list) or not all(isinstance(x, str) for x in pack_ci)):
-            return _ci_unknown("cannot read push.ci from .conveyor/project.json")
-        if not pack_ci:
-            if ctl_val is True:
-                return _ci_unknown("control push-ci is on, but neither control.pushChecks nor .conveyor/project.json push.ci is set")
-            return {"mode": "unconfigured"}
-    ci_path = os.path.join(f.github, "ci") if f.github else ""
-    if ci_path and os.path.exists(ci_path):
-        text = readtext(ci_path)
-        if text is None:
-            return {
-                "mode": "on", "sha": "", "names": [], "state": "unavailable",
-                "reason": "cached CI feed cannot be read", "url": "", "checks": [], "unpushed": None,
-            }
-        try:
-            data = loads(text)
-        except ValueError:
-            return {
-                "mode": "on", "sha": "", "names": [], "state": "unavailable",
-                "reason": "cached CI feed is malformed", "url": "", "checks": [], "unpushed": None,
-            }
-        norm = normalize_remote_ci(data)
-        if norm.get("mode") in ("off", "unconfigured"):
-            return _ci_unknown("remote CI status has not been collected yet")
-        return norm
-    return _ci_unknown("remote CI status has not been collected yet")
 
 
 if __name__ == "__main__":

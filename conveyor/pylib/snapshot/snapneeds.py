@@ -308,6 +308,7 @@ def needsyou(s, queued_cards):
                            "reason": "This card has no GitHub issue. It is held for your approval. Release it to build it or shut it to drop it."}
                           for c in alt(queued_cards, []) if c["held"]],
             "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s),
+            "remoteCi": alt(h.get("remoteCiNeeds"), []),
             # The parents whose whole-feature review did not run (wholefailed(), parts.py).
             "whole": alt(i.get("wh"), [])}
 

@@ -84,6 +84,81 @@ class RemoteCi(unittest.TestCase):
             for bad_lp in ({**lp, "identicalTree": False}, {**lp, "state": "red"}, {**lp, "sha": ""}):
                 self.assertNotIn("landingParent", healthin.normalize_remote_ci({**miss, "landingParent": bad_lp}), bad_lp)
 
+    def test_normalize_repair_and_cirepair_needs(self):
+        """Bug caught: normalize_remote_ci dropped valid repair summaries or leaked malformed ones; cirepair_needs surfaced unchecked or disabled checks."""
+        remoteci_mod = importlib.import_module("pylib.snapshot.remoteci")
+        rep = {
+            "enabled": True,
+            "checks": {
+                "Gate": {
+                    "status": "filed",
+                    "card": "c1",
+                    "landedInRow": 0,
+                    "needsYou": False,
+                    "url": "https://github.com/o/r/actions/runs/1",
+                    "reason": "fix card c1 filed",
+                }
+            },
+        }
+        base = {
+            "mode": "on", "sha": "a" * 40, "names": ["Gate"], "state": "red",
+            "reason": "failed", "url": "https://github.com/o/r/actions/runs/1", "checks": [], "unpushed": 0,
+        }
+        self.assertNotIn("repair", healthin.normalize_remote_ci(base))
+        self.assertEqual(healthin.normalize_remote_ci({**base, "repair": rep})["repair"], rep)
+        self.assertNotIn("repair", healthin.normalize_remote_ci({**base, "repair": {"enabled": "yes", "checks": {}}}))
+        with tempfile.TemporaryDirectory() as d:
+            fake_f = mock.Mock(st=d)
+            fake_f.get.return_value = ["Gate"]
+            with open(os.path.join(d, "ci-repair.json"), "w", encoding="utf-8") as fh:
+                json.dump({
+                    "checks": {
+                        "Gate": {
+                            "landedInRow": 2,
+                            "needsYou": True,
+                            "needsYouSha": "a" * 40,
+                            "needsYouUrl": "https://github.com/o/r/actions/runs/1",
+                            "needsYouSince": "2026-12-31T10:00:00Z",
+                            "filed": [{"sha": "a" * 40, "card": "c2"}],
+                        },
+                        "Other": {
+                            "landedInRow": 2,
+                            "needsYou": True,
+                            "needsYouSha": "b" * 40,
+                            "needsYouUrl": "https://github.com/o/r/actions/runs/2",
+                            "needsYouSince": "2026-12-31T10:00:00Z",
+                            "filed": [],
+                        },
+                    }
+                }, fh)
+            items = remoteci_mod.cirepair_needs(fake_f, {})
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["check"], "Gate")
+            self.assertEqual(items[0]["name"], "Gate")
+            self.assertEqual(items[0]["url"], "https://github.com/o/r/actions/runs/1")
+            self.assertEqual(items[0]["card"], "c2")
+            self.assertEqual(remoteci_mod.cirepair_needs(fake_f, {"pushCi": False}), [])
+            self.assertEqual(remoteci_mod.cirepair_needs(fake_f, {"pushChecks": ["Other"]})[0]["check"], "Other")
+            # Bug caught: with no check chosen any more, the item of an earlier choice stayed in Needs you for good.
+            fake_f.get.return_value = None
+            self.assertEqual(remoteci_mod.cirepair_needs(fake_f, {}), [])
+            fake_f.get.return_value = ["Gate"]
+            # Bug caught (E5): missing or invalid landedInRow fabricated 2 in Needs you (or 0 in normalize_repair).
+            bad_rep = {"enabled": True, "checks": {"Gate": {**rep["checks"]["Gate"], "landedInRow": "two"}}}
+            self.assertIsNone(healthin.normalize_remote_ci({**base, "repair": bad_rep})["repair"]["checks"]["Gate"]["landedInRow"])
+            for bad_lr in (None, "2", True, -1):
+                entry = {"needsYou": True, "needsYouSha": "a" * 40, "needsYouUrl": "https://github.com/o/r/actions/runs/1", "filed": []}
+                if bad_lr is not None:
+                    entry["landedInRow"] = bad_lr
+                with open(os.path.join(d, "ci-repair.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"checks": {"Gate": entry}}, fh)
+                got = remoteci_mod.cirepair_needs(fake_f, {})
+                self.assertEqual(len(got), 1, bad_lr)
+                self.assertIsNone(got[0]["landedInRow"], bad_lr)
+                self.assertNotIn("after 2 landed fixes", got[0]["title"], bad_lr)
+                self.assertNotIn("both landed", got[0]["reason"], bad_lr)
+                self.assertIn("unavailable", got[0]["title"], bad_lr)
+
 
 if __name__ == "__main__":
     unittest.main()

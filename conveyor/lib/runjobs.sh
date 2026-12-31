@@ -28,7 +28,7 @@ cardstep() { # <card>
 }
 
 # The jobs serve starts beside the cards once a minute: mutation checks, the whole test on main, the test-speed survey,
-# and due scheduled automations.
+# the checks of the last push, and due scheduled automations.
 turnside() {
   # A Board restart can leave requests without a worker.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - utried)) -ge "$UPKEEPGAP" ]; then
@@ -45,6 +45,10 @@ turnside() {
   # once a minute, along with the list of models with no price.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - stried)) -ge "$UPKEEPGAP" ] && ! p_jobruns "$surveyor"; then
     stried=$SECONDS; ( survey; noprice || : ) 8>&- </dev/null & surveyor=$!
+  fi
+  # The checks of the last push, read once a minute, so a red one gets its fix card with no Board and no Foreman open.
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - ${citried:--1000000})) -ge "$UPKEEPGAP" ] && { [ -z "${cirepairer:-}" ] || ! p_jobruns "$cirepairer"; }; then
+    citried=$SECONDS; ( cirepairturn ) 8>&- </dev/null & cirepairer=$!
   fi
   # Due scheduled automations (automationsturn(), lib/automations.sh), checked once a minute with per-automation locks.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - ${autried:--1000000})) -ge "$UPKEEPGAP" ] && { [ -z "${automator:-}" ] || ! p_jobruns "$automator"; }; then

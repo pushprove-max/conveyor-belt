@@ -145,3 +145,11 @@ class ForgeBase(ABC):
     def ci_state(self, ref: str, names: list[str], timeout_sec: float = 20) -> dict[str, Any]:
         """Read named remote CI check runs and commit statuses for ref."""
         raise ForgeError("remote CI checks are not supported on this forge")
+
+    def repo_url(self) -> str:
+        """Return https://<host>/<owner>/<name>, the start of each GitHub link of this repository."""
+        raise ForgeError("GitHub links are not supported on this forge")
+
+    def actions_get(self, path: str) -> str:
+        """Read one GitHub Actions job or job log as text."""
+        raise ForgeError("GitHub Actions jobs are not supported on this forge")
