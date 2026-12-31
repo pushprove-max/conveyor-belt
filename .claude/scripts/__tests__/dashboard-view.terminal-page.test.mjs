@@ -724,34 +724,41 @@ for (const width of [390, 1280]) {
   });
 }
 
+// Gives a node its box: jsdom lays nothing out.
+function put(node, top, height, left = 0, width = 844) {
+  node.getBoundingClientRect = () => ({ top, left, width, height, right: left + width, bottom: top + height });
+  return node;
+}
+
+// alertPage() on a phone on its side, with Chat open. jsdom reads no media query, so the landscape rules are applied.
+async function landscapeChat(edit = (css) => css) {
+  const css = cssAt(844, edit(read('terminal.css')).replaceAll('(pointer: coarse) and (max-height: 499px)', '(min-width: 0px)'));
+  const page = await alertPage({ width: 844, sessions: [sessionRow()], css });
+  await openChat(page);
+  const { w, doc, el } = page;
+  put(el('term-shell'), 0, 390);
+  const alertBox = () => {
+    const s = w.getComputedStyle(el('sbar-alert')), n = (p) => parseFloat(s.getPropertyValue(p));
+    return { top: n('top'), bottom: n('top') + n('height'), left: n('left'), right: n('left') + n('width') };
+  };
+  const clearOf = (bars) => {
+    const a = alertBox();
+    assert.ok(a.bottom - a.top >= 32 && a.right > a.left, JSON.stringify(a));
+    for (const bar of bars) {
+      const b = bar.getBoundingClientRect();
+      assert.ok(a.top >= b.bottom || a.bottom <= b.top || a.left >= b.right || a.right <= b.left, `${bar.id || bar.className}: ${JSON.stringify([a, b])}`);
+    }
+  };
+  return { ...page, pane: doc.querySelector('.pane:not([hidden])'), alertBox, clearOf };
+}
+
 // Bug it catches (#4733): on a phone on its side, the alert lay on the top bar and took the taps on its tabs and Display,
 // or lay over the message box when a long draft left the messages less than its height.
 test('on a phone on its side, the alert lies on the pane\'s content, clear of every bar and of the message box', async () => {
-  // jsdom reads no media query and lays nothing out: the landscape rules are applied, and each box is given.
-  const css = cssAt(844, read('terminal.css').replaceAll('(pointer: coarse) and (max-height: 499px)', '(min-width: 0px)'));
-  const page = await alertPage({ width: 844, sessions: [sessionRow()], css });
+  const page = await landscapeChat();
   try {
-    const { w, doc, el, send, line } = page;
-    await openChat(page);
-    const pane = doc.querySelector('.pane:not([hidden])');
-    const put = (node, top, height, left = 0, width = 844) => {
-      node.getBoundingClientRect = () => ({ top, left, width, height, right: left + width, bottom: top + height });
-      return node;
-    };
-    const alertBox = () => {
-      const s = w.getComputedStyle(el('sbar-alert')), n = (p) => parseFloat(s.getPropertyValue(p));
-      return { top: n('top'), bottom: n('top') + n('height'), left: n('left'), right: n('left') + n('width') };
-    };
-    const clearOf = (bars) => {
-      const a = alertBox();
-      assert.ok(a.bottom - a.top >= 32 && a.right > a.left, JSON.stringify(a));
-      for (const bar of bars) {
-        const b = bar.getBoundingClientRect();
-        assert.ok(a.top >= b.bottom || a.bottom <= b.top || a.left >= b.right || a.right <= b.left, `${bar.id || bar.className}: ${JSON.stringify([a, b])}`);
-      }
-    };
+    const { w, doc, el, send, line, pane, alertBox, clearOf } = page;
     // Chat: the message box is under the messages.
-    put(el('term-shell'), 0, 390);
     const bar = put(doc.querySelector('.tbar'), 0, 32), box = put(doc.querySelector('.chat-comp'), 290, 100);
     const chat = put(pane.querySelector('.chat-stream-wrap'), 32, 258);
     send([blocked(512)]);
@@ -787,6 +794,68 @@ test('on a phone on its side, the alert lies on the pane\'s content, clear of ev
     put(pane.querySelector('.gcanvas'), 32, 325);
     page.nextFrame();
     assert.equal(alertBox().top, 68, 'a closed alert measures nothing');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): on a phone on its side, the alert lay over Latest and took its taps, or hid the row that says
+// where the session starts.
+test('on a phone on its side, the alert is clear of Latest and of the start of the session', async () => {
+  const page = await landscapeChat();
+  try {
+    const { doc, send, line, pane, alertBox, clearOf } = page;
+    // A draft of several lines leaves the messages 48 px. Latest is 10 px above their end, so the alert has no room.
+    const chat = put(pane.querySelector('.chat-stream-wrap'), 32, 48);
+    const latest = put(pane.querySelector('.chat-latest-btn'), 45, 25, 760, 72);
+    send([blocked(512)]);
+    assert.deepEqual([line(), page.running()], [null, 0]);
+    // The user goes to the newest message: Latest is off the page, and has no box.
+    put(latest, 0, 0, 0, 0);
+    page.nextFrame();
+    assert.deepEqual([line(), alertBox().top], ['Blocked: #512 Add <b>login</b>', 32]);
+    put(latest, 45, 25, 760, 72);
+    page.nextFrame();
+    assert.equal(line(), null, 'Latest comes while the alert shows');
+
+    // A short draft, at the top of the messages: the alert is under the row there, and goes up as that row scrolls away.
+    put(chat, 32, 258);
+    put(latest, 255, 25, 760, 72);
+    const start = doc.createElement('div');
+    start.className = 'chat-meta chat-page-status is-start';
+    pane.querySelector('.chat-stream-inner').prepend(put(start, 44, 30));
+    page.nextFrame();
+    assert.equal(line(), 'Blocked: #512 Add <b>login</b>');
+    clearOf([start, latest]);
+    put(start, -40, 30);
+    page.nextFrame();
+    assert.equal(alertBox().top, 32);
+
+    // The terminal has a Latest of its own.
+    put(chat, 0, 0, 0, 0);
+    put(pane.querySelector('.gcanvas'), 32, 60);
+    const touchLatest = doc.createElement('button');
+    touchLatest.className = 'touch-latest-btn';
+    pane.append(put(touchLatest, 53, 27, 750, 82));
+    page.nextFrame();
+    assert.equal(line(), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): the check for room had its own copy of the height, so a height changed in terminal.css alone
+// put the alert over the message box.
+test('on a phone on its side, the alert waits for the room that its height in terminal.css needs', async () => {
+  const page = await landscapeChat((css) => css.replace(/(\.sbar-alert \{ inset:[^}]*height: )32px/, '$144px'));
+  try {
+    const { send, line, pane, alertBox } = page;
+    const chat = put(pane.querySelector('.chat-stream-wrap'), 32, 43);
+    send([blocked(512)]);
+    assert.equal(line(), null);
+    put(chat, 32, 44);
+    page.nextFrame();
+    assert.deepEqual([line(), alertBox().bottom], ['Blocked: #512 Add <b>login</b>', 76]);
   } finally {
     page.close();
   }

@@ -1597,10 +1597,11 @@ cover the message box or move the page. Select **Open** to go to the item, or **
 press the alert or move the keyboard focus to it, it stays until you leave it. If more alerts arrive, one line shows how
 many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. **Open**
 then goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line
-is back. A phone on its side has no status line, so the alert shows over the first line of the output or the messages,
-clear of the session list, the top bar, the message box and the touch keys. If a long draft leaves no room for it there,
-the alert waits until there is room. While the terminal page loads, the alert waits for it. If you leave the tab first,
-or the tab shows another page, such as the login page, the alert shows in a box, as on the other tabs.
+is back. A phone on its side has no status line, so the alert shows near the top of the output or the messages,
+clear of the session list, the top bar, the message box, the touch keys, **↓ Latest** and the **Start of the session**
+row. If a long draft leaves no room for it there, the alert waits until there is room. While the terminal page loads,
+the alert waits for it. If you leave the tab first, or the tab shows another page, such as the login page, the alert
+shows in a box, as on the other tabs.
 
 When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. On an
 iPhone home-screen app (iOS 18.4 or later) or another browser with `window.pushManager`, the same click subscribes the

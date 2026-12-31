@@ -113,12 +113,13 @@
     return res;
   }
 
-  // The time of a wait that begins now, as the server stamps one: by the host's clock, in whole seconds. A build host
-  // stamps by its own clock, so it is never before a wait the page already knows. '' until the host's time is known.
+  // The time of a wait that begins now, as the server stamps one: by the host's clock, in whole seconds, and never
+  // before a wait of that clock that the page already knows (waitSince()). '' until the host's time is known.
   function waitStamp(state) {
     if (!Number.isFinite(state.hostAheadMs)) return '';
     const now = new Date(Date.now() + state.hostAheadMs).toISOString().replace(/\.\d+Z$/, 'Z');
-    return state.sessions.reduce((at, s) => (s.agentState === 'waiting' && s.agentUpdatedAt > at ? s.agentUpdatedAt : at), now);
+    const known = state.sessions.filter((s) => s.agentState === 'waiting').map(window.CT_NOTIFY_RULES.waitSince);
+    return known.reduce((at, since) => (since > at ? since : at), now);
   }
 
   function phoneSessionLabel(session) {

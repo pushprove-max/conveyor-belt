@@ -6,12 +6,14 @@
   'use strict';
 
   const SHOW_MS = 8000;
-  const LINE_PX = 32;  // the line's height on a phone on its side (terminal.css)
   const NEEDS_MS = 15000;
   const { TONE_ICONS, byProject, projectIn } = window.DASH_SHARED;
   const byId = (id) => document.getElementById(id);
   // What a pane shows below its bars, the one on top first.
   const CONTENT = ['#history-body', '.pane-page-host', '.browser-stage', '.chat-stream-wrap', '.gcanvas', '#term-empty'];
+  // What lies in that content and stays clear of the line: Latest, the pill of a selection, and the row at the top of the
+  // messages (the start of the session, or older messages with their Try again).
+  const KEEP_CLEAR = { '.chat-stream-wrap': '.chat-latest-btn, .chat-page-status', '.gcanvas': '.touch-latest-btn, .touch-sel-pill' };
 
   function startLine() {
     const shell = byId('term-shell');
@@ -27,17 +29,25 @@
     let from = null;      // where the keyboard focus came from
 
     // The status line, and the alert with it, is off the page while a phone's keyboard is open. An alert waits for it.
-    // A phone on its side has no status line at all: the line is then at the top of the pane's content (place()), and an
+    // A phone on its side has no status line at all: the line is then over the pane's content (place()), and an
     // alert waits while that content has no room for it.
     const canShow = () => !sbar.hidden && (window.getComputedStyle(sbar).display !== 'none' || place());
 
-    // Says where that content is, for terminal.css; false when the line would reach past it, over the message box.
+    // Says where the line goes, for terminal.css: the highest place in that content that is clear of KEEP_CLEAR. False when
+    // the line would reach past the content, over the message box.
     function place() {
-      const box = CONTENT.flatMap((sel) => [...shell.querySelectorAll(sel)]).map((el) => el.getBoundingClientRect())
-        .find((r) => r.width > 0 && r.height > 0);
-      if (!box || box.height < LINE_PX) return false;
+      const { el, sel, box } = CONTENT.flatMap((sel) => [...shell.querySelectorAll(sel)].map((el) => ({ el, sel, box: el.getBoundingClientRect() })))
+        .find(({ box: r }) => r.width > 0 && r.height > 0) || {};
+      if (!box) return false;
+      const height = parseFloat(window.getComputedStyle(line).height);
+      const keep = KEEP_CLEAR[sel] ? [...(el.closest('.pane') || el).querySelectorAll(KEEP_CLEAR[sel])] : [];
+      let top = box.top;
+      for (const r of keep.map((k) => k.getBoundingClientRect()).sort((a, b) => a.top - b.top)) {
+        if (r.height > 0 && r.top < top + height && r.bottom > top) top = r.bottom;
+      }
+      if (box.bottom - top < height) return false;
       const at = shell.getBoundingClientRect();
-      line.style.setProperty('--alert-top', `${box.top - at.top}px`);
+      line.style.setProperty('--alert-top', `${top - at.top}px`);
       line.style.setProperty('--alert-left', `${box.left - at.left}px`);
       line.style.setProperty('--alert-width', `${box.width}px`);
       return true;

@@ -77,13 +77,19 @@
     return prefs;
   }
 
+  const onBuildHost = (id) => typeof id === 'string' && id.startsWith('host-');
+
   // A failed host read says nothing about which remote sessions ended.
   function keepRemoteSessions(rows, previous) {
     for (const session of previous) {
       const id = session?.id;
-      if (typeof id === 'string' && id.startsWith('host-') && !rows.has(id)) rows.set(id, session);
+      if (onBuildHost(id) && !rows.has(id)) rows.set(id, session);
     }
   }
+
+  // When a session's wait began, by the Board host's clock. A build host stamps agentUpdatedAt by its own clock, which can
+  // be ahead or behind; the server gives waitingSince for it once it has read that clock. '' when the time is not known.
+  const waitSince = (s) => s.waitingSince ?? (onBuildHost(s.id) ? '' : s.agentUpdatedAt);
 
   const terminalPrefix = 'conveyor-term-waiting:';
   const waiting = s => !s.dead && s.agentState === 'waiting';
@@ -171,10 +177,14 @@
   };
   const TONE_ORDER = ['bad', 'warn', 'info', 'ok'];
 
-  // The one line that shows alerts (oldest first) together: {text, tone}. The newest is the one that began last, or the
-  // last to arrive when a time is not known.
+  // The one line that shows alerts (in the order they came) together: {text, tone}. The newest is the one that began last.
+  // One whose time is not known counts as begun when it came: not before those that came earlier.
   function alertLine(alerts) {
-    const newest = alerts.reduce((a, b) => (a.since && b.since && a.since > b.since ? a : b));
+    let newest, at = '';
+    for (const a of alerts) {
+      const since = a.since || at;
+      if (since >= at) { newest = a; at = since; }
+    }
     if (alerts.length === 1) return { text: newest.line, tone: newest.tone };
     const kind = alerts.every((a) => a.kind === newest.kind) ? ALERT_KINDS[newest.kind] : null;
     return {
@@ -461,6 +471,7 @@
     samePrefs,
     toggleTerminal,
     keepRemoteSessions,
+    waitSince,
     terminalDiff,
     rearmTerminalSeen,
     activeCount,

@@ -890,9 +890,10 @@ async function alertBoard() {
 
 // Bug it catches (#4733): a wait that a background terminal reported itself had the time of the state before it, or a time
 // by the browser's clock (here 5 seconds behind the host's), so a group of alerts named an earlier wait as the newest.
-for (const { name, polledAt, since } of [
-  { name: 'a browser clock behind the host\'s', polledAt: '12:00:10', since: '12:00:11' },
-  { name: 'an earlier wait stamped by a build host whose clock is ahead', polledAt: '12:00:40', since: '12:00:40' },
+// Or the live wait took the time of a build host whose clock is 30 seconds ahead, and hid the local wait after it.
+for (const { name, first, polledAt } of [
+  { name: 'a browser clock behind the host\'s', first: 'ct-3', polledAt: '12:00:10' },
+  { name: 'an earlier wait stamped by a build host whose clock is ahead', first: 'host-ct-3', polledAt: '12:00:40' },
 ]) {
   test(`a wait that a terminal reports before the next status poll is the newest of its group: ${name}`, async () => {
     const { w, frame, posted } = await alertBoard();
@@ -900,7 +901,7 @@ for (const { name, polledAt, since } of [
     frameState(w, 'complete');
     const at = (time) => `2026-12-31T${time}Z`;
     const row = (id) => ({ id, kind: 'shell-local', repo: 'alpha', label: id, agentState: 'working', agentUpdatedAt: at('11:00:00') });
-    const sessions = [row('ct-1'), row('ct-2'), row('ct-3')];
+    const sessions = [row('ct-1'), row('ct-2'), row(first), row('ct-4')];
     const hostNow = Date.parse(at('12:00:11'));
     const terms = () => ({ ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] }),
       headers: new Map([['X-Host-Time', String(hostNow)]]) });
@@ -925,9 +926,15 @@ for (const { name, polledAt, since } of [
         await settle();
       }
       page.adapters[0].emitProgramStatus({ state: 'blocked', kind: 'permission' });
-      const alerts = posted.flatMap(([list]) => list);
-      assert.deepEqual(alerts.map((a) => [a.ref, a.since]), [['ct-3', at(polledAt)], ['ct-2', at(since)]]);
-      assert.equal(w.CT_NOTIFY_RULES.alertLine(alerts).text, '2 agents waiting for input · newest: ct-2');
+      const alerts = () => posted.flatMap(([list]) => list), said = () => w.CT_NOTIFY_RULES.alertLine(alerts()).text;
+      const two = [[first, first === 'ct-3' ? at(polledAt) : ''], ['ct-2', at('12:00:11')]];
+      assert.deepEqual(alerts().map((a) => [a.ref, a.since]), two);
+      assert.equal(said(), '2 agents waiting for input · newest: ct-2');
+      // The next local wait begins a second later and comes through a poll, while the alert is open.
+      Object.assign(sessions[3], { agentState: 'waiting', agentUpdatedAt: at('12:00:12') });
+      await poll();
+      assert.deepEqual(alerts().map((a) => [a.ref, a.since]), [...two, ['ct-4', at('12:00:12')]]);
+      assert.equal(said(), '3 agents waiting for input · newest: ct-4');
     } finally {
       page?.close();
     }
@@ -961,15 +968,38 @@ test('an alert that comes while the Terminal page loads waits for it, and is a t
   assert.deepEqual([toasts(), posted.length], [2, 1], 'the frame came with another page, such as the login page');
 });
 
-// Bug it catches (#4733): the line named the agent last in the saved order as the newest, not the one that waits last.
-test('waiting agents of one poll go to the frame with the time each began to wait', async () => {
-  const { w, frame, posted } = await alertBoard();
-  frame.contentWindow.DASH_TERM_ALERT = true;
-  const rows = (agentState) => [['a', 'Late', '2026-12-30T10:05:00Z'], ['b', 'Early', '2026-12-30T10:01:00Z']].map(([id, label, agentUpdatedAt]) => ({ id, label, agentState, agentUpdatedAt }));
-  w.CT_NOTIFY.onTerminalSessions(rows('working'), null);
-  w.CT_NOTIFY.onTerminalSessions(rows('waiting'), null);
-  assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, '2 agents waiting for input · newest: Late');
-});
+// Bug it catches (#4733): the line named the agent last in the saved order as the newest, not the one that waits last,
+// here or on a build host, whose times count only among themselves.
+for (const prefix of ['', 'host-']) {
+  test(`waiting agents of one poll go to the frame with the one that began to wait last as the newest: ${prefix || 'local'}`, async () => {
+    const { w, frame, posted } = await alertBoard();
+    frame.contentWindow.DASH_TERM_ALERT = true;
+    const rows = (agentState) => [['a', 'Late', '2026-12-30T10:05:00Z'], ['b', 'Early', '2026-12-30T10:01:00Z']]
+      .map(([id, label, agentUpdatedAt]) => ({ id: prefix + id, label, agentState, agentUpdatedAt }));
+    w.CT_NOTIFY.onTerminalSessions(rows('working'), null);
+    w.CT_NOTIFY.onTerminalSessions(rows('waiting'), null);
+    assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, '2 agents waiting for input · newest: Late');
+  });
+}
+
+// Bug it catches (#4733): one poll brought a wait of a build host whose clock is 30 seconds ahead and a local wait, and
+// the build host's stamp put its wait last. The server gives its time by the Board host's clock (waitingSince), if known.
+for (const { name, waitingSince, newest } of [
+  { name: 'the build host waits first', waitingSince: '2026-12-31T12:00:10Z', newest: 'Local' },
+  { name: 'the build host waits last', waitingSince: '2026-12-31T12:00:14Z', newest: 'Remote' },
+  { name: 'the build host\'s clock is not known', waitingSince: undefined, newest: 'Local' },
+]) {
+  test(`a build host's wait and a local wait of one poll are in the order they began: ${name}`, async () => {
+    const { w, frame, posted } = await alertBoard();
+    frame.contentWindow.DASH_TERM_ALERT = true;
+    const local = { id: 'ct-1', label: 'Local', agentUpdatedAt: '2026-12-31T12:00:12Z' };
+    const remote = { id: 'host-ct-2', label: 'Remote', agentUpdatedAt: '2026-12-31T12:00:40Z', waitingSince };
+    const poll = (agentState) => w.CT_NOTIFY.onTerminalSessions([local, remote].map((s) => ({ ...s, agentState })), null);
+    poll('working');
+    poll('waiting');
+    assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, `2 agents waiting for input · newest: ${newest}`);
+  });
+}
 
 // Bug it catches (#4733): alerts on the Terminal tab covered the message box as toasts, one update went to the frame as
 // several messages (each read out), or Open did not open what the line is about.

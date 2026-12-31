@@ -43,6 +43,7 @@ _TERM_HOST_PROBE_LOCK = threading.Lock()
 _TERM_HOST_SOCK_CACHE = {}       # target -> validated remote_sock
 _TERM_HOST_PROBE_ONLY = object()  # marker: back off pane_dead probe only (host/list still reachable)
 _TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic, Refused | None | _TERM_HOST_PROBE_ONLY)
+_TERM_HOST_CLOCK_AHEAD = {}      # target -> seconds its clock is ahead of this host's, from the last activity check
 # Interactive user-facing attachCommand keeps ControlMaster=no and ControlPath=none (so ssh_mux_clear() and
 # polling never touch it) while omitting BatchMode=yes (allow prompts/2FA) and EscapeChar=none (allow ~.).
 _TERM_SSH_COMMON_OPTS = (
@@ -503,6 +504,21 @@ def _term_host_rows(stdout, target, host, sock, panes):
     return _term_parse_host_sessions(stdout, host, target, sock, panes=panes), sock
 
 
+def _term_host_stamp_waits(target, sessions):
+    """Give each waiting row waitingSince: when its wait began, by this host's clock, so that the Board can order it
+    with local waits. A pane wait has that time already; a hook's time is the build host's. Without that host's clock,
+    a hook wait gets none."""
+    ahead = _TERM_HOST_CLOCK_AHEAD.get(target)
+    for s in sessions:
+        if s.get('agentState') != 'waiting' or not s.get('agentUpdatedAt'):
+            continue
+        if s.get('agentSource') == 'pane':
+            s['waitingSince'] = s['agentUpdatedAt']
+        elif ahead is not None:
+            s['waitingSince'] = _auth.stamp(_state._term_iso_epoch(s['agentUpdatedAt']) - ahead)
+    return sessions
+
+
 def _term_host_state(target, host, active_sock, deadline, observations):
     cold = active_sock is None
     with _TERM_HOST_PROBE_LOCK:
@@ -522,11 +538,16 @@ def _term_host_state(target, host, active_sock, deadline, observations):
                     _TERM_HOST_PROBE_BACKOFF.pop(target)
         return sessions
 
+    def on_clock(ahead):
+        if ahead is None:
+            print(f'dashboard: could not read the clock of {host}; its waits have no known time', file=sys.stderr, flush=True)
+        _TERM_HOST_CLOCK_AHEAD[target] = ahead
+
     try:
         sessions, seen = _state._term_batch_state(
             deadline, argv, parse,
             lambda run: _term_host_list_error(run, target, active_sock, require_service=False, from_cold=cold),
-            prefix=TERM_HOST_SESSION_PREFIX, capture=not cold and probing)
+            prefix=TERM_HOST_SESSION_PREFIX, capture=not cold and probing, on_clock=on_clock)
     except subprocess.TimeoutExpired:
         raise _term_grants._term_refuse(
             f'Terminal activity on {host} timed out.', 504, 'service-unavailable') from None
@@ -534,7 +555,7 @@ def _term_host_state(target, host, active_sock, deadline, observations):
         raise _term_grants._term_refuse(
             f'Could not read terminal activity on {host}: {exc}', 503, 'service-unavailable') from exc
     observations.update(seen)
-    return sessions
+    return _term_host_stamp_waits(target, sessions)
 
 
 def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False, deadline=None, observations=None):
@@ -569,7 +590,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if not hit_error:
         with _TERM_HOST_PROBE_LOCK:
             _TERM_HOST_PROBE_BACKOFF.pop(target, None)
-    return result
+    return _term_host_stamp_waits(target, result)
 
 
 def term_host_status_sessions(*, deadline=None, observations=None):

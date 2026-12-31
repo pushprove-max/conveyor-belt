@@ -2177,8 +2177,9 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     align-self: center;
   }
   .sbar { display: none; }
-  /* With no status line here, an alert lies over the first row of the pane's content (place(), terminal-alert.js), clear
-     of the bars and the message box: above the History and page panels (20), below the pane menu (24) and the sheets. */
+  /* With no status line here, an alert lies over the pane's content (place(), terminal-alert.js, which reads the height
+     here), clear of the bars, the message box and Latest: above the History and page panels (20), below the pane menu (24)
+     and the sheets. */
   .shell-app { position: relative; }
   .sbar-slot { position: static; }
   .sbar-alert { inset: var(--alert-top, 32px) auto auto var(--alert-left, 0px); width: var(--alert-width, 100%); height: 32px; z-index: 23; }

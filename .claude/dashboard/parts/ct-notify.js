@@ -366,12 +366,16 @@
     push().reportViewing(pushSub, activeSessionId);
     const prefs = prefsNow();
     rules().rearmTerminalSeen(sessions, seen);
-    const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId);
+    const rowOf = (event) => sessions.find(s => s.id === event.sessionId);
+    // By when each wait began. Those of a build host whose clock is not known come first, by their own stamps.
+    const began = (event) => { const row = rowOf(event); return `${rules().waitSince(row) || ''} ${row.agentUpdatedAt || ''}`; };
+    const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId)
+      .sort((a, b) => (began(a) < began(b) ? -1 : Number(began(a) > began(b))));
     deliver(events.map((event) => {
       seen.add(event.key);
       const session = event.sessionId;
-      const row = sessions.find(s => s.id === session), detail = rules().cleanText(row.agentDetail);
-      return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: row.waitingSince ?? row.agentUpdatedAt,
+      const row = rowOf(event), detail = rules().cleanText(row.agentDetail);
+      return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: rules().waitSince(row),
         body: [event.body, detail].filter(Boolean).join(' · '),
         target: { kind: 'view', dest: 'terminal', openParams: { session } } };
     }), prefs);

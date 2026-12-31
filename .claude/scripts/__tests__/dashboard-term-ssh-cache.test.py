@@ -76,6 +76,33 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
                 reply = dh.get(path, self.jar)
                 self.assertTrue(before <= int(reply.headers['X-Host-Time']) <= time.time() * 1000, path)
 
+    @unittest.skipUnless(shutil.which('tmux'), 'tmux not installed')
+    def test_both_session_reads_give_a_build_hosts_wait_by_the_boards_clock(self):
+        # Bug (#4733): a hook wait had only the stamp of its build host, whose clock can be ahead, so an earlier wait there
+        # was the newest of a group. A real tmux answers here: its own clock is what the poll must read.
+        base = fixture_dir(self.addCleanup, 'clk.', 24)
+        sock = os.path.join(base, 'tmux.sock')
+        dh.write(os.path.join(dh.BIN, 'ssh'), '#!/bin/sh\nfor cmd; do :; done\nexec sh -c "$cmd"\n', mode=0o755)
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        began = int(time.time())
+        subprocess.run(['tmux', '-S', sock, '-f', '/dev/null', 'new-session', '-d', '-s', 'busy', 'cat', ';',
+                        'set-option', '-t', '=busy:', '@conveyor_agent_state', 'waiting', ';',
+                        'set-option', '-t', '=busy:', '@conveyor_agent_detail', 'question', ';',
+                        'set-option', '-t', '=busy:', '@conveyor_agent_at', str(began)], env=env, check=True)
+        self.addCleanup(subprocess.run, ['tmux', '-S', sock, 'kill-server'], env=env, capture_output=True, check=False)
+        real_time = time.time
+        with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=fixture_dir(self.addCleanup, 'local.', 24)), \
+                mock.patch.object(ds, '_STATE_CACHE', {}), \
+                mock.patch.dict(ds._TERM_HOST_SOCK_CACHE, {TARGET: sock}), \
+                mock.patch.dict(ds._term_host._TERM_HOST_CLOCK_AHEAD, clear=True), \
+                mock.patch.object(ds._term_state, 'time', wraps=time) as clock:
+            clock.time.side_effect = lambda: real_time() - 30  # The build host is 30 seconds ahead.
+            for path in ('/api/terms?state=1', '/api/terms'):
+                row, = dh.get(path, self.jar).json()['sessions']
+                self.assertEqual((row['agentState'], row['agentUpdatedAt']), ('waiting', ds.stamp(began)), path)
+                # Both clocks are read in whole seconds, so the time can be one second off.
+                self.assertAlmostEqual(ds.stamp_time(row['waitingSince']), began - 30, delta=1, msg=path)
+
     def test_remote_state_empty_tmux_has_no_host_error_but_refused_ssh_does(self):
         # tmux 3.6 lists no sessions, then list-panes fails on the running, empty server.
         ssh = os.path.join(dh.BIN, 'ssh')
