@@ -170,7 +170,7 @@ def extend(db, folder):
     with db:
         db.execute("BEGIN IMMEDIATE")
         old = s.meta(db)
-        if old.get("version") != s.SCHEMA_VERSION or old["code"] != s.version() or not s.owns(folder, old):
+        if old.get("version") != s.SCHEMA_VERSION or not s.owns(folder, old):
             return
         before = json.loads(old["months"])
         files = s.months(folder)
@@ -231,6 +231,9 @@ def build(db, folder, goal, force=False):
         fold(db)
         with db:
             db.execute("BEGIN IMMEDIATE")
+            # Lines a foreign writer left unfolded would fail the check below at the end of each build.
+            for src, in db.execute("SELECT src FROM unfolded").fetchall():
+                tables.sync(db, folder, src)
             old = s.meta(db)
             if not force and not s.owns(folder, old):
                 return False
@@ -319,8 +322,24 @@ def project(db, settings):
         s.bump(db, s.SECTIONS, "settings")
 
 
+def follow(db, folder):
+    """Add the new lines of the ended list to the present summaries."""
+    path = os.path.join(folder, pickhist.SOURCES["ended"])
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            before, stamp = json.loads(s.meta(db)["ended"]), list(pickhist.stat_key(path))
+            if before != stamp:
+                s.endlog(db, path, before, stamp)
+    except (ValueError, OSError) as exc:
+        raise OSError(f"cannot index {path}: {exc}") from exc
+
+
 def ensure(db, folder, config, *, strict=True, force=False):
     try:
+        older = s.old_rules(db, folder)
+        if older:
+            follow(db, folder)
         with locks.held(os.path.join(folder, "state.db.build.lock"), wait=False) as fd:
             old = s.meta(db)
             if not force and not s.owns(folder, old):
@@ -328,13 +347,7 @@ def ensure(db, folder, config, *, strict=True, force=False):
             goal = s.target(folder, old, config)
             if not force and old and "project" not in old and all(old.get(k) == v for k, v in goal.items() if k != "ended"):
                 if old.get("ended") != goal["ended"]:
-                    path = os.path.join(folder, pickhist.SOURCES["ended"])
-                    try:
-                        with db:
-                            db.execute("BEGIN IMMEDIATE")
-                            s.endlog(db, path, json.loads(old["ended"]), json.loads(goal["ended"]))
-                    except (ValueError, OSError) as exc:
-                        raise OSError(f"cannot index {path}: {exc}") from exc
+                    follow(db, folder)
                 if config and db.execute("SELECT 1 FROM foreign_fold LIMIT 1").fetchone():
                     with db:
                         db.execute("BEGIN IMMEDIATE")
@@ -357,7 +370,8 @@ def ensure(db, folder, config, *, strict=True, force=False):
                                               cwd=os.path.dirname(os.path.dirname(__file__)), pass_fds=(fd,),
                                               start_new_session=True, stdin=data, stdout=subprocess.DEVNULL, stderr=err)
                     threading.Thread(target=worker.wait, daemon=True).start()
-                print(f"state.py: building summaries in background, using records (see {log})", file=sys.stderr)
+                using = "the summaries of the older rules" if older else "records"
+                print(f"state.py: building summaries in background, using {using} (see {log})", file=sys.stderr)
                 return False
             return rebuild(db, folder, goal, force)
     except BlockingIOError:

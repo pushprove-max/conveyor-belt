@@ -7,6 +7,7 @@ Usage: state.py <state folder> <command> ...
   priced-steps [prices]           priced card steps for the SWE benchmark
   kept-prices [prices]            mean session costs from finished summaries (JSON model list on stdin)
   --rebuild                 sync stale live and retried cursors and rebuild summaries including archives
+  old-rules                 exit 0 when snapshots can use the present summaries while newer rules replace them, else 1
   append <table>            the lines on stdin, appended to the file and the table. The caller holds the file's lock,
                             as before. Exit 1 only when the file could not be written; a database that could not
                             take them takes them from the file at its next call. Card lines (append cards) are
@@ -704,6 +705,10 @@ def main(argv):
                 print("state.py: summary build in progress or archive changed during rebuild", file=sys.stderr)
                 return 1
         return 0
+    if cmd == "old-rules" and not args:
+        from . import summaries
+        with contextlib.closing(connect(folder)) as db:
+            return 0 if summaries.old_rules(db, folder) else 1
     if cmd == "check" and len(args) == 1:
         return check(folder, args[0])
     if cmd == "sync" and len(args) == 1:

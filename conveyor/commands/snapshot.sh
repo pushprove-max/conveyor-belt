@@ -923,13 +923,16 @@ if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
     done
   fi
   # A raw archive scan can take minutes. Keep the slow panels and overlay recordsNow until the builder releases the lock.
+  # When only the rules changed, the summaries of the older rules still answer: refresh as usual.
   if [ "$panel" = live ] && [ -e "$ST/state.db.build.lock" ] && ! flock -n 8 8<"$ST/state.db.build.lock"; then
-    if [ -n "${CONVEYOR_SNAPREFRESH:-}" ]; then
-      snapdefer 1
-      exit
-    fi
     summarybuild='"summaryBuilding":true,'
-    snapreply; exit
+    if ! python3 -S "$HERE/pylib/state.py" "$ST" old-rules; then
+      if [ -n "${CONVEYOR_SNAPREFRESH:-}" ]; then
+        snapdefer 1
+        exit
+      fi
+      snapreply; exit
+    fi
   fi
   # A feed event can precede publication of the input markers. Check those only under the build lock.
   if [ "$1" != status ] && [ "${CONVEYOR_SNAPWHY:-}" != kept ] && { [ -n "${CONVEYOR_SNAPWHY:-}" ] || snapwanted; }; then refresh=1

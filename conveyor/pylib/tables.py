@@ -190,8 +190,7 @@ def sync(db, folder, t, *, check=False, limit=None):
             from . import summaries
             stamp = json.dumps(pickhist.stat_key(os.path.join(folder, TABLES[t])))
             info = summaries.meta(db)
-            active = (info.get("version") == summaries.SCHEMA_VERSION and info["code"] == summaries.version()
-                      and summaries.owns(folder, info))
+            active = info.get("version") == summaries.SCHEMA_VERSION and summaries.owns(folder, info)
             # A foreign writer advances the raw cursor only. Keep the first row boundary for the owner.
             pending = db.execute("SELECT stamp, after_n FROM unfolded WHERE src=?", (t,)).fetchone()
             previous = pending[0] if pending else info.get(t)
@@ -221,8 +220,12 @@ def sync(db, folder, t, *, check=False, limit=None):
             after = (pending[1] if pending else last) if current else None
             if active:
                 db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (t, stamp))
-                if after is not None:
+                if after is not None and info["code"] == summaries.version():
                     summaries.refresh(db, t, after)
+                elif after is not None:
+                    # Never extend a fold made by older rules. Fold each card with new lines again from its first line.
+                    touched = db.execute(f"SELECT DISTINCT card FROM {t} WHERE n>? AND card IS NOT NULL", (after,)).fetchall()
+                    summaries.refresh(db, t, None, touched)
                 else:
                     removed = set(db.execute("SELECT card FROM card WHERE src=? UNION SELECT card FROM invalid WHERE src=?", (t, t)))
                     removed.update(db.execute(f"SELECT DISTINCT card FROM {t} WHERE card IS NOT NULL"))

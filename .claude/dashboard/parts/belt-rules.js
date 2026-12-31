@@ -500,14 +500,18 @@
     }
     return at === s.at ? s : { ...s, at };
   }
-  function oldestRead(snapshots, stream, alive) {
-    let oldest = null;
+  // The oldest read, {at, repo, building}. building: a summary build is why it is old, and it updates by itself. A read
+  // from staleAt (ms) or before that is old for another reason comes first, as that one can need a restart.
+  function oldestRead(snapshots, stream, alive, staleAt) {
+    let oldest = null, other = null;
     for (const s of list(snapshots)) {
       const at = Date.parse(confirmedRead(s, stream, alive)?.at);
       if (!Number.isFinite(at)) return { at: null, repo: s?.repo };
-      if (!oldest || at < oldest.at) oldest = { at, repo: snapshots.length > 1 ? s.repo : null };
+      const read = { at, repo: snapshots.length > 1 ? s.repo : null, building: s.building === true && !s.down && !s.failed };
+      if (!oldest || at < oldest.at) oldest = read;
+      if (!read.building && (!other || at < other.at)) other = read;
     }
-    return oldest;
+    return other && other.at <= staleAt ? other : oldest;
   }
   function ageLines(data, now, { stream, alive } = {}) {
     const old = list(data.snapshots).map((s) => confirmedRead(s, stream, alive)).filter((s) => now - Date.parse(s?.at) > 60000);

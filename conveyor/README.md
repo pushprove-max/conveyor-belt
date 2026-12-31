@@ -4516,6 +4516,11 @@ checkout. Its copy of Conveyor rebuilds them when the table layout or the rules 
 change. A Board on another copy uses the loop's summaries if it can read that layout. Otherwise
 it reads the original records.
 
+If only the rules changed, snapshots use the present summaries, with new card lines added, until the
+new ones are complete. Until then, a snapshot can show values made by the old rules. A card with new
+lines already gets its values from the new rules. If the table layout changed too, the Board shows the
+last snapshot until the build ends.
+
 When no loop runs, a copy with a different table layout or different rules for stored values
 leaves the summaries in place. If it cannot use them, it reads the original records.
 Edits to comments leave the summaries in use.

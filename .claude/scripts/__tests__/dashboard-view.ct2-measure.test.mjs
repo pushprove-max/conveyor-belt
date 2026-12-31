@@ -298,6 +298,22 @@ test('a fresh file and a failed refresh hid five-minute-old cards until a confir
   assert.equal($(w, '#updated').textContent, 'under a minute ago');
 });
 
+// Bug it catches: during a build of the card summaries the notice told the owner to restart the feed, which does not help.
+test('a summary build explains old data with no restart button; after a failed build the restart is back', () => {
+  const data = full(), read = { repo: 'sample', at: iso(T0 - 300000), building: true };
+  data.panels.belt.data.snapshots = [read];
+  const w = live({}, data);
+  aliveBeat(w, null);
+  assert.equal($(w, '#banner').textContent,
+    'Conveyor is building the card summaries again after an update. The data is 5 min old and updates by itself.');
+  assert.equal($(w, '#restart').hidden, true);
+  read.building = false;
+  w.sources[0].emit('snapshot', data);
+  tick(w, 1000);
+  assert.match($(w, '#banner').textContent, /^Stale: .* 5 min old.*press Restart the Board's feed/);
+  assert.equal($(w, '#restart').hidden, false);
+});
+
 // Bug it catches: on opening, the feed's snapshot came before the page's first alive.js, so the mark judged data older
 // than STALE_MS with no idle wait (idleSec unread) and said Stale, and told the owner to restart a healthy idle feed.
 test('a snapshot 400 s old before the first heartbeat is not Stale; the heartbeat of an idle Board says Live', () => {

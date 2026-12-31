@@ -151,12 +151,20 @@ def target(folder, old, config):
             "ended": json.dumps(pickhist.stat_key(os.path.join(folder, pickhist.SOURCES["ended"])))}
 
 
-def current(db, folder, config):
+def old_rules(db, folder):
+    """Whether only the rules changed: the owner extends the present summaries until their replacement is complete."""
+    old = meta(db)
+    return (old.get("version") == SCHEMA_VERSION and old["code"] != version() and "project" not in old
+            and owns(folder, old))
+
+
+def current(db, folder, config, *, older=False):
+    """With older, summaries made by older rules count too. Snapshots read them while the replacement is built."""
     old = meta(db)
     if not old or old.get("version") != SCHEMA_VERSION:
         return False
     goal = target(folder, old, config)
-    if old["code"] != goal["code"] and not owns(folder, old):
+    if old["code"] != goal["code"] and (older or not owns(folder, old)):
         goal["code"] = old["code"]
     # A foreign writer can advance the raw cursor while the folds still describe the previous file.
     if any(old.get(src) != json.dumps(pickhist.stat_key(os.path.join(folder, tables.TABLES[src]))) for src in SOURCES):

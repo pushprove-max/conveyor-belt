@@ -1698,6 +1698,11 @@ When you come back to the Board's browser tab, the new data shows in the same wa
 - When the status mark says **Stale**, **No data** or **Feed stopped**, the button is next to the mark. On a phone,
   it is in **Menu**.
 
+After an update, Conveyor can build its card summaries again. If the data gets old during that build, the notice says
+`Conveyor is building the card summaries again after an update. The data is <n> min old and updates by itself.` The
+button is not next to the mark then, because a restart does not help. If the build fails, the usual notice and the
+button come back.
+
 Click the button, then click it again. The text next to the button shows that the feed restarts, and then the result.
 
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are

@@ -336,6 +336,13 @@ test('a beat for a newer read must not refresh older cards still on screen', () 
   assert.equal(oldest.repo, 'behind');
   assert.equal(oldest.at, Date.parse(at));
 });
+test('a summary build of one project must not hide another project whose data is old for another reason', () => {
+  const at = '2026-12-28T11:44:00Z', later = '2026-12-28T11:45:00Z';
+  const build = { repo: 'build', at, building: true }, stuck = { repo: 'stuck', at: later };
+  assert.equal(R.oldestRead([build, stuck], null, null, Date.parse(later)).repo, 'stuck');
+  assert.equal(R.oldestRead([build, stuck], null, null, Date.parse(at)).building, true);
+  assert.equal(R.oldestRead([{ ...build, failed: true }], null, null, 0).building, false);
+});
 test('Live Floor kept calling a quiet project old after its beat confirmed the cards', () => {
   const at = '2026-12-28T11:44:00Z', beat = '2026-12-28T11:47:55Z';
   const data = { snapshots: [{ repo: 'quiet', at, every: 300 }] };
