@@ -578,3 +578,23 @@ t_pushallcache() {
     [ "$(cut -d" " -f2 "$STUB/ran" | sort)" = $'a.test.sh\nlib/cart-all.test.js\nlib/cart.test.js' ] ||
     fail "all skipped a cached file or miscounted progress: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
 }
+
+# Bug caught: fullcached() batched check disagreed with tc_check() on symlink/exec-bit/untracked-dir/outside inputs.
+t_tcbatchfull() {
+  setup '[]'; tune '.test.cache = "manifest" | .test.fileCommand = "bash" | .tests.patterns = ["*.test.sh"]'; mkdir -p "$R/sub"
+  fx_wt ':' hit.test.sh true sym.test.sh true exe.test.sh true dir.test.sh true ext.test.sh true miss.test.sh true dep one bin hi sub/a x
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; ln -s dep "$FXWT/lnk"; mkdir -p "${HOST%/*}" && echo "{\"testCacheSpotCheck\":0}" > "$HOST"
+    ext=$(mktemp -d /var/tmp/conveyor.XXXXXXXX); trap "rm -rf -- \"$ext\"" EXIT; echo o1 > "$ext/in"
+    ver=$(PYTHONPATH="$CODE/pylib" python3 -c "import os,sys,testdeps;p=os.fsencode(sys.argv[1]);print(testdeps.version(b\"f\",p,os.lstat(p)).decode())" "$ext/in")
+    packget test.fileCommand fc && TC_CMD=$(fullcmdkey "$FXWT" "test.fileCommand: $fc" noreport) || exit 10
+    for spec in "hit.test.sh:F dep" "sym.test.sh:F lnk" "exe.test.sh:F bin" "dir.test.sh:D sub" "ext.test.sh:f $ext/in	$ver" "miss.test.sh:F dep"; do
+      printf "%s\n" "${spec#*:}" > "$STUB/m" && tc_store "$FXWT" "${spec%%:*}" "$STUB/m" 0 || exit 11
+    done
+    echo "true # changed" > "$FXWT/miss.test.sh"; fullcached "$FXWT" "$(git -C "$FXWT" rev-parse HEAD)" >/dev/null || exit 14
+    [ "$(sort "$FXWT.cached")" = $'\''dir.test.sh\nexe.test.sh\next.test.sh\nhit.test.sh\nsym.test.sh'\'' ] || exit 12
+    rm "$FXWT/lnk" && ln -s bin "$FXWT/lnk" && chmod +x "$FXWT/bin" && touch "$FXWT/sub/u" && echo o2 > "$ext/in"
+    for f in sym.test.sh exe.test.sh dir.test.sh ext.test.sh; do ! tc_check "$FXWT" "$f" 2>/dev/null || exit 13; done
+    fullcached "$FXWT" "$(git -C "$FXWT" rev-parse HEAD)" >/dev/null && [ "$(cat "$FXWT.cached")" = hit.test.sh ]'
+  [ "$RC" = 0 ] || fail "fullcached batch check parity or invalidation failed ($RC): $(cat "$T/$CASE/run.out")"
+}

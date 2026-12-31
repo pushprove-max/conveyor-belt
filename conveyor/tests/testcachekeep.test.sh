@@ -543,3 +543,57 @@ PY
   fi
   rm -rf "$sockdir"
 }
+
+# Bug caught: cardkeep()/sharedtests() batched verification via daemon.py lost card provenance, skipped LRU touch,
+# aborted remaining tests on a miss, or disagreed with tc_check() on symlink/exec-bit/untracked-dir/outside inputs.
+t_tcbatchkeep() {
+  setup '[]'; tune '.test.cache = "manifest" | .test.fileCommand = "bash" | .tests.patterns = ["*.test.sh"]'; mkdir -p "$R/sub" "$R/empty"
+  fx_wt ':' hit.test.sh true sym.test.sh true exe.test.sh true dir.test.sh true ext.test.sh true bad.test.sh true dep one bin hi sub/a x empty/.keep x
+  local sha; sha=$(git -C "$FXWT" rev-parse HEAD)
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in "sha=${sha@Q}"'
+    cachedeps() { echo "$STUB/tracer.so"; }; ln -s dep "$FXWT/lnk"; rm "$FXWT/empty/.keep"
+    ext=$(mktemp -d /var/tmp/conveyor.XXXXXXXX); trap "rm -rf -- \"$ext\" \"$FXWT.gitconfig\"" EXIT; echo o1 > "$ext/in"
+    ( testgit "$FXWT.gitconfig" ) || exit 9
+    ver() { PYTHONPATH="$CODE/pylib" python3 -c "import os,sys,testdeps;p=os.fsencode(sys.argv[1]);print(testdeps.version(b\"f\",p,os.lstat(p)).decode())" "$1"; }
+    vext=$(ver "$ext/in"); vgit=$(ver "$FXWT.gitconfig")
+    packget test.fileCommand fc && cmd=$(filecmd "$fc" files) && TC_CMD=$(fullcmdkey "$FXWT" "test.fileCommand: $fc") && TC_SOURCE=$sha || exit 10
+    for spec in "hit.test.sh:F dep" "sym.test.sh:F lnk" "exe.test.sh:F bin" "ext.test.sh:f $ext/in	$vext" "bad.test.sh:F dep"; do
+      printf "%s\n" "${spec#*:}" > "$STUB/m" && tc_store "$FXWT" "${spec%%:*}" "$STUB/m" 0 || exit 11
+      [ "${spec%%:*}" != hit.test.sh ] || hit_m=$TC_STORED
+    done
+    # Empty dir + g gitconfig (stored via worktree .gitconfig) verify trailing-tab and empty-dir digest parity.
+    printf "D sub\nD empty\nf %s.gitconfig\t%s\n" "$FXWT" "$vgit" > "$STUB/m" && tc_store "$FXWT" dir.test.sh "$STUB/m" 0 || exit 11
+    rm -f "$FXWT.gitconfig"
+    touch -t 200001010000 "$ST/testcache/v1/$hit_m" || exit 12
+    printf "F dep\n" > "$ST/testcache/v1/${hit_m%-*}-$(printf "9%.0s" {1..64})"
+    echo changed > "$FXWT/bad.test.sh"
+    TEST_FILES=$(printf "%s\n" hit.test.sh sym.test.sh exe.test.sh dir.test.sh ext.test.sh bad.test.sh)
+    TEST_FAST="" TEST_CASES="" TEST_STORED="" cw=""
+    cardkeep "$FXWT" "" || exit 13
+    [ "$(awk -F"\t" "\$1 == \"pass\" {print \$2}" "$FXWT.rerun" | sort)" = $'\''dir.test.sh\nexe.test.sh\next.test.sh\nhit.test.sh\nsym.test.sh'\'' ] || exit 14
+    grep -qxF "hit.test.sh	$hit_m" <<<"$TEST_STORED" && grep -qF "TESTRUN why	hit.test.sh	kept from the run at $sha" <<<"$cw" &&
+      grep -qF "TESTRUN why	bad.test.sh	no saved pass matches" <<<"$cw" || exit 15
+    [ "$(p_mtimes "$ST/testcache/v1/$hit_m" | cut -d" " -f1)" -gt 1000000000 ] || exit 16
+    PYTHONPATH="$CODE" python3 -S - "$ST/testcache/v1" "$FXWT" "$TC_CANDIDATES" "$STUB/tracer.so" "$TC_SCHEMA" "$TC_CMD" <<'\''PY'\'' || exit 17
+import json, sys
+from pylib import daemon
+from pylib.tests.rpchelp import rpc
+cache_dir, wt, lim, parser, schema, cmd = sys.argv[1:7]
+daemon.start()
+body = json.dumps({"schema": schema, "cmd": cmd, "tests": ["hit.test.sh", "bad.test.sh"]}).encode()
+rc, out, err = rpc(daemon, (b"M", b"testdeps"), (b"F", cache_dir.encode()), (b"A", b"batch-check"),
+    (b"A", wt.encode()), (b"A", b"card"), (b"A", lim.encode()), (b"A", parser.encode()), (b"A", b""), (b"D", b""), (b"I", body), (b"E", b""))
+assert rc == 0 and out.startswith("hit.test.sh\t") and "bad.test.sh" not in out and "digest differs" in err, (rc, out, err)
+rc2, _, _ = rpc(daemon, (b"M", b"testdeps"), (b"F", cache_dir.encode()), (b"A", b"batch-check"),
+    (b"A", b"relative"), (b"A", b"card"), (b"A", lim.encode()), (b"A", parser.encode()), (b"A", b""), (b"D", b""), (b"I", body), (b"E", b""))
+assert rc2 == 2, rc2
+PY
+    rm "$FXWT/lnk" && ln -s bin "$FXWT/lnk" && chmod +x "$FXWT/bin" && touch "$FXWT/sub/u" && echo o2 > "$ext/in"
+    printf "pass\thit.test.sh\npass\tsym.test.sh\npass\texe.test.sh\npass\tdir.test.sh\npass\text.test.sh\nchanged\t1\n" > "$FXWT.rerun"
+    manifest=1 sharedtests "$FXWT" >/dev/null || exit 18
+    [ "$(awk -F"\t" "\$1 == \"off\" {print \$2}" "$FXWT.rerun")" = hit.test.sh ] || exit 19
+    for f in sym.test.sh exe.test.sh dir.test.sh ext.test.sh; do ! tc_check "$FXWT" "$f" 2>/dev/null || exit 20; done
+    tc_check "$FXWT" hit.test.sh card >/dev/null || exit 21'
+  [ "$RC" = 0 ] || fail "batched cardkeep/sharedtests/daemon check failed ($RC): $(cat "$T/$CASE/run.out")"
+}

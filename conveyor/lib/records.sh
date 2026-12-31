@@ -121,7 +121,7 @@ stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args
   [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
   case $1 in
     views|fastfit|fences) "${@:4:n}" "${@:5+n}" ;;
-    claimstate) "${@:4:n}" "${@:5+n:1}" "${@:4+n:1}" "${@:6+n}" ;;
+    claimstate|testdeps) "${@:4:n}" "${@:5+n:1}" "${@:4+n:1}" "${@:6+n}" ;;
     *) "${@:4:n}" "${@:4+n}" ;;
   esac
 }

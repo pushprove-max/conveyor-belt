@@ -2,12 +2,15 @@
 """Bind outside tracer lines at store and check the saved observations on reuse."""
 
 import hashlib
+import json
 import os
 import re
 import stat
+import subprocess
 import sys
 
 _RUNTIME_PREFIXES = (b"/sys/", b"/run/", b"/var/run/")
+_CARD_NAME_RE = re.compile(r"^([0-9a-f]{16})-([0-9a-f]{40}|[0-9a-f]{64})-([0-9a-f]{64})$")
 
 
 def version(kind: bytes, path: bytes, info: os.stat_result) -> bytes:
@@ -54,27 +57,36 @@ def file_digest(path: bytes, mode: int) -> bytes:
     return digest.hexdigest().encode()
 
 
+def _digest_marks(data: bytes) -> tuple[list[bytes], list[bytes]]:
+    rows = data.split(b"\n")[:-1]
+    marks = [b"H " + hashlib.sha256(row).hexdigest().encode() + b"\n" for row in rows]
+    return rows, marks
+
+
+def _miss_reason(manifest: str, rows: list[bytes], marks: list[bytes]) -> str:
+    with open(manifest, "rb") as source:
+        old = {line for line in source if line.startswith(b"H ")}
+    reason = "earlier manifest has no input fingerprints" if not old else "input removed or reordered"
+    for row, mark in zip(rows, marks):
+        if old and mark not in old:
+            kind, _, rest = row.partition(b"\t")
+            name = rest.partition(b"\t")[0] if kind in (b"env", b"tool", b"test", b"F", b"M", b"D") else b""
+            reason = os.fsdecode(kind + b" " + name).rstrip()
+            break
+    return reason
+
+
 def digest(manifest: str, test: str, store: bool):
     """Keep only fingerprints of the digest rows. Commands and environment values can be private."""
     data = sys.stdin.buffer.read()
     value = hashlib.sha256(data).hexdigest()
     if store or not manifest.endswith("-" + value):
-        rows = data.split(b"\n")[:-1]
-        marks = [b"H " + hashlib.sha256(row).hexdigest().encode() + b"\n" for row in rows]
+        rows, marks = _digest_marks(data)
         if store:
             with open(manifest, "ab") as out:
                 out.writelines(marks)
         else:
-            with open(manifest, "rb") as source:
-                old = {line for line in source if line.startswith(b"H ")}
-            reason = "earlier manifest has no input fingerprints" if not old else "input removed or reordered"
-            for row, mark in zip(rows, marks):
-                if old and mark not in old:
-                    kind, _, rest = row.partition(b"\t")
-                    name = rest.partition(b"\t")[0] if kind in (b"env", b"tool", b"test", b"F", b"M", b"D") else b""
-                    reason = os.fsdecode(kind + b" " + name).rstrip()
-                    break
-            print(f"tc: {test}: digest differs: {reason}", file=sys.stderr)
+            print(f"tc: {test}: digest differs: {_miss_reason(manifest, rows, marks)}", file=sys.stderr)
     print(value)
 
 
@@ -152,8 +164,13 @@ def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = Fa
     if reads:
         lines.update(b"F " + path for path in code)
     elif code:
-        sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-        from pylib.testfunctions import bind
+        if __package__:
+            from .testfunctions import bind
+        else:
+            parent = os.path.dirname(os.path.dirname(__file__))
+            if parent not in sys.path:
+                sys.path.insert(0, parent)
+            from pylib.testfunctions import bind
         bind(lines, code, root, parser, manifest if store else None, end)
     if not lines and not outside:
         raise ValueError("the manifest holds no line: the tracer did not run")
@@ -176,10 +193,11 @@ def resolve(key: bytes, root: bytes, config: bytes) -> tuple[bytes, bytes]:
     return key, path
 
 
-def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, parser: str) -> list[bytes]:
+def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, parser: str,
+            outside_cache: dict[bytes, bytes] | None = None) -> list[bytes]:
     lines, outside = parse(manifest, store, root, parser)
-    seen: dict[bytes, bytes] = {}
-    if batch and outside:
+    seen: dict[bytes, bytes] = outside_cache if outside_cache is not None else {}
+    if batch and outside and outside_cache is None:
         with open(batch, "rb") as saved:
             for row in saved:
                 key, value = row.rstrip(b"\n").split(b"\t")
@@ -190,7 +208,7 @@ def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, 
             kind = key[:1]
             if key not in seen:
                 seen[key] = fingerprint(kind, path, expected if store else b"")
-                if batch:
+                if batch and outside_cache is None:
                     with open(batch, "ab") as saved:
                         saved.write(key + b"\t" + seen[key] + b"\n")
             if store and expected and expected != version(kind, path, os.lstat(path)):
@@ -201,6 +219,248 @@ def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, 
             raise ValueError(f"line {number}, {os.fsdecode(key[2:])}: {error}") from error
         lines.add(key + b"\t" + seen[key])
     return sorted(lines)
+
+
+def _git_blob_bytes(data: bytes) -> bytes:
+    return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest().encode("ascii")
+
+
+def _git_blob_file(path: bytes, size: int) -> bytes:
+    h = hashlib.sha1()
+    h.update(b"blob " + str(size).encode("ascii") + b"\0")
+    total = 0
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(131072), b""):
+            total += len(chunk)
+            h.update(chunk)
+    if total != size:
+        raise ValueError(f"file size changed while hashing: {os.fsdecode(path)}")
+    return h.hexdigest().encode("ascii")
+
+
+def _complete(manifest: str) -> None:
+    failed = manifest + ".failed"
+    status_file = manifest + ".status"
+    if os.path.exists(failed):
+        msg = ""
+        if os.path.isfile(failed):
+            try:
+                with open(failed, "r", encoding="utf-8", errors="surrogateescape") as fh:
+                    msg = fh.readline().strip()
+            except OSError:
+                msg = ""
+        raise ValueError(f"tc: the tracer could not write the complete manifest {manifest}: {msg or 'invalid trace status'}")
+    if os.path.exists(status_file):
+        try:
+            with open(status_file, "r", encoding="utf-8", errors="surrogateescape") as fh:
+                status = fh.read().rstrip("\n")
+        except OSError as exc:
+            raise ValueError(f"tc: the manifest {status_file} cannot be read: {exc}") from exc
+        if not re.fullmatch(r"[ \t]*0", status):
+            msg = status.splitlines()[0].strip() if status.strip() else "invalid trace status"
+            raise ValueError(f"tc: the tracer could not write the complete manifest {manifest}: {msg}")
+    if not os.path.isfile(manifest) or not os.access(manifest, os.R_OK):
+        raise ValueError(f"tc: the manifest {manifest} cannot be read")
+
+
+class _BatchHasher:
+    """In-memory caches for one batch-check pass across all tests and candidates."""
+
+    def __init__(self, root: bytes):
+        self.root = root
+        self.file_cache: dict[bytes, bytes] = {}
+        self.dir_cache: dict[bytes, bytes] = {}
+        self.outside_cache: dict[bytes, bytes] = {}
+        self._tracked_dirs: dict[bytes, bytes] | None = None
+
+    def _tracked_dir_val(self, p: bytes) -> bytes:
+        if self._tracked_dirs is None:
+            res = subprocess.run(
+                ["git", "-C", os.fsdecode(self.root), "-c", "core.quotePath=false", "ls-files"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+            dirs: dict[bytes, list[bytes]] = {}
+            seen: dict[bytes, set[bytes]] = {}
+            for line in res.stdout.splitlines():
+                parts = line.split(b"/")
+                q = b"./"
+                for j, part in enumerate(parts):
+                    e = part + (b"/" if j < len(parts) - 1 else b"")
+                    s = seen.setdefault(q, set())
+                    if e not in s:
+                        s.add(e)
+                        dirs.setdefault(q, []).append(e)
+                    q = (b"" if j == 0 else q) + part + b"/"
+            self._tracked_dirs = {k: _git_blob_bytes(b"".join(e + b"\n" for e in v)) for k, v in dirs.items()}
+        return self._tracked_dirs.get(p, b"-")
+
+    def file_hash(self, p: bytes) -> bytes:
+        cached = self.file_cache.get(p)
+        if cached is not None:
+            return cached
+        if p.endswith(b"/"):
+            val = self._tracked_dir_val(p)
+        else:
+            full = os.path.join(self.root, p)
+            try:
+                linfo = os.lstat(full)
+            except (FileNotFoundError, NotADirectoryError):
+                val = b"-"
+            else:
+                mode = linfo.st_mode
+                if stat.S_ISLNK(mode):
+                    # Bash command substitution in cachesums() strips trailing newlines from readlink.
+                    val = b"link " + os.readlink(full).rstrip(b"\n")
+                elif stat.S_ISREG(mode):
+                    exec_mode = b"100755" if os.access(full, os.X_OK) else b"100644"
+                    val = exec_mode + b" " + _git_blob_file(full, linfo.st_size)
+                elif stat.S_ISDIR(mode):
+                    val = b"folder"
+                else:
+                    val = b"-"
+        entry = _git_blob_bytes(p + b"\t" + val + b"\n")
+        self.file_cache[p] = entry
+        return entry
+
+    def dir_hash(self, p: bytes) -> bytes:
+        cached = self.dir_cache.get(p)
+        if cached is not None:
+            return cached
+        full = os.path.join(self.root, p)
+        try:
+            linfo = os.lstat(full)
+        except (FileNotFoundError, NotADirectoryError):
+            listing = b"missing\n"
+        else:
+            if stat.S_ISDIR(linfo.st_mode):
+                entries: list[bytes] = []
+                for name in os.listdir(full):
+                    einfo = os.lstat(os.path.join(full, name))
+                    if stat.S_ISDIR(einfo.st_mode):
+                        if name != b"__pycache__":
+                            entries.append(name + b"/")
+                    else:
+                        entries.append(name)
+                entries.sort()
+                # Empty list produces b"\n", matching bash `LC_ALL=C sort <<<""`.
+                listing = b"\n".join(entries) + b"\n"
+            else:
+                listing = b"not a folder\n"
+        val = _git_blob_bytes(listing)
+        self.dir_cache[p] = val
+        return val
+
+
+def batch_check(cache_dir: str, worktree: str, mode: str, limit: int, parser: str, gitconfig: str,
+                schema: str, cmd: str, tests: list[str]) -> None:
+    if not tests or limit == 0 or not os.path.isdir(cache_dir):
+        return
+    schema_b = os.fsencode(schema)
+    keys = {t: hashlib.sha256(schema_b + b"\t" + os.fsencode(t)).hexdigest()[:16] for t in tests}
+    wanted = set(keys.values())
+    buckets: dict[str, list[tuple[int, str, str]]] = {}
+    with os.scandir(cache_dir) as entries:
+        for entry in entries:
+            name = entry.name
+            if len(name) <= 17 or name[16] != "-" or name[:16] not in wanted:
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            buckets.setdefault(name[:16], []).append((st.st_mtime_ns, name, entry.path))
+    for items in buckets.values():
+        items.sort(key=lambda item: (-item[0], item[1]))
+    root_b = os.fsencode(worktree)
+    config_b = os.fsencode(gitconfig) if gitconfig else b""
+    header_b = os.fsencode(cmd) + b"\n"
+    hasher = _BatchHasher(root_b)
+    for test in tests:
+        key = keys[test]
+        candidates = buckets.get(key)
+        if not candidates:
+            continue
+        test_b = os.fsencode(test)
+        for _, name, path in candidates[:limit]:
+            source = "-"
+            if mode == "card":
+                match = _CARD_NAME_RE.fullmatch(name)
+                if not match:
+                    continue
+                source = match.group(2)
+            if not os.path.isfile(path):
+                continue
+            try:
+                _complete(path)
+                lines = checked(path, False, "", root_b, config_b, parser, outside_cache=hasher.outside_cache)
+                parts = [header_b, b"test\t" + test_b + b"\t" + hasher.file_hash(test_b) + b"\n"]
+                for line in lines:
+                    kind = line[:1]
+                    rest = line[2:]
+                    if b"\t" in line:
+                        # Match tc_digest() awk: tab-bearing lines keep a trailing tab.
+                        parts.append(kind + b"\t" + rest + b"\t\n")
+                    elif kind == b"D":
+                        parts.append(b"D\t" + rest + b"\t" + hasher.dir_hash(rest) + b"\n")
+                    else:
+                        parts.append(kind + b"\t" + rest + b"\t" + hasher.file_hash(rest) + b"\n")
+                data = b"".join(parts)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                msg = str(exc)
+                print(msg if msg.startswith("tc: ") else f"{path}, {msg}", file=sys.stderr)
+                continue
+            value = hashlib.sha256(data).hexdigest()
+            if not name.endswith("-" + value):
+                try:
+                    rows, marks = _digest_marks(data)
+                    reason = _miss_reason(path, rows, marks)
+                except OSError as exc:
+                    reason = str(exc)
+                print(f"tc: {test}: digest differs: {reason}", file=sys.stderr)
+                continue
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass
+            sys.stdout.write(f"{test}\t{source}\t{name}\n")
+            break
+
+
+def main(cache_dir: str, args: list[str], data: bytes, mine=None) -> int:
+    if len(args) != 6 or args[0] != "batch-check":
+        print("usage: testdeps.py batch-check <cache_dir> <worktree> <plain|card> <limit> <parser> <gitconfig>", file=sys.stderr)
+        return 2
+    _, worktree, mode, limit_str, parser, gitconfig = args
+    if mode not in ("plain", "card"):
+        print(f"testdeps.py: invalid mode {mode!r} (expected plain or card)", file=sys.stderr)
+        return 2
+    try:
+        limit = int(limit_str)
+    except ValueError:
+        print(f"testdeps.py: invalid candidates limit {limit_str!r}", file=sys.stderr)
+        return 2
+    if limit < 0:
+        print(f"testdeps.py: invalid candidates limit {limit_str!r}", file=sys.stderr)
+        return 2
+    if mine is not None:
+        mine(worktree)
+        if parser:
+            mine(parser)
+        if gitconfig:
+            mine(gitconfig)
+    try:
+        payload = json.loads(data.decode("utf-8", "surrogateescape"))
+    except (ValueError, UnicodeError) as exc:
+        print(f"testdeps.py: invalid JSON input: {exc}", file=sys.stderr)
+        return 2
+    if (not isinstance(payload, dict)
+            or not isinstance(payload.get("schema"), str)
+            or not isinstance(payload.get("cmd"), str)
+            or not isinstance(payload.get("tests"), list)
+            or not all(isinstance(t, str) for t in payload["tests"])):
+        print("testdeps.py: invalid JSON input: expected {schema:str, cmd:str, tests:[str]}", file=sys.stderr)
+        return 2
+    batch_check(cache_dir, worktree, mode, limit, parser, gitconfig, payload["schema"], payload["cmd"], payload["tests"])
+    return 0
 
 
 def reads(folder: str):
@@ -233,6 +493,8 @@ if __name__ == "__main__":
         if sys.argv[1] == "reads" and len(sys.argv) == 3:
             reads(sys.argv[2])
             sys.exit(0)
+        if sys.argv[1] == "batch-check" and len(sys.argv) == 8:
+            sys.exit(main(sys.argv[2], [sys.argv[1], *sys.argv[3:]], sys.stdin.buffer.read()))
         result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3], os.fsencode(sys.argv[4]), os.fsencode(sys.argv[5]), sys.argv[6])
     except (OSError, ValueError) as exc:
         sys.exit(f"{sys.argv[1]}, {exc}")
