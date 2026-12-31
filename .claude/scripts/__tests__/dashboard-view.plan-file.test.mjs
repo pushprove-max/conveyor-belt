@@ -1364,6 +1364,9 @@ test('#plan-preflight shows Running preflight… inline while running and scroll
   assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), 'true');
   assert.ok($(w, '#plan-preflight').querySelector('.af-ring'));
   assert.equal($(w, '.plan-file-pre .chip').textContent, 'Checking');
+  // Bug it catches (#4645 F1): busyReason() appended preflightSummary().label ("Running preflight…") to
+  // #plan-file-reason alongside ACT_FEEDBACK's Checking button.
+  assert.equal($(w, '#plan-file-reason').textContent, 'Approve the visible change of @2 first. The Board checks revision 3 with Preflight before filing.');
   assert.equal($(w, '#plan-bar').hidden, true, 'no bare Working… bar while preflight shows inline label');
   finishPreflight();
   await settle(); await settle();
@@ -1378,6 +1381,7 @@ test('#plan-preflight shows Running preflight… inline while running and scroll
   preflightMode = 'error';
   $(w, '#plan-preflight').click();
   assert.equal($(w, '#plan-preflight').textContent, 'Checking');
+  assert.equal($(w, '#plan-file-reason').textContent, 'Approve the visible change of @2 first.', 'rerun after pass renders no progress text in #plan-file-reason');
   finishPreflight();
   await settle(); await settle();
   assert.equal($(w, '#plan-preflight').textContent, 'Try again');

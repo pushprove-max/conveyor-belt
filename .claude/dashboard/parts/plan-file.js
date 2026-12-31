@@ -873,10 +873,10 @@
     section.append(tasks);
     return section;
   }
-  function busyReason(api, st, ps) {
+  function busyReason(api, st) {
     if (api.read.failed) return api.read.failed;
     if (api.read.readOnly) return 'This plan is read only.';
-    if (st.running) return ps.label;
+    if (st.running) return '';
     return api.plan.live || api.dr.busy ? 'Wait for the current plan action to finish.' : 'The project is no longer on this Board.';
   }
   function filingBar(h, ctx, api, st, b, f, draft, result, source) {
@@ -892,7 +892,7 @@
     pre.append(check);
     const outdated = draft.primary && list.length > 0;
     const reasons = outdated ? [`Plan · outdated. ${OUTDATED}`, draft.why] : [preflightLine(g, ps)];
-    if (api.busy) reasons.push(busyReason(api, st, ps));
+    if (api.busy) reasons.push(busyReason(api, st));
     if (check.disabled) {
       if (filing && !g.why) reasons.push(ps.title);
       check.setAttribute('aria-describedby', 'plan-file-reason');
