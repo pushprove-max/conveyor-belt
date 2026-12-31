@@ -25,13 +25,14 @@ import dashboard_server_control as _control
 def lib_max(root, name, var):
     """The number var=<N> of root's conveyor/lib/<name>, read there so a limit of the Board and the engine's never
     differ. Any other shape than one var=<N> is a ValueError that names the file, so the server does not start with a
-    limit it cannot read. A Board run from its release folder (no such file) has none: None."""
+    limit it cannot read (plan_spec_max() refuses the request instead). A Board run from its release
+    folder (no such file) has none: None."""
     path = os.path.join(root, 'conveyor', 'lib', name)
     if not os.path.lexists(path):
         return None
     with open(path, encoding='utf-8') as f:
         found = re.findall(rf'(?<![A-Za-z0-9_]){var}=([^\s;]*)', f.read())
-    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', found[0]):
+    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,8}', found[0]):
         raise ValueError(f'{path}: one {var}=<N> expected, found {found}')
     return int(found[0])
 

@@ -32,6 +32,7 @@ import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
+import dashboard_server_term_plan as _term_plan
 import dashboard_server_term_policy as _term_policy
 import dashboard_server_term_prune as _term_prune
 import dashboard_server_term_state as _term_state
@@ -735,6 +736,7 @@ class Terms:
             ('/chat/send', 'term-chat-send', _term_chat_io.term_chat_send_post),
             ('/chat/stop', 'term-chat-stop', _term_chat_io.term_chat_stop_post),
             ('/chat/reply', 'term-chat-reply', _term_chat_io.term_chat_reply_post),
+            ('/plan-seed', 'term-plan-seed', _term_plan.term_plan_seed_post),
         ):
             chat_sid = _term_subpath_session_id(path, suffix)
             if chat_sid is not None:
@@ -746,7 +748,7 @@ class Terms:
         return (action, self.own_page(), 'own-page', run_fn)
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,models,research/setup}] and /api/terms/<id>/{image,upload,chat/{send,stop,reply}}:
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,models,research/setup}] and /api/terms/<id>/{image,upload,plan-seed,chat/{send,stop,reply}}:
         requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
         refusal."""
         upload_sid = _term_subpath_session_id(path, '/upload')

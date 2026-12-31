@@ -55,7 +55,6 @@ PLANS=$ST/plans
 PLANUSD0=20      # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
 PLANTICK=5       # the seconds a quiet Codex run waits before its session file is read again (planwatch())
-PLANTITLE=80     # the most characters of a plan's title in plan list (plantitle())
 # The form of a decision and its blocks in an answer (jq/plandecision.jq), and the limits of the blocks a turn saves
 # (plandecsave()): the blocks read in one turn, the decisions of one plan, the bytes of one block.
 PLANDECJQ=$(<"$CODE/jq/plandecision.jq")
@@ -260,17 +259,6 @@ plandecfile() {
     [ "${x,,}" != "${2,,}" ] || taken=1
   done < <(plandecnames "$1")
   [ -z "$taken" ] && printf '%s\n' "$2"
-}
-# <answer>: the answer as the fence reader marks it in its loose read (unfenced() of pylib/fences.py), for the block
-# readers of jq/plandecision.jq (plandecsave(), plandraftsave()). Isolated (-I), with the engine's own pylib first on
-# the path: a host project's `pylib` or `fences` is never read. [nohtml]: the lines of its HTML blocks are left out, a
-# script, pre, style or textarea block up to its own closing tag, so no text of a script gives a title (plantitle()).
-planmarked() {
-  printf '%s' "$1" | python3 -I -S -c 'import sys
-sys.path.insert(0, sys.argv[1])
-import fences
-t, no = sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), sys.argv[2] == "nohtml"
-sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True, html=not no, own=no).encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}" "${2-}"
 }
 # <id> <run> <answer>: the decision blocks of a done turn's answer (decblocks, jq/plandecision.jq, of the answer as the
 # fence reader marks it in its loose read: unfenced() of pylib/fences.py, which refuses no answer and reads no fence in
@@ -772,23 +760,9 @@ planshared() {
   [ -f "$e" ] || { echo false; return 0; }
   jq -Rs 'split("\n") | map(fromjson? | select(type == "object" and .kind == "start")) | last | .sharedAccount == true' "$e"
 }
-PLANTRIM='def trimtitle: sub("^\\s+"; "") | sub("\\s+$"; "")
-    | if length <= $k then .
-      else .[0:$k] as $p
-        | (if ($p | test("\\s")) then ($p | sub("\\s+\\S*$"; "")) else "" end) as $w
-        | (if ($w | length) > 0 then $w else .[0:($k - 1)] end) + "…"
-      end;'
-# <any>: the title (JSON) in the `# ` H1 heading that is the first line with text of the Markdown on stdin, or, with any
-# true, in the first line that is one; nothing with none.
-planh1() {
-  jq -Rs --argjson k "$PLANTITLE" --argjson any "$1" "$PLANTRIM"'
-    ltrimstr("\ufeff") | split("\n") | map(select(test("\\S"))) | if $any then . else .[:1] end
-    | first(.[] | rtrimstr("\r") | select(test("^#[ \t]+")) | sub("^#[ \t]+"; "") | sub("(^|[ \t]+)#+[ \t]*$"; "") | trimtitle
-      | select(length > 0))'
-}
 # <id>: the plan's automatic title as JSON, PLANTITLE characters at most: the leading `# ` H1 heading of
-# artifacts/decision/plan when saved, else, when the plan has no name of its own, the first H1 of its spec
-# (planspectext()) outside fenced and HTML blocks (planmarked()), else the first line of the first user message of its talk (no CR of a CRLF
+# artifacts/decision/plan when saved, else, when the plan has no name of its own, the title of its spec
+# (planspectext(), planspectitle()), else the first line of the first user message of its talk (no CR of a CRLF
 # ending), trimmed on a word boundary with `…` (hard cut at PLANTITLE - 1 with `…` only for a single unbroken token
 # longer than PLANTITLE); null when none exists. A line that is not JSON is skipped, as planshared() does. A spec that its
 # reader refuses gives no title, with why on stderr: it does not stop the list of the other plans.
@@ -798,11 +772,7 @@ plantitle() {
   if [ -z "$h" ] && planspecfile "$1" > /dev/null && jq -e '.name == null' "$PLANS/$1/plan.json" > /dev/null; then
     s=$(planspectext "$1") || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 2 ] || return 1
-    h=$(planh1 false <<<"$s") || return 1
-    # A heading that is not the first line can be a line of a code or HTML block: only then is the fence reader started.
-    if [ -z "$h" ] && grep -q '^#[[:blank:]]' <<<"$s"; then
-      s=$(planmarked "$s" nohtml) && h=$(planh1 true <<<"$s") || return 1
-    fi
+    h=$(planspectitle "$s") || return 1
   fi
   [ -z "$h" ] || { printf '%s\n' "$h"; return 0; }
   [ -f "$m" ] || { echo null; return 0; }
@@ -810,6 +780,7 @@ plantitle() {
     first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
     | if . == null then . else split("\n")[0] | trimtitle end' "$m"
 }
+. "$HERE/lib/plantitle.sh" || exit 1
 . "$HERE/lib/planspec.sh" || exit 1
 . "$HERE/lib/planedit.sh" || exit 1
 . "$HERE/lib/planlist.sh" || exit 1

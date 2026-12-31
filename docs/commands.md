@@ -1316,6 +1316,22 @@ Plans:
   Start the first turn with `plan step`, or with `plan draft` if the spec leaves nothing to decide. The planner
   uses the CLI, model and effort that you gave to `plan seed`. If you gave none, add `--cli`, `--model` and `--effort`
   to that first command.
+  For `POST /api/plans/seed`, send `repo` and a `spec` with `name` and `markdown`, and optionally its `sourcePath` and
+  `sourceSessionId`. You can include `title`, `usd`, a `seat` with `cli`, `model` and `effort`, a `mockup` with `name`
+  and `html`, and up to eight `shots` with `name` and base64 `data`. The reply gives `plan`, `repo`, `rev` and the plan's
+  `url`. To start the first turn in the same request, add a `seat` and set `launch` to `step` or `draft`, with an optional
+  `message`. The reply then gives `run` in place of `rev`. If that turn does not start, the plan stays and the error gives
+  its id.
+  For `POST /api/terms/<id>/plan-seed`, use the id of a terminal session, local or on the build host. You must be an
+  admin with terminals unlocked, and the session must be yours. Send `path`, a `.md` file on the session's machine, with
+  `preview` set to `true` to see the title, size, `sha256`, the `.html` mockups beside the file and the plans that match it.
+  `inSync` is `true` for a plan that already has the same text. The preview uses the session's project unless you send
+  `repo`. Send `fromSession` set to `true` in place of `path` to preview the newest `.md` file in the session's folder.
+  Conveyor refuses a path that goes through a symlink. It allows one only for your home folder or a folder directly in
+  `/`, such as `/tmp` on macOS. An `.html` mockup has `oversize` set to `true` if it is over the mockup
+  size limit of the Conveyor host.
+  Without `preview`, send `repo` and either `path` or your own `markdown`. This makes a plan, with an optional `title` and
+  `includeMockupPath`. To update a plan, send `targetPlanId` and `targetRev` in place of these two fields.
 - `plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->` sends your next message and
   starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
   are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
@@ -1479,7 +1495,9 @@ Plans:
   files, stale revisions, active runs, active reviews, and plans where filing has started. When the content changes,
   Conveyor saves the new bytes, updates the spec metadata in `plan.json`, adds 1 to `planRev`, makes `batchFresh`
   `false`, and marks the latest review round stale. When the bytes match the stored spec, Conveyor prints
-  `Spec unchanged` and keeps the spec text and `planRev`. If an earlier replacement stopped part way, the command first
+  `Spec unchanged` and keeps the spec text and `planRev`. If you gave a new source with `--source-path` or
+  `--source-session`, it saves the new name and source, adds 1 to `planRev` and prints `Spec source updated`. The draft
+  and the review stay fresh. If an earlier replacement stopped part way, the command first
   corrects the spec metadata in `plan.json`. If the new text was already in place, it also marks the latest review round
   stale.
   Each chat, mockup or draft turn gives the planner the whole spec, under "Author-provided spec". The planner treats
@@ -1487,8 +1505,13 @@ Plans:
   or was changed by hand, the turn does not start. Run `plan spec` again, then `plan resume`. If the plan was seeded
   with no `--cli`, `--model` and `--effort` and no turn has started yet, also give these three options to
   `plan resume`.
+  For `POST /api/plans/<id>/spec`, send `repo`, `rev` and a `spec` as for `POST /api/plans/seed`. The reply gives the
+  new `rev` and whether the spec or its source `changed`. For `POST /api/plans/<id>/spec-sync`, send `repo` and `rev`. Conveyor reads
+  `sourcePath` again in the terminal session `sourceSessionId`, so that session must be live and yours, with terminals
+  unlocked. If it cannot reach the session, it answers `409`: upload the new file with `POST /api/plans/<id>/spec`.
 - `plan read-spec <id>` prints the stored spec as JSON with `name`, `sha256`, `bytes`, `updatedAt`, `sourcePath`,
-  `sourceSessionId`, and `markdown`. It computes `sha256` and `bytes` from `artifacts/spec/spec.md` and uses `null`
+  `sourceSessionId`, and `markdown`. `GET /api/plans/<id>/spec?repo=<repo>` gives the same JSON.
+  The command computes `sha256` and `bytes` from `artifacts/spec/spec.md` and uses `null`
   when `sourcePath` or `sourceSessionId` is not set. It exits 2 if the spec is missing, a symlink, not a regular file,
   or over 300,000 bytes, or if `spec.md` was changed by hand. If `plan spec` fails while it saves, `plan read-spec`
   usually still prints the spec from before, but `planRev` can be 1 higher and `batchFresh` `false`. Run `plan spec`

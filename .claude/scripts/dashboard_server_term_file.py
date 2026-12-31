@@ -5,6 +5,7 @@ import base64
 import binascii
 import errno
 import html
+import inspect
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_policy as _term_policy
+import dashboard_server_tracker as _tracker
 
 TERM_FILE_MAX_BYTES = _base.TERM_MEDIA_MAX_BYTES  # 25 MiB file read limit
 TERM_FILE_MAX_LINE = 10_000_000
@@ -54,6 +56,7 @@ _TERM_FILE_ERR_HEADERS = {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 
 
 # Remote counterpart to _term_file_read_bytes(): resolves realpath, rejects non-regular/unreadable/oversize files,
 # opens with O_NONBLOCK | O_NOFOLLOW, re-checks fstat, and prints "OK <json real>\n<base64>" or "ERR <code> <msg>".
+# With a fourth argument, the text of _term_file_nofollow_source(), a link anywhere in the path is refused, as follow=False does there.
 _TERM_FILE_REMOTE_PY = """import base64, errno, json, os, stat, sys
 p, lim = sys.argv[1], int(sys.argv[2])
 def err(c, m):
@@ -71,22 +74,31 @@ elif not os.path.isabs(p):
     p = os.path.join(sys.argv[3], p)
 if not os.path.isabs(p):
     err(500, 'Could not find the terminal folder.')
-real = os.path.realpath(p)
-try:
-    st = os.stat(real)
-except OSError as e:
-    os_err(e)
-if stat.S_ISDIR(st.st_mode):
-    err(403, 'Path is a folder, not a file.')
-if not stat.S_ISREG(st.st_mode):
-    err(403, 'Path is not a regular file.')
-if st.st_size > lim:
-    err(413, f'File is too large (max 25 MiB).|{st.st_size}')
-flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
-try:
-    fd = os.open(real, flags)
-except OSError as e:
-    os_err(e)
+if sys.argv[4:]:
+    exec(sys.argv[4])
+    try:
+        real, fd = _term_file_open_nofollow(nofollow, p)
+    except OSError as e:
+        os_err(e)
+    except ValueError as e:
+        err(403, str(e).encode('ascii', 'backslashreplace').decode())
+else:
+    real = os.path.realpath(p)
+    try:
+        st = os.stat(real)
+    except OSError as e:
+        os_err(e)
+    if stat.S_ISDIR(st.st_mode):
+        err(403, 'Path is a folder, not a file.')
+    if not stat.S_ISREG(st.st_mode):
+        err(403, 'Path is not a regular file.')
+    if st.st_size > lim:
+        err(413, f'File is too large (max 25 MiB).|{st.st_size}')
+    flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(real, flags)
+    except OSError as e:
+        os_err(e)
 with os.fdopen(fd, 'rb') as f:
     fst = os.fstat(f.fileno())
     if stat.S_ISDIR(fst.st_mode):
@@ -232,9 +244,37 @@ def _term_file_parse_range(header_val, total_len):
     return ('slice', start, end)
 
 
-def _term_file_read_bytes(raw_path, max_bytes=None, range_header=None):
-    """Resolve raw_path with realpath and read up to max_bytes (or a validated Range slice) locally."""
-    lim = TERM_FILE_MAX_BYTES if max_bytes is None else max_bytes
+def _term_file_open_nofollow(nofollow, path):
+    """(the real path, a descriptor) of the regular file at an absolute path, with nofollow (conveyor/pylib/nofollow.py).
+    ValueError when the file or a folder of the path is a link. Only the home folder and a folder directly in / can be
+    reached through one (/home, or /tmp of macOS): the system makes those. A .. goes up in the text of the path, never
+    through a link. It also runs on the build host, by its source text."""
+    path = '/' + os.path.normpath(path).lstrip('/')
+    folder, name = os.path.split(path)
+    base = os.path.normpath(os.path.expanduser('~'))
+    if base == '/' or not (folder + '/').startswith(base + '/'):
+        base = '/' + folder.split('/')[1]
+    rel = folder[len(base):].strip('/')
+    with nofollow.directory(base, rel) as dir_fd:
+        return (os.path.join(os.path.realpath(base), rel, name),
+                nofollow.open_regular(dir_fd, name, single_link=False, label='file'))
+
+
+def _term_file_nofollow():
+    _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
+    from pylib import nofollow
+    return nofollow
+
+
+def _term_file_nofollow_source():
+    """Python that defines nofollow and _term_file_open_nofollow() on a build host, which can have no Conveyor checkout."""
+    return ('import types\nnofollow = types.ModuleType("nofollow")\n'
+            f'exec({inspect.getsource(_term_file_nofollow())!r}, nofollow.__dict__)\n'
+            + inspect.getsource(_term_file_open_nofollow))
+
+
+def _term_file_open(raw_path, lim):
+    """(real path, descriptor) of the regular file that raw_path resolves to, at most lim bytes."""
     refuse = _term_grants._term_refuse
     real = os.path.realpath(raw_path)
     try:
@@ -249,9 +289,25 @@ def _term_file_read_bytes(raw_path, max_bytes=None, range_header=None):
         raise _term_file_too_large(st.st_size)
     flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
     try:
-        fd = os.open(real, flags)
+        return real, os.open(real, flags)
     except OSError as e:
         raise _term_file_map_os_error(e) from None
+
+
+def _term_file_read_bytes(raw_path, max_bytes=None, range_header=None, *, follow=True):
+    """Resolve raw_path with realpath and read up to max_bytes (or a validated Range slice) locally. With follow=False,
+    a link anywhere in raw_path is refused (_term_file_open_nofollow())."""
+    lim = TERM_FILE_MAX_BYTES if max_bytes is None else max_bytes
+    refuse = _term_grants._term_refuse
+    if follow:
+        real, fd = _term_file_open(raw_path, lim)
+    else:
+        try:
+            real, fd = _term_file_open_nofollow(_term_file_nofollow(), raw_path)
+        except OSError as e:
+            raise _term_file_map_os_error(e) from None
+        except ValueError as e:
+            raise refuse(str(e), 403, 'file-forbidden') from None
     with os.fdopen(fd, 'rb') as f:
         fst = os.fstat(f.fileno())
         if stat.S_ISDIR(fst.st_mode):
@@ -281,7 +337,7 @@ def _term_file_tmux_args(sid, path):
     return args
 
 
-def _term_file_remote_script(raw_sid, raw_path, max_bytes, cached_sock):
+def _term_file_remote_script(raw_sid, raw_path, max_bytes, cached_sock, follow):
     py_cmd = f'exec python3 -c {shlex.quote(_TERM_FILE_REMOTE_PY)} {shlex.quote(raw_path)} {int(max_bytes)}'
     if cached_sock is not None:
         sock_part = f's={shlex.quote(cached_sock)}'
@@ -290,7 +346,7 @@ def _term_file_remote_script(raw_sid, raw_path, max_bytes, cached_sock):
     return (
         f'{sock_part} && {_term_host._TERM_REMOTE_TMUX_RESOLVE} '
         f'&& cwd=$("$t" -N -S "$s" {shlex.join(_term_file_tmux_args(raw_sid, raw_path))}) '
-        f'&& {py_cmd} "$cwd"'
+        f'&& {py_cmd} "$cwd"{"" if follow else " " + shlex.quote(_term_file_nofollow_source())}'
     )
 
 
@@ -335,8 +391,8 @@ def _term_file_parse_remote_output(text, max_bytes):
     return real, data
 
 
-def _term_file_read_remote(session_id, raw_path, max_bytes=None):
-    """Verify remote session existence and read raw_path over one isolated SSH call."""
+def _term_file_read_remote(session_id, raw_path, max_bytes=None, *, follow=True):
+    """Verify remote session existence and read raw_path over one isolated SSH call. follow: as _term_file_read_bytes()."""
     lim = TERM_FILE_MAX_BYTES if max_bytes is None else max_bytes
     refuse = _term_grants._term_refuse
     raw_sid = _term_host.term_strip_remote_session_id(session_id)
@@ -345,7 +401,7 @@ def _term_file_read_remote(session_id, raw_path, max_bytes=None):
     _, target, _, _ = _term_host._term_require_remote_host()
     with _term_host._TERM_HOST_PROBE_LOCK:
         cached_sock = _term_host._TERM_HOST_SOCK_CACHE.get(target)
-    script = _term_file_remote_script(raw_sid, raw_path, lim, cached_sock)
+    script = _term_file_remote_script(raw_sid, raw_path, lim, cached_sock, follow)
     argv = _term_host.term_ssh_argv(target, script, tty=False)
     run = _term_host._term_run_isolated_ssh(argv, TERM_FILE_SSH_TIMEOUT, 'remote terminal file read')
     if run.returncode != 0:

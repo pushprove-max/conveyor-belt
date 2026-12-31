@@ -106,6 +106,23 @@ t_planspecstale() {
     and .round.stale == false and .spec.name == "spec.md"' >/dev/null \
     || fail "identical spec changed plan state"
 
+  # Bug it catches: a source given with identical bytes was dropped, or saving it made the draft and review stale. With no
+  # source given, or the same one, the saved one stays. A new source that kept planRev let a second update based on the old
+  # revision replace it.
+  out=$(loop plan spec "$PFID" --rev "$rev" --name login.md --source-path /w/login.md --source-session ct-1 "$spec") \
+    || fail "identical spec with a source failed: $out"
+  ! loop plan spec "$PFID" --rev "$rev" --name login.md --source-path /w/other.md "$spec" > /dev/null 2>&1 \
+    || fail "an update at planRev $rev replaced a newer source"
+  rev=$((rev + 1))
+  [ "$out" = "Spec source updated · rev $rev" ] || fail "unexpected output for a new source: $out"
+  [ "$(loop plan spec "$PFID" --rev "$rev" "$spec")" = "Spec unchanged · rev $rev" ] || fail "identical spec with no source was a change"
+  out=$(loop plan spec "$PFID" --rev "$rev" --name login.md --source-path /w/login.md --source-session ct-1 "$spec")
+  [ "$out" = "Spec unchanged · rev $rev" ] || fail "the same source again was a change: $out"
+  loop plan read-spec "$PFID" | jq -e --arg s "$msha" '.name == "login.md" and .sourcePath == "/w/login.md" and .sourceSessionId == "ct-1"
+    and .sha256 == $s and .updatedAt != null' > /dev/null || fail "the source of an identical spec was not saved: $(loop plan read-spec "$PFID")"
+  loop plan list | jq -e --argjson r "$rev" '.[0] | .planRev == $r and .batchFresh == true and .round.stale == false' > /dev/null \
+    || fail "a new source made the draft or review stale"
+
   # Trailing-newline difference is a content change (cmp -s, not bash $(<...)).
   printf '# Plan Spec\n\nAlpha\n\n' > "$spec"
   out=$(loop plan spec "$PFID" --rev "$rev" "$spec") || fail "newline change failed: $out"

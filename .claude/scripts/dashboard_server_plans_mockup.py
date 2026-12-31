@@ -1,8 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server_plans.py: HTML and CSS allowlist rewriting for GET /plan/mockup.
+# Part of dashboard_server_plans.py: HTML and CSS allowlist rewriting for GET /plan/mockup, and the host's commands that
+# read a mockup's size limit and a live preview.
 import html
 import html.parser
 import re
+import shlex
+
+import dashboard_server_base as _base
+
+
+def plan_mockup_max_script(main):
+    """The host's command that sets max, the most bytes of a mockup on that host (main's conveyor/lib/mockup-max.json)."""
+    j = shlex.quote(main + '/conveyor/lib/mockup-max.json')
+    return (f'{_base.portable_path(main)}'
+            f'j={j}; '
+            'max=$(jq -ces \'select(length == 1) | .[0] | select(type == "object" and keys == ["bytes"] and '
+            '(.bytes | type == "number" and floor == . and . > 0 and isfinite and . <= 9007199254740991)) | .bytes\' "$j" 2>/dev/null) '
+            '|| { echo "$j: expected JSON object {\\"bytes\\": <positive integer>}" >&2; exit 1; }; ')
+
+
+def plan_mockup_limit(conv, main):
+    return plan_mockup_max_script(main) + (
+        f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; ')
+
+
+def plan_preview_script(conv, main, plan, run, seq):
+    # plan list reads the descriptor once, only for the live mockup. Read the page once even across a rename.
+    return plan_mockup_limit(conv, main) + (
+        f'p="$d/plans/{plan}"; f="$p/runs/{run}.preview"; '
+        'for a in "$d/plans" "$p" "$p/runs" "$f.json" "$f.html"; do [[ ! -L $a ]] || exit 4; done; '
+        '[[ -f $f.json && -f $f.html ]] || exit 4; '
+        f'list=$({conv} plan list) || exit 1; '
+        f"""v=$(jq -ce '[.[] | select(.id == "{plan}") | .live | select(.kind == "mockup" and .alive == true
+            and .run == {run}) | .preview] | select(length == 1) | .[0] // empty' <<<"$list") || exit 4; """
+        f"""jq -e '.seq == {seq} and .bytes > 0 and .bytes <= '"$max" <<<"$v" >/dev/null || exit 1; """
+        't=$(mktemp) || exit 1; trap \'rm -f "$t"\' EXIT; '
+        'head -c "$((max+1))" "$f.html" > "$t" && h=$(p_sha256 < "$t") || exit 1; '
+        """jq -e --arg h "$h" --argjson n "$(($(wc -c < "$t")))" '.sha256 == $h and .bytes == $n' """
+        '<<<"$v" >/dev/null || exit 1; cat "$t"')
+
 
 # The mockup's HTML is parsed and written out again (mockup_clean()), so only what these lists name reaches the page:
 # a tag of no list is left out with its text kept; a tag of MOCKUP_DROP is left out with all it holds.
