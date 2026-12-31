@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# The plugin's cb-browser command. Runs conveyor/browser/cli.py with the first python3 or python 3.9+ on PATH;
+# prints an error and exits 127 when none is found.
+set -uo pipefail
+here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}
+script=$here/../conveyor/browser/cli.py
+for py in python3 python; do
+  command -v "$py" >/dev/null 2>&1 || continue
+  "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || continue
+  exec "$py" -B "$script" "$@"
+done
+echo "cb-browser: needs Python 3.9 or later" >&2
+exit 127

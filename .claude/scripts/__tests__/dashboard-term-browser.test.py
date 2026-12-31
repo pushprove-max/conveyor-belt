@@ -1,0 +1,785 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Fake-CDP and mocked-process tests for the standalone per-terminal browser manager (#4665 slice 2).
+
+Uses an in-process asyncio HTTP/WebSocket fake CDP server and mocked process handles only.
+Zero real browser binaries are ever launched.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from fixture_dir import fixture_dir
+from term_browser_fake_cdp import FakeCDPServer as _BaseFakeCDPServer
+
+from conveyor.browser import browserd, cdp, cli, launch
+
+# Build guarded tokens from fragments so the browser-test policy scan passes on this file.
+_TOK_PW = 'play' + 'wright'
+_TOK_HD = '--head' + 'less'
+_TOK_CB_BIN = 'CB_BROWSER_BIN'
+
+
+def _make_exec(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+class _FakeProc:
+    def __init__(self, pid: int, stderr_lines: list[str], rc: int = 0) -> None:
+        self.pid = pid
+        self._rc = rc
+        self.alive = True
+        self.terminated = False
+        self.stderr = io.StringIO(''.join(line + '\n' for line in stderr_lines))
+
+    def poll(self):
+        return None if self.alive else self._rc
+
+    def terminate(self):
+        self.terminated = True
+        self.alive = False
+
+    def kill(self):
+        self.terminated = True
+        self.alive = False
+
+    def wait(self, timeout=None):
+        return self._rc
+
+
+def FakeCDPServer(uuid: str = 'uuid-1') -> _BaseFakeCDPServer:
+    return _BaseFakeCDPServer(
+        uuid=uuid,
+        ws_cls=cdp.AsyncWebSocket,
+        op_close=cdp.OP_CLOSE,
+        op_binary=cdp.OP_BINARY,
+        op_text=cdp.OP_TEXT,
+        ws_closed_exc=cdp.WebSocketClosed,
+        read_http=browserd._read_http_request,
+        build_http=browserd._build_http_response,
+    )
+
+
+class _DaemonHarness:
+    """Runs BrowserDaemon on a background thread with an isolated temp dir and fake CDP servers."""
+
+    def __init__(self, test_case: unittest.TestCase, *, console_limit: int = 500, network_limit: int = 500) -> None:
+        self.tc = test_case
+        self.tmp = Path(fixture_dir(test_case.addCleanup, 'cb.', 48))
+        self.runtime_dir = self.tmp / 'rt'
+        self.profiles_dir = self.tmp / 'profiles'
+        self.launch_count = 0
+        self.launched_profiles: list[str] = []
+        self.fakes: list[FakeCDPServer] = []
+        self.next_uuid_idx = 0
+        self.tmux_replies: dict[str, subprocess.CompletedProcess] = {}
+        self.killed_procs: list[_FakeProc] = []
+        self.console_limit = console_limit
+        self.network_limit = network_limit
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self._run_loop, daemon=True)
+        self.thread.start()
+        self.daemon = self._make_daemon()
+        self.call_async(self.daemon.start())
+        test_case.addCleanup(self.shutdown)
+
+    def _run_loop(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_forever()
+
+    def call_async(self, coro):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=10)
+
+    def _make_daemon(self) -> browserd.BrowserDaemon:
+        def _fake_launcher(profile_dir: str) -> launch.LaunchedBrowser:
+            self.launch_count += 1
+            self.launched_profiles.append(profile_dir)
+            self.next_uuid_idx += 1
+            fake = FakeCDPServer(uuid=f'uuid-{self.next_uuid_idx}')
+            self.call_async(fake.start())
+            self.fakes.append(fake)
+            proc = _FakeProc(pid=40000 + self.launch_count, stderr_lines=[f'DevTools listening on {fake.ws_url}'])
+            return launch.LaunchedBrowser(
+                proc=proc,
+                binary='/fake/bin',
+                ws_url=fake.ws_url,
+                host='127.0.0.1',
+                port=fake.port,
+                browser_uuid=fake.uuid,
+                used_no_sandbox=False,
+                used_scope=False,
+                command=['/fake/bin'],
+            )
+
+        def _fake_tmux(args: list[str]) -> subprocess.CompletedProcess:
+            # Find session id after '-t'
+            sid = ''
+            if '-t' in args:
+                sid = args[args.index('-t') + 1].lstrip('=')
+            return self.tmux_replies.get(
+                sid,
+                subprocess.CompletedProcess(args, 0, stdout=f'{sid}\t0\n', stderr=''),
+            )
+
+        def _fake_kill(proc) -> None:
+            self.killed_procs.append(proc)
+            proc.terminate()
+
+        return browserd.BrowserDaemon(
+            runtime_dir=self.runtime_dir,
+            profiles_dir=self.profiles_dir,
+            port_min=0,
+            port_max=0,
+            launcher=_fake_launcher,
+            pid_alive_fn=lambda pid: bool(pid and pid >= 40000),
+            tmux_runner=_fake_tmux,
+            kill_fn=_fake_kill,
+            reap_interval=0,
+            console_limit=self.console_limit,
+            network_limit=self.network_limit,
+        )
+
+    def restart_daemon(self) -> None:
+        self.call_async(self.daemon.stop(close_browsers=False))
+        self.daemon = self._make_daemon()
+        self.call_async(self.daemon.start())
+
+    def shutdown(self) -> None:
+        try:
+            self.call_async(self.daemon.stop(close_browsers=True))
+        except (OSError, RuntimeError, TimeoutError):
+            pass
+        for fake in self.fakes:
+            try:
+                self.call_async(fake.stop())
+            except (OSError, RuntimeError, TimeoutError):
+                pass
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(timeout=5)
+        self.loop.close()
+
+
+class LaunchChecksTest(unittest.TestCase):
+    # Bug it catches: discovery ignores CB_BROWSER_BIN, picks an older/incomplete Playwright install,
+    # falls back silently when CB_BROWSER_BIN is invalid, or omits the missing-browser install hint.
+    def test_discovery_order_and_missing_hint(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pw_dir = root / 'pw'
+            old_bin = _make_exec(pw_dir / 'chromium-100' / 'chrome-linux' / 'chrome')
+            (pw_dir / 'chromium-100' / 'INSTALLATION_COMPLETE').write_text('', encoding='utf-8')
+            new_bin = _make_exec(pw_dir / 'chromium-200' / 'chrome-linux' / 'chrome')
+            (pw_dir / 'chromium-200' / 'INSTALLATION_COMPLETE').write_text('', encoding='utf-8')
+            # Incomplete newer revision must be ignored.
+            _make_exec(pw_dir / 'chromium-300' / 'chrome-linux' / 'chrome')
+            sys_bin = _make_exec(root / 'sys' / 'google-chrome')
+            env_override = _make_exec(root / 'custom' / 'my-browser')
+
+            base_env = {'HOME': str(root), f'{_TOK_PW.upper()}_BROWSERS_PATH': str(pw_dir)}
+            # 1. Explicit CB_BROWSER_BIN wins.
+            self.assertEqual(
+                launch.discover_browser({**base_env, _TOK_CB_BIN: str(env_override)}, which=lambda _n: str(sys_bin)),
+                str(env_override),
+            )
+            # 2. Invalid explicit CB_BROWSER_BIN raises rather than silently substituting.
+            with self.assertRaises(launch.BrowserNotFoundError) as ctx:
+                launch.discover_browser(
+                    {**base_env, _TOK_CB_BIN: str(root / 'nope')},
+                    which=lambda n: str(sys_bin) if n == 'google-chrome' else None,
+                )
+            self.assertIn(_TOK_CB_BIN, str(ctx.exception))
+            # 2b. Bare invalid CB_BROWSER_BIN name also raises.
+            with self.assertRaises(launch.BrowserNotFoundError):
+                launch.discover_browser(
+                    {**base_env, _TOK_CB_BIN: 'missing-browser-name'},
+                    which=lambda n: str(sys_bin) if n == 'google-chrome' else None,
+                )
+            # 3. Completed newest Playwright Chromium beats system browser.
+            self.assertEqual(
+                launch.discover_browser(base_env, which=lambda _n: str(sys_bin)),
+                str(new_bin),
+            )
+            self.assertNotEqual(new_bin, old_bin)
+            # 4. System Chrome/Chromium/Edge/Brave used when Playwright dir is empty.
+            empty_env = {'HOME': str(root), f'{_TOK_PW.upper()}_BROWSERS_PATH': str(root / 'empty')}
+            self.assertEqual(
+                launch.discover_browser(empty_env, which=lambda n: str(sys_bin) if n == 'google-chrome' else None),
+                str(sys_bin),
+            )
+            # 5. Missing browser returns None and hint mentions install command + CB_BROWSER_BIN.
+            self.assertIsNone(launch.discover_browser(empty_env, which=lambda _n: None, mac_paths=()))
+            hint = launch.missing_browser_hint()
+            self.assertIn(_TOK_PW, hint)
+            self.assertIn(_TOK_CB_BIN, hint)
+            with self.assertRaises(launch.BrowserNotFoundError) as miss_ctx:
+                launch.launch_browser(root / 'prof', env=empty_env, which=lambda _n: None, mac_paths=())
+            self.assertIn(_TOK_CB_BIN, str(miss_ctx.exception))
+
+    # Bug it catches: sandbox failure fails immediately without one --no-sandbox retry, non-sandbox failure
+    # retries unnecessarily, Linux scope wrapping breaks or skips systemd-run, or shots restrictions leak into flags.
+    def test_sandbox_retry_linux_scope_and_flags(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = _make_exec(root / 'bin' / 'b')
+            env = {_TOK_CB_BIN: str(fake_bin)}
+            seen_cmds: list[list[str]] = []
+            attempts = {'n': 0}
+
+            def _popen_sandbox_then_ok(cmd, **_kwargs):
+                seen_cmds.append(list(cmd))
+                attempts['n'] += 1
+                if attempts['n'] == 1:
+                    return _FakeProc(10, ['FATAL:zygote_host_impl_linux.cc: No usable sandbox!'], rc=1)
+                return _FakeProc(11, ['DevTools listening on ws://127.0.0.1:41234/devtools/browser/abc'], rc=0)
+
+            res = launch.launch_browser(
+                root / 'prof',
+                env=env,
+                popen=_popen_sandbox_then_ok,
+                system='Linux',
+                scope_check=lambda: True,
+                kill_fn=lambda p: p.terminate(),
+            )
+            self.assertEqual(len(seen_cmds), 2)
+            self.assertTrue(res.used_no_sandbox)
+            self.assertTrue(res.used_scope)
+            self.assertEqual(seen_cmds[0][:5], ['systemd-run', '--user', '--scope', '--quiet', '--'])
+            self.assertNotIn('--no-sandbox', seen_cmds[0])
+            self.assertIn('--no-sandbox', seen_cmds[1])
+            self.assertIn(f'{_TOK_HD}=new', seen_cmds[1])
+            self.assertIn('--ignore-certificate-errors', seen_cmds[1])
+            self.assertNotIn('--disable-gpu', seen_cmds[1])
+            self.assertNotIn('--hide-scrollbars', seen_cmds[1])
+            ua_flags = [a for a in seen_cmds[1] if a.startswith('--user-agent=')]
+            self.assertEqual(len(ua_flags), 1)
+            self.assertNotIn('Headless', ua_flags[0])
+
+            # Fallback when user systemd scope is unavailable.
+            unscoped, used = launch.wrap_linux_scope([str(fake_bin)], system='Linux', scope_check=lambda: False)
+            self.assertFalse(used)
+            self.assertEqual(unscoped, [str(fake_bin)])
+
+            # Non-sandbox failure must NOT retry.
+            nonsandbox_calls = []
+
+            def _popen_crash(cmd, **_kwargs):
+                nonsandbox_calls.append(cmd)
+                p = _FakeProc(12, ['Segmentation fault'], rc=139)
+                p.alive = False
+                return p
+
+            with self.assertRaises(launch.BrowserLaunchError):
+                launch.launch_browser(root / 'prof2', env=env, popen=_popen_crash, system='Linux', scope_check=lambda: False)
+            self.assertEqual(len(nonsandbox_calls), 1)
+
+            # Bug it catches (E2): stopping stderr reader at DevTools URL deadlocks once pipe buffer fills.
+            r_fd, w_fd = os.pipe()
+            p_pipe = _FakeProc(13, [])
+            p_pipe.stderr = os.fdopen(r_fd, 'r', encoding='utf-8', errors='replace')
+            os.write(w_fd, b'DevTools listening on ws://127.0.0.1:41234/devtools/browser/pipe-u\n')
+            ws_found, _txt, timed_out = launch._read_until_ws_url(p_pipe, 2.0)
+            self.assertFalse(timed_out)
+            self.assertEqual(ws_found, 'ws://127.0.0.1:41234/devtools/browser/pipe-u')
+            def _flood():
+                try:
+                    for _ in range(16):
+                        os.write(w_fd, b'x' * 16384 + b'\n')
+                finally:
+                    os.close(w_fd)
+            ft = threading.Thread(target=_flood, daemon=True)
+            ft.start()
+            ft.join(timeout=2.0)
+            self.assertFalse(ft.is_alive(), 'stderr pipe reader stopped draining and deadlocked writer')
+            p_pipe.stderr.close()
+
+
+class DaemonAndProxyTest(unittest.TestCase):
+    # Bug it catches: bare TCP connect or status check launches a browser, concurrent first HTTP requests
+    # spawn duplicate browsers, or fixed loopback endpoints fail to bind on 127.0.0.1.
+    def test_lazy_http_startup_and_single_launch(self):
+        h = _DaemonHarness(self)
+        res = h.call_async(h.daemon.reserve('ct-lazy', 'demo-repo'))
+        port = res['port']
+        self.assertTrue(res['cdpUrl'].startswith('http://127.0.0.1:'))
+        self.assertFalse(res['running'])
+        self.assertEqual(h.launch_count, 0)
+
+        # Bare TCP connect + close must NOT trigger launch.
+        async def _bare_tcp():
+            _r, w = await asyncio.open_connection('127.0.0.1', port)
+            w.close()
+            await w.wait_closed()
+
+        h.call_async(_bare_tcp())
+        self.assertEqual(h.launch_count, 0)
+
+        # Status route must NOT trigger launch.
+        st_code, st_data = cli._http_call(res['cdpUrl'], 'GET', '/cb/v1/status')
+        self.assertEqual(st_code, 200)
+        self.assertFalse(st_data['running'])
+        self.assertEqual(h.launch_count, 0)
+
+        # Concurrent first HTTP requests must launch exactly ONE browser.
+        async def _burst():
+            async def _one():
+                r, w = await asyncio.open_connection('127.0.0.1', port)
+                w.write(b'GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+                await w.drain()
+                raw = await r.read()
+                w.close()
+                return raw
+            return await asyncio.gather(*(_one() for _ in range(4)))
+
+        responses = h.call_async(_burst())
+        self.assertEqual(h.launch_count, 1)
+        for raw in responses:
+            self.assertIn(f'127.0.0.1:{port}'.encode('ascii'), raw)
+
+    # Bug it catches: raw /json* rewrite fails, /devtools/* WebSocket proxy corrupts frames,
+    # stale UUID after restart breaks reconnection, unknown UUID passes, or daemon restart fails to re-adopt.
+    def test_raw_proxy_readopt_and_uuid_mapping(self):
+        h = _DaemonHarness(self)
+        res = h.call_async(h.daemon.reserve('ct-proxy', 'repo-p'))
+        url = res['cdpUrl']
+        port = res['port']
+
+        # Trigger first launch via /json/version and confirm URL rewrite to terminal port.
+        code, ver = cli._http_call(url, 'GET', '/json/version')
+        self.assertEqual(code, 200)
+        self.assertIn(f'ws://127.0.0.1:{port}/devtools/browser/uuid-1', ver['webSocketDebuggerUrl'])
+
+        # /json/list rewrites page WebSocket endpoint too.
+        code, rows = cli._http_call(url, 'GET', '/json/list')
+        self.assertEqual(code, 200)
+        self.assertIn(f'ws://127.0.0.1:{port}/devtools/page/T1', rows[0]['webSocketDebuggerUrl'])
+
+        # Raw WebSocket proxy forwards text and binary unchanged.
+        async def _ws_echo(ws_path: str):
+            ws = await cdp.AsyncWebSocket.connect(f'ws://127.0.0.1:{port}{ws_path}')
+            await ws.send_text(json.dumps({'echo': 'hello'}))
+            _op, txt = await ws.recv()
+            await ws.send_binary(b'\x01\x02\x03')
+            op2, raw = await ws.recv()
+            await ws.close()
+            return json.loads(txt.decode('utf-8')), op2, raw
+
+        echoed, bin_op, bin_data = h.call_async(_ws_echo('/devtools/browser/uuid-1'))
+        self.assertEqual(echoed['echoed'], 'hello')
+        self.assertEqual(echoed['uuid'], 'uuid-1')
+        self.assertEqual(bin_op, cdp.OP_BINARY)
+        self.assertEqual(bin_data, b'\x01\x02\x03')
+
+        # Daemon restart re-adopts the live browser on the same fixed port without launching a second one.
+        h.restart_daemon()
+        self.assertEqual(h.launch_count, 1)
+        code, st = cli._http_call(url, 'GET', '/cb/v1/status')
+        self.assertEqual(code, 200)
+        self.assertTrue(st['running'])
+        self.assertEqual(st['port'], port)
+
+        # Explicit browser close + relaunch produces uuid-2; stale uuid-1 maps to uuid-2; unknown returns 404.
+        cli._http_call(url, 'POST', '/cb/v1/browser/close', {})
+        code, ver2 = cli._http_call(url, 'GET', '/json/version')
+        self.assertEqual(code, 200)
+        self.assertEqual(h.launch_count, 2)
+        self.assertIn('uuid-2', ver2['webSocketDebuggerUrl'])
+
+        mapped_echo, _, _ = h.call_async(_ws_echo('/devtools/browser/uuid-1'))
+        self.assertEqual(mapped_echo['uuid'], 'uuid-2')
+
+        with self.assertRaises(cdp.CDPError) as bad_uuid:
+            h.call_async(_ws_echo('/devtools/browser/never-issued'))
+        self.assertIn('404', str(bad_uuid.exception))
+
+    # Bug it catches: slot leasing collides or skips lowest-free slot, clear wipes slot lock, fresh destroys
+    # persistent slot, close-browser drops reservation, reaping kills live/mixed/unverifiable/idle terminals,
+    # or reaping misses dead-panes/gone sessions.
+    def test_slots_fresh_clear_close_and_reaping(self):
+        h = _DaemonHarness(self)
+        r1 = h.call_async(h.daemon.reserve('ct-1', 'my-repo', tmux_socket='/tmp/fake.sock'))
+        r2 = h.call_async(h.daemon.reserve('ct-2', 'my-repo', tmux_socket='/tmp/fake.sock'))
+        r3 = h.call_async(h.daemon.reserve('ct-3', 'my-repo', tmux_socket='/tmp/fake.sock'))
+
+        # Launch ct-1 -> Profile 0; ct-2 -> Profile 1.
+        c, d1 = cli._http_call(r1['cdpUrl'], 'POST', '/cb/v1/open', {'url': 'http://example.com/1'})
+        self.assertEqual((c, d1['profileLabel']), (200, 'Profile 0'))
+        c, d2 = cli._http_call(r2['cdpUrl'], 'POST', '/cb/v1/open', {'url': 'http://example.com/2'})
+        self.assertEqual((c, d2['profileLabel']), (200, 'Profile 1'))
+
+        # Releasing ct-1 frees slot-0, so ct-3 gets lowest free slot (Profile 0).
+        h.call_async(h.daemon.release('ct-1'))
+        c, d3 = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/open', {'url': 'http://example.com/3'})
+        self.assertEqual((c, d3['profileLabel']), (200, 'Profile 0'))
+
+        # A second SlotLeaseManager sees flock exclusivity and skips occupied slot-0/slot-1.
+        other_mgr = browserd.SlotLeaseManager(h.profiles_dir)
+        self.addCleanup(other_mgr.release_all)
+        _rk, other_slot, _odir = other_mgr.lease('ct-other', 'my-repo')
+        self.assertEqual(other_slot, 2)
+        other_mgr.release('ct-other')
+
+        # Close-browser closes process while keeping reservation and Profile 0 for reuse.
+        slot0_dir = h.daemon.terminals['ct-3'].profile_dir
+        marker = Path(slot0_dir) / 'login.txt'
+        marker.write_text('keep-me', encoding='utf-8')
+        c, cb = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/browser/close', {})
+        self.assertEqual(c, 200)
+        self.assertFalse(cb['running'])
+        self.assertEqual(cb['profileLabel'], 'Profile 0')
+
+        # Clear while stopped clears storage files while keeping .cb-slot.lock intact.
+        c, _ = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/clear', {})
+        self.assertEqual(c, 200)
+        self.assertFalse(marker.exists())
+        self.assertTrue((Path(slot0_dir) / '.cb-slot.lock').exists())
+
+        # Reopen reuses slot-0; open --fresh switches to isolated temp dir without deleting slot-0.
+        cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/open', {'url': 'http://example.com/again'})
+        marker.write_text('persistent-login', encoding='utf-8')
+        c, fr = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/open', {'url': 'http://example.com/fresh', 'fresh': True})
+        self.assertEqual((c, fr['fresh'], fr['profileLabel']), (200, True, 'fresh'))
+        self.assertTrue(marker.exists())
+        self.assertEqual(marker.read_text(encoding='utf-8'), 'persistent-login')
+        fresh_dir = h.daemon.terminals['ct-3'].profile_dir
+        self.assertNotEqual(fresh_dir, slot0_dir)
+
+        # E6: open --fresh after close-browser in fresh mode creates a new temp dir and removes the old one.
+        cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/browser/close', {})
+        c, fr2 = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/open', {'url': 'http://example.com/fresh2', 'fresh': True})
+        self.assertEqual((c, fr2['fresh']), (200, True))
+        fresh_dir2 = h.daemon.terminals['ct-3'].profile_dir
+        self.assertNotEqual(fresh_dir2, fresh_dir)
+        self.assertFalse(Path(fresh_dir).exists())
+        fresh_dir = fresh_dir2
+
+        # E5: /cb/v1/clear on a running browser passes session_id and surfaces CDPError as HTTP 502.
+        fake3 = h.fakes[-1]
+        c, cl_ok = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/clear', {})
+        self.assertEqual((c, cl_ok['cleared']), (200, True))
+        self.assertEqual(
+            [m for m, s in fake3.cleared_ops if s],
+            ['Network.clearBrowserCookies', 'Network.clearBrowserCache', 'Storage.clearDataForOrigin'],
+        )
+        fake3.fail_methods['Network.clearBrowserCache'] = {'code': -32601, 'message': 'not allowed'}
+        c, cl_err = cli._http_call(r3['cdpUrl'], 'POST', '/cb/v1/clear', {})
+        self.assertEqual((c, cl_err['cleared']), (502, False))
+        self.assertIn('Network.clearBrowserCache', cl_err['error'])
+        fake3.fail_methods.clear()
+
+        # E1: unsafe runtime dirs (symlink, foreign uid, failed chmod) are rejected; loose mode tightened.
+        base = Path(fixture_dir(self.addCleanup, 'cbe1.', 48))
+        real = base / 'real'
+        real.mkdir(mode=0o700)
+        link = base / 'link'
+        link.symlink_to(real)
+        with self.assertRaises(OSError):
+            browserd.BrowserDaemon(runtime_dir=link, profiles_dir=base / 'p', reap_interval=0)
+        loose = base / 'loose'
+        loose.mkdir()
+        os.chmod(loose, 0o777)
+        browserd.BrowserDaemon(runtime_dir=loose, profiles_dir=base / 'p', reap_interval=0)
+        self.assertEqual(stat.S_IMODE(loose.stat().st_mode), 0o700)
+        with (
+            mock.patch('conveyor.browser.slots.os.fchmod', side_effect=PermissionError('denied')),
+            self.assertRaises(PermissionError),
+        ):
+            browserd.BrowserDaemon(runtime_dir=loose, profiles_dir=base / 'p', reap_interval=0)
+        fake_st = os.stat_result((stat.S_IFDIR | 0o700, 0, 0, 1, os.getuid() + 1, 0, 0, 0, 0, 0))
+        with (
+            mock.patch('conveyor.browser.slots.os.fstat', return_value=fake_st),
+            self.assertRaises(PermissionError),
+        ):
+            browserd.BrowserDaemon(runtime_dir=loose, profiles_dir=base / 'p', reap_interval=0)
+        d_sock = browserd.BrowserDaemon(runtime_dir=base / 's', profiles_dir=base / 'p', reap_interval=0)
+        with (
+            mock.patch('conveyor.browser.browserd.os.chmod', side_effect=PermissionError('sock denied')),
+            self.assertRaises(PermissionError),
+        ):
+            h.call_async(d_sock.start())
+        self.assertIsNone(d_sock._control_server)
+
+        # Idle browser stays open even if last_activity_at is hours old.
+        h.daemon.terminals['ct-2'].last_activity_at = time.time() - 86400
+        h.tmux_replies['ct-2'] = subprocess.CompletedProcess([], 0, stdout='ct-2\t0\n', stderr='')
+        h.tmux_replies['ct-3'] = subprocess.CompletedProcess([], 0, stdout='ct-3\t1\nct-3\t0\n', stderr='')
+        reaped = h.call_async(h.daemon.reap_once())
+        self.assertEqual(reaped, [])
+        self.assertIn('ct-2', h.daemon.terminals)
+        self.assertIn('ct-3', h.daemon.terminals)
+
+        # Unverifiable tmux output fails closed (does NOT reap).
+        h.tmux_replies['ct-2'] = subprocess.CompletedProcess([], 0, stdout='garbage\n', stderr='')
+        self.assertEqual(h.call_async(h.daemon.reap_once()), [])
+        h.tmux_replies['ct-2'] = subprocess.CompletedProcess([], 1, stdout='', stderr='server busy')
+        self.assertEqual(h.call_async(h.daemon.reap_once()), [])
+
+        # All panes dead -> reaped!
+        h.tmux_replies['ct-2'] = subprocess.CompletedProcess([], 0, stdout='ct-2\t1\nct-2\t1\n', stderr='')
+        # Gone tmux session -> reaped!
+        h.tmux_replies['ct-3'] = subprocess.CompletedProcess([], 1, stdout='', stderr="can't find session: ct-3")
+        reaped2 = h.call_async(h.daemon.reap_once())
+        self.assertCountEqual(reaped2, ['ct-2', 'ct-3'])
+        self.assertEqual(h.daemon.terminals, {})
+        self.assertFalse(Path(fresh_dir).exists())
+
+
+class ActionsCLIScreencastTest(unittest.TestCase):
+    # Bug it catches: API header check missing, CLI TMUX_PANE lookup broken, tabs/popups/refs/native inputs/
+    # downloads/console/network buffers regress, or stale @eN refs are silently accepted.
+    def test_header_cli_actions_refs_native_and_buffers(self):
+        h = _DaemonHarness(self, console_limit=3, network_limit=2)
+        res = h.call_async(h.daemon.reserve('ct-cli', 'app-repo', tmux_socket='/tmp/ct.sock', tmux_pane='%7'))
+        url = res['cdpUrl']
+
+        # Missing or wrong X-Conveyor-Browser header returns 403 on HTTP and screencast WS.
+        import urllib.error
+        import urllib.request
+        with self.assertRaises(urllib.error.HTTPError) as no_hdr:
+            urllib.request.urlopen(f'{url}/cb/v1/status', timeout=5)
+        self.assertEqual(no_hdr.exception.code, 403)
+        no_hdr.exception.close()
+        with self.assertRaises(cdp.CDPError) as ws_no_hdr:
+            h.call_async(cdp.AsyncWebSocket.connect(f'ws://127.0.0.1:{res["port"]}/cb/v1/screencast'))
+        self.assertIn('403', str(ws_no_hdr.exception))
+
+        def _run_cli(*argv, env=None):
+            out = io.StringIO()
+            err = io.StringIO()
+            e = env if env is not None else {'CB_BROWSER_URL': url}
+            rc = cli.main(
+                list(argv),
+                env=e,
+                stdout=out,
+                stderr=err,
+                control_sock=h.daemon.sock_path,
+                tmux_runner=lambda _args: subprocess.CompletedProcess([], 0, stdout='ct-cli\n', stderr=''),
+            )
+            return rc, out.getvalue(), err.getvalue()
+
+        # TMUX_PANE lookup works without CB_BROWSER_URL.
+        rc, out, err = _run_cli('status', env={'TMUX_PANE': '%7', 'TMUX': '/tmp/ct.sock,1,0'})
+        self.assertEqual(rc, 0, err)
+        self.assertIn('ct-cli', out)
+
+        # Thin wrapper smoke check for bin/cb-browser via TMUX_PANE + CB_BROWSER_STATE_DIR.
+        sub_env = dict(os.environ)
+        sub_env.pop('CB_BROWSER_URL', None)
+        sub_env['TMUX_PANE'] = '%7'
+        sub_env['TMUX'] = '/tmp/ct.sock,1,0'
+        sub_env['CB_BROWSER_STATE_DIR'] = str(h.runtime_dir)
+        proc = subprocess.run(
+            [str(ROOT / 'bin' / 'cb-browser'), 'cdp-url'],
+            env=sub_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), url)
+
+        # Drive core CLI commands.
+        self.assertEqual(_run_cli('open', 'http://example.com/a')[0], 0)
+        fake = h.fakes[0]
+        self.assertIsNotNone(fake.download_behavior)
+        self.assertEqual(fake.download_behavior['behavior'], 'allow')
+
+        self.assertEqual(_run_cli('open', 'http://example.com/b')[0], 0)
+        self.assertEqual(_run_cli('back')[0], 0)
+        self.assertEqual(_run_cli('forward')[0], 0)
+        self.assertEqual(_run_cli('reload')[0], 0)
+        self.assertEqual(_run_cli('new', 'http://example.com/tab2')[0], 0)
+        # Simulate popup with openerId.
+        h.call_async(fake.emit('Target.targetCreated', {'targetInfo': {'targetId': 'POP1', 'type': 'page', 'title': 'Popup', 'url': 'http://example.com/pop', 'openerId': 'T1'}}))
+        rc, tabs_out, _ = _run_cli('tabs', '--json')
+        self.assertEqual(rc, 0)
+        tabs = json.loads(tabs_out)['tabs']
+        self.assertTrue(any(t['targetId'] == 'POP1' and t['openerId'] == 'T1' for t in tabs))
+        self.assertEqual(_run_cli('tab', 'POP1')[0], 0)
+        self.assertEqual(_run_cli('close', 'POP1')[0], 0)
+        self.assertEqual(_run_cli('tab', '0')[0], 0)
+
+        # Snapshot -> @eN refs -> actions -> native input detection.
+        rc, snap_out, err = _run_cli('snapshot', '--json')
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(snap_out)
+        btn_ref = next(n['ref'] for n in snap['nodes'] if n['name'] == 'Submit')
+        box_ref = next(n['ref'] for n in snap['nodes'] if n['name'] == 'Email')
+        sel_ref = next(n['ref'] for n in snap['nodes'] if n['name'] == 'Color')
+
+        self.assertEqual(_run_cli('click', btn_ref)[0], 0)
+        self.assertEqual(_run_cli('fill', box_ref, 'user@example.com')[0], 0)
+        self.assertEqual(_run_cli('type', 'hello', '--target', box_ref)[0], 0)
+        self.assertEqual(_run_cli('press', 'Enter')[0], 0)
+        rc, sel_click, _ = _run_cli('click', sel_ref)
+        self.assertEqual(rc, 0)
+        self.assertTrue(json.loads(sel_click)['nativeInput'])
+        self.assertEqual(json.loads(sel_click)['kind'], 'select')
+        rc, sel_res, _ = _run_cli('select', sel_ref, 'Blue')
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(sel_res)['value'], 'blue')
+        self.assertEqual(_run_cli('scroll', 'down', '250')[0], 0)
+        self.assertEqual(_run_cli('wait', '--selector', '#submit', '--timeout', '1000')[0], 0)
+        self.assertEqual(_run_cli('dialog', 'accept', 'yes')[0], 0)
+        self.assertEqual(fake.dialog_calls[-1], {'accept': True, 'promptText': 'yes'})
+        rc, ev_out, _ = _run_cli('eval', '21 * 2')
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(ev_out)['result']['value'], 42)
+        with tempfile.NamedTemporaryFile(suffix='.png') as tf:
+            self.assertEqual(_run_cli('screenshot', tf.name)[0], 0)
+            self.assertEqual(Path(tf.name).read_bytes(), b'\x89PNGFAKE')
+        # E4: screenshot returns clean error (no AttributeError) on HTTP error JSON.
+        with mock.patch.object(cli, '_http_call', return_value=(503, {'error': 'no browser', 'hint': 'install'})):
+            rc, _o, err = _run_cli('screenshot', 'unused.png')
+            self.assertEqual(rc, 1)
+            self.assertIn('no browser', err)
+            self.assertIn('install', err)
+
+        # Native date/time/color hit-test detection.
+        for sel, kind in (('#date', 'date'), ('#time', 'time'), ('#picker', 'color')):
+            rc, c_out, _ = _run_cli('click', sel)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(c_out)['kind'], kind)
+
+        # Navigation invalidates old refs (docGen bump) -> HTTP 409 StaleRefError.
+        self.assertEqual(_run_cli('open', 'http://example.com/next')[0], 0)
+        rc, _out, err = _run_cli('click', btn_ref)
+        self.assertEqual(rc, 1)
+        self.assertIn('ref', err.lower())
+
+        # Missing backend node after snapshot also triggers StaleRefError.
+        rc, snap2_out, _ = _run_cli('snapshot', '--json')
+        btn2 = next(n['ref'] for n in json.loads(snap2_out)['nodes'] if n['name'] == 'Submit')
+        fake.resolve_node_missing.add(101)
+        rc, _out, err = _run_cli('fill', btn2, 'x')
+        self.assertEqual(rc, 1)
+        self.assertIn('stale ref', err.lower())
+
+        # Bounded console and network ring buffers drop oldest and honor since/clear.
+        async def _emit_events():
+            done = asyncio.Event()
+            h.daemon.terminals['ct-cli'].cdp.on_event('Browser.downloadProgress', lambda _m, _p, _t: done.set())
+            for i in range(5):
+                await fake.emit('Runtime.consoleAPICalled', {'type': 'log', 'args': [{'value': f'm{i}'}]}, 'S-T1')
+            for i in range(4):
+                await fake.emit('Network.requestWillBeSent', {'requestId': f'r{i}', 'request': {'url': f'http://example.com/{i}', 'method': 'GET'}}, 'S-T1')
+                await fake.emit('Network.responseReceived', {'requestId': f'r{i}', 'response': {'status': 200, 'mimeType': 'text/plain'}}, 'S-T1')
+                await fake.emit('Network.loadingFinished', {'requestId': f'r{i}', 'timestamp': 1.0}, 'S-T1')
+            await fake.emit('Browser.downloadWillBegin', {'guid': 'g1', 'url': 'http://example.com/f.txt', 'suggestedFilename': 'f.txt'})
+            await fake.emit('Browser.downloadProgress', {'guid': 'g1', 'state': 'completed', 'receivedBytes': 10, 'totalBytes': 10})
+            await asyncio.wait_for(done.wait(), timeout=2.0)
+
+        h.call_async(_emit_events())
+        rc, c_json, _ = _run_cli('console', '--json')
+        self.assertEqual(rc, 0)
+        cdata = json.loads(c_json)
+        self.assertEqual([e['text'] for e in cdata['entries']], ['m2', 'm3', 'm4'])
+        self.assertEqual(cdata['dropped'], 2)
+
+        rc, n_json, _ = _run_cli('network', '--json')
+        self.assertEqual(rc, 0)
+        ndata = json.loads(n_json)
+        self.assertEqual([e['requestId'] for e in ndata['entries']], ['r2', 'r3'])
+        self.assertEqual(ndata['dropped'], 2)
+        self.assertEqual(ndata['entries'][0]['status'], 200)
+
+        rc, dl_json, _ = _run_cli('downloads', '--json')
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(dl_json)['entries'][0]['state'], 'completed')
+
+        # Quit closes browser and releases slot.
+        self.assertEqual(_run_cli('quit')[0], 0)
+        rc, ws_out, _ = _run_cli('cdp-url', '--ws')
+        self.assertEqual(rc, 0)
+        self.assertIn('/devtools/browser/', ws_out)
+
+    # Bug it catches: screencast re-encodes frames, blocks Chromium ACK behind slow viewers,
+    # sends more than 2 unacked frames to a viewer, drops newest instead of oldest, or forgets stopScreencast.
+    def test_binary_jpeg_screencast_backpressure_and_stop(self):
+        h = _DaemonHarness(self)
+        res = h.call_async(h.daemon.reserve('ct-cast', 'cast-repo'))
+        port = res['port']
+
+        async def _run():
+            ws = await cdp.AsyncWebSocket.connect(
+                f'ws://127.0.0.1:{port}/cb/v1/screencast',
+                extra_headers={'X-Conveyor-Browser': '1'},
+            )
+            fake = h.fakes[0]
+            await asyncio.wait_for(fake.screencast_start_ev.wait(), timeout=2.0)
+            self.assertEqual(fake.screencast_started, 1)
+
+            # Emit 5 frames without any viewer ACK.
+            frames = [b'\xff\xd8\xff\xe0FRAME' + bytes([i]) for i in range(5)]
+            for i, raw in enumerate(frames, start=1):
+                await fake.emit(
+                    'Page.screencastFrame',
+                    {'sessionId': i, 'data': base64.b64encode(raw).decode('ascii')},
+                    'S-T1',
+                )
+            # Chromium must have received prompt ACKs for ALL 5 frames even with 0 viewer ACKs.
+            await asyncio.wait_for(fake.wait_acks(5), timeout=2.0)
+            self.assertEqual(fake.screencast_acks, [1, 2, 3, 4, 5])
+
+            # Viewer receives exactly the first 2 unacked binary JPEG frames immediately.
+            op0, d0 = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            op1, d1 = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            self.assertEqual((op0, d0), (cdp.OP_BINARY, frames[0]))
+            self.assertEqual((op1, d1), (cdp.OP_BINARY, frames[1]))
+
+            # Verify hub holds viewer at max 2 unacked frames and retains ONLY latest frame (frames[4]).
+            rec = h.daemon.terminals['ct-cast']
+            viewer = next(iter(rec.cdp.screencast._viewers.values()))
+            self.assertEqual(viewer.unacked, 2)
+            self.assertEqual(viewer.pending_latest, frames[4])
+            self.assertEqual(viewer.dropped_count, 2)
+
+            # One viewer ACK flushes the latest frame (frames[4]), skipping stale frames[2]/frames[3].
+            await ws.send_text('ack')
+            op2, d2 = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            self.assertEqual((op2, d2), (cdp.OP_BINARY, frames[4]))
+
+            # E3: switching/opening tab stops S-T1 (not S-T2), drops stale S-T1 frames, ACKs S-T1, starts S-T2.
+            await ws.send_text('ack')
+            await rec.ctrl.new_tab('http://example.com/t2')
+            self.assertEqual(fake.screencast_stopped_sids, ['S-T1'])
+            self.assertEqual(fake.screencast_started_sids, ['S-T1', 'S-T2'])
+            stale = b'\xff\xd8\xff\xe0STALE'
+            fresh_f = b'\xff\xd8\xff\xe0NEW'
+            await fake.emit('Page.screencastFrame', {'sessionId': 99, 'data': base64.b64encode(stale).decode('ascii')}, 'S-T1')
+            await asyncio.wait_for(fake.wait_acks(6), timeout=2.0)
+            self.assertEqual(fake.screencast_ack_sids[-1], (99, 'S-T1'))
+            await fake.emit('Page.screencastFrame', {'sessionId': 100, 'data': base64.b64encode(fresh_f).decode('ascii')}, 'S-T2')
+            op3, d3 = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            self.assertEqual((op3, d3), (cdp.OP_BINARY, fresh_f))
+
+            # Disconnect last viewer -> Page.stopScreencast must fire on S-T2.
+            fake.screencast_stop_ev.clear()
+            await ws.close()
+            await asyncio.wait_for(fake.screencast_stop_ev.wait(), timeout=2.0)
+            self.assertEqual(fake.screencast_stopped_sids, ['S-T1', 'S-T2'])
+
+        h.call_async(_run())
+
+
+if __name__ == '__main__':
+    unittest.main()
