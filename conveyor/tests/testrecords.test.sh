@@ -149,13 +149,16 @@ EOF
 
 # Bug: testcap() ranked the failure of a line the record check marked unknown (a newer engine wrote it), which recs()
 # leaves out, so that file took the last place under the cap from a file with a failure this engine knows. The check
-# changes the marks alone, not cards.jsonl, so a kept answer of stdb() from before it must not be used either.
+# changes the marks alone, not cards.jsonl, so a kept answer of stdb() from before it must not be used either: bug, a
+# cache key without --unknown. testcap() asks in a subshell, which keeps nothing for the next call, so the case first
+# asks in the engine's shell itself, and the subshell of each testcap() inherits that answer.
 t_testcapunknown() {
   setup '[]'
   cardrecline c1 1 test 2026-11-01T00:00:00Z '{"result":"fail","failures":{"of":3,"timeout":null,"files":[{"file":"b.test.sh","cases":[]}]}}'
   cardrecline c2 2 test 2026-11-02T00:00:00Z '{"result":"fail","failures":{"of":3,"timeout":null,"files":[{"file":"c.test.sh","cases":[]}]},"zzzNew":1}'
   # shellcheck disable=SC2016 # expanded inside fx_in's engine shell
-  fx_in 'CAPMAX=1 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh || exit 1
+  fx_in 'stdb ask failedtests > /dev/null || exit 1
+    CAPMAX=1 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh || exit 1
     echo "before ${CAPFILES[*]}"
     check || exit 1
     CAPMAX=1 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh || exit 1
