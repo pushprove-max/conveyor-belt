@@ -22,7 +22,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/tests.js and its parts, set when tests.js asks for the part (DASH_APP.part, at the end).
-  let S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
+  let S, list, obj, num, button, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
     ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw;
   // The limits of a debug run, as the engine's start command reads them (the snapshot's testActions.debug: TADEBUGMAX
   // debuggers of one Start, TADEBUGLIMIT seconds each, TAMAX test actions at once); null for one the snapshot lacks.
@@ -35,12 +35,12 @@
   const AT = { same: ['matches main', 'ok'], changed: ['changed on main', 'warn'] };
 
   // ---- Debug a case ----
+  const mp = () => window.DASH_APP.use('model-picker');
   const clis = () => obj(S.d.clis) || {};
-  const installed = () => Object.keys(clis()).filter((c) => obj(clis()[c]));
-  const strs = (xs) => list(xs).filter((x) => typeof x === 'string' && x);
-  const modelsOf = (cli) => window.CT_SHELL.roleModels(ta(), cli, obj(clis()[cli]));
-  const effortsOf = (cli) => (obj(clis()[cli]) ? strs(clis()[cli].efforts) : []);
-  const effortFor = (cli, want) => { const es = effortsOf(cli); return es.includes(want) ? want : es.includes('medium') ? 'medium' : es[0] || ''; };
+  const installed = () => mp().installedClis(clis());
+  const modelsOf = (cli) => mp().modelsOf(ta(), cli, clis());
+  const effortsOf = (cli) => mp().effortsOf(cli, clis());
+  const effortFor = (cli, want) => mp().effortFor(cli, want, clis());
   // A new row: the Tests model when it runs on a CLI a debugger runs on, else the first such CLI with its first model.
   function newRow() {
     const seat = tmodel(), cli = seat && installed().includes(seat.cli) ? seat.cli : installed()[0] || '';
@@ -75,8 +75,9 @@
       line.dataset.row = String(i);
       line.append(h('span', 'board-label', n), pick('debug-cli', `${n}: CLI`, installed(), r.cli, (x) => { Object.assign(r, { cli: x, model: modelsOf(x)[0] || '', effort: effortFor(x, r.effort) }); draw(); }),
         // A model the CLI does not list (a Tests model typed in) shows as typed, never as the list's first.
-        ms.includes(r.model) ? pick('debug-model', `${n}: model`, ms, r.model, (x) => { r.model = x; })
-          : field('debug-model', `${n}: model, not listed`, r.model, (x) => { r.model = x; }, { placeholder: `a ${r.cli} model`, max: 192 }),
+        mp().renderModelField({ h, act: 'debug-model', label: ms.includes(r.model) ? `${n}: model` : `${n}: model, not listed`,
+          cli: r.cli, model: r.model, catalog: ta(), clis: clis(),
+          onSelect: (x) => { r.model = x; }, onInput: (x) => { r.model = x; } }),
         pick('debug-effort', `${n}: effort`, effortsOf(r.cli), r.effort, (x) => { r.effort = x; }));
       if (a.rows.length > 1) line.append(button('Remove', 'btn-quiet', 'debug-remove', `Remove ${n}`, () => { a.rows.splice(i, 1); draw(); }));
       el.append(line);
@@ -98,9 +99,9 @@
   function debugStart() {
     const a = S.debugAsk;
     if (!a) return;
-    if (a.rows.some((r) => !r.cli || !MODEL.test(r.model.trim()) || !r.effort)) { say('Pick a CLI, a model and an effort for each debugger.'); return; }
+    if (a.rows.some((r) => !mp().validRow(r, MODEL))) { say('Pick a CLI, a model and an effort for each debugger.'); return; }
     if (S.busy) { say(WAIT); return; }
-    const args = ['debug', a.file, a.case].concat(a.rows.map((r) => `${r.cli}:${r.model.trim()}:${r.effort}`));
+    const args = ['debug', a.file, a.case].concat(a.rows.map((r) => mp().formatSpec(r)));
     send('testaction', args, () => `Started: Debug ${a.case}, ${a.file}, with ${a.rows.length} debugger${a.rows.length === 1 ? '' : 's'}.`, (text) => {
       const id = String(text).split('\n').map((x) => x.trim()).find((x) => ID.test(x));
       if (id) S.debugPick.set(`${a.repo}|${a.file}`, id);
@@ -304,7 +305,7 @@
   }
 
   window.DASH_APP.part('tests-debug', function (shared) {
-    ({ S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
+    ({ S, list, obj, num, button, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
       ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw } = shared);
     Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFix: new Set(), debugFiled: new Map() });
     // the lists, the Commit patterns box's too; readDebug for its test (dashboard-logic.tests-debug.test.mjs)

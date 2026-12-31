@@ -4,9 +4,9 @@
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   'use strict';
   const {
-    inst, RUN_ID, str, normalizeSsot, cardFileInfo, buildFileArgs,
+    inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
     groupBatchByScan, parseFileResult, formatRunNote, validateArea,
-    validateDismissReason, localFor, draftKey, draftOf, redrawNow,
+    validateDismissReason, localFor, draftKey, draftOf, redrawNow, snapAuditsSig, savedChainOf,
   } = ctxObj;
 
   const pfx = () => inst.cfg.prefix;
@@ -151,8 +151,11 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     return null;
   }
 
+  const MODEL_RX = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;
+  const mp = () => window.DASH_APP.use('model-picker');
+
   // ---- mutations ----
-  function runOrStop(repo, runId, btn) {
+  function runOrStop(repo, runId, btn, modelOverride = null) {
     const { S } = inst.deps;
     const stop = Boolean(runId && RUN_ID.test(runId));
     const fbKey = runFbKey(repo, stop ? runId : null);
@@ -161,13 +164,19 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       key: fbKey, focus, btn, repo,
       running: stop ? 'Stopping' : 'Starting',
       done: stop ? 'Audit stopped' : 'Audit started',
-      onRetry: () => runOrStop(repo, stop ? runId : null, null),
+      onRetry: () => runOrStop(repo, stop ? runId : null, null, modelOverride),
     };
     let args = stop ? [runId] : [];
     if (!stop) {
       const area = validateArea(inst, inst.ui.areas.get(repo) || '');
       if (!area.ok) { failLocal(fbOpts, `Not started: ${area.error}`); return; }
       if (area.area) args = ['--area', area.area];
+      const rows = modelOverride || inst.ui.modelDrafts.get(repo);
+      if (Array.isArray(rows) && rows.length) {
+        const built = mp().chainArgs(rows, MODEL_RX);
+        if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
+        args = args.concat(built.args);
+      }
     }
     const prevId = inst.ui.cur && inst.ui.cur.repo === repo && inst.ui.cur.data.run ? inst.ui.cur.data.run.id : null;
     const ctrl = startFb(fbOpts);
@@ -416,9 +425,76 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     });
   }
 
+  function saveAuditDefault(repo, rows) {
+    const { S } = inst.deps;
+    const built = mp().chainArgs(rows, MODEL_RX);
+    if (!built.ok) { inst.ui.modelNotes.set(repo, `Not saved: ${built.error}`); redrawNow(inst); return; }
+    if (!built.args.length) { resetAuditDefault(repo); return; }
+    const args = [inst.cfg.key, ...built.args];
+    const snapX = S.m?.lists?.find((l) => l.repo === repo);
+    const sig = snapAuditsSig(inst, snapX);
+    inst.ui.busy = true;
+    inst.ui.modelNotes.set(repo, 'Saving default…');
+    redrawNow(inst);
+    postControl('control-audits', args, repo).then((res) => {
+      inst.ui.busy = false;
+      if (res.ok) {
+        const [primary, ...fbs] = rows.map((r) => ({ cli: r.cli, model: r.model.trim(), effort: r.effort }));
+        inst.ui.savedOverrides.set(repo, { chain: { model: primary, fallbacks: fbs }, sig, hasKey: true });
+        inst.ui.modelDrafts.delete(repo);
+        inst.ui.modelNotes.set(repo, `Saved default for ${inst.cfg.title}.`);
+      } else {
+        inst.ui.modelNotes.set(repo, `Not saved: ${res.localError || S.ctx.refusal(res.text)}`);
+      }
+      S.ctx.redraw();
+    });
+  }
+
+  function resetAuditDefault(repo) {
+    const { S } = inst.deps;
+    const x = S.m?.lists?.find((l) => l.repo === repo);
+    savedChainOf(inst, x); // drop any override superseded by a newer snapshot
+    const ov = inst.ui.savedOverrides.get(repo);
+    const defChain = isObj(x?.audits?.default) ? x.audits.default : null;
+    const hasSaved = ov ? Boolean(ov.hasKey) : Boolean(isObj(x?.audits?.[inst.cfg.key]));
+    if (!hasSaved) {
+      inst.ui.modelDrafts.delete(repo);
+      inst.ui.modelNotes.set(repo, defChain ? 'Using shared default audit model (set with control audits default).' : 'Using Tests model.');
+      redrawNow(inst);
+      return;
+    }
+    const sig = snapAuditsSig(inst, x);
+    inst.ui.busy = true;
+    inst.ui.modelNotes.set(repo, 'Clearing saved default…');
+    redrawNow(inst);
+    postControl('control-audits', [inst.cfg.key, '--reset'], repo).then((res) => {
+      inst.ui.busy = false;
+      if (res.ok) {
+        inst.ui.savedOverrides.set(repo, { chain: defChain, sig, hasKey: false });
+        inst.ui.modelDrafts.delete(repo);
+        inst.ui.modelNotes.set(repo, defChain ? 'Reset to shared default audit model.' : 'Reset to Tests model.');
+      } else {
+        inst.ui.modelNotes.set(repo, `Not reset: ${res.localError || S.ctx.refusal(res.text)}`);
+      }
+      S.ctx.redraw();
+    });
+  }
+
+  function retryUnjudged(repo, row, btn) {
+    runOrStop(repo, null, btn, [row]);
+  }
+
+  function dismissUnjudged(repo, pairId) {
+    const loc = localFor(inst, repo);
+    if (!loc.unjudgedDismissed) loc.unjudgedDismissed = new Set();
+    loc.unjudgedDismissed.add(pairId);
+    redrawNow(inst);
+  }
+
   return {
     runFbKey, runFocus, batchFbKey, batchFocus, fileFbKey, fileFocus, dismissFbKey, dismissFocus, restoreFbKey, restoreFocus,
     clearFinishedStart, clearIdleBatchIfChanged, clearIdleBatch, rowFbState,
     runOrStop, fileOne, fileBatch, dismissFinding, restoreFinding,
+    saveAuditDefault, resetAuditDefault, retryUnjudged, dismissUnjudged,
   };
 });

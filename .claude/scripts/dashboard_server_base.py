@@ -559,7 +559,7 @@ def control_timeout(action):
     import dashboard_server_patterns as _patterns
     if _patterns.is_audit_file_action(action):
         return 600 + LOCK_WAIT
-    if _patterns.is_audit_action(action) and action.endswith(('-audit', '-audit-stop')):
+    if _patterns.is_control_audits(action) or _patterns.is_audit_action(action) and action.endswith(('-audit', '-audit-stop')):
         return 60 + LOCK_WAIT
     return CONTROL_TIMEOUT.get(action, 30) + LOCK_WAIT
 

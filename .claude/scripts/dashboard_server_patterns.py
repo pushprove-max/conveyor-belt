@@ -145,14 +145,17 @@ def ps_since_ok(x):
 
 PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--source': PS_SOURCES.__contains__, '--model': pattern_scan_model_ok}
 AUDIT_PATH = re.compile(r'[A-Za-z0-9_./[\]-]{1,200}')
-AUDIT_FLAGS = {'--area': lambda x: ps_area_ok(x, AUDIT_PATH), '--model': pattern_scan_model_ok}
+AUDIT_CONFIG_KEY = re.compile(r'default|[a-z][a-z0-9-]{0,31}')
+AUDIT_FLAGS = {'--area': lambda x: ps_area_ok(x, AUDIT_PATH), '--model': pattern_scan_model_ok, '--fallback': pattern_scan_model_ok}
+CONTROL_AUDITS_ACTION = 'control-audits'
 # What each flag takes, as the checks above read it (PS_PATH, PS_SIDE, PS_SINCE and the ps_*_ok() checks): the 400
 # of a value they refuse says it (ps_fault()).
 PS_TAKES = {'--since': 'all, <N>d with N from 1 to 3650, or a commit or tag of 1 to 120 letters, digits and _ . / -, from a letter or digit, with no ..',
             '--area': 'a path inside the project of 1 to 200 letters, digits and _ . / -, not from / or -, with no .. or // anywhere and no part that is .',
             '--diff': '<base>..<head> or one commit, of at most 120 letters, digits and _ . / ^ ~ : -, each side not empty and not from -, with no ... and no other ..',
             '--diffs': 'none, hotspots or all', '--source': 'commits, selfheals or both',
-            '--model': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes'}
+            '--model': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes',
+            '--fallback': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes'}
 
 
 def _flags_fault(v, flags):
@@ -160,16 +163,52 @@ def _flags_fault(v, flags):
     if len(v) % 2:
         return ''
     seen = set()
+    fallbacks = 0
     for k, x in zip(v[0::2], v[1::2]):
         if k not in flags:
             return ''
-        if k in seen:
+        if flags is AUDIT_FLAGS and k == '--fallback':
+            fallbacks += 1
+            if fallbacks > 2:
+                return 'at most 2 --fallback models may be given; nothing ran'
+        elif k in seen:
             return f'{k} goes once; nothing ran'
         if not flags[k](x):
             extra = ' (brackets are also allowed)' if flags is AUDIT_FLAGS and k == '--area' else ''
             return f'{k} takes {PS_TAKES[k]}{extra}; nothing ran'
         seen.add(k)
     return '--since and --diff do not go together; nothing ran' if {'--since', '--diff'} <= seen else None
+
+
+def is_control_audits(a):
+    return a == CONTROL_AUDITS_ACTION
+
+
+def control_audits_fault(v):
+    """Validate `control-audits <scanner|default> [--model <spec>] [--fallback <spec>]... [--reset]`."""
+    if not v or not AUDIT_CONFIG_KEY.fullmatch(v[0]):
+        return ''
+    rest = v[1:]
+    if rest == ['--reset']:
+        return None
+    if not rest or len(rest) % 2:
+        return ''
+    primary = 0
+    fallbacks = 0
+    for k, x in zip(rest[0::2], rest[1::2]):
+        if k == '--model':
+            primary += 1
+            if primary > 1:
+                return '--model goes once; nothing changed'
+        elif k == '--fallback':
+            fallbacks += 1
+            if fallbacks > 2:
+                return 'at most 2 --fallback models may be given; nothing changed'
+        else:
+            return ''
+        if not pattern_scan_model_ok(x):
+            return f'{k} takes {PS_TAKES[k]}; nothing changed'
+    return None if primary == 1 else '--model is required unless --reset is given; nothing changed'
 
 
 AUDIT_ACTIONS = frozenset(f'{family}-{verb}' for family in CODE_AUDITS
@@ -194,6 +233,8 @@ def audit_cli(a):
 
 def ps_fault(a, v):
     """Flag or reason error for a scan or dismissal. Empty text for a malformed request, None on success."""
+    if is_control_audits(a):
+        return control_audits_fault(v)
     if a == 'pattern-scan' or a.endswith('-audit'):
         return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)
     if is_audit_action(a):
@@ -208,7 +249,7 @@ def ps_fault(a, v):
 
 def pattern_scan_why(a, v):
     """Only scans and dismissals have a specific refusal text."""
-    if a in ('pattern-scan', 'pattern-scan-dismiss') or is_audit_action(a) and a.endswith(('-audit', '-dismiss')):
+    if a in ('pattern-scan', 'pattern-scan-dismiss') or is_control_audits(a) or is_audit_action(a) and a.endswith(('-audit', '-dismiss')):
         return ps_fault(a, v) or None
     return None
 
@@ -222,6 +263,8 @@ def pattern_scan_ok(a, v):
     if a == 'release-scan-file':  # each <pattern id>:<file>:<line> (RSWARN, commands/release-scan.sh); TEST_FILE has no colon
         return 1 <= len(v) <= (RS_FILE_MAX or len(v)) and all(len(w) == 3 and PS_PATTERN.fullmatch(w[0]) is not None and _control.TEST_FILE.fullmatch(w[1]) is not None
                                                   and _base.ISSUE.fullmatch(w[2]) is not None for w in (x.split(':') for x in v))
+    if is_control_audits(a):
+        return control_audits_fault(v) is None
     if a == 'pattern-scan':
         if len(v) == 2 and v[0] == 'stop':
             return _base.RUN_ID.fullmatch(v[1]) is not None
@@ -251,6 +294,8 @@ def pattern_scan_script(action, args, conv, home, main):
     words = ' '.join(shlex.quote(x) for x in args)
     if action == 'pattern-scan':
         return f'{conv} testaction pattern-scan {words}'.rstrip()
+    if is_control_audits(action):
+        return f'{conv} control audits {words}'
     if is_audit_action(action):
         cli = audit_cli(action)
         if is_audit_stop_action(action):

@@ -6248,6 +6248,14 @@ To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as i
 Both keep selections outside the filter. The filing bar counts all selected findings. **Clear** removes all checks.
 
 In each scanner under **Code Audits**, enter an area path to limit the scan or leave it blank for the whole repository.
+Click **Models** to open the inline **Audit models** drawer without starting a run. By default, every scanner runs with the
+**Tests model**. Inside the drawer, pick a **Primary** CLI, model (including custom or local `provider/model` names), and effort
+(including OpenCode `default`), and add up to two fallback models with **+ Add fallback** and **Remove**.
+Select **Save as default** to save the chain for that scanner (`control audits`), or **Use Tests model** to clear it.
+When you edit rows without saving, the next **Run ... audit** sends those `--model` and `--fallback` flags for that run.
+If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
+`path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun
+it, or select **Dismiss** to hide it locally. While unjudged candidates remain, the view never reports a clean empty state alone.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a

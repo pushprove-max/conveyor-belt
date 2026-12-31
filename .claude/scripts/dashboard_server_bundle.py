@@ -252,7 +252,7 @@ def serve_bundle(handler, route):
     """Serve the server's control limits and the file bundles."""
     if route == '/bundle/limits.js':
         import dashboard_server_patterns as patterns
-        actions = _base.CONTROL_TIMEOUT.keys() | patterns.AUDIT_ACTIONS | {'machine'}
+        actions = _base.CONTROL_TIMEOUT.keys() | patterns.AUDIT_ACTIONS | {patterns.CONTROL_AUDITS_ACTION, 'machine'}
         limits = {action: _base.control_timeout(action) for action in sorted(actions)}
         limits['default'] = _base.control_timeout('')
         body = f'window.DASH_LIMITS = {json.dumps(limits)};'

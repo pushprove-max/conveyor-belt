@@ -602,7 +602,7 @@ def fixpart(f):
     return {**r, "entries": es}
 
 
-AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "modelSkipped", "watermarkHeld", "reason")
+AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
 AUDIT_OPEN_CAP = 200
 
@@ -621,7 +621,7 @@ def _audit_cov(v):
         "truncated": v.get("truncated") is True,
         "truncationReason": v["truncationReason"] if isinstance(v.get("truncationReason"), str) else None,
     }
-    for k in ("handledGroups", "batchCount"):
+    for k in ("handledGroups", "batchCount", "expectedPairs"):
         val = v.get(k)
         if type(val) is int and val >= 0:
             out[k] = val
@@ -711,7 +711,16 @@ def auditpart(acts, recs, subdir):
             dismissed.append(item)
         elif st in AUDIT_FILED_STATES:
             filed.append(item)
-    out = {"run": None if raw_run is None else _audit_run(raw_run, folder), "coverage": cov}
+    store_u = store.get("unjudged")
+    run_u = raw_run.get("unjudged") if raw_run is not None else None
+    raw_u = store_u if isinstance(store_u, list) else (run_u if isinstance(run_u, list) else [])
+    unjudged = [dict(x) for x in raw_u if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
+    wh = (raw_run.get("watermarkHeld") is True if raw_run is not None and isinstance(raw_run.get("watermarkHeld"), bool)
+          else bool(unjudged))
+    ep = cov.get("expectedPairs") if isinstance(cov, dict) and type(cov.get("expectedPairs")) is int else None
+    dp = max(0, ep - len(unjudged)) if ep is not None else None
+    out = {"run": None if raw_run is None else _audit_run(raw_run, folder), "coverage": cov,
+           "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp}
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)

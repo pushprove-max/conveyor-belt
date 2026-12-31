@@ -367,6 +367,10 @@ def _panel_declined(records, cerr):
             continue
         ms = g(r, "snap", "modelSettings")
         seats = {"reviewer": ms.get("reviewer"), "builder": ms.get("builder")} if isinstance(ms, dict) else None
+        clis = (g(ms, "judge", "clis") or g(ms, "reviewer", "clis")) if isinstance(ms, dict) else None
+        # Read builder models from modelSettings (same source as tests.py:539) because split heals snapshots omit testActions.
+        ms_models = g(ms, "builder", "models") if isinstance(ms, dict) else None
+        models = ms_models if isinstance(ms_models, dict) else None
         docs_raw = sh.get("docs")
         if isinstance(docs_raw, dict):
             docs_b = docs_raw.get("batched")
@@ -393,6 +397,10 @@ def _panel_declined(records, cerr):
             "stepModels": sh.get("stepModels"),
             "settings": g(ctl, "heals"),
             "seats": seats,
+            "clis": clis if isinstance(clis, dict) else None,
+            "models": models,
+            "testsSeat": g(ctl, "tests") if isinstance(g(ctl, "tests"), dict) else None,
+            "audits": g(ctl, "audits") if isinstance(g(ctl, "audits"), dict) else {},
             "ssot": sh.get("ssot"),
             "fallbacks": sh.get("fallbacks"),
             "guards": sh.get("guards"),

@@ -82,6 +82,7 @@
   "fix": null,
   "testFix": null,
   "cards": {},
+  "audits": {},
   "tests": null,
   "relnotes": null,
   "judgeOn": true,

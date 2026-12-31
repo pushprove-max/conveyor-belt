@@ -419,6 +419,45 @@ printf '%s\0' "$@" > "$OUT/argv"
                 fresh_control()
                 self.assertEqual((self.ctl(bad), calls()), (400, ''), f'deadcode_refused: {bad} -> {self.out!r}')
 
+    def test_code_audit_fallbacks_and_control_audits_validation(self):
+        # Bug it catches (#4680): AUDIT_FLAGS rejected 1-2 --fallback flags or colon-containing OpenCode default specs,
+        # accepted >2 --fallback flags, or control-audits allowed malformed flags/scanners or non-admin writes.
+        import dashboard_server_patterns as pat
+        for action in ('ssot-audit', 'fallback-audit', 'guard-audit'):
+            self.assertTrue(pat.pattern_scan_ok(action, ['--model', 'claude:claude-opus-5-6:medium',
+                                                         '--fallback', 'codex:gpt-6.1-sol:medium',
+                                                         '--fallback', 'opencode:ollama/deepseek-r1:32b:default']))
+            self.assertFalse(pat.pattern_scan_ok(action, ['--model', 'claude:claude-opus-5-6:medium',
+                                                          '--fallback', 'codex:gpt-6.1-sol:low',
+                                                          '--fallback', 'codex:gpt-6.1-sol:medium',
+                                                          '--fallback', 'codex:gpt-6.1-sol:high']))
+            self.assertIn('at most 2', pat.pattern_scan_why(action, ['--fallback', 'codex:gpt-6.1-sol:low',
+                                                                     '--fallback', 'codex:gpt-6.1-sol:medium',
+                                                                     '--fallback', 'codex:gpt-6.1-sol:high']))
+            self.assertFalse(pat.pattern_scan_ok(action, ['--fallback', 'claude:noeffort']))
+        # control-audits accepts save (0..2 fallbacks) and --reset, rejects malformed/excess flags.
+        self.assertTrue(pat.pattern_scan_ok('control-audits', ['ssot', '--model', 'opencode:ollama/deepseek-r1:32b:default',
+                                                               '--fallback', 'codex:gpt-6.1-sol:medium']))
+        self.assertTrue(pat.pattern_scan_ok('control-audits', ['default', '--reset']))
+        for bad in (
+            ['BAD', '--reset'],
+            ['ssot'],
+            ['ssot', '--reset', '--model', 'claude:claude-opus-5-6:medium'],
+            ['ssot', '--fallback', 'codex:gpt-6.1-sol:medium'],
+            ['ssot', '--model', 'claude:claude-opus-5-6:medium', '--model', 'codex:gpt-6.1-sol:medium'],
+            ['ssot', '--model', 'claude:claude-opus-5-6:medium',
+             '--fallback', 'codex:gpt-6.1-sol:low', '--fallback', 'codex:gpt-6.1-sol:medium', '--fallback', 'codex:gpt-6.1-sol:high'],
+        ):
+            self.assertFalse(pat.pattern_scan_ok('control-audits', bad), f'expected refusal for {bad!r}')
+        self.assertEqual(pat.pattern_scan_script('control-audits', ['ssot', '--reset'], 'conveyor.sh', '/h', '/m'),
+                         'conveyor.sh control audits ssot --reset')
+        # pattern-scan itself must still reject duplicate flags.
+        self.assertFalse(pat.pattern_scan_ok('pattern-scan', ['--fallback', 'codex:gpt-6.1-sol:medium']))
+        # Member role is refused by _admin_required().
+        self.assertIsNone(dh.cli_add('auditmem', PW), 'auditmem could not be added')
+        member = dh.login(trust=True, label='member', user='auditmem')[1]
+        self.assertEqual(self.ctl(act('control-audits', 'ssot', '--reset'), member), 403)
+
 
 if __name__ == '__main__':
     unittest.main()

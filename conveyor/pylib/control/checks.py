@@ -143,6 +143,12 @@ def tests(f):
         ("tests", lambda c: c.get("tests") is None or c["tests"].get("cli") is not None),
         ("relnotes", lambda c: c.get("relnotes") is None or c["relnotes"].get("cli") is not None),
         ("cards", lambda c: all(test(ISSUEKEY, k) and len(x) > 0 for k, x in c["cards"].items())),
+        ("audits", lambda c: c.get("audits") is None or all(
+            test(r"^(default|[a-z][a-z0-9-]{0,31})$", k)
+            and x["model"].get("cli") is not None
+            and len(x.get("fallbacks", ())) <= 2
+            and all(fb.get("cli") is not None for fb in x.get("fallbacks", ()))
+            for k, x in c["audits"].items())),
         ("released", lambda c: all(test(ISSUEKEY, k) and (isinstance(x, str) or test("^[0-9a-f]{64}$", x["sum"])) for k, x in c["released"].items())),
         ("suiteAtOnce", lambda c: within(c["suiteAtOnce"], 1, step=True)),
         ("testsFrom", lambda c: nullor(c.get("testsFrom"), utc)),

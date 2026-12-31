@@ -209,7 +209,26 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
     || { echo "conveyor: $BRANCH has no commit; no session started" >&2; return 2; }
   [ -z "$area" ] || { [[ $area != /* && $area != -* && /$area/ != */../* && /$area/ != */./* && $area != *[$'\n\t']* ]] && git -C "$MAIN" cat-file -e "$sha:${area%/}" 2>/dev/null; } \
     || { echo "conveyor: --area \"$area\" is not a path of $BRANCH; no session started" >&2; return 2; }
-  if [ -n "$spec" ]; then tamodel "$CA_LABEL audit" "$CLINAMES" "$spec" || return; else taseat || return; fi
+  # Resolution precedence: explicit CLI flags -> saved control.audits.<scanner> -> control.audits.default -> Tests seat.
+  local saved_chain='' saved_spec=''
+  if [ -z "$spec" ]; then
+    local ctl_doc
+    ctl_doc=$(ctl) || return 1
+    saved_chain=$(jq -c --arg s "$CA_SUB" '(.audits[$s] // .audits.default // null)' <<<"$ctl_doc" 2>/dev/null) || saved_chain=null
+    if [ -n "$saved_chain" ] && [ "$saved_chain" != null ]; then
+      saved_spec=$(jq -r '.model | "\(.cli):\(.model):\(.effort // (if .cli == "opencode" then "default" elif .cli == "antigravity" then "" else "medium" end))"' <<<"$saved_chain" 2>/dev/null) || saved_spec=''
+    fi
+  fi
+  if [ -n "$spec" ]; then
+    tamodel "$CA_LABEL audit" "$CLINAMES" "$spec" || return
+  elif [ -n "$saved_spec" ]; then
+    tamodel "$CA_LABEL audit" "$CLINAMES" "$saved_spec" || return
+    if [ "${#fb_specs[@]}" -eq 0 ]; then
+      mapfile -t fb_specs < <(jq -r '(.fallbacks // [])[] | "\(.cli):\(.model):\(.effort // (if .cli == "opencode" then "default" elif .cli == "antigravity" then "" else "medium" end))"' <<<"$saved_chain" 2>/dev/null)
+    fi
+  else
+    taseat || return
+  fi
   pcli=$cli pmodel=$model peffort=$effort
   for fb in "${fb_specs[@]}"; do
     tamodel "$CA_LABEL audit fallback" "$CLINAMES" "$fb" || return

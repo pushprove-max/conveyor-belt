@@ -53,6 +53,9 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
       cardclis
     fi
   fi
+  if [ "${1:-}" = audits ] && [ -n "${2:-}" ] && [ "${3:-}" != --reset ]; then
+    cardclis
+  fi
   case ${1:-}:${3:-}:${4:-} in card:builder:?* | card:reviewer:?* | card:judge:?*) [ "$4" = clear ] || cardclis ;; esac
   case ${1:-}:${2:-}:${3:-} in judge:light:?*) [ "$3" = default ] || cardclis ;; esac # `judge light [<cli>] <model>` (judgeLight)
   # `hold` and `release` of card ids of cards with no GitHub issue, alone or with issue numbers (testcardact(),

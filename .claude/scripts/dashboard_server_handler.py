@@ -170,7 +170,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return 'only an admin builds the test map'
         # The suite plan, pattern scan and code audit start a Tests seat session, set the pack, host file, control record or findings store, or file cards, and the
         # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
-        if (action.startswith(('suite-plan', 'pattern-scan')) or _patterns.is_audit_action(action) or action == 'tests-reset' and args != ['report']) and not _auth.is_admin(user):
+        if (action.startswith(('suite-plan', 'pattern-scan')) or _patterns.is_audit_action(action) or _patterns.is_control_audits(action) or action == 'tests-reset' and args != ['report']) and not _auth.is_admin(user):
             return ('only an admin saves or applies a suite reset plan' if action == 'tests-reset'
                               else 'only an admin stops a suite plan, a pattern scan or a code audit' if args[:1] == ['stop'] or _patterns.is_audit_stop_action(action)
                               else 'only an admin plans the suite, scans commit patterns or runs code audits, applies or dismisses their results or files their cards')

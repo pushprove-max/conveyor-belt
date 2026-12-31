@@ -318,7 +318,8 @@ class Heals(unittest.TestCase):
             "droppedByReason": {"harm": 4},
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
-            **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}
+            **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
+                     "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None}
                for key in ("ssot", "fallbacks", "guards", "deadcode")}})
 
     def test_dropped_bound(self):

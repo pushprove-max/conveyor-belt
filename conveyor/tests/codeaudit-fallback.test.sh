@@ -518,3 +518,48 @@ PY
     and ([.unjudged[].pairId] == ["duplicate-helper:0123456789abcdef"])' "$T/$CASE/run.out" >/dev/null \
     || fail "ca_parse did not privacy-reject custom text_fields key: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#4680 E3): saved control.audits.<scanner> / control.audits.default chains broken through the real
+# `control audits` and `testaction ssot-audit` shell callers, or wrong precedence (CLI -> scanner -> default -> Tests seat).
+t_auditsavedchains() {
+  tasetup; seedclis
+  local ta=$ST/testactions id
+  cafb_seed_contracts 1 >/dev/null
+  # stub: finishes each audit wave and CLI probe immediately so control/testaction calls settle without lingering jobs.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null
+echo '{"type":"result","is_error":false,"result":"done"}'
+EOF
+  # stub: finishes each audit wave and CLI probe immediately so control/testaction calls settle without lingering jobs.
+  cat > "$STUB/codex" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null
+echo '{"type":"turn.completed","usage":{}}'
+EOF
+  chmod +x "$STUB/claude" "$STUB/codex"
+  reseed_clis() {
+    seedclis
+    jq -e '.clis.claude += ["m-seat", "m-s", "m-cli"] | .clis.codex += ["gpt-d", "gpt-s"] | .clis.opencode += ["p/d"]' \
+      "$ST/clis.json" > "$ST/clis.new" && mv "$ST/clis.new" "$ST/clis.json" || fail "seed audit models in clis.json"
+  }
+  loop control tests claude m-seat low >/dev/null 2>&1 || fail "seed tests seat"
+  chk_chain() { # <label> <want_jq> [extra args...]
+    local lbl=$1 want=$2; shift 2
+    reseed_clis
+    id=$(loop testaction ssot-audit "$@" 2>/dev/null) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "$lbl start: $id"
+    jq -e "$want" "$ta/$id.json" >/dev/null || fail "$lbl record wrong: $(cat "$ta/$id.json")"
+    cafb_wait_done "$id" || fail "$lbl did not finish: $(cat "$ta/$id.json")"
+  }
+  loop control audits default --model codex:gpt-d:medium --fallback opencode:p/d:default >/dev/null 2>&1 || fail "save default"
+  jq -e '.audits.default.model == {cli:"codex",model:"gpt-d",effort:"medium"} and (.audits.default.fallbacks[0] == {cli:"opencode",model:"p/d",effort:"default"})' "$ST/control.json" >/dev/null \
+    || fail "control.json default wrong: $(cat "$ST/control.json")"
+  chk_chain default '[.cli,.model,.effort,(.fallbacks|map([.cli,.model,.effort]))] == ["codex","gpt-d","medium",[["opencode","p/d","default"]]]'
+  loop control audits ssot --model claude:m-s:low --fallback codex:gpt-s:high >/dev/null 2>&1 || fail "save ssot"
+  chk_chain scanner '[.cli,.model,.effort,(.fallbacks|map([.cli,.model,.effort]))] == ["claude","m-s","low",[["codex","gpt-s","high"]]]'
+  chk_chain explicit '[.cli,.model,.effort,(.fallbacks|length)] == ["claude","m-cli","high",0]' --model claude:m-cli:high
+  loop control audits ssot --reset >/dev/null 2>&1 || fail "reset ssot"
+  chk_chain after-ssot-reset '[.cli,.model,.effort] == ["codex","gpt-d","medium"]'
+  loop control audits default --reset >/dev/null 2>&1 || fail "reset default"
+  chk_chain after-default-reset '[.cli,.model,.effort,(.fallbacks|length)] == ["claude","m-seat","low",0]'
+}
