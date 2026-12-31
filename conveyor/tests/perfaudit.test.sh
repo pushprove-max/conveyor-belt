@@ -206,6 +206,10 @@ EOF
 
   sha=$(git -C "$R" rev-parse HEAD)
   jq -cn --arg c "$card" --arg s "$sha" '{card:$c, issue:0, step:"landed", time:"2026-12-31T12:00:00Z", result:"ok", sha:$s, reason:"", repo:"r"}' >> "$ST/cards.jsonl"
+  # Bug: a wrong pair ID moved the filed finding to Landed before the command refused it.
+  cp "$store" "$T/$CASE/store.before" || fail "copy the store"
+  ! out=$(loop perf-audit verify typo 2>&1) && [[ $out == *"no Performance finding typo; nothing verified"* ]] || fail "verify typo: $out"
+  cmp -s "$store" "$T/$CASE/store.before" || fail "the refused verify typo changed the store: $(cat "$store")"
   loop perf-audit verify "$look_id" || fail "verify unchanged"
   jq -e --arg p "$look_id" 'any(.findings[]; .pairId == $p and .status == "Still present")' "$store" >/dev/null || fail "cleared a live finding: $(cat "$store")"
   sed 's/seen = \[\]/seen = set()/; s/seen.append/seen.add/' "$R/app/store.py" > "$T/$CASE/store.py" && cp "$T/$CASE/store.py" "$R/app/store.py" \

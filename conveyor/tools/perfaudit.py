@@ -172,13 +172,21 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
 
 
 def _rescan(root, sha, project):
-    """Every candidate of the commit, with no caps, each with the text of its site; the files the scan read; and how many
-    of them do not parse."""
+    """Every candidate of the commit, with no caps, each with the text of its site; and the files the scan read."""
     files, _ = auditcommon.load_files(root, sha, None, extra_exts=scan.EXTRA_EXTS, skip_path=scan._skip_path)
     by_path = {sf.path: sf for sf in files}
     doc = scan.scan(files, project, unbounded=True)
-    return ([(c, scan.site_text(by_path[c['path']].lines, c['site'])) for c in doc['candidates']], by_path,
-            doc['parseErrors'])
+    return [(c, scan.site_text(by_path[c['path']].lines, c['site'])) for c in doc['candidates']], by_path
+
+
+def _unparsed_change(old_files, new_files):
+    """The path of a file that is new or changed since the first scan and does not parse, or None. A count of such files
+    is not enough: a commit can repair one file and break another."""
+    for path, sf in new_files.items():
+        old = old_files.get(path)
+        if sf.production and (old is None or old.text != sf.text) and prepare_files([sf])[1]:
+            return path
+    return None
 
 
 def _symbol_spans(sf, symbol):
@@ -259,7 +267,7 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', context_path='
     except ValueError as exc:
         return result('Could not verify', str(exc))
     project = project or os.path.basename(root) or 'repo'
-    before, old_files, old_errors = _rescan(root, scan_sha, project)
+    before, old_files = _rescan(root, scan_sha, project)
     target = next((c for c, _ in before if c['id'] == pair_id), None)
     if target is None:
         return result('Could not verify', f'finding {pair_id} not reproducible at scan commit {scan_sha[:12]}')
@@ -270,15 +278,16 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', context_path='
     miss = _check_path_state(root, sha, path)
     if miss:
         return result('Could not verify', miss)
-    after, by_path, errors = _rescan(root, sha, project)
+    after, by_path = _rescan(root, sha, project)
     if path not in by_path:
         return result('Could not verify', f'{path} was skipped by the scanner corpus')
     miss = _symbol_miss(by_path[path], symbol)
     if miss:
         return result('Could not verify', miss)
     status, reason = _judge_change(pair_id, before, after, old_files, by_path)
-    if status == 'Verified' and errors > old_errors:
-        return result('Could not verify', f'the site can have moved to a file with a parse error ({errors} files, {old_errors} before)')
+    unparsed = _unparsed_change(old_files, by_path) if status == 'Verified' else None
+    if unparsed:
+        return result('Could not verify', f'the site can have moved to a file with a parse error: {unparsed}')
     return result(status, reason)
 
 

@@ -331,7 +331,15 @@ def check_verify(repo):
         scan_sha = base_sha
         expect(status, why, got)
 
-    use = 'from app.lists import lists\n' + FETCH.replace(SECOND, '').replace(FIRST, '    x = []\n{}' + FIRST)
+    # Bug: a loop that moved to a file with a parse error read as fixed, because the commit repaired another broken file.
+    broken, unseen = {'app/broken.py': 'def x(:\n'}, 'parse error: app/new.py'
+    held(broken, {'app_db__py': fixed_first, 'app_broken__py': 'x = 1\n', 'app_new__py': helper + '(\n'}, why=unseen)
+    # Bug: the same when the loop moved into a file that was broken in both scans.
+    held({'app/new.py': 'def x(:\n'}, {'app_db__py': fixed_first, 'app_new__py': helper + '(\n'}, why=unseen)
+    # Bug: a broken file that the commit did not touch blocked the proof of each fix.
+    held(broken, {'app_db__py': fixed_first}, 'Verified', 'no longer detected')
+
+    use ='from app.lists import lists\n' + FETCH.replace(SECOND, '').replace(FIRST, '    x = []\n{}' + FIRST)
     fixed_use = use.replace(FIRST, '')
     for old_call, new_call in (
         ('    lists(cur, [], [])\n', '    lists(cur, ids, [])\n'),

@@ -945,11 +945,14 @@ ca_verify() { # verify [<pairId>]
   elif [ $# = 2 ] && [ "$1" = verify ] && [[ $2 =~ $CA_PAIRRX ]]; then target=$2
   else echo "usage: conveyor.sh $CA_ACT verify [<pair id>]" >&2; return 2; fi
   [ -e "$f" ] || { [ -z "$target" ] && { echo "No landed $CA_LABEL findings to verify."; return 0; }; echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
+  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
+  # ca_land writes the store, so refuse an unknown pair ID first. The store never drops a finding.
+  [ -z "$target" ] || jq -e --arg p "$target" 'any(.findings[]; .pairId == $p)' <<<"$cur" > /dev/null \
+    || { echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
   ca_land
   cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
   if [ -n "$target" ]; then
-    item=$(jq -c --arg p "$target" 'first(.findings[] | select(.pairId == $p)) // empty' <<<"$cur")
-    [ -n "$item" ] || { echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
+    item=$(jq -c --arg p "$target" 'first(.findings[] | select(.pairId == $p))' <<<"$cur")
     jq -e '.status | IN("Landed", "Verified", "Still present", "Could not verify")' <<<"$item" > /dev/null \
       || { echo "conveyor: $CA_LABEL finding $target is $(jq -r .status <<<"$item"), not Landed; nothing verified" >&2; return 2; }
     items=("$item")
