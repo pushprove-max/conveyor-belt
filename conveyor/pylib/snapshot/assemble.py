@@ -307,16 +307,18 @@ def build_live(f, err):
 
 def guarded(f, c, iss, daily):
     """The server's guarded list: each open issue with seats of its own whose accounts are at the guard (cardheld()),
-    plus non-override issues when the project's default seats are held by guard or account-state."""
+    plus non-override issues when the project's default seats are held by account-state or (with overrides) the guard."""
     has_guard = any(c.get(k) is not None for k in ("guard", "guard5h", "codexGuard", "codexGuard5h"))
     has_pool = isinstance(c.get("accountOrder"), dict) and any(
         isinstance(c["accountOrder"].get(k), list) and c["accountOrder"][k] for k in ("claude", "codex"))
     open_ = {tostring(x.get("number")) for x in iss}
     cards_map = c.get("cards") if isinstance(c.get("cards"), dict) else {}
-    free = procs.dfk(f.cards) if (has_guard or has_pool) else None
+    free = procs.dfk(f.cards) if cards_map and (has_guard or has_pool) else None
     def_h = hostcli.Host(f, c)
     def_blk = hostcli.acctseatblocked(def_h)
-    if not def_blk and (has_guard or has_pool):
+    # Only expand a usage-guard hold into per-issue skips when an override exists (matching DEFGUARD in pickserver.sh),
+    # so a global pause keeps the queue and forecast intact.
+    if not def_blk and cards_map and (has_guard or has_pool):
         def_blk = healthin.statenow(f, c, hostcli.guardread(def_h), free, daily) == "paused by guard"
     out = []
     if def_blk:
