@@ -362,3 +362,44 @@ async def read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, dic
         if cl > 0:
             body = await reader.readexactly(cl)
     return method, target, headers, body
+
+
+async def read_http_response(
+    reader: asyncio.StreamReader,
+    *,
+    method: str = 'GET',
+) -> tuple[int, str, dict[str, str], bytes] | None:
+    """Read one HTTP/1.x response using Content-Length without waiting for EOF; None on invalid framing."""
+    raw_head = await reader.readuntil(b'\r\n\r\n')
+    head_text = raw_head[:-4].decode('latin-1', errors='replace')
+    lines = head_text.split('\r\n')
+    if not lines or not lines[0].strip():
+        return None
+    parts = lines[0].split(' ', 2)
+    if len(parts) < 2 or not parts[0].startswith('HTTP/') or not (parts[1].isascii() and parts[1].isdigit()):
+        return None
+    status_code = int(parts[1])
+    if not (100 <= status_code <= 599):
+        return None
+    reason = parts[2] if len(parts) >= 3 else 'OK'
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        if ':' not in line:
+            return None
+        k, v = line.split(':', 1)
+        key, val = k.strip().lower(), v.strip()
+        if key == 'content-length' and key in headers and headers[key] != val:
+            return None
+        headers[key] = val
+    if method.upper() == 'HEAD' or status_code in (204, 304) or status_code < 200:
+        return status_code, reason, headers, b''
+    if 'content-length' in headers:
+        cl_raw = headers['content-length']
+        if not (cl_raw.isascii() and cl_raw.isdigit()):
+            return None
+        cl = int(cl_raw)
+        body = await reader.readexactly(cl) if cl > 0 else b''
+        return status_code, reason, headers, body
+    if 'transfer-encoding' in headers:
+        return None
+    return status_code, reason, headers, await reader.read()

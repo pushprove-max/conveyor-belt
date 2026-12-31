@@ -165,9 +165,20 @@ class TermBrowserWsTests(unittest.TestCase):
         self.addCleanup(self.upstream.stop)
 
     def _ticket(self, sid=None):
-        r = dh.call('POST', '/api/terms/ticket', {'sessionId': sid or self.sid}, dh.page(), self.jar, self.jar)
-        self.assertEqual(r.status, 200, r.text)
-        return r.json()['ticket']
+        import http.client
+        conn = http.client.HTTPSConnection('127.0.0.1', self.port, context=ssl._create_unverified_context(), timeout=5.0)
+        try:
+            conn.request(
+                'POST', '/api/terms/ticket',
+                body=json.dumps({'sessionId': sid or self.sid}).encode('utf-8'),
+                headers={'Content-Type': 'application/json', 'Origin': self.origin, 'Cookie': self.cookie},
+            )
+            resp = conn.getresponse()
+            raw = resp.read()
+            self.assertEqual(resp.status, 200, raw.decode('utf-8', errors='replace'))
+            return json.loads(raw.decode('utf-8'))['ticket']
+        finally:
+            conn.close()
 
     def _tls_sock(self):
         raw = socket.create_connection(('127.0.0.1', self.port), timeout=5.0)
@@ -189,7 +200,7 @@ class TermBrowserWsTests(unittest.TestCase):
                     ws_events=ws_events,
                 )
                 self.assertEqual(status, 403)
-            # Remote host-* session with no configured SSH target is refused 409 (never falls back locally).
+            # Remote host-* session with no configured SSH target is refused 503 (never falls back locally).
             with self._tls_sock() as s:
                 ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
                 status, *_ = twh.ws_handshake(
@@ -197,7 +208,7 @@ class TermBrowserWsTests(unittest.TestCase):
                     cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{remote_ticket}'],
                     ws_events=ws_events,
                 )
-                self.assertEqual(status, 409)
+                self.assertEqual(status, 503)
             # Missing session/auth/origin never reaches the PTY WS handler.
             self.assertEqual(pty_serve.call_count, 0)
 
@@ -208,7 +219,7 @@ class TermBrowserWsTests(unittest.TestCase):
             s = self._tls_sock()
             self.addCleanup(s.close)
             ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
-            status, _, _, headers, _, rest = twh.ws_handshake(
+            status, _, _, headers, buf, _ = twh.ws_handshake(
                 s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
                 cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{ticket}'],
                 ws_events=ws_events,
@@ -219,7 +230,7 @@ class TermBrowserWsTests(unittest.TestCase):
             self.assertEqual(self.upstream.headers.get('x-conveyor-browser'), '1')
 
             # Initial JSON status event arrives without parsing/loss.
-            init_evs = _recv_events(s, ws, rest, want_count=1)
+            init_evs = _recv_events(s, ws, buf, want_count=2)
             text_evs = [e for e in init_evs if isinstance(e, ws_events.TextMessage)]
             self.assertTrue(text_evs)
             self.assertEqual(json.loads(text_evs[0].data)['profileLabel'], 'Profile 1')
@@ -262,13 +273,13 @@ class TermBrowserWsTests(unittest.TestCase):
             s = self._tls_sock()
             self.addCleanup(s.close)
             ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
-            status, _, _, _, _, rest = twh.ws_handshake(
+            status, _, _, _, buf, _ = twh.ws_handshake(
                 s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
                 cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{ticket}'],
                 ws_events=ws_events,
             )
             self.assertEqual(status, 101)
-            _recv_events(s, ws, rest, want_count=1)
+            _recv_events(s, ws, buf, want_count=2)
             # Revoke grant via /api/terms/lock and send a client message.
             with mock.patch.object(ds._term_grants, 'term_check_grant', return_value=None):
                 s.sendall(ws.send(ws_events.TextMessage(data=json.dumps({'type': 'ping'}))))
@@ -288,7 +299,7 @@ class TermBrowserWsTests(unittest.TestCase):
         closed_port = tmp.getsockname()[1]
         tmp.close()
         with mock.patch.object(ds._term_browser, 'resolve_local_browser', return_value={'port': closed_port}), \
-                mock.patch.object(ds.DashboardHandler, '_term_audit', side_effect=lambda *a, **kw: audits.append((a, kw))), \
+                mock.patch.object(ds.Handler, '_term_audit', side_effect=lambda *a, **kw: audits.append((a, kw))), \
                 self._tls_sock() as s:
             ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
             status, *_ = twh.ws_handshake(
@@ -326,3 +337,142 @@ class TermBrowserWsTests(unittest.TestCase):
         self.assertEqual(pump.wake_fd, -1)
         slot.close_wake_pipe()
         _ = orig_audit
+
+    def test_on_demand_reservation_reuses_and_refuses_missing_or_unauthorized(self):
+        # Bug (#4699): opening the dock in an existing local session without a reservation failed with
+        # 404 browser-not-reserved; missing sessions or unauthorized users must never reserve.
+        import subprocess
+        state = {'info': None, 'owner': 'max'}
+        reserved = []
+        audits = []
+
+        def fake_resolve(_sid):
+            return state['info']
+
+        def fake_tmux(*args, **_kw):
+            if args and args[0] == 'display-message':
+                if f'={self.sid}:' in args:
+                    return subprocess.CompletedProcess(
+                        ['tmux'], 0, f"{self.sid}\tmy-repo\t/tmp/t.sock\t{state['owner']}\n", '',
+                    )
+                return subprocess.CompletedProcess(['tmux'], 1, '', "can't find session: ct-missing\n")
+            return subprocess.CompletedProcess(['tmux'], 1, '', 'unexpected\n')
+
+        def fake_reserve(sid, repo, tmux_socket=''):
+            reserved.append((sid, repo, tmux_socket))
+            info = {'port': self.upstream.port, 'cdpUrl': f'http://127.0.0.1:{self.upstream.port}'}
+            state['info'] = info
+            return info, ''
+
+        with mock.patch.object(ds._term_browser, 'resolve_local_browser', side_effect=fake_resolve), \
+                mock.patch.object(ds._term, 'term_tmux_run', side_effect=fake_tmux), \
+                mock.patch.object(ds._term_browser, 'reserve_local_browser_detail', side_effect=fake_reserve), \
+                mock.patch.object(ds.Handler, '_term_audit', side_effect=lambda *a, **kw: audits.append((a, kw))):
+            # Missing session is refused 404 and makes no reservation.
+            t_miss = self._ticket('ct-missing')
+            with self._tls_sock() as s:
+                ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+                status, *_ = twh.ws_handshake(
+                    s, ws, '/ws/term/ct-missing/browser', host=self.host, origin=self.origin,
+                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{t_miss}'],
+                    ws_events=ws_events,
+                )
+                self.assertEqual(status, 404)
+            self.assertEqual(reserved, [])
+
+            # Unauthorized user (no valid grant / wrong ticket) is refused 403 and makes no reservation.
+            with self._tls_sock() as s:
+                ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+                status, *_ = twh.ws_handshake(
+                    s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
+                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', 'conveyor-ticket-not-real'],
+                    ws_events=ws_events,
+                )
+                self.assertEqual(status, 403)
+            self.assertEqual(reserved, [])
+
+            # Valid ticket from a signed-in user who does not own the session is refused 403 not-owner.
+            state['owner'] = 'alice'
+            t_other = self._ticket()
+            with self._tls_sock() as s:
+                ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+                status, *_ = twh.ws_handshake(
+                    s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
+                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{t_other}'],
+                    ws_events=ws_events,
+                )
+                self.assertEqual(status, 403)
+            self.assertEqual(reserved, [])
+            self.assertTrue(any(a[0] == 'term-browser-ws' and kw.get('reason') == 'not-owner' for a, kw in audits))
+            state['owner'] = 'max'
+
+            # First connection for existing local session reserves once and is accepted.
+            t1 = self._ticket()
+            with self._tls_sock() as s:
+                ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+                status, _, _, _, buf, _ = twh.ws_handshake(
+                    s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
+                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{t1}'],
+                    ws_events=ws_events,
+                )
+                self.assertEqual(status, 101)
+                self.assertEqual(reserved, [(self.sid, 'my-repo', '/tmp/t.sock')])
+                _recv_events(s, ws, buf, want_count=1)
+                s.sendall(ws.send(ws_events.CloseConnection(code=1000)))
+            self.assertTrue(self.upstream.closed_ev.wait(timeout=3.0))
+
+            # Second connection reuses the existing reservation without reserving again.
+            t2 = self._ticket()
+            with self._tls_sock() as s:
+                ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+                status, _, _, _, buf, _ = twh.ws_handshake(
+                    s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
+                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{t2}'],
+                    ws_events=ws_events,
+                )
+                self.assertEqual(status, 101)
+                self.assertEqual(len(reserved), 1)
+                _recv_events(s, ws, buf, want_count=1)
+                s.sendall(ws.send(ws_events.CloseConnection(code=1000)))
+
+    def test_start_failure_closes_ws_1011_with_reason_and_reserve_detail(self):
+        # Bug (#4699): when the browser service cannot start, HTTP 503 hides the error body from browsers;
+        # the server must deliver the reason in WS close frame 1011 without logging an ok close audit.
+        import subprocess
+        audits = []
+        with mock.patch.object(ds._term_browser, '_daemon_healthy', return_value=False), \
+                mock.patch.object(ds._term_browser, '_ensure_local_daemon_detail', return_value=(None, 'Python 3.9+ missing')):
+            info, err = ds._term_browser.reserve_local_browser_detail(self.sid, 'my-repo', '/tmp/t.sock')
+        self.assertIsNone(info)
+        self.assertEqual(err, 'Python 3.9+ missing')
+
+        long_reason = 'browser daemon did not become ready: ' + ('x' * 140)
+        t_fail = self._ticket()
+        with mock.patch.object(ds._term_browser, 'resolve_local_browser', return_value=None), \
+                mock.patch.object(
+                    ds._term, 'term_tmux_run',
+                    return_value=subprocess.CompletedProcess(['tmux'], 0, f'{self.sid}\tmy-repo\t/tmp/t.sock\tmax\n', ''),
+                ), \
+                mock.patch.object(ds._term_browser, 'reserve_local_browser_detail', return_value=(None, long_reason)), \
+                mock.patch.object(ds.Handler, '_term_audit', side_effect=lambda *a, **kw: audits.append((a, kw))), \
+                self._tls_sock() as s:
+            ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+            status, _, _, _, buf, _ = twh.ws_handshake(
+                s, ws, f'/ws/term/{self.sid}/browser', host=self.host, origin=self.origin,
+                cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{t_fail}'],
+                ws_events=ws_events,
+            )
+            self.assertEqual(status, 101)
+            evs = _recv_events(s, ws, buf, want_count=2, timeout=2.0)
+            closes = [e for e in evs if isinstance(e, ws_events.CloseConnection)]
+            self.assertTrue(closes, f'expected CloseConnection(1011), got {evs!r}')
+            self.assertEqual(closes[0].code, 1011)
+            self.assertTrue(closes[0].reason.startswith('browser daemon did not become ready:'))
+            self.assertLessEqual(len(closes[0].reason.encode('utf-8')), 123)
+            self.assertTrue(closes[0].reason.endswith('...'))
+        self.assertTrue(any(a[0] == 'term-browser-ws' and kw.get('reason') == 'browser-start-failed' for a, kw in audits))
+        self.assertFalse(any(a[0] == 'term-browser-ws-close' for a, _ in audits), f'unexpected close audit: {audits!r}')
+
+
+if __name__ == '__main__':
+    unittest.main()

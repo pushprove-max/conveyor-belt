@@ -654,14 +654,17 @@ test('remote browser WS reconnects on close 1012 and Check again re-opens closed
     await settle();
     assert.ok(ws2.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true));
 
-    // Remote missing-engine followed by EOF closes WS; clicking Check again clears banner and reconnects.
+    // Close 1012 while browserMissing is true does not misreport a Board restart as a connection failure.
     sendWsJson(ws2, {
       type: 'browserMissing',
       reason: 'missing-engine',
       hint: 'Update the Conveyor engine on the remote build host.',
     });
-    ws2.close(1000, 'browser viewer closed');
+    const statusText = remotePane.querySelector('.browser-strip-info');
+    statusText.textContent = 'Idle · click or navigate to start';
+    ws2.close(1012, 'service restart');
     await settle();
+    assert.equal(statusText.textContent.includes('Could not connect to the browser.'), false);
     assert.equal(remotePane.querySelector('.browser-missing').hidden, false);
     const checkAgain = Array.from(remotePane.querySelectorAll('.browser-missing button')).find((b) => b.textContent === 'Check again');
     assert.ok(checkAgain);
@@ -670,6 +673,91 @@ test('remote browser WS reconnects on close 1012 and Check again re-opens closed
     await settle();
     assert.equal(remotePane.querySelector('.browser-missing').hidden, true);
     assert.equal(browserWsSockets().length, 3);
+  } finally {
+    page.close();
+  }
+});
+
+test('non-1012 close shows failure reason, Reload retries, and offline URL submit opens after connect', async () => {
+  // Bug (#4699): close listener ignored codes other than 1012, Reload stayed disabled while disconnected,
+  // and urlForm ignored send() returning false instead of queuing pendingOpenUrl and reconnecting.
+  const local = makeSession({ browserUrl: '' });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeDefaultFetch([local]),
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector(`.sitem[data-session-id="${local.id}"]`).click();
+    await settle();
+    await settle();
+    doc.getElementById('btn-browser').click();
+    await settle();
+    await settle();
+    const browserWsSockets = () => sockets.filter((ws) => String(ws.url).includes(`/ws/term/${local.id}/browser`));
+    assert.equal(browserWsSockets().length, 1);
+
+    const pane = doc.querySelector(`.pane[data-session-id="${local.id}"]`);
+    const statusEl = pane.querySelector('.browser-strip-info');
+    const urlForm = pane.querySelector('.browser-url-form');
+    const urlInput = urlForm.querySelector('.browser-url-input');
+    const reloadBtn = Array.from(pane.querySelectorAll('button')).find((b) => b.textContent === 'Reload');
+
+    // Close 1011 with reason updates status line and keeps Reload enabled.
+    browserWsSockets()[0].close(1011, 'Python 3.9+ missing');
+    await settle();
+    assert.match(statusEl.textContent, /Could not connect to the browser\. Python 3\.9\+ missing/);
+    assert.equal(reloadBtn.disabled, false);
+
+    // Clicking Reload reconnects.
+    reloadBtn.click();
+    await settle();
+    await settle();
+    assert.match(statusEl.textContent, /Connecting…/);
+    assert.equal(browserWsSockets().length, 2);
+
+    // Close with empty reason shows base message.
+    browserWsSockets()[1].close(1006, '');
+    await settle();
+    assert.match(statusEl.textContent, /Could not connect to the browser\./);
+    assert.equal(statusEl.textContent.includes('Python'), false);
+
+    // Entering an address while disconnected keeps it in pendingOpenUrl, shows Connecting…,
+    // and survives HTTP 101 + Close(1011) where real browsers fire open before close with no status frame.
+    urlInput.value = 'example.com/hello';
+    urlForm.dispatchEvent(new page.w.Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    await settle();
+    assert.match(statusEl.textContent, /Connecting…/);
+    assert.equal(browserWsSockets().length, 3);
+    const ws3 = browserWsSockets()[2];
+    openFakeWs(ws3);
+    ws3.close(1011, 'Python 3.9+ missing');
+    await settle();
+    assert.equal(
+      ws3.sent.some((raw) => JSON.parse(raw).type === 'nav'),
+      false,
+      `must not flush pendingOpenUrl before server status, got ${ws3.sent.join(', ')}`,
+    );
+    assert.equal(urlInput.value, 'http://example.com/hello');
+    assert.match(statusEl.textContent, /Could not connect to the browser\. Python 3\.9\+ missing/);
+
+    // Reloading after the daemon recovers opens the queued address once the server sends status.
+    reloadBtn.click();
+    await settle();
+    await settle();
+    assert.equal(browserWsSockets().length, 4);
+    const ws4 = browserWsSockets()[3];
+    openFakeWs(ws4);
+    sendWsJson(ws4, { type: 'status', running: false, profileLabel: 'Profile 1' });
+    await settle();
+    assert.ok(
+      ws4.sent.some((raw) => {
+        const msg = JSON.parse(raw);
+        return msg.type === 'nav' && msg.action === 'open' && msg.url === 'http://example.com/hello';
+      }),
+      `expected queued nav open after connect, got ${ws4.sent.join(', ')}`,
+    );
   } finally {
     page.close();
   }

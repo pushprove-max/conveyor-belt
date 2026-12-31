@@ -357,16 +357,20 @@ shows the host name, **remote** or **local**.
 ### Virtual Browser and Snap & Annotate
 
 Each terminal session can open a live **Virtual Browser** dock next to Terminal or Chat (or full-pane in **Split**
-mode and narrow windows). On a remote `host-` build-host session, Chromium runs on that build host over an isolated
-`ssh -T` relay that never shares the terminal poll connection and never falls back to a local browser. If the relay
-drops or the Board restarts, the relay reconnects without closing remote Chromium.
+mode and narrow windows). Opening the dock in an existing local session with no browser reservation yet reserves one
+for that session and starts the browser service if it is not running. On a remote `host-` build-host session, Chromium
+runs on that build host over an isolated `ssh -T` relay that never shares the terminal poll connection and never falls
+back to a local browser. If the relay drops or the Board restarts, the relay reconnects without closing remote Chromium.
 
 - **Browser / Hide / Maximize / ← Terminal:** Toggle the per-terminal browser dock without stealing focus from your
   terminal or chat input. On wide desktop windows, drag the divider to resize the dock. In **Split** mode or narrow
   windows, select **← Terminal** to return to the terminal pane. Hiding the browser or switching to another terminal tab
   pauses the live JPEG screencast.
 - **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
-  address, including `localhost` and private network addresses. Loopback addresses show a **LOCAL** pill on local
+  address, including `localhost` and private network addresses. An address you enter while the dock is disconnected
+  opens after it connects. If the connection is refused or closes with a code other than 1012, the status line shows
+  `Could not connect to the browser.` with the reason when given, and the next address submit or **Reload** tries
+  again. Loopback addresses show a **LOCAL** pill on local
   sessions and an **SSH · LOCAL** pill on remote build-host sessions. The tab strip follows `window.open()` popup
   windows (such as OAuth sign-in) and returns to the opener tab when the popup closes. Select **+** to open a tab or
   **×** to close one.

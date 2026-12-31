@@ -512,31 +512,26 @@ class BrowserDaemon:
             return
         try:
             req = (
-                f'{method} {target} HTTP/1.0\r\n'
+                f'{method} {target} HTTP/1.1\r\n'
                 f'Host: 127.0.0.1:{rec.browser_port}\r\n'
                 'Connection: close\r\n\r\n'
             ).encode('latin-1')
             upstream_w.write(req)
             await upstream_w.drain()
-            raw = await asyncio.wait_for(upstream_r.read(), timeout=10.0)
+            parsed = await asyncio.wait_for(
+                _slots.read_http_response(upstream_r, method=method),
+                timeout=10.0,
+            )
+        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
+            parsed = None
         finally:
             upstream_w.close()
-        sep = raw.find(b'\r\n\r\n')
-        if sep < 0:
+        if parsed is None:
             writer.write(build_http_response(502, 'Bad Gateway', b'{"error":"invalid upstream HTTP"}'))
             await writer.drain()
             return
-        head_text = raw[:sep].decode('latin-1', errors='replace')
-        body = raw[sep + 4:]
-        status_line = head_text.split('\r\n')[0]
-        parts = status_line.split(' ', 2)
-        status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 200
-        reason = parts[2] if len(parts) >= 3 else 'OK'
-        ctype = 'application/json; charset=utf-8'
-        for line in head_text.split('\r\n')[1:]:
-            if line.lower().startswith('content-type:'):
-                ctype = line.split(':', 1)[1].strip()
-                break
+        status_code, reason, headers, body = parsed
+        ctype = headers.get('content-type', 'application/json; charset=utf-8')
         # Rewrite Chromium's internal loopback port to the terminal's fixed endpoint.
         old_a = f'127.0.0.1:{rec.browser_port}'.encode('ascii')
         old_b = f'localhost:{rec.browser_port}'.encode('ascii')

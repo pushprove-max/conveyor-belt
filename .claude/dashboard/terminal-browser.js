@@ -205,7 +205,7 @@
       const active = b.tabs.find((t) => t.targetId === b.activeTargetId) || null;
       const url = active ? (active.url || '') : b.activeUrl;
       b.activeUrl = url || '';
-      if (document.activeElement !== b.urlInput) b.urlInput.value = b.activeUrl;
+      if (document.activeElement !== b.urlInput) b.urlInput.value = b.pendingOpenUrl || b.activeUrl;
       const isRemote = isRemoteSession(sessionOf(entry.id));
       b.localPill.textContent = isRemote ? 'SSH · LOCAL' : 'LOCAL';
       if (isRemote) b.localPill.title = 'Loopback on remote build host';
@@ -213,7 +213,7 @@
       b.localPill.hidden = !isLocalUrl(b.activeUrl);
       b.btnBack.disabled = !b.connected;
       b.btnForward.disabled = !b.connected;
-      b.btnReload.disabled = !b.connected;
+      b.btnReload.disabled = false;
     }
 
     function hostLabel(raw) {
@@ -290,6 +290,14 @@
       });
     }
 
+    function flushPendingOpenUrl(b) {
+      if (!b || !b.pendingOpenUrl || !b.connected) return;
+      const pending = b.pendingOpenUrl;
+      if (send(b, { type: 'nav', action: 'open', url: pending })) {
+        b.pendingOpenUrl = '';
+      }
+    }
+
     function handleServerJson(entry, msg) {
       const b = entry.browser;
       if (!b || !msg || typeof msg !== 'object') return;
@@ -301,11 +309,13 @@
           b.missingEl.hidden = true;
           if (b.btnMenuInstall) b.btnMenuInstall.hidden = true;
           setStatus(b, msg.running ? 'Ready' : 'Idle · click or navigate to start', msg.profileLabel || b.profileLabel);
+          flushPendingOpenUrl(b);
         }
       } else if (msg.type === 'tabs') {
         b.tabs = Array.isArray(msg.tabs) ? msg.tabs : [];
         b.activeTargetId = msg.activeTargetId || (b.tabs[0] && b.tabs[0].targetId) || null;
         renderTabs(entry);
+        flushPendingOpenUrl(b);
       } else if (msg.type === 'agentAction') {
         setStatus(b, `Agent driving · ${msg.action || 'action'}${msg.url ? ` ${hostLabel(msg.url)}` : ''}`, b.profileLabel);
         if (typeof msg.x === 'number' && typeof msg.y === 'number' && b.renderer) {
@@ -425,11 +435,8 @@
         b.connected = true;
         renderTabs(entry);
         if (b.open || wantStream) syncStreamState(entry);
-        if (b.pendingOpenUrl) {
-          const pending = b.pendingOpenUrl;
-          b.pendingOpenUrl = '';
-          send(b, { type: 'nav', action: 'open', url: pending });
-        }
+        // Wait for the server's first ready status/tabs event before flushing pendingOpenUrl:
+        // start failures arrive as HTTP 101 + Close(1011) after browsers still fire open.
       });
       ws.addEventListener('message', (ev) => {
         if (b.ws !== ws || entry.disposed || state.tabs.get(entry.id) !== entry || !state.unlocked || state.unloading) return;
@@ -457,6 +464,11 @@
           b.reconnectAttempts += 1;
           setStatus(b, isRemoteSession(sessionOf(entry.id)) ? 'Reconnecting to remote browser...' : 'Reconnecting to browser...', b.profileLabel);
           scheduleBrowserReconnect(entry);
+        } else if (code !== 1012 && !entry.disposed && state.tabs.get(entry.id) === entry && state.unlocked && !state.unloading) {
+          b.lastCloseCode = null;
+          b.reconnectAttempts = 0;
+          const reason = ev && typeof ev.reason === 'string' ? ev.reason.trim() : '';
+          setStatus(b, reason ? `Could not connect to the browser. ${reason}` : 'Could not connect to the browser.', b.profileLabel);
         }
       });
       return true;
@@ -763,13 +775,22 @@
       btnMax.addEventListener('click', () => { b.maximized = !b.maximized; syncPaneLayout(entry); });
       btnBack.addEventListener('click', () => send(b, { type: 'nav', action: 'back' }));
       btnForward.addEventListener('click', () => send(b, { type: 'nav', action: 'forward' }));
-      btnReload.addEventListener('click', () => send(b, { type: 'nav', action: 'reload' }));
+      btnReload.addEventListener('click', () => {
+        if (!send(b, { type: 'nav', action: 'reload' })) {
+          setStatus(b, 'Connecting…', b.profileLabel);
+          connectBrowserWs(entry, true);
+        }
+      });
       urlForm.addEventListener('submit', (ev) => {
         ev.preventDefault();
         const raw = (urlInput.value || '').trim();
         if (!raw) return;
         const target = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `http://${raw}`;
-        send(b, { type: 'nav', action: 'open', url: target });
+        if (!send(b, { type: 'nav', action: 'open', url: target })) {
+          b.pendingOpenUrl = target;
+          setStatus(b, 'Connecting…', b.profileLabel);
+          connectBrowserWs(entry, true);
+        }
       });
       btnMenu.addEventListener('click', () => { menuPop.hidden = !menuPop.hidden; });
       autoChk.addEventListener('change', () => writeAutoOpenPref(autoChk.checked));

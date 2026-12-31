@@ -97,32 +97,33 @@ def _daemon_healthy(sock_path):
         return False
 
 
-def _ensure_local_daemon(sock_path=None, *, daemon_script=None, popen=subprocess.Popen, scope_check=None):
+def _ensure_local_daemon_detail(sock_path=None, *, daemon_script=None, popen=subprocess.Popen, scope_check=None):
     env = dict(os.environ)
     sock = sock_path or browser_control_socket(env)
     rt_dir = os.path.dirname(sock) if sock_path else browser_runtime_dir(env)
     if _daemon_healthy(sock):
-        return sock
+        return sock, ''
     script = daemon_script or _BROWSE_DAEMON
     if not os.path.isfile(script):
-        print(f'dashboard: browser daemon script not found: {script}', file=sys.stderr, flush=True)
-        return None
+        err = f'browser daemon script not found: {script}'
+        print(f'dashboard: {err}', file=sys.stderr, flush=True)
+        return None, err
     py = _find_python39()
     if not py:
-        print('dashboard: browser daemon needs Python 3.9 or later on PATH', file=sys.stderr, flush=True)
-        return None
+        err = 'browser daemon needs Python 3.9 or later on PATH'
+        print(f'dashboard: {err}', file=sys.stderr, flush=True)
+        return None, err
     if len(os.fsencode(sock)) > _cb_slots.MAX_SOCKET_BYTES:
-        print(
-            f'dashboard: browser daemon socket path exceeds {_cb_slots.MAX_SOCKET_BYTES} bytes: {sock}',
-            file=sys.stderr, flush=True,
-        )
-        return None
+        err = f'browser daemon socket path exceeds {_cb_slots.MAX_SOCKET_BYTES} bytes: {sock}'
+        print(f'dashboard: {err}', file=sys.stderr, flush=True)
+        return None, err
     try:
         _cb_slots.ensure_private_dir(Path(rt_dir))
         _cb_slots.check_private_socket(Path(sock))
     except OSError as exc:
-        print(f'dashboard: unsafe browser runtime path {rt_dir}: {exc}', file=sys.stderr, flush=True)
-        return None
+        err = f'unsafe browser runtime path {rt_dir}: {exc}'
+        print(f'dashboard: {err}', file=sys.stderr, flush=True)
+        return None, err
     cmd = [py, '-B', script, '--runtime-dir', rt_dir]
     profiles = (env.get('CB_BROWSER_PROFILES_DIR') or '').strip()
     if profiles:
@@ -149,38 +150,56 @@ def _ensure_local_daemon(sock_path=None, *, daemon_script=None, popen=subprocess
         finally:
             os.close(fd)
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f'dashboard: could not start browser daemon: {exc}', file=sys.stderr, flush=True)
-        return None
+        err = f'could not start browser daemon: {exc}'
+        print(f'dashboard: {err}', file=sys.stderr, flush=True)
+        return None, err
     deadline = time.monotonic() + _START_TIMEOUT
     while time.monotonic() < deadline:
         if _daemon_healthy(sock):
-            return sock
+            return sock, ''
         time.sleep(0.05)
-    print(f'dashboard: browser daemon did not become ready at {sock} (see {log_path})', file=sys.stderr, flush=True)
-    return None
+    err = f'browser daemon did not become ready at {sock} (see {log_path})'
+    print(f'dashboard: {err}', file=sys.stderr, flush=True)
+    return None, err
 
 
-def reserve_local_browser(session_id, repo, tmux_socket='', *, sock_path=None):
-    """Reserve a fixed loopback browser endpoint on this host without launching Chromium."""
+def _ensure_local_daemon(sock_path=None, *, daemon_script=None, popen=subprocess.Popen, scope_check=None):
+    sock, _ = _ensure_local_daemon_detail(
+        sock_path, daemon_script=daemon_script, popen=popen, scope_check=scope_check,
+    )
+    return sock
+
+
+def reserve_local_browser_detail(session_id, repo, tmux_socket='', *, sock_path=None):
+    """Reserve a fixed loopback browser endpoint on this host; returns (status_dict, '') or (None, reason)."""
     sock = sock_path or browser_control_socket()
     if not _daemon_healthy(sock):
-        sock = _ensure_local_daemon(sock)
+        sock, err = _ensure_local_daemon_detail(sock)
         if not sock:
-            return None
+            return None, err
     try:
         status, data = _unix_request(
             sock, 'POST', '/reserve',
             {'sessionId': session_id, 'repo': repo or 'default', 'tmuxSocket': tmux_socket or ''},
         )
     except (OSError, ValueError, http.client.HTTPException) as exc:
+        err = f'browser reserve failed: {exc}'
         print(f'dashboard: browser reserve failed for {session_id}: {exc}', file=sys.stderr, flush=True)
-        return None
+        return None, err
     url = valid_browser_url(data.get('cdpUrl')) if status == 200 else None
-    if not url:
-        err = data.get('error') or f'HTTP {status}'
-        print(f'dashboard: browser reserve failed for {session_id}: {err}', file=sys.stderr, flush=True)
-        return None
-    return url
+    port = data.get('port') if isinstance(data, dict) else None
+    if not url or not isinstance(port, int) or isinstance(port, bool) or port <= 0:
+        detail = data.get('error') or f'HTTP {status}'
+        err = f'browser reserve failed: {detail}'
+        print(f'dashboard: browser reserve failed for {session_id}: {detail}', file=sys.stderr, flush=True)
+        return None, err
+    return data, ''
+
+
+def reserve_local_browser(session_id, repo, tmux_socket='', *, sock_path=None):
+    """Reserve a fixed loopback browser endpoint on this host without launching Chromium."""
+    data, _ = reserve_local_browser_detail(session_id, repo, tmux_socket=tmux_socket, sock_path=sock_path)
+    return valid_browser_url(data.get('cdpUrl')) if data else None
 
 
 def resolve_local_browser(session_id, *, sock_path=None):
