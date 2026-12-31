@@ -6,6 +6,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ghorigin.sh"
 
 # The fixture with a GitHub origin and ci.yml chosen for the cards. $STUB/cc.json is what GitHub holds: runs, by id from
 # 501, the branches deleted and the runs cancelled. Its next field is what a run started next ends as (status and
@@ -13,14 +14,8 @@
 # branch deletions it refuses first. A run is listed under the commit its branch had.
 ccsetup() { # <issues json> [jq filter of the control record]
   setup "$1"
-  git -C "$R" remote set-url origin https://github.com/o/r.git
+  ghorigin
   echo PUBLIC > "$STUB/visibility"
-  # Git reaches the fixture's origin in place of GitHub; the remote's URL stays GitHub's.
-  real=$(PATH=${PATH#"$STUB:"} command -v git)
-  printf '#!/usr/bin/env bash\na=()\nfor x; do case $x in https://github.com/o/r.git) x=%q ;; esac; a+=("$x"); done\n' "$T/$CASE/origin" > "$STUB/git"
-  printf 'case " $* " in *" fetch "* | *" ls-remote "* | *" push "*) for i in "${!a[@]}"; do [ "${a[i]}" != origin ] || a[i]=%q; done ;; esac\nexec %q "${a[@]}"\n' \
-    "$T/$CASE/origin" "$real" >> "$STUB/git"
-  chmod +x "$STUB/git"
   ctlset '.cardChecksWorkflow = ".github/workflows/ci.yml"'" | ${2:-.}"
   echo '{"runs": [], "deleted": [], "cancelled": [], "fail": 0, "keep": 0, "next": {"status": "completed", "conclusion": "success"}}' > "$STUB/cc.json"
   mv "$STUB/gh" "$STUB/gh.fixture"

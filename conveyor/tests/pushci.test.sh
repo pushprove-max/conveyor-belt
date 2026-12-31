@@ -161,7 +161,7 @@ t_pushciskipanyway() {
   [ "$rc" = 1 ] && grep -qF 'remote CI on' <<<"$out" || fail "release --anyway bypassed red CI: rc=$rc $out"
   # release-run skip bypasses both local suite and remote CI and records skipped.ci=true.
   out=$(loop release-run skip 1.1.0 --by owner 2>&1) || fail "release-run skip failed on red CI: $out"
-  grep -qF 'without the test suite or remote CI checks' <<<"$out" \
+  grep -qF 'without the test suite, remote CI checks or the deployment test' <<<"$out" \
     && [ "$(jq -r '.skipped.ci' "$T/$CASE/cards/release/run.json")" = true ] \
     || fail "release-run skip did not disclose/record skipped.ci: $out $(cat "$T/$CASE/cards/release/run.json")"
 }

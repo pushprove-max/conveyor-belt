@@ -2009,10 +2009,11 @@ GitHub and releases:
   head of `main` and `main` did not move after it, else `release-prep`, then `release` when the suite passes.
   `release-run prep <version>` is its **Draft notes** and **Run suite**: `release-prep` alone, which releases nothing.
   `release-run anyway <version> --by <who>` is its **Release anyway**: `release --anyway` alone.
-  `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite and no remote CI checks
+  `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite, no remote CI checks and no deployment test
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
-  stops the run only when the run is of that version.
+  stops the run only when the run is of that version. Both cancel the run's deployment test on GitHub, and exit with 3
+  when the release is stopped but GitHub did not cancel that test.
   `release-run stop <since>` is the **Stop** of a run that an older version of Conveyor left waiting for its notes card. It ends only the wait of the run
   that started at `<since>`. If that run has started again, it stops nothing.
   `release-run atonce` prints the most test files a parallel suite runs at once on the machine it runs on.
@@ -2122,7 +2123,8 @@ Admin-only control actions for GitHub checks:
 - `control card-checks wait <1-20>` sets how many cards wait on checks at once (default 3).
 - `control card-checks repair <on|off>` turns automatic check repair on or off (default on).
 - `control deploy-checks workflow <path|clear>` sets or clears the deployment test workflow path under
-  `.github/workflows/`.
+  `.github/workflows/`. When it is set, a release goes out only after that workflow passes on its commit
+  ([The deployment test](releases.md#the-deployment-test)).
 - `control push-checks <name>...` or `control push-checks clear` sets or clears the checks to wait for after a push.
   When set, this list replaces `push.ci` from `.conveyor/project.json`.
 

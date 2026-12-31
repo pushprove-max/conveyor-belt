@@ -647,7 +647,8 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
             "data": {"records": [
                 {"repo": g(r, "repo"), "url": g(r, "repoUrl"), "release": g(r, "snap", "release"),
                  "suites": g(r, "snap", "suites"), "suiteMachine": g(r, "snap", "control", "suiteMachine"),
-                 "suiteMode": g(r, "snap", "control", "suiteMode"), "remoteCi": _remote_ci_of(r)}
+                 "suiteMode": g(r, "snap", "control", "suiteMode"), "remoteCi": _remote_ci_of(r),
+                 "deployWorkflow": g(r, "snap", "control", "deployChecksWorkflow")}
                 for r in records
             ]},
         },

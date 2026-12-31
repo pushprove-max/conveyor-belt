@@ -222,6 +222,7 @@
 .release-tools summary { list-style: none; max-width: 100%; }
 .release-tools summary::-webkit-details-marker { display: none; }
 .rows.release-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.rows.release-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .release-steps .section-head { order: -2; justify-content: space-between; font-weight: 700; font-size: 13.5px; }
 .release-steps .row-meta { margin: 0; }
 .release-steps .segbar { height: 6px; gap: 0; border-radius: 99px; }

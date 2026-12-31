@@ -1561,6 +1561,8 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/cardlist.sh`: the list of the test files and cases that a card's run is given.
 - `lib/cardchecks.sh`: the run of a card's change on GitHub after its tests, when `cardChecksWorkflow` is set in the
   control record.
+- `lib/reldeploy.sh`: the deployment test of a release on GitHub, when `deployChecksWorkflow` is set in the control
+  record.
 
 While a card's tests run, the card shows how many test cases have run. A test command gives the count when it
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in

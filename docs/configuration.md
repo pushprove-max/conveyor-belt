@@ -3072,6 +3072,7 @@ You can also store GitHub checks choices in the control record (admin only; pres
 - `cardChecksWait`: how many cards wait on checks at once, from 1 to 20 (default `3`).
 - `cardChecksRepair`: whether automatic repair of failed checks is on (default `true`).
 - `deployChecksWorkflow`: workflow path under `.github/workflows/` for pre-release deployment tests (`null` by default).
+  A release waits for it to pass ([The deployment test](releases.md#the-deployment-test)).
 - `pushChecks`: list of check names to wait for after a push (empty by default). When non-empty, Conveyor uses this list
   in place of `push.ci`. When empty, `push.ci` works as before.
 

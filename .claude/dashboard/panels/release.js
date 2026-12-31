@@ -2,7 +2,7 @@
 // Release: one card for each project that releases with Conveyor (main holds docs/releases/: the snapshot's
 // release.releases); the others are left out. Its part: {records: [{repo, url, release, suites}]}, the snapshot's
 // release and suites of each record, url its repository's address. The version box and Diff Scan warnings precede
-// three steps: notes and changes, suite, and release. Each run button acts on a
+// three steps: notes and changes, suite, and release, with the deployment test before release when one is set. Each run button acts on a
 // second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
 // <version>`: release-prep alone, which, when the version has no notes, writes a notes draft to the state folder, then
 // runs the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
@@ -222,7 +222,7 @@
     return { issue, title: s || String(subject || '') };
   }
 
-  // Which step a reason a run printed belongs to: the notes, the suite, else the release.
+  // Which step a reason a run printed belongs to: the notes (0), the suite (1), the deployment test (3), else the release (2).
   function stepOf(reason, run, files) {
     if (/^the whole suite (?:failed|did not pass) on\b/i.test(reason)) return null;
     // reljudge and release print each test again. The file rows already hold these cases.
@@ -230,6 +230,7 @@
       || tests.some(({ name, output }) => reason.startsWith(name + ':') || (output && reason === 'failed: ' + output)))) return null;
     if (/^(?:failed files:|FAIL \[)|: rerun |so it blocks the release/i.test(reason)
       || files.some(({ file }) => reason.startsWith('failed: ' + file))) return files.length ? null : 1;
+    if (/^the deployment test\b/i.test(reason)) return 3;
     if (/^refused before the suite; remote CI\b/i.test(reason)) return 1;
     if (/^remote CI\b/i.test(reason)) return run.step === 'release-prep' ? 1 : 2;
     if (/docs\/releases\/|notes/i.test(reason)) return 0;
@@ -273,7 +274,9 @@
   // checkout (relsuite()), which a pass reused whole ends with no test run; once its suite ended (the record's
   // suiteResult), it posts the result and ends. release fetches and checks main, and makes the release with the suite it
   // kept or once its own suite ends.
+  const inDeploy = (run) => !!run.deploy && run.deploy.status === 'running'; // of an open run: it is past its suite
   function openSaid(run, m, named) {
+    if (inDeploy(run)) return { said: 'waits for the deployment test', chip: 'Deployment test' };
     if (run.step !== 'release-prep') return { said: 'checks main and makes the release', chip: 'Release under way' };
     if (run.suiteResult === 'passed' || run.suiteResult === 'failed') return { said: `ends its run: the suite ${run.suiteResult}`, chip: run.suiteResult === 'failed' ? 'Suite failed' : 'Suite passed' };
     if (named) return { said: 'sets up the suite', chip: 'Setting up the suite' };
@@ -353,7 +356,7 @@
     // or status post), in progress while the suite or coverage map runs, done when the suite passed with no map running,
     // else to do (drafting notes, checking main, setting up the suite).
     const openSuiteState = !going ? null : (mapFailed || (!mapping && run.suiteResult === 'failed')) ? 'failed'
-      : mapping || suite ? 'now' : run.suiteResult === 'passed' ? 'done' : 'todo';
+      : mapping || suite ? 'now' : run.suiteResult === 'passed' || inDeploy(run) ? 'done' : 'todo';
     // A release made with no suite run (`release-run skip`, its record's skipped) ran no suite, and a full test run that
     // is green later is not its suite: step 2 says Not run.
     const skipped = !!(cur && cur.ended !== null && cur.skipped && typeof cur.skipped === 'object');
@@ -405,11 +408,11 @@
     return `${bad} ${bad === 1 ? 'failure' : 'failures'}`;
   }
 
-  function step(ctx, name, { state, label }, line, ...more) {
+  function step(ctx, name, { state, label, n = 3 }, line, ...more) {
     const h = ctx.h, li = h('li', 'row section-box'), head = h('div', 'section-head');
     li.dataset.step = name.toLowerCase().replace(/\s+/g, '-');
     li.dataset.state = state;
-    const title = { 'Release notes': '1. Release notes', 'Full suite': '2. Full test suite', Release: '3. Release' };
+    const title = { 'Release notes': '1. Release notes', 'Full suite': '2. Full test suite', 'Deployment test': '3. Deployment test', Release: `${n}. Release` };
     const [status, tone] = STATUS[state];
     head.append(h('span', 'step-name', title[name]), ctx.chip(label || status, tone));
     const text = typeof line === 'string' ? h('span', null, line) : line;
@@ -620,7 +623,7 @@
       info.append(sk);
     }
     // Each reason of the last run that ended, under its step, only when that run was of the version in the field.
-    const why = [[], [], []];
+    const why = [[], [], [], []];
     const files = [...data.failed, ...data.flaky];
     if (run && run.ended !== null && run.version === v) list(run.reasons).forEach((r) => {
       const index = stepOf(String(r), run, files);
@@ -675,17 +678,19 @@
       ? why[1].find((r) => /^refused before the suite; remote CI\b/i.test(String(r))) || '' : '';
     const ciPrepKind = /remote CI .*is red:/i.test(ciPrep) ? 'red' : /remote CI .*is pending:/i.test(ciPrep) ? 'pending' : '';
     const go = h('div', 'release-go');
-    let s2;
+    const dep = ACTIONS.deployOf(s.cur);
+    let s2, depStop = null; // depStop: Stop, in the step Deployment test while that test runs
     if (s.going && s.suite && ACTIONS.isActions(run)) {
       const ar = ACTIONS.runParts(h, ctx, run, { repo: rec.repo, version: v }, send);
       s2 = step(ctx, 'Full suite', { state: s.openSuiteState }, ar.line, ...ar.extra);
     } else if (s.going) {
       const line = h('span', null, s.mapping ? `${s.mapFailed ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
-        : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `${run.step} of ${run.version} ${s.doing.said} · `);
+        : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · `
+        : dep && dep.running ? `${s.openSuiteState === 'failed' ? 'Failed' : 'Passed'} on ${short(run.sha)} · ` : `${run.step} of ${run.version} ${s.doing.said} · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
-      const stop = h('button', 'btn', 'Stop');
+      const stop = h('button', dep && dep.running ? 'btn btn-final' : 'btn', 'Stop');
       stop.type = 'button'; stop.dataset.act = 'release-stop'; stop.dataset.focus = `release:${rec.repo}:stop`;
-      stop.title = 'End this run\'s processes. Nothing else of Conveyor stops.';
+      stop.title = inDeploy(run) ? 'Cancel the deployment test on GitHub and end this release run.' : 'End this run\'s processes. Nothing else of Conveyor stops.';
       const moved = s.suite && run.moved === true ? h('p', 'warn-note', 'Main moved while the suite runs: a card landed, so the suite does not test the new main.') : null;
       const lines = machineLines(h, ctx, run, false);
       const stopBox = h('div', 'release-stop');
@@ -696,7 +701,9 @@
         other.dataset.figure = 'stop-other';
         stopBox.append(other);
       }
-      go.append(ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, rec.repo, ['stop', String(run.version)], 'The run is stopped.', { btn: stop, focus: stop.dataset.focus })));
+      const stopTwice = ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, rec.repo, ['stop', String(run.version)], 'The run is stopped.', { btn: stop, focus: stop.dataset.focus }));
+      if (dep && dep.running) depStop = stopTwice;
+      else go.append(stopTwice);
       if (lines.length) {
         const sl = h('span', 'board-from', run.machine.kind === 'devbox' ? 'Stops the run on the devbox and gives the box back.' : 'Stops the run on the box.');
         sl.dataset.figure = 'stop-line';
@@ -770,21 +777,28 @@
       p.dataset.kind = 'full test';
       s2.append(p, ...counts(ctx, full, true));
     }
-    // 3. The tag and the GitHub release.
+    // 3. The deployment test, of a project with a workflow chosen for it or a run that made one; Release is then step 4.
+    const depSt = ACTIONS.deployState(dep, { why: why[3], moved: s.moved, skipped: s.skipped });
+    let sd = null;
+    if (dep || rec.deployWorkflow || why[3].length) {
+      const dp = ACTIONS.deployParts(h, ctx, dep, rec.deployWorkflow, depSt, reasonsList(h, why[3], repoUrl), depStop);
+      sd = step(ctx, 'Deployment test', depSt, dp.line, ...dp.extra);
+    }
+    // The tag and the GitHub release.
     const relDone = releasedAlready(m, s, v);
     const relFailed = !relDone && why[2].length > 0 && run.step === 'release';  // why holds reasons only of an ended run of v
     const waits = waitsOf(v, m, s, run, notes, green);
     const ciPending = !relDone && !!(ci && ci.mode === 'on' && ci.state === 'pending');
     const ciStrip3 = !relDone && ci && ci.mode !== 'unconfigured' ? ciView.remoteCiStrip(rec, { context: 'release' }) : null;
-    const state = relDone ? 'done' : relFailed ? 'failed' : ciPending ? 'now' : waits ? 'waiting' : 'ready';
+    const state = relDone ? 'done' : relFailed ? 'failed' : depSt.block ? 'waiting' : ciPending ? 'now' : waits ? 'waiting' : 'ready';
     const actFail = !!(s.failed && ACTIONS.isActions(s.cur) && !relDone && VERSION.test(v) && notes && !s.going && !s.closing);
-    const s3Label = state === 'waiting' && s.failed && notes && !actFail ? 'Waits for step 2' : ciPending && !relFailed ? 'Waiting on checks' : '';
-    const s3 = step(ctx, 'Release', { state, label: s3Label },
+    const s3Label = state === 'waiting' && s.failed && notes && !actFail ? 'Waits for step 2' : state === 'now' ? 'Waiting on checks' : '';
+    const s3 = step(ctx, 'Release', { state, label: s3Label, n: sd ? 4 : 3 },
       relDone ? `v${v} is tagged and on GitHub`
         : summary ? ctx.text.fill(h('span'), `Creates the tag v${v} and publishes the notes.`)
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
       ciPending ? ciView.releaseCiNote(ci, 'candidate-pending') : null, ciStrip3,
-      waits && !relDone && (!summary || !notes || actFail || s.going || s.closing) ? h('p', 'row-meta', `Blocked: ${actFail && ACTIONS.sha7(s.cur.sha) ? `the suite failed on ${ACTIONS.sha7(s.cur.sha)}` : waits}`) : null, reasonsList(h, why[2], repoUrl));
+      depSt.block && !relDone ? h('p', 'row-meta', `Blocked: ${depSt.block}`) : waits && !relDone && (!summary || !notes || actFail || s.going || s.closing) ? h('p', 'row-meta', `Blocked: ${actFail && ACTIONS.sha7(s.cur.sha) ? `the suite failed on ${ACTIONS.sha7(s.cur.sha)}` : waits}`) : null, reasonsList(h, why[2], repoUrl));
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
     if (notes && s.passed) {
@@ -802,8 +816,8 @@
     }
     const actions = h('div', 'release-tools');
     if (!summary || actFail) s3.append(actions);
-    const steps = h('ol', 'rows release-steps');
-    steps.append(s1, s2, s3);
+    const steps = h('ol', sd ? 'rows release-steps release-four' : 'rows release-steps');
+    steps.append(...[s1, s2, sd, s3].filter(Boolean));
     // The run button (its label follows the state) sends release-run prep
     // <version>, which releases nothing; Release <version> sends release-run <version> (the green suite run, or the
     // suite first, then the tag and the GitHub release). A failed suite shows the overrides alone.
@@ -849,7 +863,7 @@
     }
     if (anywayOf(s, m.head, notes, v)) {
       const c = s.cur, files = c.files && typeof c.files === 'object' ? list(c.files.failed).map(String) : [], named = list(c.cases).map(String);
-      const ask = `Click again: release ${v} over this failed suite, with no new run. ${files.length ? `Failed files: ${files.join(', ')}. ` : ''}`
+      const ask = `Click again: release ${v} over this failed suite, with no new suite run. ${rec.deployWorkflow ? 'The deployment test must still pass: it runs on GitHub first, unless it passed on this commit. ' : ''}${files.length ? `Failed files: ${files.join(', ')}. ` : ''}`
         + `${named.length ? `Failed cases: ${named.join(', ')}.` : 'The run named no failed case.'}`;
       for (const parent of summary ? [go] : [go, actions]) {
         const any = h('button', 'btn', 'Release anyway');
@@ -867,13 +881,13 @@
       skip.type = 'button'; skip.dataset.act = 'release-skip'; skip.dataset.focus = `release:${rec.repo}:skip`; skip.dataset.arm = `release-skip:${rec.repo}:${sv}`;
       skip.disabled = !!sk.why || out.has(rec.repo);
       skip.title = sk.why ? `Release without tests ${sk.why}.`
-        : `Make the tag v${sv} and the GitHub release with no test suite run and no remote checks. The release says who released it without the suite or remote checks.`;
+        : `Make the tag v${sv} and the GitHub release with no test suite run, no remote checks and no deployment test. The release says who released it without them.`;
       ctx.twice(skip, 'final', `Release ${sv} without tests: click again`, () => {
         if (!sk.why && !out.has(rec.repo)) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`, { btn: skip, focus: skip.dataset.focus });
       });
       const box = h('div', 'release-skip');
       box.append(skip);
-      const skipNote = h('span', 'section-sub release-skip-note', 'Release without tests skips both the local full suite and remote checks.');
+      const skipNote = h('span', 'section-sub release-skip-note', 'Release without tests skips the local full suite, remote checks and the deployment test.');
       if (summary) go.append(box, skipNote);
       else { actions.append(box); s3.append(skipNote); }
     }

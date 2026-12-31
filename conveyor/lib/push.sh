@@ -1292,9 +1292,10 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
   echo "conveyor: release-prep: the landing pull request #$n holds $count landed commits that $BRANCH on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again" >&2
   return 2
 }
-# The release hold (issue 1076): from the start of release-prep to the end of release, a release run holds RELHOLD
-# alone (relhold()), and while it does no card lands on main (land(), lib/claim.sh) and nothing is pushed (push(),
-# idlemerge()), so main does not move under the run's suite. A landing or a push holds RELLANDING shared for as long
+# The release hold (issue 1076): from the start of release-prep to the end of release, but for the wait on the
+# deployment test (reldeploy(), lib/reldeploy.sh), a release run holds RELHOLD alone (relhold()), and while it does no
+# card lands on main (land(), lib/claim.sh) and nothing is pushed (push(), idlemerge()), so main does not move under the
+# run's suite. A landing or a push holds RELLANDING shared for as long
 # as it runs (holdtake(), with no wait), and the run, once it holds RELHOLD, takes RELLANDING alone too, so it starts
 # only once the landings and pushes under way have ended; none starts after RELHOLD is taken, so a busy belt does not
 # keep the run waiting. Each process of the run keeps the hold it inherited, and the run's end and a stop end them
@@ -1310,16 +1311,25 @@ RELLANDING=${STATE%/*}/release.landing
 # pylib/snapshot/assemble.py), as the run's record names the release before (relstart() writes it after the wait).
 # Written after the hold, a snapshot between the two read the hold held and the last run's version. Both callers
 # hold the release lock here (rellock(), releasego()), so no other run writes the file or holds the hold meanwhile.
+# RELHOLDFDS: the descriptors of the two, "<RELHOLD's> <RELLANDING's>", which release-run gives its commands in
+# CONVEYOR_RELEASE_HOLD_FDS. They are one open file in every process of the run, so relholdlet() lets both go for the
+# whole run (the wait on the deployment test, lib/reldeploy.sh), and relholdtake() takes them again for all of it.
+RELHOLDFDS=''
 relhold() { # <command name> <version>
   local h l
-  if [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ]; then unset CONVEYOR_RELEASE_HOLD; return 0; fi
+  if [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ]; then RELHOLDFDS=${CONVEYOR_RELEASE_HOLD_FDS:-}; unset CONVEYOR_RELEASE_HOLD CONVEYOR_RELEASE_HOLD_FDS; return 0; fi
   { exec {h}>>"$RELHOLD" {l}>>"$RELLANDING"; } 2>/dev/null || { echo "conveyor: $1: the release hold could not be made; nothing run" >&2; return 1; }
   printf '%s\n' "$2" > "$RELHOLD" 2>/dev/null || :
-  flock -x "$h" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
-  flock -n -x "$l" && return 0
-  echo "conveyor: $1: a card lands on $BRANCH, or a push runs: the run starts once it ends"
-  flock -x "$l" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
+  RELHOLDFDS="$h $l"
+  relholdtake "$1" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
 }
+relholdtake() { # <command name>
+  flock -x "${RELHOLDFDS% *}" || return 1
+  flock -n -x "${RELHOLDFDS#* }" && return 0
+  echo "conveyor: $1: a card lands on $BRANCH, or a push runs: the run starts once it ends"
+  flock -x "${RELHOLDFDS#* }"
+}
+relholdlet() { flock -u "${RELHOLDFDS#* }" && flock -u "${RELHOLDFDS% *}"; }
 # Wait outside the records lock. The fix runner needs that lock to land its own checked branch.
 landturn() { # <arguments of land>
   local fd

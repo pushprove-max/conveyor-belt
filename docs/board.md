@@ -4676,7 +4676,8 @@ notes, Setting up the suite while `release-prep` sets up the machine of its suit
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
 notes card, Released, Notes missing, Suite not run, Ready to release.
 
-Below the version box and any Diff Scan warnings, three numbered steps each have a status chip.
+Below the version box and any Diff Scan warnings, three numbered steps each have a status chip. A project with a
+[deployment test](releases.md#the-deployment-test) has four: **Deployment test** is step 3, and **Release** is step 4.
 
 1. **Release notes** has **Preview & Edit Notes** when notes exist and **Show N changes** when there are changes.
    The step shows the notes draft `<version>.md` in the state folder, "drafted", or
@@ -4712,7 +4713,13 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, Step 3 shows
    the **Remote checks** strip for the candidate commit, including an identical-tree landing parent match on a merge
    commit. Running or failed remote checks refuse the release with a run or commit checks link. **Release without
-   tests** skips both the local full suite and remote checks.
+   tests** skips the local full suite, remote checks and the deployment test.
+
+The step **Deployment test** shows the workflow, the commit, the time it takes, the GitHub run and the jobs done.
+**Open on GitHub** opens that run. While the test runs, **Stop** cancels it on GitHub and ends the release run. After a
+failure, the step names the job and the step that failed. **Release** then says that the test blocks it, and the next
+release of that commit runs the test again. When the suite failed, the second click of **Release anyway** says that the
+deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**
@@ -4832,7 +4839,7 @@ found no warnings, when the scan failed or when the project has no release tag.
   Release anyway and Release without tests, below, also start a release.
 - **Release without tests** sits in step 3 beside **Release** (and in the version box after a failed suite). It acts
   on the version of the last release run while that run is not released. Otherwise it acts on the version in the box.
-  It skips both the local full suite and remote checks, and a line below it says so. It does not show when that version
+  It skips the local full suite, remote checks and the deployment test, and a line below it says so. It does not show when that version
   is not higher than the newest tag, or when it is the version of the last release run and that run is released. It is
   off while its request is sent, while the release step of that version runs, and while the last run still gives back
   its box. The first click reads `Release <version> without tests: click again`. A second click within 5 seconds runs

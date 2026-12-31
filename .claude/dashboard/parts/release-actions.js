@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// GitHub Actions release suite rendering for panels/release.js (step 2 running and failed states).
+// GitHub Actions release suite rendering for panels/release.js (step 2 running and failed states), and the step
+// Deployment test.
 // Loaded before panels/release.js (panels/index.js).
 (() => {
   'use strict';
@@ -98,6 +99,60 @@
     return { line, extra: [count, bar, ul, tools].filter(Boolean) };
   }
 
+  // The deployment test of a release run (run.deploy, lib/reldeploy.sh) as data; null when the run has none. One that
+  // still says running on a run that ended was left by a killed release: its result is not known.
+  const DEPLOY_SAID = { failed: 'Failed', cancelled: 'Cancelled', 'timed out': 'Timed out', unverified: 'Not verified' };
+  const fileOf = (path) => String(path || '').split('/').pop();
+  function deployOf(run) {
+    const d = run && run.deploy;
+    if (!d || typeof d !== 'object') return null;
+    const running = d.status === 'running' && run.ended === null;
+    const label = DEPLOY_SAID[d.status] || 'Not known';
+    const started = num(d.startedAt) ? d.startedAt * 1000 : NaN, of = int0(d.of), done = int0(d.done);
+    return {
+      status: d.status, running, label, workflow: fileOf(d.workflow), sha: sha7(d.sha), runId: String(d.runId || ''), url: d.url,
+      started, secs: Math.max(0, (Date.parse(d.ended) - started) / 1000), of, done, job: String(d.job || ''), step: String(d.step || ''),
+    };
+  }
+  // The step Deployment test as data: its state and label (release.js STATUS), what it says when no run of the test is
+  // recorded, and block: why Release waits, '' when the test does not hold it. d: deployOf(); why: the reasons of the
+  // ended run about the test; moved: main moved since the run; skipped: a release made without tests.
+  function deployState(d, { why, moved, skipped }) {
+    if (d && d.running) return { state: 'now', label: '', none: '', block: 'the deployment test is running' };
+    if (d && d.status === 'passed') {
+      return moved ? { state: 'todo', label: '', none: '', block: '' } : { state: 'done', label: 'Passed', none: '', block: '' };
+    }
+    if (d || why.length) {
+      const said = d ? { failed: 'failed', cancelled: 'was cancelled', 'timed out': 'timed out' }[d.status] || 'has no result that counts' : 'did not start';
+      return { state: 'failed', label: d ? d.label : '', none: 'did not start', block: `the deployment test ${said}${d && d.sha ? ` on ${d.sha}` : ''}. The next release runs it again` };
+    }
+    return { state: 'todo', label: '', none: skipped ? 'not run' : 'runs after the suite', block: '' };
+  }
+  // Its drawn parts, as the approved mockup has them: the line, then the jobs with a bar, where it failed, the reasons,
+  // and the buttons. stop: the panel's Stop while the test runs, else null.
+  function deployParts(h, ctx, d, workflow, st, reasons, stop) {
+    const line = ctx.text.fill(h('span'), `${d ? d.workflow : fileOf(workflow) || 'The workflow'} · ${d ? `${d.running ? 'running on ' : ''}${d.sha}` : st.none}`);
+    line.dataset.figure = 'deploy';
+    if (!d) return { line, extra: [reasons] };
+    if (d.running && num(d.started)) line.append(' · ', ctx.since(new Date(d.started).toISOString(), ' so far'));
+    else if (num(d.secs)) line.append(` · ${ctx.dur(d.secs)}`);
+    if (d.runId) line.append(` · run ${d.runId}`);
+    const count = d.of ? h('strong', 'num', `${d.done} of ${d.of} jobs`) : null;
+    const bar = d.running && d.of ? progressBar(h, (d.done / d.of) * 100, 'var(--accent)') : null;
+    const at = d.job ? h(d.running ? 'p' : 'ul', d.running ? 'row-meta' : 'release-reasons') : null;
+    if (at) {
+      const said = d.running ? ` runs${d.step ? ` "${d.step}"` : ''}` : ` ${d.status === 'failed' ? 'failed' : 'stopped'}${d.step ? ` at "${d.step}"` : ''}`;
+      const box = d.running ? at : h('li');
+      box.append(h('code', 'why-code', d.job), said);
+      if (box !== at) at.append(box);
+    }
+    const tools = h('div', 'release-tools'), gh = openLink(h, d.url);
+    if (gh) tools.append(gh);
+    if (stop) tools.append(stop);
+    // A failed job with its step says all that the reason of the refusal says.
+    return { line, extra: [count, bar, at, d.status === 'failed' && at ? null : reasons, tools.childElementCount ? tools : null] };
+  }
+
   function startFb(ctx, repo, args, opts, onRetry) {
     const af = window.ACT_FEEDBACK;
     if (!af) return null;
@@ -114,5 +169,5 @@
     return handle ? { handle, done } : null;
   }
 
-  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, sha7, startFb }));
+  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, deployOf, deployState, deployParts, sha7, startFb }));
 })();

@@ -2,7 +2,8 @@
 # `conveyor.sh release-prep <version>` and `conveyor.sh release <version>`: a release, made on the build machine
 # (docs/releases.md, Making a release). Only the owner decides a release: the Foreman runs `release` only after the
 # owner says yes in chat. One run of either at a time per project ($CARDS/release/lock). While either runs, and through
-# the whole run release-run starts, no card lands on main and nothing is pushed (the release hold, relhold(), lib/push.sh).
+# the whole run release-run starts, no card lands on main and nothing is pushed (the release hold, relhold(), lib/push.sh),
+# but for the wait on the deployment test.
 # release-prep runs the pack's whole suite (test.full) on the remote's head of the default branch, in a worktree of
 # that commit alone ($CARDS/release/wt), on the machine the control record's suiteMachine names (lib/suitehost.sh), and posts the result on that commit as the commit status
 # conveyor/release-suite: success when the suite passed, failure when it did not. The whole-suite runs share one
@@ -43,6 +44,8 @@
 #   failure. It prints the failed files and cases, and the GitHub release's body is the notes with a "Known test
 #   failures" section that says the release went out over a failed suite by <who> and lists them; the record's anyway
 #   says the same ({by, sha, files, cases}); and the commit tracks both .claude-plugin/plugin.json and marketplace.json (a Claude Code plugin, with an entry for it there) or neither (a project that is not a plugin).
+# With a workflow chosen (control deploy-checks), the deployment test then passes on that commit on GitHub (reldeploy(),
+# lib/reldeploy.sh), with --anyway too; the record's deploy says how it goes.
 # Then: a commit (made only when one of them changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha, and writes the notes saved in the state folder as docs/releases/<version>.md (not a plugin: only those notes and the coverage map), with the files the pack's release.versionCommand changed (lib/relversion.sh); the annotated tag
 # v<version> is made on it, or on the commit released when nothing changed; a second commit, a plugin's only, sets the entry's sha to that
 # tagged commit, since a commit cannot hold its own id. The branch and the tag are pushed together (--atomic: if the
@@ -101,7 +104,7 @@
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1 # TACARDS and testpick() for the idle merge's queue check (idlequeue(), lib/push.sh)
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relprivacy.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/reldeploy.sh" && . "$HERE/lib/relprivacy.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -826,7 +829,7 @@ release() { # <version>
   relprivacy_report "$last"
   [ ${#passed[@]} = 0 ] || echo "conveyor: release: the privacy check passes over its hits in ${passed[*]}, on $REMOTE/$BRANCH, by $RELBY"
   # The suite last: it takes the longest, and a refusal above needs none of it. release-run skip runs none, and posts no status.
-  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite or remote CI checks on ${sha:0:12}, by $RELBY"
+  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite, remote CI checks or the deployment test on ${sha:0:12}, by $RELBY"
   elif [ -n "$red" ]; then
     # No suite runs and no status is posted: conveyor/release-suite stays the failure release-prep posted.
     echo "conveyor: release: $v goes out over the failed suite on ${sha:0:12}, by $RELBY; $(jq -r '"failed files: \(if .files == [] then "none named" else .files | join(", ") end); failed cases: \(if .cases == [] then "none named" else .cases | join(", ") end)"' <<<"$red")"
@@ -839,6 +842,8 @@ release() { # <version>
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else cireleasepresuite "$sha" || return 1; relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
+  # The deployment test, whose wait lets cards land (lib/reldeploy.sh): before the last reads of what can change meanwhile.
+  reldeploy "$sha" "${at#"refs/remotes/$REMOTE/"}" || return 1
   [ "$pmode" = public ] || [ "$(privmode fresh)" != public ] || { echo "conveyor: release: refused, nothing tagged or released: after the suite, GitHub says the repository is public, or could not say, so the privacy check did not read its notes, tracked files and commits: run release $v again" >&2; return 1; } # Unchecked text goes out only when GitHub says the repo is private (privmode fresh).
   cireleasegate "$sha" "$pr" || return 1
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
@@ -885,7 +890,7 @@ release() { # <version>
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?
   [ -z "$body" ] || rm -f "$body"
   [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$known" ] || echo " and a $(sed -n '2s/^## //p' <<<"$known") section") as its body" >&2; return 1; }
-  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite or remote CI checks, by $RELBY}${RELAFTER:+; $RELAFTER}"
+  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite, remote CI checks or the deployment test, by $RELBY}${RELAFTER:+; $RELAFTER}"
 }
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
@@ -912,7 +917,7 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
     # The release hold, from before release-prep to the end of release (also between the two: a card landed there moved
     # main under the release); they inherit it.
     relhold release-run "$1" || exit 1
-    export CONVEYOR_RELEASE_HOLD=$RELHOLD
+    export CONVEYOR_RELEASE_HOLD=$RELHOLD CONVEYOR_RELEASE_HOLD_FDS=$RELHOLDFDS
     # release is told the commit release-prep's suite passed on, so a main that moved meanwhile is refused, never run
     # and released again without the owner's second press.
     if [ "${2:-}" = anyway ]; then bash "$HERE/conveyor.sh" release "$1" --anyway --by "$3"
