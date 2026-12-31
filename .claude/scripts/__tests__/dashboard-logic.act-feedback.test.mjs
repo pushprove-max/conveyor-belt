@@ -158,9 +158,7 @@ test('classifyPartial marks every failedKeys entry with the failure reason and u
     { total: 5, filed: 1, notFiled: 2, notSent: 2 }), '1 moved up, 4 not moved up');
 });
 
-// Bug it catches (#4645 slice 1): ACT_FEEDBACK dropped doneDetail/doneAction/doneDuration when a control disappeared,
-// skipped repainting the button on fail/lost without onDraw, or omitted summary when hasRows is false (Empty Trash).
-test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repaints summary+reason on fail without onDraw', () => {
+function makeFeedbackEnv(btnText = 'Empty Trash') {
   const makeEl = (tag, cls = '', text = '') => {
     const classes = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
     const attrs = new Map();
@@ -204,7 +202,7 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
     return el;
   };
   const parent = makeEl('div');
-  const btn = makeEl('button', 'btn', 'Empty Trash');
+  const btn = makeEl('button', 'btn', btnText);
   parent.children.push(btn);
   btn.parentElement = parent;
   const toasts = [];
@@ -230,6 +228,13 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: w });
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-dom.js', import.meta.url), 'utf8'), { window: w, document: doc });
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: w, document: doc });
+  return { w, parent, btn, toasts };
+}
+
+// Bug it catches (#4645 slice 1): ACT_FEEDBACK dropped doneDetail/doneAction/doneDuration when a control disappeared,
+// skipped repainting the button on fail/lost without onDraw, or omitted summary when hasRows is false (Empty Trash).
+test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repaints summary+reason on fail without onDraw', () => {
+  const { w, parent, btn, toasts } = makeFeedbackEnv('Empty Trash');
 
   // fail({ summary, reason }) repaints immediately with no onDraw callback.
   const fb1 = w.ACT_FEEDBACK.start({ key: 'k1', focus: 'k1', btn, items: ['a', 'b'], hasRows: false, running: 'Deleting', done: 'Deleted' });
@@ -251,4 +256,29 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
   assert.equal(t.action.label, 'Undo');
   assert.equal(t.action.run, undoFn);
   assert.equal(t.duration, 5000);
+});
+
+// Bug it catches (#4645 F1): showTarget() called st.onShow() twice (at lines 267 and 286), running showDock(true, 'all')
+// twice when clicking Show on a Needs you action toast.
+test('showTarget calls onShow exactly once when Show is clicked on a toast', () => {
+  const { w, btn, toasts } = makeFeedbackEnv('Retry');
+  let showCalls = 0;
+  w.ACT_FEEDBACK.start({
+    key: 'needs:retry:c1',
+    focus: 'needs:retry:c1',
+    btn,
+    page: 'Needs you',
+    running: 'Retrying',
+    done: 'Retried',
+    onShow: () => {
+      showCalls += 1;
+      btn.isConnected = true;
+    },
+  });
+  btn.isConnected = false;
+  w.ACT_FEEDBACK.refreshToasts();
+  const toast = toasts.at(-1);
+  assert.equal(typeof toast?.show, 'function', 'hidden action shows a toast with Show');
+  toast.show();
+  assert.equal(showCalls, 1, 'Show calls onShow only once');
 });

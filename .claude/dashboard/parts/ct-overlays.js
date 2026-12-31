@@ -220,7 +220,7 @@
     if (typeof opts.show === 'function') {
       const b = h('button', 'btn btn-quiet', 'Show');
       b.type = 'button';
-      b.addEventListener('click', () => opts.show());
+      b.addEventListener('click', (e) => { e.stopPropagation(); opts.show(); });
       el.append(b);
     }
     if (opts.action && typeof opts.action.run === 'function') {

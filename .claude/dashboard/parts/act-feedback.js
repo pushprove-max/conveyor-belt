@@ -321,15 +321,11 @@
         btn = findByFocus(st.focus);
       }
     }
-    if (typeof st.onShow === 'function') {
-      st.onShow();
-      if (!btn?.isConnected) btn = findByFocus(st.focus);
-    }
     if (!btn) return;
-    if (!st.obs || st.obsEl !== btn) st.inView = isShown(btn) && onSameView(st);
-    updateToast(st);
     const motion = document.documentElement.dataset.motion !== 'off';
     if (typeof btn.scrollIntoView === 'function') btn.scrollIntoView({ block: 'center', behavior: motion ? 'smooth' : 'auto' });
+    st.inView = isShown(btn) && onSameView(st);
+    updateToast(st);
     window.DASH_FOCUS?.focusQuiet(btn);
   }
 

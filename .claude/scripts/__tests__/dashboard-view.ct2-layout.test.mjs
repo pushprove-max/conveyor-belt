@@ -375,6 +375,51 @@ test('Show on a Preferences failure toast reopens Preferences', async () => {
   assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'toast dismisses once Preferences is open');
 });
 
+// Bug it catches (#4645 F3): clicking Show on a running Preferences toast after IntersectionObserver set inView=false
+// opened #customize and immediately closed it on the same click because the run toast kept Show connected and the click
+// bubbled to CT_OVERLAYS's document outside-click listener.
+test('Show on a running Preferences toast keeps Preferences open when IntersectionObserver marked it out of view', async () => {
+  const w = v2(), real = w.fetch;
+  const observers = [];
+  w.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() {}
+  };
+  let resolveTime;
+  w.fetch = (url, opt) => (url === 'time'
+    ? new Promise((r) => { resolveTime = () => r({ ok: true, status: 200, text: () => Promise.resolve('') }); })
+    : real(url, opt));
+  let bubbled = 0;
+  let showBtn = null;
+  const onDocClick = (e) => { if (e.target === showBtn) bubbled += 1; };
+  w.document.addEventListener('click', onDocClick);
+  try {
+    const sheet = prefs(w);
+    const t = sheet.querySelector('input[name="choice-time"][value="24-hour"]');
+    t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+    w.document.getElementById('customize-close').click();
+    assert.equal(sheet.hidden, true);
+    const obs = observers.at(-1);
+    assert.ok(obs, 'IntersectionObserver watches the Preferences anchor');
+    obs.cb([{ isIntersecting: false }]);
+    const toast = w.document.querySelector('#toast-stack .toast.run');
+    assert.ok(toast, 'closing Preferences while saving shows a running toast');
+    showBtn = Array.from(toast.querySelectorAll('button')).find((b) => b.textContent === 'Show');
+    assert.ok(showBtn, 'running toast has a Show button');
+    showBtn.click();
+    assert.equal(sheet.hidden, false, 'Preferences stays open after clicking Show on the running toast');
+    assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'running toast dismisses once Preferences is open');
+    assert.equal(bubbled, 0, 'Show click does not bubble to document outside-click handler');
+    resolveTime();
+    await settle();
+  } finally {
+    w.document.removeEventListener('click', onDocClick);
+    delete w.IntersectionObserver;
+    w.close();
+  }
+});
+
 // Bug it catches: a server with no open.json (none set yet) read as Off, so the default would stop the Board opening.
 test('Open at start in Preferences is On when the server keeps no choice', async () => {
   const w = v2();
