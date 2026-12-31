@@ -847,3 +847,152 @@ def _verify_quote(side_name, loc, entries, blobs, extra_exts=(), extra_names=())
     loc['quote'] = masked_expected
     is_prod = (not is_non_prod_path(path)) and (skip_reason_path(path, mode, extra_exts, extra_names) is None)
     return None, is_prod
+
+
+SKEPTIC_LOC_RE = re.compile(r'^([^:|\r\n]+?):([1-9][0-9]{0,7})(?:-([1-9][0-9]{0,7}))?$')
+
+
+def _parse_skeptic_loc(val):
+    m = SKEPTIC_LOC_RE.match(val.replace('`', '').strip())
+    if not m:
+        return None
+    path = m.group(1).strip()
+    start = int(m.group(2))
+    end = int(m.group(3)) if m.group(3) else start
+    if not _valid_repo_path(path) or start > end:
+        return None
+    return {'path': path, 'startLine': start, 'endLine': end}
+
+
+def _skeptic_fence_map(lines):
+    masked, state, pending = [], None, False
+    for raw in lines:
+        s = _tag(raw)
+        if state == 'quote':
+            if raw.strip() == 'END QUOTE':
+                state = None
+                masked.append(raw)
+            else:
+                masked.append('')
+        elif pending and s == 'COUNTER QUOTE:':
+            state, pending = 'quote', False
+            masked.append(raw)
+        else:
+            if s.startswith('DISPROVE:'):
+                pending = True
+            elif raw.strip():
+                pending = False
+            masked.append(raw)
+    try:
+        marked = fences.unfenced('\n'.join(masked), mark=True)
+    except fences.Unparsed:
+        return [False] * len(lines)
+    mlines = marked.split('\n')
+    if mlines and mlines[-1] == '' and len(mlines) == len(lines) + 1:
+        mlines.pop()
+    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + [False] * max(0, len(lines) - len(mlines))
+
+
+def _skeptic_note_ok(note):
+    return bool(note) and len(note) <= 300 and '\r' not in note and '\x00' not in note
+
+
+def parse_skeptic_output(text, repo, sha, valid_pair_ids, by=''):
+    """Parse Skeptic CONFIRM/DISPROVE output and gate every DISPROVE against pinned-SHA blobs."""
+    valid = {p for p in (valid_pair_ids or ()) if isinstance(p, str) and p}
+    lines = (text or '').splitlines()
+    in_fence = _skeptic_fence_map(lines)
+    verdicts, events, ignored, seen = {}, [], [], set()
+    pending, in_quote, q_lines = None, False, []
+    for idx, raw in enumerate(lines):
+        ln, s = idx + 1, _tag(raw)
+        if in_quote:
+            if raw.strip() == 'END QUOTE':
+                pending['quote'] = '\n'.join(q_lines)
+                events.append(pending)
+                pending, in_quote, q_lines = None, False, []
+            else:
+                q_lines.append(raw)
+            continue
+        if in_fence[idx]:
+            continue
+        if pending is not None and s == 'COUNTER QUOTE:':
+            in_quote, q_lines = True, []
+            continue
+        if pending is not None and raw.strip():
+            ignored.append({'line': pending['line'], 'about': pending['pairId'],
+                            'why': f'DISPROVE {pending["pairId"]} is missing COUNTER QUOTE block'})
+            pending = None
+        if s.startswith('CONFIRM:'):
+            pid_raw, sep, note = s[8:].partition('|')
+            pid, note = _unquote_val(pid_raw), note.strip()
+            if not sep or pid not in valid or not _skeptic_note_ok(note):
+                ignored.append({'line': ln, **({'about': pid} if pid else {}),
+                                'why': f'CONFIRM: invalid pairId or note "{pid}"'})
+            else:
+                events.append({'kind': 'CONFIRM', 'line': ln, 'pairId': pid, 'note': note})
+        elif s.startswith('DISPROVE:'):
+            parts = [p.strip() for p in s[9:].split('|', 2)]
+            if len(parts) != 3:
+                ignored.append({'line': ln, 'why': 'DISPROVE does not read as <pairId> | <path>:<start>-<end> | <note>'})
+                continue
+            pid, loc_raw, note = _unquote_val(parts[0]), parts[1], parts[2]
+            loc = _parse_skeptic_loc(loc_raw)
+            if pid not in valid or loc is None or not _skeptic_note_ok(note):
+                ignored.append({'line': ln, **({'about': pid} if pid else {}),
+                                'why': f'DISPROVE: invalid pairId, location "{loc_raw}", or note'})
+            else:
+                pending = {'kind': 'DISPROVE', 'line': ln, 'pairId': pid, 'note': note, **loc}
+    if in_quote and pending is not None:
+        ignored.append({'line': pending['line'], 'about': pending['pairId'],
+                        'why': f'DISPROVE {pending["pairId"]} has an unclosed COUNTER QUOTE block'})
+    elif pending is not None:
+        ignored.append({'line': pending['line'], 'about': pending['pairId'],
+                        'why': f'DISPROVE {pending["pairId"]} is missing COUNTER QUOTE block'})
+    entries, blobs = _load_pinned_blobs(repo, sha, {e['path'] for e in events if e['kind'] == 'DISPROVE'})
+    for ev in events:
+        pid = ev['pairId']
+        if pid in seen:
+            ignored.append({'line': ev['line'], 'about': pid,
+                            'why': f'{ev["kind"]} {pid} duplicated an earlier verdict'})
+            continue
+        if ev['kind'] == 'CONFIRM':
+            seen.add(pid)
+            verdicts[pid] = {'mode': 'skeptic', 'verdict': 'confirmed', 'by': by, 'note': ev['note']}
+            continue
+        loc = {'path': ev['path'], 'startLine': ev['startLine'], 'endLine': ev['endLine'], 'quote': ev['quote']}
+        err, _ = _verify_quote('COUNTER', loc, entries, blobs)
+        if err is not None:
+            ignored.append({'line': ev['line'], 'about': pid, 'why': f'DISPROVE {pid}: {err}'})
+            continue
+        seen.add(pid)
+        cloc = f'{ev["path"]}:{ev["startLine"]}-{ev["endLine"]}' if ev['endLine'] != ev['startLine'] else f'{ev["path"]}:{ev["startLine"]}'
+        verdicts[pid] = {
+            'mode': 'skeptic', 'verdict': 'disputed', 'by': by, 'note': ev['note'],
+            'counterLoc': cloc, 'counterQuote': loc['quote'],
+        }
+    return {'verdicts': verdicts, 'ignored': ignored, 'refusalProse': not verdicts and is_refusal_prose(text)}
+
+
+def _main(argv):
+    import argparse
+    ap = argparse.ArgumentParser(description='Audit common helpers')
+    ap.add_argument('--check-skeptic', action='store_true')
+    ap.add_argument('--repo', required=True)
+    ap.add_argument('--sha', required=True)
+    ap.add_argument('--pair-ids', required=True)
+    ap.add_argument('--text', required=True)
+    ap.add_argument('--by', default='')
+    args = ap.parse_args(argv)
+    if not args.check_skeptic:
+        ap.error('only --check-skeptic is supported')
+    with open(args.text, encoding='utf-8', errors='replace') as fh:
+        raw = fh.read()
+    pair_ids = json.loads(args.pair_ids)
+    out = parse_skeptic_output(raw, args.repo, args.sha, pair_ids, args.by)
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(_main(sys.argv[1:]))

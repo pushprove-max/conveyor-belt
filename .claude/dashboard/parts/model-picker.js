@@ -123,11 +123,28 @@
     return tail.length > 24 ? `${tail.slice(0, 23)}…` : tail;
   }
 
-  function summaryLabel(rows) {
+  function savedSkepticOf(entry, clis) {
+    const e = obj(entry), sk = e && obj(e.skeptic);
+    if (!sk || typeof sk.cli !== 'string' || typeof sk.model !== 'string' || !sk.cli || !sk.model) return null;
+    return { enabled: true, cli: sk.cli, model: sk.model, effort: defaultEffortFor(sk.cli, sk.effort, clis) };
+  }
+
+  function skepticArgs(skeptic, hadSaved, modelRx) {
+    if (!skeptic) return { ok: true, args: [] };
+    if (!skeptic.enabled) return { ok: true, args: hadSaved ? ['--skeptic', 'off'] : [] };
+    if (!validRow(skeptic, modelRx)) {
+      return { ok: false, error: 'Skeptic: pick a CLI, a valid model name, and an effort.' };
+    }
+    return { ok: true, args: ['--skeptic', formatSpec(skeptic)] };
+  }
+
+  function summaryLabel(rows, skeptic) {
     const xs = list(rows);
-    if (!xs.length || !xs[0]?.model) return 'Tests model';
-    const fb = xs.length - 1;
-    return `${shortModel(xs[0].model)}${fb > 0 ? ` · +${fb} ${fb === 1 ? 'fallback' : 'fallbacks'}` : ''}`;
+    const base = !xs.length || !xs[0]?.model
+      ? 'Tests model'
+      : `${shortModel(xs[0].model)}${xs.length - 1 > 0 ? ` · +${xs.length - 1} ${xs.length - 1 === 1 ? 'fallback' : 'fallbacks'}` : ''}`;
+    if (skeptic && skeptic.enabled && skeptic.model) return `${base} · Skeptic: ${shortModel(skeptic.model)}`;
+    return base;
   }
 
   function selectEl(h, act, label, opts, value, onChange, cls = 'field board-select') {
@@ -238,10 +255,69 @@
     return line;
   }
 
+  function renderSkepticRow(opts) {
+    const { h, skeptic, clis, catalog, prefix, disabled, onChange } = opts;
+    const on = Boolean(skeptic && skeptic.enabled);
+    const row = obj(skeptic) || { cli: installedClis(clis)[0] || '', model: '', effort: '' };
+    const ms = modelsOf(catalog, row.cli, clis);
+    const showText = Boolean(row.custom || !ms.length || (row.model && !ms.includes(row.model)));
+    const line = h('div', `mp-sk-row${on ? ' is-on' : ''}`);
+    line.dataset.key = `mp-sk:${on ? 'on' : 'off'}:${row.cli}:${showText ? 'text' : 'sel'}`;
+    const lab = h('label', 'mp-sk-label');
+    const chk = h('input', 'sh-check');
+    chk.type = 'checkbox';
+    chk.checked = on;
+    chk.disabled = Boolean(disabled);
+    chk.dataset.act = `${prefix}-models-skeptic-on`;
+    chk.setAttribute('aria-label', 'Enable Skeptic cross-check');
+    chk.addEventListener('change', () => onChange({ enabled: chk.checked }));
+    lab.append(chk, h('strong', null, 'Skeptic'));
+    const cliList = installedClis(clis);
+    const cliOpts = (row.cli && !cliList.includes(row.cli) ? [row.cli, ...cliList] : cliList).map((c) => [c, cliLabel(c)]);
+    if (!cliOpts.length) cliOpts.push([row.cli || '', row.cli ? cliLabel(row.cli) : 'No CLI']);
+    const cliSel = selectEl(h, `${prefix}-models-skeptic-cli`, 'Skeptic: CLI', cliOpts, row.cli, (nextCli) => {
+      const nextModels = modelsOf(catalog, nextCli, clis);
+      const nextEff = nextCli === 'opencode' && effortsOf(nextCli, clis).includes('default') ? 'default' : effortFor(nextCli, row.effort, clis);
+      onChange({ cli: nextCli, model: nextModels[0] || '', effort: nextEff, custom: false });
+    });
+    let modelCtl;
+    if (showText) {
+      const wrap = h('span', 'mp-model-wrap');
+      const txt = inputEl(h, `${prefix}-models-skeptic-model`, 'Skeptic: model', row.model, (val) => {
+        onChange({ model: val, custom: true }, true);
+      }, { placeholder: row.cli === 'opencode' ? 'provider/model' : `a ${row.cli || 'CLI'} model`, cls: 'field mp-mono mp-model-in' });
+      txt.disabled = Boolean(disabled || !on);
+      wrap.append(txt);
+      if (ms.length) {
+        const back = h('button', 'btn btn-quiet mp-list-btn', 'List');
+        back.type = 'button';
+        back.disabled = Boolean(disabled || !on);
+        back.addEventListener('click', () => onChange({ model: ms[0] || '', custom: false }));
+        wrap.append(back);
+      }
+      modelCtl = wrap;
+    } else {
+      modelCtl = selectEl(h, `${prefix}-models-skeptic-model`, 'Skeptic: model', ms.map((m) => [m, m]).concat([[OTHER, 'Custom model…']]),
+        row.model || ms[0] || '', (val) => {
+          if (val === OTHER) onChange({ model: '', custom: true });
+          else onChange({ model: val, custom: false });
+        }, 'field board-select mp-mono');
+    }
+    const es = effortsOf(row.cli, clis);
+    const effList = row.effort && !es.includes(row.effort) ? [row.effort, ...es] : es;
+    const effSel = selectEl(h, `${prefix}-models-skeptic-effort`, 'Skeptic: effort',
+      effList.length ? effList.map((e) => [e, e]) : [[row.effort || '', row.effort || 'default']],
+      row.effort, (val) => onChange({ effort: val }));
+    cliSel.disabled = effSel.disabled = Boolean(disabled || !on);
+    if (modelCtl.tagName === 'SELECT') modelCtl.disabled = Boolean(disabled || !on);
+    line.append(lab, cliSel, modelCtl, effSel, h('span', 'chip chip-info mp-badge', '~1.2x · findings only'));
+    return line;
+  }
+
   function renderAuditToggle(opts) {
-    const { h, prefix, open, rows, disabled, onToggle } = opts;
-    const active = list(rows).length > 0;
-    const label = `Models: ${summaryLabel(rows)} ${open ? '▴' : '▾'}`;
+    const { h, prefix, open, rows, skeptic, disabled, onToggle } = opts;
+    const active = list(rows).length > 0 || Boolean(skeptic && skeptic.enabled);
+    const label = `Models: ${summaryLabel(rows, skeptic)} ${open ? '▴' : '▾'}`;
     const btn = h('button', `btn mp-toggle${open || active ? ' mp-toggle-active' : ''}`, label);
     btn.type = 'button';
     btn.dataset.act = `${prefix}-models-toggle`;
@@ -253,8 +329,8 @@
   }
 
   function renderAuditDrawer(opts) {
-    const { h, prefix, rows, hasSaved, testsSeat, clis, catalog, busy, note,
-      onChangeRow, onAddFallback, onRemoveFallback, onSaveDefault, onResetDefault, onDone } = opts;
+    const { h, prefix, rows, hasSaved, skeptic, testsSeat, clis, catalog, busy, note,
+      onChangeRow, onAddFallback, onRemoveFallback, onChangeSkeptic, onSaveDefault, onResetDefault, onDone } = opts;
     const box = h('section', 'mp-drawer');
     box.dataset.key = 'models-drawer';
     box.setAttribute('aria-label', 'Audit models');
@@ -265,7 +341,7 @@
     const resetBtn = h('button', 'btn btn-quiet', 'Use Tests model');
     resetBtn.type = 'button';
     resetBtn.dataset.act = `${prefix}-models-reset`;
-    resetBtn.disabled = Boolean(busy || (!hasSaved && !rows.length));
+    resetBtn.disabled = Boolean(busy || (!hasSaved && !rows.length && !(skeptic && skeptic.enabled)));
     resetBtn.addEventListener('click', onResetDefault);
     head.append(titleWrap, resetBtn);
     box.append(head);
@@ -282,6 +358,11 @@
         onRemove: () => onRemoveFallback(i),
       }));
     });
+    if (typeof onChangeSkeptic === 'function') {
+      const fallbackSk = alternateRow(effectiveRows.map(formatSpec), clis, catalog);
+      const skRow = skeptic ? { ...fallbackSk, ...skeptic } : { ...fallbackSk, enabled: false };
+      box.append(renderSkepticRow({ h, skeptic: skRow, clis, catalog, prefix, disabled: busy, onChange: onChangeSkeptic }));
+    }
 
     if (note) {
       box.append(h('p', 'mp-note', note));
@@ -315,7 +396,7 @@
   window.DASH_APP.part('model-picker', () => ({
     OTHER, MAX_FALLBACKS, MAX_ROWS,
     cliLabel, installedClis, modelsOf, effortsOf, effortFor, defaultEffortFor,
-    formatSpec, parseSpec, validRow, chainArgs, savedChainToRows, rowFromSeat, alternateRow,
-    summaryLabel, renderModelField, renderAuditToggle, renderAuditDrawer, renderAuditRow,
+    formatSpec, parseSpec, validRow, chainArgs, savedChainToRows, savedSkepticOf, skepticArgs, rowFromSeat, alternateRow,
+    summaryLabel, renderModelField, renderAuditToggle, renderAuditDrawer, renderAuditRow, renderSkepticRow,
   }));
 })();

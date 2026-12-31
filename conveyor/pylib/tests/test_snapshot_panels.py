@@ -735,6 +735,73 @@ class SnapshotPanelsTest(unittest.TestCase):
         for k in ("clis", "models", "testsSeat", "audits", "ssot"):
             self.assertEqual(split_heals[k], full_heals[k], f"split snapshot mismatch on {k}")
 
+    def test_heals_auditpart_and_snapshots_project_corroboration_and_skeptic(self):
+        """Bug caught (#4682): auditpart() or full/split snapshots dropped run.skeptic, failed to bound corroboration/counterQuote, or passed invalid corroboration."""
+        import subprocess
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        acts = os.path.join(self.tmp, "testactions")
+        sdir = os.path.join(acts, "ssot")
+        os.makedirs(sdir, exist_ok=True)
+        exact_q = "q" * 1024
+        over_q = "x" * 1025
+        findings = [
+            {"pairId": "diverged-contract:1111111111111111", "status": "Open", "scanId": "abcdef012345",
+             "corroboration": {"mode": "skeptic", "verdict": "confirmed", "by": "b" * 260, "note": "n" * 420}},
+            {"pairId": "diverged-contract:2222222222222222", "status": "Open", "scanId": "abcdef012345",
+             "corroboration": {"mode": "skeptic", "verdict": "disputed", "by": "codex:s:medium",
+                               "note": "guard present", "counterLoc": "l" * 280, "counterQuote": over_q}},
+            {"pairId": "diverged-contract:3333333333333333", "status": "Open", "scanId": "abcdef012345",
+             "corroboration": {"mode": "skeptic", "verdict": "disputed", "by": "codex:s:medium",
+                               "note": "exact cap", "counterLoc": "a.py:1", "counterQuote": exact_q}},
+            {"pairId": "diverged-contract:4444444444444444", "status": "Open", "scanId": "abcdef012345",
+             "corroboration": {"mode": "other", "verdict": "confirmed", "by": "x", "note": "bad mode"}},
+            {"pairId": "diverged-contract:5555555555555555", "status": "Open", "scanId": "abcdef012345",
+             "corroboration": {"mode": "skeptic", "verdict": "bogus", "by": "x", "note": "bad verdict"}},
+        ]
+        with open(os.path.join(sdir, "findings.json"), "w", encoding="utf-8") as f:
+            json.dump({"findings": findings}, f)
+        skeptic = {"cli": "codex", "model": "gpt-6.1-sol", "effort": "medium"}
+        rec = {"id": "abcdef012345", "action": "ssot-audit", "state": "done", "start": AT, "end": AT,
+               "commit": "a" * 40, "cli": "claude", "model": "claude-opus-5-6", "effort": "medium", "skeptic": skeptic}
+        ssot_part = snapshot_heals.auditpart(acts, [rec], "ssot")
+        self.assertEqual(ssot_part["run"]["skeptic"], skeptic)
+        by_id = {x["pairId"]: x for x in ssot_part["open"]}
+        c1 = by_id["diverged-contract:1111111111111111"]["corroboration"]
+        self.assertEqual(c1["verdict"], "confirmed")
+        self.assertEqual((len(c1["by"]), len(c1["note"])), (240, 400))
+        c2 = by_id["diverged-contract:2222222222222222"]["corroboration"]
+        self.assertEqual(c2["verdict"], "disputed")
+        self.assertEqual(len(c2["counterLoc"]), 260)
+        self.assertEqual(c2["counterQuote"], "x" * 1023 + "…")
+        c3 = by_id["diverged-contract:3333333333333333"]["corroboration"]
+        self.assertEqual(c3["counterQuote"], exact_q)
+        self.assertNotIn("corroboration", by_id["diverged-contract:4444444444444444"])
+        self.assertNotIn("corroboration", by_id["diverged-contract:5555555555555555"])
+
+        # Preview truncation covers standalone run cards carrying corroboration.counterQuote.
+        rec["cards"] = [{"pairId": "diverged-contract:2222222222222222", "n": 1,
+                         "corroboration": {"counterQuote": over_q}}]
+        card_part = snapshot_heals.auditpart(acts, [rec], "ssot")
+        self.assertEqual(card_part["run"]["cards"][0]["corroboration"]["counterQuote"], "x" * 1023 + "…")
+
+        s0 = conv["records"][0]["snap"]
+        s0["selfheals"]["ssot"] = ssot_part
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        full_doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))
+        full_ssot = full_doc["panels"]["declined"]["data"]["heals"][0]["ssot"]
+        self.assertEqual(full_ssot["run"]["skeptic"], skeptic)
+        self.assertEqual(full_ssot["open"], ssot_part["open"])
+
+        meta = {k: v for k, v in conv["records"][0].items() if k != "snap"}
+        split_snap = {k: s0[k] for k in ("control", "modelSettings", "selfheals")}
+        proc = subprocess.run([sys.executable, "-S", "-m", "pylib.snapshot.tabs", "project", "heals", json.dumps(meta)],
+                              input=json.dumps(split_snap), text=True, capture_output=True,
+                              env={**os.environ, "PYTHONPATH": CONVEYOR}, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        split_ssot = json.loads(proc.stdout)["ssot"]
+        self.assertEqual(split_ssot["run"]["skeptic"], skeptic)
+        self.assertEqual(split_ssot["open"], ssot_part["open"])
+
 
 if __name__ == "__main__":
     unittest.main()

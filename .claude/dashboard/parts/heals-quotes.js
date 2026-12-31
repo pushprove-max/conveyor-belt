@@ -69,6 +69,80 @@ window.DASH_APP.part('heals-quotes', () => {
     return pane;
   }
 
+  function corroborationOf(f) {
+    const c = f && f.corroboration;
+    if (!c || typeof c !== 'object' || c.mode !== 'skeptic') return null;
+    if (c.verdict !== 'confirmed' && c.verdict !== 'disputed' && c.verdict !== 'unavailable') return null;
+    return c;
+  }
+
+  const isDisputed = (f) => corroborationOf(f)?.verdict === 'disputed';
+
+  function corroborationBadgeEl(inst, f) {
+    const c = corroborationOf(f);
+    if (!c) return null;
+    const { S } = inst.deps;
+    if (c.verdict === 'confirmed') return S.ctx.chip('2/2 Confirmed', 'ok');
+    if (c.verdict === 'disputed') return S.ctx.chip('Disputed by Skeptic', 'warn');
+    return S.ctx.chip('Not cross-checked', 'quiet');
+  }
+
+  function corroborationStripEl(inst, f, x) {
+    const c = corroborationOf(f);
+    if (!c) return null;
+    const { h, said } = inst.deps;
+    const who = c.by ? ` (${c.by}${c.verdict === 'disputed' && c.counterLoc ? ` · ${c.counterLoc}` : ''})` : '';
+    const head = c.verdict === 'confirmed'
+      ? `Skeptic confirmed${who}:`
+      : c.verdict === 'disputed'
+        ? `Skeptic disputed${who}:`
+        : `Skeptic unavailable${who}:`;
+    const tail = c.verdict === 'disputed'
+      ? ' Finding stays Open for owner override.'
+      : c.verdict === 'unavailable'
+        ? ' Finding stays Open and fileable.'
+        : '';
+    const cls = c.verdict === 'confirmed' ? 'is-ok' : c.verdict === 'disputed' ? 'is-warn' : 'is-quiet';
+    const box = h('p', `sh-corr-strip ${cls}`);
+    box.dataset.verdict = c.verdict;
+    box.append(h('strong', null, head), ' ');
+    const note = typeof c.note === 'string' ? c.note.trim() : '';
+    const text = note ? (tail ? `${note}${/[.!?]$/.test(note) ? '' : '.'}${tail}` : note) : tail.trim();
+    if (text) box.append(said(h('span', ''), text, x));
+    return box;
+  }
+
+  function counterQuotePaneEl(inst, f, x, sha) {
+    const c = corroborationOf(f);
+    if (!c || c.verdict !== 'disputed' || !c.counterQuote) return null;
+    const { S, h } = inst.deps;
+    const loc = String(c.counterLoc || '');
+    const m = /^([^:]+):([1-9][0-9]*)(?:-([1-9][0-9]*))?$/.exec(loc);
+    const path = m ? m[1] : '';
+    const startLine = m ? Number(m[2]) : 1;
+    const pane = h('div', 'sh-ssot-quote-pane sh-corr-quote'), head = h('div', 'sh-ssot-quote-head');
+    pane.dataset.side = 'counter-evidence';
+    const placeEl = path && x.repoUrl
+      ? S.ctx.text.codeEl(x.repoUrl, loc, new Set([path]), 'sh-file', sha || undefined).el
+      : h('code', 'sh-at', loc || 'Pinned commit');
+    head.append(h('strong', null, 'SKEPTIC COUNTER-EVIDENCE (Verified)'), placeEl);
+    if (c.counterQuote.endsWith('…') && [...c.counterQuote].length === 1024) {
+      head.append(S.ctx.chip('Quote may be cut. Check the source file.', 'warn'));
+    } else {
+      const copy = window.DASH_APP.text.rawButton(c.counterQuote, 'Copy', 'btn-xs');
+      copy.dataset.key = c.counterQuote;
+      head.append(copy);
+    }
+    const pre = h('ol', 'sh-ssot-code');
+    c.counterQuote.split('\n').forEach((text, i) => {
+      const li = h('li', 'sh-ssot-code-line');
+      li.append(h('span', 'sh-ssot-ln', String(startLine + i)), h('code', 'sh-ssot-src', text || ' '));
+      pre.append(li);
+    });
+    pane.append(head, pre);
+    return pane;
+  }
+
   function quotesEl(inst, f, x, sha) {
     const { h } = inst.deps;
     const left = f[inst.leftKey], right = inst.cfg.right && f[inst.rightKey];
@@ -76,8 +150,10 @@ window.DASH_APP.part('heals-quotes', () => {
     const quotes = h('div', 'vfy-quotes');
     quotes.append(quotePaneEl(inst, inst.cfg.left, left, dq.canonical, x, sha));
     if (right) quotes.append(quotePaneEl(inst, inst.cfg.right, right, dq.copy, x, sha));
+    const counter = counterQuotePaneEl(inst, f, x, sha);
+    if (counter) quotes.append(counter);
     return quotes;
   }
 
-  return { diffQuotes, quotesEl };
+  return { diffQuotes, quotesEl, corroborationOf, isDisputed, corroborationBadgeEl, corroborationStripEl };
 });

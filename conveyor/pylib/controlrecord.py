@@ -20,9 +20,10 @@ class SeatRecord(Shape):
 
 
 class AuditChain(Shape):
-    """Saved primary and fallback model chain for one code audit scanner or default."""
+    """Saved primary, fallback and optional Skeptic model chain for one code audit scanner or default."""
     model: SeatRecord
     fallbacks: list[SeatRecord] = ABSENT
+    skeptic: SeatRecord | None = ABSENT
 
 
 class Rules(Shape):

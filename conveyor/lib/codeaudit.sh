@@ -4,6 +4,7 @@
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1   # issueform(): required Done-when check on every proposed card
 . "${BASH_SOURCE[0]%/*}/patternscan.sh" || return 1 # psprivate(), pscardok(), psland(): privacy check, per-card lock, landing sync
 . "${BASH_SOURCE[0]%/*}/codeaudit-waves.sh" || return 1 # ca_waves(), ca_merge(), ca_split_rescue(): unified wave runner and fallback chains
+. "${BASH_SOURCE[0]%/*}/codeaudit-skeptic.sh" || return 1 # ca_skeptic(), ca_skeptic_parse(), ca_skeptic_prompt(): optional cross-check pass
 
 CA_BATCHBODYMAX=60000
 CA_HELD='IN("Dismissed", "Filed", "Landed")'
@@ -227,13 +228,13 @@ Canonical and copy spans must not overlap, and both quotes must match the pinned
   CA_ACT=$1
 }
 
-# `conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...`:
+# `conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]`:
 # validates flags, pins $BRANCH commit SHA, queues the action record, and asks taask() to start or queue it.
-ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...
-  local cli model effort pcli pmodel peffort area='' spec='' fb_specs=() fb_json='[]' fb seen=' ' sha id usage
-  usage="usage: conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]..."
+ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]
+  local cli model effort pcli pmodel peffort area='' spec='' sk_spec='' sk_set=0 sk_json='null' fb_specs=() fb_json='[]' fb seen=' ' sha id usage
+  usage="usage: conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]"
   while [ $# -gt 0 ]; do
-    [ $# -ge 2 ] && [[ $1 =~ ^--(area|model|fallback)$ ]] || { echo "$usage" >&2; return 2; }
+    [ $# -ge 2 ] && [[ $1 =~ ^--(area|model|fallback|skeptic)$ ]] || { echo "$usage" >&2; return 2; }
     if [ "$1" = --fallback ]; then
       [ "${#fb_specs[@]}" -lt 2 ] || { echo "conveyor: at most 2 --fallback models may be given; no session started" >&2; return 2; }
       [ -n "$2" ] || { echo "conveyor: $1 has no value; no session started" >&2; return 2; }
@@ -242,7 +243,7 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
       [[ $seen != *" $1 "* ]] || { echo "conveyor: $1 is given twice; no session started" >&2; return 2; }
       [ -n "$2" ] || { echo "conveyor: $1 has no value; no session started" >&2; return 2; }
       seen+="$1 "
-      case $1 in --area) area=$2 ;; *) spec=$2 ;; esac
+      case $1 in --area) area=$2 ;; --model) spec=$2 ;; --skeptic) sk_spec=$2 sk_set=1 ;; esac
     fi
     shift 2
   done
@@ -251,13 +252,13 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
   [ -z "$area" ] || { [[ $area != /* && $area != -* && /$area/ != */../* && /$area/ != */./* && $area != *[$'\n\t']* ]] && git -C "$MAIN" cat-file -e "$sha:${area%/}" 2>/dev/null; } \
     || { echo "conveyor: --area \"$area\" is not a path of $BRANCH; no session started" >&2; return 2; }
   # Resolution precedence: explicit CLI flags -> saved control.audits.<scanner> -> control.audits.default -> Tests seat.
-  local saved_chain='' saved_spec=''
-  if [ -z "$spec" ]; then
-    local ctl_doc
+  local saved_chain='' saved_spec='' ctl_doc=''
+  if [ -z "$spec" ] || [ "$sk_set" = 0 ]; then
     ctl_doc=$(ctl) || return 1
     saved_chain=$(jq -c --arg s "$CA_SUB" '(.audits[$s] // .audits.default // null)' <<<"$ctl_doc" 2>/dev/null) || saved_chain=null
     if [ -n "$saved_chain" ] && [ "$saved_chain" != null ]; then
-      saved_spec=$(jq -r '.model | "\(.cli):\(.model):\(.effort // (if .cli == "opencode" then "default" elif .cli == "antigravity" then "" else "medium" end))"' <<<"$saved_chain" 2>/dev/null) || saved_spec=''
+      [ -n "$spec" ] || saved_spec=$(jq -r 'if (.model | type) == "object" then .model | "\(.cli):\(.model):\(.effort // (if .cli == "opencode" then "default" elif .cli == "antigravity" then "" else "medium" end))" else "" end' <<<"$saved_chain" 2>/dev/null) || saved_spec=''
+      [ "$sk_set" = 1 ] || sk_spec=$(jq -r 'if (.skeptic | type) == "object" then .skeptic | "\(.cli):\(.model):\(.effort // (if .cli == "opencode" then "default" elif .cli == "antigravity" then "" else "medium" end))" else "" end' <<<"$saved_chain" 2>/dev/null) || sk_spec=''
     fi
   fi
   if [ -n "$spec" ]; then
@@ -275,11 +276,15 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
     tamodel "$CA_LABEL audit fallback" "$CLINAMES" "$fb" || return
     fb_json=$(jq -c --arg c "$cli" --arg m "$model" --arg e "$effort" '. + [{cli: $c, model: $m, effort: $e}]' <<<"$fb_json")
   done
+  if [ -n "$sk_spec" ] && [ "$sk_spec" != off ]; then
+    tamodel "$CA_LABEL audit skeptic" "$CLINAMES" "$sk_spec" || return
+    sk_json=$(jq -cn --arg c "$cli" --arg m "$model" --arg e "$effort" '{cli: $c, model: $m, effort: $e}')
+  fi
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
-  taput "$TESTACTS/$id.json" "$(jq -cn --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson l "$TESTACTION_TIMEOUT" \
+  taput "$TESTACTS/$id.json" "$(jq -cn --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg a "${area%/}" \
-    '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb,
+    '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb, skeptic: $sk,
       limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null, coverage: null, modelSkipped: null, watermarkHeld: null}')" \
     || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
@@ -367,7 +372,7 @@ ca_run() { # <the record> <worktree>
     fi
     taqueue; return 0
   fi
-  need_agy=$(jq -r '[.cli, (.fallbacks // [] | .[] | .cli)] | any(. == "antigravity")' <<<"$r" 2>/dev/null) || need_agy=false
+  need_agy=$(jq -r '[.cli, (.fallbacks // [] | .[] | .cli), (.skeptic.cli // empty)] | any(. == "antigravity")' <<<"$r" 2>/dev/null) || need_agy=false
   out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$need_agy" != true ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
     || { tadrop "$wt"; ca_finish "$r" "$f" failed "the copy of $BRANCH the session reads could not be made: ${out:0:300}" '{}'; taqueue; return 0; }
   if [ -n "$stopped" ]; then
@@ -546,7 +551,9 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
                 filedIssue: null, filedIssues: [], landedSha: null, landedAt: null,
                 verifiedSha: null, verifiedAt: null, verifyReason: null})
             elif .findings[$i].status == "Open" and .findings[$i].scanId != $id then
-              .findings[$i] |= (. + $base)
+              .findings[$i] |= (del(.corroboration) + $base)
+            elif .findings[$i].status == "Open" and .findings[$i].scanId == $id and ($n | has("corroboration")) then
+              .findings[$i].corroboration = $n.corroboration
             else . end)' <<<"$cur"); then
       if [ -n "${stopped:-}" ]; then rc=3
       elif taput "$f" "$new"; then rc=0; fi

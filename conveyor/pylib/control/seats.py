@@ -267,7 +267,7 @@ def _parse_audit_spec(spec, names, efforts, clis, what):
 
 
 def audits(c, a, args, o):
-    """audits <scanner|default> [--model <spec>] [--fallback <spec>]... [--reset]: save or clear one audit's model chain."""
+    """audits <scanner|default> [--model <spec>] [--fallback <spec>]... [--skeptic <spec>|off] [--reset]: save or clear one audit's model chain."""
     if not args or not AUDIT_KEY.fullmatch(args[0]):
         bad(a, args)
     key = args[0]
@@ -283,6 +283,8 @@ def audits(c, a, args, o):
     clis = o.get("clis")
     primary = None
     fallbacks = []
+    skeptic = None
+    skeptic_set = False
     for i in range(0, len(rest), 2):
         flag, val = rest[i], rest[i + 1]
         if flag == "--model":
@@ -293,11 +295,28 @@ def audits(c, a, args, o):
             if len(fallbacks) >= 2:
                 raise Refused("conveyor: at most 2 --fallback models may be given; nothing changed", 2)
             fallbacks.append(_parse_audit_spec(val, names, efforts, clis, "audit fallback"))
+        elif flag == "--skeptic":
+            if skeptic_set:
+                raise Refused("conveyor: --skeptic is given twice; nothing changed", 2)
+            skeptic_set = True
+            skeptic = None if val == "off" else _parse_audit_spec(val, names, efforts, clis, "audit skeptic")
         else:
             bad(a, args)
     if primary is None:
+        if skeptic_set and isinstance(saved.get(key), dict) and isinstance(saved[key].get("model"), dict) and not fallbacks:
+            entry = dict(saved[key])
+            if skeptic is None:
+                entry.pop("skeptic", None)
+            else:
+                entry["skeptic"] = skeptic
+            saved[key] = entry
+            c["audits"] = saved
+            return
         raise Refused("conveyor: control audits needs --model <cli>:<model>:<effort> or --reset; nothing changed", 2)
-    saved[key] = {"model": primary, "fallbacks": fallbacks}
+    entry = {"model": primary, "fallbacks": fallbacks}
+    if skeptic_set and skeptic is not None:
+        entry["skeptic"] = skeptic
+    saved[key] = entry
     c["audits"] = saved
 
 

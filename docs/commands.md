@@ -789,9 +789,14 @@ Tests:
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
-- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **SSOT Drift** outside the queue lock.
+- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **SSOT Drift** outside the queue lock.
   The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the default of three waves.
   Pass `--fallback` up to two times to retry unjudged candidates or switch waves after a rate, quota, login or CLI error.
+  Pass `--skeptic <cli>:<model>:<effort>` (or `--skeptic off`) to run one read-only cross-check pass on the verified
+  findings in the same worktree. A `DISPROVE` counts only when its cited lines exist at the pinned commit and its
+  `COUNTER QUOTE` matches byte-for-byte. Disputed findings stay open for owner review. A Skeptic refusal, timeout or
+  CLI error leaves every finding open and tags it `Not cross-checked`. When the Auditor returns zero findings, the
+  Skeptic makes zero calls.
   For local OpenCode models with no reasoning variants, pass `default` as the effort; Conveyor omits `#default`.
   A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
@@ -807,7 +812,7 @@ Tests:
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
   `fallback-audit`, `guard-audit`, `deadcode-audit` or `contract-audit` before `stop`.
-- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Guard Conflicts** at a pinned commit.
+- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
 - `guard-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
@@ -817,7 +822,7 @@ Tests:
 - `guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned commit.
   The guard on the default branch must accept both saved and current inputs for `Verified`.
   A rejection gives `Still present`. A missing guard or a missing or mismatched witness gives `Could not verify`.
-- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Silent Fallbacks** at a pinned commit.
+- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Silent Fallbacks** at a pinned commit.
   It finds code that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
   each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
   Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and
@@ -830,7 +835,7 @@ Tests:
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
   `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
   errors and finds no match, it gives `Verified` even if the same function has another fallback.
-- `testaction deadcode-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Dead Code** at a pinned commit.
+- `testaction deadcode-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Dead Code** at a pinned commit.
   It scans the full repository so cross-area callers stay visible, and uses `--area` to filter candidates only.
   It finds test-only symbols, unreferenced production symbols and orphan modules.
   Use `testaction deadcode-audit stop <id>` to stop the audit.

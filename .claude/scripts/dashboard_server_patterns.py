@@ -144,10 +144,14 @@ def ps_since_ok(x):
     return PS_SINCE.fullmatch(x) is not None
 
 
+def audit_skeptic_ok(x):
+    return x == 'off' or pattern_scan_model_ok(x)
+
+
 PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--source': PS_SOURCES.__contains__, '--model': pattern_scan_model_ok}
 AUDIT_PATH = re.compile(r'[A-Za-z0-9_./[\]-]{1,200}')
 AUDIT_CONFIG_KEY = re.compile(r'default|[a-z][a-z0-9-]{0,31}')
-AUDIT_FLAGS = {'--area': lambda x: ps_area_ok(x, AUDIT_PATH), '--model': pattern_scan_model_ok, '--fallback': pattern_scan_model_ok}
+AUDIT_FLAGS = {'--area': lambda x: ps_area_ok(x, AUDIT_PATH), '--model': pattern_scan_model_ok, '--fallback': pattern_scan_model_ok, '--skeptic': audit_skeptic_ok}
 CONTROL_AUDITS_ACTION = 'control-audits'
 # What each flag takes, as the checks above read it (PS_PATH, PS_SIDE, PS_SINCE and the ps_*_ok() checks): the 400
 # of a value they refuse says it (ps_fault()).
@@ -156,7 +160,8 @@ PS_TAKES = {'--since': 'all, <N>d with N from 1 to 3650, or a commit or tag of 1
             '--diff': '<base>..<head> or one commit, of at most 120 letters, digits and _ . / ^ ~ : -, each side not empty and not from -, with no ... and no other ..',
             '--diffs': 'none, hotspots or all', '--source': 'commits, selfheals or both',
             '--model': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes',
-            '--fallback': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes'}
+            '--fallback': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes',
+            '--skeptic': '<cli>:<model>:<effort> of a CLI the engine runs and an effort that CLI takes, or off'}
 
 
 def _flags_fault(v, flags):
@@ -186,7 +191,7 @@ def is_control_audits(a):
 
 
 def control_audits_fault(v):
-    """Validate `control-audits <scanner|default> [--model <spec>] [--fallback <spec>]... [--reset]`."""
+    """Validate `control-audits <scanner|default> [--model <spec>] [--fallback <spec>]... [--skeptic <spec>|off] [--reset]`."""
     if not v or not AUDIT_CONFIG_KEY.fullmatch(v[0]):
         return ''
     rest = v[1:]
@@ -196,6 +201,7 @@ def control_audits_fault(v):
         return ''
     primary = 0
     fallbacks = 0
+    skeptic = 0
     for k, x in zip(rest[0::2], rest[1::2]):
         if k == '--model':
             primary += 1
@@ -205,11 +211,18 @@ def control_audits_fault(v):
             fallbacks += 1
             if fallbacks > 2:
                 return 'at most 2 --fallback models may be given; nothing changed'
+        elif k == '--skeptic':
+            skeptic += 1
+            if skeptic > 1:
+                return '--skeptic goes once; nothing changed'
         else:
             return ''
-        if not pattern_scan_model_ok(x):
+        ok = audit_skeptic_ok(x) if k == '--skeptic' else pattern_scan_model_ok(x)
+        if not ok:
             return f'{k} takes {PS_TAKES[k]}; nothing changed'
-    return None if primary == 1 else '--model is required unless --reset is given; nothing changed'
+    if primary == 1 or (skeptic == 1 and fallbacks == 0):
+        return None
+    return '--model is required unless --reset is given; nothing changed'
 
 
 AUDIT_ACTIONS = frozenset(f'{family}-{verb}' for family in CODE_AUDITS

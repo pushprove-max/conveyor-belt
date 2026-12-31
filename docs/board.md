@@ -6329,6 +6329,13 @@ Click **Models** to open the inline **Audit models** drawer without starting a r
 (including OpenCode `default`), and add up to two fallback models with **+ Add fallback** and **Remove**.
 Select **Save as default** to save the chain for that scanner (`control audits`), or **Use Tests model** to clear it.
 When you edit rows without saving, the next **Run ... audit** sends those `--model` and `--fallback` flags for that run.
+Check **Skeptic** inside the **Audit models** drawer to turn on an optional findings-only cross-check pass (`~1.2x` cost,
+one read-only session in the same worktree). When **Skeptic** is on, the collapsed **Models** pill shows `Skeptic: <model>`,
+and saving sends `--skeptic <cli>:<model>:<effort>` (or `--skeptic off` when you turn it off).
+Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the verified counter-evidence quote), or
+**Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
+**Show Disputed (N)** in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
+**File held** or **File & queue** them.
 If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
 `path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun
 it, or select **Dismiss** to hide it locally. While unjudged candidates remain, the view never reports a clean empty state alone.

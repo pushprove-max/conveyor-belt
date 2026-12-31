@@ -236,9 +236,10 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
   local bf bpath dpath wtxt wev next_merged merged='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}' hv='{}' me=$BASHPID ssotwh=true
   local chain_cli=() chain_model=() chain_effort=() nmodels=0 start_mi=0 mi mcli mmodel meffort mspec
   local ever_held=0 total_decisions=0 last_cause='' last_err='' all_refused=1 pend_pids pend_n wave_u='[]' hdr wave_start=0
-  local try_rc=0 try_cause='' try_wres='' try_err='' try_dec=0 try_unjudged='[]' adv=0 trunc=false empty_wres='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
+  local try_rc=0 try_cause='' try_wres='' try_err='' try_dec=0 try_unjudged='[]' adv=0 has_sk=0 k_found=0 trunc=false empty_wres='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   jqget "$r" id id action how commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }
   f=$TESTACTS/$id
+  [ "$(jq -r '(.skeptic | type) == "object"' <<<"$r" 2>/dev/null)" != true ] || has_sk=1
   trunc=$(jq -r '.truncated == true' <<<"$cov" 2>/dev/null) || trunc=true
   [ "$trunc" != true ] || ever_held=1
   chain_cli=("$cli"); chain_model=("$model"); chain_effort=("$effort")
@@ -323,7 +324,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
       $m[0] | .unjudged = (((.unjudged // []) + $wu) | unique_by(.pairId))' 2>/dev/null) \
       || { state=failed; why="the unjudged items of $CA_LABEL audit wave $i/$bcount could not be merged"; break; }
     adv=0
-    if [ "$i" = "$bcount" ] && [ "$ever_held" = 0 ] && [ "$total_decisions" -gt 0 ]; then
+    if [ "$has_sk" = 0 ] && [ "$i" = "$bcount" ] && [ "$ever_held" = 0 ] && [ "$total_decisions" -gt 0 ]; then
       adv=1
     fi
     ca_save_incremental "$r" "${try_wres:-$empty_wres}" "$merged" "$cov" '[]' "$i/$bcount" "$adv" || break
@@ -332,6 +333,19 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
   if [ "$state" = done ] && [ "$total_decisions" -eq 0 ]; then
     state=failed
     why="wave $i/$bcount gave no valid decisions (${last_cause:-no_answer})${last_err:+: $last_err}"
+  fi
+  if [ "$state" = done ] && [ "$has_sk" = 1 ]; then
+    k_found=$(jq -r '.findings | length' <<<"$merged" 2>/dev/null || echo 0)
+    if [ "$k_found" -gt 0 ]; then
+      rem=$((lim - (EPOCHSECONDS - t0)))
+      ca_skeptic "$r" "$wt" "$merged" "$bdir" "$sha" "$area" "$how" "$f" "$rem"
+      [ -z "$stopped" ] || state=stopped
+    fi
+    if [ "$state" = done ]; then
+      adv=0
+      if [ "$ever_held" = 0 ] && [ "$total_decisions" -gt 0 ]; then adv=1; fi
+      ca_save_incremental "$r" "$merged" "$merged" "$cov" '[]' "skeptic" "$adv" || :
+    fi
   fi
   if [ "$state" = done ] && [ "$ever_held" = 0 ] && [ "$ssotwh" = false ]; then
     ssotwh=false

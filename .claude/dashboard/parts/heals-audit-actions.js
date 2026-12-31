@@ -6,7 +6,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const {
     inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
     groupBatchByScan, parseFileResult, formatRunNote, validateArea,
-    validateDismissReason, localFor, draftKey, draftOf, redrawNow, snapAuditsSig, savedChainOf,
+    validateDismissReason, localFor, draftKey, draftOf, redrawNow, snapAuditsSig, savedChainOf, savedSkepticOf,
   } = ctxObj;
 
   const pfx = () => inst.cfg.prefix;
@@ -176,6 +176,12 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         const built = mp().chainArgs(rows, MODEL_RX);
         if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
         args = args.concat(built.args);
+      }
+      if (inst.ui.skepticDrafts.has(repo)) {
+        const snapX = S.m?.lists?.find((l) => l.repo === repo);
+        const sk = mp().skepticArgs(inst.ui.skepticDrafts.get(repo), Boolean(savedSkepticOf(inst, snapX)), MODEL_RX);
+        if (!sk.ok) { failLocal(fbOpts, `Not started: ${sk.error}`); return; }
+        args = args.concat(sk.args);
       }
     }
     const prevId = inst.ui.cur && inst.ui.cur.repo === repo && inst.ui.cur.data.run ? inst.ui.cur.data.run.id : null;
@@ -430,8 +436,13 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const built = mp().chainArgs(rows, MODEL_RX);
     if (!built.ok) { inst.ui.modelNotes.set(repo, `Not saved: ${built.error}`); redrawNow(inst); return; }
     if (!built.args.length) { resetAuditDefault(repo); return; }
-    const args = [inst.cfg.key, ...built.args];
     const snapX = S.m?.lists?.find((l) => l.repo === repo);
+    const savedSk = savedSkepticOf(inst, snapX);
+    const hadSk = Boolean(savedSk);
+    const skDraft = inst.ui.skepticDrafts.has(repo) ? inst.ui.skepticDrafts.get(repo) : null;
+    const skBuilt = mp().skepticArgs(skDraft || savedSk, hadSk, MODEL_RX);
+    if (!skBuilt.ok) { inst.ui.modelNotes.set(repo, `Not saved: ${skBuilt.error}`); redrawNow(inst); return; }
+    const args = [inst.cfg.key, ...built.args, ...skBuilt.args];
     const sig = snapAuditsSig(inst, snapX);
     inst.ui.busy = true;
     inst.ui.modelNotes.set(repo, 'Saving default…');
@@ -440,8 +451,14 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       inst.ui.busy = false;
       if (res.ok) {
         const [primary, ...fbs] = rows.map((r) => ({ cli: r.cli, model: r.model.trim(), effort: r.effort }));
-        inst.ui.savedOverrides.set(repo, { chain: { model: primary, fallbacks: fbs }, sig, hasKey: true });
+        const nextChain = { model: primary, fallbacks: fbs };
+        const effectiveSk = skDraft ? (skDraft.enabled ? skDraft : null) : savedSk;
+        if (effectiveSk && effectiveSk.enabled) {
+          nextChain.skeptic = { cli: effectiveSk.cli, model: effectiveSk.model.trim(), effort: effectiveSk.effort };
+        }
+        inst.ui.savedOverrides.set(repo, { chain: nextChain, sig, hasKey: true });
         inst.ui.modelDrafts.delete(repo);
+        inst.ui.skepticDrafts.delete(repo);
         inst.ui.modelNotes.set(repo, `Saved default for ${inst.cfg.title}.`);
       } else {
         inst.ui.modelNotes.set(repo, `Not saved: ${res.localError || S.ctx.refusal(res.text)}`);
@@ -459,6 +476,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const hasSaved = ov ? Boolean(ov.hasKey) : Boolean(isObj(x?.audits?.[inst.cfg.key]));
     if (!hasSaved) {
       inst.ui.modelDrafts.delete(repo);
+      inst.ui.skepticDrafts.delete(repo);
       inst.ui.modelNotes.set(repo, defChain ? 'Using shared default audit model (set with control audits default).' : 'Using Tests model.');
       redrawNow(inst);
       return;
@@ -472,6 +490,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       if (res.ok) {
         inst.ui.savedOverrides.set(repo, { chain: defChain, sig, hasKey: false });
         inst.ui.modelDrafts.delete(repo);
+        inst.ui.skepticDrafts.delete(repo);
         inst.ui.modelNotes.set(repo, defChain ? 'Reset to shared default audit model.' : 'Reset to Tests model.');
       } else {
         inst.ui.modelNotes.set(repo, `Not reset: ${res.localError || S.ctx.refusal(res.text)}`);

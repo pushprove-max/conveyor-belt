@@ -146,6 +146,7 @@ def tests(f):
         ("audits", lambda c: c.get("audits") is None or all(
             test(r"^(default|[a-z][a-z0-9-]{0,31})$", k)
             and x["model"].get("cli") is not None
+            and (x.get("skeptic") is None or x["skeptic"].get("cli") is not None)
             and len(x.get("fallbacks", ())) <= 2
             and all(fb.get("cli") is not None for fb in x.get("fallbacks", ()))
             for k, x in c["audits"].items())),

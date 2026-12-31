@@ -57,6 +57,17 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       b.addEventListener('click', () => { inst.ui.cond = k; redrawNow(inst); });
       bar.append(b);
     });
+    const disputedCount = data.open.filter((f) => inst.isDisputed?.(f)).length;
+    if (disputedCount > 0) {
+      const disBtn = h('button', `btn sh-disputed-toggle${inst.ui.showDisputed ? ' is-on' : ''}`, `Show Disputed (${disputedCount})`);
+      disBtn.type = 'button';
+      disBtn.dataset.act = `${inst.cfg.prefix}-show-disputed`;
+      disBtn.dataset.focus = `${inst.cfg.prefix}-show-disputed`;
+      disBtn.dataset.key = 'show-disputed';
+      disBtn.setAttribute('aria-pressed', String(Boolean(inst.ui.showDisputed)));
+      disBtn.addEventListener('click', () => { inst.ui.showDisputed = !inst.ui.showDisputed; redrawNow(inst); });
+      bar.append(disBtn);
+    }
     const search = h('input', 'sh-search'), reset = h('button', 'btn btn-quiet', 'Reset');
     search.type = 'search';
     search.placeholder = 'Filter findings (/)';

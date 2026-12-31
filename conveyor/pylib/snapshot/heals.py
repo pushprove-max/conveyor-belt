@@ -602,9 +602,10 @@ def fixpart(f):
     return {**r, "entries": es}
 
 
-AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "modelSkipped", "watermarkHeld", "reason")
+AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
 AUDIT_OPEN_CAP = 200
+AUDIT_CORR_VERDICTS = ("confirmed", "disputed", "unavailable")
 
 
 def _audit_cov(v):
@@ -628,10 +629,30 @@ def _audit_cov(v):
     return out
 
 
+def _audit_corroboration(v):
+    """Project bounded corroboration fields from a finding, None when absent or invalid."""
+    if not isinstance(v, dict) or v.get("mode") != "skeptic" or v.get("verdict") not in AUDIT_CORR_VERDICTS:
+        return None
+    out = {
+        "mode": "skeptic",
+        "verdict": v["verdict"],
+        "by": v["by"][:240] if isinstance(v.get("by"), str) else "",
+        "note": v["note"][:400] if isinstance(v.get("note"), str) else "",
+    }
+    if v["verdict"] == "disputed":
+        if isinstance(v.get("counterLoc"), str) and v["counterLoc"]:
+            out["counterLoc"] = v["counterLoc"][:260]
+        if isinstance(v.get("counterQuote"), str) and v["counterQuote"]:
+            cq = v["counterQuote"]
+            out["counterQuote"] = cq[:1023] + "…" if len(cq) > 1024 else cq
+    return out
+
+
 def _audit_preview(item):
     """Limit the snapshot copy of each location and card, including standalone run cards."""
     for obj, key, limit in ((item, "quote", 1024),
                             *((v, "quote", 1024) for v in item.values() if isinstance(v, dict)),
+                            (item.get("corroboration"), "counterQuote", 1024),
                             (item, "body", 3000), (item.get("card"), "body", 3000)):
         if not isinstance(obj, dict):
             continue
@@ -703,7 +724,13 @@ def auditpart(acts, recs, subdir):
             continue
         sid = x.get("scanId")
         cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) else None
-        item = {**x, "cardN": cn} if cn is not None else x
+        item = {**x, "cardN": cn} if cn is not None else dict(x)
+        if "corroboration" in x:
+            corr = _audit_corroboration(x.get("corroboration"))
+            if corr is None:
+                item.pop("corroboration", None)
+            else:
+                item["corroboration"] = corr
         st = x.get("status")
         if st == "Open":
             opened.append(item)

@@ -76,9 +76,9 @@
     });
   }
 
-  function filterOpen(inst, items, cond = 'all', query = '') {
+  function filterOpen(inst, items, cond = 'all', query = '', showDisputed = false) {
     const q = query.trim().toLowerCase();
-    return sortOpen(inst, items).filter((f) => (!cond || cond === 'all' || f.condition === cond) &&
+    return sortOpen(inst, items).filter((f) => (showDisputed || !inst.isDisputed?.(f)) && (!cond || cond === 'all' || f.condition === cond) &&
       (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix,
         ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
         .some((s) => str(s).toLowerCase().includes(q))));
@@ -87,6 +87,7 @@
   function resetFilters(inst) {
     inst.ui.cond = 'all';
     inst.ui.query = '';
+    inst.ui.showDisputed = false;
   }
 
   function validateCardEdit(title, body) {
@@ -327,12 +328,23 @@
     if (S.m && pane && !pane.hidden && !S.parts.panes.audits?.hidden) draw(inst, S.m, true);
   };
 
+  function modelsOf(inst) {
+    if (!inst.models) {
+      inst.models = window.DASH_APP.use('heals-audit-models', {
+        inst, isObj, redrawNow, actionsOf,
+      });
+    }
+    return inst.models;
+  }
+
   function actionsOf(inst) {
     if (!inst.actions) {
+      const mm = modelsOf(inst);
       inst.actions = window.DASH_APP.use('heals-audit-actions', {
         inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
         groupBatchByScan, parseFileResult, formatRunNote, validateArea,
-        validateDismissReason, localFor, draftKey, draftOf, redrawNow, snapAuditsSig, savedChainOf,
+        validateDismissReason, localFor, draftKey, draftOf, redrawNow,
+        snapAuditsSig: mm.snapAuditsSig, savedChainOf: mm.savedChainOf, savedSkepticOf: mm.savedSkepticOf,
       });
     }
     return inst.actions;
@@ -385,25 +397,6 @@
   }
 
   const mp = () => window.DASH_APP.use('model-picker');
-  const catalogOf = (x) => (x && isObj(x.models) ? { models: x.models } : null);
-  const snapAuditsSig = (inst, x) => JSON.stringify(x && isObj(x.audits) ? [x.audits[inst.cfg.key] || null, x.audits.default || null] : null);
-  function savedChainOf(inst, x) {
-    if (!x) return null;
-    const sig = snapAuditsSig(inst, x);
-    const ov = inst.ui.savedOverrides.get(x.repo);
-    if (ov) {
-      if (ov.sig === sig) return ov.chain;
-      inst.ui.savedOverrides.delete(x.repo);
-    }
-    if (!isObj(x.audits)) return null;
-    return isObj(x.audits[inst.cfg.key]) ? x.audits[inst.cfg.key] : (isObj(x.audits.default) ? x.audits.default : null);
-  }
-  function activeModelRows(inst, x) {
-    if (!x) return [];
-    const draft = inst.ui.modelDrafts.get(x.repo);
-    if (Array.isArray(draft)) return draft;
-    return mp().savedChainToRows(savedChainOf(inst, x), x.clis);
-  }
 
   function topBarEl(inst, x, data, now) {
     const { S, h, chk } = inst.deps;
@@ -423,9 +416,10 @@
     const row = h('div', 'vfy-scan-row');
     const scope = h('label', 'sh-ssot-scope', 'Area path (optional)');
     scope.append(makeAreaInput(inst, x.repo, run));
+    const mm = modelsOf(inst);
     const toggle = mp().renderAuditToggle({
       h, prefix: inst.cfg.prefix, open: inst.ui.modelsOpen.has(x.repo),
-      rows: activeModelRows(inst, x), disabled: !x.repo || inst.ui.busy,
+      rows: mm.activeModelRows(x), skeptic: mm.activeSkeptic(x), disabled: !x.repo || inst.ui.busy,
       onToggle: () => {
         if (!inst.ui.modelsOpen.delete(x.repo)) inst.ui.modelsOpen.add(x.repo);
         redrawNow(inst);
@@ -442,48 +436,10 @@
     return bar;
   }
 
-  function modelsDrawerEl(inst, x) {
-    if (!x || !inst.ui.modelsOpen.has(x.repo)) return null;
-    const picker = mp(), clis = x.clis, catalog = catalogOf(x), testsSeat = x.testsSeat || null;
-    const saved = savedChainOf(inst, x), rows = activeModelRows(inst, x);
-    const ensureDraft = () => {
-      if (!inst.ui.modelDrafts.has(x.repo)) {
-        const curRows = activeModelRows(inst, x);
-        inst.ui.modelDrafts.set(x.repo, curRows.length ? curRows.map((r) => ({ ...r })) : [picker.rowFromSeat(testsSeat, clis)]);
-      }
-      return inst.ui.modelDrafts.get(x.repo);
-    };
-    return picker.renderAuditDrawer({
-      h: inst.deps.h, prefix: inst.cfg.prefix, rows, hasSaved: Boolean(saved), testsSeat, clis, catalog,
-      busy: inst.ui.busy, note: inst.ui.modelNotes.get(x.repo) || '',
-      onChangeRow: (i, patchObj, silent) => {
-        const d = ensureDraft();
-        d[i] = { ...d[i], ...patchObj };
-        inst.ui.modelNotes.delete(x.repo);
-        if (!silent) redrawNow(inst);
-      },
-      onAddFallback: () => {
-        const d = ensureDraft();
-        if (d.length < picker.MAX_ROWS) d.push(picker.alternateRow(d.map(picker.formatSpec), clis, catalog));
-        inst.ui.modelNotes.delete(x.repo);
-        redrawNow(inst);
-      },
-      onRemoveFallback: (i) => {
-        const d = ensureDraft();
-        d.splice(i, 1);
-        inst.ui.modelNotes.delete(x.repo);
-        redrawNow(inst);
-      },
-      onSaveDefault: () => actionsOf(inst).saveAuditDefault(x.repo, ensureDraft()),
-      onResetDefault: () => actionsOf(inst).resetAuditDefault(x.repo),
-      onDone: () => { inst.ui.modelsOpen.delete(x.repo); redrawNow(inst); },
-    });
-  }
-
   function unjudgedBannerEl(inst, x, data) {
     const items = arr(data.unjudged);
     if (!items.length) return null;
-    const { S, h } = inst.deps, picker = mp(), clis = x.clis, catalog = catalogOf(x);
+    const { S, h } = inst.deps, picker = mp(), clis = x.clis, catalog = modelsOf(inst).catalogOf(x);
     const box = h('section', 'sh-unjudged');
     box.dataset.key = 'unjudged';
     box.setAttribute('role', 'status');
@@ -724,8 +680,13 @@
       S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'));
     if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
     if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
+    const cBadge = inst.corrBadge?.(inst, f), corr = inst.corrOf?.(f);
+    if (cBadge) top.append(cBadge);
+    if (corr?.verdict === 'confirmed' || corr?.verdict === 'disputed') det.classList.add(`sh-corr-${corr.verdict}`);
     top.append(h('code', 'sh-key', f.pairId));
     det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
+    const cStrip = inst.corrStrip?.(inst, f, x);
+    if (cStrip) det.append(cStrip);
     if (inst.cfg.callouts) {
       const impactLabel = inst.cfg.impactLabel || 'Impact:';
       if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
@@ -820,7 +781,7 @@
 
   function workEl(inst, x, data) {
     const { h } = inst.deps;
-    const { shown, more } = inst.nav.page(filterOpen(inst, data.open, inst.ui.cond, inst.ui.query));
+    const { shown, more } = inst.nav.page(filterOpen(inst, data.open, inst.ui.cond, inst.ui.query, inst.ui.showDisputed));
     const work = h('div', 'sh-ssot-work'), ul = h('ul', 'sh-rows sh-ssot-rows');
     work.dataset.key = 'work';
     work.append(inst.nav.filters(data));
@@ -851,7 +812,7 @@
     const out = [tiles, scan, tabs], key = inst.ui.tab;
     if (key === 'open') out.push(inst.nav.filters(combined));
     const rows = projects.flatMap(({ x, data }) => (key === 'open'
-      ? filterOpen(inst, data.open, inst.ui.cond, inst.ui.query) : data[key]).map(f => ({ x, f })));
+      ? filterOpen(inst, data.open, inst.ui.cond, inst.ui.query, inst.ui.showDisputed) : data[key]).map(f => ({ x, f })));
     const { shown, more } = inst.nav.page(rows);
     const totalUnjudged = projects.reduce((sum, p) => sum + arr(p.data.unjudged).length, 0);
     projects.forEach(({ x, data }) => {
@@ -904,7 +865,7 @@
     acts.clearIdleBatchIfChanged(x.repo, Array.from(inst.ui.checked));
     const { tiles, tabs } = inst.nav.controls([data]);
     const out = [tiles, topBarEl(inst, x, data, m.now)];
-    const drawer = modelsDrawerEl(inst, x);
+    const drawer = modelsOf(inst).modelsDrawerEl(x);
     if (drawer) out.push(drawer);
     const unjudged = unjudgedBannerEl(inst, x, data);
     if (unjudged) out.push(unjudged);
@@ -961,15 +922,15 @@
   }
 
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
-    const { diffQuotes, quotesEl } = window.DASH_APP.use('heals-quotes');
+    const { diffQuotes, quotesEl, corroborationOf, isDisputed, corroborationBadgeEl, corroborationStripEl } = window.DASH_APP.use('heals-quotes');
     const ui = {
-      repo: null, cond: 'all', query: '', tab: 'open', checked: new Set(), busy: false, started: null, batchTarget: null,
+      repo: null, cond: 'all', query: '', showDisputed: false, tab: 'open', checked: new Set(), busy: false, started: null, batchTarget: null,
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
-      modelsOpen: new Set(), modelDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retryModels: new Map(),
+      modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retryModels: new Map(),
     };
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {
-      cfg, ui, deps, quotesEl, locText,
+      cfg, ui, deps, quotesEl, corrOf: corroborationOf, isDisputed, corrBadge: corroborationBadgeEl, corrStrip: corroborationStripEl, locText,
       leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],
