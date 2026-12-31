@@ -347,8 +347,9 @@
     position: fixed;
     left: 0;
     right: 0;
+    /* --kbd-inset is the top of the composer's button row, or of the keyboard when that is higher. */
     bottom: var(--kbd-inset, 0px);
-    /* iOS does not take the keyboard off dvh: --picker-vvh is the height that stays visible above it. */
+    /* iOS does not take the keyboard off dvh: --picker-vvh is the height that stays visible above --kbd-inset. */
     max-height: min(55dvh, var(--picker-vvh, 100dvh));
     border-radius: 14px 14px 0 0;
     border-bottom: 0;

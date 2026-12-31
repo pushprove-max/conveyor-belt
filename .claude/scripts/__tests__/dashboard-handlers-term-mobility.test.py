@@ -4,21 +4,26 @@ per-user synced quick commands, and editable CLI handoff."""
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 import dashboard_handlers as dh
+import dashboard_server_term_command_menu as _menu
 import dashboard_server_term_history as _hist
 import dashboard_server_term_suggest as _suggest
 from dashboard_handlers import AU, H, ds
+from term_menu_helpers import STUB_MENU, MenuCliTestCase
 
 PW2 = 'ana horse battery'
 
@@ -238,7 +243,8 @@ class TerminalMobilityTests(unittest.TestCase):
             ('antigravity', 'shared-skill', 'ship-it', '/shared-skill'),
         ):
             meta = _pane_meta_line(kind='lane-fast', repo='sample', cli=cli, cwd=str(self.repo))
-            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(meta + '\n')):
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(meta + '\n')), \
+                    mock.patch.object(_menu, 'kept_commands', return_value=[['plan', 'Plan first']]):
                 r_cmd = dh.get('/api/terms/ct-1/suggest?kind=command', jar)
                 self.assertEqual(r_cmd.status, 200)
                 body = r_cmd.json()
@@ -581,9 +587,180 @@ class TerminalMobilityTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         tracked = set(res.stdout.splitlines())
         self.assertIn('.claude/scripts/dashboard_server_term_suggest.py', tracked)
+        self.assertIn('.claude/scripts/dashboard_server_term_command_menu.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term_history.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term_history_scan.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term_handoff.py', tracked)
+
+    def test_suggest_builtin_lists_all_cli_commands_and_typed_slash_never_starts_a_read(self):
+        # Bug: the builtin kind skipping the access checks, cutting the list at 50, showing scanned skills, answering a
+        # failed read with a list; or the typed / picker starting the CLI or using the list of a replaced CLI.
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
+        _, jar = dh.login()
+        _, ana = dh.login(user='ana', password=PW2)
+        url = '/api/terms/ct-1/suggest?kind=builtin'
+        self.assertEqual(dh.get(url).status, 401)
+        self.assertEqual(dh.get(url, ana).status, 403)
+        self.assertEqual(dh.get(url + '&limit=5', jar).status, 400)
+        self.assertEqual(dh.get('/api/terms/host-ct-1/suggest?kind=builtin', jar).status, 400)
+
+        cli = self.tmp / 'claude'
+        cli.write_text('one', encoding='utf-8')
+        self.addCleanup(shutil.rmtree, _menu._state_dir(), ignore_errors=True)
+        _write_skill(self.claude_cfg / 'skills', 'my-skill', 'A skill of the user')
+        # A project's file never hides the CLI's command of the same name.
+        project_cmd = self.repo / '.claude' / 'commands' / 'cmd-7.md'
+        project_cmd.parent.mkdir(parents=True, exist_ok=True)
+        project_cmd.write_text('Do seven things\n', encoding='utf-8')
+        self.addCleanup(project_cmd.unlink)
+        menu = [['model', 'Switch model'], ['my-skill', 'A skill of the user'], ['add-dir', 'Add a model folder'],
+                *([f'cmd-{i}', ''] for i in range(60))]
+        meta = _ok_tmux(_pane_meta_line(cwd=str(self.repo)) + '\n')
+        with mock.patch.object(ds, 'term_tmux_run', return_value=meta), \
+                mock.patch.object(_menu, '_cli_binary', return_value=str(cli)), \
+                mock.patch.object(_menu, '_cli_version', return_value='1.0') as version, \
+                mock.patch.object(_menu, 'read_menu', side_effect=_menu._refuse('the CLI ended <early>')) as read:
+            def builtin_names(kind):
+                items = dh.get(f'/api/terms/ct-1/suggest?kind={kind}&q=model', jar).json()['items']
+                return [it['name'] for it in items if it['source'] == 'builtin']
+
+            failed = dh.get(url, jar)
+            self.assertEqual((failed.status, failed.text), (502, 'the CLI ended <early>'))
+            self.assertEqual(builtin_names('command'), [])
+            self.assertEqual((read.call_count, version.call_count), (1, 1), 'the typed / picker started a process')
+
+            read.side_effect = None
+            read.return_value = menu
+            body = dh.get(url, jar).json()
+            self.assertEqual((body['kind'], body['cli'], body['truncated']), ('builtin', 'claude', False))
+            self.assertEqual([it['label'] for it in body['items']],
+                             ['/model', '/add-dir', *(f'/cmd-{i}' for i in range(60))])
+            self.assertEqual(builtin_names('builtin'), ['model', 'add-dir'])
+            self.assertEqual((read.call_count, version.call_count), (2, 2), 'the filter started a process')
+            self.assertEqual(builtin_names('command'), ['model', 'add-dir'])
+            cli.write_text('two, a new version', encoding='utf-8')
+            self.assertEqual(builtin_names('command'), [])
+            self.assertEqual((read.call_count, version.call_count), (2, 2), 'the typed / picker started a process')
+
+            # Bug: a damaged saved list taken for none, or ending the request with no reason for the picker.
+            for damaged in ('', '{"version": "1.0"}'):
+                Path(_menu._kept_path('claude')).write_text(damaged, encoding='utf-8')
+                for kind in ('builtin', 'command'):
+                    with self.subTest(damaged=damaged, kind=kind):
+                        reply = dh.get(f'/api/terms/ct-1/suggest?kind={kind}', jar)
+                        self.assertEqual(reply.status, 500)
+                        self.assertIn('the saved command list of claude is damaged. Delete ', reply.text)
+            self.assertEqual((read.call_count, version.call_count), (2, 2), 'a damaged list started a process')
+
+
+class CommandMenuTests(MenuCliTestCase):
+    def test_reads_each_command_of_a_scrolling_menu_once_and_ends_the_tmux_server(self):
+        # Bug: rows below the first view or a row the CLI adds late lost, a row read twice, a wrapped description taken
+        # for a command, Enter pressed on a command or on `No, exit`, a parent session's variables passed on, or the
+        # tmux server left behind.
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'parent'}):
+            commands = _menu.read_menu('claude', self.cli)
+        self.assertEqual(commands, STUB_MENU)
+        log = self.stub_log()
+        self.assertEqual([line for line in log if line.startswith(('enter', 'ran', 'env'))], ['enter on trust'])
+        self.assert_server_gone(log)
+
+    def test_a_failed_read_gives_the_reason_keeps_nothing_and_ends_the_tmux_server(self):
+        # Bug: the tmux server left behind when the CLI ends early, its last line lost, or a failed read kept as a list.
+        self.write_stub_file('fail', 'Not signed in')
+        with self.assertRaisesRegex(ds.Refused, r'the CLI ended before its menu was read\. Its last line: Not signed in'):
+            _menu.builtin_commands('claude')
+        self.assert_server_gone(self.stub_log())
+        self.assertEqual(_menu.kept_commands('claude'), [])
+
+    def test_a_foreman_session_reads_the_menu_in_its_private_profile(self):
+        # Bug: the read of a Foreman's session starting the CLI in the user's own profile, which can be signed out.
+        os.symlink(self.cli, os.path.join(self.stub_dir, 'codex'))
+        repo, foreman_dir = Path(self.stub_dir) / 'repo', os.path.join(os.path.realpath(self.stub_dir), 'foreman')
+        _init_git_repo(repo, {'README.md': '# Sample\n'})
+        os.mkdir(foreman_dir)
+        _, jar = dh.login()
+        meta = _pane_meta_line(kind='foreman', repo='', cli='codex', foreman_dir=foreman_dir, foreman_cli='codex', cwd=str(repo))
+        with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(meta + '\n')):
+            reply = dh.get('/api/terms/ct-1/suggest?kind=builtin', jar)
+        self.assertEqual(reply.status, 200, reply.text)
+        self.assertEqual([(it['name'], it['description']) for it in reply.json()['items']], STUB_MENU)
+        log = self.stub_log()
+        self.assertIn(f'home {foreman_dir}/clients/codex', log)
+        self.assert_server_gone(log)
+
+    def test_a_login_shell_that_fails_gives_its_own_error(self):
+        # Bug: a login profile that ends with an error shown as a missing CLI alone, with the profile's error lost.
+        dh.write(os.path.join(os.environ['HOME'], '.profile'), 'echo "tools.sh: syntax error" >&2\nexit 1\n')
+        with self.assertRaisesRegex(ds.Refused, r'did not find claude on its PATH\. It printed: tools\.sh: syntax error'):
+            _menu.builtin_commands('claude')
+
+    def test_requests_at_the_same_time_share_one_read_and_a_new_version_starts_one(self):
+        # Bug: a second request, during a read or after it, starting the CLI again (also for `--version` alone), an
+        # update never read, a reinstall of the same version read again, or the Board's own `claude` started in place
+        # of the one a session runs. The stub logs each `--version` start.
+        repo = Path(self.stub_dir) / 'repo'
+        _init_git_repo(repo, {'README.md': '# Sample\n'})
+        _, jar = dh.login()
+        meta = _ok_tmux(_pane_meta_line(repo='', cwd=str(repo)) + '\n')
+
+        def request():
+            reply = dh.get('/api/terms/ct-1/suggest?kind=builtin', jar)
+            self.assertEqual(reply.status, 200, reply.text)
+            return [(it['name'], it['description']) for it in reply.json()['items']]
+
+        reading, second, release = threading.Event(), threading.Event(), threading.Event()
+        reads = []
+
+        class WatchedFuture(Future):
+            def result(self, timeout=None):
+                second.set()
+                return super().result(timeout)
+
+        def read_menu(cli, binary, foreman_dir):
+            reads.append(cli)
+            (second if reading.is_set() else reading).set()
+            self.assertTrue(release.wait(10))
+            return [['model', f'read {len(reads)}']]
+
+        with mock.patch.object(_menu, 'read_menu', read_menu), mock.patch.object(_menu, 'Future', WatchedFuture), \
+                mock.patch.object(ds, 'term_tmux_run', return_value=meta), ThreadPoolExecutor(2) as pool:
+            try:
+                one = pool.submit(request)
+                self.assertTrue(reading.wait(10))
+                two = pool.submit(request)
+                self.assertTrue(second.wait(10))
+            finally:
+                release.set()
+            first = [('model', 'read 1')]
+            self.assertEqual((one.result(10), two.result(10), len(reads)), (first, first, 1))
+            self.assertEqual((request(), len(reads)), (first, 1))
+            self.assertEqual(self.stub_log(), ['version'])
+            self.install_stub('1.0.0', ' reinstalled')
+            for _ in range(2):
+                self.assertEqual((request(), len(reads)), (first, 1))
+            self.assertEqual(self.stub_log(), ['version'] * 2)
+            self.install_stub('2.0.0')
+            for _ in range(2):
+                self.assertEqual((request(), len(reads)), ([('model', 'read 2')], 2))
+            self.assertEqual(self.stub_log(), ['version'] * 3)
+
+    def test_menu_rows_reads_only_the_menu_beside_the_composer(self):
+        # Bug: start-screen tips, a count such as `70 more` or a box border read as a command or a description.
+        for name, lines, y, want in (
+            ('menu above, tips on the start screen', [
+                '  /init - create a file', '', '› /model   choose model', '  /mcp     list tools', '─────', '› /', '─────',
+            ], 5, [('model', 'choose model'), ('mcp', 'list tools')]),
+            ('menu below, with a count', [
+                '─────', '> /', '─────', '> /agents   Inspect subagents', '  /btw      Ask a side question', '   ↓ 70 more',
+            ], 1, [('agents', 'Inspect subagents'), ('btw', 'Ask a side question')]),
+            ('menu in a box', [
+                '   ┃ /cd      Change folder  ┃', '   ┃ /exit (quit)  Exit     ┃', '   ┃', '   ┃  /', '   ┃',
+            ], 3, [('cd', 'Change folder'), ('exit', 'Exit')]),
+        ):
+            with self.subTest(name):
+                self.assertEqual(_menu.menu_rows(lines, y)[0], want)
+        self.assertIsNone(_menu.menu_rows(['  /init - create a file', '', '› /'], 2))
 
 
 if __name__ == '__main__':

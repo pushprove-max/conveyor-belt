@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Chat composer @ tracked-file picker, / discovered-skills picker, and synced Quick Commands
+// Chat composer @ tracked-file picker, / discovered-skills picker, / CLI commands picker, and synced Quick Commands
 // popover/bottom-sheet for /terminal (wired into terminal-chat-composer.js).
 (() => {
   'use strict';
@@ -121,7 +121,7 @@
 
   function createPickerState() {
     return {
-      mode: null, // null | 'file' | 'command' | 'quick'
+      mode: null, // null | 'file' | 'command' | 'builtin' | 'quick'
       range: null,
       query: '',
       items: [],
@@ -147,6 +147,7 @@
       listKey: '', // what the Quick Commands rows in the page were made from
       dom: null,
       vvHandler: null,
+      rowObserver: null,
     };
   }
 
@@ -173,9 +174,15 @@
 
     function syncViewportInset(p) {
       if (!p || !p.dom || !p.dom.pop) return;
-      p.dom.pop.style.setProperty('--kbd-inset', `${keyboardInsetPx(window)}px`);
-      const vvH = window.visualViewport ? Math.round(window.visualViewport.height) : 0;
-      if (vvH > 0) p.dom.pop.style.setProperty('--picker-vvh', `${vvH}px`);
+      const vv = window.visualViewport;
+      if (!vv) return;
+      // The sheet ends above the button row, so a second tap on its button can close it.
+      const row = p.dom.row.getBoundingClientRect();
+      const rowInset = row.height > 0 ? Math.round(window.innerHeight - row.top) : 0;
+      const raised = Math.max(0, rowInset - keyboardInsetPx(window));
+      p.dom.pop.style.setProperty('--kbd-inset', `${keyboardInsetPx(window) + raised}px`);
+      const visible = Math.round(vv.height) - raised;
+      if (visible > 0) p.dom.pop.style.setProperty('--picker-vvh', `${visible}px`);
     }
 
     function bindViewport(p) {
@@ -183,7 +190,11 @@
       p.vvHandler = () => syncViewportInset(p);
       window.visualViewport.addEventListener('resize', p.vvHandler);
       window.visualViewport.addEventListener('scroll', p.vvHandler);
-      syncViewportInset(p);
+      // The page moves the button row only after the keyboard's own resize event.
+      if (typeof window.ResizeObserver === 'function') {
+        p.rowObserver = new window.ResizeObserver(p.vvHandler);
+        p.rowObserver.observe(p.dom.wrap);
+      }
     }
 
     function unbindViewport(p) {
@@ -191,6 +202,8 @@
       window.visualViewport.removeEventListener('resize', p.vvHandler);
       window.visualViewport.removeEventListener('scroll', p.vvHandler);
       p.vvHandler = null;
+      if (p.rowObserver) p.rowObserver.disconnect();
+      p.rowObserver = null;
     }
 
     function attach(entry, dom) {
@@ -206,6 +219,10 @@
       skillsBtn.type = 'button';
       skillsBtn.setAttribute('aria-expanded', 'false');
 
+      const commandsBtn = h(document, 'button', 'tbtn chat-picker-btn chat-commands-btn', '/ Commands');
+      commandsBtn.type = 'button';
+      commandsBtn.setAttribute('aria-expanded', 'false');
+
       const quickBtn = h(document, 'button', 'tbtn chat-picker-btn chat-quick-btn', 'Quick Commands');
       quickBtn.type = 'button';
       quickBtn.setAttribute('aria-expanded', 'false');
@@ -215,7 +232,7 @@
 
       const cbar = dom.attachBtn && dom.attachBtn.parentNode;
       if (cbar) {
-        leftGroup.append(dom.attachBtn, filesBtn, skillsBtn, quickBtn, handoffBtn);
+        leftGroup.append(dom.attachBtn, filesBtn, skillsBtn, commandsBtn, quickBtn, handoffBtn);
         cbar.insertBefore(leftGroup, cbar.firstChild);
       }
 
@@ -258,6 +275,10 @@
         if (p.mode === 'command') close(entry, true);
         else openSuggest(entry, 'command', '', null);
       });
+      commandsBtn.addEventListener('click', () => {
+        if (p.mode === 'builtin') close(entry, true);
+        else openSuggest(entry, 'builtin', '', null);
+      });
       quickBtn.addEventListener('click', () => {
         if (p.mode === 'quick') close(entry, true);
         else openQuick(entry);
@@ -273,7 +294,7 @@
       });
       closeBtn.addEventListener('click', () => close(entry, true));
       filterInput.addEventListener('input', () => {
-        if (p.mode === 'file' || p.mode === 'command') {
+        if (p.mode && p.mode !== 'quick') {
           p.query = filterInput.value;
           p.activeIdx = 0;
           fetchSuggest(entry, p.mode, p.query);
@@ -283,7 +304,7 @@
         handleKeydown(entry, ev);
       });
 
-      p.dom = { filesBtn, skillsBtn, quickBtn, handoffBtn, pop, titleEl, manageBtn, closeBtn, filterInput, errEl, body };
+      p.dom = { wrap: entry.chat.wrap, row: leftGroup, filesBtn, skillsBtn, commandsBtn, quickBtn, handoffBtn, pop, titleEl, manageBtn, closeBtn, filterInput, errEl, body };
     }
 
     function close(entry, restoreFocus) {
@@ -700,9 +721,14 @@
       d.filesBtn.setAttribute('aria-expanded', String(p.mode === 'file'));
       d.skillsBtn.classList.toggle('on', p.mode === 'command');
       d.skillsBtn.setAttribute('aria-expanded', String(p.mode === 'command'));
+      d.commandsBtn.classList.toggle('on', p.mode === 'builtin');
+      d.commandsBtn.setAttribute('aria-expanded', String(p.mode === 'builtin'));
       d.quickBtn.classList.toggle('on', p.mode === 'quick');
       d.quickBtn.setAttribute('aria-expanded', String(p.mode === 'quick'));
       if (!open) return;
+      syncViewportInset(p);
+      const session = sessionOf(entry.id);
+      const cliName = window.DASH_TERM_UI.sessionCliLabel(session);
 
       d.pop.dataset.pickerMode = p.mode;
       d.manageBtn.hidden = p.mode !== 'quick';
@@ -717,6 +743,9 @@
       } else if (p.mode === 'command') {
         d.titleEl.textContent = '/ Skills & commands';
         d.filterInput.placeholder = 'Filter commands and skills…';
+      } else if (p.mode === 'builtin') {
+        d.titleEl.textContent = `/ Commands of ${cliName}`;
+        d.filterInput.placeholder = 'Filter commands…';
       } else {
         d.titleEl.textContent = 'Quick Commands (Global & Project)';
       }
@@ -727,7 +756,15 @@
       }
       clearBody(p);
       if (p.loading) {
-        d.body.append(h(document, 'div', 'chat-picker-empty', 'Loading…'));
+        d.body.append(h(document, 'div', 'chat-picker-empty', p.mode === 'builtin' ? `Reading the commands of ${cliName}…` : 'Loading…'));
+        return;
+      }
+
+      if (p.mode === 'builtin' && p.error && !isRemoteSession(session)) {
+        const retryBtn = h(document, 'button', 'tbtn chat-picker-retry', 'Try again');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => fetchSuggest(entry, 'builtin', p.query));
+        d.body.append(retryBtn);
         return;
       }
 
@@ -774,6 +811,7 @@
       const remote = isRemoteSession(session);
       p.dom.filesBtn.disabled = !writable;
       p.dom.skillsBtn.disabled = !writable;
+      p.dom.commandsBtn.disabled = !writable;
       p.dom.quickBtn.disabled = !state.unlocked;
       p.dom.handoffBtn.disabled = !state.unlocked || !session || session.dead || remote || typeof actions.openHandoff !== 'function';
       renderPop(entry);
@@ -786,7 +824,7 @@
       const caret = Number.isInteger(dom.input.selectionStart) ? dom.input.selectionStart : text.length;
       const trig = detectActiveTrigger(text, caret);
       if (!trig) {
-        if (p.mode === 'file' || p.mode === 'command') close(entry, false);
+        if (p.mode !== 'quick') close(entry, false);
         return;
       }
       const sameMode = p.mode === trig.kind;
@@ -807,6 +845,14 @@
         close(entry, true);
         return true;
       }
+      const plain = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+      if (p.loading) {
+        // No rows show until the answer comes: Enter must not pick one of the list before, or send the typed text.
+        if (ev.key !== 'Enter' || !plain) return false;
+        ev.preventDefault();
+        ev.stopPropagation();
+        return true;
+      }
       if (!p.items.length) return false;
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
@@ -820,7 +866,7 @@
         renderPop(entry);
         return true;
       }
-      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      if ((ev.key === 'Enter' || ev.key === 'Tab') && plain) {
         ev.preventDefault();
         ev.stopPropagation();
         chooseSuggestItem(entry, p.items[p.activeIdx] || p.items[0]);

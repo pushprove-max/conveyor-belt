@@ -801,7 +801,16 @@ UI disables handoff or displays the refusal text inline.
   sending the message. Type `/` or select **/ Skills** to search discovered commands and skills through
   `GET /api/terms/<id>/suggest?kind=command&q=`. Verified native entries insert their `/cmd` or `$skill` trigger;
   unverified entries insert plain prose text instead, without sending synthetic `Escape` keys. Use `ArrowUp`,
-  `ArrowDown`, `Enter`, `Tab`, and `Escape` to move through and close the picker.
+  `ArrowDown`, `Enter`, `Tab`, and `Escape` to move through and close the picker. The list includes the CLI's own
+  commands after **/ Commands** has read them for the installed CLI.
+- **/ Commands:** Select **/ Commands** to list the commands of the CLI in this session, such as `/model` or
+  `/compact`, through `GET /api/terms/<id>/suggest?kind=builtin&q=`. Select a command to put it in the composer
+  without sending it. Select **/ Commands** again to close the picker. The first time for each CLI version, the Board
+  starts that CLI in the background, in an empty folder that it tells the CLI to trust, and reads its `/` menu. This
+  usually takes less than 30 seconds and uses no tokens. Later requests use the saved list. The picker leaves out
+  skills and command files that **/ Skills** finds. Commands from other CLI plugins can still show. In a Codex,
+  OpenCode or Antigravity Foreman session, the Board starts the CLI with the Foreman's private profile. If the read
+  fails, the picker shows the reason and **Try again**.
 - **Quick Commands:** Select **Quick Commands** to open a popover on desktop or a bottom sheet above the keyboard on
   narrow phones (390 px). Commands sync per user through `GET` and `PUT /api/terms/commands`, split into **Global**
   and **Project** lists. Select **Insert** to add the text to the composer without sending. Select **Run** to send

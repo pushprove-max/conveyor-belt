@@ -701,7 +701,7 @@ test('a picker closed with no choice clears the highlight and aria-expanded of i
       'Close button': () => pop.querySelector('.chat-picker-close').click(),
       Escape: (btn) => btn.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
     };
-    for (const selector of ['.chat-files-btn', '.chat-skills-btn', '.chat-quick-btn']) {
+    for (const selector of ['.chat-files-btn', '.chat-skills-btn', '.chat-commands-btn', '.chat-quick-btn']) {
       const btn = page.doc.querySelector(selector);
       for (const [how, closePicker] of Object.entries(closers)) {
         const at = `${selector}, ${how}`;
@@ -717,6 +717,147 @@ test('a picker closed with no choice clears the highlight and aria-expanded of i
         assert.equal(btn.getAttribute('aria-expanded'), 'false', `${at}: aria-expanded cleared`);
       }
     }
+  } finally {
+    page.close();
+  }
+});
+
+test('/ Commands lists the CLI commands, shows a slow or failed read, and inserts a choice without sending it', async () => {
+  // Catches a choice that sends, a native badge, a button left highlighted, no Try again after a failed read, a list in
+  // place of the reason, and Enter picking a row of the picker or the filter before while a request runs.
+  const sent = [];
+  const reads = [];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms') return capResp([baseSession()], { mode: 'admin-mfa' });
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      if (url.startsWith('/api/terms/term-1/suggest?kind=builtin')) {
+        const read = deferred();
+        reads.push({ url, ...read });
+        return read.promise;
+      }
+      if (url.startsWith('/api/terms/term-1/suggest')) {
+        return jsonResp({ items: [{ name: 'audit', kind: 'skill', native: true, insert: '/audit' }], truncated: false });
+      }
+      if (url === '/api/terms/term-1/chat/send') sent.push(opts.body);
+      return jsonResp({});
+    },
+  });
+  const list = jsonResp({
+    kind: 'builtin',
+    items: [
+      { name: 'model', label: '/model', kind: 'command', native: true, insert: '/model', description: 'Switch model' },
+      { name: 'compact', label: '/compact', kind: 'command', native: true, insert: '/compact', description: 'Compact' },
+    ],
+    truncated: false,
+  });
+  try {
+    await openChatSession(page);
+    const input = page.doc.querySelector('.chat-input');
+    const pop = page.doc.querySelector('.chat-picker-pop');
+    const filter = pop.querySelector('.chat-picker-filter');
+    const btn = page.doc.querySelector('.chat-commands-btn');
+    const press = (el, key) => el.dispatchEvent(new page.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    assert.equal(btn.textContent, '/ Commands');
+    assert.equal(btn.previousElementSibling, page.doc.querySelector('.chat-skills-btn'));
+
+    page.doc.querySelector('.chat-skills-btn').click();
+    await settle();
+    btn.click();
+    await settle();
+    assert.equal(pop.querySelector('.chat-picker-head strong').textContent, '/ Commands of Claude Code');
+    assert.equal(filter.placeholder, 'Filter commands…');
+    assert.equal(pop.querySelector('.chat-picker-body').textContent, 'Reading the commands of Claude Code…');
+    press(filter, 'Enter');
+    assert.equal(input.value, '', 'Enter during the read picks nothing');
+
+    reads[0].resolve({ ok: false, status: 502, headers: new Map(), text: async () => 'the CLI ended early' });
+    await settle();
+    assert.equal(pop.querySelector('.chat-picker-err').textContent, 'the CLI ended early');
+    assert.equal(pop.querySelectorAll('.chat-picker-row').length, 0);
+    pop.querySelector('.chat-picker-retry').click();
+    await settle();
+    assert.equal(reads.length, 2);
+    assert.equal(pop.querySelector('.chat-picker-err').hidden, true);
+    reads[1].resolve(list);
+    await settle();
+    const rows = [...pop.querySelectorAll('.chat-picker-row')];
+    assert.deepEqual(rows.map((r) => r.querySelector('.chat-picker-label').textContent), ['/model', '/compact']);
+    assert.equal(rows[0].querySelector('.chat-picker-desc').textContent, 'Switch model');
+    assert.equal(pop.querySelector('.chip'), null, 'no native badge');
+    rows[0].querySelector('.chat-picker-item-btn').click();
+    await settle();
+    assert.equal(input.value, '/model ');
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+
+    input.value = '';
+    input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    btn.click();
+    await settle();
+    reads[2].resolve(list);
+    await settle();
+    filter.value = 'comp';
+    filter.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    await settle();
+    assert.match(reads[3].url, /kind=builtin&q=comp$/);
+    press(filter, 'Enter');
+    assert.equal(input.value, '', 'Enter picks no row of the filter before');
+    assert.equal(pop.hidden, false);
+    reads[3].resolve(list);
+    await settle();
+    press(filter, 'ArrowDown');
+    press(filter, 'Enter');
+    await settle();
+    assert.equal(input.value, '/compact ');
+    assert.equal(sent.length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+test('the phone sheet ends above the button row, so a second tap reaches the button that opened it', async () => {
+  // Catches a sheet over its own button, and one left behind when the row moves after the keyboard's resize event.
+  // jsdom has no layout: the case gives the row's place and checks the two values that place the sheet.
+  let vv;
+  let moved;
+  let rowTop = 700;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url) => {
+      if (url === '/api/terms') return capResp([baseSession()], { mode: 'admin-mfa' });
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      return jsonResp({ items: [], truncated: false });
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      w.scrollTo = () => {};
+      vv = makeFakeVisualViewport(w, { height: 844 });
+    },
+  });
+  try {
+    await openChatSession(page);
+    page.w.ResizeObserver = class {
+      constructor(fn) { moved = fn; }
+      observe() {}
+      disconnect() { moved = null; }
+    };
+    const pop = page.doc.querySelector('.chat-picker-pop');
+    const btn = page.doc.querySelector('.chat-commands-btn');
+    btn.parentNode.getBoundingClientRect = () => ({ top: rowTop, height: 92 });
+    const place = () => ['--kbd-inset', '--picker-vvh'].map((name) => pop.style.getPropertyValue(name));
+    btn.click();
+    await settle();
+    assert.deepEqual(place(), ['144px', '700px']);
+    vv.height = 500;
+    vv.emit('resize');
+    assert.deepEqual(place(), ['344px', '500px'], 'the keyboard still covers the row');
+    rowTop = 356;
+    moved();
+    assert.deepEqual(place(), ['488px', '356px'], 'the page moved the row above the keyboard');
+    btn.click();
+    assert.equal(pop.hidden, true);
+    assert.equal(moved, null, 'the closed sheet watches nothing');
   } finally {
     page.close();
   }
