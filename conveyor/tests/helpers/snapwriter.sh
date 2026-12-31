@@ -216,9 +216,17 @@ writerclock() {
   EPOCHSECONDS=1096
   snaprefresh
   cat "$KEPT.rest" >&3
-  # A failed long build must also rest, capped at five minutes.
-  snapbuild() { EPOCHSECONDS=$((EPOCHSECONDS + 120)); return 1; }
+  # Build and rest stay within 200 s, never under SNAPGAP: 40 s rests 120 s, 90 s rests 110 s, failed 250 s rests SNAPGAP.
+  snapbuild() { EPOCHSECONDS=$((EPOCHSECONDS + 40)); echo '{}'; }
   EPOCHSECONDS=2000
+  snaprefresh
+  cat "$KEPT.rest" >&3
+  snapbuild() { EPOCHSECONDS=$((EPOCHSECONDS + 90)); echo '{}'; }
+  EPOCHSECONDS=3000
+  snaprefresh
+  cat "$KEPT.rest" >&3
+  snapbuild() { EPOCHSECONDS=$((EPOCHSECONDS + 250)); return 1; }
+  EPOCHSECONDS=4000
   snaprefresh
   cat "$KEPT.rest" >&3
 }

@@ -260,7 +260,8 @@ t_snapnoise() {
   [ ! -e "$k.records.99999999" ] && [ ! -e "$k.runs.99999999" ] && [ -e "$k.records.$$" ] || fail "wrong scratch files after fresh"
 }
 
-# Bug caught: a slow build ran straight into the next one, holding the lock and never ending.
+# Bug caught: a slow build ran straight into the next one, holding the lock and never ending; and a long build rested
+# 300 s, pushing the Board's data past Stale (300 s). Build plus rest is capped at 200 s, floored at SNAPGAP (5 s).
 t_snaprest() {
   local got
   writersetup
@@ -268,7 +269,7 @@ t_snaprest() {
   snapage 10
   touch "$T/$CASE/cards/first.answered" || fail "no answer"
   got=$(writerclockrun)
-  [ "$got" = $'build 1000\n1096\nbuild 1096\n1192\n2420' ] || fail "wrong builds or deadlines after an answer: $got"
+  [ "$got" = $'build 1000\n1096\nbuild 1096\n1192\n2160\n3200\n4255' ] || fail "wrong builds or deadlines after an answer: $got"
 }
 # The feed lost a change under lock or rebuilt after its own publication.
 t_snapwait() { snapboth writerwaitcase; }

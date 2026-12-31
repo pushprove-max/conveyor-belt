@@ -171,12 +171,39 @@ pa3_add_lint_pack() { # [reviewed.commands] -> sets marker, id and PA_ST
   pa_wait_terminal "$id"
 }
 
+pa3_set_job_spec() { # <jq_expr> [jq_args...] -> sets spec and updates job.json
+  local expr=$1
+  shift
+  spec=$(jq -c "$@" "$expr" "$PA_JOBS/$PA_JOB_ID.job.json") || fail "could not update job spec"
+  printf '%s\n' "$spec" > "$PA_JOBS/$PA_JOB_ID.job.json" || fail "could not write job spec"
+}
+
+pa3_stage_lint_pack() { # [reviewed.commands] -> sets marker, id, spec and PA_ST
+  local sha
+  marker=$T/$CASE/lint.ran
+  pa_after_setup "$CASE"
+  id=$PA_JOB_ID
+  printf 'lint target\n' > "$S/lint-target.txt"
+  jq --arg cmd "touch $marker" '.lint = {commands: [{files: ["*.txt"], run: $cmd}]}' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" \
+    && git -C "$S" add lint-target.txt .conveyor/project.json \
+    && git -C "$S" commit -q -m "add lint pack" || fail "could not commit lint pack"
+  rm -f "$PA_JOBS/$id.reviewed-state.json" "$PA_JOBS/$id.pre-setup-commands"
+  if [ "$#" -gt 0 ]; then
+    sha=$(git -C "$S" rev-parse HEAD) || fail "could not read lint pack commit"
+    pa3_set_job_spec '.reviewed = {commit: $s, commands: $approved}' --arg s "$sha" --argjson approved "$1"
+  else
+    pa3_set_job_spec 'del(.reviewed)'
+  fi
+}
+
 # Without a review, project add must skip lint and say so in the doctor log.
 t_projectaddcmdapproval() {
-  local PA_JOBS PA_ST marker id
-  pa3_add_lint_pack
-  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .commandsNotRun == true)' <<<"$PA_ST" >/dev/null \
-    || fail "unapproved project add did not finish cleanly with commandsNotRun: $PA_ST"
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC marker id spec
+  pa3_stage_lint_pack
+  pa_run_step doctor "$id" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .commandsNotRun == true' <<<"$PA_ST" >/dev/null \
+    || fail "unapproved project add did not finish cleanly with commandsNotRun (rc=$PA_STEP_RC): $PA_ST"
   [ ! -e "$marker" ] || fail "D1: unapproved lint command executed during project add"
   grep -qF "not run (--no-project-commands)" "$PA_JOBS/$id.log" \
     || fail "D1: doctor log missing skipped command line: $(cat "$PA_JOBS/$id.log")"
@@ -184,9 +211,11 @@ t_projectaddcmdapproval() {
 
 # Reviewing the commit alone must not authorize lint.
 t_projectaddcmddeclined() {
-  local PA_JOBS PA_ST marker id
-  pa3_add_lint_pack false
-  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .commandsNotRun == true)' <<<"$PA_ST" >/dev/null || fail "commands:false project add did not finish with commandsNotRun: $PA_ST"
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC marker id spec
+  pa3_stage_lint_pack false
+  pa_run_step doctor "$id" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "doctor") | .state == "done" and .commandsNotRun == true' <<<"$PA_ST" >/dev/null \
+    || fail "commands:false project add did not finish with commandsNotRun (rc=$PA_STEP_RC): $PA_ST"
   [ ! -e "$marker" ] || fail "D1: lint command executed with reviewed.commands=false"
 }
 
@@ -202,49 +231,43 @@ t_projectaddcmdapproved() {
 # after setup wrote the user's test command into .conveyor/project.json (E1), or skipped --test-map yes in
 # setup because reviewed.commands=false was treated as a refusal even with no pre-setup pack commands (E4).
 t_projectaddnopackcmd() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local nopack_url=$T/$CASE/nopack.git nopack_sha nopack_src=$T/$CASE/nopack-src nopack_src2=$T/$CASE/nopack-src2 map_marker=$T/$CASE/testmap.ran ans id rc
-  pa_fresh_sample "$CASE"
-  git init -q --bare -b trunk "$nopack_url" || fail "could not init nopack bare repo"
-  git init -q -b trunk "$nopack_src" && git -C "$nopack_src" config user.name T && git -C "$nopack_src" config user.email t@example.com \
-    && mkdir -p "$nopack_src/test" && printf 'hi\n' > "$nopack_src/README.md" \
-    && printf '{"name":"demo","type":"module"}\n' > "$nopack_src/package.json" \
-    && printf 'import fs from "node:fs"; import test from "node:test"; test("m", () => { fs.writeFileSync(%s, "ran"); });\n' "$(jq -Rn --arg m "$map_marker" '$m')" > "$nopack_src/test/a.test.js" \
-    && git -C "$nopack_src" add README.md package.json test/a.test.js \
-    && git -C "$nopack_src" commit -q -m init && git -C "$nopack_src" remote add origin "$nopack_url" \
-    && git -C "$nopack_src" push -q -u origin trunk && git -C "$nopack_src" remote set-head origin trunk \
-    || fail "could not seed nopack repo"
-  git clone -q "$nopack_url" "$nopack_src2" && git -C "$nopack_src2" config user.name T && git -C "$nopack_src2" config user.email t@example.com \
-    || fail "could not clone nopack_src2"
-  nopack_sha=$(git -C "$nopack_src" rev-parse HEAD)
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC base=$CASE
+  local nopack_sha map_marker=$T/$CASE/testmap.ran ans spec
+  # E1 (no reviewed): saved stage had no pre-setup pack commands and setup wrote test.command = "t".
+  pa_after_setup "$base"
+  pa3_set_job_spec 'del(.reviewed)'
+  pa_run_step doctor "$PA_JOB_ID" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false' <<<"$PA_ST" >/dev/null \
+    || fail "E1: nopack project add without reviewed wrongly set commandsNotRun (rc=$PA_STEP_RC): $PA_ST"
 
-  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
-  ans=$T/$CASE/answers-nopack-none.json
-  pa_answers_github "$ans"
-  jq 'del(.preset) | .name = "nopack-none" | .tracker = {type: "local", storage: "state", forge: "none"} | .setupArgs += ["--test-map", "no"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$nopack_src" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "nopack project add (no reviewed) failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null \
-    || fail "E1: nopack project add without reviewed wrongly set commandsNotRun: $PA_ST"
-
+  # E4 (commands:false): no pre-setup pack commands must still run --test-map yes in setup and clear commandsNotRun in doctor.
   rm -f "$map_marker"
-  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
-  ans=$T/$CASE/answers-nopack-false.json
+  pa_fresh_sample "$base/false"
+  export CASE=$base
+  mkdir -p "$S/test" \
+    && printf '{"name":"demo","type":"module"}\n' > "$S/package.json" \
+    && printf 'import fs from "node:fs"; import test from "node:test"; test("m", () => { fs.writeFileSync(%s, "ran"); });\n' "$(jq -Rn --arg m "$map_marker" '$m')" > "$S/test/a.test.js" \
+    && git -C "$S" add package.json test/a.test.js \
+    && git -C "$S" commit -q -m "add test map fixture" || fail "could not seed nopack repo"
+  nopack_sha=$(git -C "$S" rev-parse HEAD)
+  ans=$T/$base/answers-nopack-false.json
   pa_answers_github "$ans"
   jq --arg s "$nopack_sha" '
     del(.preset) | .name = "nopack-false" | .tracker = {type: "local", storage: "state", forge: "none"}
     | .reviewed = {commit: $s, commands: false}
     | .setupArgs = ["--owner", "Dana", "--product", "src/", "--test", "node --test", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin", "--test-patterns", "no", "--file-command", "no", "--test-machine", "no", "--test-map", "yes"]
   ' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$nopack_src2" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "nopack project add (commands:false) failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null \
-    || fail "E1: nopack project add with commands:false wrongly set commandsNotRun: $PA_ST"
-  ! grep -qF "skipped building the test map" "$PA_JOBS/$id.log" \
-    || fail "E4: nopack project add with commands:false skipped --test-map yes: $(cat "$PA_JOBS/$id.log")"
-  [ -e "$map_marker" ] || fail "E4: nopack project add with commands:false did not run test map build: $(cat "$PA_JOBS/$id.log")"
+  pa_validate_add "$S" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-nopack-false
+  pa_run_step setup
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "setup") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "E4: nopack setup with commands:false failed (rc=$PA_STEP_RC): $PA_ST"
+  pa_run_step doctor
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false' <<<"$PA_ST" >/dev/null \
+    || fail "E1: nopack project add with commands:false wrongly set commandsNotRun (rc=$PA_STEP_RC): $PA_ST"
+  ! grep -qF "skipped building the test map" "$PA_JOBS/$PA_JOB_ID.log" \
+    || fail "E4: nopack project add with commands:false skipped --test-map yes: $(cat "$PA_JOBS/$PA_JOB_ID.log")"
+  [ -e "$map_marker" ] || fail "E4: nopack project add with commands:false did not run test map build: $(cat "$PA_JOBS/$PA_JOB_ID.log")"
 }
 
 # Bug caught: repository changing between project inspect and project add was not stopped before setup (D3).
@@ -472,58 +495,50 @@ t_projectaddnocommands() {
 
 # Bug caught: E3 the commit step ran repository Git hooks (core.hooksPath=.husky) without approval.
 t_projectaddcommithooks() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local hook_marker=$T/$CASE/hook.ran push_marker=$T/$CASE/prepush.ran sha ans id rc out
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC base=$CASE
+  local hook_marker=$T/$CASE/hook.ran push_marker=$T/$CASE/prepush.ran sha spec rstate out
   local index_marker=$T/$CASE/index.ran
-  pa_fresh_sample "$CASE"
+  pa_after_setup "$base"
   mkdir -p "$S/.husky" || fail "E3: could not create .husky"
-  cat > "$S/.husky/pre-commit" <<EOF
-#!/usr/bin/env bash
-touch ${hook_marker@Q}
-EOF
-  cat > "$S/.husky/pre-push" <<EOF
-#!/usr/bin/env bash
-touch ${push_marker@Q}
-EOF
+  printf '#!/usr/bin/env bash\ntouch %q\n' "$hook_marker" > "$S/.husky/pre-commit"
+  printf '#!/usr/bin/env bash\ntouch %q\n' "$push_marker" > "$S/.husky/pre-push"
   printf '#!/bin/sh\ntouch %q\n' "$index_marker" > "$S/.husky/post-index-change"
   chmod +x "$S/.husky/"* || fail "E3: could not chmod hooks"
   git -C "$S" add .husky && git -C "$S" commit -q -m "add husky hooks" \
     && git -C "$S" config core.hooksPath .husky || fail "E3: could not configure hooks"
-  ans=$T/$CASE/answers-none.json
-  pa_answers_github "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E3: unreviewed project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3: unreviewed project add did not finish: $PA_ST"
+  jq '.rules.push = true' "$S/conveyor/state/control.json" > "$S/conveyor/state/control.json.tmp" \
+    && mv "$S/conveyor/state/control.json.tmp" "$S/conveyor/state/control.json" || fail "E3: could not enable rules.push"
+  rm -f "$PA_JOBS/$PA_JOB_ID.reviewed-state.json" "$PA_JOBS/$PA_JOB_ID.pre-setup-commands"
+  pa3_set_job_spec 'del(.reviewed)'
+  pa_run_step commit "$PA_JOB_ID" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "commit") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "E3: unreviewed commit step did not finish (rc=$PA_STEP_RC): $PA_ST"
   [ ! -e "$hook_marker" ] || fail "E3: unapproved commit step executed .husky/pre-commit"
   [ ! -e "$push_marker" ] || fail "E3: unapproved commit step executed .husky/pre-push"
   [ ! -e "$index_marker" ] || fail "unapproved project add executed .husky/post-index-change"
+  grep -qF "pre-push hook was not run" "$PA_JOBS/$PA_JOB_ID.log" \
+    || fail "E3: missing skipped push message: $(cat "$PA_JOBS/$PA_JOB_ID.log")"
 
   # Also check commands:false with reviewed commit set.
-  pa_fresh_sample "$CASE-false"
+  pa_after_setup "$base/false"
+  export CASE=$base
   mkdir -p "$S/.husky" || fail "E3 false: could not create .husky"
-  cat > "$S/.husky/pre-commit" <<EOF
-#!/usr/bin/env bash
-touch ${hook_marker@Q}
-EOF
+  printf '#!/usr/bin/env bash\ntouch %q\n' "$hook_marker" > "$S/.husky/pre-commit"
   chmod +x "$S/.husky/pre-commit" || fail "E3 false: could not chmod hook"
   git -C "$S" add .husky/pre-commit && git -C "$S" commit -q -m "add husky hook" \
     && git -C "$S" config core.hooksPath .husky || fail "E3 false: could not configure hook"
   sha=$(git -C "$S" rev-parse HEAD)
-  ans=$T/$CASE/answers-false.json
-  pa_answers_github "$ans"
-  jq --arg s "$sha" '.name = "hooks-false" | .reviewed = {commit: $s, commands: false}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E3 false: project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3 false: project add did not finish: $PA_ST"
+  pa_load_check_libs
+  rstate=$(unset CONVEYOR_MAIN && HERE=$SRC pymod_run project pylib.project _reviewed-state "$S") || fail "E3 false: could not compute reviewed state"
+  printf '%s\n' "$rstate" > "$PA_JOBS/$PA_JOB_ID.reviewed-state.json" || fail "E3 false: could not write reviewed state"
+  pa3_set_job_spec '.reviewed = {commit: $s, commands: false}' --arg s "$sha"
+  pa_run_step commit "$PA_JOB_ID" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "commit") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "E3 false: commit step did not finish (rc=$PA_STEP_RC): $PA_ST"
   [ ! -e "$hook_marker" ] || fail "E3 false: commit step executed .husky/pre-commit with commands:false"
 
   # Verify packcommit skips pre-push when rules.push=true and CONVEYOR_NO_REPO_EXEC=1.
-  cat > "$S/.husky/pre-push" <<EOF
-#!/usr/bin/env bash
-touch ${push_marker@Q}
-EOF
+  printf '#!/usr/bin/env bash\ntouch %q\n' "$push_marker" > "$S/.husky/pre-push"
   chmod +x "$S/.husky/pre-push" || fail "E3 push: could not chmod hook"
   git -C "$S" add .husky/pre-push && git -C "$S" commit -q -m "add pre-push" || fail "E3 push: commit failed"
   # Standalone pack-commit must protect staging even outside the project worker.

@@ -897,8 +897,10 @@ test('reopening closed Chat Find with F3 selects 1 / 2 and Shift+F3 opens only t
     const btnFind = doc.getElementById('btn-find');
 
     // Focus target inside .pane-chat so F3/Shift+F3 shortcut handler activates.
-    const focusTarget = pane.querySelector('.pane-chat textarea') || pane.querySelector('.pane-chat');
-    if (!focusTarget.hasAttribute('tabindex') && focusTarget.tagName !== 'TEXTAREA') focusTarget.setAttribute('tabindex', '-1');
+    const focusTarget = pane.querySelector('.pane-chat [contenteditable="plaintext-only"]') || pane.querySelector('.pane-chat');
+    if (!focusTarget.hasAttribute('tabindex') && focusTarget.getAttribute('contenteditable') !== 'plaintext-only') {
+      focusTarget.setAttribute('tabindex', '-1');
+    }
 
     const getStepFolds = () => [...stream.querySelectorAll('details.chat-step')];
     const closeAllFolds = () => {

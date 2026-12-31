@@ -949,6 +949,25 @@ class Kept(unittest.TestCase):
         self.assertEqual(got[0][0], 0, got[0][2])
         self.assertEqual([json.loads(out)["landedCount"] for out in (got[0][1], r.stdout)], [1, 2])
 
+    def test_codex_excluded_from_claude_limits_and_projection(self):
+        """Bug caught (#4608 E4): guardaccts() put codex: rows into snap['limits'] and snapcost.py fed codex: weekly
+        readings into Claude's limitReadings24h projection."""
+        at = assemble.hostcli.todate(NOW - 300)
+        path = os.path.join(self.st, "limit.jsonl")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        write(path, json.dumps({"time": at, "pct": 30}) + "\n" + json.dumps({"time": at, "account": "codex:", "pct": 88}) + "\n")
+        mixed = [
+            {"account": None, "cli": "claude", "uses": ["build"], "pct": 30, "readAt": at, "email": None, "status": "in use"},
+            {"account": "codex:", "cli": "codex", "uses": ["review"], "pct": 88, "readAt": at, "email": None, "status": "in use"},
+        ]
+        with mock.patch.object(assemble.hostcli, "guardaccts", return_value=mixed), \
+                mock.patch.object(assemble.hostcli.time, "time", return_value=NOW):
+            rc, out, err = run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        self.assertEqual([x.get("account") for x in snap["limits"]], [None])
+        self.assertEqual([(r[1], r[2]) for r in snap["metrics"]["limitReadings24h"]], [("", 30)])
+
 
 
 if __name__ == "__main__":

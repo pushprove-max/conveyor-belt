@@ -87,7 +87,9 @@
     if (secs && places) el.append(h('p', 'board-from tests-debug-note', `${Math.ceil(secs / 60)} min at most each. They take the ${places} test-action places, so a Judge or Run waits until they end.`));
     const btns = h('div', 'tests-box-btns'), n = a.rows.length, start = `Start ${n} ${n === 1 ? 'debugger' : 'debuggers'}`;
     if (n < debugMax()) btns.append(button('Add a debugger', 'btn-quiet', 'debug-add', `Add a debugger, up to ${debugMax()}`, () => { a.rows.push(newRow()); draw(); }));
-    btns.append(button(start, 'btn-primary', 'debug-start', `${start} on ${a.case}`, debugStart),
+    const startBtn = button(start, 'btn-primary', 'debug-start', `${start} on ${a.case}`, debugStart);
+    startBtn.dataset.focus = `debug-start:${S.d.repo}:${a.file}:${a.case}`;
+    btns.append(startBtn,
       button('Cancel', 'btn-quiet', 'debug-cancel', 'Close Debug a case: start nothing', () => { S.debugAsk = null; draw(); }));
     el.append(btns);
     return el;
@@ -249,13 +251,16 @@
   function colButtons(r, a, d, rep, full) {
     const btns = S.ctx.h('div', 'tests-box-btns');
     if (live(a)) {
-      btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'debug-stop', `Stop the debugger ${a.cli} · ${a.model}`,
-        () => send('testaction', ['stop', a.id], (t) => `Stop sent: Debug a case, ${a.file}. ${t}`, () => S.stopping.add(a.id))));
+      const stop = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'debug-stop', `Stop the debugger ${a.cli} · ${a.model}`,
+        () => send('testaction', ['stop', a.id], (t) => `Stop sent: Debug a case, ${a.file}. ${t}`, () => S.stopping.add(a.id)));
+      stop.dataset.focus = `debug-stop:${S.d.repo}:${a.id}`;
+      btns.append(stop);
       return btns;
     }
     btns.append(button(full ? 'Hide the report' : 'Full report', 'btn-quiet', 'debug-full', `The whole report of ${a.cli} · ${a.model}`, () => { if (full) S.debugFull.delete(a.id); else S.debugFull.add(a.id); draw(); }));
     if (a.state !== 'done') return btns;
     const filed = S.debugFiled.get(a.id), b = button(filed ? 'Filed' : 'File this fix', 'btn-primary', 'debug-file', `File this fix: Fix ${r.case} in ${a.file}`, () => fileFix(r, a, rep, d && d.diff));
+    b.dataset.focus = `debug-file:${S.d.repo}:${a.id}`;
     if (filed || !d) { b.disabled = true; b.title = filed ? `Filed: ${filed}` : 'Reading the diff of this debugger from the build machine…'; }
     btns.append(b);
     return btns;
@@ -270,7 +275,11 @@
     el.dataset.round = r.round;
     head.append(h('span', 'board-label', 'Debug run'), h('code', null, r.case), h('span', 'board-from', S.ctx.when(r.start)));
     const going = r.items.filter((a) => live(a) && ID.test(a.id));
-    if (going.length > 1) head.append(button('Stop all', 'btn-quiet', 'debug-stop-all', `Stop all the debuggers of ${r.case}`, () => stopAll(going)));
+    if (going.length > 1) {
+      const stopAllBtn = button('Stop all', 'btn-quiet', 'debug-stop-all', `Stop all the debuggers of ${r.case}`, () => stopAll(going));
+      stopAllBtn.dataset.focus = `debug-stop-all:${S.d.repo}:${r.round}`;
+      head.append(stopAllBtn);
+    }
     el.append(head);
     const moved = d ? num(d.moved) : null;
     if (moved) el.append(wrap('p', 'tests-debug-moved', S.ctx.chip(`Main moved ${moved} commit${moved === 1 ? '' : 's'} since this run`, 'warn')));

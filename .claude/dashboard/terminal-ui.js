@@ -476,7 +476,8 @@
   function isEditableOutsidePanes(ctx, target) {
     if (!target || (ctx.els.paneHost.contains(target) && !isChatTarget(target))) return false;
     const tag = target.tagName ? target.tagName.toUpperCase() : '';
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable)) return true;
+    return Boolean(typeof target.closest === 'function' && target.closest('[contenteditable]:not([contenteditable="false"])'));
   }
 
   function openEndModal(ctx, sessionId) {
@@ -688,6 +689,7 @@
       historyAlternateOn: false,
       historyMode: 'lines',
       historyEvents: [],
+      historyArchivedEvents: [],
       historyHasMore: false,
       historyBeforeCursor: null,
       historyOlderLoading: false,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Needs you (panels/needs.js) shares triage actions across blocked cards, asks and decisions.
 // A precedent can put an ask's matching option first. Decide keeps its original number and question time.
-// Success shows Handled on a triage row and greys an ordinary ask. A refusal restores the buttons.
+// ACT_FEEDBACK shows progress and the result on the pressed button, with notes in the shared message. A refusal restores the buttons.
 (() => {
   'use strict';
   function choices(x, kind) {
@@ -39,34 +39,49 @@
     if (choice.action === 'unblock' && args[1] === '--hold') return [args[0]];
     return args;
   }
+  const af = () => window.ACT_FEEDBACK;
+  const openNeeds = () => window.CT_OVERLAYS?.showDock?.(true, 'all');
   const actionControls = 'button:not(.save-rule), input';
-  function submission(x, ctx, sent, box, fill) {
-    const { h } = ctx, note = h('div', 'answer-note');
-    note.setAttribute('role', 'status');
-    const submit = async (action, args, option) => {
-      const lock = (on) => { for (const b of box.querySelectorAll(actionControls)) b.disabled = on; };
-      lock(true);
-      note.textContent = 'Sending…';
+  function submission(x, ctx, sent, box) {
+    const submit = async (action, args, option, btn = null, keyOverride = null) => {
+      const lock = (on, skip = null) => { for (const b of box.querySelectorAll(actionControls)) if (b !== skip) b.disabled = on; };
+      const [running, doneVerb] = af()?.verbs(action, args) || ['Working', 'Done'];
+      const fbKey = keyOverride || `needs:triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`;
+      const focus = btn?.dataset?.focus || fbKey;
+      if (btn) btn.dataset.focus = focus;
+      lock(true, btn);
+      const ctrl = af()?.start({ key: fbKey, focus, btn, repo: x.repo, page: 'Needs you', running, done: doneVerb, onShow: openNeeds });
       let result = await sent(ctx, { repo: x.repo, action, args }, x);
       if (action === 'depends' && result.ok) {
         result = await sent(ctx, { repo: x.repo, action: 'release', args: [args[0]] });
       }
-      note.replaceChildren();
       if (!result.ok) {
-        lock(result.taken);
-        fill(note, result.taken || result.localError ? result.said : `Not done: ${result.said}`);
+        if (result.taken) {
+          lock(true, btn);
+          ctrl?.fail({ reason: result.said, taken: true, takenTitle: `${doneVerb} with warning` });
+        } else {
+          lock(false);
+          ctrl?.fail({ reason: result.localError ? result.said : `Not done: ${result.said}` });
+        }
         return;
       }
       if (action === 'ask-push') {
         lock(false);
+        ctrl?.ok({ doneText: doneVerb, detail: result.said || undefined, forceToast: true });
         window.DASH_APP.needActions.sentPush(x.repo, args[0]);
         ctx.redraw();
-      } else note.append(ctx.chip('Handled', 'ok'));
-      if (option) note.append(' ', sentNote(Number(option) - 1));
+      } else {
+        lock(true, btn);
+        ctrl?.ok({
+          doneText: doneVerb,
+          detail: option ? sentNote(Number(option) - 1) : undefined,
+          keepDisabled: true,
+        });
+      }
     };
-    return { note, submit };
+    return { submit };
   }
-  function triageControls(x, kind, ctx, sent, box, fill) {
+  function triageControls(x, kind, ctx, sent, box) {
     const { h } = ctx;
     const toggle = h('button', 'btn', 'Custom…'), wrap = h('div', 'answer custom-wrap');
     const field = h('input', 'field'), run = h('button', 'btn btn-primary', 'Run');
@@ -81,16 +96,18 @@
       if (open && field.isConnected) ctx.focusInto(field);
     };
     toggle.addEventListener('click', () => show(wrap.hidden));
-    const { note, submit } = submission(x, ctx, sent, box, fill);
+    const { submit } = submission(x, ctx, sent, box);
+    const customKey = `needs:triage:${x.repo}:${x.card || x.issue || x.id}:custom`;
+    run.dataset.focus = `needs-triage:${x.repo}:${x.card || x.issue || x.id}:custom`;
     // decisionRow connects the same bar to the decision's draft and /answer.
     if (kind !== 'decisions') run.addEventListener('click', () => {
       const text = field.value.trim();
       if (!text) { ctx.focusInto(field); return; }
-      if (kind === 'blocked') submit('comment-retry', [String(x.issue), text]);
-      else if (/^\d+$/.test(text)) submit('decide', optionArgs(x, text), text);
-      else submit('decide', [x.card, text]);
+      if (kind === 'blocked') submit('comment-retry', [String(x.issue), text], undefined, run, customKey);
+      else if (/^\d+$/.test(text)) submit('decide', optionArgs(x, text), text, run, customKey);
+      else submit('decide', [x.card, text], undefined, run, customKey);
     });
-    return { toggle, wrap, note, show, submit };
+    return { toggle, wrap, show, submit, syncCustom: () => af()?.apply(run, customKey) };
   }
   function triageRow(x, kind, ctx, sent, open = false) {
     if (!x.triage) return null;
@@ -102,7 +119,7 @@
       const citation = [ruling.utc, ruling.question, ruling.answer].filter(Boolean).join(' · ');
       if (citation) box.append(fill(h('p', 'hint precedent'), `Precedent: ${citation}`));
     }
-    const { toggle, wrap, note, show, submit } = triageControls(x, kind, ctx, sent, box, fill);
+    const { toggle, wrap, show, submit, syncCustom } = triageControls(x, kind, ctx, sent, box);
     show(open);
     choices(x, kind).forEach((choice, i) => {
       const { action, label } = choice;
@@ -112,6 +129,7 @@
       b.type = 'button';
       // renew keeps the old click handler when the label stays the same.
       b.dataset.act = JSON.stringify([x.repo, action, args]);
+      b.dataset.focus = `needs-triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`;
       if (!i) b.append(h('strong', null, 'Recommended'), ' ');
       fill(b, label || action);
       b.addEventListener('click', () => {
@@ -125,19 +143,21 @@
           else show(true);
           return;
         }
-        submit(action, args, b.dataset.option);
+        submit(action, args, b.dataset.option, b);
       });
       if (action === 'decide') b.dataset.option = args[1];
       form.append(b);
+      af()?.apply(b, `needs:triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`);
     });
     if (!form.querySelector('.rec-btn')) return null;
     box.append(form);
     if (kind !== 'blocked' || x.issue > 0) {
       form.append(toggle);
       box.append(wrap);
+      if (kind !== 'decisions') syncCustom();
     }
     standingControls(x, ctx, sent, form, fill);
-    box.append(note, triageDetails(x, kind, ctx, fill));
+    box.append(triageDetails(x, kind, ctx, fill));
     return box;
   }
   function pushWaitChip(x, ctx) {
@@ -149,8 +169,10 @@
       const b = h('button', 'btn ' + cls, label);
       b.type = 'button';
       b.dataset.act = JSON.stringify([x.repo, action, args]);
-      b.addEventListener('click', () => submit(action, args));
+      b.dataset.focus = `needs-triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`;
+      b.addEventListener('click', () => submit(action, args, undefined, b));
       form.append(b);
+      af()?.apply(b, `needs:triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`);
       return b;
     };
   }
@@ -256,27 +278,27 @@
   }
   function customRow(x, ctx, sent) {
     const { h } = ctx, box = h('div', 'triage');
-    const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why');
     if (x.push) {
-      const form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
+      const form = h('div', 'act-row'), { submit } = submission(x, ctx, sent, box);
       const warn = pushActionButtons(x, actionButton(h, x, form, submit), false, ctx);
       if (warn) form.append(warn);
-      box.append(form, note);
+      box.append(form);
       return box;
     }
     // Work already on main: Shut card, as opsRow() has it. Only --done records a split part as landed, and starts the parts that wait on it.
     if (x.onMain === true) {
-      const form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
+      const form = h('div', 'act-row'), { submit } = submission(x, ctx, sent, box);
       shutCardButton(x, actionButton(h, x, form, submit), 'alt-btn');
-      box.append(form, note);
+      box.append(form);
       return box;
     }
     if (!(x.issue > 0)) return null;
     const form = h('div', 'answer');
-    const { toggle, wrap, note, show } = triageControls(x, 'blocked', ctx, sent, box, fill);
+    const { toggle, wrap, show, syncCustom } = triageControls(x, 'blocked', ctx, sent, box);
     show(false);
     form.append(toggle);
-    box.append(form, wrap, note);
+    box.append(form, wrap);
+    syncCustom();
     return box;
   }
   function opsDiagnostic(x, ctx, fill, kind) {
@@ -312,35 +334,38 @@
     button('Release', 'release', [x.card], 'rec-btn btn-ok');
     button('Shut', 'shut', [x.card], 'alt-btn');
   }
-  function wholeDismissControls(x, ctx, sent, li, head, form, note, fill) {
+  function wholeDismissControls(x, ctx, sent, li, head, form) {
     head.append(ctx.chip('REVIEW FAILED', 'bad'), ctx.issueLink(x));
+    const fbKey = `needs:whole-dismiss:${x.repo}:${x.issue}:${x.since || ''}`;
     const off = ctx.h('button', 'btn alt-btn', 'Dismiss');
     off.type = 'button';
     off.dataset.act = JSON.stringify([x.repo, 'whole-dismiss', [String(x.issue)]]);
+    off.dataset.focus = fbKey;
     off.addEventListener('click', async () => {
-      off.disabled = true;
+      const ctrl = af()?.start({ key: fbKey, focus: fbKey, btn: off, repo: x.repo, page: 'Needs you', running: 'Dismissing', done: 'Dismissed', onShow: openNeeds });
       const g = li.closest('[data-group]');
       li.hidden = true;
       if (g && Array.from(g.querySelectorAll('.rows > li')).every((el) => el.hidden)) g.hidden = true;
-      note.replaceChildren();
       const r = await sent(ctx, { repo: x.repo, action: 'whole-dismiss', args: [String(x.issue)] }, x);
-      if (!r.ok) {
-        li.hidden = false;
-        if (g) g.hidden = false;
-        off.disabled = false;
-        fill(note, r.localError || `Not dismissed: ${r.said}`);
+      if (r.ok) {
+        ctrl?.ok({ doneText: 'Dismissed', forceToast: true });
+        return;
       }
+      li.hidden = false;
+      if (g) g.hidden = false;
+      ctrl?.fail({ reason: r.localError || `Not dismissed: ${r.said}`, taken: r.taken });
     });
     form.append(off);
+    af()?.apply(off, fbKey);
   }
   function opsRow(x, ctx, sent, kind) {
     const { h } = ctx, { push, issue, dependency, triage } = x;
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
     const li = h('li', 'row ops-item'), head = h('div', 'item-title');
-    const box = h('div', 'triage'), form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
+    const box = h('div', 'triage'), form = h('div', 'act-row'), { submit } = submission(x, ctx, sent, box);
     const button = actionButton(h, x, form, submit);
     if (kind === 'whole') {
-      wholeDismissControls(x, ctx, sent, li, head, form, note, fill);
+      wholeDismissControls(x, ctx, sent, li, head, form);
     } else if (kind === 'stopped' || kind === 'nightly') {
       const stopped = kind === 'stopped';
       head.append(ctx.chip(stopped ? 'STOPPED' : 'NIGHTLY OFF', stopped ? 'bad' : 'warn'), fill(h('span'), x.title || ''));
@@ -370,33 +395,30 @@
       button(`Close #${issue}`, 'close', [String(issue)], 'alt-btn');
     }
     head.append(ctx.tag(x.repo));
-    box.append(form, note);
+    box.append(form);
     li.append(head, opsDiagnostic(x, ctx, fill, kind), box);
     return li;
   }
   function standingControls(x, ctx, sent, form, fill) {
     const { h } = ctx, { alwaysRule } = x.triage;
     if (typeof alwaysRule?.kind === 'string' && alwaysRule.kind) {
+      const fbKey = `needs:standing:${x.repo}:${x.card || x.issue || x.id}:${alwaysRule.kind}`;
       const save = fill(h('button', 'btn save-rule'), 'Always do this');
-      const status = h('span', 'hint');
-      status.setAttribute('role', 'status');
       const args = [alwaysRule.kind, 'on'];
       save.type = 'button';
       save.title = alwaysRule.label || alwaysRule.kind;
       save.dataset.act = JSON.stringify([x.repo, 'standing', args]);
+      save.dataset.focus = fbKey;
       save.addEventListener('click', async () => {
-        save.disabled = true;
-        status.replaceChildren();
         save.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
+        const ctrl = af()?.start({ key: fbKey, focus: fbKey, btn: save, repo: x.repo, page: 'Needs you', running: 'Saving', done: 'Saved', onShow: openNeeds });
         // Saving a rule leaves the card available for its own action.
         const result = await sent(ctx, { repo: x.repo, action: 'standing', args });
-        if (result.ok) fill(status, 'Rule saved');
-        else {
-          save.disabled = false;
-          fill(status, result.localError || `Not done: ${result.said}`);
-        }
+        if (result.ok) ctrl?.ok({ doneText: 'Saved', keepDisabled: true });
+        else ctrl?.fail({ reason: result.localError ? result.said : `Not done: ${result.said}`, taken: result.taken });
       });
-      form.append(save, status);
+      form.append(save);
+      af()?.apply(save, fbKey);
     }
   }
   function triageDetails(x, kind, ctx, fill) {
@@ -425,30 +447,41 @@
       li.append(head, meta, ask, triage);
       return li;
     }
-    const form = h('div', 'answer'), note = h('p', 'answer-note');
-    note.setAttribute('aria-live', 'polite');
+    const form = h('div', 'answer');
     const buttons = x.options.map((o, i) => {
       const b = ctx.text.fill(h('button', 'btn btn-option'), o, null, new Set(), 'why');
       b.type = 'button'; b.dataset.option = String(i + 1);
+      b.dataset.focus = `needs-ask:${x.repo}:${x.card}:${i + 1}`;
       b.setAttribute('aria-label', `Option ${i + 1}: ${o}`);
       return b;
     });
-    const lock = (on) => { buttons.forEach((b) => { b.disabled = on; }); };
+    const lock = (on, skip = null) => { buttons.forEach((b) => { if (b !== skip) b.disabled = on; }); };
     buttons.forEach((b, i) => b.addEventListener('click', () => {
       if (b.disabled) return;
-      lock(true);
-      note.textContent = 'Sending…';
+      const fbKey = `needs:ask:${x.repo}:${x.card}:${i + 1}`;
+      const ctrl = af()?.start({ key: fbKey, focus: b.dataset.focus, btn: b, repo: x.repo, page: 'Needs you', running: 'Sending', done: 'Sent', onShow: openNeeds });
+      lock(true, b);
       // The time the shown question was asked goes with its option: the host refuses it when the card asks another
       // question now, or waits on none (answered, shut or blocked), so a stale button never answers what it does not show.
       sent(ctx, { action: 'decide', args: optionArgs(x, i + 1), repo: x.repo })
         .then((r) => {
-          if (!r.ok) { lock(false); note.replaceChildren(); ctx.text.fill(note, r.localError || `Not done: ${r.said}`, null, new Set(), 'why'); return; }
+          if (!r.ok) {
+            if (r.taken) {
+              li.classList.add('is-pending');
+              ctrl?.fail({ reason: r.said, taken: true, takenTitle: 'Sent with warning' });
+            } else {
+              lock(false);
+              ctrl?.fail({ reason: r.localError ? r.said : `Not done: ${r.said}` });
+            }
+            return;
+          }
           li.classList.add('is-pending');
-          note.textContent = sentNote(i);
+          ctrl?.ok({ doneText: 'Sent', detail: sentNote(i), forceToast: true, keepDisabled: true });
         });
     }));
     form.append(...buttons);
-    li.append(head, meta, ask, form, note);
+    buttons.forEach((b, i) => af()?.apply(b, `needs:ask:${x.repo}:${x.card}:${i + 1}`));
+    li.append(head, meta, ask, form);
     return li;
   }
   // What the row says once the host took option i (from 0): the answer is written, but the card can still block, as
@@ -456,5 +489,169 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls }));
+  const BATCH_WORDS = { done: 'done', notDone: 'failed', notSent: 'not sent', skipped: 'skipped',
+    activeChip: 'Running', doneChip: 'Done', badChip: 'Failed', waitChip: 'Waiting',
+    notSentChip: 'Not sent', skipChip: 'Skipped', noRefLink: true };
+  const BATCH_KEY = 'needs:run-safe', BATCH_FOCUS = 'needs-run-safe';
+  // Keep successful controls out of the next batch while the snapshot still lists their cards.
+  function drawBatch(el, ctx, controls, controlSaid) {
+    const af = window.ACT_FEEDBACK;
+    let bar = el.querySelector('.batch-bar');
+    const bodyLabel = (body) => [body.action, ...(Array.isArray(body.args) ? body.args : [])].filter(Boolean).join(' ');
+    const paint = () => {
+      if (!bar) return;
+      for (const key of bar.sent) if (!bar.controls.has(key)) bar.sent.delete(key);
+      const st = af?.stateOf(BATCH_KEY);
+      const hasVisibleFailure = (st?.items || []).some((k) => st.itemStates.get(k)?.state === 'not-filed' && bar.controls.has(k));
+      const hasRetryable = (st?.retryKeys || []).some((k) => bar.controls.has(k) && !bar.sent.has(k));
+      if (st?.phase === 'bad' && !hasRetryable && !hasVisibleFailure) {
+        af.clear(BATCH_KEY);
+      }
+      const cur = af?.stateOf(BATCH_KEY);
+      const run = bar.querySelector('#btn-run-safe');
+      const list = bar.querySelector('.batch-items');
+      const remaining = bar.controls.size - bar.sent.size;
+      if (cur) {
+        const retryable = (cur.retryKeys || []).filter((k) => bar.controls.has(k) && !bar.sent.has(k));
+        run.dataset.focus = BATCH_FOCUS;
+        run.disabled = cur.phase === 'bad' ? retryable.length === 0 : true;
+        af.apply(run, BATCH_KEY);
+        if (cur.phase === 'bad' && !retryable.length) {
+          run.disabled = remaining === 0 || bar.running;
+          run.textContent = `Run ${remaining} Safe Recommended`;
+          run.onclick = remaining > 0 ? () => runBatch(null) : null;
+        }
+      } else {
+        run.textContent = `Run ${remaining} Safe Recommended`;
+        run.disabled = remaining === 0 || bar.running;
+        run.onclick = () => runBatch(null);
+      }
+      if (list) {
+        const showList = Boolean(cur && cur.items.length && (cur.phase === 'run' || cur.phase === 'bad'));
+        list.hidden = !showList;
+        if (showList) {
+          list.replaceChildren();
+          for (const k of cur.items) {
+            const body = bar.lastBodies.get(k) || bar.controls.get(k);
+            if (!body) continue;
+            const li = ctx.h('li', 'af-card');
+            li.dataset.item = k;
+            const lab = ctx.h('span', 'batch-item-label');
+            if (body.repo) lab.append(ctx.tag(body.repo), ' ');
+            lab.append(ctx.text.fill(ctx.h('span'), bodyLabel(body), null, new Set(), 'notes'));
+            li.append(lab);
+            const slot = af.rowState(li, BATCH_KEY, k, null, null, false);
+            if (slot) li.append(slot);
+            list.append(li);
+          }
+        }
+      }
+      bar.hidden = remaining === 0 && !cur?.phase?.match(/^(run|bad)$/);
+    };
+    const runBatch = async (retryKeys) => {
+      if (bar.running || af?.isRunning(BATCH_KEY)) return;
+      const filter = retryKeys ? new Set(retryKeys.map(String)) : null;
+      const runList = Array.from(bar.controls.entries())
+        .filter(([k]) => !bar.sent.has(k) && (!filter || filter.has(k)));
+      if (!runList.length) { paint(); return; }
+      for (const [k, body] of runList) bar.lastBodies.set(k, body);
+      const keys = runList.map(([k]) => k);
+      const ctrl = af?.start({
+        key: BATCH_KEY, focus: BATCH_FOCUS, btn: retryKeys ? null : bar.querySelector('#btn-run-safe'),
+        repo: '', page: 'Needs you', dest: '', sub: '',
+        running: 'Running', done: (n) => `${n} ${n === 1 ? 'action' : 'actions'} done`,
+        itemNoun: ['action', 'actions'], itemWords: BATCH_WORDS,
+        items: keys, hasRows: true, customOutcomes: true, retry: Boolean(retryKeys),
+        onDraw: () => { if (bar.isConnected) paint(); },
+        onRetry: (ks) => runBatch(ks),
+      }) || null;
+      const outcomes = new Map(keys.map((k) => [k, { state: 'waiting' }]));
+      const failedKeys = [];
+      let answered = 0, doneCount = 0, failedCount = 0, skippedCount = 0;
+      bar.running = true;
+      ctrl?.progress({ completed: 0, outcomes });
+      paint();
+      for (const [key, body] of runList) {
+        if (!bar.isConnected) break;
+        if (bar.sent.has(key)) {
+          outcomes.set(key, { state: 'skipped', reason: 'Already sent' });
+          skippedCount += 1;
+          answered += 1;
+          ctrl?.progress({ completed: answered, outcomes });
+          paint();
+          continue;
+        }
+        if (!bar.controls.has(key)) {
+          outcomes.set(key, { state: 'skipped', reason: 'No longer in Needs you' });
+          skippedCount += 1;
+          answered += 1;
+          ctrl?.progress({ completed: answered, outcomes });
+          paint();
+          continue;
+        }
+        outcomes.set(key, { state: 'filing' });
+        ctrl?.progress({ completed: answered, outcomes });
+        paint();
+        const result = await bar.send(key, body);
+        if (result.ok) {
+          outcomes.set(key, { state: 'filed' });
+          doneCount += 1;
+        } else {
+          outcomes.set(key, { state: 'not-filed', reason: result.localError || result.said || 'Refused' });
+          failedCount += 1;
+          // A taken reply (such as 5xx "ruling NOT logged") must never be retried or sent twice.
+          if (!result.taken) failedKeys.push(key);
+        }
+        answered += 1;
+        ctrl?.progress({ completed: answered, outcomes });
+        if (bar.isConnected) paint();
+      }
+      bar.running = false;
+      if (failedCount) {
+        const firstReason = Array.from(outcomes.values()).find((v) => v.state === 'not-filed')?.reason || '';
+        const sum = af?.rules?.summaryText(doneCount, failedCount, 0, skippedCount, BATCH_WORDS) || '';
+        const reason = failedCount === 1 && firstReason ? firstReason : (firstReason ? `${sum}: ${firstReason}` : sum);
+        ctrl?.fail({
+          outcomes,
+          retryKeys: failedKeys,
+          summary: sum,
+          reason,
+        });
+      } else {
+        ctrl?.ok({
+          count: doneCount,
+          doneText: !doneCount && skippedCount ? 'Nothing done' : undefined,
+          note: skippedCount ? `${skippedCount} skipped` : '',
+        });
+      }
+      if (bar.isConnected) paint();
+    };
+    if (!bar) {
+      bar = ctx.h('div', 'batch-bar');
+      bar.sent = new Set();
+      bar.running = false;
+      bar.lastBodies = new Map();
+      // Reserve the recommendation before either the row or the batch can send it twice.
+      bar.send = async (key, body) => {
+        bar.sent.add(key);
+        paint();
+        const result = await controlSaid(ctx, body);
+        if (!result.taken) bar.sent.delete(key);
+        if (bar.isConnected) paint();
+        return result;
+      };
+      const run = ctx.h('button', 'btn btn-sm');
+      run.type = 'button';
+      run.id = 'btn-run-safe';
+      run.dataset.focus = BATCH_FOCUS;
+      const list = ctx.h('ul', 'af-list batch-items');
+      list.hidden = true;
+      bar.append(run, list);
+      el.prepend(bar);
+    }
+    bar.controls = controls;
+    paint();
+    return bar;
+  }
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls, drawBatch }));
 })();

@@ -10,25 +10,18 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectcreate.sh"
 
-pa_settings_job() {
-  local ans=$T/$CASE/answers.json
-  pa_answers_github "$ans"
-  jq --arg sha "$(git -C "$S" rev-parse HEAD)" --arg mode "$1" '
-    .reviewed = {commit: $sha, commands: true}
-    | if $mode == "off" then del(.preset) else . end
-  ' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not prepare answers"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "project add failed"
-  # Only the worker records the step and reason the wizard receives.
-  pa_wait_terminal "$id"
-}
-
 # A remote rejection used to look like success. Retry must push the saved commit without repeating setup.
 t_projectaddpushretry() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id sha bare=$T/$CASE/origin.git
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id sha bare=$T/$CASE/origin.git ans=$T/$CASE/answers.json
   pa_fresh_sample "$CASE"
   printf '%s\n' '#!/bin/sh' 'echo "settings rejected https://user:private@example.com/repo" >&2' 'exit 1' > "$bare/hooks/pre-receive"
   chmod +x "$bare/hooks/pre-receive" || fail "could not install rejecting hook"
-  pa_settings_job on
+  pa_answers_github "$ans"
+  jq --arg sha "$(git -C "$S" rev-parse HEAD)" '.reviewed = {commit: $sha, commands: true}' "$ans" > "$ans.tmp" \
+    && mv "$ans.tmp" "$ans" || fail "could not prepare answers"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "project add failed"
+  # Only the worker records the step and reason the wizard receives.
+  pa_wait_terminal "$id"
   jq -e '.state == "failed" and any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("settings rejected")))' \
     <<<"$PA_ST" >/dev/null || fail "missing push rejection: $PA_ST"
   [[ $PA_ST != *private@* ]] && ! grep -q 'private@' "$PA_JOBS/$id.log" || fail "push reason exposed credentials"
@@ -45,10 +38,13 @@ t_projectaddpushretry() {
 
 # A successful push to a separate push URL says nothing about the branch Conveyor reads.
 t_projectaddpushverify() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id other=$T/$CASE/other.git
-  pa_fresh_sample "$CASE"
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC other=$T/$CASE/other.git ctl
+  pa_after_setup "$CASE"
+  ctl=$S/conveyor/state/control.json
+  jq '.rules.push = true' "$ctl" > "$ctl.tmp" && mv "$ctl.tmp" "$ctl" || fail "could not enable rules.push"
   git init -q --bare -b trunk "$other" && git -C "$S" config remote.origin.pushurl "$other" || fail "could not set push URL"
-  pa_settings_job on
+  pa_run_step commit
+  [ "$PA_STEP_RC" != 0 ] || fail "commit step succeeded with stale remote branch: $PA_ST"
   [ "$(git -C "$other" rev-parse trunk)" = "$(git -C "$S" rev-parse HEAD)" ] || fail "push did not reach the push URL"
   jq -e '.state == "failed" and any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("does not point to")))' \
     <<<"$PA_ST" >/dev/null || fail "job accepted a stale remote branch: $PA_ST"
@@ -84,14 +80,42 @@ t_projectadddetached() {
 
 # With push off, the wizard must explain why the settings commit is only local.
 t_projectaddpushoff() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id before
-  pa_fresh_sample "$CASE"
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC before
+  pa_after_setup "$CASE"
   before=$(git -C "$T/$CASE/origin.git" rev-parse trunk)
-  pa_settings_job off
-  jq -e '.state == "done" and any(.steps[]; .name == "commit" and (.lastLine | contains("not pushed") and contains("next push")))' \
+  pa_run_step commit
+  [ "$PA_STEP_RC" = 0 ] || fail "push-off commit failed (rc=$PA_STEP_RC): $PA_ST"
+  jq -e 'any(.steps[]; .name == "commit" and .state == "done" and (.lastLine | contains("not pushed") and contains("next push")))' \
     <<<"$PA_ST" >/dev/null || fail "missing deferred push message: $PA_ST"
   [ "$(git -C "$S" rev-parse HEAD)" != "$before" ] && [ "$(git -C "$T/$CASE/origin.git" rev-parse trunk)" = "$before" ] \
     || fail "push-off job did not keep the settings commit local"
+}
+
+# Saved post-setup copies must not share files, job records, or host records.
+t_projectaddstageiso() {
+  local base=$CASE PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST s_a jobs_a host_a id_a orig_a s_b jobs_b host_b id_b orig_b pb sb hb
+  pa_after_setup "$base/a"
+  s_a=$S jobs_a=$PA_JOBS host_a=$PA_HOST id_a=$PA_JOB_ID orig_a=$T/$CASE/origin.git
+  pa_after_setup "$base/b"
+  s_b=$S jobs_b=$PA_JOBS host_b=$PA_HOST id_b=$PA_JOB_ID orig_b=$T/$CASE/origin.git
+  export CASE=$base
+  [ "$s_a" != "$s_b" ] && [ "$jobs_a" != "$jobs_b" ] && [ "$host_a" != "$host_b" ] && [ "$orig_a" != "$orig_b" ] || fail "copies shared path(s)"
+  jq -e --arg m "$s_a" '.targetDir == $m and .source == $m' "$jobs_a/$id_a.job.json" >/dev/null \
+    && jq -e --arg m "$s_b" '.targetDir == $m and .source == $m' "$jobs_b/$id_b.job.json" >/dev/null \
+    && jq -e --arg m "$s_a" '.targetDir == $m and any(.steps[]; .name == "setup" and .state == "done") and any(.steps[]; .name == "commit" and .state == "waiting")' "$jobs_a/$id_a.state.json" >/dev/null \
+    && jq -e --arg m "$s_b" '.targetDir == $m and any(.steps[]; .name == "setup" and .state == "done") and any(.steps[]; .name == "commit" and .state == "waiting")' "$jobs_b/$id_b.state.json" >/dev/null \
+    || fail "job records do not point to their own copy"
+  jq -e --arg m "$s_a" --arg t "$T/$base/a/terms" '.terms == $t and any(.records[]; .main == $m)' "$host_a" >/dev/null \
+    && jq -e --arg m "$s_b" --arg t "$T/$base/b/terms" '.terms == $t and any(.records[]; .main == $m)' "$host_b" >/dev/null \
+    || fail "host records do not point to their own copy"
+  pb=$T/$base/pb sb=$T/$base/sb hb=$T/$base/hb
+  cp -- "$s_b/.conveyor/project.json" "$pb" && cp -- "$jobs_b/$id_b.state.json" "$sb" && cp -- "$host_b" "$hb" || fail "snapshot copy B"
+  printf '\n' >> "$s_a/.conveyor/project.json" && : > "$s_a/only-in-a"
+  jq '.state = "failed"' "$jobs_a/$id_a.state.json" > "$jobs_a/$id_a.state.json.tmp" && mv "$jobs_a/$id_a.state.json.tmp" "$jobs_a/$id_a.state.json"
+  jq '.records[0].repo = "mutated-a"' "$host_a" > "$host_a.tmp" && mv "$host_a.tmp" "$host_a"
+  cmp -s -- "$pb" "$s_b/.conveyor/project.json" && [ ! -e "$s_b/only-in-a" ] \
+    && cmp -s -- "$sb" "$jobs_b/$id_b.state.json" && cmp -s -- "$hb" "$host_b" \
+    || fail "mutating copy A changed copy B"
 }
 
 # Bug caught: folder project add failed to write pack, host record, run doctor, hold open issues, or apply preset.
@@ -279,22 +303,6 @@ t_projectcreatenotestsretry() {
   pa_retry_no_tests "$dst" create --name new-app --folder "$dst" --starter empty --home github
 }
 
-pa_retry_no_tests() {
-  local dst=$1 id ans=$T/$CASE/answers.json fail_once=$T/$CASE/fail-label-once
-  shift
-  pa_answers_github "$ans"
-  jq '.setupArgs[2:6] = ["--no-tests"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not set --no-tests"
-  : > "$fail_once"
-  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project "$@" --answers "$ans") || fail "$1 failed to start"
-  pa_wait_terminal "$id"
-  [ ! -e "$fail_once" ] && jq -e '.state == "failed" and any(.steps[]; .name == "setup" and .state == "failed")' <<<"$PA_ST" >/dev/null \
-    && jq -e '.test.command == ""' "$dst/.conveyor/project.json" >/dev/null || fail "expected label failure after pack creation: $PA_ST"
-  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && git -C "$dst" show HEAD:.conveyor/project.json | jq -e '.test.command == "" and .productPaths == []' >/dev/null \
-    || fail "retry did not commit the no-tests pack: $PA_ST"
-}
-
 # Bug caught: project retry re-cloned after setup failed, or deleted the project folder on failure.
 t_projectaddretry() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST dst ans fail_once id rc
@@ -417,53 +425,54 @@ t_projectaddcheckmore() {
   git -C "$S" reset -q --hard HEAD~1
 
   # E7: custom name used in host.json even when folder basename is taken; URL default uses targetDir basename.
+  local PA_JOB_ID PA_STEP_RC PA_SPEC
   mkdir -p "${PA_HOST%/*}"
   jq -n --arg n "${S##*/}" '{records: [{repo: $n, main: "/nonexistent/a"}, {repo: "sample", main: "/nonexistent/b"}]}' > "$PA_HOST"
   pa_answers_github "$ans"
   jq '.name = "custom-shop" | .setupArgs += ["--claude-key","none","--codex-key","none"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E7 folder: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e --arg m "$S" '.state == "done"' <<<"$PA_ST" >/dev/null && jq -e --arg m "$S" 'any(.records[]; .repo == "custom-shop" and .main == $m)' "$PA_HOST" >/dev/null \
-    || fail "E7: custom name not recorded in host.json: $(cat "$PA_HOST") state=$PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
+  pa_validate_add "$S" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-e7-folder
+  pa_run_step check && [ "$PA_STEP_RC" = 0 ] && pa_run_step setup && [ "$PA_STEP_RC" = 0 ] \
+    || fail "E7 folder: check or setup failed (rc=$PA_STEP_RC): $PA_ST"
+  jq -e --arg m "$S" 'any(.records[]; .repo == "custom-shop" and .main == $m)' "$PA_HOST" >/dev/null \
+    || fail "E7: custom name not recorded in host.json: $(cat "$PA_HOST") state=$PA_ST log=$(cat "$PA_JOBS/$PA_JOB_ID.log" 2>/dev/null || :)"
   pa_answers_github "$ans" "$T/$CASE/sample-2"
   jq '.setupArgs += ["--claude-key","none","--codex-key","none"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E7 url: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && jq -e --arg m "$T/$CASE/sample-2" 'any(.records[]; .repo == "sample-2" and .main == $m)' "$PA_HOST" >/dev/null \
+  pa_validate_add "$PA_URL" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-e7-url
+  pa_run_step check && [ "$PA_STEP_RC" = 0 ] && pa_run_step clone && [ "$PA_STEP_RC" = 0 ] && pa_run_step setup && [ "$PA_STEP_RC" = 0 ] \
+    || fail "E7 url: check, clone, or setup failed (rc=$PA_STEP_RC): $PA_ST"
+  jq -e --arg m "$T/$CASE/sample-2" 'any(.records[]; .repo == "sample-2" and .main == $m)' "$PA_HOST" >/dev/null \
     || fail "E7: URL targetDir basename not recorded when remote name taken: $(cat "$PA_HOST") state=$PA_ST"
 }
 
 # Bug caught: F2 clone failing after creating targetDir left partial files and broke project retry.
 t_projectaddcloneretry() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST dst ans fail_once id rc stage
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC dst ans fail_once stage
   pa_fresh_sample "$CASE"
   dst=$T/$CASE/clone-retry-app
   fail_once=$T/$CASE/fail-checkout-once
   : > "$fail_once"
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans" "$dst"
-  id=$(PA_FAIL_CHECKOUT_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "F2: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("checkout failed")))' <<<"$PA_ST" >/dev/null \
-    || fail "F2: expected checkout failure in clone: $PA_ST"
+  pa_validate_add "$PA_URL" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-clone-retry
+  PA_FAIL_CHECKOUT_ONCE="$fail_once" pa_run_step clone
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("checkout failed")))' <<<"$PA_ST" >/dev/null \
+    || fail "F2: expected checkout failure in clone (rc=$PA_STEP_RC): $PA_ST"
   [ ! -e "$dst" ] || fail "F2: failed clone left partial files in targetDir $dst"
-  stage="$T/$CASE/.clone-retry-app.conveyor-clone-$id"
+  stage="$T/$CASE/.clone-retry-app.conveyor-clone-$PA_JOB_ID"
   mkdir -p "$stage/.git" && printf 'stale\n' > "$stage/stale.txt"
-  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "F2: project retry failed"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "F2: retry after checkout failure did not finish: $PA_ST"
+  pa_run_step clone
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "clone") | .state == "done" and .reason == null' <<<"$PA_ST" >/dev/null \
+    || fail "F2: retry after checkout failure did not finish (rc=$PA_STEP_RC): $PA_ST"
   [ -d "$dst/.git" ] && [ ! -e "$stage" ] || fail "F2: targetDir missing or staging folder left behind"
   [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "F2: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
 }
 
 # Bug caught: E1 cloning via a sibling temp dir broke empty targetDir in a read-only parent.
 t_projectaddcloneempty() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ro_parent dst fail_once ans id rc
-  local base=$CASE
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC ro_parent dst fail_once ans base=$CASE
   trap 'chmod u+w "$T/$base/ro-parent" 2>/dev/null || :' EXIT
   pa_fresh_sample "$base"
   ro_parent=$T/$CASE/ro-parent
@@ -474,16 +483,15 @@ t_projectaddcloneempty() {
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans" "$dst"
   jq '.name = "ro-app"' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PA_FAIL_CHECKOUT_ONCE="$fail_once" CONVEYOR_CARDS="$T/$CASE/cards" PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E1 ro-parent: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("checkout failed")))' <<<"$PA_ST" >/dev/null \
-    || fail "E1 ro-parent: expected checkout failure: $PA_ST"
+  pa_validate_add "$PA_URL" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-clone-empty
+  PA_FAIL_CHECKOUT_ONCE="$fail_once" CONVEYOR_CARDS="$T/$CASE/cards" pa_run_step clone
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("checkout failed")))' <<<"$PA_ST" >/dev/null \
+    || fail "E1 ro-parent: expected checkout failure (rc=$PA_STEP_RC): $PA_ST"
   [ -d "$dst" ] && [ -z "$(ls -A "$dst/")" ] || fail "E1 ro-parent: existing empty targetDir was removed or left dirty"
-  CONVEYOR_CARDS="$T/$CASE/cards" PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E1 ro-parent: retry failed"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "E1 ro-parent: retry into existing empty targetDir failed: $PA_ST"
+  CONVEYOR_CARDS="$T/$CASE/cards" pa_run_step clone
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "clone") | .state == "done" and .reason == null' <<<"$PA_ST" >/dev/null \
+    || fail "E1 ro-parent: retry into existing empty targetDir failed (rc=$PA_STEP_RC): $PA_ST"
   [ -d "$dst/.git" ] || fail "E1 ro-parent: cloned .git missing"
   [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "E1 ro-parent: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
   chmod u+w "$ro_parent" || fail "E1: could not restore ro-parent mode"
@@ -491,7 +499,7 @@ t_projectaddcloneempty() {
 
 # Bug caught: E1 refusing symlinks broke clones into symlinked empty directories.
 t_projectaddclonelink() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST real_empty link ans id rc
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC real_empty link ans
   pa_fresh_sample "$CASE"
   ans=$T/$CASE/answers.json
   real_empty=$T/$CASE/real-empty
@@ -499,11 +507,11 @@ t_projectaddclonelink() {
   mkdir -p "$real_empty" && ln -s "$real_empty" "$link" || fail "E1 link: could not prepare symlink"
   pa_answers_github "$ans" "$link"
   jq '.name = "link-app"' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E1 link: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "E1 link: clone into symlinked empty folder failed: $PA_ST"
+  pa_validate_add "$PA_URL" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-clone-link
+  pa_run_step clone
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "clone") | .state == "done" and .reason == null' <<<"$PA_ST" >/dev/null \
+    || fail "E1 link: clone into symlinked empty folder failed (rc=$PA_STEP_RC): $PA_ST"
   [ -L "$link" ] && [ -d "$link/.git" ] || fail "E1 link: symlink was replaced or .git missing"
 }
 

@@ -51,7 +51,9 @@ test('Rules: an unanswered change cannot leave controls locked or the unsaved va
   assert.equal(button('on').disabled, false);
   assert.equal(rulesP(w).querySelector('.rules-refused'), null, 'a lost answer is not a refusal');
   assert.equal(button('off').getAttribute('aria-pressed'), 'true');
-  assert.equal(note(w).textContent, 'No answer from the Board. The change may not have been made. Look at the value again before you repeat it.');
+  assert.equal(rulesP(w).querySelector('[data-rule="flakyheld"] .rules-seg + .af-sum[role="status"]').textContent,
+    'No answer from the Board. The change may not have been made. Look at the value again before you repeat it.');
+  assert.equal(note(w).textContent, '', 'lost answer shows once beside control, not duplicated in .rules-note');
 });
 
 // Bug it catches: a standing choice whose answer came after another project was picked was kept only for the project
@@ -259,8 +261,11 @@ for (const step of ['order', 'release']) {
     assert.deepEqual(posts.map((p) => p.action), step === 'order' ? ['order'] : ['order', 'release']);
     if (step === 'release') assert.deepEqual(posts[1].args, ['--plain', '76']);
     const line = w.document.querySelector('#panel-rules-issues-body > .rules-note');
-    assert.match(line.textContent, /Order first stopped/);
-    assert.doesNotMatch(line.textContent, /Done/);
+    const sum = act(issuesP(w), 'bulk-order').nextElementSibling;
+    assert.ok(sum && sum.matches('.af-sum[role="status"]'), 'lost message sits beside Order first');
+    assert.match(sum.textContent, /Order first stopped/);
+    assert.doesNotMatch(sum.textContent, /Done/);
+    assert.equal(line.textContent, '', 'lost answer is not duplicated in .rules-note');
     assert.equal(line.querySelector('[data-act="undo"]'), null);
     assert.ok(pick().checked);
   });
@@ -636,4 +641,301 @@ test('All open issues: opens on Age newest first, Ascending and Descending flip 
   assert.equal(act(issuesP(w3), 'isort').value, 'priority');
   assert.equal(act(issuesP(w3), 'idir').value, 'asc');
   assert.deepEqual(order(w3), [4545, 20, 50, 10, 40, 30], 'explicit isort=priority keeps priority Ascending');
+});
+
+// Bug it catches: a Rules switch showed "Sending…" in .rules-note instead of an inline ring beside the switch,
+// left the check permanently instead of clearing at 2.5 s, or dropped Undo/host facts on success.
+test('Rules switch shows new value + inline ring while pending, check for 2.5s on success, no Sending…', async () => {
+  const [w, answer] = waiting('testing', twoRules((r) => { r.control.rules = { ...r.control.rules, failfast: true }; }));
+  const row = () => rulesP(w).querySelector('[data-rule="failfast"]');
+  act(row(), 'failfast-off').click();
+  await settle();
+  assert.equal(act(row(), 'failfast-off').getAttribute('aria-pressed'), 'true', 'new value shows immediately');
+  assert.ok(row().querySelector('.rules-seg + .af-ctl-state .af-ring'), 'spinner ring sits right beside the switch');
+  assert.equal(note(w).textContent, '', 'legacy Sending… is removed while pending');
+  answer();
+  await settle(); await settle();
+  const okEl = row().querySelector('.rules-seg + .af-ctl-state.is-ok');
+  assert.ok(okEl && okEl.textContent === '✓', 'check appears beside the switch on success');
+  assert.ok(note(w).querySelector('[data-act="undo"]'), 'Undo stays in the shared message line');
+  advance(w, 2499); await settle();
+  assert.ok(row().querySelector('.rules-seg + .af-ctl-state.is-ok'), 'check stays for full 2.5 s');
+  advance(w, 1); await settle();
+  assert.equal(row().querySelector('.af-ctl-state'), null, 'check clears after 2.5 s');
+});
+
+// Bug it catches (D1): a refused Rules switch stayed on the optimistic value, showed duplicate .rules-refused/.rules-note,
+// or omitted the refusal reason beside the control.
+test('Rules switch refused by host reverts to old value and shows reason beside control once', async () => {
+  let answer;
+  const w = v2({ query: '?tab=rules&group=testing&repo=sample' });
+  w.reply = new Promise((r) => { answer = r; });
+  deliver(w, twoRules((r) => { r.control.rules = { ...r.control.rules, failfast: true }; }));
+  const row = () => rulesP(w).querySelector('[data-rule="failfast"]');
+  act(row(), 'failfast-off').click();
+  await settle();
+  assert.equal(act(row(), 'failfast-off').getAttribute('aria-pressed'), 'true', 'optimistic value while pending');
+  assert.ok(row().querySelector('.af-ctl-state .af-ring'), 'ring beside switch while pending');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('cannot change failfast right now') });
+  await settle(); await settle();
+  assert.equal(act(row(), 'failfast-on').getAttribute('aria-pressed'), 'true', 'old value returns on refusal');
+  const why = row().querySelector('.rules-seg + .af-why[role="alert"]');
+  assert.ok(why && why.textContent.includes('cannot change failfast right now'), 'reason sits beside the switch');
+  assert.equal(row().querySelector('.rules-refused'), null, 'no duplicate legacy refusal element');
+  assert.equal(row().querySelector('.af-ctl-state'), null, 'ring clears on refusal');
+  assert.equal(note(w).textContent, '', 'refusal is not duplicated in .rules-note');
+});
+
+// Bug it catches: a Rules stepper did not show the new value immediately with an inline ring, or failed to show
+// a 2.5 s check / revert with reason on refusal.
+test('Rules stepper shows new value + ring, check for 2.5s on success, and reverts with reason on refusal', async () => {
+  let answer;
+  const w = v2({ query: '?tab=rules&group=belt&repo=sample' });
+  w.reply = new Promise((r) => { answer = r; });
+  deliver(w, twoRules((r) => { r.control.cap = 4; }));
+  const row = () => rulesP(w).querySelector('[data-rule="cap"]');
+  const val = () => row().querySelector('.board-stepper .board-value').textContent;
+  act(row(), 'cards at once-up').click();
+  await settle();
+  assert.equal(val(), '5', 'new stepper value shows immediately');
+  assert.ok(row().querySelector('.board-stepper + .af-ctl-state .af-ring'), 'ring sits beside the stepper');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('cap locked by policy') });
+  await settle(); await settle();
+  assert.equal(val(), '4', 'old stepper value returns on refusal');
+  assert.match(row().querySelector('.board-stepper + .af-why[role="alert"]').textContent, /cap locked by policy/);
+
+  // Now verify success path shows check for 2.5s.
+  w.reply = new Promise((r) => { answer = r; });
+  act(row(), 'cards at once-up').click();
+  await settle();
+  assert.equal(val(), '5');
+  assert.ok(row().querySelector('.board-stepper + .af-ctl-state .af-ring'));
+  answer(OK);
+  await settle(); await settle();
+  assert.ok(row().querySelector('.board-stepper + .af-ctl-state.is-ok'));
+  advance(w, 2500); await settle();
+  assert.equal(row().querySelector('.af-ctl-state'), null);
+});
+
+// Bug it catches: optimistic standing switch did not update immediately while pending or did not revert on refusal.
+test('Rules standing switch updates immediately with ring and reverts on refusal', async () => {
+  let answer;
+  const w = v2({ query: '?tab=rules&group=automation&repo=sample' });
+  w.reply = new Promise((r) => { answer = r; });
+  deliver(w, twoRules((r) => { r.standing = []; }));
+  const row = () => rulesP(w).querySelector('[data-rule="standing-asked-fix"]');
+  act(row(), 'standing-asked-fix-on').click();
+  await settle();
+  assert.equal(act(row(), 'standing-asked-fix-on').getAttribute('aria-pressed'), 'true', 'standing shows On while pending');
+  assert.ok(row().querySelector('.rules-seg + .af-ctl-state .af-ring'));
+  answer({ ok: false, status: 400, text: () => Promise.resolve('standing denied') });
+  await settle(); await settle();
+  assert.equal(act(row(), 'standing-asked-fix-off').getAttribute('aria-pressed'), 'true', 'standing reverts to Off on refusal');
+  assert.match(row().querySelector('.rules-seg + .af-why[role="alert"]').textContent, /standing denied/);
+});
+
+// Bug it catches: suite workflow dialog Confirm button gave no inline Updating/Added feedback or lost its click handler
+// after a lost answer (E3), and Check now showed legacy Working… instead of ACT_FEEDBACK Checking/Checked (E11).
+test('Rules suite workflow confirm and Check now use ACT_FEEDBACK with action verbs', async () => {
+  const d = full();
+  d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 4 };
+  const w = v2({ query: '?tab=rules&group=testing&repo=sample' });
+  w.DASH_APP.update = { isAdmin: () => true };
+  let answerCheck;
+  w.reply = new Promise((r) => { answerCheck = r; });
+  deliver(w, d);
+  await settle();
+  // Trigger user-clicked Check now once the background check resolves.
+  answerCheck({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ needs: [], workflow: { state: 'missing' } })) });
+  await settle(); await settle();
+  let answerManual;
+  w.reply = new Promise((r) => { answerManual = r; });
+  act(rulesP(w), 'suite-check').click();
+  await settle();
+  assert.ok(act(rulesP(w), 'suite-check').classList.contains('is-run'), 'Check now shows running state');
+  assert.match(act(rulesP(w), 'suite-check').textContent, /Checking/);
+  assert.doesNotMatch(rulesP(w).textContent, /Working…/);
+  answerManual({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ needs: [], workflow: { state: 'missing' } })) });
+  await settle(); await settle();
+  assert.ok(act(rulesP(w), 'suite-check').classList.contains('is-ok'), 'Check now shows ok state');
+  assert.match(act(rulesP(w), 'suite-check').textContent, /Checked/);
+  // Open workflow dialog with loaded YAML, then verify Confirm uses Adding / Try again + reason.
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('name: suite') };
+  const wfBtn = act(rulesP(w), 'suite-wf-add');
+  assert.ok(wfBtn, 'Add the file button shown when workflow is missing');
+  wfBtn.click();
+  await settle(); await settle();
+  const dlg = w.document.querySelector('dialog.rules-wf-modal');
+  assert.ok(dlg, 'workflow dialog opens');
+  const confirm = dlg.querySelector('[data-act="suite-wf-confirm"]');
+  assert.equal(confirm.disabled, false);
+  let answerAdd;
+  w.reply = new Promise((r) => { answerAdd = r; });
+  confirm.click();
+  await settle();
+  assert.ok(confirm.classList.contains('is-run'), 'confirm button shows running state');
+  assert.match(confirm.textContent, /Adding/);
+  answerAdd({ ok: false, status: 400, text: () => Promise.resolve('branch protected') });
+  await settle(); await settle();
+  assert.equal(confirm.textContent, 'Try again');
+  assert.match(dlg.querySelector('.af-why[role="alert"]').textContent, /branch protected/);
+});
+
+// Bug it catches (E3): after a lost answer on the suite workflow dialog Confirm button, ACT_FEEDBACK left the no-op
+// onclick handler in place, so clicking the re-enabled Confirm button did nothing.
+test('Rules suite workflow confirm button still submits after a lost answer', async () => {
+  const d = full();
+  d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 4 };
+  const w = v2({ query: '?tab=rules&group=testing&repo=sample' });
+  w.DASH_APP.update = { isAdmin: () => true };
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ needs: [], workflow: { state: 'missing' } })) };
+  deliver(w, d);
+  await settle(); await settle();
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('name: suite') };
+  act(rulesP(w), 'suite-wf-add').click();
+  await settle(); await settle();
+  const dlg = w.document.querySelector('dialog.rules-wf-modal');
+  const confirm = dlg.querySelector('[data-act="suite-wf-confirm"]');
+  const adds = () => w.posts.filter((x) => x.body?.action === 'suite-workflow-add').length;
+  w.reply = Promise.reject(new w.Error('network lost'));
+  confirm.click();
+  await settle(); await settle();
+  assert.equal(confirm.disabled, false, 'confirm re-enabled after lost answer');
+  assert.equal(adds(), 1);
+  assert.ok(dlg.querySelector('.af-sum[role="status"]'), 'lost message shown beside confirm');
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('still blocked') };
+  confirm.click();
+  await settle(); await settle();
+  assert.equal(adds(), 2, 're-clicking confirm after lost answer sends a second request');
+});
+
+// Bug it catches (E1b): Split large issues steppers did not show their new value immediately while pending or failed to
+// revert on refusal after clicking + or pressing Enter.
+test('Split large issues stepper updates immediately with ring and reverts on refusal', async () => {
+  let answer;
+  const w = v2({ query: '?tab=rules&group=queue&repo=sample' });
+  w.reply = new Promise((r) => { answer = r; });
+  deliver(w, twoRules((r) => { r.packSplit = { doneWhen: { n: 4, from: 'pack', default: 4 } }; }));
+  const row = () => rulesP(w).querySelector('[data-rule="split-donewhen"]');
+  const inp = () => row().querySelector('input[data-act="number-split-doneWhen"]');
+  act(row(), 'Split an issue at this many Done-when items-up').click();
+  await settle();
+  assert.equal(inp().value, '5', 'new split limit shows immediately while pending');
+  assert.ok(row().querySelector('.board-stepper + .af-ctl-state .af-ring'), 'ring sits beside stepper');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('split limit refused') });
+  await settle(); await settle();
+  assert.equal(inp().value, '4', 'split limit reverts on refusal');
+  assert.match(row().querySelector('.board-stepper + .af-why[role="alert"]').textContent, /split limit refused/);
+
+  w.reply = new Promise((r) => { answer = r; });
+  const field = inp();
+  field.focus();
+  field.value = '5';
+  field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  field.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  assert.equal(inp().value, '5', 'Enter shows new split limit while pending');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('split enter refused') });
+  await settle(); await settle();
+  assert.equal(inp().value, '4', 'Enter submission reverts on refusal');
+  assert.match(row().querySelector('.board-stepper + .af-why[role="alert"]').textContent, /split enter refused/);
+});
+
+// Bug it catches (E4): fbScope matched .rules-price-tile instead of .rules-price-seat and rootOf skipped matching
+// data-model on the same seat element, dropping or misplacing feedback when two seats share a model.
+test('Model prices seat tiles sharing a model keep feedback on the clicked seat', async () => {
+  const w = v2({ query: '?tab=rules&view=prices&repo=sample' });
+  deliver(w, twoRules((r) => {
+    r.modelSettings = {
+      builder: { cli: 'claude', model: 'claude-opus-4-6' },
+      reviewer: { cli: 'claude', model: 'claude-opus-4-6' },
+      judge: { cli: 'claude', model: 'claude-sonnet-4-6' },
+    };
+    r.prices = {
+      builtIn: [{ model: 'claude-opus-4-6', input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }],
+      aliases: {}, overrides: {}, names: { 'claude-opus-4-6': 'Claude Opus 4.6' }, seen: [], missing: [],
+    };
+  }));
+  const tile = (seat) => pricesP(w).querySelector(`.rules-price-seat[data-seat="${seat}"]`);
+  act(tile('reviewer'), 'price-edit').click();
+  const input = tile('reviewer').querySelector('input[data-act="price-input"]');
+  input.value = '6';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  let answer;
+  w.reply = new Promise((r) => { answer = r; });
+  act(tile('reviewer'), 'price-save').click();
+  await settle();
+  const save = act(tile('reviewer'), 'price-save');
+  assert.ok(save.classList.contains('is-run'), 'Reviewer Save button shows running state');
+  assert.equal(tile('builder').querySelector('.is-run, .af-why'), null, 'Builder tile has no feedback');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('price denied') });
+  await settle(); await settle();
+  assert.equal(act(tile('reviewer'), 'price-save').textContent, 'Try again');
+  assert.match(tile('reviewer').querySelector('.af-why[role="alert"]').textContent, /price denied/);
+  assert.equal(tile('builder').querySelector('.af-why'), null, 'Builder tile stays clean on Reviewer refusal');
+});
+
+// Bug it catches (E6): price-remove, price-fast-remove, price-unalias, price-oc-unalias, price-oc-back, and lanes-add
+// fell back to Saving/Saved instead of action-specific verbs.
+test('Rules price removal, reset and lane add buttons use action-specific ACT_FEEDBACK verbs', async () => {
+  const w = v2({ query: '?tab=rules&view=prices&repo=sample' });
+  deliver(w, twoRules((r) => {
+    r.modelSettings = {
+      builder: { cli: 'claude', model: 'custom-model' },
+      reviewer: { cli: 'claude', model: 'opencode:oc-model' },
+      judge: { cli: 'claude', model: 'claude-sonnet-4-6' },
+    };
+    r.prices = {
+      builtIn: [], aliases: {}, names: {}, seen: [], missing: [],
+      overrides: {
+        'custom-model': { input: 1, output: 2, cacheRead: 0.1, provider: 'other' },
+        'custom-model:fast': { input: 2, output: 4, cacheRead: 0.2 },
+        'opencode:oc-model': { input: 3, output: 4, cacheRead: 0.3 },
+      },
+    };
+  }));
+  const checkVerb = async (root, actName, runningRe, doneRe) => {
+    let answer;
+    w.reply = new Promise((r) => { answer = r; });
+    act(root, actName).click();
+    await settle();
+    assert.match(act(root, actName).textContent, runningRe, `${actName} running verb`);
+    answer({ ok: false, status: 400, text: () => Promise.resolve('refused') });
+    await settle(); await settle();
+    assert.equal(act(root, actName).textContent, 'Try again');
+    assert.ok(doneRe, `${actName} checked`);
+  };
+  await checkVerb(pricesP(w).querySelector('[data-seat="builder"]'), 'price-remove', /Removing/, true);
+  await checkVerb(pricesP(w).querySelector('[data-seat="reviewer"]'), 'price-oc-back', /Resetting/, true);
+});
+
+// Bug it catches (E7): a lost answer on a Rules run() action duplicated the message in both .rules-note and .af-sum.
+test('Rules switch lost answer shows error once beside control and not in .rules-note', async () => {
+  const w = v2({ query: '?tab=rules&group=landing&repo=sample' });
+  deliver(w, twoRules((r) => { r.control.rules.push = true; }));
+  w.reply = Promise.reject(new w.Error('network error'));
+  const row = () => rulesP(w).querySelector('[data-rule="push"]');
+  act(row(), 'push-off').click();
+  await settle(); await settle();
+  assert.match(row().querySelector('.rules-seg + .af-sum[role="status"]').textContent, /did not answer/);
+  assert.equal(note(w).textContent, '', 'lost answer must not duplicate in .rules-note');
+});
+
+// Bug it catches (E8): clicking a dollar-limit preset ($20) jumped inline feedback onto the On/Off .rules-seg because
+// both .rules-seg groups shared the same aria-label.
+test('Rules dollar-limit preset choice keeps ring and refusal on the preset group', async () => {
+  let answer;
+  const w = v2({ query: '?tab=rules&group=spend&repo=sample' });
+  w.reply = new Promise((r) => { answer = r; });
+  deliver(w, twoRules((r) => { r.control.rules.cardusd = 10; }));
+  const row = () => rulesP(w).querySelector('[data-rule="cardusd"]');
+  const segs = () => row().querySelectorAll('.rules-seg');
+  act(row(), 'cardusd-20').click();
+  await settle();
+  assert.equal(segs()[0].nextElementSibling?.classList?.contains('af-ctl-state') || false, false, 'On/Off toggle has no ring');
+  assert.ok(segs()[1].nextElementSibling?.classList?.contains('af-ctl-state'), 'preset choices group has the ring');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('card limit denied') });
+  await settle(); await settle();
+  assert.equal(segs()[0].nextElementSibling?.classList?.contains('af-why') || false, false, 'On/Off toggle has no refusal');
+  assert.match(segs()[1].nextElementSibling?.textContent || '', /card limit denied/);
 });

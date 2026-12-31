@@ -110,14 +110,14 @@ def changed(diff):
     return n
 
 
-def main(argv):
+def main(argv, data=None, mine=lambda p: p):
     try:
         if len(argv) == 3 and argv[0] == "prompt":
-            prompt(argv[1], argv[2])
+            prompt(mine(argv[1]), mine(argv[2]))
         elif len(argv) == 5 and argv[0] == "apply":
-            apply(*argv[1:])
+            apply(mine(argv[1]), mine(argv[2]), mine(argv[3]), mine(argv[4]))
         elif argv == ["changed"]:
-            print(changed(sys.stdin.read()))
+            print(changed(sys.stdin.read() if data is None else data.decode("utf-8", "surrogateescape")))
         else:
             print("usage: fastfit.py prompt <folder> <list> | apply <worktree> <folder> <list> <answer> | changed < <diff>", file=sys.stderr)
             return 2

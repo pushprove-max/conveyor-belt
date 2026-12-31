@@ -36,6 +36,36 @@ accounts() {
     '{here: $h, host: {name: (if $n == "" then null else $n end), accounts: $a,
       error: (if $st == "fresh" then null elif $st == "stale" then "the accounts on the host were not read again (\($why)); showing the last read" else "the accounts on the host were not read: \($why)" end)}}'
 }
+# sync_outside_cost <limit-build-json> -- write today's outside-cost.json to each build-host record whose figures
+# ({day, usd, unpriced}) changed since the last successful write ($CACHE/outside-cost-sent.json). Atomic write per
+# project via temp file and mv inside one batched onhost() call (local or SSH). Failures log to stderr and retry next cycle.
+sync_outside_cost() {
+  local payload=$1 host main engine target recs why remote sent="$CACHE/outside-cost-sent.json" prev='{}' plan cmd next
+  hostof 2>/dev/null || return 0
+  [ ! -s "$sent" ] || prev=$(jq -ce 'objects' "$sent" 2>/dev/null) || prev='{}'
+  plan=$(jq -ce --argjson recs "$recs" --argjson prev "$prev" '
+    (.outsideLimit | if type == "object" then . else {} end) as $lim
+    | reduce ($recs[]) as $r ({cmds: [], next: $prev};
+        ($lim[$r.repo] | if type == "object" then . else null end) as $v
+        | if $v == null then .
+          else ({day: $v.day, usd: $v.usd, unpriced: $v.unpriced}) as $sig
+            | if $prev[$r.repo] == $sig then .
+              else .cmds += [{repo: $r.repo, main: $r.main, body: ($v | tojson)}]
+                | .next[$r.repo] = $sig
+              end
+          end)' <<<"$payload" 2>/dev/null) || return 0
+  [ "$(jq -r '.cmds | length' <<<"$plan")" -gt 0 ] || return 0
+  cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" '.cmds | map(
+    "d=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) state-dir) && [ -n \"$d\" ] && mkdir -p \"$d\" && printf \"%s\\n\" \(.body | @sh) > \"$d/.outside-cost.json.new.$$\" && mv -f \"$d/.outside-cost.json.new.$$\" \"$d/outside-cost.json\""
+  ) | join(" && ")' <<<"$plan")
+  if onhost "$cmd" >/dev/null 2>"$RUN/err-outside-cost"; then
+    next=$(jq -c '.next' <<<"$plan")
+    mkdir -p "$CACHE" && printf '%s\n' "$next" > "$sent.new.$$" && mv -f "$sent.new.$$" "$sent"
+  else
+    echo "dashboard: could not write outside-cost.json on ${host:-host}: $(hostwhy "$RUN/err-outside-cost" $?)" >&2
+  fi
+}
+
 limit() {
   ensure_workspaces
   ensure_scratch
@@ -73,7 +103,8 @@ limit() {
   # does not read has none.
   if out=$(PP_HOST="$HOST_FILE" PP_SCRATCH=$PP_SCRATCH PP_PRICES=$(jq -c '.prices // {}' "$PP_MAIN/.conveyor/project.json" 2>/dev/null) python3 "$HERE/dashboard_limit.py" build "$st" "$CACHE/claude-usage" "$NOW" "$CACHE" "$HOME/.claude/projects" "$cx" "$PP_MAIN" ${PP_WORKSPACES:+"$PP_WORKSPACES"} 2>"$RUN/err-limit") \
       && jq -e 'objects' >/dev/null 2>&1 <<<"$out"; then
-    jq -c --arg st "$st" --arg why "$why" --argjson now "$NOW" --argjson acc "$acc" '(.codex | objects) |= del(.history)
+    sync_outside_cost "$out"
+    jq -c --arg st "$st" --arg why "$why" --argjson now "$NOW" --argjson acc "$acc" 'del(.outsideLimit) | (.codex | objects) |= del(.history)
       | ($why | contains("(429)")) as $refused
       | (.fromHost and .readAt) as $host
       | del(.fromHost)

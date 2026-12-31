@@ -27,7 +27,7 @@ TERM_TMUX_LIST_FMT = (
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
     '#{pane_current_command}\t#{window_activity}\t#{window_width}\t#{window_height}\t'
     '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}\t'
-    '#{@conveyor_model}\t#{@conveyor_effort}'
+    '#{@conveyor_model}\t#{@conveyor_effort}\t#{@conveyor_browser}'
 )
 TERM_TMUX_PANES_STATE_FMT = (
     '#{session_name}\t#{pane_dead}\t#{pane_id}\t#{pane_index}\t#{window_active}\t#{pane_active}\t'
@@ -47,7 +47,20 @@ _SEVERITY = {'waiting': 4, 'working': 3, 'done': 2, 'idle': 1}
 _AGENT_KEYS = ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'agentSource')
 _ANSI_RE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]')
 _UNSAFE_TEXT_RE = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]')
+_LOOPBACK_BROWSER_URL_RE = re.compile(r'^http://127\.0\.0\.1:([1-9][0-9]{0,4})$')
 _SHELL_COMMAND = re.compile(r'-?(?:sh|bash|zsh|fish|dash|ksh|tcsh|csh)')
+
+
+def valid_browser_url(url):
+    """Return url when it is a loopback http://127.0.0.1:<1..65535> endpoint, else None."""
+    if not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    m = _LOOPBACK_BROWSER_URL_RE.fullmatch(cleaned)
+    if not m:
+        return None
+    port = int(m.group(1))
+    return cleaned if 1 <= port <= 65535 else None
 TERM_CLI_BINARY = {
     'claude': 'claude',
     'codex': 'codex',
@@ -365,8 +378,8 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
     """Parse one tab-delimited TERM_TMUX_LIST_FMT line without Board auth or attach-command dependencies."""
     stamp = term_stamp if stamp_fn is None else stamp_fn
     calc_state = term_agent_state if state_fn is None else state_fn
-    parts = line.split('\t', 22)
-    parts += [''] * (23 - len(parts))
+    parts = line.split('\t', 23)
+    parts += [''] * (24 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None, ''
@@ -394,6 +407,9 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
     clean_effort = _sanitize_agent_text(parts[22])
     if clean_effort:
         item['effort'] = clean_effort
+    clean_browser = valid_browser_url(_sanitize_agent_text(parts[23]))
+    if clean_browser:
+        item['browserUrl'] = clean_browser
     if parts[17].isascii() and parts[17].isdigit() and int(parts[17]) > 0:
         item['cols'] = int(parts[17])
     if parts[18].isascii() and parts[18].isdigit() and int(parts[18]) > 0:

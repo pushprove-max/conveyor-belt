@@ -24,7 +24,7 @@
     ArrowRight: '\x1b[C',
     ArrowLeft: '\x1b[D',
   });
-  const INTERACTIVE_OUTSIDE_SEL = 'button, a, summary, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]';
+  const INTERACTIVE_OUTSIDE_SEL = 'button, a, summary, input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="tab"], [role="menuitem"]';
   const repeatByCtx = new WeakMap();
 
   function repeatRec(ctx) {

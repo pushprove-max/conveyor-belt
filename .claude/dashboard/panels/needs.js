@@ -147,7 +147,7 @@ function needsOpened(el, d, ctx) {
 // The walk-through's one issue (needsWalk.i of its items), or its end, as one row.
 function needsWalkRow(ctx, btn, again, g) {
   const h = ctx.h, w = needsWalk, x = w.items[w.i], li = h('li', 'row'), acts = h('div', 'answer'), note = h('p', 'answer-note', w.note);
-  note.setAttribute('aria-live', 'polite'); const stop = btn(x ? 'Stop' : 'Done', 'walk-stop', () => { needsWalk = null; again(); });
+  note.setAttribute('aria-live', 'polite'); note.hidden = !w.note; const stop = btn(x ? 'Stop' : 'Done', 'walk-stop', () => { needsWalk = null; again(); });
   if (!x) { li.append(h('p', 'hint', `That was the last of the ${w.items.length === 1 ? 'issue' : `${w.items.length} issues`}.`), note, acts); acts.append(stop); return li; }
   const head = h('div', 'row-main'), meta = h('p', 'row-meta');
   head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'));
@@ -162,54 +162,37 @@ function needsWalkRow(ctx, btn, again, g) {
     const holds = Array.isArray(now.holds) ? now.holds.filter((l) => typeof l === 'string' && l) : [];
     return holds.length ? `Released #${x.issue} from your hold. ${holds.length === 1 ? `The label ${holds[0]} still keeps` : `The labels ${holds.join(', ')} still keep`} it out of the queue.` : `Queued #${x.issue}.`;
   };
+  const openNeeds = () => window.CT_OVERLAYS?.showDock?.(true, 'all');
   const queue = btn(`Queue #${x.issue}`, 'walk-queue', () => {
-    queue.disabled = true;
+    const fbKey = `needs:walk:${x.repo}:${x.issue}`, focus = fbKey;
+    queue.dataset.focus = focus;
+    const ctrl = window.ACT_FEEDBACK?.start({ key: fbKey, focus, btn: queue, repo: x.repo, page: 'Needs you', running: 'Queuing', done: 'Queued', onShow: openNeeds });
     controlSaid(ctx, { action: 'release', args: [String(x.issue)], repo: x.repo })
-      .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done(); } else w.note = r.localError || `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
+      .then((r) => {
+        if (needsWalk !== w) {
+          if (r.ok) ctrl?.ok({ doneText: 'Queued', detail: done(), forceToast: true });
+          else ctrl?.fail({ reason: r.localError || `Not queued: ${r.said}`, taken: r.taken, forceToast: true });
+          return;
+        }
+        if (r.ok) {
+          if (w.i === at) w.i += 1;
+          const msg = done();
+          w.note = msg;
+          ctrl?.ok({ doneText: 'Queued', detail: msg, forceToast: true });
+        } else {
+          const msg = r.localError || `Not queued: ${r.said}`;
+          w.note = msg;
+          ctrl?.fail({ reason: msg, taken: r.taken, forceToast: true });
+        }
+        g.dataset.key = '';
+        again();
+      });
   });
+  queue.dataset.focus = `needs:walk:${x.repo}:${x.issue}`;
+  window.ACT_FEEDBACK?.apply(queue, `needs:walk:${x.repo}:${x.issue}`);
   acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
-}
-// Keep successful controls out of the next batch while the snapshot still lists their cards.
-function drawBatch(el, ctx, controls) {
-  let bar = el.querySelector('.batch-bar');
-  if (!bar) {
-    bar = ctx.h('div', 'batch-bar');
-    bar.sent = new Set();
-    // Reserve the recommendation before either the row or the batch can send it twice.
-    bar.send = async (key, body) => {
-      bar.sent.add(key);
-      drawBatch(el, ctx, bar.controls);
-      const result = await controlSaid(ctx, body);
-      if (!result.taken) bar.sent.delete(key);
-      if (bar.isConnected) drawBatch(el, ctx, bar.controls);
-      return result;
-    };
-    const run = ctx.h('button', 'btn btn-sm');
-    run.type = 'button';
-    run.id = 'btn-run-safe';
-    const note = ctx.h('span', 'hint');
-    note.setAttribute('role', 'status');
-    bar.append(run, note);
-    el.prepend(bar);
-    run.addEventListener('click', async () => {
-      run.disabled = true;
-      note.replaceChildren();
-      for (const [key, body] of bar.controls) {
-        if (!bar.isConnected) break;
-        if (bar.sent.has(key) || !bar.controls.has(key)) continue;
-        const result = await bar.send(key, body);
-        if (!result.ok) ctx.text.fill(note, result.said);
-      }
-      run.disabled = false;
-    });
-  }
-  bar.controls = controls;
-  for (const key of bar.sent) if (!controls.has(key)) bar.sent.delete(key);
-  bar.firstElementChild.textContent = `Run ${controls.size - bar.sent.size} Safe Recommended`;
-  bar.hidden = controls.size === bar.sent.size;
-  return bar;
 }
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
@@ -310,7 +293,8 @@ const needsPanel = {
     if (onlyForeman) {
       if (!calm) { calm = ctx.state('empty', 'Nothing needs you', 'The Foreman has the blocked cards below.'); calm.classList.add('foreman-only-empty'); el.prepend(calm); }
     } else if (calm) calm.remove();
-    const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls({ ...items, foremanHas: [] }, isGiven));
+    const askPart = window.DASH_APP.use('needs-ask', {});
+    const bar = askPart.drawBatch(el, ctx, window.CT_SHELL.safeControls({ ...items, foremanHas: [] }, isGiven), controlSaid);
     const sendChoice = (ctx, body, row) => {
       if (!row) return controlSaid(ctx, body);
       const [key] = window.CT_SHELL.safeControls({ rows: [row] }, isGiven).keys();
@@ -337,7 +321,9 @@ const needsPanel = {
       const unnamed = !(c.issue > 0) && !(typeof c.name === 'string' && c.name) && typeof c.card === 'string' && c.card;
       return ctx.issueLink(unnamed ? { ...c, name: `card ${c.card}` } : c);
     };
-    const askPart = window.DASH_APP.use('needs-ask', {});
+    const decPart = window.DASH_APP.use('needs-decisions', {});
+    const yesActions = (c, before = false) => decPart.yesActions(ctx, controlSaid, c, before);
+    const decisionRow = (x) => decPart.decisionRow(ctx, window.DASH_APP.use('needs-ask', {}), saidOf, sendChoice, x);
     const cardRow = (kind) => (c) => {
       if (kind === 'blocked' && onMain(c)) return opsCard(c, 'onMain');
       const li = h('li', 'row'), head = h('div', 'row-main');
@@ -466,73 +452,99 @@ const needsPanel = {
     // Once the host takes one, the entry is greyed in place and its buttons go, until it leaves the panel; a refusal
     // puts them back with the host's answer.
     function issueActions(c, acts) {
-      const box = h('div', 'answer'), note = h('p', 'answer-note');
-      note.setAttribute('aria-live', 'polite');
-      const t = named(c), buttons = [];
+      const af = window.ACT_FEEDBACK;
+      const box = h('div', 'answer');
+      const t = named(c), buttons = [], byAction = new Map();
       const all = [...acts, ['close', 'Close', 'final', `Click again: close ${t} for good. Conveyor never builds it`, 'Closed']];
       const row = () => box.closest('li');
-      const busy = (on) => { buttons.forEach((b) => { b.disabled = on; b.hidden = on && row() && row().classList.contains('is-pending'); }); row()?.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = on; })); };
-      const ask = (action, more = []) => {
-        if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return null; }
-        if (row()) row().classList.add('is-sending');
-        busy(true);
-        note.textContent = 'Sending…';
-        return controlSaid(ctx, { action, args: [target(c), ...more], repo: c.repo });
+      const keyFor = (act) => `needs:issue:${c.repo}:${target(c)}:${act}`;
+      const busy = (on, skipBtn = null) => {
+        buttons.forEach((b) => {
+          if (b === skipBtn && on && !row()?.classList.contains('is-pending')) return;
+          b.disabled = on;
+          b.hidden = on && Boolean(row() && row().classList.contains('is-pending'));
+        });
+        row()?.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = on; }));
       };
-      const refused = (r) => { if (row()) row().classList.remove('is-pending', 'is-sending'); busy(false); note.textContent = r.localError || `Not done: ${r.said}`; };
-      const send = (post, word) => {
-        const [action, ...more] = post, sent = ask(action, more);
-        if (sent) sent.then((r) => {
-          if (!r.ok) { refused(r); return; }
+      const openNeeds = () => window.CT_OVERLAYS?.showDock?.(true, 'all');
+      const send = (btn, post, word, labelKey, origLabel = btn.textContent) => {
+        const [action, ...more] = post;
+        if (typeof c.repo !== 'string' || !c.repo) {
+          const note = box.querySelector('.answer-note') || h('p', 'answer-note');
+          note.setAttribute('aria-live', 'polite');
+          note.textContent = `Not sent: the Board does not know which repository ${t} is in.`;
+          if (!note.isConnected) box.append(note);
+          return;
+        }
+        box.querySelector('.answer-note')?.remove();
+        const fbKey = keyFor(labelKey), focus = fbKey;
+        const [running, doneVerb] = af?.verbs(action, more) || ['Working', word];
+        const verb = labelKey === 'release' ? 'Queuing' : labelKey === 'fix' ? 'Fixing' : labelKey === 'fresh' ? 'Retrying' : running;
+        const doneWord = word || doneVerb;
+        if (row()) row().classList.add('is-sending');
+        const ctrl = af?.start({ key: fbKey, focus, btn, repo: c.repo, page: 'Needs you', running: verb, done: doneWord, onShow: openNeeds });
+        busy(true, btn);
+        controlSaid(ctx, { action, args: [target(c), ...more], repo: c.repo }).then((r) => {
+          if (!r.ok) {
+            if (r.taken) {
+              if (row()) { row().classList.add('is-pending'); row().classList.remove('is-sending'); }
+              ctrl?.fail({ reason: r.said, taken: true, takenTitle: `${doneWord} with warning` });
+            } else {
+              if (row()) row().classList.remove('is-pending', 'is-sending');
+              busy(false);
+              ctrl?.fail({ reason: r.localError || `Not done: ${r.said}` });
+            }
+            return;
+          }
           if (row()) { row().classList.add('is-pending'); row().classList.remove('is-sending'); }
           busy(true);
-          // The build machine's reply is shown only when the action failed. A queued one can be held again. A held
-          // blocked card is released again: its card is off the belt, so it stays greyed, and its issue is built in
-          // its turn from its kept work.
           const said = `${word}: ${t} leaves Needs you in about a minute.`;
-          note.replaceChildren(action === 'release' ? ctx.undoLine(said, () => {
-            const back = ask('hold');
-            if (back) back.then((u) => { if (row()) row().classList.remove('is-sending'); if (!u.ok) { note.textContent = u.localError || `Not undone: ${u.said}`; return; } if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Undone: the hold on ${t} is back.`; });
-          }) : action === 'unblock' ? ctx.undoLine(said, () => {
-            const back = ask('release');
-            if (back) back.then((u) => { if (row()) row().classList.remove('is-sending'); busy(true); note.textContent = u.ok ? `Undone: ${t} is released. Conveyor builds it in its turn, from its kept work.` : u.localError || `Not undone: ${u.said}`; });
-          }) : said);
+          const runUndo = (undoAction, undoWord, okMsg) => {
+            const uKey = `needs:undo:${c.repo}:${target(c)}:${undoAction}`;
+            const uCtrl = af?.start({ key: uKey, focus: uKey, repo: c.repo, page: 'Needs you', running: 'Undoing', done: undoWord, forceToast: true });
+            controlSaid(ctx, { action: undoAction, args: [target(c)], repo: c.repo }).then((u) => {
+              if (!u.ok) {
+                uCtrl?.fail({ reason: u.localError || `Not undone: ${u.said}`, taken: u.taken, forceToast: true });
+                return;
+              }
+              if (undoAction === 'hold') {
+                af?.clear(fbKey);
+                const liveBtn = [...(row()?.querySelectorAll('button') || [])].find((b) => b.dataset.focus === fbKey) || btn;
+                liveBtn.textContent = origLabel;
+                if (row()) row().classList.remove('is-pending');
+                busy(false);
+              } else {
+                busy(true);
+              }
+              uCtrl?.ok({ doneText: undoWord, detail: okMsg, forceToast: true });
+            });
+          };
+          const undoAct = action === 'release'
+            ? { label: 'Undo', run: () => runUndo('hold', 'Undone', `Undone: the hold on ${t} is back.`) }
+            : action === 'unblock'
+              ? { label: 'Undo', run: () => runUndo('release', 'Undone', `Undone: ${t} is released. Conveyor builds it in its turn, from its kept work.`) }
+              : null;
+          ctrl?.ok({ doneText: word, detail: said, action: undoAct, forceToast: true, keepDisabled: true });
         }, () => { if (row()) row().classList.remove('is-sending'); });
       };
       for (const [action, label, tier, again, word, post = [action]] of all) {
         const b = h('button', 'btn', label);
         b.type = 'button';
         b.dataset.act = action;
+        b.dataset.focus = keyFor(action);
         if (action === 'land') {
           b.setAttribute('aria-keyshortcuts', 'l');
           box.addEventListener('keydown', (e) => {
             if (e.key === 'l' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) b.click();
           });
         }
-        if (tier) ctx.twice(b, tier, again, () => send(post, word));
-        else b.addEventListener('click', () => send(post, word));
+        if (tier) ctx.twice(b, tier, again, () => send(b, post, word, action, label));
+        else b.addEventListener('click', () => send(b, post, word, action, label));
         buttons.push(b);
+        byAction.set(action, b);
       }
-      box.append(...buttons, note);
-      return box;
-    }
-    // The owner answers a visible change here, in one click and a confirming one, through POST /control: Approve,
-    // Approve with a condition, or Decline with why. The host's answer is shown and the entry greyed in place; a card
-    // approved leaves this panel in about a minute, as it goes back to the belt.
-    function filesOf(c) {
-      const f = c.files && typeof c.files === 'object' ? c.files : {};
-      const paths = Array.isArray(f.paths) ? f.paths.filter((p) => typeof p === 'string') : null;
-      const count = typeof f.count === 'number' && Number.isFinite(f.count) ? f.count : paths ? paths.length : null;
-      const box = h('div', 'yes-files');
-      if (count === null) { box.append(h('p', 'row-meta', 'Files changed: not recorded')); return box; }
-      const label = `${count} file${count === 1 ? '' : 's'} changed`;
-      if (!paths || !paths.length) { box.append(h('p', 'row-meta', label)); return box; }
-      const det = h('details', 'yes-paths'), list = h('ul', 'paths');
-      det.append(h('summary', null, `${label}: show the list`));
-      list.append(...paths.map((p) => h('li', null, p)));
-      if (count > paths.length) list.append(h('li', 'row-meta', `and ${count - paths.length} more`));
-      det.append(list);
-      box.append(det);
+      box.append(...buttons);
+      byAction.forEach((b, action) => af?.apply(b, keyFor(action)));
       return box;
     }
     // A waiting card's screenshots, Before and After, above its Approve (parts/needs-shots.js).
@@ -649,186 +661,7 @@ const needsPanel = {
         h('p', 'hint', 'Conveyor does not build this issue until that issue can be read and is closed. Give gh access to that repository, or remove it from the line.'), meta);
       return li;
     };
-    function yesActions(c, before = false) {
-      const box = h('div', 'yes'), note = h('p', 'answer-note');
-      note.setAttribute('aria-live', 'polite');
-      // A card with no issue (issue 0) is named, and answered, by its card id: its line goes on the card.
-      const card = !before && !(c.issue > 0), t = card ? `card ${c.card}` : `#${c.issue}`;
-      const condition = h('input', 'field'), why = h('input', 'field');
-      condition.type = 'text'; condition.maxLength = 300; condition.placeholder = 'Condition';
-      condition.setAttribute('aria-label', `Condition for the yes to ${t}`);
-      why.type = 'text'; why.maxLength = 300; why.placeholder = 'Why not';
-      why.setAttribute('aria-label', `Why not, for ${t}`);
-      // A condition or a reason typed and not yet sent is kept through a reload of the page, by the entry (as keyOf);
-      // both are forgotten once the build machine takes an answer for the entry (send).
-      const entry = before ? `before:${c.repo}#${c.issue}` : `waiting:${c.card}`;
-      [['condition', condition], ['why', why]].forEach(([k, f]) => {
-        const was = ctx.kept('draft', `${entry}:${k}`);
-        if (typeof was === 'string') f.value = was;
-        f.addEventListener('input', () => ctx.keep('draft', `${entry}:${k}`, f.value));
-      });
-      const acts = {
-        approve: { label: 'Approve', ask: `Click again to approve ${t}`, field: null },
-        condition: { label: 'Approve with this condition', ask: `Click again to approve ${t} with this condition`, field: condition },
-        decline: { label: 'Decline', ask: `Click again to decline ${t}`, field: why },
-      };
-      let armed = null, busy = false;
-      const buttons = {};
-      const draw = () => {
-        for (const [k, a] of Object.entries(acts)) {
-          const b = buttons[k];
-          b.textContent = armed === k ? a.ask : a.label;
-          b.setAttribute('aria-pressed', String(armed === k));
-          b.toggleAttribute('data-armed', armed === k);
-          b.disabled = busy;
-        }
-        condition.disabled = busy; why.disabled = busy;
-      };
-      const said = (k) => { const f = acts[k].field; return f ? f.value.replace(/\s+/g, ' ').trim() : ''; };
-      const send = (k) => {
-        const text = said(k);
-        const action = k === 'decline' ? 'decline' : 'approve';
-        const args = [card ? String(c.card) : String(c.issue)].concat(text ? [text] : []);
-        busy = true; armed = null; draw();
-        note.textContent = 'Sending…';
-        // The card's repository goes with its number: Needs you lists the cards of every record, and the host
-        // acts on that record's issue, never main's issue of the same number.
-        controlSaid(ctx, { action, args, repo: c.repo })
-          .then((r) => {
-            const li = box.closest('li');
-            // The drafts go once the host did the action, its ruling logged or not (saidOf's taken).
-            if (r.taken) { ctx.keep('draft', `${entry}:condition`, ''); ctx.keep('draft', `${entry}:why`, ''); }
-            if (!r.ok) { if (li) li.classList.remove('is-pending'); busy = false; draw(); note.textContent = r.taken || r.localError ? r.said : `Not done: ${r.said}`; return; }
-            // Taken: the entry is greyed in place and its buttons and fields go, until it leaves the panel.
-            if (li) li.classList.add('is-pending');
-            box.querySelectorAll('.answer').forEach((a) => { a.hidden = true; });
-            // The build machine's reply is shown only when the action failed (above).
-            const wait = `${t} leaves Needs you in about a minute`;
-            if (before) {
-              note.textContent = action === 'approve'
-                ? `Approved${text ? ' with the condition' : ''}: ${wait}, and Conveyor builds it in its turn.`
-                : `Declined${text ? ': your reason is on the issue' : ''}. ${wait}. It stays held, and Conveyor does not build it. To build it, queue it on the Board.`;
-              return;
-            }
-            note.textContent = action === 'approve'
-              ? `Approved${text ? ' with the condition' : ''}: ${wait} and returns to the belt.`
-              : card ? `Declined${text ? ': your reason is on the card' : ''}. ${wait}. It is shut, and nothing of it lands.`
-                : `Declined${text ? ': your reason is on the issue' : ''}. ${wait}. It stays off the belt, and Conveyor keeps its patch. To build it, queue it on the Board.`;
-          });
-      };
-      const press = (k) => {
-        if (busy) return;
-        if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return; }
-        if (acts[k].field && !said(k)) {
-          note.textContent = k === 'decline' ? 'Say why first.' : 'Type the condition first.';
-          ctx.focusInto(acts[k].field);
-          return;
-        }
-        if (armed !== k) {
-          armed = k; draw();
-          const then = before
-            ? (k === 'decline' ? 'the reason goes on the issue, and the issue stays held' : 'the approval goes on the issue, and Conveyor builds the issue in its turn')
-            : card ? (k === 'decline' ? 'the reason goes on the card and the card is shut' : 'the approval goes on the card and the card resumes from its kept patch')
-              : (k === 'decline' ? 'the reason goes on the issue and the card stays held' : 'the approval goes on the issue and the card resumes from its kept patch');
-          note.textContent = `${acts[k].ask}: ${then}.`;
-          return;
-        }
-        send(k);
-      };
-      for (const k of Object.keys(acts)) {
-        const b = h('button', k === 'approve' ? 'btn btn-primary' : 'btn');
-        b.type = 'button';
-        b.dataset.act = k;
-        b.addEventListener('click', () => press(k));
-        buttons[k] = b;
-      }
-      condition.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); press('condition'); } });
-      why.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); press('decline'); } });
-      // A change of the text asks again before it sends.
-      condition.addEventListener('input', () => { if (armed === 'condition') { armed = null; draw(); } });
-      why.addEventListener('input', () => { if (armed === 'decline') { armed = null; draw(); } });
-      draw();
-      const one = h('div', 'answer'), two = h('div', 'answer'), three = h('div', 'answer');
-      one.append(buttons.approve);
-      two.append(condition, buttons.condition);
-      three.append(why, buttons.decline);
-      if (!before) box.append(filesOf(c));
-      box.append(one, two, three, note);
-      return box;
-    }
-    // The name under which an answer typed and not yet sent is kept through a reload: its decision's. send forgets
-    // it once the build machine takes the answer, or records it and then fails to log its ruling.
-    const draftOf = (x) => `${x.repo}:${x.id}@${x.askedAt}`;
-    // While an answer is sent, its options, field and Answer are disabled and Enter does nothing, so a second click
-    // cannot send it again; they stay so once it is recorded, and come back, with the typed text, when it is not.
-    // controls: the row's option buttons, field and Answer.
-    const send = (x, text, note, controls) => {
-      if (controls.some((b) => b.disabled)) return;
-      if (!text) { note.textContent = 'Type an answer first, or pick one.'; return; }
-      const lock = (on) => { controls.forEach((b) => { b.disabled = on; }); };
-      lock(true);
-      note.textContent = 'Sending…';
-      // The record names the ledger the answer goes to: the server finds its path in the host file.
-      ctx.post('answer', { id: x.id, answer: text, askedAt: x.askedAt, repo: x.repo })
-        .then((r) => saidOf(r).then(({ ok, status, said, taken }) => {
-          // A 5xx reply already says what was recorded; it is shown as the host wrote it. The draft goes once the host
-          // recorded the answer (taken), with its ruling logged or not: the typed text stays in the field until a reload.
-          // A 5xx that may have recorded nothing keeps it. The build machine's reply is shown only when the request
-          // failed (non-2xx, including a 5xx whose answer was recorded).
-          if (taken) ctx.keep('draft', draftOf(x), '');
-          if (ok) return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' };
-          return { ok: false, msg: status >= 500 ? said : `Not recorded: ${said}` };
-        }), () => ({ ok: false, msg: `Not recorded: ${window.DASH_APP.NO_ANSWER}.` }))
-        .then(({ ok, msg }) => {
-          if (!ok) lock(false);
-          if (ok && note.closest('.triage')) note.replaceChildren(ctx.chip('Handled', 'ok'));
-          else note.textContent = msg;
-        });
-    };
-    const decisionRow = (x) => {
-      const li = h('li', 'row'), head = h('div', 'row-main');
-      head.append(h('span', 'title', x.question), ctx.chip('Decision', 'info'));
-      const meta = h('p', 'row-meta');
-      // Each decision names its project: the Board reads the ledger of every record that names one.
-      if (x.repo) meta.append(ctx.tag(x.repo));
-      meta.append(h('span', null, x.id), ctx.since(x.askedAt, ' ago'));
-      li.append(head, meta);
-      const draft = draftOf(x), was = ctx.kept('draft', draft);
-      const answer = typeof was === 'string' ? was : '';
-      const triage = askPart.triageRow(x, 'decisions', ctx, sendChoice, !!answer);
-      const form = triage?.querySelector('.answer') || h('div', 'answer');
-      const note = triage?.querySelector('.answer-note') || h('p', 'answer-note');
-      const field = triage?.querySelector('.field') || h('input', 'field');
-      const typed = triage?.querySelector('.btn-primary') || h('button', 'btn btn-primary', 'Answer');
-      const controls = triage ? [...triage.querySelectorAll(askPart.actionControls)] : [field, typed];
-      if (!triage) {
-        note.setAttribute('aria-live', 'polite');
-        field.type = 'text'; field.maxLength = 500; field.placeholder = x.proposedDefault || 'Your answer';
-      }
-      field.setAttribute('aria-label', `Answer to ${x.id}`);
-      // The answer typed and not yet sent is kept through a reload of the page, by the decision.
-      field.value = answer;
-      field.addEventListener('input', () => ctx.keep('draft', draft, field.value));
-      let options = Array.isArray(x.options) ? x.options : [];
-      if (!options.length && x.proposedDefault) options = [x.proposedDefault];
-      if (triage && !['answer', 'review'].includes(x.triage.recommended.action)) options = [];
-      // An option's text is one span (its sentences run on and wrap). Two answers that differ only in spaces must look apart: a code span keeps its padding, and a space at an end, which a button does not show, is drawn as ␣.
-      const ends = (s) => (s ? [h('span', 'option-space', s.replace(/\s/g, '␣'))] : []), part = (o) => /^(\s*)([\s\S]*?)(\s*)$/.exec(o);
-      options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
-        const b = h('button', 'btn btn-option'), mine = o === x.proposedDefault, [, lead, mid, tail] = part(o), said = h('span', 'option-said');
-        said.append(...ends(lead)); ctx.text.fill(said, mid, null, new Set(), 'why-said', true); said.append(...ends(tail)); b.append(said); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
-        b.addEventListener('click', () => send(x, o, note, controls)); form.append(b); controls.push(b);
-      });
-      typed.type = 'button';
-      typed.addEventListener('click', () => send(x, field.value.trim(), note, controls));
-      field.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(x, field.value.trim(), note, controls); });
-      if (triage) li.append(triage);
-      else {
-        form.append(field, typed);
-        li.append(form, note);
-      }
-      return li;
-    };
+    // The owner answers a visible change here (yesActions) and open decisions (decisionRow) via parts/needs-decisions.js.
     // A blocked card's output, drawn at each refresh: a longer one replaces it, and "Show output" opened stays open.
     // Its findings' places open the lines its last review kept (the time of that review's record).
     // before: the output the row had before ctx.renew, which draws changed details anew
@@ -892,9 +725,9 @@ const needsPanel = {
     for (const kind of ['stopped', 'nightly', 'heldCards']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
     make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole');
     make.covered = (x) => {
+      const af = window.ACT_FEEDBACK;
       const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
-      const hint = h('p', 'hint'), acts = h('div', 'answer'), note = h('p', 'answer-note');
-      note.setAttribute('aria-live', 'polite');
+      const hint = h('p', 'hint'), acts = h('div', 'answer');
       head.append(cardLink(x), ctx.text.fill(h('span', 'title'), x.title));
       meta.append(ctx.tag(x.repo), ctx.chip(x.priority, 'quiet'));
       ctx.text.fill(hint, x.reason, x.repoUrl);
@@ -904,16 +737,28 @@ const needsPanel = {
       const id = String(x.issue || x.card);
       for (const [label, action, args] of [['Build it anyway', 'release', [id]], ['Close as done', 'close', [id, x.sha]]]) {
         const button = h('button', 'btn', label);
+        const fbKey = `needs:covered:${x.repo}:${id}:${action}`;
         button.type = 'button';
+        button.dataset.focus = fbKey;
         button.addEventListener('click', async () => {
-          for (const b of acts.children) b.disabled = true;
+          const [running, doneVerb] = af?.verbs(action, args) || ['Working', 'Done'];
+          const ctrl = af?.start({ key: fbKey, focus: fbKey, btn: button, repo: x.repo, page: 'Needs you',
+            running: action === 'release' ? 'Queuing' : running, done: action === 'release' ? 'Queued' : 'Closed as done',
+            onShow: () => window.CT_OVERLAYS?.showDock?.(true, 'all') });
+          for (const b of acts.querySelectorAll('button')) if (b !== button) b.disabled = true;
           const r = await controlSaid(ctx, { repo: x.repo, action, args });
-          ctx.text.fill(note, r.ok ? (action === 'release' ? 'Queued.' : 'Closed as done.') : r.said);
-          for (const b of acts.children) b.disabled = r.taken;
+          if (r.ok) {
+            ctrl?.ok({ doneText: action === 'release' ? 'Queued' : 'Closed as done', keepDisabled: true });
+            for (const b of acts.querySelectorAll('button')) b.disabled = true;
+          } else {
+            for (const b of acts.querySelectorAll('button')) b.disabled = r.taken;
+            ctrl?.fail({ reason: r.said, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+          }
         });
         acts.append(button);
+        af?.apply(button, fbKey);
       }
-      li.append(head, meta, hint, acts, note);
+      li.append(head, meta, hint, acts);
       return li;
     };
     make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)

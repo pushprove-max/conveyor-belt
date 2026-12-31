@@ -23,8 +23,54 @@
   // keys: the selected rows (keyOf); running: projects with a bar action out; dep: the bar's Depends on… field is open,
   // with its text; heard: the page's press listener is set (selDrawn). Start now and Close issue use the Board's own state
   // (S.armed, set by guarded(): bar()).
-  const B = { keys: new Set(), running: new Set(), dep: false, depText: '', heard: false };
+  const B = { keys: new Set(), running: new Set(), dep: false, depText: '', heard: false, lastKey: new Map(), targets: new Map() };
   const running = () => (S.d ? B.running.has(S.d.repo) : B.running.size > 0);
+  const SEL_ACTS = ['now', 'release', 'hold', 'depends', 'close-issue'];
+  const fbKeyOf = (repo, what, isPart) => `${isPart ? 'board-part' : 'board-sel'}:${repo}:${what}`;
+  const focusOf = (what, isPart) => (isPart ? `part-${what}` : `sel-${what}`);
+  const wordsOf = (done, notDone, activeChip, doneChip, badChip) => ({
+    done, notDone, notSent: 'not sent', skipped: 'skipped', activeChip, doneChip, badChip,
+    waitChip: 'Waiting', notSentChip: 'Not sent', skipChip: 'Skipped', noRefLink: true,
+  });
+  const SEL_META = {
+    now: { running: 'Starting', done: (n) => `${n} started`, words: wordsOf('started', 'not started', 'Starting', 'Started', 'Not started') },
+    release: { running: 'Queuing', done: (n) => `${n} queued`, words: wordsOf('queued', 'not queued', 'Queuing', 'Queued', 'Not queued') },
+    hold: { running: 'Holding', done: (n) => `${n} held`, words: wordsOf('held', 'not held', 'Holding', 'Held', 'Not held') },
+    depends: { running: 'Updating', done: (n) => `${n} updated`, words: wordsOf('updated', 'not updated', 'Updating', 'Updated', 'Not updated') },
+    'close-issue': { running: 'Closing', done: (n) => `${n} closed`, words: wordsOf('closed', 'not closed', 'Closing', 'Closed', 'Not closed') },
+    retry: { running: 'Retrying', done: (n) => `${n} retried`, words: wordsOf('retried', 'not retried', 'Retrying', 'Retried', 'Not retried') },
+  };
+  const clearDoneFeedback = (repo, isPart = false) => {
+    const af = window.ACT_FEEDBACK;
+    if (!af || !repo) return;
+    const acts = isPart ? ['release', 'retry'] : SEL_ACTS;
+    for (const what of acts) {
+      const k = fbKeyOf(repo, what, isPart);
+      const ph = af.stateOf(k)?.phase;
+      if (ph === 'ok' || ph === 'bad') { af.clear(k); B.targets.delete(k); }
+    }
+    if (!isPart && B.lastKey.has(repo) && !af.isActive(B.lastKey.get(repo))) B.lastKey.delete(repo);
+  };
+  const clearRepoFeedback = (repo, keepKey) => {
+    const af = window.ACT_FEEDBACK;
+    if (!af) return;
+    for (const what of SEL_ACTS) {
+      const k = fbKeyOf(repo, what, false);
+      if (k !== keepKey && af.isActive(k) && !af.isRunning(k)) { af.clear(k); B.targets.delete(k); }
+    }
+    if (!keepKey && B.lastKey.has(repo)) B.lastKey.delete(repo);
+  };
+  const activeSelKey = (repo) => {
+    const af = window.ACT_FEEDBACK;
+    if (!af) return null;
+    const last = B.lastKey.get(repo);
+    if (last && af.isActive(last)) return last;
+    for (const what of SEL_ACTS) {
+      const k = fbKeyOf(repo, what, false);
+      if (af.isActive(k)) return k;
+    }
+    return null;
+  };
   // How long Start now and Close issue wait for the second press.
   const ARM_MS = 6000;
   // A row's key: the project and its issue number, or its card id for a card with no GitHub issue.
@@ -76,6 +122,7 @@
   function flip(key) {
     if (B.keys.has(key)) B.keys.delete(key);
     else if (B.keys.size < MAX) B.keys.add(key);
+    clearDoneFeedback(S.d?.repo);
     draw();
   }
   // Select all of the group box (<details> or section.board-col): its rows drawn; cleared when each is checked.
@@ -87,6 +134,7 @@
     if (!ks.length) return;
     if (ks.every((k) => B.keys.has(k))) ks.forEach((k) => B.keys.delete(k));
     else ks.forEach((k) => { if (B.keys.size < MAX) B.keys.add(k); });
+    clearDoneFeedback(S.d?.repo);
     draw();
   }
   // Why action what does not apply to row r, or null: as the row's own buttons show (startable, movesOf).
@@ -107,14 +155,20 @@
   }
   // The row's own action for row r (close-issue, which no row has: the server's Close issue), by send(), to project repo (the one the bar was pressed in, whatever project is
   // picked while the batch is out): its answer, true when done.
-  function go(what, r, ns, repo) {
+  function go(what, r, ns, repo, opts) {
     const id = String(r.card ? r.x.card : r.x.issue);
-    if (what === 'depends') return later.depend(r.x, 'add', ns, repo);
-    if (what === 'release') return send('release', [id], () => { if (!r.card && waitsOf(r.x).length) S.released.add(r.x.issue); }, repo);
-    return send(what, [id], null, repo);
+    if (what === 'depends') return later.depend(r.x, 'add', ns, repo, opts);
+    if (what === 'release') return send('release', [id], () => { if (!r.card && waitsOf(r.x).length) S.released.add(r.x.issue); }, repo, undefined, undefined, undefined, opts);
+    return send(what, [id], null, repo, undefined, undefined, undefined, opts);
   }
   const VERB = { now: 'Started', release: 'Released', hold: 'Held', retry: 'Retried', depends: 'Set Depends on for', 'close-issue': 'Closed' };
   const plural = (n) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
+  const skipText = (skipped) => {
+    if (!skipped.length) return '';
+    const by = new Map();
+    skipped.forEach(([n, why]) => by.set(why, (by.get(why) || []).concat([n])));
+    return `Skipped ${skipped.length}: ${Array.from(by, ([why, ns]) => `${why} (${ns.join(', ')})`).join('; ')}.`;
+  };
   // The line that says what the action did in project repo (repoUrl: its address): the rows done, the rows skipped by
   // reason, and each failure with its reason, drawn by the Board's text part (a code span in it as code, a file
   // linked in repo). The project's tag leads it when another project is on screen now.
@@ -123,42 +177,113 @@
     if (repo !== S.d.repo) line.append(S.ctx.tag(repo));
     if (done.length) line.append(S.ctx.chip(`✓ ${VERB[what]} ${plural(done.length)}`, 'ok'), `: ${done.join(', ')}.`);
     else line.append(S.ctx.chip('Nothing done', 'quiet'));
-    if (skipped.length) {
-      const by = new Map();
-      skipped.forEach(([n, why]) => by.set(why, (by.get(why) || []).concat([n])));
-      line.append(` Skipped ${skipped.length}: ${Array.from(by, ([why, ns]) => `${why} (${ns.join(', ')})`).join('; ')}.`);
-    }
+    if (skipped.length) line.append(` ${skipText(skipped)}`);
     failed.forEach(([n, why]) => line.append(` Not done for ${n}: `, T.fill(h('span', 'board-selwhy'), why, repoUrl, new Set(T.pathsIn(why)), 'why')));
     return line;
   }
   // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
   // is out at a time for a project (send()): the bar waits while another is out for the project on screen.
-  function run(what, ns = [], targets) {
+  function run(what, ns = [], targets, opts = {}) {
     if (S.busy || running()) { say(window.DASH_APP.waitLine.text); return Promise.resolve(false); }
-    const all = targets || listed().m, selection = targets ? parts.picked : B.keys;
-    const repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
+    const isPart = Boolean(opts.isPart || targets && !opts.retryKeys);
+    const all = targets || listed().m, selection = isPart ? parts.picked : B.keys;
+    const repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [], failedKeys = [];
+    const keys = Array.isArray(opts.retryKeys) ? opts.retryKeys.map(String) : Array.from(targets ? targets.keys() : selection);
+    const saved = new Map(keys.filter((k) => all.has(k)).map((k) => [k, all.get(k)]));
+    const af = window.ACT_FEEDBACK, meta = SEL_META[what] || SEL_META.hold;
+    const fbKey = fbKeyOf(repo, what, isPart), focus = focusOf(what, isPart);
+    if (!isPart) {
+      clearRepoFeedback(repo, fbKey);
+      B.lastKey.set(repo, fbKey);
+    }
+    B.targets.set(fbKey, saved);
+    const ctrl = af?.start({
+      key: fbKey, focus, repo, page: 'Queue', dest: 'queue', sub: isPart ? 'umbrellas' : 'board',
+      running: meta.running, done: meta.done, itemNoun: ['issue', 'issues'],
+      itemWords: meta.words, items: keys, hasRows: true, customOutcomes: true,
+      retry: Boolean(opts.retry), onDraw: () => draw(),
+      onRetry: (retryKeys) => {
+        const nextTargets = B.targets.get(fbKey) || saved;
+        if (retryKeys.length) return run(what, ns, nextTargets, { retry: true, retryKeys, isPart });
+        return Promise.resolve(false);
+      },
+    }) || null;
+    const outcomes = new Map(keys.map((k) => [k, { state: 'waiting' }]));
+    let answered = 0;
+    ctrl?.progress({ completed: 0, outcomes });
     B.running.add(repo);
+    const publish = () => {
+      draw();
+    };
     const one = (k) => {
       const r = all.get(k);
       // An issue while GitHub did not list the issues: nothing says what it is now.
-      if (!r) { skipped.push([nameOfKey(k), 'GitHub did not list it']); return Promise.resolve(); }
+      if (!r) {
+        const why = 'GitHub did not list it';
+        skipped.push([nameOfKey(k), why]);
+        outcomes.set(k, { state: 'skipped', reason: why });
+        answered += 1;
+        ctrl?.progress({ completed: answered, outcomes });
+        publish();
+        return Promise.resolve();
+      }
       const why = skipOf(what, r, ns);
-      if (why) { skipped.push([nameOf(r), why]); return Promise.resolve(); }
-      return Promise.resolve(go(what, r, ns, repo)).then((ok) => {
-        if (ok) { done.push(nameOf(r)); selection.delete(k); return; }
-        // send() said why on the panel's line: the build machine's reason.
-        // A line about another project kept on screen (say) is not this one's reason.
-        const said = S.said && S.said.repo === repo && typeof S.said.text === 'string' ? S.said.text.replace(/^Not done: /, '') : 'not done';
-        failed.push([nameOf(r), said]);
+      if (why) {
+        skipped.push([nameOf(r), why]);
+        outcomes.set(k, { state: 'skipped', reason: why });
+        answered += 1;
+        ctrl?.progress({ completed: answered, outcomes });
+        publish();
+        return Promise.resolve();
+      }
+      outcomes.set(k, { state: 'filing' });
+      ctrl?.progress({ completed: answered, outcomes });
+      publish();
+      let lastRefusal = null;
+      return Promise.resolve(go(what, r, ns, repo, { quiet: true, onRefuse: (msg) => { lastRefusal = msg; } })).then((ok) => {
+        if (ok) {
+          done.push(nameOf(r));
+          selection.delete(k);
+          outcomes.set(k, { state: 'filed' });
+        } else {
+          // A line about another project kept on screen (say) is not this one's reason.
+          const said = lastRefusal !== null
+            ? lastRefusal
+            : (S.said && S.said.repo === repo && typeof S.said.text === 'string' ? S.said.text.replace(/^Not done: /, '') : 'not done');
+          failed.push([nameOf(r), said]);
+          failedKeys.push(k);
+          outcomes.set(k, { state: 'not-filed', reason: said });
+        }
+        answered += 1;
+        ctrl?.progress({ completed: answered, outcomes });
+        publish();
       });
     };
-    return Array.from(targets ? targets.keys() : selection).reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
+    return keys.reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
       B.running.delete(repo);
       if (what === 'depends' && done.length && S.d && repo === S.d.repo) { B.dep = false; B.depText = ''; }
+      const skipNote = skipText(skipped);
+      if (failedKeys.length) {
+        const sum = [af?.rules?.summaryText(done.length, failedKeys.length, 0, skipped.length, meta.words) || '', skipNote].filter(Boolean).join('. ');
+        const firstReason = outcomes.get(failedKeys[0])?.reason || '';
+        const reason = failedKeys.length === 1 && firstReason ? firstReason : (firstReason ? `${sum}: ${firstReason}` : sum);
+        ctrl?.fail({ outcomes, retryKeys: failedKeys, summary: sum, reason });
+      } else {
+        ctrl?.ok({
+          count: done.length,
+          doneText: !done.length && skipped.length ? 'Nothing done' : undefined,
+          note: skipNote,
+        });
+      }
       say(result(what, done, skipped, failed, repo, repoUrl), null, undefined, repo);
       draw();
       return true;
-    }, (e) => { B.running.delete(repo); draw(); throw e; });
+    }, (e) => {
+      B.running.delete(repo);
+      ctrl?.fail({ reason: e?.message || 'Action failed.' });
+      draw();
+      throw e;
+    });
   }
   // Depends on…: the issue numbers typed, for each selected issue.
   function addDeps() {
@@ -185,25 +310,48 @@
   // The bar above the list shows the count, actions, Clear, the open Depends on… field and the limit at MAX.
   function bar(m) {
     const h = S.ctx.h, n = B.keys.size, bar = h('div', 'board-selbar'), off = S.busy || running();
+    const repo = S.d ? S.d.repo : '', af = window.ACT_FEEDBACK;
     bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Act on the selected issues');
+    const plainBtn = (text, cls, key) => {
+      const b = h('button', `btn ${cls || ''} ${key}`.trim(), text);
+      b.type = 'button'; b.dataset.act = key; b.dataset.focus = key;
+      return b;
+    };
+    const bindFb = (b, what, disabled) => {
+      const fk = fbKeyOf(repo, what, false), st = af?.stateOf(fk);
+      b.dataset.focus = focusOf(what, false);
+      b.disabled = st?.phase === 'bad' ? false : disabled;
+      return b;
+    };
     // Each button has a class of its own (its key): a part drawn again is found by its tag and class (ctx.renew).
-    const act = (text, cls, key, fn) => { const b = button(text, `${cls} ${key}`, key, `${text} for the ${plural(n)} selected`, fn); b.disabled = off; return b; };
-    const dep = act('Depends on…', 'btn-quiet', 'sel-depends', () => { B.dep = !B.dep; draw(); });
+    const act = (text, cls, key, fn, what = null) => {
+      const fk = what ? fbKeyOf(repo, what, false) : null;
+      const isBad = Boolean(fk && af?.stateOf(fk)?.phase === 'bad');
+      const b = isBad ? plainBtn(text, cls, key) : button(text, `${cls} ${key}`, key, `${text} for the ${plural(n)} selected`, fn);
+      if (!what) { b.disabled = off; return b; }
+      bindFb(b, what, off);
+      return b;
+    };
+    const dep = act('Depends on…', 'btn-quiet', 'sel-depends', () => { B.dep = !B.dep; draw(); }, 'depends');
     dep.setAttribute('aria-expanded', String(B.dep));
     const starts = Array.from(B.keys).filter((k) => m.has(k) && later.startable(m.get(k).x)).length;
-    const now = later.guarded(NOW, 'spend', 'Start now', `Click again to start ${plural(starts)}`,
+    const nowFk = fbKeyOf(repo, 'now', false), nowBad = af?.stateOf(nowFk)?.phase === 'bad';
+    const now = nowBad ? plainBtn('Start now', 'btn-primary', NOW) : later.guarded(NOW, 'spend', 'Start now', `Click again to start ${plural(starts)}`,
       NOW, `Start now for the ${plural(n)} selected`, () => run('now'), ARM_MS);
     now.classList.add(NOW, 'btn-primary');
-    now.disabled = off;
+    bindFb(now, 'now', off);
     // Close issue, a button that cannot be undone ('final'). Armed, guarded() gives it the ask as its words and label,
     // aria-pressed and data-armed (the page then does not reload for a new version: app-view.js busy()).
-    const issuesIn = issueKeys(), close = later.guarded(CLOSE, 'final', 'Close issue', `Click again to close ${plural(issuesIn)}`,
+    const issuesIn = issueKeys(), closeFk = fbKeyOf(repo, 'close-issue', false), closeBad = af?.stateOf(closeFk)?.phase === 'bad';
+    const close = closeBad ? plainBtn('Close issue', 'btn-final', CLOSE) : later.guarded(CLOSE, 'final', 'Close issue', `Click again to close ${plural(issuesIn)}`,
       CLOSE, `Close issue for the ${plural(n)} selected`, () => run('close-issue'), ARM_MS);
     close.classList.add(CLOSE);
-    close.disabled = off || !issuesIn;
+    bindFb(close, 'close-issue', off || !issuesIn);
     bar.append(h('span', 'sel-count', `${n} selected`), now,
-      act('Queue', 'btn-quiet', 'sel-release', () => run('release')), act('Hold', 'btn-quiet', 'sel-hold', () => run('hold')), dep, close,
-      act('Clear', 'btn-quiet', 'sel-clear', () => { B.keys.clear(); B.dep = false; draw(); }));
+      act('Queue', 'btn-quiet', 'sel-release', () => run('release'), 'release'),
+      act('Hold', 'btn-quiet', 'sel-hold', () => run('hold'), 'hold'),
+      dep, close,
+      act('Clear', 'btn-quiet', 'sel-clear', () => { B.keys.clear(); B.dep = false; clearRepoFeedback(repo); draw(); }));
     if (n >= MAX) bar.append(h('p', 'sel-max', `${MAX} is the most in one selection`));
     if (B.dep) {
       const f = h('input', 'field'), box = h('div', 'sel-deps');
@@ -247,6 +395,7 @@
     pick.defaultChecked = parts.picked.has(k);
     pick.addEventListener('change', () => {
       if (pick.checked) parts.picked.add(k); else parts.picked.delete(k);
+      clearDoneFeedback(S.d?.repo, true);
       draw();
     });
     return pick;
@@ -280,6 +429,7 @@
     const bar = window.DASH_APP.use('verify-ui', S.ctx).selToolbarEl([...visible], parts.picked, (next) => {
       parts.picked.clear();
       next.forEach((k) => parts.picked.add(k));
+      clearDoneFeedback(S.d?.repo, true);
       draw();
     });
     bar.dataset.targets = JSON.stringify([...visible]);
@@ -300,15 +450,20 @@
         }
       }
       const n = targets.size, ids = [...targets.keys()].join(',');
-      const act = () => run(what, [], targets);
-      const b = what === 'retry'
-        ? later.guarded(`part-retry:${ids}`, 'spend', `Retry blocked (${n})`, `Click again to retry ${n}`, 'part-retry', null, act)
-        : button(`Queue held parts (${n})`, 'btn-primary', 'part-release', null, act);
-      b.disabled = !n || running() || S.busy;
+      const fk = fbKeyOf(S.d.repo, what, true), af = window.ACT_FEEDBACK, st = af?.stateOf(fk);
+      const act = () => run(what, [], targets, { isPart: true });
+      const b = st?.phase === 'bad'
+        ? Object.assign(h('button', `btn ${what === 'retry' ? 'btn-cost' : 'btn-primary'}`, what === 'retry' ? `Retry blocked (${n})` : `Queue held parts (${n})`), { type: 'button' })
+        : what === 'retry'
+          ? later.guarded(`part-retry:${ids}`, 'spend', `Retry blocked (${n})`, `Click again to retry ${n}`, 'part-retry', null, act)
+          : button(`Queue held parts (${n})`, 'btn-primary', 'part-release', null, act);
+      b.dataset.act = focusOf(what, true);
+      b.dataset.focus = focusOf(what, true);
+      b.disabled = st?.phase === 'bad' ? false : (!n || running() || S.busy);
       b.dataset.targets = ids;
       dock.append(b);
     }
-    dock.append(button('Clear', 'btn-quiet sel-clear', 'part-clear', null, () => { parts.picked.clear(); draw(); }));
+    dock.append(button('Clear', 'btn-quiet sel-clear', 'part-clear', null, () => { parts.picked.clear(); clearDoneFeedback(S.d?.repo, true); draw(); }));
     box.append(dock);
   }
   function selectionTools(board) {
@@ -326,6 +481,7 @@
         B.keys.add(k);
       }
       if (!B.keys.size) B.dep = false;
+      clearDoneFeedback(S.d?.repo);
       draw();
     });
     // Equal counts after a filter change can still mean different click targets.
@@ -333,6 +489,22 @@
     const fresh = S.ctx.h('div');
     fresh.append(tools);
     S.ctx.renew(box, fresh);
+  }
+  function decorateRows(board) {
+    const af = window.ACT_FEEDBACK, repo = S.d ? S.d.repo : '';
+    const key = af ? activeSelKey(repo) : null;
+    for (const row of board.querySelectorAll('[data-sel]')) {
+      const prev = row.querySelector(':scope > .af-state');
+      if (prev) prev.remove();
+      const k = row.dataset.sel;
+      const st = key ? af.stateOf(key) : null;
+      if (st && st.itemStates?.has(k)) {
+        const slot = af.rowState(row, key, k, null, S.d.repoUrl, false);
+        if (slot) row.append(slot);
+      } else {
+        row.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
+      }
+    }
   }
   // Each draw of the Board panel el (cards()): drop rows that left the lists, and show the sticky bulk bar while 1+
   // rows are checked.
@@ -346,12 +518,17 @@
     Array.from(B.keys).forEach((k) => { if (!k.startsWith(mine) || (!m.has(k) && (whole || !/^#/.test(nameOfKey(k))))) B.keys.delete(k); });
     if (S.armed === NOW && B.keys.size !== before) S.armed = false;
     selectionTools(board);
+    decorateRows(board);
     let box = el.querySelector(':scope > .board-selbox');
     if (!box) {
       box = S.ctx.h('div', 'board-selbox');
       board.before(box);
     }
-    later.rows(box, B.keys.size ? [bar(m)] : []);
+    const af = window.ACT_FEEDBACK, fk = activeSelKey(S.d.repo);
+    const keepBar = Boolean(fk && (af.isRunning(fk) || af.stateOf(fk)?.phase === 'bad'));
+    const showBar = B.keys.size || keepBar;
+    later.rows(box, showBar ? [bar(m)] : []);
+    af?.sync(el);
   }
   window.DASH_APP.part('board-select', function (shared) {
     ({ S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, DEPENDS_MAX } = shared);

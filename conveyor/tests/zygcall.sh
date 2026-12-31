@@ -6,6 +6,8 @@
 # the run loads the builtins (tools/sh-accel/load.sh: into this shell, and through BASH_ENV into each bash it starts),
 # and each slot a case runs on gets a Zygote, which runs fx_in and the Zygote-safe loop commands (ZYG_LOOP). A Zygote of
 # an outer run (a case that runs a runner of its own) is never this run's.
+# A Zygote process sources this file with `--lib` to reuse the shared helpers without running the setup block below.
+if [ "${1:-}" != --lib ]; then
 unset CONVEYOR_ZYGOTE
 ZYG_ON='' ZYG_SRC='' ZYG_DIR=''
 if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
@@ -13,7 +15,7 @@ if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   . "$SRC/tools/sh-accel/load.sh" --test-cmds
   if type zygote_serve > /dev/null 2>&1; then
     # Keep <ZYG_DIR>/<slot>.sock.stdb within Linux's 107-byte AF_UNIX sun_path limit under long TMPDIRs.
-    # Keep the slot's preload directory and call files in $T/zyg so test-share.sh measures and removes them.
+    # Keep the shared preload directory and call files in $T/zyg so test-share.sh measures and removes them.
     if [ "${#T}" -le 88 ]; then mkdir -p "$T/zyg" && ZYG_DIR=$T/zyg
     else mkdir -p "$T/zyg" && ZYG_DIR=$(mktemp -d /tmp/zyg.XXXXXX); fi
     [ -n "$ZYG_DIR" ] && ZYG_ON=1 ZYG_SRC=$SRC
@@ -22,6 +24,7 @@ if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   # run_case).
   # shellcheck disable=SC2034 # ZYG_HZ is read by run_case (tests/lib.sh)
   ZYG_PY=$(type -P python3) ZYG_HZ=$(getconf CLK_TCK)
+fi
 fi
 # The commands of loop (tests/lib.sh) that run in a fork of the case's slot Zygote where there is one (zyg_ok). Every
 # other command (install, take, setup, doctor, serve and machine among them) runs the real `bash conveyor.sh`.
@@ -36,7 +39,7 @@ ZYG_LOOP=' run control state-dir snapshot check cards health plan planissues ret
 # runner. Exports its socket to the case (CONVEYOR_ZYGOTE); one that does not start says why and leaves the slot's
 # cases on the real engine.
 zyg_up() {
-  local s=$ZYG_DIR/$SLOT_K.sock pd=$T/zyg/$SLOT_K.sock.preload x f rc=''
+  local s=$ZYG_DIR/$SLOT_K.sock pd=$T/zyg/preload x f rc=''
   [ -n "$ZYG_ON" ] || return 0
   if ! { [ -S "$s" ] && read -r x < "$s.pid" && kill -0 "$x"; } 2>/dev/null; then
     rm -f "$s.ready" && mkfifo "$s.ready" && { exec {f}<> "$s.ready"; } || return 0
@@ -92,15 +95,16 @@ zyg_load_pf() { # <preload dir>
   while IFS= read -r zn; do [ -z "$zn" ] || ZYG_PF[$zn]=1; done < "$1/fns"
   ZYG_PF_SOCK=$CONVEYOR_ZYGOTE
 }
-# loop's call (tests/lib.sh) in a fork of the Zygote, as a new bash would run it: the case's exported variables and
-# functions (skipping any sharing a preloaded engine function's name so the engine wins), its folder and umask,
-# BASH_ENV sourced, the case's descriptors and process group, a $$ and command line of its own, and the Zygote's
-# state daemon (zyg_stdb).
-zyg_loop() { # <command> [<argument>...]
-  local zqdir=${CONVEYOR_ZYGOTE%/*} zq zr pre='' hdr='# zyg:full' entry=$SRC/conveyor.sh zn zf=()
-  [ "$zqdir" != "${ZYG_DIR:-}" ] || [ -z "${T:-}" ] || zqdir=$T/zyg
+# Write a Zygote request for a loop or nested child engine call and run it via zygote_call.
+# With <nested>=1 (called from a Zygote fork's bash() wrapper), keep CONVEYOR_MAIN and CONVEYOR_CARDS from the caller's
+# exported environment instead of overriding them with $R and $T/$CASE/cards.
+zyg_send() { # <nested:0|1> <src> <command> [<argument>...]
+  local nested=$1 zsrc=$2 zqdir=${CONVEYOR_ZYGOTE%/*} zq zr pre='' hdr='# zyg:full' entry zn zf=()
+  shift 2
+  entry=$zsrc/conveyor.sh
+  [ "$nested" = 1 ] || [ "$zqdir" != "${ZYG_DIR:-}" ] || [ -z "${T:-}" ] || zqdir=$T/zyg
   zq=$zqdir/q.$BASHPID.${EPOCHREALTIME//[!0-9]/}
-  if [ "$SRC" = "${ZYG_SRC:-}" ] && [ -z "${CONVEYOR_SETUP_KEYS+x}${CONVEYOR_UNDOES+x}" ] \
+  if [ "$zsrc" = "${ZYG_SRC:-}" ] && [ -z "${CONVEYOR_SETUP_KEYS+x}${CONVEYOR_UNDOES+x}" ] \
     && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] && [ -f "$CONVEYOR_ZYGOTE.preload/conveyor.sh" ]; then
     pre=$CONVEYOR_ZYGOTE.preload hdr='# zyg:loop' entry=$pre/conveyor.sh
     zyg_load_pf "$pre"
@@ -116,12 +120,23 @@ zyg_loop() { # <command> [<argument>...]
       declare -fx
     fi
     echo '} 2> /dev/null'
-    printf 'export CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q\n' "$R" "$T/$CASE/cards"; zyg_stdb; umask -p
-    printf 'cd -- %q || exit 1\n[ -z "${BASH_ENV:-}" ] || . "$BASH_ENV"\nBASH_ARGV0=%q\n. %q' "$PWD" "$SRC/conveyor.sh" "$entry"
-    printf ' %q' "$@"; echo; } > "$zq" || fail "the Zygote call's file $zq could not be written"
-  zygote_call "$CONVEYOR_ZYGOTE" "$zq" bash "$SRC/conveyor.sh" "$@"; zr=$?
+    [ "$nested" = 1 ] || printf 'export CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q\n' "$R" "$T/$CASE/cards"
+    zyg_stdb; umask -p
+    [ -z "${ZYG_LOOP+x}" ] || printf 'ZYG_LOOP=%q\n' "$ZYG_LOOP"
+    printf 'cd -- %q || exit 1\n[ -z "${BASH_ENV:-}" ] || . "$BASH_ENV"\nBASH_ARGV0=%q\n. %q' "$PWD" "$zsrc/conveyor.sh" "$entry"
+    printf ' %q' "$@"; echo; } > "$zq" || {
+      rm -f "$zq"
+      [ "$nested" = 1 ] && { echo "zygote: the call's file $zq could not be written" >&2; return 1; }
+      fail "the Zygote call's file $zq could not be written"
+    }
+  zygote_call "$CONVEYOR_ZYGOTE" "$zq" bash "$zsrc/conveyor.sh" "$@" && zr=0 || zr=$?
   rm -f "$zq"; return "$zr"
 }
+# loop's call (tests/lib.sh) in a fork of the Zygote, as a new bash would run it: the case's exported variables and
+# functions (skipping any sharing a preloaded engine function's name so the engine wins), its folder and umask,
+# BASH_ENV sourced, the case's descriptors and process group, a $$ and command line of its own, and the Zygote's
+# state daemon (zyg_stdb).
+zyg_loop() { zyg_send 0 "$SRC" "$@"; } # <command> [<argument>...]
 # fx_in's shell (tests/lib.sh fx_load) in a fork of the Zygote, as the subshell it stands in for: a subshell's $$, the
 # case's variables, functions (but the cases', and for a preloaded slot any function sharing an engine function's name so
 # the engine wins), options, folder, umask, descriptors and process group, and the Zygote's state daemon (zyg_stdb; a

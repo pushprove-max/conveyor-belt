@@ -3,13 +3,20 @@
 issue checks, and unfenced() of lib/issueform.sh runs it for gh_write and conveyor.sh parts; the benefit hold reads it through lib/benefit.sh and snapshot/benefitwait.py): one corpus
 of the fence cases of the filing hook and the benefit hold, each run in this process, and the shapes it refuses.
 Run by conveyor/unit/unit.sh when pylib/fences.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+# unit: conveyor/pylib/fences.py
+# unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/tests/rpchelp.py
 import io
+import socket
+import struct
+import subprocess
 import sys
 import unittest
 from unittest import mock
 
-from pylib import fences
+from pylib import daemon, fences
 from pylib.snapshot import upnext
+from pylib.tests import rpchelp
 
 # (the bug the case catches, inline, quote, mark, the text, what unfenced() keeps of it). The text is given as the shell
 # gives it (a here-string: the text and a \n). Each kept text is what the awk reader the module took the place of gave,
@@ -280,6 +287,49 @@ class HeldLine(unittest.TestCase):
         # Removing a trailing example must not make an earlier line the filing notice.
         xs[1]["body"] += "```\necho ok\n```"
         self.assertFalse(upnext.upnext(xs, [], [], o)[1]["hold"])
+
+
+class Daemon(unittest.TestCase):
+    def setUp(self):
+        for p in (mock.patch.object(daemon, "REQ", None),
+                  mock.patch.dict(daemon.MODULES),
+                  mock.patch.object(sys, "stdout", sys.stdout),
+                  mock.patch.object(sys, "stderr", sys.stderr)):
+            p.start()
+            self.addCleanup(p.stop)
+        daemon.start()
+
+    def rpc_raw(self, args, data):
+        a, b = socket.socketpair()
+        fs = [(b"M", b"fences"), (b"F", b"/"), *((b"A", x.encode()) for x in args), (b"D", b""), (b"I", data), (b"E", b"")]
+        with a:
+            a.sendall(rpchelp.frames(*fs))
+            daemon.request(b)
+            got = b""
+            while x := a.recv(1 << 16):
+                got += x
+        out = {b"O": b"", b"R": b"", b"X": b""}
+        while got:
+            n = struct.unpack(">I", got[1:5])[0]
+            out[got[:1]] += got[5:5 + n]
+            got = got[5 + n:]
+        return struct.unpack(">I", out[b"X"])[0], out[b"O"], out[b"R"]
+
+    def standalone_raw(self, args, data):
+        r = subprocess.run([sys.executable, "-I", "-S", fences.__file__, *args],
+                           input=data, capture_output=True, check=False)
+        return r.returncode, r.stdout, r.stderr
+
+    # Bug it catches: fences served by the daemon breaks on REQ.out lacking .buffer, alters non-UTF-8 bytes,
+    # or diverges from standalone fences.py on stdout, stderr or exit code.
+    def test_daemon_matches_standalone(self):
+        for args, data in (
+            (["0", "", "1"], b"a\n~~~\n\xffx\n"),
+            (["0", ""], b"a\n<!--\n"),
+            (["2", ""], b"a\n"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.rpc_raw(args, data), self.standalone_raw(args, data))
 
 
 if __name__ == "__main__":

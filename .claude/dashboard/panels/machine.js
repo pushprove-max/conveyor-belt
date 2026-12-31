@@ -30,8 +30,9 @@
     .filter((p) => p && (p.state === LIMIT || (d.state === LIMIT && p.state === 'running'))).map((p) => p.repo));
   // The bar's pause colour: the machine state says the all-projects pause. After a Save (sent) the state is of the limit
   // before it, so the colour stays only while the figure the engine counts reaches the pause mark of the limit saved
-  // (set): exact, today's dollars of the steps priced exactly (the machine part's todayExact; dayspent(),
-  // conveyor/lib/records.sh), never the figure drawn, which holds the steps priced as an estimate too. With no exact
+  // (set): exact, today's dollars of the exact-priced spend across all of Conveyor's costs (the machine part's
+  // todayExact from snap.cost.daySpent.usd, falling back to card-only cost.todayExact on older snapshots; dayspent(),
+  // conveyor/lib/records.sh), never the figure drawn, which holds estimated spend too. With no exact
   // figure (an older snapshot), the snapshot's state.
   const meterOver = (state, sent, exact, set) => state === LIMIT
     && (!sent || !num(exact) || !num(set) || exact * 100 >= set * (PAUSE_AT * 100) - 1e-6);
@@ -127,9 +128,13 @@
     value.append(`${num(p.used) ? p.used : '—'}/${num(p.cap) ? p.cap : '—'}`);
     const slots = measure('Cards at once', value);
     slots.classList.add('project-slots');
+    const costEl = measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0));
+    const costSplit = window.DASH_APP.costSplitText?.(p.todayParts, ctx);
+    if (costSplit) costEl.title = costSplit;
     head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)), slots,
-      landedToday(p, ctx), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
-    if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
+      landedToday(p, ctx), costEl);
+    const gapUnit = Array.isArray(p.todayParts) ? ['call has', 'calls have'] : ['step has', 'steps have'];
+    if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? gapUnit[0] : gapUnit[1]} no price`, 'warn'));
     li.append(head);
     projectNotes(li, p, ctx);
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.
@@ -313,8 +318,9 @@
     track.append(fill);
     fill.append(shares(d, ctx));
     meter.append(track, mark);
-    // The warning colour once the engine paused the picks (the machine's state): the pause counts only the steps priced
-    // exactly (dayspent(), conveyor/lib/records.sh), while today's figure here holds the ones priced as an estimate too.
+    // The warning colour once the engine paused the picks (the machine's state): the pause counts today's exact-priced
+    // spend across all of Conveyor's costs (dayspent(), conveyor/lib/records.sh), while today's figure here holds
+    // estimated spend too.
     // After a Save, only while that exact figure reaches the pause of the limit saved (meterOver).
     if (meterOver(d.state, AP.sent, d.todayExact, set)) meter.classList.add('over');
     meter.setAttribute('role', 'img');
@@ -354,19 +360,36 @@
     return bar;
   }
   // Save sends the choice shown (cur: {on, value}); apLimit keeps Save and Enter off while it is the limit in force.
-  function apSave(ctx, again, cur) {
+  function apSave(ctx, again, cur, saveBtn) {
+    if (AP.out) return;
     const usd = usdOf(cur);
-    if (usd === null) { AP.note = `Not saved: the limit is ${window.DASH_APP.usd.range}.`; again(); return; }
+    if (usd === null) { window.ACT_FEEDBACK?.clear?.('machine-all:allp-save'); AP.note = `Not saved: the limit is ${window.DASH_APP.usd.range}.`; again(); return; }
     const was = AP.read, mine = AP.draft;  // the choice sent: one typed or picked while it is out stays shown after
     const same = () => AP.draft === null || (mine !== null && AP.draft.on === mine.on && AP.draft.value === mine.value);
     if (mine) AP.draft = { ...mine };
-    AP.out = true;
+    AP.out = true; AP.note = '';
+    const fb = window.ACT_FEEDBACK?.start?.({
+      key: 'machine-all:allp-save', focus: 'machine-all:allp-save', btn: saveBtn,
+      repo: '', page: 'All projects', dest: 'rules', sub: '',
+      running: 'Saving', done: 'Saved', onRetry: () => apSave(ctx, again, AP.draft || cur, null), onDraw: again,
+    });
     ctx.post('machine', { action: 'daylimit', usd }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => (r.ok
-      ? [`Saved: ${usd === 'off' ? 'the all-projects daily limit is off' : `the all-projects daily limit is ${ctx.money(usd)}`}. The head shows it in about a minute.`, true]
-      : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, false])),
-    (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false]).then(([text, ok]) => {
-      AP.note = text; AP.out = false;
-      if (ok) { AP.sent = { usd: usd === 'off' ? 0 : usd, was }; if (same()) AP.draft = null; }
+      ? [`Saved: ${usd === 'off' ? 'the all-projects daily limit is off' : `the all-projects daily limit is ${ctx.money(usd)}`}. The head shows it in about a minute.`, true, false]
+      : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, false, false])),
+    (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false, true]).then(([text, ok, lost]) => {
+      AP.out = false;
+      if (ok) {
+        AP.note = text;
+        AP.sent = { usd: usd === 'off' ? 0 : usd, was };
+        if (same()) AP.draft = null;
+        fb?.ok();
+      } else if (lost) {
+        AP.note = fb ? '' : text;
+        fb?.lost({ msg: text });
+      } else {
+        AP.note = fb ? '' : text;
+        fb?.fail({ reason: text });
+      }
       again();
     });
   }
@@ -410,16 +433,16 @@
     };
     field.addEventListener('input', () => { draft().value = field.value; sync(); });
     // Enter and Save send the same way: only a change, with no Save out, and Save goes off until the answer.
-    const send = () => { if (!changed()) return; save.disabled = true; apSave(ctx, again, AP.draft); };
+    const send = () => { if (!changed()) return; save.disabled = true; apSave(ctx, again, AP.draft, save); };
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
     money.append(h('span', 'board-from', '$'), window.DASH_APP.usd.stepper(h, field, 'All-projects daily limit', 10));
-    save.type = 'button'; save.dataset.act = 'allp-save';
+    save.type = 'button'; save.dataset.act = 'allp-save'; save.dataset.focus = 'machine-all:allp-save';
     sync();
-    save.addEventListener('click', send);
+    save.onclick = send;
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
     line.append(seg, money, ...amounts, save);
     label.htmlFor = field.id; note.setAttribute('role', 'status');
-    return apRow(ctx, label, 'Today\'s spend of every project on this machine, together. At 90% no project starts a new card; cards running finish. Picking starts again at midnight or when you raise the limit.',
+    return apRow(ctx, label, 'Today\'s spend of every project on this machine across all of Conveyor\'s costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions). At 90% no project starts a new card; cards running finish. Picking starts again at midnight or when you raise the limit.',
       ...apSpend(d, set, ctx), line, note);
   }
   const ownLimit = (p, ctx) => !num(p.rules?.dayusd) ? 'not read' : p.rules.dayusd > 0 ? ctx.money(p.rules.dayusd) : 'Off';
@@ -438,6 +461,8 @@
       act.append(edit);
       const spentTd = h('td', 'num', projectSpendTextOf(p, ctx));
       spentTd.dataset.spendRepo = p.repo;
+      const pSplit = window.DASH_APP.costSplitText?.(p.todayParts, ctx);
+      if (pSplit) spentTd.title = pSplit;
       tr.append(name, spentTd, h('td', 'num', ownLimit(p, ctx)), spendCell(p, ctx), act);
       body.append(tr);
     });
@@ -493,17 +518,37 @@
   const updApiOf = () => window.DASH_APP.update || null;
   const updRulesOf = () => window.UPDATE_RULES || null;
 
-  function updPost(ctx, again, path, body, okMsg, onOk) {
+  function updPost(ctx, again, path, body, okMsg, onOk, fbSpec, onStart) {
     const api = updApiOf();
     if (!api || !api.isAdmin() || UP.busy) return;
     UP.busy = true;
     UP.note = '';
+    const fb = fbSpec && fbSpec.btn && window.ACT_FEEDBACK?.start?.({
+      key: fbSpec.key, focus: fbSpec.key, btn: fbSpec.btn, inline: Boolean(fbSpec.inline),
+      repo: '', page: 'All projects', dest: 'rules', sub: '',
+      running: fbSpec.running || 'Saving', done: fbSpec.done || 'Saved', onDraw: again,
+    });
+    const revert = typeof onStart === 'function' ? onStart() : null;
     again();
-    api.postUpdate(path, body, okMsg).then((ok) => {
-      UP.busy = false;
-      UP.note = ok ? okMsg : 'Not saved. Check the notice for details.';
-      if (ok && onOk) onOk();
-      again();
+    api.postUpdate(path, body, okMsg, {
+      quietToast: Boolean(fb),
+      onResult: (res) => {
+        UP.busy = false;
+        if (res.ok) {
+          UP.note = okMsg;
+          if (onOk) onOk();
+          fb?.ok();
+        } else if (res.lost) {
+          if (typeof revert === 'function') revert();
+          UP.note = fb ? '' : 'Not saved. The Board server did not answer.';
+          fb?.lost({ msg: res.error });
+        } else {
+          if (typeof revert === 'function') revert();
+          UP.note = fb ? '' : res.error;
+          fb?.fail({ reason: res.error });
+        }
+        again();
+      },
     });
   }
 
@@ -520,6 +565,7 @@
     const seg = h('div', 'rules-seg');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', label);
+    seg.dataset.focus = `machine-all:${act}`;
     options.forEach(([val, word]) => {
       const b = h('button', 'btn rules-tog', word);
       b.type = 'button';
@@ -527,7 +573,7 @@
       b.dataset.val = String(val);
       b.disabled = disabled;
       b.setAttribute('aria-pressed', String(current === val));
-      b.addEventListener('click', () => onPick(val));
+      b.addEventListener('click', () => onPick(val, seg));
       seg.append(b);
     });
     return seg;
@@ -560,6 +606,7 @@
     const save = h('button', 'btn btn-quiet btn-sm', 'Save window');
     save.type = 'button';
     save.dataset.act = 'upd-win-save';
+    save.dataset.focus = 'machine-all:upd-win-save';
     const dirty = () => {
       const d = UP.winDraft;
       return Boolean(d && (d.utcStart !== pol.winStart || d.utcEnd !== pol.winEnd));
@@ -578,7 +625,8 @@
     const submitWin = () => {
       const chk = updRulesOf().validateWindow(z.host(sIn.value), z.host(eIn.value), { utc: (v) => v });
       if (!chk.ok) { UP.note = `Not saved: ${chk.error}`; again(); return; }
-      sendPol({ windowUtc: chk.windowUtc }, 'Saved quiet window.', () => { UP.winDraft = null; });
+      sendPol({ windowUtc: chk.windowUtc }, 'Saved quiet window.', () => { UP.winDraft = null; },
+        { key: 'machine-all:upd-win-save', btn: save, inline: false, running: 'Saving', done: 'Saved' });
     };
     save.addEventListener('click', submitWin);
     [sIn, eIn].forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !save.disabled) { e.preventDefault(); submitWin(); } }));
@@ -594,22 +642,38 @@
 
   function updPolicyRow(cu, R, ctx, admin, again) {
     const h = ctx.h, api = updApiOf(), pol = updPolicyOf(R, cu), off = !admin || UP.busy;
-    const sendPol = (patch, msg, onOk) => updPost(ctx, again, 'api/update/policy', patch, msg, () => {
-      const before = R.policyDetailsOf(cu);
-      for (const [key, value] of Object.entries(patch)) {
-        UP.sentPol[key] = { value, was: before[key], msg };
-      }
-      if (onOk) onOk();
-    });
+    const sendPol = (patch, msg, onOk, fbSpec) => {
+      const entries = {};
+      updPost(ctx, again, 'api/update/policy', patch, msg, () => {
+        for (const [key, entry] of Object.entries(entries)) {
+          if (UP.sentPol[key] === entry) entry.pending = false;
+        }
+        if (onOk) onOk();
+      }, fbSpec, () => {
+        const before = R.policyDetailsOf(cu), prev = {};
+        for (const [key, value] of Object.entries(patch)) {
+          if (Object.prototype.hasOwnProperty.call(UP.sentPol, key)) prev[key] = UP.sentPol[key];
+          entries[key] = { value, was: before[key], msg, pending: true };
+          UP.sentPol[key] = entries[key];
+        }
+        return () => {
+          for (const key of Object.keys(patch)) {
+            if (Object.prototype.hasOwnProperty.call(prev, key)) UP.sentPol[key] = prev[key];
+            else delete UP.sentPol[key];
+          }
+        };
+      });
+    };
     const status = R.rulesStatusChipOf(cu);
     const chipNode = api && typeof api.chipEl === 'function' ? api.chipEl(status.label, status.tone, false) : ctx.chip(status.label, status.tone === 'purple' ? 'quiet' : status.tone);
     const modeLine = h('div', 'upd-rules-line');
     modeLine.append(updSeg(h, 'Conveyor update mode', [['auto', 'Auto-update'], ['notify', 'Notify only'], ['off', 'Off']], pol.mode, off, 'upd-mode',
-      (v) => sendPol({ mode: v }, `Saved update mode: ${v}.`)), chipNode);
+      (v, seg) => sendPol({ mode: v }, `Saved update mode: ${v}.`, null, { key: 'machine-all:upd-mode', btn: seg, inline: true, running: 'Saving', done: 'Saved' })), chipNode);
     if (admin) {
-      const chk = h('button', 'btn btn-quiet btn-sm', UP.busy ? 'Working…' : 'Check now');
-      chk.type = 'button'; chk.dataset.act = 'upd-check'; chk.disabled = UP.busy;
-      chk.addEventListener('click', () => updPost(ctx, again, 'api/update/check', { force: true }, 'Checked for Conveyor updates.'));
+      const chk = h('button', 'btn btn-quiet btn-sm', 'Check now');
+      chk.type = 'button'; chk.dataset.act = 'upd-check'; chk.dataset.focus = 'machine-all:upd-check'; chk.disabled = UP.busy;
+      chk.addEventListener('click', () => updPost(ctx, again, 'api/update/check', { force: true }, 'Checked for Conveyor updates.', null,
+        { key: 'machine-all:upd-check', btn: chk, inline: false, running: 'Checking', done: 'Checked' }));
       const openV = h('button', 'btn btn-primary btn-sm', 'Versions, Pin & Rollback…');
       openV.type = 'button'; openV.dataset.act = 'upd-open-versions';
       openV.addEventListener('click', () => api && api.openModal && api.openModal('versions', openV));
@@ -621,18 +685,18 @@
     if (pol.mode !== 'off') {
       const chLine = h('div', 'upd-rules-line');
       chLine.append(h('span', 'upd-rules-label', 'Machine channel'), updSeg(h, 'Machine-wide release channel', [['releases', 'Stable releases'], ['main', 'Main']], pol.channel, off, 'upd-channel',
-        (v) => sendPol({ channel: v }, `Saved release channel: ${R.channelLabel(v)}.`)));
+        (v, seg) => sendPol({ channel: v }, `Saved release channel: ${R.channelLabel(v)}.`, null, { key: 'machine-all:upd-channel', btn: seg, inline: true, running: 'Saving', done: 'Saved' })));
       items.push(chLine);
       if (pol.mode === 'auto') {
         const wLine = h('div', 'upd-rules-line');
         wLine.append(h('span', 'upd-rules-label', 'When to restart'), updSeg(h, 'Auto-update restart timing', [['idle', 'When idle'], ['window', 'Quiet window']], pol.when, off, 'upd-when',
-          (v) => sendPol({ when: v }, `Saved restart timing: ${v === 'window' ? 'Quiet window' : 'When idle'}.`)));
+          (v, seg) => sendPol({ when: v }, `Saved restart timing: ${v === 'window' ? 'Quiet window' : 'When idle'}.`, null, { key: 'machine-all:upd-when', btn: seg, inline: true, running: 'Saving', done: 'Saved' })));
         items.push(wLine);
         if (pol.when === 'window') items.push(updWindowLine(h, ctx, pol, admin, again, sendPol));
       }
       const ivLine = h('div', 'upd-rules-line');
       ivLine.append(h('span', 'upd-rules-label', 'Check interval'), updSeg(h, 'Check interval', R.UPDATE_INTERVALS, pol.checkMinutes, off, 'upd-every',
-        (v) => sendPol({ checkMinutes: v }, `Saved check interval: ${v} min.`)));
+        (v, seg) => sendPol({ checkMinutes: v }, `Saved check interval: ${v} min.`, null, { key: 'machine-all:upd-every', btn: seg, inline: true, running: 'Saving', done: 'Saved' })));
       items.push(ivLine);
     }
     const note = ctx.text.fill(
@@ -655,8 +719,9 @@
       line.append(chipNode, h('span', 'ct-muted upd-sub', `Auto-update paused while pinned${pin.reason ? ` · ${pin.reason}` : ''}`));
       if (admin) {
         const unpin = h('button', 'btn btn-primary btn-sm', 'Unpin & resume');
-        unpin.type = 'button'; unpin.dataset.act = 'upd-unpin'; unpin.disabled = UP.busy;
-        unpin.addEventListener('click', () => updPost(ctx, again, 'api/update/unpin', {}, 'Removed machine-wide pin. Auto-update resumed.'));
+        unpin.type = 'button'; unpin.dataset.act = 'upd-unpin'; unpin.dataset.focus = 'machine-all:upd-unpin'; unpin.disabled = UP.busy;
+        unpin.addEventListener('click', () => updPost(ctx, again, 'api/update/unpin', {}, 'Removed machine-wide pin. Auto-update resumed.', null,
+          { key: 'machine-all:upd-unpin', btn: unpin, inline: false, running: 'Unpinning', done: 'Unpinned' }));
         const chg = h('button', 'btn btn-quiet btn-sm', 'Rollback / Pin specific…');
         chg.type = 'button'; chg.dataset.act = 'upd-pin-open';
         chg.addEventListener('click', () => api && api.openModal && api.openModal('versions', chg));
@@ -667,10 +732,11 @@
       if (admin) {
         const hasSha = R.validatePinSha(run.commit).ok;
         const pinCur = h('button', 'btn btn-quiet btn-sm', run.version ? `Pin at current (${run.version})` : 'Pin at current');
-        pinCur.type = 'button'; pinCur.dataset.act = 'upd-pin-current'; pinCur.disabled = UP.busy || !hasSha;
+        pinCur.type = 'button'; pinCur.dataset.act = 'upd-pin-current'; pinCur.dataset.focus = 'machine-all:upd-pin-current'; pinCur.disabled = UP.busy || !hasSha;
         pinCur.addEventListener('click', () => updPost(ctx, again, 'api/update/pin',
           { target: R.validatePinSha(run.commit).sha, ...(run.version ? { version: run.version } : {}), mode: 'idle', reason: '' },
-          `Pinned machine-wide at ${run.version || R.shortSha(run.commit)}.`));
+          `Pinned machine-wide at ${run.version || R.shortSha(run.commit)}.`, null,
+          { key: 'machine-all:upd-pin-current', btn: pinCur, inline: false, running: 'Pinning', done: 'Pinned' }));
         const rb = h('button', 'btn btn-quiet btn-sm', 'Rollback / Pin specific…');
         rb.type = 'button'; rb.dataset.act = 'upd-pin-open';
         rb.addEventListener('click', () => api && api.openModal && api.openModal('versions', rb));
@@ -725,6 +791,7 @@
     el.querySelectorAll('td[data-spend-repo]').forEach((td) => {
       const p = byRepo.get(td.dataset.spendRepo);
       ctx.setText(td, projectSpendTextOf(p, ctx));
+      ctx.setAttr(td, 'title', window.DASH_APP.costSplitText?.(p?.todayParts, ctx) || null);
       td.parentNode.querySelector('.allp-room').replaceWith(spendCell(p, ctx));
     });
   }
@@ -742,6 +809,7 @@
     if (cu && R) {
       const incoming = R.policyDetailsOf(cu);
       for (const [key, sent] of Object.entries(UP.sentPol)) {
+        if (sent.pending) continue;
         if (incoming[key] === sent.was && incoming[key] !== sent.value) continue;
         if (UP.note === sent.msg) UP.note = '';
         delete UP.sentPol[key];
@@ -775,6 +843,7 @@
     for (const fold of box.querySelectorAll('.rule-help')) fold.open = open.has(fold.dataset.group);
     el.replaceChildren(box);
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
+    window.ACT_FEEDBACK?.sync?.(el);
     restoreFocus(el, ctx, held);
   }
 

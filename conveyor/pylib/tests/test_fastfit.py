@@ -1,11 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """fastfit.apply (fastfit(), lib/claim.sh): the judge's answer written in place of each conflict of the merged files.
 Run by conveyor/unit/unit.sh when pylib/fastfit.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+# unit: conveyor/pylib/fastfit.py
+# unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/tests/rpchelp.py
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from pylib import fastfit
+from pylib import daemon, fastfit
+from pylib.tests import rpchelp
 
 CONFLICT = ["<<<<<<< ours", "main", "||||||| base", "base", "=======", "card", ">>>>>>> theirs"]
 
@@ -101,6 +108,57 @@ class Changed(unittest.TestCase):
 
     def test_an_empty_diff_counts_none(self):
         self.assertEqual(fastfit.changed(""), 0)
+
+
+class Daemon(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = self._tmp.name
+        for p in (mock.patch.object(daemon, "REQ", None),
+                  mock.patch.dict(daemon.MODULES),
+                  mock.patch.object(sys, "stdout", sys.stdout),
+                  mock.patch.object(sys, "stderr", sys.stderr)):
+            p.start()
+            self.addCleanup(p.stop)
+        daemon.start()
+
+    def rpc(self, args, data=None):
+        fs = [(b"M", b"fastfit"), (b"F", self.root.encode())]
+        fs += [(b"A", a.encode()) for a in args] + [(b"D", b"")]
+        if data is not None:
+            fs += [(b"I", data.encode()), (b"E", b"")]
+        return rpchelp.rpc(daemon, *fs)
+
+    def standalone(self, args, data=None):
+        conveyor = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        r = subprocess.run([sys.executable, "-S", "-m", "pylib.fastfit", *args],
+                           input="" if data is None else data, capture_output=True, text=True,
+                           env=dict(os.environ, PYTHONPATH=conveyor), check=False)
+        return r.returncode, r.stdout, r.stderr
+
+    # Bug it catches: fastfit served by the daemon drifts from standalone python3 on stdout, stderr or exit code,
+    # or accepts a relative path argument instead of rejecting it through daemon.mine().
+    def test_daemon_matches_standalone(self):
+        diff = "diff --git a/a.py b/a.py\n@@ -1,3 +1,1 @@\n-<<<<<<< ours\n-old\n->>>>>>> theirs\n+new\n"
+        merged = os.path.join(self.root, "merged")
+        os.makedirs(merged)
+        with open(os.path.join(merged, "a.py"), "w", encoding="utf-8") as f:
+            f.write("\n".join(CONFLICT))
+        listing = os.path.join(self.root, "files")
+        with open(listing, "w", encoding="utf-8") as f:
+            f.write("a.py\n")
+
+        for args, data in (
+            (["changed"], diff),
+            (["prompt", merged, listing], None),
+            (["bad"], None),
+            (["prompt", merged, os.path.join(self.root, "missing")], None),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.rpc(args, data), self.standalone(args, data))
+
+        self.assertEqual(self.rpc(["prompt", "rel", listing])[0], 2)
 
 
 if __name__ == "__main__":

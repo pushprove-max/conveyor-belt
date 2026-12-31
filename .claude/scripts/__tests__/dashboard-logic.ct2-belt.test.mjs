@@ -398,6 +398,7 @@ test('idleWords: a card getting ready for Test or Land runs no tests', () => {
 test('tabs and diffMeta: includes Diff tab, maps source badges, sums line counts, and rejects malformed payloads', () => {
   const ts = R.tabs({ reviews: [{ round: 1 }], doneWhen: { met: 2, items: 3 } });
   assert.deepEqual(Array.from(ts.find(([k]) => k === 'diff')), ['diff', 'Diff']);
+  const sha = 'a'.repeat(40);
   const meta = R.diffMeta({
     card: 'c1',
     source: 'kept',
@@ -405,6 +406,7 @@ test('tabs and diffMeta: includes Diff tab, maps source badges, sums line counts
     diff: '@@ -1 +1 @@\n-old\n+new',
     truncated: true,
     totalBytes: 300000,
+    patchSha: sha,
   });
   assert.equal(meta.label, 'Kept patch');
   assert.equal(meta.tone, 'warn');
@@ -412,6 +414,9 @@ test('tabs and diffMeta: includes Diff tab, maps source badges, sums line counts
   assert.equal(meta.added, 6);
   assert.equal(meta.removed, 6);
   assert.equal(meta.truncated, true);
+  assert.equal(meta.patchSha, sha);
+  assert.equal(R.diffMeta({ source: 'worktree', files: [], diff: '', truncated: false, totalBytes: 0 }).patchSha, '');
+  assert.equal(R.diffMeta({ source: 'worktree', files: [], diff: '', truncated: false, totalBytes: 0, patchSha: 'badsha' }), null);
   assert.equal(R.diffMeta({ source: 'worktree', files: [], diff: '', truncated: false, totalBytes: 0 }).label, 'Live worktree');
   assert.equal(R.diffMeta({ source: 'landed', files: [], diff: '', truncated: false, totalBytes: 0 }).label, 'Landed commit');
   assert.equal(R.diffMeta({ source: 'unknown', files: [], diff: '', truncated: false, totalBytes: 0 }), null);

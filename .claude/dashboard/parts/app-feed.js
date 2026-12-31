@@ -733,6 +733,7 @@
     app.updatedAt = parse(data.updatedAt);
     title();
     window.CT_NOTIFY?.onSnapshot?.(app.last.panels);
+    window.ACT_FEEDBACK?.onSnapshot?.();
     if (doc.hidden) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), from the newest data, in one arrange() with the rest.
     hold('apply', () => {
@@ -780,6 +781,7 @@
       }
       panelUpdated(msg.id, wasPart, wasRev, wasPartRevs);
       window.CT_NOTIFY?.onSnapshot?.(app.last.panels);
+      window.ACT_FEEDBACK?.onSnapshot?.();
     }
     title();
     if (doc.hidden) return;

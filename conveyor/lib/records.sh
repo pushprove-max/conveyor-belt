@@ -112,14 +112,18 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 # (lib/control.sh), claimpy() (lib/claim.sh) and snappy() (commands/snapshot.sh). If no daemon listens on <sock> or
 # its user cannot be verified as ours, stdb_rpc returns 69 having sent nothing and read no stdin, and
 # the caller's own command (its <n> words: a python3 of its own) runs on <folder> and the args, as with no socket named
-# (views' runs on the args alone: pylib.views run on its own takes no folder). So the call still answers while
+# (views, fastfit and fences take no folder; claimstate takes <cmd> before <folder>). So the call still answers while
 # CONVEYOR_STDB_SOCK names a socket no daemon listens on. With no command (<n> 0) the 69 is the caller's.
 stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args]
   local n=$3 rc
   if type -t stdb_rpc >/dev/null; then stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
   else rc=69; fi
   [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
-  if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
+  case $1 in
+    views|fastfit|fences) "${@:4:n}" "${@:5+n}" ;;
+    claimstate) "${@:4:n}" "${@:5+n:1}" "${@:4+n:1}" "${@:6+n}" ;;
+    *) "${@:4:n}" "${@:4+n}" ;;
+  esac
 }
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples, the limit readings and guard transitions). Every line is appended, and every rewrite written,
@@ -794,17 +798,17 @@ usdstop() { # <worktree>
 # the file's time as the reading's day. Else the file stays empty, and the next call reads the day again. Bug: pricing
 # that ran past midnight gave yesterday's spend today's file time, and paused other projects' picks.
 dayspent() {
-  local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e
+  local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e day start end prices
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi
-  if [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then
-    local day start end prices
-    if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && packget prices prices; then
-      [ -n "$prices" ] || prices='{}'
+  if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && packget prices prices; then
+    [ -n "$prices" ] || prices='{}'
+    if [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then
       l=$(recordask dayspent "$REPO" "$start" "$end" <<<"$prices") && w=$l
+    else
+      [ -d "${CODE:-}" ] || CODE=$HERE
+      l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
+        && l=$(PYTHONPATH="$CODE" DAYPRICES="$prices" python3 -S -c "$PYMOD" pylib.daycost total "${STATE%/*}" "$start" "$end" <<<"$l" 2>/dev/null) && w=$l
     fi
-  else
-    l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
-      && l=$(jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$l" 2>/dev/null) && w=$l
   fi
   if [ -n "${DAYSPENT:-}" ]; then
     { printf '%s\n' "$w" > "$DAYSPENT.new" && e=$(p_stat "$DAYSPENT.new") \
@@ -814,12 +818,8 @@ dayspent() {
   [ "$w" != - ] && printf '%s\n' "$w"
 }
 # The daily dollar limit, the rule dayusd of the control record (whole dollars, 0 for off): with it on and today's
-# spend (dayspent()) at 90% or more of it, this prints why picks pause, "today's spend $<x> is 90% or more of the $<y>
-# daily limit", and succeeds; state() (lib/control.sh) then says "paused by daily limit", and health gives this as its
-# reason. Only new cards wait: a card in flight goes on to its next session (usdstop() has its own limits). It fails
-# when the rule is off, the spend is under 90%, or the spend could not be read (that pauses nothing). With DAYNOTE set
-# (the loop reads the state with it on the maintenance clock), it says in the loop's log when steps of today have no
-# price, or when the spend could not be read.
+# spend (dayspent()) at 90% or more of it, this prints why picks pause (with the split across cards and outside costs,
+# and the reading time when outside-cost.json is stale), and succeeds.
 daywhy() { # <control record>
   local d s
   d=$(jq -er '.rules.dayusd | numbers | select(. > 0)' <<<"${1:-null}" 2>/dev/null) || return 1
@@ -827,8 +827,8 @@ daywhy() { # <control record>
     [ -z "${DAYNOTE:-}" ] || echo "conveyor: the daily dollar limit was not checked: today's spend could not be read" >&2; return 1
   fi
   [ -z "${DAYNOTE:-}" ] || jq -er '.unpriced | select(. > 0) | "conveyor: \(.) step\(if . == 1 then "" else "s" end) of today \(if . == 1 then "has" else "have" end) no price: the daily dollar limit counts only the priced ones"' <<<"$s" >&2 2>/dev/null || :
-  # The spend is held against 90% as it is, not rounded first ($8.996 of $10 is under it); 1e-6 cent takes up the sum's float error.
-  jq -er --argjson d "$d" "$USDFMT"'select(.usd * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend \(.usd | usd) is 90% or more of the $\($d) daily limit"' <<<"$s" 2>/dev/null || return 1
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" CONVEYOR_NOW="${CONVEYOR_NOW:-}" python3 -S -c "$PYMOD" pylib.daycost why "$d" <<<"$s" 2>/dev/null || return 1
 }
 # The state folder that the own commands of the host file's record with main <main> use: this checkout's (STATE's
 # folder) for this checkout, links followed, else what `conveyor.sh state-dir` gives run in that main (the host file's
@@ -872,15 +872,16 @@ guardlast() { # [telemetry | health | ask]
   { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
     | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" "$GUARDRESET"'
       last(inputs | fromjson? | objects
-        | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
-      | now as $now | ($now - (.time | reset) > $old) as $stale
-      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
-      | if $mode == "telemetry" then $r | select($stale | not)
-        else ({window:"seven_day", pct, resetsAt},
+        | select((.account // "") == $a and (((.pct | type) == "number") or ((.fiveHourPct | type) == "number"))
+          and (.time | type == "string") and ((.time | reset) != null)))
+      | (($ENV.CONVEYOR_NOW | tonumber?) // now) as $now | ($now - (.time | reset) > $old) as $stale
+      | {time, pct: (.pct | numbers // null), fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
+      | if $mode == "telemetry" then $r | select((.pct | type == "number") and ($stale | not))
+        else ((select(.pct | type == "number") | {window:"seven_day", pct, resetsAt}),
               (select($mode != "" and $r.fiveHourAvailable)
                | {window:"five_hour", pct:.fiveHourPct, resetsAt:.fiveHourResetsAt}))
           | ((.resetsAt | reset) // null) as $end
-          | if $end != null and (($ENV.CONVEYOR_NOW | tonumber?) // $now) >= $end then
+          | if $end != null and $now >= $end then
               select($mode == "health") | {window, state:"reset-pending"}
             elif ($stale | not) or $end != null then
               $r + {account:$a, window, pct, stale:$stale, resetsAt:(if $end then .resetsAt else null end)}

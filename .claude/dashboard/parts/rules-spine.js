@@ -15,7 +15,7 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, button, post, row, draw, list, num, plural, savedShown;
+  let S, button, post, row, draw, list, num, plural, savedShown, fbDirect;
   const PAGE = 200;  // the files the picker shows at a time, and the more that Show more adds
   const SLOW = 120;  // s: a total over it is drawn in the warning colour, as `conveyor.sh tests spine` warns (spineshow())
   const NAME = 'Card Spine';
@@ -66,21 +66,35 @@
     });
     return Array.from(out, ([file, sec]) => ({ file, sec }));
   }
+  const spineFbKey = (repo) => `rules:${repo}:spine-save`;
   // Sends the draft v (spineDraft()) of repo; the host's answer closes the picker (saved) or shows its reason (refused).
-  function save(repo, spine, v) {
+  function save(repo, spine, v, btn, retryFn) {
     if (!v.args.length || OUT) return;
-    OUT = repo; REFUSED.delete(repo); draw();
+    OUT = repo; REFUSED.delete(repo);
+    const fb = fbDirect ? fbDirect(btn, spineFbKey(repo), repo, 'rules', 'Saving', 'Saved', retryFn || null) : null;
+    draw();
     const done = (res) => {
       OUT = null;
       if (res.ok) {
         SAVED.set(repo, { repo, for: spine, at: res.at, over: v.picked });
         [DRAFT, FIND, SHOWN].forEach((m) => m.delete(repo)); OPEN.delete(repo);
-      } else REFUSED.set(repo, res.localError || `Not saved: ${res.said}`);
+        fb?.ok();
+      } else if (res.localError) {
+        if (fb) fb.lost({ msg: res.localError });
+        else REFUSED.set(repo, res.localError);
+      } else {
+        const msg = `Not saved: ${res.said}`;
+        if (fb) fb.fail({ reason: msg });
+        else REFUSED.set(repo, msg);
+      }
       draw();
     };
     post('spine', v.args, repo).then(done, (e) => done({ ok: false, localError: e?.localError, said: 'the host did not answer' }));
   }
-  function close(repo) { [DRAFT, FIND, SHOWN, REFUSED].forEach((m) => m.delete(repo)); OPEN.delete(repo); draw(); }
+  function close(repo) {
+    window.ACT_FEEDBACK?.clear?.(spineFbKey(repo));
+    [DRAFT, FIND, SHOWN, REFUSED].forEach((m) => m.delete(repo)); OPEN.delete(repo); draw();
+  }
   // One file of the picker ({file, sec}, filesOf()): its box (checked, off while a save is out), its path and its time.
   // A change of the box calls flip(checked).
   function fileItem({ file, sec }, checked, out, flip) {
@@ -103,7 +117,9 @@
     find.dataset.act = 'spine-find'; find.setAttribute('aria-label', 'Find a test file');
     const tot = h('p', 'rules-spine-total');
     const shownBox = () => find.closest('.rules-spine') || box, shownList = () => shownBox().querySelector(':scope > .rules-spine-files') || ul;
-    const ok = button('Save', 'btn-primary', 'spine-save', `Save the ${NAME}`, () => save(repo, spine, view()));
+    const runSave = () => save(repo, spine, view(), ok, runSave);
+    const ok = button('Save', 'btn-primary', 'spine-save', `Save the ${NAME}`, runSave);
+    ok.dataset.focus = spineFbKey(repo);
     const cancel = button('Cancel', 'btn-quiet', 'spine-cancel', `Cancel the change of the ${NAME}`, () => close(repo)); cancel.disabled = out;
     const totals = () => {
       const v = view();
@@ -165,7 +181,7 @@
     return JSON.stringify(sp ? [t.spine, filesOf(t, sp)] : null);
   };
   window.DASH_APP.part('rules-spine', function (shared) {
-    ({ S, button, post, row, draw, list, num, plural, savedShown } = shared);
+    ({ S, button, post, row, draw, list, num, plural, savedShown, fbDirect } = shared);
     return { rulesSpine, spineKey, spineDraft, filesOf };
   });
 })();

@@ -363,10 +363,22 @@ wsldoctor() {
   wslchromiumdoctor
 }
 
+# First Python 3.9+ executable on PATH (shared by termaiddoctor and browserdoctor).
+py39bin() {
+  local py found=''
+  for py in python3 python; do
+    found=$(type -P "$py" 2>/dev/null) || continue
+    "$found" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || { found=''; continue; }
+    printf '%s\n' "$found"
+    return 0
+  done
+  return 1
+}
+
 # Bundled termaid check for Mermaid rendering in Claude Code replies and /terminal (reads vendor/termaid/VERSION and
 # checks for Python 3.9+ on PATH; never runs termaid or uvx, never fails doctor, and always returns 0).
 termaiddoctor() {
-  local verfile ver='' py='' found=''
+  local verfile ver='' found=''
   verfile=${HERE:-${BASH_SOURCE[0]%/*}/..}/vendor/termaid/VERSION
   if [ -f "$verfile" ] && [ -r "$verfile" ]; then
     IFS= read -r ver < "$verfile" || [ -n "$ver" ] || ver=''
@@ -376,16 +388,71 @@ termaiddoctor() {
     echo "warning: bundled termaid version file is missing or empty ($verfile)"
     return 0
   fi
-  for py in python3 python; do
-    found=$(type -P "$py" 2>/dev/null) || continue
-    "$found" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || { found=''; continue; }
-    break
-  done
-  if [ -n "$found" ]; then
+  if found=$(py39bin); then
     echo "ok: termaid $ver (bundled; Python 3.9+ at $found)"
   else
     echo "note: termaid $ver (bundled), needs Python 3.9 or later on PATH for Mermaid rendering"
   fi
+}
+
+# Per-terminal browser status check: delegates discovery and hints to conveyor/browser/launch.py and checks
+# browserd.sock /health without starting any daemon or browser. Always returns 0.
+browserdoctor() {
+  local base py='' bdir out=''
+  base=${HERE:-${BASH_SOURCE[0]%/*}/..}
+  bdir=$base/browser
+  if [ ! -f "$bdir/launch.py" ] || [ ! -f "$bdir/browserd.py" ]; then
+    echo "not checked: terminal browser: this copy of Conveyor has no $bdir"
+    return 0
+  fi
+  if ! py=$(py39bin); then
+    echo "note: terminal browser needs Python 3.9 or later on PATH"
+    return 0
+  fi
+  out=$("$py" -B -c '
+import json, os, sys
+root = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
+if root not in sys.path:
+    sys.path.insert(0, root)
+from conveyor.browser import browserd, cli, launch, slots
+try:
+    b = launch.discover_browser()
+    if b:
+        print(f"ok: terminal browser binary ({b})")
+    else:
+        print(f"note: terminal browser binary not found; {launch.missing_browser_hint()}")
+except launch.BrowserNotFoundError as exc:
+    print(f"warning: terminal browser binary invalid ({exc})")
+sock = browserd.default_control_socket()
+try:
+    present = slots.check_private_socket(sock)
+except OSError as exc:
+    print(f"warning: terminal browser daemon socket {sock} is unsafe ({exc})")
+    sys.exit(0)
+if not present:
+    print(f"note: terminal browser daemon is not running ({sock}; starts automatically with conveyor-term)")
+    sys.exit(0)
+conn = cli.UnixHTTPConnection(str(sock), timeout=1.5)
+try:
+    conn.request("GET", "/health", headers={"X-Conveyor-Browser": "1"})
+    resp = conn.getresponse()
+    raw = resp.read()
+    if resp.status == 200:
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+        cnt = data.get("count", 0)
+        print(f"ok: terminal browser daemon running ({sock}, {cnt} reserved)")
+    else:
+        print(f"warning: terminal browser daemon at {sock} did not answer /health cleanly")
+except (OSError, ValueError) as exc:
+    print(f"warning: terminal browser daemon socket {sock} is unreachable ({exc})")
+finally:
+    conn.close()
+' "$bdir" 2>&1) || {
+    echo "warning: terminal browser status check failed (${out//$'\n'/; })"
+    return 0
+  }
+  [ -z "$out" ] || printf '%s\n' "$out"
+  return 0
 }
 
 # Advisory check for doctor() and setup(): notes when a root ESLint flat config does not ignore conveyor/state/**,

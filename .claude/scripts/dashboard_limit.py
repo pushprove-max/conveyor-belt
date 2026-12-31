@@ -39,6 +39,7 @@ usage would cost on the pay-as-you-go API. The reading carries no
 history, so the chart reads weekly samples from <cache-dir>/limit-history.jsonl.
 Five-hour samples go in limit-5h-history.jsonl beside it.
 """
+import hashlib
 import json
 import os
 import sys
@@ -53,10 +54,19 @@ if _HERE not in sys.path:
 # Explicit sibling imports keep one shared object per table/cache/helper; pricing starts first, imports
 # requests, and requests loads usage in full before pricing defines its tables and copies _BUILTINS.
 # The snapshot keys its prices by the text of all four files.
+import dashboard_limit_outside as _outside
 import dashboard_limit_pricing as _pricing
 import dashboard_limit_probes as _probes
 import dashboard_limit_requests as _requests
 import dashboard_limit_usage as _usage
+from dashboard_limit_outside import (  # noqa: F401
+    antigravity_lane_requests,
+    ledger_cost,
+    opencode_lane_requests,
+    outside_cost,
+    outside_totals,
+    week_start,
+)
 from dashboard_limit_pricing import (  # noqa: F401
     _BUILTINS,
     ALIASES,
@@ -141,6 +151,8 @@ from dashboard_limit_usage import (  # noqa: F401
     epoch,
     extra_profile_roots,
     fetch,
+    foreman_holder_map,
+    foreman_session_repos,
     in_backoff,
     iso,
     merge_codex_accounts,
@@ -164,7 +176,7 @@ from dashboard_limit_usage import (  # noqa: F401
 _LIVE = {"_BUILD_CACHES": _requests}
 _OWNERS = {}
 _ns = globals()
-for _mod in (_usage, _pricing, _probes, _requests):
+for _mod in (_usage, _pricing, _probes, _requests, _outside):
     for _name, _val in vars(_mod).items():
         if _name.startswith("__"):
             continue
@@ -223,13 +235,13 @@ def day_start(now):
     return datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def build_host_cost(state, now):
-    midnight = day_start(now)
-    return {"Plans": _requests.ledger_cost([state], "plans/spend.jsonl", midnight, now),
-            "Self-heals": _requests.ledger_cost([state], "heals-spend.jsonl", midnight, now),
-            "Research reviews": _requests.ledger_cost([state], "research-spend.jsonl", midnight, now),
-            "Compare readings": _requests.ledger_cost([state], "bench-spend.jsonl", midnight, now),
-            "Test actions": _requests.ledger_cost([state], "testactions-spend.jsonl", midnight, now)}
+def build_host_cost(state, now, since=None):
+    start = day_start(now) if since is None else since
+    return {"Plans": _outside.ledger_cost([state], "plans/spend.jsonl", start, now),
+            "Self-heals": _outside.ledger_cost([state], "heals-spend.jsonl", start, now),
+            "Research reviews": _outside.ledger_cost([state], "research-spend.jsonl", start, now),
+            "Compare readings": _outside.ledger_cost([state], "bench-spend.jsonl", start, now),
+            "Test actions": _outside.ledger_cost([state], "testactions-spend.jsonl", start, now)}
 
 
 def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
@@ -355,31 +367,65 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     # The project's closing review copies are its own sessions too.
     roots = [*roots, _usage.closing_root()] if roots else roots
     midnight = day_start(now)
-    lost = []
+    wk_start = _outside.week_start(now)
+    lost_cx = []
     places, cx_places = [], []
-    rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), midnight, now, places=places)
-    cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), midnight, now, lost, places=cx_places)
+    rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), wk_start, now, places=places)
+    cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), wk_start, now, lost_cx, places=cx_places)
 
-    def local(source, locations):
-        return None if source is None else [r for r, (cwd, _) in zip(source, locations) if _requests.under(cwd, roots)]
+    def local(source, locations, since=midnight):
+        return None if source is None else [r for r, (cwd, _) in zip(source, locations) if r[0] >= since and _requests.under(cwd, roots)]
 
-    today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost), midnight)
+    today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost_cx), midnight)
     checkout = roots[0] if roots else None
-    holders = _usage.project_states(host, checkout)
-    # Each terminal profile belongs exclusively to the Foreman, even before it saves a thread ID.
-    private = {os.path.join(state, "foreman/clients/codex/.codex/sessions") for state in holders}
-    private = {os.path.realpath(d) for d in private} - {os.path.realpath(d) for d in codex_dirs}
-    fm = _requests.codex_requests(private, os.path.join(cache_dir, "foreman-requests.json"), midnight, now, lost)
+    holder_map = _usage.foreman_holder_map(host, checkout)
+    codex_real = {os.path.realpath(d) for d in codex_dirs}
+    fm_by_state, fm_all, fm_lost_states = {}, [], []
+    for state in sorted(holder_map):
+        pdir = os.path.join(state, "foreman/clients/codex/.codex/sessions")
+        if os.path.realpath(pdir) in codex_real:
+            continue
+        p_lost = []
+        key = hashlib.sha256(os.path.realpath(state).encode()).hexdigest()[:8]
+        p_rows = _requests.codex_requests([pdir], os.path.join(cache_dir, f"foreman-requests-{key}.json"), wk_start, now, p_lost)
+        if p_lost:
+            fm_lost_states.append(state)
+        if p_rows:
+            fm_by_state[state] = p_rows
+            fm_all.extend(r for r in p_rows if r[0] >= midnight)
     # Cost counts all working folders, including private Foreman profiles. Only the strip uses local().
-    # Codex reports read errors in lost. Neither CLI needs a session folder until first use.
-    machine_rows = [] if rows is None and _requests.gone(projects) else rows
-    machine_cx = cx or []
-    if fm:
-        machine_cx = machine_cx + fm
-    machine = _requests.api_week(None, machine_rows, now, machine_cx, bool(lost), midnight)
+    # Codex reports read errors in lost_cx / fm_lost_states. Neither CLI needs a session folder until first use.
+    main_rows_day = None if rows is None else [r for r in rows if r[0] >= midnight]
+    main_cx_day = None if cx is None else [r for r in cx if r[0] >= midnight]
+    machine_rows = [] if rows is None and _requests.gone(projects) else main_rows_day
+    machine_cx = list(main_cx_day or [])
+    if fm_all:
+        machine_cx = machine_cx + fm_all
+    machine = _requests.api_week(None, machine_rows, now, machine_cx, bool(lost_cx) or bool(fm_lost_states), midnight)
     out["machineToday"] = {k: machine[k] for k in ("spentUsd", "requests", "complete")}
-    out["outside"] = _requests.outside_cost(((rows, places), (cx, cx_places)), host, checkout, midnight, now, holders, fm)
-    out["outside"]["Foreman"]["partial"] = bool(lost) or machine_rows is None
+    home = os.path.expanduser("~")
+    lmap = _outside._lane_map(host)
+    lane_missed = []
+    extra_lanes = []
+    if lmap:
+        extra_lanes.extend(_outside.antigravity_lane_requests(home, cache_dir, wk_start, now, lmap, missed=lane_missed))
+        extra_lanes.extend(_outside.opencode_lane_requests(home, cache_dir, wk_start, now, lmap, missed=lane_missed))
+    main_lost = bool(lost_cx) or (rows is None and not _requests.gone(projects))
+    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    from pylib import local_checkout as _lc
+    out_limit = {}
+    out_today, out_week, out_by_repo = _outside.outside_totals(
+        ((rows, places), (cx, cx_places)), host, checkout, midnight, wk_start, now,
+        holder_map, fm_by_state, extra_lanes=extra_lanes, lane_missed=lane_missed,
+        fm_lost_states=fm_lost_states, main_lost=main_lost,
+        limit_out=out_limit, include_fm_ledgers=bool(_lc.is_remote_host(host)),
+    )
+    out["outside"] = out_today
+    out["outsideWeek"] = out_week
+    out["outsideByRepo"] = out_by_repo
+    out["outsideLimit"] = out_limit
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)

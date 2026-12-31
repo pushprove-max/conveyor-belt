@@ -58,57 +58,77 @@ class TerminalState(unittest.TestCase):
             self.assertEqual(ds.term_agent_state(*hook, '-bash', '100')['agentDetail'], 'question')
             self.assertEqual(ds.term_agent_state(*hook, '-bash', '101'), idle)
 
-    def _base_session_fields(self, *, sid='ct-1', mode='', model='', effort='', kind='lane-fast', cli='claude'):
+    def _base_session_fields(self, *, sid='ct-1', mode='', model='', effort='', browser='', kind='lane-fast', cli='claude'):
         return [
             sid, '1700000000', '0', kind, 'api', 'max', 'lbl', cli, '/tmp/s', '0', '', mode,
             'working', '', '1700000010', 'claude', '1700000011', '120', '40', '', '',
-            model, effort,
+            model, effort, browser,
         ]
 
     def test_parse_session_fields_sanitizes_metadata_and_omits_blank_values(self):
-        # Bug (#4629): term_parse_session_fields dropped @conveyor_model/@conveyor_effort or leaked raw/blank values.
+        # Bug (#4629/#4665): term_parse_session_fields dropped @conveyor_model/@conveyor_effort/@conveyor_browser
+        # or leaked raw/blank values.
         parse = ds._term_state._core.term_parse_session_fields
         fmt_fields = ds._term_state._core.TERM_TMUX_LIST_FMT.split('\t')
-        self.assertEqual(len(fmt_fields), 23)
-        self.assertEqual(fmt_fields[21:23], ['#{@conveyor_model}', '#{@conveyor_effort}'])
+        self.assertEqual(len(fmt_fields), 24)
+        self.assertEqual(fmt_fields[21:24], ['#{@conveyor_model}', '#{@conveyor_effort}', '#{@conveyor_browser}'])
 
         panes = {}
         line = '\t'.join(self._base_session_fields(
             mode=' \x1b[32mauto\x1b[0m\u200b ',
             model='\x1b[31mclaude-sonnet-4-6\x1b[0m\r\n',
             effort='  high\u202e  ',
+            browser='  \x1b[36mhttp://127.0.0.1:20123\x1b[0m\r\n ',
         ))
         item, sock = parse(line, panes=panes)
         self.assertEqual(sock, '/tmp/s')
         self.assertEqual(item['mode'], 'auto')
         self.assertEqual(item['model'], 'claude-sonnet-4-6')
         self.assertEqual(item['effort'], 'high')
+        self.assertEqual(item['browserUrl'], 'http://127.0.0.1:20123')
         self.assertEqual(item['cols'], 120)
         self.assertEqual(item['rows'], 40)
         self.assertEqual(item['agentState'], 'working')
         self.assertEqual(len(panes), 1)
 
         blank_line = '\t'.join(self._base_session_fields(
-            sid='ct-2', mode='   ', model='\x1b[31m\x1b[0m', effort='\u200b\r\n',
+            sid='ct-2', mode='   ', model='\x1b[31m\x1b[0m', effort='\u200b\r\n', browser='  \u200b ',
         ))
         blank_item, _ = parse(blank_line)
-        for key in ('mode', 'model', 'effort'):
+        for key in ('mode', 'model', 'effort', 'browserUrl'):
             self.assertNotIn(key, blank_item)
 
         legacy_item, _ = parse('ct-3\t1700000000\t0\tforeman\tapi\tmax\tlbl\tclaude\t/tmp/s\t0\t')
-        for key in ('mode', 'model', 'effort'):
+        for key in ('mode', 'model', 'effort', 'browserUrl'):
             self.assertNotIn(key, legacy_item)
 
-    def test_parse_session_line_preserves_pane_and_chat_identity_with_28_fields(self):
-        # Bug (#4629): expanding base TERM_TMUX_LIST_FMT to 23 fields without shifting _term_parse_session_line's
-        # extra slice to parts[23:28] breaks paneId, agentSessionId, and chatSupported.
-        self.assertEqual(len(ds.TERM_TMUX_LIST_FMT.split('\t')), 28)
+        # Bug (E2, #4665): attacker-set @conveyor_browser values must not leak non-loopback or bad-scheme URLs.
+        for bad in (
+            'javascript:alert(1)',
+            'https://attacker.example/cdp',
+            'http://localhost:20001',
+            'http://0.0.0.0:20001',
+            'http://127.0.0.1:0',
+            'http://127.0.0.1:00080',
+            'http://127.0.0.1:70000',
+            'http://127.0.0.1:20001/extra',
+        ):
+            bad_item, _ = parse('\t'.join(self._base_session_fields(sid='ct-bad', browser=bad)))
+            self.assertNotIn('browserUrl', bad_item, bad)
+
+    def test_parse_session_line_preserves_pane_and_chat_identity_with_29_fields(self):
+        # Bug (#4629/#4665): expanding base TERM_TMUX_LIST_FMT to 24 fields without shifting _term_parse_session_line's
+        # extra slice to parts[24:29] breaks paneId, agentSessionId, and chatSupported.
+        self.assertEqual(len(ds.TERM_TMUX_LIST_FMT.split('\t')), 29)
         extra = ['%42', 'sess-abc', '', '', '']
-        full_line = '\t'.join(self._base_session_fields(mode='yolo', model='opus', effort='xhigh') + extra)
+        full_line = '\t'.join(self._base_session_fields(
+            mode='yolo', model='opus', effort='xhigh', browser='http://127.0.0.1:20222',
+        ) + extra)
         item = ds._term_parse_session_line(full_line)
         self.assertEqual(item['mode'], 'yolo')
         self.assertEqual(item['model'], 'opus')
         self.assertEqual(item['effort'], 'xhigh')
+        self.assertEqual(item['browserUrl'], 'http://127.0.0.1:20222')
         self.assertEqual(item['paneId'], '%42')
         self.assertEqual(item['agentSessionId'], 'sess-abc')
         self.assertTrue(item['chatSupported'])
@@ -121,6 +141,7 @@ class TerminalState(unittest.TestCase):
         self.assertEqual(fm_item['agentSessionId'], 'fm-99')
         self.assertTrue(fm_item['chatSupported'])
         self.assertEqual((fm_item['mode'], fm_item['model'], fm_item['effort']), ('auto', 'gpt-5.4', 'medium'))
+        self.assertNotIn('browserUrl', fm_item)
 
     def test_status_read_exposes_metadata_and_omits_blank_or_identity_fields(self):
         # Bug (#4629): term_status_read stripped mode/model/effort from /api/terms?state=1 or leaked identity keys.

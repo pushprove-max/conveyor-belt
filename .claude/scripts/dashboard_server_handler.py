@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: the page server's request handler, Handler (inherits Pages, Terms, Plans):
-# POST /control and /machine, GET and POST routes, users, on-demand reads and the live feed.
+# Part of dashboard_server.py: the page server's request handler, Handler (inherits Pages, Answers, Users, Terms, Plans):
+# POST /control and /machine, GET and POST routes, on-demand reads and the live feed.
 import base64
 import binascii
 import concurrent.futures
 import datetime
 import functools
 import http.server
-import io
 import json
 import math
 import os
@@ -19,12 +18,14 @@ import time
 import urllib.parse
 from typing import ClassVar
 
+import dashboard_server_accounts as _accounts
 import dashboard_server_answer as _answer
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_clis as _clis
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
+import dashboard_server_feedback as _feedback
 import dashboard_server_history as _history
 import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
@@ -38,27 +39,11 @@ import dashboard_server_term as _term
 import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
+import dashboard_server_users as _users
 import dashboard_server_webpush as _webpush
-import segno
 from dashboard_server_auth import (
-    Refused,
-    audit,
-    change_store,
-    devices_of,
-    drop_setups,
-    mfa_key,
-    mfa_on,
-    mfa_setup,
-    need,
-    password_ok,
-    password_problem,
     read_store,
     role_of,
-    set_hash,
-    sha,
-    totp,
-    user_action,
-    users_of,
 )
 from dashboard_server_base import (
     BENCH_RUN,
@@ -67,12 +52,7 @@ from dashboard_server_base import (
     ET,
     HERE,
     HISTORY_LIMIT,
-    LOCAL,
     MAX_CONTROL_BODY,
-    MAX_LOGIN_BODY,
-    MAX_USERS_BODY,
-    MFA_ISSUER,
-    NO_LOGIN_HERE,
     OLDER_LIMIT,
     REPO,
     SHOT,
@@ -92,7 +72,7 @@ from dashboard_server_control import (
 )
 
 
-class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _plans.Plans, _update.Updates, _clis.Clis, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Clis: /api/clis; Trackers: /api/tracker
+class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _accounts.Accounts, _projects.Projects, _plans.Plans, _update.Updates, _clis.Clis, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Accounts: /api/accounts; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Clis: /api/clis; Trackers: /api/tracker
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.
@@ -121,7 +101,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             self.reply(403, 'Tailscale Funnel requests are refused.', {'Connection': 'close'})
             return False
         if self.client_address:
-            ip = _auth.proxied_peer_ip(self.client_address[0], self.headers)
+            ip = _auth.request_peer_ip(self)
             if ip != self.client_address[0]:
                 self.client_address = (ip, *self.client_address[1:])
         return True
@@ -176,6 +156,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
 
     @staticmethod
     def _admin_required(action, args, user):
+        if (acct_msg := _accounts.admin_required(action, args, user)):
+            return acct_msg
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if action == 'testmap' and role_of(read_store(), user) != 'admin':
             return 'only an admin builds the test map'
@@ -288,7 +270,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
                 _base.drop_history_key(self.directory)
                 _pages.drop_reads()
                 said = '\n'.join([run.stdout.strip(), *(err_lines or [said])])
-            return (412 if run.returncode == 3 and undo else 409, said), None
+            return (412 if run.returncode == 3 and (undo or action == 'account-policy') else 409, said), None
         # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
         # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run
         # or a deleted run is seen at once.
@@ -375,33 +357,13 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_get(path)
         if path == '/api/clis':
             return self.clis_get()
-        if path == '/api/remote':
+        if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_get(self, path)
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
         if path.startswith('/api/push/'):
             return _webpush.handle_get(self, path)
         return super().do_GET()
-
-    def logout(self):
-        """POST /logout: ends this browser's login on the server (end_session) and clears its cookies; each device
-        dropped is audited. Same origin check as /login; a body is read and not used. A browser with no login gets
-        the same 200, so a second logout is no error; but one that still sends a pp_device cookie (a stale one too)
-        gets 503 when the login store cannot be read or written, as its device may not be removed."""
-        if not self.own_page():
-            return self.send_error(403)
-        length = self.headers.get('Content-Length', '0')
-        if not length.isdigit() or int(length) > _base.MAX_LOGIN_BODY:
-            return self.send_error(413)
-        self.rfile.read(int(length))
-        try:
-            with _base.LOGIN:
-                dropped = _auth.end_session(_auth.own_cookies(self.headers.get('Cookie', '')))
-        except OSError:
-            return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
-        for name, device in dropped:
-            _auth.audit(name, 'logout', name, device=device)
-        self.logged_in([_auth.cookie('pp_session', '', 0), _auth.cookie('pp_device', '', 0), _auth.cookie('pp_term', '', 0)])
 
     def json_reply(self, code, data, headers=None):
         Handler.send_json(self, code, json.dumps(data, separators=(',', ':')).encode(), headers)
@@ -425,187 +387,6 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             self.reply(400, 'The request must contain a JSON object.')
             return None
         return body
-
-    def users_get(self, path):
-        """GET /me: the logged-in user's own record. GET /users: every user's (admin only, 403 for a member). Never a
-        hash, a salt, a device's token hash or a setup token. LOCAL's own record is its name and role alone, with
-        local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting. The
-        device this request logged in by (authed()'s login_device) has current: true. setupExpires: setup_expires()."""
-        store = read_store()
-        live = _auth.setup_expires(store)
-        user = self.authed(store)
-        if not user:
-            return self.reply(401, 'log in to see users')
-        users = users_of(store)
-        if path == '/users' and role_of(store, user) != 'admin':
-            return self.reply(403, 'only an admin manages users')
-        here = self.login_device
-
-        def shown(name, u):
-            return {'user': name, 'role': u.get('role'), 'created': u.get('created'), 'lastLogin': u.get('lastLogin'),
-                    'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')), 'setupExpires': live.get(name),
-                    'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used'),
-                                        'current': name == user and i == here}
-                                       for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
-        if path == '/me':
-            headers = {'Cache-Control': 'no-store'}
-            try:  # the host main /control steers, so a test can see the running server's is its own before a POST
-                headers['X-Conveyor-Main'] = _control.conveyor_host()[2]
-            except ValueError:
-                pass
-            me = {'user': LOCAL, 'role': 'admin', 'local': True} if user == LOCAL else shown(user, users[user])
-            return self.json_reply(200, me, headers)
-        self.json_reply(200, {'me': user, 'users': [shown(n, users[n]) for n in sorted(users)], _base.NO_LOGIN_HERE: _auth.no_login_here(store)},
-                        {'Cache-Control': 'no-store'})
-
-    def users_post(self, path):
-        """POST /me {action: password, old, new | mfa-setup | mfa-on, code | mfa-off | revoke, device}: a user's own
-        password, MFA (mfa-setup replies {secret, uri}; mfa-on, {recovery}: each shown this once) and devices.
-        POST /users {action, user, role?, device?}: add (a setup link), role, reset (a setup link; ends their sessions),
-        mfa-off, revoke, remove; {action: no-login-here, on}: the "No login on this device" setting; admin only, 403 for
-        a member. LOCAL has no account to change at /me (409). Each names its user (as: sent_for()); each is audited."""
-        if not self.own_page():
-            return self.send_error(403)
-        store = read_store()
-        user = self.authed(store)
-        if not user:
-            return self.reply(401, 'log in to manage users')
-        if path == '/users' and role_of(store, user) != 'admin':
-            return self.reply(403, 'only an admin manages users')
-        if path == '/me' and user == LOCAL:
-            return self.reply(409, 'this device has no password, authenticator or devices: it needs no login')
-        # /me's password change carries the old and the new password, each as long as /setup and /login take one.
-        body = self.json_body(2 * MAX_LOGIN_BODY if path == '/me' else MAX_USERS_BODY)
-        if body is None:
-            return None
-        action = body.get('action')
-        if not isinstance(action, str):
-            return self.send_error(400)
-        return Handler._user_action(self, path, user, action, body)
-
-    def _user_action(self, path, user, action, body):
-        if path == '/me':
-            keys = {'password': {'action', 'old', 'new'}, 'mfa-off': {'action'}, 'revoke': {'action', 'device'},
-                    'mfa-setup': {'action'}, 'mfa-on': {'action', 'code'}}.get(action)
-            if keys is None or set(body) - {'as'} != keys or not all(isinstance(body[k], str) for k in keys):
-                return self.send_error(400)
-            name, role, device = user, None, body.get('device')
-            if action == 'password' and password_problem(body['new'], user):
-                return self.reply(400, password_problem(body['new'], user))
-        elif action == 'no-login-here':
-            if set(body) - {'as'} != {'action', 'on'} or not isinstance(body['on'], bool):
-                return self.send_error(400)
-            name, role, device = LOCAL, None, None
-        else:
-            keys = {'add': {'role'}, 'role': {'role'}, 'revoke': {'device'}}.get(action, set()) | {'action', 'user'}
-            if action not in ('add', 'role', 'reset', 'mfa-off', 'revoke', 'remove') or set(body) - {'as'} != keys \
-                    or not all(isinstance(body[k], str) for k in keys):
-                return self.send_error(400)
-            name, role, device = body['user'], body.get('role'), body.get('device')
-        return Handler._change_user(self, path, user, action, body, name, role, device)
-
-    def _change_user(self, path, user, action, body, name, role, device):
-        def act(store):
-            # Checked again under the store's lock: a login ended, a role taken away or a password reset refuses it.
-            users = users_of(store)
-            if self.authed(store) != user:
-                raise Refused('log in to manage users', 401)
-            if path == '/users' and role_of(store, user) != 'admin':
-                raise Refused('only an admin manages users', 403)
-            _auth.sent_for(store, user, body)
-            if action == 'no-login-here':
-                store[NO_LOGIN_HERE] = body['on']
-                return {'done': action, NO_LOGIN_HERE: body['on']}
-            if action == 'password':
-                if not password_ok(store, user, body['old']):
-                    # 403, not 401: the user is logged in, and the page sends a 401 to /login.
-                    raise Refused('the current password is wrong', 403)
-                return set_hash(store, need(store, name), body['new'])
-            if action == 'mfa-setup':
-                return mfa_setup(users[user], user)
-            if action == 'mfa-on':
-                return {'recovery': mfa_on(users[user], body['code'], time.time())}
-            token = user_action(store, action, name, role, device)
-            return {'link': '/setup#' + token, 'expires': _auth.setup_expires(store)[name]} if token else {'done': action}
-        try:
-            shown = change_store(act)
-        except Refused as e:
-            return self.reply(e.code, str(e))
-        if action in ('revoke', 'remove'):
-            _webpush.prune_removed(user=name, device=device if action == 'revoke' else None)
-        elif action in ('role', 'no-login-here', 'mfa-on', 'mfa-off', 'reset', 'password'):
-            _webpush.wake_sessions()
-        audit(user, 'set-password' if action == 'password' else action, name, **({'role': role} if role else {}),
-              **({'device': device} if device else {}), **({'on': body['on']} if action == 'no-login-here' else {}))
-        print('dashboard: user %s %s by %s from %s' % (action, name, user, self.client_address[0]), file=sys.stderr, flush=True)
-        self.json_reply(200, shown or {'done': action})
-
-    def mfa_qr(self):
-        """GET /me/qr: the QR code (SVG) of the logged-in user's MFA setup under way, when the query names them (qr_pending)."""
-        user = self.authed()
-        try:
-            pending = _auth.qr_pending(user, urllib.parse.urlsplit(self.path).query)
-        except _auth.Refused as e:
-            return self.reply(e.code, str(e))
-        uri = totp(mfa_key().decrypt(pending.encode()).decode()).provisioning_uri(name=user, issuer_name=MFA_ISSUER)
-        out = io.BytesIO()
-        segno.make(uri, error='m').save(out, kind='svg', scale=6, border=4, dark='#000', light='#fff')
-        body = out.getvalue()
-        self.send_response(200)
-        self.send_header('Content-Type', 'image/svg+xml')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        self.end_headers()
-        self.wfile.write(body)
-
-    def board_cert(self):
-        """GET /conveyor.cer: the Board's public TLS certificate (never the key) for installing on an iPhone."""
-        if not self.authed():
-            return self.reply(401, 'log in to get the certificate')
-        try:
-            with open(_base.CERT, 'rb') as f:
-                body = f.read()
-        except OSError:
-            return self.reply(404, 'no certificate: run dashboard_server.py make-cert')
-        if b'PRIVATE KEY' in body:
-            return self.reply(500, 'certificate file holds a private key; refusing to send it')
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/x-x509-ca-cert')
-        self.send_header('Content-Disposition', 'attachment; filename="conveyor.cer"')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Cache-Control', 'no-store')
-        self.end_headers()
-        self.wfile.write(body)
-
-    def setup_password(self):
-        """POST /setup {token, password}: a setup link sets its user's password, once, within SETUP_TTL."""
-        if not self.own_page():
-            return self.send_error(403)
-        body = self.json_body(MAX_LOGIN_BODY)
-        if body is None:
-            return None
-        if set(body) != {'token', 'password'} or not all(isinstance(body[k], str) for k in body):
-            return self.send_error(400)
-        rec = read_store().get('setups', {}).get(sha(body['token'])) or {}  # its user's name is in the login body
-        if password_problem(body['password'], rec.get('user', '')):
-            return self.reply(400, password_problem(body['password'], rec.get('user', '')))
-
-        def use(store):
-            drop_setups(store)  # the expired ones
-            rec = store['setups'].pop(sha(body['token']), None)
-            if rec is None or rec.get('user') not in users_of(store):
-                return None
-            set_hash(store, store['users'][rec['user']], body['password'])
-            return rec['user']
-        try:
-            name = _auth.change_store(use)
-        except OSError:  # the store, or its folder, that cannot be read or written: change_store changed nothing
-            return self.reply(503, 'the login store cannot be read or written: no password was set')
-        if name is None:
-            return self.reply(410, 'this setup link has been used or has expired: ask an admin for a new one')
-        audit(name, 'setup', name)
-        self.reply(200, 'password set: log in')
 
     def history(self):
         """GET /history: the Landed, Metrics, Cost and Declined parts built from every entry, where data.js holds the
@@ -962,7 +743,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path == '/api/remote/pair':
+        if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_delete(self, path)
         return super().do_DELETE()
 
@@ -980,7 +761,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return routes[path]()
         if path == '/machine':
             return self.control(machine=True)
-        if path in ('/api/remote', '/api/remote/pair'):
+        if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_post(self, path)
         if path in ('/me', '/users'):
             return self.users_post(path)
@@ -990,6 +771,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_post(path)
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
+        if path.startswith('/api/cards/'):
+            return _feedback.handle_post(self, path)
         if path.startswith('/api/push/'):
             return _webpush.handle_post(self, path)
         return super().do_POST()  # Terms, then Plans

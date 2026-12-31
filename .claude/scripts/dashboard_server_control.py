@@ -224,6 +224,7 @@ def _seat_ok(a, v):
         return v[1] in CARD_SEATS and seat_args_ok(v[2:], 'clear')
     if a in ('account', 'review-account'):  # one of the host file's accounts, by name (the host checks it is listed); none: no account
         return n == 0 or (n == 1 and ACCOUNT.fullmatch(v[0]) is not None)
+    return _accounts_val.account_control_ok(a, v)
 
 
 def _policy_ok(a, v):
@@ -263,9 +264,10 @@ def _blocked_ok(a, v):
         return _base.ISSUE.fullmatch(v[0]) is not None and (
             v[1:] in (['--fresh'], ['--land'], ['--no-decision']) or
             n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
-    if a == 'comment-retry' and n == 2:
+    if a == 'comment-retry' and n in (2, 3):
         v[1] = _base.plain_spaces(v[1])
-        return _base.ISSUE.fullmatch(v[0]) is not None and body_ok(v[1])
+        return (_base.ISSUE.fullmatch(v[0]) is not None and body_ok(v[1])
+                and (n == 2 or v[2] == '--public'))
     if a == 'decide' and n == 2:
         # A bare number selects an option and must carry the question's --asked time.
         return (_base.BELTCARD.fullmatch(v[0]) is not None and _base.said_ok(v, 1, 500)
@@ -641,7 +643,11 @@ def direct_script(action, args, conv, record):
         return f'{conv} auto {action} {q(args[0])} {q(args[1])}'
     if action == 'comment-retry':
         issue = q(args[0])
-        return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {conv} retry {issue}'
+        payload = q(json.dumps({'notes': [{'kind': 'text', 'text': args[1]}]}))
+        retry = f"printf '%s\\n' {payload} | {conv} retry {issue} --notes -"
+        if len(args) == 3 and args[2] == '--public':
+            return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {retry}'
+        return retry
     if action == 'retry' and args[1:] in (['--fresh'], ['--land']):
         args = [_base.retry_target(args[0]), args[1]]
     return f'{conv} {action} ' + ' '.join(q(x) for x in args)
@@ -945,6 +951,7 @@ def run_script(args, timeout, env=None, stdin=None):
 
 
 # Imported at end so circular callers (_pages, _auth, _notes, _patterns) see all _control definitions initialized.
+import dashboard_server_accounts_validate as _accounts_val
 import dashboard_server_auth as _auth
 import dashboard_server_patterns as _patterns
 import dashboard_server_spine as _spine

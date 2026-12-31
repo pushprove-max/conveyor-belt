@@ -534,13 +534,18 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     const record = { repo, control: { mode: 'run' }, todayUsd: 142.8, queue: cards(3), waits: cards(2), landed: cards(14), unpushed: cards(2) };
     record.queue[0].title = 'Fix `pulse.html` link';
     board.data.others = { two: record };
-    machine.data.projects.push({ repo, belt: cards(4), needs: cards(2) });
+    machine.data.projects.push({ repo, belt: cards(4), needs: cards(2), todayParts: [
+      { name: 'Cards', usd: 1200.5, estimate: 1, leftOut: 0, partial: false },
+      { name: 'Lanes', usd: Number.NaN, estimate: 0, leftOut: 1, partial: false },
+    ] });
     machine.data.foremen = [{ projects: [repo], held: true, waiter: { state: 'listening' } }];
     metrics.data.records.push({ repo, rates: { h24: { cardsPerHour: 1.42, usdPerHour: 6.18 } } });
     emit('snapshot', snapshot);
     assert.equal($('.foremen').children[3].textContent, 'listening');
     assert.equal($('.top-metric').textContent, '1.42/h · $6.18/h');
     assert.equal($('.top-spend').textContent, '$142.80');
+    // Bug it catches (E3): Pulse reimplemented money()/costSplitText(), omitting ~, commas and rejecting NaN differently.
+    assert.equal($('.top-spend').title, 'Cards ~$1,200.50 · Lanes no price (1 call has no price)');
     const click = (label, target) => {
       const button = [...doc.querySelectorAll('button, a')].find((b) => b.textContent === label);
       assert.ok(button, label);

@@ -202,7 +202,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   The judge keeps the issue whole if all slices would have to change the same files in turn. It combines
   small slices with the slices they depend on. Conveyor rejects a split if a slice with one Done-when item
   lists a file that a slice it depends on will also change. If the answer breaks a rule or holds no JSON object,
-  Conveyor asks the judge one more time with the reason and the first answer. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. The judge also gets your decisions on the issue, as a build gets them, and your comments on the issue. It is told to put the slices in the order that the issue gives: the numbered steps of your newest decision (by its time), or else the `Depends on` lines between its items. The slice of each later step waits for the slice of the step before it. Shadow records the verdict on the card's
+  Conveyor asks the judge one more time with the reason and the first answer. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. The judge also gets your decisions on the issue, as a build gets them, and your comments on the issue. It is told to put the slices in the order that the issue gives: the numbered steps of your newest decision (by its time), or else the `Depends on` lines between its items. The slice of each later step waits for the slice of the step before it. Each slice's `files` list is kept on the card's `split` line and under `## Files` in the filed part. When filing parts, Conveyor compares each new part's files (excluding `*.md` and test files from `tests.patterns`) against earlier parts of the same split, open queued or running parts of other splits, and other running cards (excluding held, shut, landed and blocked ones). If the shared files are at least half of the smaller set, Conveyor adds `Depends on: <card id>` (or `#N` for an issue); a smaller overlap adds `Beside: <card id> both change <files>` so the part builds at once. An existing direct or transitive order gets no new line, and a part gets at most one new `Depends on:` line for each other split (its last part in order with a large overlap). If a running card's files cannot be read, Conveyor logs a line naming that card and goes on. Shadow records the verdict on the card's
   `split` line, and the card builds the issue whole. On files the slices as follow-ups (`Follow-up of #N`) and as
   sub-issues of the issue, and holds the issue as their umbrella; Conveyor closes it when all its slices are closed. Off checks no issue.
 - `pick`: the rule Pick settings is `off` by default. Set it with `conveyor.sh control rules pick=off` or `pick=on`.
@@ -467,7 +467,7 @@ Each picked line shows how long the server took to answer in seconds (`serverSec
 of 0.25 means 250 milliseconds. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The loop counts the pick as failed, and the next check picks again. The loop's log shows
-`conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
+`conveyor: pick ran out of time`. A snapshot that holds new issues waits for the lock for 10 seconds at most, and the log shows
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
@@ -520,7 +520,7 @@ line is `bad`.
 
 The loop waits (`turnwait`) for a card or the machine hold's check to end, or for
 the next clock tick. `conveyor.sh control` actions that can start or unblock work (`hold`, `release`, `now`, `order`,
-`resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
+`resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `codex-guard`, `codex-guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
 `undo`, an unheld `retry`, a ready card added to the queue, a card entering its `land` step or waiting for cap room, and
 the Foreman's filing hooks also end the wait, so the next check starts at once. When no card, machine hold check
 or pick remains (`runends`), a `run` waits for the worker to check the last landing and finish any push.
@@ -863,7 +863,9 @@ as the default login with `CLAUDE_CONFIG_DIR` unset.
 sets none (the default login; for reviews, the cards' account). `conveyor.sh control account-order <claude|codex> <default|name>...`
 sets an ordered pool of accounts (`default` stands for the host's default login), and
 `conveyor.sh control account-order <claude|codex> --clear` clears it. Empty lists, duplicate entries and unlisted names
-are refused. When `accountOrder.claude` is set, `account` stays synced to its first entry and
+are refused. `conveyor.sh control account-policy <json>` updates `accountOrder`, `reviewAccount`, `account`, `guard`,
+and `guard5h` together when every field in `expected` matches the current record; any mismatch or invalid value changes
+nothing (exit 3 when stale). When `accountOrder.claude` is set, `account` stays synced to its first entry and
 `conveyor.sh control account` is refused until you clear the pool; `control review-account <name>` must name an account
 in the pool, or `default` when the pool includes `default`. Clearing the Claude pool also clears `reviewAccount` when
 it was `default`. The Board's Rules tab sets `account` and `review-account`.
@@ -4325,8 +4327,8 @@ time it is printed: it is true while the process that `loop.json` names runs. So
 record line, the control record, a card's answer, the pack, the test map or the release run's record changes,
 one reader builds a new snapshot and puts it in place whole. Other readers get the last snapshot at once.
 While the live feed builds a snapshot, it can still show new card steps and a pause at once.
-After each build, even one that fails, Conveyor waits three times the build time, at least 5 seconds and at most
-5 minutes. The live feed asks for one more build if an input changed during the build or the wait.
+After each build, even one that fails, Conveyor waits three times the build time, at least 5 seconds, so that the
+build and the wait together take at most 200 seconds. The live feed asks for one more build if an input changed during the build or the wait.
 When a new snapshot appears, the feed reads it. A live record or a new issue read time alone does not start
 another build. When the snapshot is over 30 seconds old, Conveyor checks the issue lists and other card files.
 While no card runs and nothing changes, it can keep the snapshot for up to 15 minutes after the last build.
@@ -4370,12 +4372,13 @@ findings are the review's `[P<n>]` lines, with no sort. It reads a card that the
 The page server gives the same to a logged-in
 page at `GET /reviews`.
 `conveyor.sh history diff <card>` prints one card's unified diff as compact JSON: `card`, `source`, `files`
-(`path`, `added`, `removed`), `diff`, `truncated` and `totalBytes`. It checks the card ID against `CARDIDRE` and
+(`path`, `added`, `removed`), `diff`, `truncated`, `totalBytes` and `patchSha`. It checks the card ID against `CARDIDRE` and
 runs read-only. It resolves the patch in this order: the live worktree under `$CARDS/<card>` (`git diff HEAD` plus
 an untracked file summary when dirty, else `git diff <base>..HEAD` when ahead of its base), a regular non-symlink
 kept patch at `$ST/kept/<card>/<card>.patch`, then the card's last `landed` commit `.sha` in `$MAIN` with
 `git show --format= --patch <sha>`. It refuses a symlink kept patch. When no source exists, `source` is `none`.
 It cuts a diff over 256 KiB (UTF-8) at a line boundary, sets `truncated` to `true`, and keeps the full raw byte size in `totalBytes`.
+`patchSha` is the Git blob digest of the complete patch before truncation, or an empty string when `source` is `none`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
 the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the
 card used at that start to reload new Conveyor code, also when the new code did not load and the card kept its old

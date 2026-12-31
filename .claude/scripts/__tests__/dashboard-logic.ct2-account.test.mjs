@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const win = { atob };
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-account.js', import.meta.url), 'utf8'), { window: win, document: undefined });
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-account.js', import.meta.url), 'utf8'), { window: win, document: undefined, URL });
 const R = win.CT_ACCOUNT.rules;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
@@ -74,4 +74,27 @@ test('trustedRowsOf: flattens devices across users and ignores empty/malformed e
   assert.deepEqual(plain(R.trustedRowsOf(null)), []);
   const rows = plain(R.trustedRowsOf({ users: [{ user: 'admin', role: 'admin', devices: [{ id: 'a1' }] }, { user: 'bob', role: 'member', devices: [{ id: 'b2' }, {}] }] }));
   assert.deepEqual(rows.map((r) => [r.user, r.role, r.device.id]), [['admin', 'admin', 'a1'], ['bob', 'member', 'b2']]);
+});
+
+// Bug it catches: managed Tailscale install states missing or non-login.tailscale.com sign-in links accepted.
+test('remoteStateOf and installAuthUrl: handles managed install flow and allows only login.tailscale.com links', () => {
+  const base = { installed: false, installSupported: true, running: false, magicDns: false, certReady: false, fqdn: null, enabled: false };
+  assert.equal(R.remoteStateOf(base, {}), 'install');
+  assert.equal(R.remoteStateOf(base, { showManualInstall: true }), 'not-installed');
+  assert.equal(R.remoteStateOf({ ...base, install: { status: 'running', step: 1 } }, {}), 'installing');
+  assert.equal(R.remoteStateOf({ ...base, install: { status: 'waiting-signin', step: 3 } }, {}), 'waiting-signin');
+  assert.equal(R.remoteStateOf({ ...base, install: { status: 'failed', failedStep: 1 } }, {}), 'install-failed');
+  assert.equal(R.remoteStateOf({ ...base, install: { status: 'failed', failedStep: 1 } }, { showManualInstall: true }), 'not-installed');
+  // E4: step 2-4 failure still shows manual links when installed is true and installSupported is false.
+  const step2Fail = { installed: true, managed: true, installSupported: false, running: false, magicDns: false, certReady: false, fqdn: null, enabled: false, install: { status: 'failed', failedStep: 2, error: 'launchctl exited 5' } };
+  assert.equal(R.remoteStateOf(step2Fail, { showManualInstall: true }), 'not-installed');
+  // E1: live status overrides stale needs-action install records.
+  const liveReady = { installed: true, managed: true, running: true, magicDns: true, certReady: true, fqdn: 'box.example.ts.net', enabled: false };
+  assert.equal(R.remoteStateOf({ ...liveReady, install: { status: 'needs-action', reason: 'https-off' } }, {}), 'ready');
+  assert.equal(R.remoteStateOf({ ...liveReady, install: { status: 'needs-action', reason: 'port-busy' } }, {}), 'ready');
+  assert.equal(R.remoteStateOf({ ...liveReady, enabled: true, install: { status: 'needs-action', reason: 'port-busy' } }, { portConflict: { port: 443 } }), 'connected');
+  assert.equal(R.installAuthUrl('https://login.tailscale.com/a/abc123'), 'https://login.tailscale.com/a/abc123');
+  assert.equal(R.installAuthUrl('https://login.tailscale.com.evil.example/a/abc'), null);
+  assert.equal(R.installAuthUrl('http://login.tailscale.com/a/abc'), null);
+  assert.equal(R.installAuthUrl('https://evil.example/a/abc'), null);
 });

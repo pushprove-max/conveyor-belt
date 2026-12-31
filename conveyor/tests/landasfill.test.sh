@@ -19,7 +19,7 @@ t_pushnowpr() {
   la_prstub
   tune '.push.landAs = "pr"'
   la_land 1
-  real_mv=$(command -v mv) || fail "mv not found"
+  real_mv=$(type -P mv) || fail "mv not found"
   ev_open pushlast && ev_open pushgo || fail "the barriers could not be made"
   printf '#!/usr/bin/env bash\n%q "$@" || exit\nif [ -e %q ] && [ "${*: -1}" = %q ] && [ -e %q ]; then\n  rm -f %q\n  echo pushlast > %q\n  exec {g}<> %q\n  read -r -t %q -u "$g" _\n  exec {g}<&-\nfi\n' \
     "$real_mv" "$STUB/pushlast-hold" "$ST/pushlast" "$ST/pushing" "$STUB/pushlast-hold" \

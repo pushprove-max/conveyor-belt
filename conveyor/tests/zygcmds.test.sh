@@ -62,7 +62,7 @@ zc_end() {
 }
 zc_stop() {
   [ -z "${ZC_PID:-}" ] || { kill -TERM -- "-$ZC_PID" 2>/dev/null; wait "$ZC_PID" 2>/dev/null || :; ZC_PID=''; }
-  [ -z "${ZC_SDIR:-}" ] || { rm -rf "$ZC_SDIR"; ZC_SDIR=''; }
+  [ -z "${ZC_SDIR:-}" ] || { find "$ZC_SDIR" -type d -exec chmod u+w {} + 2>/dev/null || :; rm -rf "$ZC_SDIR"; ZC_SDIR=''; }
   [ -z "${ZC_TRAP:-}" ] || { ZC_TRAP=''; trap - EXIT TERM INT HUP; }
   ZC_OWN=''
 }
@@ -206,7 +206,7 @@ t_zygplanbg() {
     echo 'declare -gA ZYG_PF=()'
     echo 'ZYG_PF_SOCK=""'
     declare -f case_keep case_none case_end case_guardoff case_left case_kids case_far below wait_end \
-      zyg_end zyg_ok zyg_loop zyg_load_pf zyg_stdb loop pl_rec fail zc_load_accel
+      zyg_end zyg_ok zyg_loop zyg_send zyg_load_pf zyg_stdb loop pl_rec fail zc_load_accel
     declare -p SRC R ST STUB ZC_SOCK ZC_OWN ZC_PY ZYG_LOOP zpid bg sub outer_pid
     cat <<EOF
 T=\$bg
@@ -281,4 +281,174 @@ t_zygcmdsreal() {
   [ "$rc" = 2 ] && [[ $out == *"no self-heals fix is running"* ]] || fail "real heals fix stop failed: rc=$rc out=$out"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" status --json | jq -e '.repo != ""' >/dev/null \
     || fail "real status --json failed"
+}
+
+# Run <commands> inside a fork of ZC_SOCK via zyg_fx (reusing zygcall.sh without copying its request writer).
+zc_in_zyg() { # <commands>
+  (
+    zc_load_accel || exit $?
+    CONVEYOR_ZYGOTE=$ZC_SOCK ZYG_SRC=$SRC ZYG_PY=$ZC_PY ZYG_LOOP=$ZYG_LOOP \
+      zyg_fx "$1"
+  )
+}
+
+# Bug caught: a nested `bash "$HERE/conveyor.sh" <cmd>` sent to the slot's Zygote differs from a real child start in
+# stdout, stderr, exit code, stdin, arguments, working folder, environment, open lock descriptors, or stored records.
+t_zygchildcmp() {
+  shaccel_host || return 0
+  local d=$T/$CASE/childcmp bak=$T/$CASE/st.bak sub=$T/$CASE/cwd lf=$T/$CASE/lock.f
+  local r_rc z_rc
+  pl_bare
+  zc_plan_fixture
+  zc_seed_snapgh
+  mkdir -p "$d" "$sub" || fail "could not prepare childcmp dirs"
+  cp -a "$ST" "$bak" || fail "could not back up state dir"
+  zc_start
+  # 1. planissues with stdin, multi-word argument, and missing-control stderr.
+  local bad_body=${ZC_BODY/- \"Start\": starts the run and updates the state./- \"Other\": no action.}
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_NOW=1796083200 \
+    bash "$SRC/conveyor.sh" planissues "$ZC_PLAN" --mockup - --check "Header button" "$bad_body" \
+    < "$ZC_MOCK" > "$d/p.real.out" 2> "$d/p.real.err"; r_rc=$?
+  ZC_BAD_BODY=$bad_body ZC_CMP_D=$d zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_CMP_D/p.hit"; builtin zygote_call "$@"; }
+    CONVEYOR_NOW=1796083200 bash "$HERE/conveyor.sh" planissues "$ZC_PLAN" --mockup - --check "Header button" "$ZC_BAD_BODY" \
+      < "$ZC_MOCK" > "$ZC_CMP_D/p.zyg.out" 2> "$ZC_CMP_D/p.zyg.err"
+  '; z_rc=$?
+  grep -q 'conveyor\.sh planissues ' "$d/p.hit" 2>/dev/null \
+    || fail "nested planissues did not go through zygote_call"
+  [ "$r_rc" = "$z_rc" ] && cmp -s "$d/p.real.out" "$d/p.zyg.out" && cmp -s "$d/p.real.err" "$d/p.zyg.err" \
+    || fail "nested planissues differed (rc real=$r_rc zyg=$z_rc): err real=[$(cat "$d/p.real.err")] zyg=[$(cat "$d/p.zyg.err")]"
+  # 2. Mutating control command with custom PWD, prefix env var, and stored record comparison.
+  ( cd "$sub" && CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_NOW=1796083200 CONVEYOR_RELEASEBY=tester \
+      bash "$SRC/conveyor.sh" control rules healsdays=14 ) > "$d/c.real.out" 2> "$d/c.real.err"; r_rc=$?
+  cp "$ST/control.json" "$d/c.real.json" || fail "could not copy real control.json"
+  rm -rf "$ST" && cp -a "$bak" "$ST" || fail "could not restore state dir"
+  ZC_CMP_D=$d ZC_SUB=$sub zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_CMP_D/c.hit"; builtin zygote_call "$@"; }
+    cd "$ZC_SUB" && CONVEYOR_NOW=1796083200 CONVEYOR_RELEASEBY=tester \
+      bash "$HERE/conveyor.sh" control rules healsdays=14 > "$ZC_CMP_D/c.zyg.out" 2> "$ZC_CMP_D/c.zyg.err"
+  '; z_rc=$?
+  cp "$ST/control.json" "$d/c.zyg.json" || fail "could not copy zyg control.json"
+  grep -q 'conveyor\.sh control rules healsdays=14' "$d/c.hit" 2>/dev/null \
+    || fail "nested control rules did not go through zygote_call"
+  [ "$r_rc" = "$z_rc" ] && cmp -s "$d/c.real.out" "$d/c.zyg.out" && cmp -s "$d/c.real.err" "$d/c.zyg.err" \
+    && cmp -s "$d/c.real.json" "$d/c.zyg.json" \
+    || fail "nested control rules differed (rc real=$r_rc zyg=$z_rc): real=$(cat "$d/c.real.json") zyg=$(cat "$d/c.zyg.json")"
+  # 3. Verify open lock fd inheritance (shared OFD lock), closed fd staying closed, PWD, and prefix env inside child fork.
+  : > "$lf"
+  ZC_CMP_D=$d ZC_SUB=$sub ZC_LF=$lf zc_in_zyg '
+    exec 9>>"$ZC_LF" && flock -x 9 || exit 91
+    exec 8>&-
+    zygote_call() {
+      local pq=$ZC_CMP_D/env.req lines=() i rc
+      mapfile -t lines < "$2"
+      {
+        for ((i = 0; i < ${#lines[@]} - 1; i++)); do printf "%s\n" "${lines[i]}"; done
+        printf "printf \"PWD=%%s RELBY=%%s FD8=%%s FD9=%%s FLOCK=%%s\\n\" \"\$PWD\" \"\${CONVEYOR_RELEASEBY:-}\" \"\$( [ -e /proc/self/fd/8 ] && echo open || echo closed )\" \"\$( flock -n 9 && echo locked-shared || echo blocked )\" \"\$( flock -n \"\$ZC_LF\" true && echo unlocked || echo held )\"\n"
+        printf "%s\n" "${lines[-1]}"
+      } > "$pq" || return 92
+      : > "$ZC_CMP_D/e.hit"
+      builtin zygote_call "$1" "$pq" "${@:3}"; rc=$?
+      rm -f "$pq"
+      return "$rc"
+    }
+    cd "$ZC_SUB" && CONVEYOR_RELEASEBY=from-parent bash "$HERE/conveyor.sh" state-dir > "$ZC_CMP_D/e.out" 2> "$ZC_CMP_D/e.err"
+    rc=$?; exec 9>&-; exit "$rc"
+  ' || fail "nested env/fd probe failed: $(cat "$d/e.err" 2>/dev/null)"
+  [ -e "$d/e.hit" ] || fail "nested env/fd probe did not go through zygote_call"
+  grep -q "^PWD=$sub RELBY=from-parent FD8=closed FD9=locked-shared FLOCK=held$" "$d/e.out" \
+    || fail "nested child did not inherit cwd/env/fds: $(cat "$d/e.out")"
+  # 4. Compare cards.jsonl records for a real `shut` refusal vs nested call.
+  rm -rf "$ST" && cp -a "$bak" "$ST" || fail "could not restore state dir for shut"
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" shut 99 > "$d/s.real.out" 2> "$d/s.real.err"; r_rc=$?
+  ZC_CMP_D=$d zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_CMP_D/s.hit"; builtin zygote_call "$@"; }
+    bash "$HERE/conveyor.sh" shut 99 > "$ZC_CMP_D/s.zyg.out" 2> "$ZC_CMP_D/s.zyg.err"
+  '; z_rc=$?
+  grep -q 'conveyor\.sh shut 99' "$d/s.hit" 2>/dev/null || fail "nested shut did not go through zygote_call"
+  [ "$r_rc" = "$z_rc" ] && cmp -s "$d/s.real.out" "$d/s.zyg.out" && cmp -s "$d/s.real.err" "$d/s.zyg.err" \
+    || fail "nested shut differed (rc real=$r_rc zyg=$z_rc): err real=[$(cat "$d/s.real.err")] zyg=[$(cat "$d/s.zyg.err")]"
+  zc_stop
+}
+
+# Bug caught: a command run through the Zygote cannot start a nested child command on the same Zygote without waiting
+# or deadlocking (e.g. plan file starting planissues, parts, and control release).
+t_zygchildnest() {
+  shaccel_host || return 0
+  local d=$T/$CASE/nest out=$T/$CASE/nest.out hit=$T/$CASE/nest.hit
+  pf_setup
+  mkdir -p "$d" && : > "$hit" || fail "could not prepare nest dir"
+  zc_start
+  ZC_HIT=$hit ZC_OUT=$out zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_HIT"; builtin zygote_call "$@"; }
+    . "$HERE/conveyor.sh" plan file "$PFID" --queue > "$ZC_OUT" 2>&1
+  ' || { zc_stop; fail "nested plan file failed: $(cat "$out")"; }
+  [ "$(wc -l < "$STUB/filed")" = 3 ] || { zc_stop; fail "expected 3 filed issues: $(cat "$STUB/filed")"; }
+  grep -q 'conveyor\.sh planissues ' "$hit" || { zc_stop; fail "plan file did not route planissues to Zygote: $(cat "$hit")"; }
+  grep -q 'conveyor\.sh parts ' "$hit" || { zc_stop; fail "plan file did not route parts to Zygote: $(cat "$hit")"; }
+  grep -q 'conveyor\.sh control release ' "$hit" || { zc_stop; fail "plan file did not route control release to Zygote: $(cat "$hit")"; }
+  zc_stop
+}
+
+# Bug caught: nested bash() sends a command outside ZYG_LOOP, a call with its own host.json, or a call with ZYG_LOOP=''
+# to the Zygote instead of starting a real bash child process.
+t_zygchildskip() {
+  shaccel_host || return 0
+  local d=$T/$CASE/skip hcfg=$T/$CASE/hostcfg hit=$T/$CASE/skip.hit out=$T/$CASE/skip.out
+  pl_bare
+  zc_seed_snapgh
+  mkdir -p "$d" "$hcfg/conveyor" && printf '{"stateDir":"%s"}\n' "$ST" > "$hcfg/conveyor/host.json" || fail "could not write host.json"
+  zc_start
+  # Positive control: command in ZYG_LOOP with no host.json hits the Zygote.
+  : > "$hit"
+  ZC_HIT=$hit ZC_OUT=$out zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_HIT"; builtin zygote_call "$@"; }
+    bash "$HERE/conveyor.sh" status --json > "$ZC_OUT" 2>&1
+  ' || { zc_stop; fail "positive control status failed: $(cat "$out")"; }
+  grep -q 'conveyor\.sh status --json' "$hit" || { zc_stop; fail "positive control did not hit Zygote"; }
+  # 1. Command outside ZYG_LOOP (version) runs real bash.
+  : > "$hit"
+  ZC_HIT=$hit ZC_OUT=$out zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_HIT"; builtin zygote_call "$@"; }
+    bash "$HERE/conveyor.sh" version > "$ZC_OUT" 2>&1
+  ' || { zc_stop; fail "outside ZYG_LOOP version failed: $(cat "$out")"; }
+  [ ! -s "$hit" ] && [ -s "$out" ] || { zc_stop; fail "version hit Zygote instead of real bash: $(cat "$hit")"; }
+  # 2. Call with its own host.json runs real bash.
+  : > "$hit"
+  ZC_HIT=$hit ZC_OUT=$out ZC_HCFG=$hcfg zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_HIT"; builtin zygote_call "$@"; }
+    XDG_CONFIG_HOME="$ZC_HCFG" bash "$HERE/conveyor.sh" status --json > "$ZC_OUT" 2>&1
+  ' || { zc_stop; fail "host.json status failed: $(cat "$out")"; }
+  [ ! -s "$hit" ] && jq -e '.repo != ""' "$out" >/dev/null \
+    || { zc_stop; fail "host.json call hit Zygote instead of real bash: $(cat "$hit")"; }
+  # 3. Call with ZYG_LOOP='' runs real bash.
+  : > "$hit"
+  ZC_HIT=$hit ZC_OUT=$out zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_HIT"; builtin zygote_call "$@"; }
+    ZYG_LOOP="" bash "$HERE/conveyor.sh" status --json > "$ZC_OUT" 2>&1
+  ' || { zc_stop; fail "ZYG_LOOP='' status failed: $(cat "$out")"; }
+  [ ! -s "$hit" ] && jq -e '.repo != ""' "$out" >/dev/null \
+    || { zc_stop; fail "ZYG_LOOP='' call hit Zygote instead of real bash: $(cat "$hit")"; }
+  zc_stop
+}
+
+# Bug caught: nested bash() shadows a bash stub earlier on PATH, hiding the engine's child conveyor.sh starts.
+t_zygchildbashstub() {
+  shaccel_host || return 0
+  local wbin=$T/$CASE/wbin log=$T/$CASE/bash.log out=$T/$CASE/out hit=$T/$CASE/hit real_bash
+  pf_setup
+  real_bash=$(command -v bash) || fail "missing bash on PATH"
+  mkdir -p "$wbin" && : > "$log" && : > "$hit" || fail "could not prepare bash stub dir"
+  printf '#!/bin/sh\ncase "$1" in */conveyor.sh) printf "%%s\\n" "$*" >> %q;; esac\nexec %q "$@"\n' "$log" "$real_bash" > "$wbin/bash"
+  chmod +x "$wbin/bash" || fail "could not chmod bash stub"
+  zc_start
+  ZC_HIT=$hit ZC_OUT=$out ZC_WBIN=$wbin zc_in_zyg '
+    zygote_call() { printf "%s\n" "${*:3}" >> "$ZC_HIT"; builtin zygote_call "$@"; }
+    PATH="$ZC_WBIN:$PATH" . "$HERE/conveyor.sh" plan file "$PFID" > "$ZC_OUT" 2>&1
+  ' || { zc_stop; fail "plan file with bash stub failed: $(cat "$out")"; }
+  [ ! -s "$hit" ] || { zc_stop; fail "nested call bypassed bash stub and hit Zygote: $(cat "$hit")"; }
+  grep -q 'conveyor\.sh planissues ' "$log" || { zc_stop; fail "bash stub did not see planissues: $(cat "$log")"; }
+  grep -q 'conveyor\.sh parts ' "$log" || { zc_stop; fail "bash stub did not see parts: $(cat "$log")"; }
+  [ "$(wc -l < "$STUB/filed")" = 3 ] || { zc_stop; fail "expected 3 filed issues with bash stub: $(cat "$STUB/filed")"; }
+  zc_stop
 }

@@ -130,6 +130,66 @@ poolhas() { # [control]
   jq -e '.accountOrder.claude | type == "array" and length > 0' <<<"${1:-null}" >/dev/null 2>&1
 }
 
+# True (0) when control record has an ordered Codex subscription pool (accountOrder.codex is a non-empty array).
+codex_poolhas() { # [control]
+  jq -e '.accountOrder.codex | type == "array" and length > 0' <<<"${1:-null}" >/dev/null 2>&1
+}
+
+# True (0) when any Claude or Codex subscription pool is configured in accountOrder.
+guardpoolon() { # [control]
+  poolhas "${1:-null}" || codex_poolhas "${1:-null}"
+}
+
+# True (0) when control record has any per-issue seat override in .cards.
+guardoverride() { # [control]
+  jq -e '(.cards // {} | length) > 0' <<<"${1:-null}" >/dev/null 2>&1
+}
+
+# True (0) when control record has any Claude/Codex guard threshold or pool enabled.
+anyguardon() { # [control]
+  jq -e '((.guard // .guard5h // .codexGuard // .codexGuard5h) != null)
+    or (.accountOrder.claude | type == "array" and length > 0)
+    or (.accountOrder.codex | type == "array" and length > 0)' <<<"${1:-null}" >/dev/null 2>&1
+}
+
+# Ordered Codex account keys ("codex:" for default, "codex:<name>" for named), one per line.
+codex_poolorder() { # <control>
+  local c=${1:-null}
+  if ! codex_poolhas "$c"; then
+    printf 'codex:\n'
+    return 0
+  fi
+  jq -r '.accountOrder.codex[] | "codex:" + (if . == null then "" else . end)' <<<"$c" 2>/dev/null
+}
+
+# Return cli ("claude"|"codex") and alias for an account key.
+_acct_cli() { [[ ${1:-} == codex:* ]] && printf 'codex\n' || printf 'claude\n'; }
+_acct_alias() { [[ ${1:-} == codex:* ]] && printf '%s\n' "${1#codex:}" || printf '%s\n' "${1:-}"; }
+
+# True (0) when an account key exists in host.json (or is default "").
+_cli_acct_exists() { # <cli> <account_key>
+  local cli=$1 a; a=$(_acct_alias "${2:-}")
+  [ -z "$a" ] && return 0
+  if [ "$cli" = codex ]; then
+    declare -F cxloginhome >/dev/null && cxloginhome "$a" >/dev/null 2>&1
+  else
+    acctdir "$a" >/dev/null 2>&1
+  fi
+}
+
+# Subscription Codex seats as "<build|fix|review> codex:", respecting codexProxy roles.
+cxsubaccts() { # <control record>
+  local on b r
+  on=$'\n'$(subroles codex)$'\n'
+  seat builder "${1:-null}" > /dev/null 2>&1 || :
+  b=$(for a in builder fix testFix; do seat "$a" "${1:-null}"; done 2>/dev/null | jq -r .agent 2>/dev/null)
+  r=fix; [ "${b%%$'\n'*}" != codex ] || r=build; b=$'\n'$b$'\n'
+  if [[ $b == *$'\n'codex$'\n'* && $on == *$'\n'builder$'\n'* ]]; then printf '%s codex:\n' "$r"; fi
+  if r=$(seat reviewer "${1:-null}" 2>/dev/null) && [ "$(jq -r .agent <<<"$r")" = codex ] && [[ $on == *$'\n'reviewer$'\n'* ]]; then
+    printf 'review codex:\n'
+  fi
+}
+
 # Print the ordered Claude account names for <role> (builder|fix|testFix|reviewer), one per line ("" for native default).
 poolorder() { # <control> [role]
   local c=${1:-null} r=${2:-builder}
@@ -148,41 +208,52 @@ poolorder() { # <control> [role]
     | .[] | if . == null then "" else . end' <<<"$c" 2>/dev/null
 }
 
-# Evaluate one Claude pool rung into JSON {account, status, reading?, why?, until?}.
+# Evaluate one Claude or Codex pool rung into JSON {account, cli, status, reading?, why?, until?}.
 # status: "ok" (fresh under guard), "unknown" (no/stale reading without future reset),
 #         "skip" (in skip JSON array), "unlisted" (missing from host.json),
-#         "state" (active limit/login in account-state.json), "guard" (over guard/guard5h).
-_pool_rung() { # <control> <account> <skip_json>
-  local c=${1:-null} a=${2:-} skip=${3:-[]} ent raw row
-  if jq -en --arg a "$a" --argjson s "$skip" '(if $a == "" then null else $a end) as $k | $s | any(. == $k or . == $a)' >/dev/null 2>&1; then
-    jq -cn --arg a "$a" '{account: $a, status: "skip"}'; return 0
+#         "state" (active limit/login in account-state.json), "guard" (over weekly/5h threshold).
+_pool_rung() { # <control> <account_key> <skip_json> [cli]
+  local c=${1:-null} a=${2:-} skip=${3:-[]} cli=${4:-} alias ent raw row
+  [ -n "$cli" ] || cli=$(_acct_cli "$a")
+  alias=$(_acct_alias "$a")
+  if jq -en --arg a "$a" --arg al "$alias" --argjson s "$skip" '(if $al == "" then null else $al end) as $k | $s | any(. == $k or . == $a or . == $al)' >/dev/null 2>&1; then
+    jq -cn --arg a "$a" --arg cli "$cli" '{account: $a, cli: $cli, status: "skip"}'; return 0
   fi
-  if [ -n "$a" ] && ! acctdir "$a" >/dev/null 2>&1; then
-    jq -cn --arg a "$a" '{account: $a, status: "unlisted", why: "unlisted"}'; return 0
+  if ! _cli_acct_exists "$cli" "$a"; then
+    jq -cn --arg a "$a" --arg cli "$cli" '{account: $a, cli: $cli, status: "unlisted", why: "unlisted"}'; return 0
   fi
-  if ent=$(acctstate_entry claude "$a"); then
-    jq -cn --arg a "$a" --argjson e "$ent" '{account: $a, status: "state", why: ($e.why // "limit"), until: ($e.until // null)}'
+  if ent=$(acctstate_entry "$cli" "$alias"); then
+    jq -cn --arg a "$a" --arg cli "$cli" --argjson e "$ent" '{account: $a, cli: $cli, status: "state", why: ($e.why // "limit"), until: ($e.until // null)}'
     return 0
   fi
   raw=$(ACCT=$a guardlast ask 2>/dev/null || :)
-  row=$(jq -cs --arg a "$a" --argjson c "$c" '
+  row=$(jq -cs --arg a "$a" --arg cli "$cli" --argjson c "$c" '
     def win($w): map(select(.window == $w)) | last;
-    win("seven_day") as $week | win("five_hour") as $five
-    | ($c.guard != null and ($week.pct | type) == "number" and $week.pct >= $c.guard) as $wblk
-    | ($c.guard5h != null and ($five.pct | type) == "number" and $five.pct >= $c.guard5h) as $fblk
-    | (if $fblk and ($wblk | not) then $five else $week end) as $lead
+    (if $cli == "codex" then $c.codexGuard else $c.guard end) as $g
+    | (if $cli == "codex" then $c.codexGuard5h else $c.guard5h end) as $g5
+    | win("seven_day") as $week | win("five_hour") as $five
+    | ($g != null and ($week.pct | type) == "number" and $week.pct >= $g) as $wblk
+    | ($g5 != null and ($five.pct | type) == "number" and $five.pct >= $g5) as $fblk
+    | (if $fblk and ($wblk | not) then $five
+       elif $g5 != null and $g == null and $five != null then $five
+       else ($week // $five) end) as $lead
     | (if $wblk or $fblk then "guard"
-       elif ($week != null and ($week.stale | not)) or ($c.guard == null and $five != null and ($five.stale | not)) then "ok"
+       elif ($g == null and $g5 == null)
+         or ($week != null and ($week.stale | not))
+         or ($g == null and $five != null and ($five.stale | not)) then "ok"
        else "unknown" end) as $st
     | (if $lead != null then
-         $lead + {threshold: (if $lead.window == "five_hour" then $c.guard5h else $c.guard end),
+         $lead + {cli: $cli,
+                  threshold: (if $lead.window == "five_hour" then $g5 else $g end),
+                  weeklyThreshold: $g, fiveHourThreshold: $g5,
                   weeklyReading: $week.pct, fiveHourReading: $five.pct, fiveHourResetsAt: $five.resetsAt,
-                  fiveHourAvailable: ($five.pct != null or $lead.fiveHourAvailable == true)}
-         | if .window == "seven_day" and $c.guard5h != null and $five != null then
-             .fiveHour = ($five + {threshold: $c.guard5h}) else . end
+                  fiveHourAvailable: ($five.pct != null or $lead.fiveHourAvailable == true),
+                  blocked: ($wblk or $fblk)}
+         | if .window == "seven_day" and $g5 != null and $five != null then
+             .fiveHour = ($five + {threshold: $g5}) else . end
        else null end) as $r
-    | {account: $a, status: $st, reading: $r}' <<<"$raw" 2>/dev/null)
-  printf '%s\n' "${row:-$(jq -cn --arg a "$a" '{account: $a, status: "unknown", reading: null}')}"
+    | {account: $a, cli: $cli, status: $st, reading: $r}' <<<"$raw" 2>/dev/null)
+  printf '%s\n' "${row:-$(jq -cn --arg a "$a" --arg cli "$cli" '{account: $a, cli: $cli, status: "unknown", reading: null}')}"
 }
 
 # Pick the first eligible Claude account in pool order (drain-in-order).
@@ -214,31 +285,110 @@ poolpick() { # <control> <role> [skip_json_array]
   jq -r '.account // ""' <<<"$out"
 }
 
-# Pool-aware guardread() called when accountOrder.claude is a non-empty array.
+# Pool-aware guardread() supporting both Claude and Codex pools/guards.
 # A card can start when every required subscription role has at least one eligible account in its ordered pool.
+# Weekly holds take precedence over five-hour holds.
 poolguardread() { # <control record> [ask | fresh | health]
-  local c=${1:-null} mode=${2:-} f='' a roles r sel blk='' best=''
+  local c=${1:-null} mode=${2:-} f='' a cli roles r sel blk_w='' blk_f='' best='' wrow=''
+  local cl_on cx_on has_pool raw
   [ "$mode" != fresh ] || f=fresh
-  roles=$(subaccts "$c" | cut -d ' ' -f 1 | sed 's/^review$/reviewer/' | sort -u)
-  [ -n "$roles" ] || return 0
-  if [ -n "$mode" ]; then
-    while IFS= read -r a; do
-      ACCT=$a reading "$f" "$mode" >/dev/null 2>&1 || :
-    done < <(for r in $roles; do poolorder "$c" "$r"; done | awk '!seen[$0]++')
-  fi
-  for r in $roles; do
-    if sel=$(poolselect "$c" "$r" '[]'); then
-      [ -n "$best" ] || best=$(jq -c '.reading // empty' <<<"$sel" 2>/dev/null)
+  cl_on=$(jq -r '(.guard // .guard5h) != null or (.accountOrder.claude | type == "array" and length > 0)' <<<"$c" 2>/dev/null)
+  cx_on=$(jq -r '(.codexGuard // .codexGuard5h) != null or (.accountOrder.codex | type == "array" and length > 0)' <<<"$c" 2>/dev/null)
+  for cli in claude codex; do
+    case $cli in
+      claude) [ "$cl_on" = true ] || continue ;;
+      codex) [ "$cx_on" = true ] || continue ;;
+    esac
+    if [ "$cli" = claude ]; then
+      roles=$(subaccts "$c" | cut -d ' ' -f 1 | sed 's/^review$/reviewer/' | sort -u)
+      has_pool=$(poolhas "$c" && echo 1 || echo 0)
     else
-      blk=$(jq -c '.reading // empty' <<<"$sel" 2>/dev/null)
-      [ -z "$blk" ] || { printf '%s\n' "$blk"; return 0; }
+      roles=$(cxsubaccts "$c" | cut -d ' ' -f 1 | sed 's/^review$/reviewer/' | sort -u)
+      has_pool=$(codex_poolhas "$c" && echo 1 || echo 0)
     fi
+    [ -n "$roles" ] || continue
+    if [ "$has_pool" = 0 ]; then
+      local accts
+      if [ "$cli" = claude ]; then
+        accts=$(subaccts "$c" | cut -d ' ' -f 2- | sort -u)
+      else
+        accts='codex:'
+      fi
+      raw=$(while IFS= read -r a; do
+        if [ -n "$mode" ]; then ACCT=$a reading "$f" "$mode"; else ACCT=$a guardlast stored; fi
+      done <<<"$accts" | jq -cs --arg cli "$cli" --argjson c "$c" '
+        def best($w): map(select(.window == $w)) | max_by(.pct);
+        (if $cli == "codex" then $c.codexGuard else $c.guard end) as $g
+        | (if $cli == "codex" then $c.codexGuard5h else $c.guard5h end) as $g5
+        | best("seven_day") as $week | best("five_hour") as $five
+        | ($g != null and ($week.pct | type) == "number" and $week.pct >= $g) as $wblk
+        | ($g5 != null and ($five.pct | type) == "number" and $five.pct >= $g5) as $fblk
+        | (if $g5 != null and ($g == null or (($wblk | not) and $fblk) or ($week == null and $five != null))
+           then $five else ($week // $five) end) // empty
+        | . + {cli: $cli, threshold: (if .window == "five_hour" then $g5 else $g end),
+               weeklyThreshold: $g, fiveHourThreshold: $g5,
+               weeklyReading: $week.pct, fiveHourReading: $five.pct, fiveHourResetsAt: $five.resetsAt,
+               fiveHourAvailable: ($five.pct != null or .fiveHourAvailable == true),
+               blocked: ($wblk or $fblk)}
+        | if .window == "seven_day" and $g5 != null and $five != null then
+            .fiveHour = ($five + {threshold: $g5}) else . end')
+      if [ -n "$raw" ]; then
+        if jq -e '.blocked == true' <<<"$raw" >/dev/null 2>&1; then
+          if [ "$(jq -r '.window // ""' <<<"$raw")" = five_hour ]; then
+            [ -n "$blk_f" ] || blk_f=$raw
+          else
+            [ -n "$blk_w" ] || blk_w=$raw
+          fi
+        elif [ -z "$best" ] || jq -en --argjson a "$raw" --argjson b "$best" '($a.pct | numbers) > (($b.pct | numbers) // -1)' >/dev/null 2>&1; then
+          best=$raw
+        fi
+      fi
+      continue
+    fi
+    if [ -n "$mode" ]; then
+      while IFS= read -r a; do
+        ACCT=$a reading "$f" "$mode" >/dev/null 2>&1 || :
+      done < <(for r in $roles; do if [ "$cli" = codex ]; then codex_poolorder "$c"; else poolorder "$c" "$r"; fi; done | awk '!seen[$0]++')
+    fi
+    for r in $roles; do
+      local rows=''
+      while IFS= read -r a; do
+        rows+=$(_pool_rung "$c" "$a" '[]' "$cli")$'\n'
+      done < <(if [ "$cli" = codex ]; then codex_poolorder "$c"; else poolorder "$c" "$r"; fi)
+      sel=$(jq -ces '
+        (map(select(.status == "ok")) | first) as $ok
+        | (map(select(.status == "unknown")) | first) as $unk
+        | ($ok // $unk) as $pick
+        | if $pick != null then $pick
+          else {status: "blocked",
+                reading: (map(select(.status == "guard") | .reading) | map(select(. != null))
+                  | sort_by((.window == "five_hour"), (.resetsAt // "9999")) | first)}
+          end' <<<"$rows" 2>/dev/null) || continue
+      if jq -e '.status == "blocked"' <<<"$sel" >/dev/null 2>&1; then
+        wrow=$(jq -c '.reading // empty' <<<"$sel" 2>/dev/null)
+        if [ -n "$wrow" ]; then
+          if [ "$(jq -r '.window // ""' <<<"$wrow")" = five_hour ]; then
+            [ -n "$blk_f" ] || blk_f=$wrow
+          else
+            [ -n "$blk_w" ] || blk_w=$wrow
+          fi
+        fi
+      else
+        wrow=$(jq -c '.reading // empty' <<<"$sel" 2>/dev/null)
+        if [ -n "$wrow" ] && { [ -z "$best" ] || jq -en --argjson a "$wrow" --argjson b "$best" '($a.pct | numbers) > (($b.pct | numbers) // -1)' >/dev/null 2>&1; }; then
+          best=$wrow
+        fi
+      fi
+    done
   done
-  [ -z "$best" ] || printf '%s\n' "$best"
+  if [ -n "$blk_w" ]; then printf '%s\n' "$blk_w"
+  elif [ -n "$blk_f" ]; then printf '%s\n' "$blk_f"
+  elif [ -n "$best" ]; then printf '%s\n' "$best"
+  fi
 }
 
 # True (0) when any required subscription seat for <control> (and optional SEATCARD issue <n>) has its (cli, account)
-# marked limited/login-failed in account-state.json (for a Claude pool, every rung for that role is blocked/unlisted).
+# marked limited/login-failed in account-state.json (for a Claude or Codex pool, every rung for that role is blocked/unlisted).
 acctseatblocked() { # [control] [issue]
   local c=${1:-} s agent a r roles blocked=0 any=0 PROXY_ROLE=builder
   [ -n "$c" ] || return 1
@@ -249,9 +399,11 @@ acctseatblocked() { # [control] [issue]
   fi
   agent=$(jq -r '.agent // ""' <<<"$s" 2>/dev/null) || return 1
   if [ -n "$agent" ] && [ "$(proxyroute "$agent" 2>/dev/null)" != proxy ]; then
-    if [ "$agent" != claude ]; then
+    if [ "$agent" = codex ] && ! codex_poolhas "$c"; then
+      acctfresh codex "" && return 0
+    elif [ "$agent" != claude ] && [ "$agent" != codex ]; then
       acctfresh "$agent" "" && return 0
-    elif ! poolhas "$c"; then
+    elif [ "$agent" = claude ] && ! poolhas "$c"; then
       acctfresh claude "$(ctlacct "$c")" && return 0
     fi
   fi
@@ -265,6 +417,19 @@ acctseatblocked() { # [control] [issue]
         acctfresh claude "$a" || { blocked=0; break; }
         blocked=1
       done < <(poolorder "$c" "$r")
+      [ "$any" = 1 ] && [ "$blocked" = 1 ] && return 0
+    done
+  fi
+  if codex_poolhas "$c"; then
+    roles=$(SEATCARD=${2:-} cxsubaccts "$c" 2>/dev/null | cut -d ' ' -f 1 | sed 's/^review$/reviewer/' | sort -u)
+    for r in $roles; do
+      any=0; blocked=0
+      while IFS= read -r a; do
+        any=1
+        _cli_acct_exists codex "$a" || continue
+        acctfresh codex "$(_acct_alias "$a")" || { blocked=0; break; }
+        blocked=1
+      done < <(codex_poolorder "$c")
       [ "$any" = 1 ] && [ "$blocked" = 1 ] && return 0
     done
   fi

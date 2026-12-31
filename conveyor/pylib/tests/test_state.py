@@ -59,7 +59,7 @@ GOOD = [
     line("landed", done="main"),
     line("split", "split", split={"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 2, "doneWhen": 3, "files": 4},
                                   "verdict": "split", "why": "w", "filed": [5], "cards": ["c"], "held": True, "labels": {"c": ["l"]},
-                                  "slices": [{"title": "t", "covers": [1], "dependsOn": [], "doneWhen": ["d"]}],
+                                  "slices": [{"title": "t", "covers": [1], "dependsOn": [], "doneWhen": ["d"], "files": ["a"]}],
                                   "forced": True, "resumed": "c0", "answer": "a", "first": {"why": "w0", "answer": "a0"}}),
     line("lint", "findings", lint={"asInstalled": True, "gate": "review", "commands": [
         {"findings": 1, "n": 1, "result": "findings", "run": "ruff", "sec": 0.5, "why": None,
@@ -229,7 +229,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
               " -doneWhenHolds -doneWhenItems -excerpts -judge -judge.sec -misses -portDiff -proofLines -reused -rollout -route"
               " -sameClass -scope -spent -spent.usd -survived -trust -waits alsoUsed.stats=odd alsoUsed.usage=odd answers.first=odd"
               " judge.sec=odd judge=odd spent.usd=odd",
-    "split": "-split.answer -split.cards -split.filed -split.first -split.forced -split.held -split.labels -split.resumed -split.slices",
+    "split": "-split.answer -split.cards -split.filed -split.first -split.forced -split.held -split.labels -split.resumed -split.slices -split.slices.files",
     "start": "-answerAt -before -handed -handed.to -plan -reloadSec -replaces.open -slices -waitFor",
     "test": "-before -brokeMain -carried -caseTotal -checks -clocks -clocks.a -coverage -ended -failures -failures.notRun"
             " -failures.ownLimit -failures.stopped -list -list.age -mainRun -partial -ran -ranCases -ranCases.a -ranWhole -refused"
@@ -768,7 +768,7 @@ class Daemon(Folder):
         self.assertEqual([(x["card"], x["step"], x.get("of"), x["pid"]) for x in opened],
                          [("c1", "start", "test", 22), ("split", "split", None, 31)])
         spend, = ask("dayspent", "r", "1793491200", "1793577600", data={})
-        self.assertEqual(json.loads(spend), {"usd": 2, "unpriced": 0})
+        self.assertEqual(json.loads(spend), {"usd": 2, "unpriced": 0, "parts": {"cards": 2}})
 
     def test_refuses_a_module_it_does_not_serve(self):
         """Bug caught: a call that names a module no card has added yet (or an empty name) runs as a state call, or
@@ -779,7 +779,7 @@ class Daemon(Folder):
         for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim control records snapshot state views", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state views", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):

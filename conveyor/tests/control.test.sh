@@ -52,48 +52,58 @@ t_control() {
   # repetitions are covered in conveyor/pylib/tests/test_control_core.py).
   local bad=('cap 101' 'cap 0' 'guard 101' 'hold' 'hold x' 'unpin' 'unpin x' 'rules P4=off' 'rules P1=maybe' 'rules willcheck=maybe' 'rules wholeSuite=on' 'rules grown=on' 'rules docsfix=on' 'rules bugproof=on' 'rules visible=shadow' 'rules pushbatchwhen=24:00' 'rules pushbatchtests=whole' 'rules blockrun=101' 'rules mutidle=on' 'rules mutwhen=both' 'rules mutmin=70' 'rules cardusd=0' 'rules serena=build' 'pause now' 'frob' 'model claude m bogus' 'model m' 'model nosuch m' 'reviewer m' 'model claude --help' 'reviewer codex x max' 'model default high')
   # Each action ('' reads the record), a jq filter of the record read after it and what that must be, in order.
-  local clear=('cap 9' .cap 9 'cap off' .cap null 'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' 'model default' .model null 'reviewer codex x2 low' .reviewer '{"model":"x2","effort":"low","cli":"codex"}' 'reviewer default' .reviewer null)
+  local clear=('cap 9' .cap 9 'cap off' .cap null 'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' 'model default' .model null 'reviewer codex x2 low' .reviewer '{"cli":"codex","model":"x2","effort":"low"}' 'reviewer default' .reviewer null)
   local mut=('cap 100' .cap 100 '' .cap 100 'cap 1' .cap 1 'guard 50' .guard 50 'hold 8 6' .held '[6,8]' 'release 6' .held '[8]' 'order 9 5 9' .order '[9,5]' 'order 9 5 8' .order '[9,5,8]' 'unpin 5 6' .order '[9,8]' 'order 9 5' .order '[9,5]'
     'rules P1=off area:billing=off followups=off' .rules '{"P0":true,"P1":false,"P2":true,"P3":true,"p3fix":false,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"willcheck":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"relnotes":true,"splitissues":true,"healsdays":30,"batchsize":10,"followupdepth":3,"blockrun":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"healbatch":false,"nightly":false,"p2followups":"queue","quiet":null,"never":["area:billing"]}'
     'rules area:billing=on followups=on pushbatchwhen=02:30 pushbatchtests=all blockrun=0 cardusd=5 issueusd=off push=on visible=on split=shadow lint=off' '[.rules.never,.rules.followups,.rules.pushbatchwhen,.rules.pushbatchtests,.rules.blockrun,.rules.cardusd,.rules.issueusd,.rules.push,.rules.visible,.rules.split,.rules.lint]' '[[],true,"02:30","all",0,5,0,true,true,"shadow",false]'
     'rules foremanissues=off followupissues=off releaseissues=off splitissues=off docsweeps=on harmbatch=on healbatch=on' '[.rules.foremanissues,.rules.followupissues,.rules.releaseissues,.rules.splitissues,.rules.docsweeps,.rules.harmbatch,.rules.healbatch,.rules.never]' '[false,false,false,false,true,true,true,[]]'
     'rules foremanissues=on splitissues=on docsweeps=off harmbatch=off healbatch=off lint=on push=off visible=off split=on' '[.rules.foremanissues,.rules.splitissues,.rules.docsweeps,.rules.harmbatch,.rules.healbatch,.rules.lint,.rules.push,.rules.visible,.rules.split]' '[true,true,false,false,false,true,false,false,"on"]'
     'flakyheld on' '[.rules.flakyheld, .rules.never]' '[true,[]]' 'flakyheld off' .rules.flakyheld false 'rules flakyheld=on' .rules.flakyheld true 'rules flakyheld=off' .rules.flakyheld false
-    'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' 'reviewer codex x2 low' .reviewer '{"model":"x2","effort":"low","cli":"codex"}' 'reviewer codex x2 medium' .reviewer '{"model":"x2","effort":"medium","cli":"codex"}' 'model claude m' .model '{"model":"m","effort":null,"cli":"claude"}'
-    'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
-  fx_in 'n=0; h() { whole && health | jq -c "$1"; }
+    'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' 'reviewer codex x2 low' .reviewer '{"cli":"codex","model":"x2","effort":"low"}' 'reviewer codex x2 medium' .reviewer '{"cli":"codex","model":"x2","effort":"medium"}' 'model claude m' .model '{"cli":"claude","model":"m","effort":null}'
+    'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
+  ctl_in "$(declare -p q bad clear mut)"'
+    n=0; h() { whole && health | jq -c "$1"; }
     rm "$CONTROL" || exit 8; echo "none: $(control | jq -c "${q[none]}") $([ -e "$CONTROL" ] && echo written || echo kept)"
     echo "seed: $(h "${q[seed]}")"
     echo "{\"cap\":3,\"model\":null,\"reviewer\":{\"cli\":\"codex\",\"model\":\"x2\"}}" > "$CONTROL"; echo "cap3: $(h "[.models, .efforts, .builderCap]")"
     echo "{\"rules\": {\"P1\": false, \"overlap\": false}}" > "$CONTROL"; echo "p1: $(control | jq -c "[(.rules | has(\"overlap\")), .rules.docsweeps, .rules.harmbatch, .rules.healbatch, .rules.P1]")"; rm "$CONTROL"
     echo "{\"rules\":{\"serena\":[\"build\"]},\"preset\":{\"id\":\"p\",\"version\":1,\"at\":\"2026-01-01T00:00:00Z\",\"set\":{\"rules\":{\"serena\":[\"build\"],\"P1\":true}},\"was\":{\"rules\":{\"serena\":[]},\"preset\":{\"set\":{\"rules\":{\"serena\":[\"review\"]}}}}}}" > "$CONTROL"
     echo "s1: $(control | jq -c "[(.rules | has(\"serena\")), (.preset.set.rules | has(\"serena\")), (.preset.was.rules | has(\"serena\")), (.preset.was.preset.set.rules | has(\"serena\")), .preset.set.rules.P1]")"; rm "$CONTROL"
-    for r in flakyheld:docsweeps docsweeps:harmbatch harmbatch:healbatch; do out=$(locked control rules ${r#*:}=maybe 2>&1); rc=$?
-      [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] && grep -qF "|${r%:*}|${r#*:}|" <<<"$out" || echo "bad: control rules ${r#*:}=maybe, exit $rc, not refused with the usage line naming it: $out"; done
-    for a in "${bad[@]}"; do out=$(locked control $a 2>&1); rc=$?; n=$((n + 1))
-      [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] || echo "bad: control $a, exit $rc, record $(cat "$CONTROL" 2>&1): $out"; done
+    for r in flakyheld:docsweeps docsweeps:harmbatch harmbatch:healbatch; do
+      ctl_row 2 text "|${r%:*}|${r#*:}|" -- rules ${r#*:}=maybe || echo "bad: control rules ${r#*:}=maybe"; done
+    for a in "${bad[@]}"; do n=$((n + 1)); want="usage: conveyor.sh control"; case $a in *" bogus"|*" max") want="takes no effort" ;; "unpin x") want="is not an issue number or a card id" ;; esac
+      ctl_row 2 text "$want" -- $a || echo "bad: control $a"; done
     for g in clear mut; do declare -n l=$g; set -- "${l[@]}"; unset -n l
-      while [ $# -ge 3 ]; do got=$({ [ -z "$1" ] || locked control $1 >/dev/null; } && control | jq -c "$2"); n=$((n + 1)); [ "$got" = "$3" ] || echo "$g: control $1 | jq $2: $got, not $3"; shift 3; done; done
-    echo "ran $n"'
+      while [ $# -ge 3 ]; do n=$((n + 1)); ctl_row 0 "$2" "$3" -- $1 || echo "$g: control $1"; shift 3; done; done
+    echo "ran $n"' > "$T/$CASE/run.out" 2>&1; RC=$?
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "ran $(( ${#bad[@]} + (${#clear[@]} + ${#mut[@]}) / 3 ))" ] || fail "the batch of control actions did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"
   for g in 'bad:an action was not refused with nothing changed' 'clear:a default does not clear the setting' 'mut:an action did not change the record as asked'; do
     ! grep -q "^${g%%:*}:" "$T/$CASE/run.out" || fail "${g#*:}: $(grep "^${g%%:*}:" "$T/$CASE/run.out")"; done
   wants() { for ((w = 0; w < ${#want[@]}; w += 2)); do grep -qxF "${want[w + 1]}" "$T/$CASE/run.out" || fail "${want[w]}: $(grep "^${want[w + 1]%%:*}: " "$T/$CASE/run.out")"; done; }; wants
-  # The CLI: an action with its arguments and its exit, and the record file after it, as the Board and the Foreman call it.
-  loop control guard off >/dev/null && loop control cap 5 >/dev/null && [ "$(jq -c '[.guard, .cap]' "$C")" = '[null,5]' ] || fail "an action did not change the record as asked: $(cat "$C")"
-  # Bug it catches: healbatch=off dropped the key (read back as false from the defaults), or `preset save` (PRESETRULES) left
-  # out healbatch or batchsize.
-  loop control rules healbatch=on batchsize=5 >/dev/null && loopstdb preset save "Heal" > "$T/$CASE/save" 2>&1 && loop control rules healbatch=off >/dev/null && [ "$(jq -c .rules.healbatch "$C")" = false ] \
+  # A row must read the control record as it is now, not a value kept in CTL_K/SEAT_K/HOST_K/READY_H/PACK_OK from before.
+  ctl_in 'jq -c ".cap = 4 | .model = {cli: \"claude\", model: \"claude-first\", effort: \"high\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 1
+    ctl_clear; ctlread >/dev/null && seat builder >/dev/null && hostclis >/dev/null && seatready builder "${SEAT_V[builder]}" >/dev/null && packok || exit 1
+    [ "${#CTL_K[@]}" = 2 ] && [ -n "$SEAT_K" ] && [ "${#HOST_K[@]}" = 3 ] && [ -n "$READY_H" ] && [ "${#PACK_OK[@]}" = 2 ] && [ "${#PACK_V[@]}" -gt 0 ] || { echo "fail: caches were not warmed"; exit 1; }
+    jq -c ".cap = 9 | .model = {cli: \"claude\", model: \"claude-second\", effort: \"low\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 1
+    ctl_row 0 "[.cap, .model.model, .model.effort]" "[9,\"claude-second\",\"low\"]" -- || exit 1
+    [ "${#CTL_K[@]}" = 0 ] && [ -z "$SEAT_K" ] && [ "${#HOST_K[@]}" = 0 ] && [ -z "$READY_H" ] && [ "${#PACK_OK[@]}" = 0 ] && [ "${#PACK_V[@]}" = 0 ] || { echo "fail: ctl_clear left kept caches"; exit 1; }
+    ctl_row 0 "[.cap, .model.model, .held]" "[9,\"claude-second\",[8]]" -- hold 8' || fail "stale cache row check failed"
+  # Restore model/reviewer/guard/held state and prove CLI cap/rules forms (preset save drops healbatch/batchsize).
+  ctl_in 'ctl_row 0 .guard null -- guard off && ctl_row 0 .model.model "\"m2\"" -- model claude m2 high' || fail "guard off or model restore failed"
+  loop control cap 5 >/dev/null && [ "$(jq -c '[.guard, .cap]' "$C")" = '[null,5]' ] || fail "an action did not change the record as asked: $(cat "$C")"
+  loop control rules healbatch=on batchsize=5 >/dev/null && loopstdb preset save "Heal" > "$T/$CASE/save" 2>&1 \
+    && ctl_in 'ctl_row 0 .rules.healbatch false -- rules healbatch=off' \
     && [ "$(loopstdb preset list | jq -c '[.presets[] | select(.id == "heal") | .set.rules | [.healbatch, .batchsize]]')" = '[[true,5]]' ] || fail "healbatch=off did not store false, or preset save dropped healbatch or batchsize: $(cat "$C" "$T/$CASE/save")"
   # The Board's model settings: each in force, where it comes from, and the full catalogue choices.
   settings() { loop snapshot --fresh | jq -c '.modelSettings | [(.builder, .reviewer) | [.model, .effort, .modelFrom, .effortFrom, (.choices | length > 0), (.efforts | length)]]'; }
   [ "$(settings)" = '[["m2","high","control","control",true,5],["x2","medium","control","control",true,5]]' ] || fail "snapshot model settings set by the record: $(settings)"
   # Health: the models in force, each value in force and its home (plan section 6), a schema default as the home of a
   # pack field left out; a seat the record names no model for has the first model its CLI reports.
-  fx_in 'h() { whole && health | jq -c "$1"; }
+  ctl_in "$(declare -p q)"'
+    h() { whole && health | jq -c "$1"; }
     echo "force: $(h "[.models, .efforts, .builderCap]")"; echo "homes: $(h "${q[homes]}")"; echo "schema: $(tuned "del(.tunables.poll) | del(.checks) | del(.rulings)" h "${q[schema]}")"
     jq -c ".model = {cli: \"claude\", model: \"gone\", effort: \"high\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "gone: $(h "[.models.claude, .efforts.claude]")"
-    jq -c ".model = null" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "nomodel: $(h "[.models, .efforts]")"'
+    jq -c ".model = null" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "nomodel: $(h "[.models, .efforts]")"' > "$T/$CASE/run.out" 2>&1; RC=$?
   want=('health does not name the models in force' 'force: [{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]'
     'health does not name each value'\''s home' 'homes: [{"value":30,"home":"pack"},{"value":0,"home":"pack"},"pack","pack",{"value":5,"home":"control record"},["m2","control record"]]'
     'health does not name a schema default as the home' 'schema: [{"value":30,"home":"schema default"},{"value":[],"home":"schema default"},{"value":null,"home":"none"}]'
@@ -359,85 +369,67 @@ t_controlschema() {
 # keys, or reading non-list rules (#250); bad atonce (#1175) or suite-mode (#1364) written or mutating on refusal.
 t_controlshellmut() {
   setup '[]'; C=$ST/control.json
-  # Real CLI checks: unknown keys preserved on write; atomic multi-rule refusal and shell refusal leave record unchanged.
+  # Real CLI checks for atomic multi-rule refusal (cardusd/issueusd) and atonce refusal; other rows run in ctl_in.
   jq -c '.later = {cli: "codex"} | .rules.later = "on"' "$C" > "$STUB/c.new" && mv "$STUB/c.new" "$C"
-  loop control hold 7 >/dev/null || fail "hold 7 refused a record with unknown keys"
-  [ "$(jq -c '[.held, .later, .rules.later]' "$C")" = '[[7],{"cli":"codex"},"on"]' ] || fail "control action dropped unknown keys: $(cat "$C")"
-  loop control rules cardusd=7 >/dev/null || fail "cardusd=7 was refused"; local before out rc=0
+  ctl_in 'ctl_row 0 "[.held, .later, .rules.later]" "[[7],{\"cli\":\"codex\"},\"on\"]" -- hold 7 &&
+    ctl_row 0 .rules.cardusd 7 -- rules cardusd=7' || fail "unknown-key hold or cardusd=7 failed"
+  local before out rc=0
   before=$(cat "$C"); out=$(loop control rules issueusd=5 cardusd=-1 2>&1) || rc=$?
   [ "$rc" = 2 ] && [ "$(cat "$C")" = "$before" ] || fail "rules issueusd=5 cardusd=-1 exited $rc or changed record: $out $(cat "$C")"
   rc=0; out=$(loop control atonce 0 2>&1) || rc=$?
   [ "$rc" = 2 ] && [[ $out == *"is not a whole number from 1"* ]] && [ "$(cat "$C")" = "$before" ] || fail "CLI atonce 0 exited $rc or changed record: $out"
-  # Grouped fx_in batch for onboarded, atonce and suite-mode mutations and refusal loops.
-  # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'rm "$CONTROL" || exit 3
-    [ "$(control | jq -c "has(\"onboarded\") and .onboarded == null")" = true ] || { echo "fail: new record not onboarded null"; exit 1; }
-    locked control onboarded build cap build >/dev/null || { echo "fail: onboarded build cap build"; exit 1; }
-    out=$(control)
-    [ "$(jq -c .onboarded.rules <<<"$out")" = "[\"build\",\"cap\"]" ] && jq -e ".onboarded.at | test(\"^20[0-9]{2}-[0-9]{2}-[0-9]{2}T\")" <<<"$out" >/dev/null \
-      && [ "$(jq -c .onboarded.rules "$CONTROL")" = "[\"build\",\"cap\"]" ] || { echo "fail: onboarded not written: $out"; exit 1; }
+  # Grouped ctl_in rows for onboarded, atonce and suite-mode mutations and refusals.
+  ctl_in 'rm "$CONTROL" || exit 3
+    ctl_row 0 "has(\"onboarded\") and .onboarded == null" true -- || exit 1
+    ctl_row 0 .onboarded.rules "[\"build\",\"cap\"]" -- onboarded build cap build || exit 1
+    ctl_row 0 ".onboarded.at | test(\"^20[0-9]{2}-[0-9]{2}-[0-9]{2}T\")" true -- || exit 1
     for b in "onboarded" "onboarded Build" "onboarded -x" "onboarded a=b" "onboarded $(seq -f r%g -s " " 101)"; do
-      out=$(locked control $b 2>&1); rc=$?
-      [ "$rc" = 2 ] && [ "$(jq -c .onboarded.rules "$CONTROL")" = "[\"build\",\"cap\"]" ] || { echo "fail: control $b exited $rc: $out"; exit 1; }
-    done
-    locked control onboarded start cap >/dev/null && [ "$(jq -c .onboarded.rules "$CONTROL")" = "[\"build\",\"cap\",\"start\"]" ] || { echo "fail: onboarded start cap dropped rule"; exit 1; }
-    locked control onboarded $(seq -f r%g 60) >/dev/null && [ "$(jq -c "[.onboarded.rules[] | select(startswith(\"r\"))] | length" "$CONTROL")" = 60 ] || { echo "fail: onboarded 60 rules"; exit 1; }
+      ctl_row 2 text "usage: conveyor.sh control" -- $b || exit 1; done
+    ctl_row 0 .onboarded.rules "[\"build\",\"cap\",\"start\"]" -- onboarded start cap || exit 1
+    ctl_row 0 "[.onboarded.rules[] | select(startswith(\"r\"))] | length" 60 -- onboarded $(seq -f r%g 60) || exit 1
     jq -c ".onboarded = {at: \"x\", rules: \"build\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"
-    ! control >/dev/null 2>&1 || { echo "fail: non-list onboarded.rules was read"; exit 1; }
+    ctl_row 1 text "not a whole control record" -- || exit 1
     rm "$CONTROL"
-    locked control atonce 3 >/dev/null && [ "$(jq .suiteAtOnce "$CONTROL")" = 3 ] || { echo "fail: atonce 3"; exit 1; }
-    for v in 0 -1 1.5 two 1000 ""; do
-      out=$(locked control atonce "$v" 2>&1); rc=$?
-      [ "$rc" = 2 ] && [[ $out == *"is not a whole number from 1"* ]] && [ "$(jq .suiteAtOnce "$CONTROL")" = 3 ] || { echo "fail: atonce $v exited $rc: $out"; exit 1; }
-    done
-    locked control suite-mode parallel >/dev/null && [ "$(jq -r .suiteMode "$CONTROL")" = parallel ] || { echo "fail: suite-mode parallel"; exit 1; }
-    for v in mixed Parallel "" "serial parallel"; do
-      out=$(locked control suite-mode "$v" 2>&1); rc=$?
-      [ "$rc" = 2 ] && [ "$(jq -r .suiteMode "$CONTROL")" = parallel ] || { echo "fail: suite-mode $v exited $rc: $out"; exit 1; }
-    done
-    out=$(locked control suite-mode 2>&1); rc=$?; [ "$rc" = 2 ] || { echo "fail: suite-mode no arg exited $rc: $out"; exit 1; }
-    locked control suite-mode serial >/dev/null && [ "$(jq -r .suiteMode "$CONTROL")" = serial ] || { echo "fail: suite-mode serial"; exit 1; }'
-  [ "$RC" = 0 ] || fail "shell mutation batch failed (exit $RC): $(cat "$T/$CASE/run.out")"
+    ctl_row 0 .suiteAtOnce 3 -- atonce 3 || exit 1
+    for v in 0 -1 1.5 two 1000 ""; do ctl_row 2 text "is not a whole number from 1" -- atonce "$v" || exit 1; done
+    ctl_row 0 .suiteMode "\"parallel\"" -- suite-mode parallel || exit 1
+    for v in mixed Parallel "" "serial parallel"; do ctl_row 2 text "is not serial or parallel" -- suite-mode "$v" || exit 1; done
+    ctl_row 2 text "usage: conveyor.sh control" -- suite-mode || exit 1
+    ctl_row 0 .suiteMode "\"serial\"" -- suite-mode serial' || fail "shell mutation batch failed"
 }
 # `control suite-machine` (lib/suitehost.sh, #1274): real CLI dispatch + grouped fx_in batch for ssh, devbox, setupAt
 # preservation/Undo and named --box rules. Bugs caught: wrong default folder/size/tag/idleStop; option-injection target
 # or size/box written; refusal mutating record; saving same size or same --box dropping setupAt; new size or other box
 # keeping prior setupAt; devbox keeping prior --box.
 t_controlsuitemachine() {
-  setup '[]'; C=$ST/control.json; local out rc=0
+  setup '[]'; C=$ST/control.json
   loop control suite-machine ssh tester@box.example.com >/dev/null && [ "$(jq -c .suiteMachine "$C")" = '{"kind":"ssh","target":"tester@box.example.com","dir":"~/conveyor-suite"}' ] \
     || fail "CLI suite-machine ssh did not write ~/conveyor-suite: $(jq -c .suiteMachine "$C")"
-  out=$(loop control suite-machine ssh -oProxyCommand=x 2>&1) || rc=$?
-  [ "$rc" = 2 ] && [ "$(jq -c .suiteMachine "$C")" = '{"kind":"ssh","target":"tester@box.example.com","dir":"~/conveyor-suite"}' ] \
-    || fail "CLI suite-machine ssh -oProxyCommand=x exited $rc or changed record: $out"
-  # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'locked control suite-machine ssh box --dir /srv/suite >/dev/null && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"ssh\",\"target\":\"box\",\"dir\":\"/srv/suite\"}" ] || { echo "fail: ssh --dir"; exit 1; }
-    for a in "ssh box --dir rel/path" "ssh" "ssh box --dir" "box" "local x"; do
-      out=$(locked control suite-machine $a 2>&1); rc=$?
-      [ "$rc" = 2 ] && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"ssh\",\"target\":\"box\",\"dir\":\"/srv/suite\"}" ] || { echo "fail: suite-machine $a ($rc): $out"; exit 1; }
-    done
-    locked control suite-machine devbox >/dev/null && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"devbox\",\"size\":\"4x8\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\"}" ] || { echo "fail: devbox default"; exit 1; }
-    locked control suite-machine devbox --size 8x16 >/dev/null && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"devbox\",\"size\":\"8x16\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\"}" ] || { echo "fail: devbox 8x16"; exit 1; }
+  ctl_in 'ctl_row 2 text "conveyor:" -- suite-machine ssh -oProxyCommand=x || exit 1
+    ctl_row 0 .suiteMachine "{\"kind\":\"ssh\",\"target\":\"box\",\"dir\":\"/srv/suite\"}" -- suite-machine ssh box --dir /srv/suite || exit 1
+    ctl_row 2 text "is not ~, a folder under ~/ or a full path" -- suite-machine ssh box --dir rel/path || exit 1
+    for a in "ssh" "ssh box --dir" "box" "local x"; do
+      ctl_row 2 text "usage: conveyor.sh control" -- suite-machine $a || exit 1; done
+    ctl_row 0 .suiteMachine "{\"kind\":\"devbox\",\"size\":\"4x8\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\"}" -- suite-machine devbox || exit 1
+    ctl_row 0 .suiteMachine "{\"kind\":\"devbox\",\"size\":\"8x16\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\"}" -- suite-machine devbox --size 8x16 || exit 1
     jq -c ".suiteMachine.setupAt = \"2026-11-20T15:04:00Z\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"
-    locked control suite-machine devbox --size 8x16 >/dev/null && [ "$(jq -r .suiteMachine.setupAt "$CONTROL")" = 2026-11-20T15:04:00Z ] || { echo "fail: same size dropped setupAt"; exit 1; }
-    locked control suite-machine devbox --size 4x8 >/dev/null && [ "$(jq -c ".suiteMachine | has(\"setupAt\")" "$CONTROL")" = false ] || { echo "fail: new size kept setupAt"; exit 1; }
-    locked control suite-machine local >/dev/null
-    locked control suite-machine devbox --size 8x16 --setup-at 2026-11-20T15:04:00Z >/dev/null && [ "$(jq -c ".suiteMachine | [.size, .setupAt]" "$CONTROL")" = "[\"8x16\",\"2026-11-20T15:04:00Z\"]" ] || { echo "fail: --setup-at from local"; exit 1; }
-    out=$(locked control suite-machine devbox --size 8x16 --setup-at yesterday 2>&1); rc=$?
-    [ "$rc" = 2 ] && [ "$(jq -r .suiteMachine.setupAt "$CONTROL")" = 2026-11-20T15:04:00Z ] || { echo "fail: bad --setup-at ($rc): $out"; exit 1; }
-    locked control suite-machine local >/dev/null && locked control suite-machine devbox --size 8x16 >/dev/null || { echo "fail: reset to 8x16"; exit 1; }
-    for a in "devbox --size" "devbox --size -oX" "devbox --size a/b" "devbox 4x8" "devbox --size 4x8 x" "devbox --setup-at 2026-11-20T15:04:00Z" "devbox --dir ~" "devbox --box" "devbox --box -oX" "devbox --box a/b"; do
-      out=$(locked control suite-machine $a 2>&1); rc=$?
-      [ "$rc" = 2 ] && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"devbox\",\"size\":\"8x16\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\"}" ] || { echo "fail: suite-machine $a ($rc): $out"; exit 1; }
-    done
-    locked control suite-machine devbox --box hand-made >/dev/null && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"devbox\",\"size\":\"4x8\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\",\"box\":\"hand-made\"}" ] || { echo "fail: --box hand-made"; exit 1; }
-    locked control suite-machine devbox --size 4x8 --box hand-made --setup-at 2026-11-20T15:04:00Z >/dev/null || { echo "fail: --box --setup-at"; exit 1; }
-    locked control suite-machine devbox --box hand-made >/dev/null && [ "$(jq -r .suiteMachine.setupAt "$CONTROL")" = 2026-11-20T15:04:00Z ] || { echo "fail: same --box dropped setupAt"; exit 1; }
-    locked control suite-machine devbox --size 8x16 --box hand-made >/dev/null && [ "$(jq -r .suiteMachine.setupAt "$CONTROL")" = 2026-11-20T15:04:00Z ] || { echo "fail: new size with same --box dropped setupAt"; exit 1; }
-    locked control suite-machine devbox --box other >/dev/null && [ "$(jq -c ".suiteMachine | has(\"setupAt\")" "$CONTROL")" = false ] || { echo "fail: other --box kept setupAt"; exit 1; }
-    locked control suite-machine devbox >/dev/null && [ "$(jq -c ".suiteMachine | has(\"box\")" "$CONTROL")" = false ] || { echo "fail: devbox kept prior --box"; exit 1; }
-    locked control suite-machine local >/dev/null && [ "$(jq -c .suiteMachine "$CONTROL")" = "{\"kind\":\"local\"}" ] || { echo "fail: local"; exit 1; }'
-  [ "$RC" = 0 ] || fail "suite-machine batch failed (exit $RC): $(cat "$T/$CASE/run.out")"
+    ctl_row 0 .suiteMachine.setupAt "\"2026-11-20T15:04:00Z\"" -- suite-machine devbox --size 8x16 || exit 1
+    ctl_row 0 ".suiteMachine | has(\"setupAt\")" false -- suite-machine devbox --size 4x8 || exit 1
+    ctl_row 0 .suiteMachine "{\"kind\":\"local\"}" -- suite-machine local || exit 1
+    ctl_row 0 ".suiteMachine | [.size, .setupAt]" "[\"8x16\",\"2026-11-20T15:04:00Z\"]" -- suite-machine devbox --size 8x16 --setup-at 2026-11-20T15:04:00Z || exit 1
+    ctl_row 2 text "conveyor:" -- suite-machine devbox --size 8x16 --setup-at yesterday || exit 1
+    ctl_row 0 .suiteMachine "{\"kind\":\"local\"}" -- suite-machine local && ctl_row 0 .suiteMachine.size "\"8x16\"" -- suite-machine devbox --size 8x16 || exit 1
+    for a in "devbox --size" "devbox 4x8" "devbox --size 4x8 x" "devbox --setup-at 2026-11-20T15:04:00Z" "devbox --dir ~" "devbox --box"; do
+      ctl_row 2 text "usage: conveyor.sh control" -- suite-machine $a || exit 1; done
+    for a in "devbox --size -oX" "devbox --size a/b"; do ctl_row 2 text "is not a devbox size" -- suite-machine $a || exit 1; done
+    for a in "devbox --box -oX" "devbox --box a/b"; do ctl_row 2 text "is not a devbox name" -- suite-machine $a || exit 1; done
+    ctl_row 0 .suiteMachine "{\"kind\":\"devbox\",\"size\":\"4x8\",\"tag\":\"conveyor-suite-main\",\"idleStop\":\"15m\",\"box\":\"hand-made\"}" -- suite-machine devbox --box hand-made || exit 1
+    ctl_row 0 .suiteMachine.setupAt "\"2026-11-20T15:04:00Z\"" -- suite-machine devbox --size 4x8 --box hand-made --setup-at 2026-11-20T15:04:00Z || exit 1
+    ctl_row 0 .suiteMachine.setupAt "\"2026-11-20T15:04:00Z\"" -- suite-machine devbox --box hand-made || exit 1
+    ctl_row 0 .suiteMachine.setupAt "\"2026-11-20T15:04:00Z\"" -- suite-machine devbox --size 8x16 --box hand-made || exit 1
+    ctl_row 0 ".suiteMachine | has(\"setupAt\")" false -- suite-machine devbox --box other || exit 1
+    ctl_row 0 ".suiteMachine | has(\"box\")" false -- suite-machine devbox || exit 1
+    ctl_row 0 .suiteMachine "{\"kind\":\"local\"}" -- suite-machine local' || fail "suite-machine batch failed"
 }
 # Bug (issue 1333): a hold sent the running loop nothing, so the loop took the new record only once its turn's timer
 # ended. A hold wakes (URG) the process loop.json names, and only while loop.json's start time is that process's: a
@@ -485,33 +477,24 @@ t_controlreleasesplit() {
     spl 9 c2-9 '{"verdict":"kept"}'; } > "$ST/cards.jsonl"
   mkdir -p "$ST/archive" && spl 8 c1-8 '{"verdict":"split","filed":[101,102]}' > "$ST/archive/ended.jsonl" || fail "the ended list"
   local before err rc=0
-  # Real CLI: release with no eligible items (#5), normal release (#6), mixed release with umbrella (#9 #8), empty order.
+  # Real CLI: release with no eligible items (#5) and empty order refusal.
   before=$(cat "$C"); err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 0 ] && [ "$err" = 'conveyor: #5 is not held in this record, so nothing changed; foreman status says what holds it' ] \
     && [ "$(jq -c .held "$C")" = "$(jq -c .held <<<"$before")" ] || fail "CLI release 5 (not held) exited $rc: $err"
-  err=$(loop control release 6 2>&1 >/dev/null) || fail "CLI release 6 failed: $err"
-  [ -z "$err" ] && [ "$(jq -c .held "$C")" = '[7,8,9]' ] || fail "CLI release 6 stderr='$err' held=$(jq -c .held "$C")"
-  before=$(cat "$C"); rc=0; err=$(loop control release 9 8 2>&1 >/dev/null) || rc=$?
-  [ "$rc" = 2 ] && [ "$err" = "conveyor: #8 is the umbrella of the split of card c1-8: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" ] \
-    && [ "$(cat "$C")" = "$before" ] || fail "CLI mixed release 9 8 exited $rc or changed record: $err"
   rc=0; err=$(loop control order 2>&1) || rc=$?
   [ "$rc" != 0 ] && [ "$(jq -c .order "$C")" = '[5,6]' ] || fail "CLI control order (no numbers) exited $rc, order $(jq -c .order "$C"): $err"
-  # Grouped fx_in batch for order replacement, single-umbrella refusal, kept/engine releases and malformed split refusal.
-  # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in '. "$HERE/lib/testcardact.sh" || exit 3
-    locked control order 7 >/dev/null && [ "$(jq -c .order "$CONTROL")" = "[7]" ] || { echo "fail: order 7"; exit 1; }
-    before=$(cat "$CONTROL"); rc=0; err=$(locked control release 8 2>&1 >/dev/null) || rc=$?
-    [ "$rc" = 2 ] && [ "$err" = "conveyor: #8 is the umbrella of the split of card c1-8: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" ] \
-      && [ "$(cat "$CONTROL")" = "$before" ] || { echo "fail: release 8 ($rc): $err"; exit 1; }
-    err=$(locked control release 9 2>&1 >/dev/null) || { echo "fail: release 9: $err"; exit 1; }
-    [ -z "$err" ] || { echo "fail: release 9 printed stderr: $err"; exit 1; }
-    CONVEYOR_RELEASEBY=closed locked control release 8 >/dev/null || { echo "fail: engine release 8"; exit 1; }
-    [ "$(jq -c .held "$CONTROL")" = "[7]" ] || { echo "fail: held after 9 and engine 8: $(jq -c .held "$CONTROL")"; exit 1; }
+  # Grouped ctl_in batch for normal/mixed/single/kept/engine/malformed-split releases and order replacement.
+  ctl_in "$(declare -f spl)"'
+    u="conveyor: #8 is the umbrella of the split of card c1-8: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed"
+    ctl_row 0 .held "[7,8,9]" -- release 6 && [ -z "$CTL_ERR" ] || { echo "fail: release 6 stderr=$CTL_ERR"; exit 1; }
+    ctl_row 2 text "$u" -- release 9 8 && [ "$CTL_ERR" = "$u" ] || exit 1
+    ctl_row 0 .order "[7]" -- order 7 || exit 1
+    ctl_row 2 text "$u" -- release 8 && [ "$CTL_ERR" = "$u" ] || exit 1
+    ctl_row 0 .held "[7,8]" -- release 9 && [ -z "$CTL_ERR" ] || { echo "fail: release 9 stderr=$CTL_ERR"; exit 1; }
+    CONVEYOR_RELEASEBY=closed ctl_row 0 .held "[7]" -- release 8 || exit 1
     spl 7 c3-7 "{\"verdict\":\"split\",\"cards\":\"c3-7-s1\"}" >> "$STATE"
-    before=$(cat "$CONTROL"); rc=0; err=$(locked control release 7 2>&1 >/dev/null) || rc=$?
-    [ "$rc" = 1 ] && [ "$err" = "conveyor: the split line of card c3-7 at 2026-11-01T00:00:07Z for #7 is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed" ] \
-      && [ "$(cat "$CONTROL")" = "$before" ] && [ "$(jq -c .held "$CONTROL")" = "[7]" ] || { echo "fail: bad split release 7 ($rc): $err"; exit 1; }'
-  [ "$RC" = 0 ] || fail "release/order split batch failed (exit $RC): $(cat "$T/$CASE/run.out")"
+    m="conveyor: the split line of card c3-7 at 2026-11-01T00:00:07Z for #7 is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed"
+    ctl_row 1 text "$m" -- release 7 && [ "$CTL_ERR" = "$m" ]' || fail "release/order split batch failed"
 }
 # Bug: `control` with no action (the Foreman's read of the held list, foreman/flaky-fresh.sh, 10 s) waited for the lock
 # that `control start held` holds while GitHub answers, so the read timed out and released #5 was said held. Here
@@ -560,25 +543,13 @@ t_controlreleaseshut() {
     || fail "retried.jsonl did not receive shut cards of #4 and #5: $(cat "$ST/retried.jsonl")"
   [ "$(loopstdb pick --dry --issues "$STUB/issues.json" --state "$ST")" = 4 ] \
     || fail "pick --dry did not pick #4 after releasing its shut card: $(loopstdb pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1)"
-  # Blocked (#6), landed (#7), already-fixed (#8), open (#9) and mixed shut+blocked (#12) stay intact.
-  out=$(loop control release 6 7 8 9 12 2>"$STUB/rel2.err") || fail "control release 6 7 8 9 12 failed: $(cat "$STUB/rel2.err")"
-  [ "$out" = 'conveyor: control release 6 7 8 9 12: saved' ] && [ -z "$(cat "$STUB/rel2.err")" ] \
-    || fail "non-shut release stdout='$out' stderr='$(cat "$STUB/rel2.err")'"
-  [ "$(jq -rs '[.[] | select(.issue | IN(6,7,8,9,12))] | length' "$ST/retried.jsonl")" = 0 ] \
-    || fail "non-shut cards were moved to retried.jsonl: $(cat "$ST/retried.jsonl")"
-  [ "$(jq -cs '[.[] | select(.issue | IN(6,7,8,9,12)) | .issue] | unique' "$ST/cards.jsonl")" = '[6,7,8,9,12]' ] \
-    || fail "non-shut cards were removed from cards.jsonl"
-  # Unheld #10 and engine-released #11 stay in cards.jsonl; CONVEYOR_UNLABELED=1 on #10 gives it back.
-  out=$(loop control release 10 2>"$STUB/rel3.err") || fail "control release 10 failed"
-  [[ $(cat "$STUB/rel3.err") == *"#10 is not held"* ]] && [ "$(jq -rs '[.[] | select(.issue == 10)] | length' "$ST/retried.jsonl")" = 0 ] \
-    || fail "unheld #10 moved to retried.jsonl or missed warning"
-  out=$(CONVEYOR_RELEASEBY=engine loop control release 11 2>"$STUB/rel4.err") || fail "engine release 11 failed"
-  [ "$(jq -rs '[.[] | select(.issue == 11)] | length' "$ST/retried.jsonl")" = 0 ] && [ "$(jq -rs '[.[] | select(.issue == 11)] | length' "$ST/cards.jsonl")" = 2 ] \
-    || fail "CONVEYOR_RELEASEBY=engine moved #11 shut card"
-  out=$(CONVEYOR_UNLABELED=1 loop control release 10 2>"$STUB/rel5.err") || fail "CONVEYOR_UNLABELED=1 release 10 failed: $(cat "$STUB/rel5.err")"
-  [ "$out" = 'conveyor: control release 10: saved' ] && [ "$(jq -rs '[.[] | select(.issue == 10 and .step == "closed")] | length' "$ST/retried.jsonl")" = 1 ] \
-    && [ "$(jq -rs '[.[] | select(.issue == 10)] | length' "$ST/cards.jsonl")" = 0 ] \
-    || fail "CONVEYOR_UNLABELED=1 did not give back #10 shut card"
+  # Remaining release checks run in one loaded engine with caches cleared between rows.
+  ctl_in 'ctl_row 0 .held "[11]" -- release 6 7 8 9 12 && [ "$CTL_OUT" = "conveyor: control release 6 7 8 9 12: saved" ] && [ -z "$CTL_ERR" ] || { echo "fail: non-shut release out=$CTL_OUT err=$CTL_ERR"; exit 1; }
+    [ "$(jq -rs "[.[] | select(.issue | IN(6,7,8,9,12))] | length" "$ST/retried.jsonl")" = 0 ] && [ "$(jq -cs "[.[] | select(.issue | IN(6,7,8,9,12)) | .issue] | unique" "$ST/cards.jsonl")" = "[6,7,8,9,12]" ] || { echo "fail: non-shut cards moved"; exit 1; }
+    ctl_row 0 .held "[11]" -- release 10 && [[ $CTL_ERR == *"#10 is not held"* ]] && [ "$(jq -rs "[.[] | select(.issue == 10)] | length" "$ST/retried.jsonl")" = 0 ] || { echo "fail: unheld #10 err=$CTL_ERR"; exit 1; }
+    CONVEYOR_RELEASEBY=engine ctl_row 0 .held "[]" -- release 11 && [ "$(jq -rs "[.[] | select(.issue == 11)] | length" "$ST/retried.jsonl")" = 0 ] && [ "$(jq -rs "[.[] | select(.issue == 11)] | length" "$ST/cards.jsonl")" = 2 ] || { echo "fail: engine release 11 moved shut card"; exit 1; }
+    CONVEYOR_UNLABELED=1 ctl_row 0 .held "[]" -- release 10 && [ "$CTL_OUT" = "conveyor: control release 10: saved" ] && [ "$(jq -rs "[.[] | select(.issue == 10 and .step == \"closed\")] | length" "$ST/retried.jsonl")" = 1 ] && [ "$(jq -rs "[.[] | select(.issue == 10)] | length" "$ST/cards.jsonl")" = 0 ] || { echo "fail: unlabeled release 10"; exit 1; }' \
+    || fail "shut release rows failed"
   unset -f ln_
 }
 # Bug it catches: control refuses Claude 5.6 seats when the pack has no models setting.
@@ -586,14 +557,20 @@ t_controlclaude56() {
   setup "[$(issue 5 2026-01-01 P2)]"
   local c=$ST/control.json
   tune 'del(.models)'
-  loop control model claude claude-opus-5-6 high >/dev/null && loop control reviewer claude claude-sonnet-5-6 medium >/dev/null \
-    && loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
-    && loop control card 5 judge claude-sonnet-5-6 >/dev/null || fail "control refused Claude 5.6 seat: $(cat "$c" 2>&1)"
-  [ "$(jq -c '[.model.model,.reviewer.model,.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6","claude-sonnet-5-6","claude-sonnet-5-6"]' ] \
-    || fail "control stored wrong Claude 5.6 seats: $(cat "$c")"
+  # commands/control.sh does not call names(), so load its libs once directly (engine_once calls names(), which rejects missing .models).
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+    if zyg_ok; then eval "$(zyg_stdb)"; else unset CONVEYOR_STDB_SOCK; fi
+    . "$SRC/conveyor.sh" state-dir >/dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/control.sh")" || exit 9
+    ctl_row 0 .model.model "\"claude-opus-5-6\"" -- model claude claude-opus-5-6 high &&
+      ctl_row 0 .reviewer.model "\"claude-sonnet-5-6\"" -- reviewer claude claude-sonnet-5-6 medium &&
+      ctl_row 0 ".cards[\"5\"].builder.model" "\"claude-opus-5-6\"" -- card 5 builder claude-opus-5-6 high &&
+      ctl_row 0 ".cards[\"5\"].reviewer.model" "\"claude-sonnet-5-6\"" -- card 5 reviewer claude-sonnet-5-6 medium &&
+      ctl_row 0 ".cards[\"5\"].judge.model" "\"claude-sonnet-5-6\"" -- card 5 judge claude-sonnet-5-6 ) \
+    || fail "control refused or stored wrong Claude 5.6 seat: $(cat "$c" 2>&1)"
   tune --slurpfile repo "$SRC/../.conveyor/project.json" '.models = ($repo[0].models // {})'
-  loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
-    && loop control card 5 judge claude-opus-5-6 medium >/dev/null || fail "repo project.json refused Claude 5.6 seat: $(cat "$c" 2>&1)"
-  [ "$(jq -c '[.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6"]' ] \
-    || fail "repo project.json stored wrong seats: $(cat "$c")"
+  loop control card 5 builder claude-opus-5-6 high >/dev/null && [ "$(jq -r '.cards["5"].builder.model' "$c")" = claude-opus-5-6 ] \
+    || fail "repo project.json refused CLI card 5 builder claude-opus-5-6: $(cat "$c" 2>&1)"
+  ctl_in 'ctl_row 0 ".cards[\"5\"].reviewer.model" "\"claude-sonnet-5-6\"" -- card 5 reviewer claude-sonnet-5-6 medium &&
+    ctl_row 0 ".cards[\"5\"].judge.model" "\"claude-opus-5-6\"" -- card 5 judge claude-opus-5-6 medium' \
+    || fail "repo project.json refused or stored wrong Claude 5.6 seat: $(cat "$c" 2>&1)"
 }

@@ -265,7 +265,7 @@
   const depNumbers = (text) => Array.from(new Set((String(text).match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
   window.DASH_APP.depNumbers = depNumbers;
   // repo: the project it is sent to, else the one on screen (send).
-  function depend(item, how, ns, repo) {
+  function depend(item, how, ns, repo, opts) {
     const t = ns.map((n) => `#${n}`).join(', ');
     return send('depends', [String(item.issue), how].concat(ns.map(String)), (at) => {
       const prev = S.depSaid.get(item.issue);
@@ -278,7 +278,7 @@
       const adds = pendingAdds.size > 0;
       S.depSaid.set(item.issue, { text: how === 'add' ? `Now waits on ${t}.` : `No longer depends on ${t}.`, at, adds, ops });
       S.dep = null; S.depText = '';
-    }, repo);
+    }, repo, undefined, undefined, undefined, opts);
   }
   // A link that opens the Rules tab, where a rule that skips an issue is changed.
   function rulesLink() {

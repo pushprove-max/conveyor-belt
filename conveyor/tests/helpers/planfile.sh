@@ -238,3 +238,70 @@ pf_nowrite() {
   [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/subs" ] && [ ! -e "$ST/plans/$PFID/filing" ] || fail "$1 wrote to GitHub or kept a filing: $(cat "$STUB/filed" "$STUB/subs" 2>/dev/null)"
 }
 pf_journal() { jq -c "$1" "$ST/plans/$PFID/filing/journal.json" 2>/dev/null; } # <jq filter>: of the filing journal
+# (<label> <commands> --)...: in one fx_in engine load, snapshot $R and $STUB once, then run each row in a subshell on
+# its own copy ($ROW) with MAIN/ST/STUB/CALLED and every mutable scalar $ST-derived global repointed to that copy.
+# Runs every row and fails naming each failing row's label and output.
+pf_stage_rows() {
+  local label code q rows=0
+  local -a vars=(PFID PFB1 PFB2 PFB3 PFB3N)
+  # shellcheck disable=SC2016 # expanded in fx_in
+  local cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" || exit 9
+_pf_rebind() {
+  local _nm=$1 _ns=$2 _nc=$3 _os=$4 _new_st=$1/conveyor/state _v _val _decl
+  export MAIN=$_nm CONVEYOR_MAIN=$_nm CALLED=$_nm STUB=$_ns CARDS=$_nc CONVEYOR_CARDS=$_nc
+  PACK=$_nm/.conveyor/project.json ST=$_new_st
+  CTL_K=() NAMED_CTL=""
+  for _v in $(compgen -v); do
+    case $_v in
+      _nm|_ns|_nc|_os|_new_st|_v|_val|_decl|MAIN|CONVEYOR_MAIN|CALLED|STUB|CARDS|CONVEYOR_CARDS|PACK|ST) continue ;;
+    esac
+    _decl=$(declare -p "$_v" 2>/dev/null) || continue
+    case $_decl in
+      "declare -"[rAa]*|"declare -"[[:alpha:]]*"r"*|"declare -n"*) continue ;;
+      "declare -- "*|"declare -x "*) ;;
+      *) continue ;;
+    esac
+    _val=${!_v}
+    case $_val in
+      "$_os"|"$_os"/*) printf -v "$_v" "%s" "$_new_st${_val#"$_os"}" ;;
+    esac
+  done
+}
+_pf_base=$T/$CASE/rows-base _pf_orig_main=$MAIN _pf_orig_st=$ST _pf_fail=0
+[ "$_pf_orig_st" = "$_pf_orig_main/conveyor/state" ] || { echo "pf_stage_rows: unexpected state dir $_pf_orig_st"; exit 9; }
+[ ! -e "$_pf_base" ] || { chmod -R u+w "$_pf_base" && rm -rf "$_pf_base"; } || exit 9
+mkdir -p "$_pf_base" && cp -a "$R" "$_pf_base/main" && cp -a "$STUB" "$_pf_base/stub" || exit 9
+_pf_row() {
+  local _i=$1 _label=$2 _code=$3 _out _rc=0 _row
+  _row=$_pf_base/r$_i
+  _out=$( (
+    mkdir -p "$_row" && cp -a "$_pf_base/main" "$_row/main" && cp -a "$_pf_base/stub" "$_row/stub" || exit 9
+    ROW=$_row
+    _pf_rebind "$_row/main" "$_row/stub" "$_row/cards" "$_pf_orig_st" || exit 9
+    cd "$MAIN" || exit 9
+    eval "$_code"
+  ) 2>&1 ) || _rc=$?
+  if [ "$_rc" != 0 ]; then
+    printf "row [%s]: exit %s: %s\n" "$_label" "$_rc" "$_out"
+    _pf_fail=1
+  fi
+}'
+  for q in "${vars[@]}"; do
+    [ -z "${!q+x}" ] || { printf -v label '\n%s=%q' "$q" "${!q}"; cmd+=$label; }
+  done
+  while [ $# -gt 0 ]; do
+    [ $# -ge 3 ] || fail "pf_stage_rows: row needs <label> <commands> --"
+    label=$1; code=$2
+    [ -n "$label" ] || fail "pf_stage_rows: row label cannot be empty"
+    [ -n "$code" ] || fail "pf_stage_rows: row [$label]: commands cannot be empty"
+    [ "$3" = -- ] || fail "pf_stage_rows: row [$label]: missing closing --"
+    shift 3
+    rows=$((rows + 1))
+    printf -v q '\n_pf_row %q %q %q' "$rows" "$label" "$code"
+    cmd+=$q
+  done
+  [ "$rows" -gt 0 ] || fail "pf_stage_rows needs at least one row"
+  cmd+=$'\n[ "$_pf_fail" = 0 ]'
+  fx_in "$cmd"
+  [ "$RC" = 0 ] || fail "stage row check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

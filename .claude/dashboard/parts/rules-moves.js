@@ -316,6 +316,7 @@
     if (b) { b.textContent = undoLabel(skips); b.classList.add('board-danger'); b.dataset.armed = key; }
     return Promise.resolve(false);
   }
+  let FB_LAST_GO = null;
   // A change that costs money or time ('spend') or cannot be undone ('final') acts on a second click within ARM_MS: the
   // first turns the button to `ask` (its consequence, for a final one). key names it apart from every other.
   function guarded(key, tier, text, ask, act, label, go) {
@@ -323,7 +324,8 @@
     const b = button(on ? ask : text, tier === 'final' ? 'btn-final' : 'btn-cost', act, on ? ask : label, () => {
       if (S.armed !== key) { arm(key); return; }
       S.armed = null;
-      go();
+      FB_LAST_GO = go;
+      try { go(); } finally { FB_LAST_GO = null; }
     });
     b.dataset.guard = tier;
     b.setAttribute('aria-pressed', String(on));
@@ -677,7 +679,7 @@
   const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows, here and in the Presets editor (rules-presets.js)
   const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
     ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
-    ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts', [50, 100, 200, 500, 1000]]];
+    ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day across all of Conveyor\'s costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions); at 90% no new card starts', [50, 100, 200, 500, 1000]]];
   // The controls of the dollar limit key, usd pressed (null: none), its Other open by id: [the choices, then with Other
   // open its field and Set and the note]. put(n) sends or sets n (0: off), and gives back (or resolves to) whether it
   // was taken: Set closes Other only then. drafts: where Other is kept open, by id (the Presets editor's own, so its
@@ -748,6 +750,217 @@
       el.append(line);
     });
   }
+  // ---- shared inline action feedback helper for Rules (ACT_FEEDBACK, parts/act-feedback.js) ----
+  const FB_ACTIVE = new Map();  // key -> { find(root), repo, where }
+  const escAttr = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const FB_VERBS = [
+    [/^(preset-apply|preset-change-)/, ['Applying', 'Applied']],
+    [/^preset-putback/, ['Restoring', 'Restored']],
+    [/^preset-delete/, ['Deleting', 'Deleted']],
+    [/^preset-export/, ['Exporting', 'Exported']],
+    [/^preset-import/, ['Importing', 'Imported']],
+    [/^(area-off|judge-kind-add|dep-add|lanes-add)$/, ['Adding', 'Added']],
+    [/^(area-on|judge-kind-remove|dep-remove|price-remove|price-fast-remove|price-unalias|price-oc-unalias)$/, ['Removing', 'Removed']],
+    [/^(cap-off|split-.*-default|price-reset|price-fast-reset|price-oc-back)$/, ['Resetting', 'Reset']],
+    [/^quiet-off$/, ['Turning off', 'Turned off']],
+    [/^force$/, ['Queueing', 'Queued']],
+    [/^suite-check$/, ['Checking', 'Checked']],
+    [/^suite-use-local$/, ['Switching', 'Switched']],
+    [/^suite-wf-merge$/, ['Merging', 'Merged']],
+    [/^spine-save$/, ['Saving', 'Saved']],
+    [/^(.*-save|quiet-save|price-save|price-add-save|pick-save|preset-save.*|suite-ssh-use|usd-set-.*|reviewsm(ax|in)-set|price-this|preset-overwrite)$/, ['Saving', 'Saved']],
+  ];
+  function fbVerbs(act, text) {
+    if (act === 'onboard-next') return String(text || '').trim() === 'Finish' ? ['Finishing', 'Finished'] : ['Saving', 'Saved'];
+    const hit = FB_VERBS.find(([re]) => re.test(act));
+    return hit ? hit[1] : ['Saving', 'Saved'];
+  }
+  function fbCapture(e) {
+    const t = e && e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    if (e.type === 'keydown' && e.key !== 'Enter') return;
+    S.fbTarget = t;
+  }
+  function fbScope(el, where) {
+    const parts = [where];
+    const find = (sel, attr) => {
+      const n = el.closest(sel);
+      return n ? [n, n.dataset[attr]] : null;
+    };
+    const row = find('.rules-row[data-rule]', 'rule');
+    const seat = find('.rules-price-seat[data-seat]', 'seat');
+    const model = find('[data-model]', 'model');
+    const preCard = find('.pre-card[data-preset]', 'preset');
+    const preDetail = find('.pre-detail[data-preset]', 'preset');
+    const preset = preCard || preDetail || find('[data-preset]', 'preset');
+    const presetSel = preCard ? '.pre-card' : preDetail ? '.pre-detail' : '';
+    const issue = find('[data-issue]', 'issue');
+    const mrepo = find('tr[data-repo]', 'repo');
+    const filters = [];
+    let rootEl = null;
+    if (row && row[1]) { parts.push(`rule:${row[1]}`); filters.push(`[data-rule="${escAttr(row[1])}"]`); rootEl = row[0]; }
+    if (seat && seat[1]) { parts.push(`seat:${seat[1]}`); filters.push(`.rules-price-seat[data-seat="${escAttr(seat[1])}"]`); rootEl = seat[0]; }
+    if (model && model[1]) { parts.push(`model:${model[1]}`); filters.push(`[data-model="${escAttr(model[1])}"]`); rootEl = model[0]; }
+    if (preset && preset[1]) { parts.push(`preset:${preset[1]}${presetSel ? `:${presetSel.slice(1)}` : ''}`); filters.push(`${presetSel}[data-preset="${escAttr(preset[1])}"]`); rootEl = preset[0]; }
+    if (issue && issue[1]) { parts.push(`issue:${issue[1]}`); filters.push(`[data-issue="${escAttr(issue[1])}"]`); rootEl = issue[0]; }
+    if (mrepo && mrepo[1]) { parts.push(`mrepo:${mrepo[1]}`); filters.push(`tr[data-repo="${escAttr(mrepo[1])}"]`); rootEl = mrepo[0]; }
+    return {
+      key: parts.join(':'),
+      rootEl,
+      rootOf: (root) => {
+        let cur = root;
+        for (const f of filters) {
+          const next = cur && cur.matches?.(f) ? cur : cur && cur.querySelector ? cur.querySelector(f) : null;
+          if (!next) return null;
+          cur = next;
+        }
+        return cur;
+      },
+    };
+  }
+  function fbMeta(raw, repo, where) {
+    if (!raw || typeof raw.closest !== 'function' || !repo) return null;
+    if (raw.closest('.rules-note [data-act="undo"], [data-act="preset-undo"], [data-act="undo-bar"]')) return null;
+    if (raw.closest('.lanes') && (raw.classList?.contains('lanes-grid') || raw.closest('.lanes-tok, .lanes-lane'))) {
+      const rEl = raw.closest('.rules-row[data-rule]');
+      const rk = rEl ? rEl.dataset.rule : 'lanes';
+      const grid = raw.closest('.lanes').querySelector('.lanes-grid');
+      if (!grid) return null;
+      return {
+        el: grid,
+        key: `rules:${repo}:${where}:rule:${rk}:lanes-grid`,
+        inline: true, running: 'Saving', done: 'Saved',
+        find: (root) => root.querySelector(`.rules-row[data-rule="${escAttr(rk)}"] .lanes-grid`),
+      };
+    }
+    const segEl = raw.closest('.rules-seg');
+    if (segEl) {
+      const lbl = segEl.getAttribute('aria-label') || '', sc = fbScope(segEl, where);
+      const sel = `.rules-seg${lbl ? `[aria-label="${escAttr(lbl)}"]` : ''}`;
+      const segs = sc.rootEl ? Array.from(sc.rootEl.querySelectorAll(sel)) : [];
+      const idx = Math.max(0, segs.indexOf(segEl));
+      return {
+        el: segEl,
+        key: `rules:${repo}:${sc.key}:seg:${lbl}${idx ? `:${idx}` : ''}`,
+        inline: true, running: 'Saving', done: 'Saved',
+        find: (root) => {
+          const host = sc.rootOf(root);
+          return host ? host.querySelectorAll(sel)[idx] || null : null;
+        },
+      };
+    }
+    const stepEl = raw.closest('.board-stepper');
+    if (stepEl) {
+      const sc = fbScope(stepEl, where), bAct = stepEl.querySelector('button[data-act]')?.dataset.act || '';
+      return {
+        el: stepEl,
+        key: `rules:${repo}:${sc.key}:stepper:${bAct}`,
+        inline: true, running: 'Saving', done: 'Saved',
+        find: (root) => {
+          const host = sc.rootOf(root);
+          if (!host) return null;
+          const all = Array.from(host.querySelectorAll('.board-stepper'));
+          return bAct ? all.find((x) => x.querySelector(`button[data-act="${escAttr(bAct)}"]`)) || null : all[0] || null;
+        },
+      };
+    }
+    const selEl = raw.closest('select');
+    if (selEl) {
+      const act = selEl.dataset.act || '', sc = fbScope(selEl, where);
+      return {
+        el: selEl,
+        key: `rules:${repo}:${sc.key}:select:${act}`,
+        inline: true, running: 'Saving', done: 'Saved',
+        find: (root) => {
+          const host = sc.rootOf(root);
+          return host && host.querySelector(act ? `select[data-act="${escAttr(act)}"]` : 'select');
+        },
+      };
+    }
+    let btn = raw.closest('button');
+    if (!btn && raw.matches?.('input')) {
+      const add = raw.closest('.rules-add');
+      if (add) btn = add.querySelector('button[data-act]:not([data-act*="zone"])');
+    }
+    if (!btn || !btn.dataset.act) return null;
+    const act = btn.dataset.act, sc = fbScope(btn, where);
+    const byLabel = /^(area-on|judge-kind-remove|dep-remove)$/.test(act) ? (btn.getAttribute('aria-label') || '') : '';
+    const [running, done] = fbVerbs(act, btn.textContent);
+    return {
+      el: btn,
+      key: `rules:${repo}:${sc.key}:btn:${act}${byLabel ? `:${byLabel}` : ''}`,
+      inline: act === 'onboard-next', running, done,
+      find: (root) => {
+        const host = sc.rootOf(root);
+        if (!host) return null;
+        const q = `button[data-act="${escAttr(act)}"]${byLabel ? `[aria-label="${escAttr(byLabel)}"]` : ''}`;
+        return host.querySelector(q);
+      },
+    };
+  }
+  const fbPage = (where) => (where === 'rules-presets' ? 'Presets' : where === 'rules-prices' ? 'Model prices' : where === 'rules-issues' ? 'All Open Issues' : where === 'rules-produce' ? 'Queue forecast' : 'Rules');
+  const fbDest = () => (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'rules';
+  function fbStart(repo, where, raw) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    const viewRepo = S.d?.repo;
+    if (!af || !raw || !viewRepo) return null;
+    if (repo !== viewRepo && !(where === 'rules-presets' && raw.closest?.('tr[data-repo]')?.dataset.repo === repo)) return null;
+    const meta = fbMeta(raw, viewRepo, where);
+    if (!meta || !meta.el) return null;
+    meta.el.dataset.focus = meta.key;
+    FB_ACTIVE.set(meta.key, { find: meta.find, repo: viewRepo, where });
+    const retryGo = FB_LAST_GO;
+    const onRetry = retryGo ? () => {
+      FB_LAST_GO = retryGo;
+      try { return retryGo(); } finally { FB_LAST_GO = null; }
+    } : null;
+    const ctrl = af.start({
+      key: meta.key, focus: meta.key, btn: meta.el, inline: meta.inline,
+      repo: viewRepo, page: fbPage(where), dest: fbDest(), sub: '',
+      running: meta.running, done: meta.done, onRetry, onDraw: () => draw(),
+    });
+    if (!ctrl) { FB_ACTIVE.delete(meta.key); return null; }
+    return { ...ctrl, key: meta.key, inline: meta.inline };
+  }
+  function fbDirect(btn, key, repo, where, running, done, onRetry, onDraw) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af) return null;
+    const live = btn && btn.isConnected ? btn : null;
+    if (live) live.dataset.focus = key;
+    return af.start({
+      key, focus: key, btn: live, inline: false, repo, page: fbPage(where), dest: fbDest(), sub: '',
+      running, done, onRetry: onRetry || null, onDraw: onDraw || (() => draw()),
+    });
+  }
+  function fbPrune() {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af) { FB_ACTIVE.clear(); return; }
+    for (const k of Array.from(FB_ACTIVE.keys())) if (!af.isActive(k)) FB_ACTIVE.delete(k);
+  }
+  function fbStamp(root, repo, where) {
+    if (!root || !repo) return;
+    fbPrune();
+    for (const [key, info] of FB_ACTIVE) {
+      if (info.repo !== repo || (where && info.where !== where)) continue;
+      const el = info.find(root);
+      if (el) el.dataset.focus = key;
+    }
+  }
+  function fbSync(root, repo, where) {
+    if (!root) return;
+    fbStamp(root, repo, where);
+    window.ACT_FEEDBACK?.sync?.(root);
+  }
+  function fbClearMatch(repo, pred) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af) { return false; }
+    let cleared = false;
+    for (const [key, info] of Array.from(FB_ACTIVE)) {
+      if (info.repo === repo && pred(key)) { af.clear(key); FB_ACTIVE.delete(key); cleared = true; }
+    }
+    return cleared;
+  }
+
   window.DASH_APP.part('rules-moves', function (shared) {
     ({ AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS } = shared);
@@ -755,6 +968,7 @@
     ['willcheck', 'p3fix', 'batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, ruleNumber, RULE_MAX, usdCtl, usdShut, text, suiteDefault };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, ruleNumber, RULE_MAX, usdCtl, usdShut, text, suiteDefault,
+      fbCapture, fbStart, fbDirect, fbStamp, fbSync, fbClearMatch };
   });
 })();

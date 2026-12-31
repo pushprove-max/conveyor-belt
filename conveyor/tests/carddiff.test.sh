@@ -26,7 +26,7 @@ t_carddiffargs() {
     [ "$rc" = 2 ] || fail "history $args exited $rc, expected 2: $out"
   done
   out=$(loop history diff c20261201T000000-demo-99 2>&1) || fail "history diff absent card failed: $out"
-  jq -e '.card == "c20261201T000000-demo-99" and .source == "none" and .files == [] and .diff == "" and .truncated == false and .totalBytes == 0' <<<"$out" >/dev/null \
+  jq -e '.card == "c20261201T000000-demo-99" and .source == "none" and .files == [] and .diff == "" and .truncated == false and .totalBytes == 0 and .patchSha == ""' <<<"$out" >/dev/null \
     || fail "history diff absent card returned unexpected JSON: $out"
 }
 
@@ -111,7 +111,9 @@ PATCH
   sha=$(git -C "$R" rev-parse HEAD)
   cdiffrec "$c" landed "{\"sha\":\"$sha\"}" >> "$ST/cards.jsonl"
   out=$(loop history diff "$c" 2>&1) || fail "history diff kept patch failed: $out"
-  jq -e --arg c "$c" '.card == $c and .source == "kept" and .truncated == false and (.diff | contains("+kept one")) and (.files == [{path: "kept.txt", added: 2, removed: 0}])' <<<"$out" >/dev/null \
+  local want_sha
+  want_sha=$(git -C "$R" hash-object -- "$d/$c.patch") || fail "could not hash kept patch"
+  jq -e --arg c "$c" --arg ps "$want_sha" '.card == $c and .source == "kept" and .truncated == false and .patchSha == $ps and (.diff | contains("+kept one")) and (.files == [{path: "kept.txt", added: 2, removed: 0}])' <<<"$out" >/dev/null \
     || fail "kept patch JSON wrong (or did not beat landed): $out"
 
   secret=$T/$CASE/secret.patch
@@ -169,11 +171,11 @@ t_carddifflanded() {
     || fail "missing landed sha did not return none: $out"
 }
 
-# Bug it catches: diffs over 256 KiB stalled or cut mid-line instead of truncating cleanly at a line boundary <= 262144
-# bytes with truncated: true and totalBytes equal to the full patch size.
+# Bug it catches: diffs over 256 KiB stalled, cut mid-line, or hashed the truncated preview instead of the full patch
+# for patchSha (with truncated: true and totalBytes equal to the full patch size).
 t_carddifftruncate() {
   setup '[]'
-  local c=c20261201T100000-demo-11 d=$ST/kept/c20261201T100000-demo-11 out full_bytes
+  local c=c20261201T100000-demo-11 d=$ST/kept/c20261201T100000-demo-11 out full_bytes full_sha trunc_sha
   mkdir -p "$d"
   {
     printf 'diff --git a/big.txt b/big.txt\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/big.txt\n@@ -0,0 +1,4000 @@\n'
@@ -183,16 +185,20 @@ for i in range(1, 4001):
 '
   } > "$d/$c.patch"
   full_bytes=$(wc -c < "$d/$c.patch" | tr -d ' ')
+  full_sha=$(git -C "$R" hash-object -- "$d/$c.patch") || fail "could not hash full patch"
   [ "$full_bytes" -gt 262144 ] || fail "fixture patch must exceed 256 KiB, got $full_bytes"
   out=$(loop history diff "$c" 2>&1) || fail "history diff >256 KiB patch failed: $out"
-  jq -e --arg c "$c" --argjson total "$full_bytes" '
+  trunc_sha=$(jq -r '.diff' <<<"$out" | git -C "$R" hash-object --stdin) || fail "could not hash truncated diff"
+  [ "$full_sha" != "$trunc_sha" ] || fail "fixture full and truncated patch sha collided"
+  jq -e --arg c "$c" --argjson total "$full_bytes" --arg ps "$full_sha" '
     .card == $c and .source == "kept" and .truncated == true
     and .totalBytes == $total
+    and .patchSha == $ps
     and ((.diff | utf8bytelength) <= 262144)
     and ((.diff | utf8bytelength) > 0)
     and (.diff | endswith("\n"))
     and (.files == [{path: "big.txt", added: 4000, removed: 0}])
-  ' <<<"$out" >/dev/null || fail "truncation JSON wrong: $(jq -c '{card, source, truncated, totalBytes, diffBytes: (.diff | utf8bytelength), tail: (.diff[-40:]), files}' <<<"$out")"
+  ' <<<"$out" >/dev/null || fail "truncation JSON wrong: $(jq -c '{card, source, truncated, totalBytes, patchSha, diffBytes: (.diff | utf8bytelength), tail: (.diff[-40:]), files}' <<<"$out")"
 }
 
 # Bug it catches: invalid UTF-8 bytes expanded 3x into U+FFFD in jq --rawfile, letting .diff exceed 256 KiB (both

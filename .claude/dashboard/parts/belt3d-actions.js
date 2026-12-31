@@ -12,24 +12,30 @@ window.DASH_APP.part('belt3d-actions', (shared) => {
   function actions(c, ctx) {
     const key = JSON.stringify([c.key, c.kind, c.yes, c.issue]);
     if (view.actions?.dataset.key === key) return view.actions;
-    const h = ctx.h, box = h('div', 'answer b3-actions'), note = h('p', 'answer-note');
+    const h = ctx.h, af = window.ACT_FEEDBACK, box = h('div', 'answer b3-actions');
     box.dataset.key = key;
     view.actions = box;
-    note.setAttribute('aria-live', 'polite');
     const send = (action, label) => {
+      const fbKey = `belt3d:${c.key}:${action}`;
       const b = h('button', 'b3v-btn', label);
       b.type = 'button';
+      b.dataset.focus = fbKey;
       ctx.twice(b, 'spend', `Click again to ${label.toLowerCase()} ${named(c)}`, async () => {
+        const [running, doneVerb] = af?.verbs(action) || ['Working', 'Done'];
         const buttons = box.querySelectorAll('button');
-        buttons.forEach((x) => { x.disabled = true; });
-        note.textContent = 'Sending…';
+        buttons.forEach((x) => { if (x !== b) x.disabled = true; });
+        const ctrl = af?.start({ key: fbKey, focus: fbKey, btn: b, repo: c.repo, page: '3D View', dest: 'belt3d', multiRepo: true, running, done: doneVerb });
         const args = [window.DASH_APP.needActions.target(c)];
         const r = await window.DASH_APP.controlSaid(ctx, { action, args, repo: c.repo });
-        note.replaceChildren();
-        ctx.text.fill(note, r.ok ? r.said : `Not done: ${r.said}`, null, new Set(), 'answer');
-        if (!r.taken) buttons.forEach((x) => { x.disabled = false; });
+        if (r.ok) {
+          ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
+        } else {
+          if (!r.taken) buttons.forEach((x) => { x.disabled = false; });
+          ctrl?.fail({ reason: `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+        }
       });
       box.append(b);
+      af?.apply(b, fbKey);
     };
     if (c.repo && (c.issue > 0 || (c.issue === 0 && c.card && c.card !== 'push'))) {
       if (c.kind === 'blocked') {
@@ -45,7 +51,7 @@ window.DASH_APP.part('belt3d-actions', (shared) => {
     const go = h('button', 'b3v-btn', `Open ${label} →`);
     go.type = 'button';
     go.addEventListener('click', () => ctx.goTo(id));
-    box.append(go, note);
+    box.append(go);
     return box;
   }
   return { actions, move };

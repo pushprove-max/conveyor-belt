@@ -725,9 +725,22 @@
     return box;
   }
 
+  function renderPendingCommandHead(doc) {
+    const head = h(doc, 'div', 'chat-pending-cmd');
+    const ring = h(doc, 'span', 'chat-pending-ring');
+    ring.setAttribute('aria-hidden', 'true');
+    head.append(ring, h(doc, 'span', '', 'Command'));
+    return head;
+  }
+
   function renderEventGroups(doc, events, opts = {}) {
     const frag = doc.createDocumentFragment();
-    const list = attachImageRefs(Array.isArray(events) ? events : []);
+    const rawList = attachImageRefs(Array.isArray(events) ? events : []);
+    const pendingApi = window.DASH_TERM_CHAT_PENDING;
+    const list = (pendingApi && typeof pendingApi.interleavePendingEvents === 'function'
+      && Array.isArray(opts.pending) && opts.pending.length)
+      ? pendingApi.interleavePendingEvents(rawList, opts.pending)
+      : rawList;
     let run = [];
     const tagGroup = (el, key, sig) => {
       if (el && el.dataset) {
@@ -795,7 +808,20 @@
       }
       flushRun();
       if (ev.kind === 'user') {
-        frag.append(tagGroup(renderUserBubble(doc, ev, opts), `u:${ev.id || idx}`, sigOf(ev)));
+        if (ev.pending) {
+          const el = renderUserBubble(doc, ev, opts);
+          el.classList.add('chat-ububble-pending');
+          if (ev.isCommand) {
+            el.classList.add('chat-ububble-command');
+            el.dataset.pendingKind = 'command';
+            el.prepend(renderPendingCommandHead(doc));
+          }
+          el.dataset.pendingId = ev.id;
+          el.setAttribute('aria-busy', 'true');
+          frag.append(tagGroup(el, `up:${ev.id}`, `p:${ev.id}:${ev.sig}`));
+        } else {
+          frag.append(tagGroup(renderUserBubble(doc, ev, opts), `u:${ev.id || idx}`, sigOf(ev)));
+        }
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
         if (ev.id) fold.dataset.evId = ev.id;

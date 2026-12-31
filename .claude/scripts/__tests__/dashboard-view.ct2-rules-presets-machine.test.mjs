@@ -432,7 +432,8 @@ test('Preset export timeout reports a failed read without warning about a possib
   act(presets, 'preset-export-solo').click();
   advance(w, 110000);
   await settle();
-  assert.equal(presets.querySelector('.rules-note').textContent, 'Cannot read the answer from the host.');
+  assert.equal(presets.querySelector('.af-sum[role="status"]').textContent, 'Cannot read the answer from the host.');
+  assert.equal(presets.querySelector('.rules-note').textContent, '', 'legacy note stays empty');
 });
 
 // Bug it catches (ha4ea5ea27946): heardOver dropped the confirmed preset when an older snapshot read before the answer
@@ -532,4 +533,198 @@ test('Presets panel header count updates immediately after saving and deleting a
   act(panel(w, 'rules-presets'), 'preset-delete-card-fast').click();
   await settle(); await settle(); await settle();
   assert.equal(count(), '1', 'header count must update back to 1 immediately after deleting a preset');
+});
+
+// Bug it catches: All projects Save and Update Check now lacked ACT_FEEDBACK progress/result states or kept legacy "Working…".
+test('All projects Save and Update Check now show ACT_FEEDBACK states and no legacy Working… text', async () => {
+  const d = full();
+  d.panels.machine.data.dayUsd = 100;
+  d.panels.machine.data.conveyorUpdate = {
+    mode: 'auto', channel: 'releases', when: 'idle', checkMinutes: 30, windowUtc: '03:00-05:00',
+    policy: { mode: 'auto', channel: 'releases', when: 'idle', checkMinutes: 30, windowUtc: '03:00-05:00' },
+    running: { version: 'v1.0.0', commit: 'a'.repeat(40) },
+  };
+  const w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  w.DASH_APP.update = {
+    isAdmin: () => true,
+    postUpdate: (_p, _b, _m, opts) => new Promise((res) => {
+      w._resolveUpd = (r) => { opts?.onResult?.(r); res(r.ok); };
+    }),
+  };
+  deliver(w, d);
+  const p = () => panel(w, 'machine-all');
+  const field = act(p(), 'allp-usd');
+  field.value = '150';
+  field.dispatchEvent(new w.Event('input'));
+  let answerSave;
+  w.reply = new Promise((r) => { answerSave = r; });
+  act(p(), 'allp-save').click();
+  await settle();
+  const saveBtn = () => act(p(), 'allp-save');
+  assert.ok(saveBtn().classList.contains('is-run'), 'Save shows running state');
+  assert.match(saveBtn().textContent, /Saving/);
+  answerSave({ ok: true, status: 200, text: () => Promise.resolve('ok') });
+  await settle(); await settle();
+  assert.ok(saveBtn().classList.contains('is-ok'), 'Save shows green ok state');
+  assert.match(saveBtn().textContent, /Saved/);
+  assert.match(p().querySelector('.allp-ctl .board-note').textContent, /Saved:.*\$150/, 'host fact stays in note');
+
+  const chkBtn = () => act(p(), 'upd-check');
+  chkBtn().click();
+  await settle();
+  assert.ok(chkBtn().classList.contains('is-run'), 'Check now shows running state');
+  assert.match(chkBtn().textContent, /Checking/);
+  assert.doesNotMatch(chkBtn().textContent, /Working…/, 'legacy Working… is removed');
+  w._resolveUpd({ ok: false, lost: false, error: 'Not done: update check failed' });
+  await settle(); await settle();
+  assert.equal(chkBtn().textContent, 'Try again');
+  assert.match(p().querySelector('.af-why[role="alert"]').textContent, /update check failed/);
+});
+
+// Bug it catches: Presets Export called ask() directly without ACT_FEEDBACK, so the button showed no progress/result.
+test('Presets Export button shows Exporting/Exported via ACT_FEEDBACK and keeps fact note', async () => {
+  const d = full();
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [] };
+  const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  let answer;
+  w.reply = new Promise((r) => { answer = r; });
+  const expBtn = () => act(panel(w, 'rules-presets'), 'preset-export-rules');
+  expBtn().click();
+  await settle();
+  assert.ok(expBtn().classList.contains('is-run'), 'Export shows running state');
+  assert.match(expBtn().textContent, /Exporting/);
+  answer({ ok: true, status: 200, text: () => Promise.resolve('{"name":"test"}') });
+  await settle(); await settle();
+  assert.ok(expBtn().classList.contains('is-ok'), 'Export shows ok state');
+  assert.match(expBtn().textContent, /Exported/);
+  assert.match(panel(w, 'rules-presets').querySelector('.rules-note').textContent, /Exported the current rules/);
+});
+
+// Bug it catches (E1a): All-projects update switches did not show their new value immediately while api/update/policy
+// was pending or failed to revert on refusal.
+test('All projects update mode switch shows new value while pending and reverts on refusal', async () => {
+  const d = full();
+  d.panels.machine.data.conveyorUpdate = {
+    mode: 'auto', channel: 'releases', when: 'idle', checkMinutes: 30, windowUtc: '03:00-05:00',
+    policy: { mode: 'auto', channel: 'releases', when: 'idle', checkMinutes: 30, windowUtc: '03:00-05:00' },
+    running: { version: 'v1.0.0', commit: 'a'.repeat(40) },
+  };
+  const w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  w.DASH_APP.update = {
+    isAdmin: () => true,
+    postUpdate: (_p, _b, _m, opts) => new Promise((res) => {
+      w._resolveUpd = (r) => { opts?.onResult?.(r); res(r.ok); };
+    }),
+  };
+  deliver(w, d);
+  const p = () => panel(w, 'machine-all');
+  const modeBtn = (val) => p().querySelector(`[data-act="upd-mode"][data-val="${val}"]`);
+  modeBtn('notify').click();
+  await settle();
+  assert.equal(modeBtn('notify').getAttribute('aria-pressed'), 'true', 'Notify only pressed immediately while pending');
+  assert.equal(modeBtn('auto').getAttribute('aria-pressed'), 'false', 'Auto-update unpressed while pending');
+  assert.ok(p().querySelector('.rules-seg[aria-label="Conveyor update mode"] + .af-ctl-state .af-ring'), 'ring beside switch');
+  w._resolveUpd({ ok: false, lost: false, error: 'Not done: policy refused' });
+  await settle(); await settle();
+  assert.equal(modeBtn('auto').getAttribute('aria-pressed'), 'true', 'Auto-update returns on refusal');
+  assert.match(p().querySelector('.rules-seg[aria-label="Conveyor update mode"] + .af-why[role="alert"]').textContent, /policy refused/);
+});
+
+// Bug it catches (E2): clicking Try again on All projects daily limit Save fired both addEventListener and onclick,
+// sending two duplicate POST /machine requests for one click.
+test('All projects daily limit Try again sends one POST /machine request', async () => {
+  const d = full();
+  d.panels.machine.data.dayUsd = 100;
+  const w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  deliver(w, d);
+  const p = () => panel(w, 'machine-all');
+  const field = act(p(), 'allp-usd');
+  field.value = '150';
+  field.dispatchEvent(new w.Event('input'));
+  const saves = () => w.posts.filter((x) => x.body?.action === 'daylimit').length;
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('limit rejected') };
+  act(p(), 'allp-save').click();
+  await settle(); await settle();
+  assert.equal(saves(), 1);
+  assert.equal(act(p(), 'allp-save').textContent, 'Try again');
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('ok') };
+  act(p(), 'allp-save').click();
+  await settle(); await settle();
+  assert.equal(saves(), 2, 'Try again must send exactly one additional POST /machine');
+});
+
+// Bug it catches (E5): Change preset for another project and Also apply to dropped ACT_FEEDBACK when repo !== S.d.repo.
+test('Presets Change preset for another project and Also apply to show ACT_FEEDBACK', async () => {
+  const d = twoPresets(), w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  const p = () => panel(w, 'rules-presets');
+  const otherRow = () => p().querySelector('.pre-projects tr[data-repo="widgetshop"]');
+  let answer;
+  w.reply = new Promise((r) => { answer = r; });
+  act(otherRow(), 'preset-change-widgetshop').click();
+  await settle();
+  assert.ok(act(otherRow(), 'preset-change-widgetshop').classList.contains('is-run'), 'other project Change preset shows running');
+  assert.match(act(otherRow(), 'preset-change-widgetshop').textContent, /Applying/);
+  answer({ ok: false, status: 400, text: () => Promise.resolve('other refused') });
+  await settle(); await settle();
+  assert.equal(act(otherRow(), 'preset-change-widgetshop').textContent, 'Try again');
+  assert.match(otherRow().querySelector('.af-why[role="alert"]').textContent, /other refused/);
+
+  // Also apply to on Apply shows progress and refusal when the other repo fails.
+  act(p(), 'preset-pick-bash').click();
+  act(p(), 'preset-also').click();
+  w.reply = new Promise((r) => { answer = r; });
+  act(p(), 'preset-apply').click();
+  await settle();
+  assert.ok(act(p(), 'preset-apply').classList.contains('is-run'), 'Apply shows running while writing other repo');
+  answer({ ok: false, status: 400, text: () => Promise.resolve('also refused') });
+  await settle(); await settle();
+  assert.equal(act(p(), 'preset-apply').textContent, 'Try again');
+  assert.match(p().querySelector('.pre-acts .af-why[role="alert"]').textContent, /also refused/);
+});
+
+// Bug it catches (E9): after a Presets redraw, Export these rules passed a detached button ref to fbDirect, so
+// ACT_FEEDBACK treated the visible button as out of view and popped a floating toast.
+test('Presets Export these rules after a redraw targets the live button without a floating toast', async () => {
+  const d = full();
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: true, set: { cap: 1 } }] };
+  const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  // Picking a preset redraws via placed()/carry(), detaching the closed-over expCur node.
+  act(panel(w, 'rules-presets'), 'preset-pick-solo').click();
+  await settle();
+  let answer;
+  w.reply = new Promise((r) => { answer = r; });
+  const expBtn = () => act(panel(w, 'rules-presets'), 'preset-export-rules');
+  expBtn().click();
+  await settle();
+  assert.ok(expBtn().classList.contains('is-run'), 'live Export these rules button shows running state');
+  assert.equal(w.document.querySelector('.af-toast'), null, 'no out-of-view toast for visible button');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('{"name":"test"}') });
+  await settle(); await settle();
+  assert.ok(expBtn().classList.contains('is-ok'));
+});
+
+// Bug it catches (E10): clicking Try again on a refused guarded Delete button re-armed silently instead of retrying
+// on the first click.
+test('Presets refused guarded Delete retries on the first Try again click', async () => {
+  const d = full();
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'mine', name: 'Mine', from: null, version: 1, what: 'Custom.', builtin: false, set: { cap: 2 } }] };
+  const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  const p = () => panel(w, 'rules-presets');
+  const deletes = () => w.posts.filter((x) => x.body?.action === 'preset' && x.body?.args?.[0] === 'delete').length;
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('delete blocked') };
+  act(p(), 'preset-delete-card-mine').click(); // arm
+  act(p(), 'preset-delete-card-mine').click(); // send
+  await settle(); await settle();
+  assert.equal(deletes(), 1);
+  assert.equal(act(p(), 'preset-delete-card-mine').textContent, 'Try again');
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('deleted') };
+  act(p(), 'preset-delete-card-mine').click(); // single Try again click
+  await settle(); await settle();
+  assert.equal(deletes(), 2, 'single Try again click must send delete immediately without re-arming');
 });

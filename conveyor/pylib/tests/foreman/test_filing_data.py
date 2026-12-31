@@ -9,6 +9,8 @@ Run by conveyor/unit/unit.sh when either file changes: PYTHONPATH=conveyor pytho
 # unit: conveyor/pylib/foreman/check_issue.py
 # unit: conveyor/pylib/foreman/filing.py
 # unit: conveyor/pylib/tests/foreman/filing_data_fixture.py
+# unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/tests/rpchelp.py
 import io
 import json
 import os
@@ -221,6 +223,51 @@ class CheckIssue(unittest.TestCase):
                     self.assertEqual(filing_data.main([h, "--project", "alpha-build"]), 1)
                 self.assertIn(want, out.getvalue())
                 self.assertEqual(common.HOSTF, "")
+
+
+class Daemon(unittest.TestCase):
+    def setUp(self):
+        self.daemon = __import__("pylib.daemon", fromlist=["daemon"])
+        self.rpchelp = __import__("pylib.tests.rpchelp", fromlist=["rpchelp"])
+        for p in (mock.patch.object(self.daemon, "REQ", None),
+                  mock.patch.dict(self.daemon.MODULES),
+                  mock.patch.object(sys, "stdout", sys.stdout),
+                  mock.patch.object(sys, "stderr", sys.stderr)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.daemon.start()
+
+    def rpc(self, folder, args, data):
+        fs = [(b"M", b"filing_data"), (b"F", folder.encode())]
+        fs += [(b"A", a.encode()) for a in args] + [(b"D", b""), (b"I", data.encode()), (b"E", b"")]
+        return self.rpchelp.rpc(self.daemon, *fs)
+
+    def standalone(self, folder, args, data):
+        conveyor = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        r = subprocess.run([sys.executable, "-S", "-m", "pylib.foreman.filing_data", folder, *args],
+                           input=data, capture_output=True, text=True,
+                           env=dict(os.environ, PYTHONPATH=conveyor), check=False)
+        return r.returncode, r.stdout, r.stderr
+
+    # Bug it catches: filing_data served by the daemon drifts from standalone python3 on stdout, stderr or exit code,
+    # or reuses state from an earlier checkout folder.
+    def test_daemon_matches_standalone_and_isolates_folders(self):
+        h1 = checkout(self)
+        h2 = checkout(self)
+        os.remove(os.path.join(h2, "lib", "store.sh"))
+        subprocess.run(["git", "-C", h2, "rm", "-q", "lib/store.sh"], check=True)
+        good = TWO.replace("<k>", "lib/store.sh:store_put")
+        bad = TWO.replace("<k>", "lib/no-writer.sh:store_put")
+
+        for folder, args, body in (
+            (h1, ["0", "0", "--project", "alpha"], good),
+            (h1, ["0", "0", "--project", "alpha"], bad),
+            (h2, ["0", "0", "--project", "beta"], good),
+            (h1, ["0", "0"], "<!--\n" + good),
+            (h1, ["bad"], good),
+        ):
+            with self.subTest(folder=os.path.basename(folder), args=args, body=body[:20]):
+                self.assertEqual(self.rpc(folder, args, body), self.standalone(folder, args, body))
 
 
 if __name__ == "__main__":

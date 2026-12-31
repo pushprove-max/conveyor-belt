@@ -266,15 +266,16 @@
       + `on main's head, so each removed file stays in the history. Then, on the new branch ${rep.branch || ''}: ${plural(tot.remove, 'test file')} removed and the Spine set to `
       + `${plural(tot.spine, 'file')}, unless the project has a Spine already. The branch lands through the project's own landing, with its review. Main is not changed.`));
     const row = h('div', 'tests-act-row');
-    row.append(button('Back', 'btn-quiet', 'reset-back', 'Back to the plan', () => { S.rsArm.delete(dk('arm')); draw(); }),
-      button('Click again to make the branch', 'btn-primary', 'reset-apply', 'Click again to make the branch: tests reset apply', () => {
-        const repo = S.d.repo;
-        S.rsArm.delete(dk('arm'));
-        // The id of the plan this review shows: the apply refuses when main has another plan by now.
-        send('tests-reset', ['apply', '--plan', rep.committedId], (t) => { const m = applyOf(t); return m ? `Branch made: ${m.branch}` : 'Applied.'; },
-          (t) => { S.rsResult.set(`${repo}|result`, { made: applyOf(t), text: t }); },
-          (why) => { S.rsResult.set(`${repo}|result`, { refused: why }); return `Not done: ${why}`; });
-      }));
+    const applyBtn = button('Click again to make the branch', 'btn-primary', 'reset-apply', 'Click again to make the branch: tests reset apply', () => {
+      const repo = S.d.repo;
+      S.rsArm.delete(dk('arm'));
+      // The id of the plan this review shows: the apply refuses when main has another plan by now.
+      send('tests-reset', ['apply', '--plan', rep.committedId], (t) => { const m = applyOf(t); return m ? `Branch made: ${m.branch}` : 'Applied.'; },
+        (t) => { S.rsResult.set(`${repo}|result`, { made: applyOf(t), text: t }); },
+        (why) => { S.rsResult.set(`${repo}|result`, { refused: why }); return `Not done: ${why}`; });
+    });
+    applyBtn.dataset.focus = `reset-apply:${S.d.repo}:${rep.committedId}`;
+    row.append(button('Back', 'btn-quiet', 'reset-back', 'Back to the plan', () => { S.rsArm.delete(dk('arm')); draw(); }), applyBtn);
     el.append(row);
     return el;
   }
@@ -404,12 +405,14 @@
     line.append('Draft Plan · ', S.ctx.chip(`Spine: ${tot.spine} (${secs(tot.sec)})`, 'info'),
       S.ctx.chip(`Keep: ${tot.keep}`, 'ok'), S.ctx.chip(`Remove: ${tot.remove} (${tot.share}%)`, 'warn'));
     const go = button('Review and apply', 'btn-primary', 'reset-review', 'Review and apply: see what the apply does', () => {
+      window.ACT_FEEDBACK?.clear(`tests:${S.d.repo}:reset-apply:${S.d.repo}:${id}`);
       S.rsArm.set(dk('arm'), id); S.rsResult.delete(dk('result')); S.keep = { act: 'reset-apply' }; draw();
     });
-    sum.append(line,
-      button('Save plan', 'btn-quiet', 'reset-save', 'Save plan: write the plan file', () => {
-        send('tests-reset', ['plan', JSON.stringify(d.lists)], (a) => `Saved: ${a.split('\n')[0]}`);
-      }), go);
+    const saveBtn = button('Save plan', 'btn-quiet', 'reset-save', 'Save plan: write the plan file', () => {
+      send('tests-reset', ['plan', JSON.stringify(d.lists)], (a) => `Saved: ${a.split('\n')[0]}`);
+    });
+    saveBtn.dataset.focus = `reset-save:${S.d.repo}`;
+    sum.append(line, saveBtn, go);
     if (off) {
       // A review of a draft that is not the committed plan would describe a plan the apply does not apply.
       const why = S.ctx.text.fill(h('span', 'rules-what tests-reset-why'), off, null, new Set(), 'reset');

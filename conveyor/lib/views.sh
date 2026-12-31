@@ -602,7 +602,7 @@ health() {
   fi
   cap=$(capnow "$c") || cap=null
   # The guard's reading is that of the accounts the next card will use.
-  [ "$(jq -r '(.guard // .guard5h)' <<<"$c")" = null ] || r=$(guardread "$c" health); [ -n "$r" ] || r=null
+  ! anyguardon "$c" || r=$(guardread "$c" health); [ -n "$r" ] || r=null
   # The loop runs while its run lock is held and loop.json names no gone loop (saysloop(), lib/paths.sh: issue 2710).
   { ( flock -n 9 ) 9>>"$STATE.run" || { saysloop; [ $? = 1 ]; }; } && loop=false
   # The engine (the loop's own process, as loop.json names it, idle or running cards) while the loop runs, and each
@@ -798,12 +798,13 @@ health() {
           | {card, issue, step: "waiting", since: $v.at, waitsOn: holder($h), waitedMin: ($w / 60 | floor),
              waitedOn: [(($v.waited.behind | arrays) // [$h])[] | strings | holder(.)]}];
     {time: ($now | todate), repo: $repo, loop: $loop, room: $room, machine: $machine, cores: $cores, commit: $commit, state: $state, reason: (if $why == "" then null else $why end),
-       guard: {at: ($r.threshold // $ctl.guard // $ctl.guard5h), reading: $r.pct, readAt: $r.time,
-         window: $r.window, account: $r.account, resetsAt: $r.resetsAt,
+       guard: {at: ($r.threshold // $ctl.guard // $ctl.guard5h // $ctl.codexGuard // $ctl.codexGuard5h), reading: $r.pct, readAt: $r.time,
+         window: $r.window, account: $r.account, cli: $r.cli, resetsAt: $r.resetsAt,
          fiveHourAt: $ctl.guard5h, fiveHourReading: $r.fiveHourReading, fiveHourResetsAt: $r.fiveHourResetsAt,
+         codexAt: $ctl.codexGuard, codexFiveHourAt: $ctl.codexGuard5h,
          fiveHourAvailable: ($r.fiveHourAvailable // false),
          state: (if $r.stale == false then "fresh" elif $r.stale and $r.pct >= $r.threshold then "stale-held" else $r.state end),
-         missing: (($ctl.guard // $ctl.guard5h) != null and $r.pct == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
+         missing: ($r.state != "no-subscription" and ($ctl.guard // $ctl.guard5h // $ctl.codexGuard // $ctl.codexGuard5h) != null and $r.pct == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
        # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
        # shuts it, and nothing waits for the owner there, so the Foreman has nothing to wake for (needsask() too).
        blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) or ($priv != "" and startswith($priv)) | not))),

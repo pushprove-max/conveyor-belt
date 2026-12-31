@@ -429,7 +429,7 @@ def answer(db, q, a):
     if q == "limit":
         rows = db.execute('SELECT line FROM (SELECT n, line FROM "limit" ORDER BY n DESC LIMIT 4000) ORDER BY n')
         return [l for l, o in objects(rows, True)
-                if isinstance(o.get("pct"), (int, float)) and not isinstance(o.get("pct"), bool)
+                if any(isinstance(o.get(k), (int, float)) and not isinstance(o.get(k), bool) for k in ("pct", "fiveHourPct"))
                 and isinstance(o.get("time"), str) and (o.get("account") or "") == a[0]]
 
 

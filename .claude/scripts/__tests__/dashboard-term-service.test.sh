@@ -23,6 +23,8 @@ ENSURE_TMUX_SOCK=''
 # shellcheck source=.claude/scripts/__tests__/socket_fixture.sh
 . "$HERE/socket_fixture.sh"
 socket_test_dirs '/macos/home&mac/Library/Caches/conveyor-term/tmux.sock'
+# Isolate every term_run / run --service call from the host user's live browser runtime directory.
+export CB_BROWSER_STATE_DIR=$T/br-state CB_BROWSER_PROFILES_DIR=$T/br-prof
 cleanup() {
   if [ -n "$ENSURE_TMUX_SOCK" ]; then
     env -u TMUX tmux -N -S "$ENSURE_TMUX_SOCK" kill-server >/dev/null 2>&1 || true
@@ -844,13 +846,16 @@ case_forward_cli_env() {
     "CLAUDE_CONFIG_DIR:$d/claude"
     "ANTIGRAVITY_APP_DATA_DIR:$d/agy"
     "ORCA_CLI_COMMAND:$d/bin/orca"
+    "CB_BROWSER_STATE_DIR:$d/br-state"
+    "CB_BROWSER_PROFILES_DIR:$d/br-prof"
   )
-  local pat='XDG_DATA_HOME|XDG_STATE_HOME|XDG_CACHE_HOME|CODEX_HOME|CLAUDE_CONFIG_DIR|ANTIGRAVITY_APP_DATA_DIR|ORCA_CLI_COMMAND'
+  local pat='XDG_DATA_HOME|XDG_STATE_HOME|XDG_CACHE_HOME|CODEX_HOME|CLAUDE_CONFIG_DIR|ANTIGRAVITY_APP_DATA_DIR|ORCA_CLI_COMMAND|CB_BROWSER_STATE_DIR|CB_BROWSER_PROFILES_DIR'
   for os in Linux Darwin; do
     out=$(CONVEYOR_HOST_OS=$os HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
       XDG_DATA_HOME="$d/data" XDG_STATE_HOME="$d/state" XDG_CACHE_HOME="$d/cache" \
       CODEX_HOME="$d/codex" CLAUDE_CONFIG_DIR="$d/claude" \
       ANTIGRAVITY_APP_DATA_DIR="$d/agy" ORCA_CLI_COMMAND="$d/bin/orca" \
+      CB_BROWSER_STATE_DIR="$d/br-state" CB_BROWSER_PROFILES_DIR="$d/br-prof" \
       CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
       bash "$SCRIPT" render-unit) || { fail "$os forward env render failed"; continue; }
     for pair in "${pairs[@]}"; do
@@ -863,6 +868,7 @@ case_forward_cli_env() {
     done
     unset_out=$(env -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u CODEX_HOME \
       -u CLAUDE_CONFIG_DIR -u ANTIGRAVITY_APP_DATA_DIR -u ORCA_CLI_COMMAND \
+      -u CB_BROWSER_STATE_DIR -u CB_BROWSER_PROFILES_DIR \
       CONVEYOR_HOST_OS=$os HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
       CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
       bash "$SCRIPT" render-unit) || { fail "$os unset env render failed"; continue; }

@@ -269,6 +269,7 @@
       send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => { back('started', t.replace(/^conveyor: /, '')); wait(); },
         (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; }, true);
     });
+    b.dataset.focus = `pattern-run:${S.d.repo}`;
     b.disabled = !can;
     window.DASH_APP.update.adminOnly(b);
     row.append(...form(), b);
@@ -297,8 +298,10 @@
     const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
     out.setAttribute('aria-live', 'polite');
     if (text) btns.append(button('Copy log', 'btn-quiet', 'pattern-copy', `Copy the text: ${NAME}`, () => copy(text)));
-    btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop scan', 'btn-armed', 'pattern-stop', `Stop: ${NAME}`,
-      () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))));
+    const stop = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop scan', 'btn-armed', 'pattern-stop', `Stop: ${NAME}`,
+      () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id)));
+    stop.dataset.focus = `pattern-stop:${S.d.repo}:${a.id}`;
+    btns.append(stop);
     head.append(btns);
     el.append(head, out);
     return el;
@@ -314,8 +317,8 @@
   }
   // The title and summary precede Guards and any rule overlap. Proof and actions sit above the folded spec.
   // The build machine refuses filed cards and dismissed or closed patterns, so disable selection and editing.
-  function cardRow(l, c, pk, repo, p, fits) {
-    const h = S.ctx.h, li = h('li', 'tests-patterns-card'), box = h('input'), filed = filedOf(l, c.n), no = gone(c.pattern) || !!filed;
+  function cardRow(l, c, pk, repo, p, fits, fbKey, reloading) {
+    const h = S.ctx.h, li = h('li', 'tests-patterns-card af-card'), box = h('input'), filed = filedOf(l, c.n), no = gone(c.pattern) || !!filed;
     const cur = editOf(c, pk) || c;
     li.dataset.item = `card:${c.n}`;
     box.type = 'checkbox'; box.dataset.act = 'pattern-card'; box.setAttribute('aria-label', `File card ${c.n}`);
@@ -348,6 +351,8 @@
     tools.append(proof, preview);
     if (!no) tools.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX, label: 'Edit', onEdit: draw }));
     tools.append(button('Copy', 'btn-quiet', 'pattern-spec-copy', null, () => copy(cur.body)));
+    const rowSlot = window.ACT_FEEDBACK?.rowState(li, fbKey, c.n, filed, repo, reloading);
+    if (rowSlot) tools.append(rowSlot);
     if (open) {
       body.append(S.ctx.md(cur.body));
       const also = alsoPart(fits, repo);
@@ -394,6 +399,7 @@
     reason.addEventListener('input', (e) => { pk.why.get(p.id).text = e.target.value; });
     confirm.textContent = 'Confirm dismiss';
     confirm.dataset.act = 'pattern-dismiss';
+    confirm.dataset.focus = `pattern-dismiss:${S.d.repo}:${p.id}`;
     window.DASH_APP.update.adminOnly(confirm);
     return row;
   }
@@ -432,7 +438,7 @@
     });
     return ul;
   }
-  function patternRow(l, p, cs, pk, repo, pairing) {
+  function patternRow(l, p, cs, pk, repo, pairing, fbKey, reloading) {
     const mine = cs.filter((c) => c.pattern === p.id);
     const selected = mine.some((c) => !gone(p.id) && !filedOf(l, c.n) && pk.cards.has(c.n));
     const h = S.ctx.h, li = h('li', `tests-patterns-pattern vfy-card sev-${p.severity}${gone(p.id) ? ' dismissed' : selected ? ' selected' : ''}`);
@@ -459,7 +465,7 @@
     const fits = alsoFits(p);
     if (mine.length) {
       const ul = h('ul', 'tests-list tests-patterns-cards');
-      mine.forEach((c) => ul.append(cardRow(l, c, pk, repo, p, fits)));
+      mine.forEach((c) => ul.append(cardRow(l, c, pk, repo, p, fits, fbKey, reloading)));
       li.append(ul);
     } else {
       li.append(filled('p', 'tests-patterns-summary', p.summary, repo));
@@ -493,19 +499,36 @@
   }
   // heals [kind, <id>...] of the ids, in requests of at most the ids the build machine takes (DASH_APP.healsMax), one
   // after another; the first refusal stops the rest. Each entry a request took is marked done at once.
-  function healsSend(kind, ids, o, pk) {
-    const max = window.DASH_APP.healsMax[kind], said = [];
+  function healsSend(kind, ids, o, pk, lId, focus) {
+    if (S.busy) { say(WAIT); return; }
+    const max = window.DASH_APP.healsMax[kind], said = [], repo = S.d.repo, af = window.ACT_FEEDBACK;
+    const fbKey = `tests:${repo}:heals:${kind}:${lId}`;
+    const ctrl = af ? af.start({
+      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub: 'patterns',
+      running: kind === 'harm' ? 'Moving' : 'Dropping', done: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} ${kind === 'harm' ? 'moved' : 'dropped'}`,
+      items: ids.length > max ? ids : [], itemNoun: ['entry', 'entries'], hasRows: false,
+      onDraw: () => draw(),
+    }) : null;
+    if (ctrl) S.psHealsSent.set(fbKey, ids.slice());
+    let doneN = 0;
+    const doneRefs = {};
     const go = (i) => {
       const xs = ids.slice(i, i + max);
       pk.reply[kind] = [...said, 'Sending…'].join(' ');
       send('heals', [kind, ...xs], (t) => `${o.did}: ${said.join('; ') || t}`, (t) => {
         said.push(t.replace(/\n/g, ' '));
         pk.reply[kind] = said.join('; ');
-        xs.forEach((id) => pk.done.add(id));
+        xs.forEach((id) => { pk.done.add(id); doneRefs[id] = { ref: 'done' }; });
+        doneN += xs.length;
+        ctrl?.progress({ completed: doneN, refs: doneRefs });
         if (i + max < ids.length) go(i + max);
+        else { S.psHealsSent.delete(fbKey); ctrl?.ok({ count: doneN, refs: doneRefs }); }
       }, (why, lost, came) => {
-        pk.reply[kind] = [...said, came ? CAME : `Not done: ${why}`].join(' ');
-      });
+        pk.reply[kind] = [...said, came ? CAME : lost ? 'No answer came back. The Board checks the next snapshot.' : `Not done: ${why}`].join(' ');
+        if (came) { S.psHealsSent.delete(fbKey); ctrl?.ok({ count: ids.length, refs: doneRefs }); }
+        else if (lost) ctrl?.lost({ refs: doneRefs });
+        else ctrl?.fail({ reason: why, failedKey: xs[0], refs: doneRefs });
+      }, false, repo, { ctrl, keepOpen: true });
     };
     go(0);
   }
@@ -557,8 +580,19 @@
       return ul;
     }
     const sel = rows.filter((x) => pk[kind].has(x.id)).map((x) => x.id), words = o.label(sel.length);
-    const b = act2(words, o.act, words, () => { if (sel.length) healsSend(kind, sel, o, pk); }, o.ask(sel.length), o.tier, `${l.id}:${kind}`, sel.join(','));
-    if (!sel.length || S.busy) b.disabled = true;
+    const focus = `pattern-${kind}:${S.d.repo}:${l.id}`, fbKey = `tests:${S.d.repo}:heals:${kind}:${l.id}`;
+    const af = window.ACT_FEEDBACK, st = af?.stateOf(fbKey);
+    const sent = st ? (st.items.length ? st.items : list(S.psHealsSent.get(fbKey))) : [];
+    const remaining = st ? sent.filter((id) => !st.refs.has(id)) : [];
+    if (st && st.phase === 'bad' && sent.join(',') !== sel.join(',') && remaining.join(',') !== sel.join(',')) {
+      af.clear(fbKey);
+      S.psHealsSent.delete(fbKey);
+    }
+    const b = act2(words, o.act, words, () => { if (sel.length) healsSend(kind, sel, o, pk, l.id, focus); }, o.ask(sel.length), o.tier, `${l.id}:${kind}`, sel.join(','));
+    b.dataset.focus = focus;
+    if (!sel.length && !af?.isActive(fbKey)) b.disabled = true;
+    else if (S.busy && !af?.isActive(fbKey)) b.disabled = true;
+    af?.apply(b, fbKey);
     const li = h('li', 'tests-act-row');
     li.dataset.item = `${kind}-act`;
     li.append(b);
@@ -616,14 +650,21 @@
       }
       const prev = cs.filter((k) => !gone(k.pattern) && !filedOf(l, k.n) && list(k.proof).some((x) => ids.includes(x)));
       if (prev.length) {
-        li.append(' ', act2('File prevention card', 'pattern-cluster-file', `File the ${plural(prev.length, 'card', 'cards')} that prevent ${c.id}`, () => fileCards(l, pk, prev, 'pattern-scan-file')));
+        const clusterFocus = `pattern-cluster-file:${S.d.repo}:${c.id}`;
+        const fb = act2('File prevention card', 'pattern-cluster-file', `File the ${plural(prev.length, 'card', 'cards')} that prevent ${c.id}`,
+          () => fileCards(l, pk, prev, 'pattern-scan-file', { allCards: cs, focus: clusterFocus }));
+        fb.dataset.focus = clusterFocus;
+        window.ACT_FEEDBACK?.apply(fb, `tests:${S.d.repo}:pattern-scan-file:${l.id}`);
+        li.append(' ', fb);
       } else if (st.done) {
         li.append(' ', S.ctx.chip('Batch cards filed', 'ok'));
       } else {
         const sendIds = st.openIds;
-        li.append(' ', act2('Batch-fix cluster', 'pattern-cluster-batch', `File batch cards of the ${plural(sendIds.length, 'entry', 'entries')} of ${c.id}`,
+        const bb = act2('Batch-fix cluster', 'pattern-cluster-batch', `File batch cards of the ${plural(sendIds.length, 'entry', 'entries')} of ${c.id}`,
           () => send('heals', ['batch', multi ? '-' : c.area, ...sendIds], (t) => `Batch cards filed: ${t.replace(/\n/g, ' ')}`, () => pk.batched.add(c.id)),
-          `Click again to file batch cards of ${plural(sendIds.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, sendIds.join(',')));
+          `Click again to file batch cards of ${plural(sendIds.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, sendIds.join(','));
+        bb.dataset.focus = `pattern-cluster-batch:${S.d.repo}:${c.id}`;
+        li.append(' ', bb);
       }
       ul.append(li);
     });
@@ -759,22 +800,26 @@
     const bar = verify().selToolbarEl(ids, new Set(sel.map((c) => c.n)), select, expander(pk.specs, visible.map((c) => c.n), 'specs'));
     d.append(tierBar(pats, f, true), bar, ul);
     if (!rows.length) d.append(h('p', 'board-from', noneText(patternsOf(l), pats) || 'No proposals match these filters.'));
+    const af = window.ACT_FEEDBACK, fbKey = `tests:${S.d.repo}:pattern-scan-file:${l.id}`, focus = `pattern-file:${S.d.repo}:${l.id}`;
+    const reloading = Boolean(!af?.isActive(fbKey) && af?.rules?.hasReloadFiling(shown.map((c) => c.n), (n) => filedOf(l, n)));
     rows.forEach(({ p, c, pairing }) => {
-      const item = h('li'), list = h('ul', 'tests-list');
+      const item = h('li'), list = h('ul', 'tests-list af-list');
       item.dataset.item = c ? `proposal:${c.n}` : `proposal:${p.id}`;
-      list.append(patternRow(l, p, c ? [c] : [], pk, repo, pairing));
+      list.append(patternRow(l, p, c ? [c] : [], pk, repo, pairing, fbKey, reloading));
       item.append(list);
       ul.append(item);
     });
-    if (!sel.length) return d;
-    const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'pattern-file', `File the ${sel.length} cards selected`,
-      () => fileCards(l, pk, sel, 'pattern-scan-file'));
+    if (!sel.length && !af?.isActive(fbKey)) return d;
+    const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary af-go', 'pattern-file', `File the ${sel.length} cards selected`,
+      () => fileCards(l, pk, sel, 'pattern-scan-file', { allCards: shown }));
+    file.dataset.focus = focus;
     window.DASH_APP.update.adminOnly(file);
     const dock = h('div', 'vfy-dock'), hidden = sel.filter((c) => !ids.includes(c.n)).length;
     dock.append(h('strong', '', `${sel.length} of ${total} cards selected`), h('span', 'board-from', sel.map((c) => `#${c.n}`).join(', ')));
     dock.append(button('Clear', 'btn-quiet', 'pattern-clear', null, () => select(new Set())));
     if (hidden) dock.append(h('span', 'board-from', `${hidden} selected outside these filters`));
     dock.append(file);
+    af?.apply(file, fbKey);
     d.append(dock);
     return d;
   }
@@ -919,7 +964,7 @@
     ({ S, pct, ROWS, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psTab: TABS[0], psFilters: {} });
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psHealsSent: new Map(), psTab: TABS[0], psFilters: {} });
     return { patternsPart, proposalRows, impactRow, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState, openRows };
   });
 })();

@@ -26,7 +26,25 @@
       said: est > 0 ? `${plural(est, 'step is', 'steps are')} an estimate` : null,
       dash: figure === 'perLandedUsd' && landed === 0 ? 'No card landed in 7 days' : 'Not priced' };
   }
-  // The machine head, on every tab: the machine's one Conveyor over every project (the machine part, dashboard.sh):
+  const costSplitText = (parts, ctx) => window.DASH_APP.costSplitText?.(parts, ctx) ?? null;
+  function totalCost(costPart, windowKey, ctx) {
+    const tot = costPart && costPart.sessions && costPart.sessions.totals && costPart.sessions.totals[windowKey];
+    if (tot && typeof tot === 'object') {
+      const left = n(tot.leftOut) || 0;
+      const est = n(tot.estimate) || 0;
+      const split = costSplitText(tot.parts, ctx);
+      const notes = [est > 0 ? `${plural(est, 'item is', 'items are')} an estimate` : null, split].filter(Boolean).join('; ');
+      return {
+        value: n(tot.usd),
+        fmt: (v) => ctx.money(v, est > 0),
+        left: left > 0 ? `${plural(left, 'call has', 'calls have')} no price` : (tot.partial ? 'Some sessions could not be read' : null),
+        said: notes || null,
+        dash: 'Not priced',
+      };
+    }
+    const c = costPart && costPart.cards;
+    return windowKey === 'today' ? cost(c, 'todayUsd', 'todayLeftOut', 'todayEstimate', ctx) : cost(c, 'weekUsd', 'weekLeftOut', 'weekEstimate', ctx);
+  }
   // its state, the slots in use across all projects of the slots in force ("7 of 10", the figure Belt 3D's deck gives:
   // dashboard_panels.sh, slots; the "Cards building" tile counts against the card cap instead), today's cost across projects, and
   // the one control that pauses or resumes the whole machine, "Pause all projects" (POST machine: it names no project
@@ -164,7 +182,7 @@
       : (d.state === 'paused' && typeof d.pauseUntil === 'string' && d.pauseUntil ? d.pauseUntil : null);
     // "Build machine" only when one is set up; on one machine Conveyor runs on this one (#112).
     const where = ctx.answerer === 'the build machine' ? 'Build machine' : 'This machine';
-    const key = JSON.stringify([d.host, where, d.state, pauseUntil, reset, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.dayUsd, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
+    const key = JSON.stringify([d.host, where, d.state, pauseUntil, reset, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.todayParts, d.dayUsd, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
     if (el.dataset.key === key) return;
     const held = el.contains(el.ownerDocument.activeElement) ? el.ownerDocument.activeElement.dataset.act : null;
     el.dataset.key = key;
@@ -188,8 +206,10 @@
     const spent = n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0);
     const cost = measure('Cost today', spent, limit);
     cost.classList.add('machine-cost');
-    cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}`;
-    const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, 'step has', 'steps have')} no price`, 'warn')] : []);
+    const split = costSplitText(d.todayParts, ctx);
+    cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}${split ? `. ${split}` : ''}`;
+    const gapUnit = Array.isArray(d.todayParts) ? ['call has', 'calls have'] : ['step has', 'steps have'];
+    const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, gapUnit[0], gapUnit[1])} no price`, 'warn')] : []);
     const parts = [name, state(), ...(pauseUntil ? [timedPauseChip(h, ctx, pauseUntil)].filter(Boolean) : []), slots, cost, ...gap()];
     if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped' || d.state === LIMIT) && !(sent && sent.undo)) {
       const act = d.state === 'paused' ? 'resume' : 'pause';
@@ -267,11 +287,11 @@
       // colour once that limit paused the picks.
       { key: 'today', label: 'Cost today', panel: 'cost',
         read: (part, ctx) => {
-          const r = cost(part('cost') && part('cost').cards, 'todayUsd', 'todayLeftOut', 'todayEstimate', ctx), m = part('machine');
+          const r = totalCost(part('cost'), 'today', ctx), m = part('machine');
           return m && n(m.dayUsd) > 0 ? Object.assign(r, { sub: `of ${ctx.money(m.dayUsd)}`, tone: m.state === LIMIT ? 'warn' : null }) : r;
         } },
       { key: 'week', label: 'Cost, 7 days', panel: 'cost', drop: 1,
-        read: (part, ctx) => cost(part('cost') && part('cost').cards, 'weekUsd', 'weekLeftOut', 'weekEstimate', ctx) },
+        read: (part, ctx) => totalCost(part('cost'), 'week', ctx) },
       { key: 'per', label: 'Cost per landed card', panel: 'cost', drop: 2,
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'perLandedUsd', 'perLandedLeftOut', 'perLandedEstimate', ctx) },
       // Cards on the belt of the card cap (the Belt part's cap: dashboard_panels.sh, cardcap), in any step and waiting

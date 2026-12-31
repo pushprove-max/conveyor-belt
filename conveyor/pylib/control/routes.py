@@ -16,7 +16,7 @@ import os
 import re
 import stat
 
-from .core import Refused, bad, dump, load
+from .core import Refused, bad, dump, guard, load
 from .jq import Fails, alt, dot, same, text
 
 NAME = re.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -234,6 +234,83 @@ def account_order(c, a, args, o):
         c["account"] = pool[0]
     order[cli] = pool
     c["accountOrder"] = order
+
+
+POLICY_KEYS = frozenset(("account", "accountOrder", "reviewAccount", "guard", "guard5h"))
+
+
+def _pool_cli_args(cli, pool):
+    if pool is None:
+        return [cli, "--clear"]
+    if not isinstance(pool, list) or not pool:
+        raise Refused(f"conveyor: invalid accountOrder.{cli}; nothing changed", 2)
+    out = [cli]
+    for item in pool:
+        if item is None:
+            out.append("default")
+        elif isinstance(item, str) and NAME.fullmatch(item) and item != "default":
+            out.append(item)
+        else:
+            raise Refused(f"conveyor: invalid accountOrder.{cli} entry; nothing changed", 2)
+    return out
+
+
+def account_policy(c, a, args, o):
+    """account-policy <json>: atomic compare-and-swap batch update for Rules account policy.
+    Refuses stale expected values with exit 3 and zero partial write."""
+    if len(args) != 1:
+        bad(a, args)
+    try:
+        payload = json.loads(args[0])
+    except ValueError as exc:
+        raise Refused("conveyor: account-policy expects a valid JSON object; nothing changed", 2) from exc
+    if not isinstance(payload, dict) or set(payload) != {"expected", "set"}:
+        raise Refused("conveyor: account-policy expects only expected and set objects; nothing changed", 2)
+    exp, updates = payload["expected"], payload["set"]
+    if not isinstance(exp, dict) or not isinstance(updates, dict) or not updates:
+        raise Refused("conveyor: account-policy requires object expected and non-empty object set; nothing changed", 2)
+    if not (set(exp) <= POLICY_KEYS) or not (set(updates) <= POLICY_KEYS):
+        raise Refused("conveyor: account-policy contains unsupported keys; nothing changed", 2)
+    for k, want in exp.items():
+        if not same(c.get(k), want):
+            raise Refused(f"conveyor: account-policy is stale ({k} changed); nothing changed", 3)
+
+    if "accountOrder" in updates:
+        if "reviewAccount" in updates:
+            c["reviewAccount"] = None
+        ao = updates["accountOrder"]
+        if ao is None:
+            account_order(c, "account-order", ["claude", "--clear"], o)
+            account_order(c, "account-order", ["codex", "--clear"], o)
+        elif isinstance(ao, dict) and set(ao) <= {"claude", "codex"}:
+            for cli in ("claude", "codex"):
+                if cli in ao:
+                    account_order(c, "account-order", _pool_cli_args(cli, ao[cli]), o)
+                else:
+                    account_order(c, "account-order", [cli, "--clear"], o)
+        else:
+            raise Refused("conveyor: invalid accountOrder in account-policy; nothing changed", 2)
+    if "reviewAccount" in updates:
+        ra = updates["reviewAccount"]
+        if ra is not None and (not isinstance(ra, str) or not NAME.fullmatch(ra)):
+            raise Refused("conveyor: invalid reviewAccount in account-policy; nothing changed", 2)
+        account(c, "review-account", [] if ra is None else [ra], o)
+    if "account" in updates:
+        ac = updates["account"]
+        if ac is not None and (not isinstance(ac, str) or not NAME.fullmatch(ac)):
+            raise Refused("conveyor: invalid account in account-policy; nothing changed", 2)
+        pool = _claude_pool(c)
+        if pool is not None:
+            if ac != pool[0]:
+                raise Refused("conveyor: account must match accountOrder.claude[0]; nothing changed", 2)
+        else:
+            account(c, "account", [] if ac is None else [ac], o)
+    for gk, ga in (("guard", "guard"), ("guard5h", "guard-5h")):
+        if gk in updates:
+            gv = updates[gk]
+            if gv is not None and not (type(gv) is int and 1 <= gv <= 100):
+                raise Refused(f"conveyor: invalid {gk} in account-policy; nothing changed", 2)
+            guard(c, ga, ["off"] if gv is None else [str(gv)], o)
 
 
 def strfield(text, k):

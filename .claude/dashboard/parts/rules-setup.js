@@ -699,6 +699,7 @@
       return sub.concat(always ? [row, always] : [row]);
     }).flat());
     lock(dlg.querySelector('.onboard-body'));
+    shared0.fbSync?.(dlg, OB.repo, ONB);
     onbFoot(dlg, n, steps.length, a);
   }
   // The title, the checklist rail (Step 0, then the steps, each marked done once its rules are set, with how many of

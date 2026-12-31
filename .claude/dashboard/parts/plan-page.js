@@ -883,7 +883,7 @@
     const previous = el.querySelector('.compare-wrap'), comparison = studio.querySelector('.compare-wrap');
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
-    if (!patch.patchDecisionsInPlace(el, studio)) el.replaceChildren(studio);
+    if (!patch.patchDecisionsInPlace(el, studio) && !patch.patchPickerInPlace(el, studio)) el.replaceChildren(studio);
     for (const dialog of el.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
       if (dialog.open) continue;
       if (dialog.showModal) dialog.showModal();

@@ -26,7 +26,8 @@ test('Answer: a 500 after the host recorded the answer forgets its draft', async
   w.replies = { answer: { ok: false, status: 500, text: () => Promise.resolve('answer recorded, ruling NOT logged') } };
   decision(w).querySelector('button.btn-primary').click();
   await flush();
-  assert.equal(decision(w).querySelector('.answer-note').textContent, 'answer recorded, ruling NOT logged');
+  assert.equal(decision(w).querySelector('.af-why').textContent, 'answer recorded, ruling NOT logged');
+  assert.equal(decision(w).querySelector('button.btn-primary').disabled, true, 'recorded 500 does not allow retrying');
   assert.deepEqual(drafts(w), [], 'no draft is kept for an answer the host recorded');
 });
 
@@ -40,7 +41,7 @@ test('Answer: a refusal whose body cannot be read unlocks the controls', async (
   await flush();
   const li = decision(w);
   assert.deepEqual(Array.from(li.querySelectorAll('button, input'), (b) => b.disabled), [false, false, false, false], li.outerHTML);
-  assert.equal(li.querySelector('.answer-note').textContent, 'Not recorded: the build machine answered 409');
+  assert.equal(li.querySelector('.af-why').textContent, 'Not recorded: the build machine answered 409');
 });
 
 // Bug it catches: every 5xx forgot the draft, so after a time-out that may have recorded nothing ("the answer may not
@@ -52,7 +53,7 @@ test('Answer: a 500 that may not have recorded the answer keeps its draft', asyn
   w.replies = { answer: { ok: false, status: 500, text: () => Promise.resolve('decision.sh did not finish in 15 s; the answer may not be recorded') } };
   decision(w).querySelector('button.btn-primary').click();
   await flush();
-  assert.equal(decision(w).querySelector('.answer-note').textContent, 'decision.sh did not finish in 15 s; the answer may not be recorded');
+  assert.equal(decision(w).querySelector('.af-why').textContent, 'decision.sh did not finish in 15 s; the answer may not be recorded');
   assert.equal(drafts(w).length, 1, 'the typed answer is still kept as a draft');
 });
 
@@ -69,7 +70,8 @@ test('Decline: a 500 after the host declined forgets its drafts', async () => {
   row().querySelector('[data-act="decline"]').click();
   await flush();
   assert.deepEqual(drafts(w), [], 'no draft is kept for a decline the host did');
-  assert.equal(row().querySelector('.yes > .answer-note').textContent, 'declined #12; ruling NOT logged');
+  assert.equal(row().querySelector('.af-why').textContent, 'declined #12; ruling NOT logged');
+  assert.equal(row().querySelector('[data-act="decline"]').disabled, true, 'recorded 500 does not allow retrying');
 });
 
 // One issue from outside on sample, held by holds.

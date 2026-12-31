@@ -25,6 +25,7 @@
     const typed = !!v.cli && (v.other || (v.model !== '' && !listed.includes(v.model)) || !listed.length);
     const unsaved = () => { const d = S.tmodel.get(repo); return !!d && (d.cli !== set.cli || d.model.trim() !== set.model || d.effort !== set.effort); };
     const edit = (o) => {
+      window.ACT_FEEDBACK?.clear(`tests:${repo}:tmodel-save:${repo}`);
       const d = Object.assign({}, S.tmodel.get(repo) || v, o);
       if (d.cli === set.cli && d.model.trim() === set.model && d.effort === set.effort && !d.other) S.tmodel.delete(repo); else S.tmodel.set(repo, d);
       draw();
@@ -44,8 +45,14 @@
     const effort = select('tmodel-effort', 'Tests model: effort', [['', 'Default effort']].concat(list(of && of.efforts).filter((e) => typeof e === 'string').map((e) => [e, e])), v.effort, (x) => edit({ effort: x }));
     effort.disabled = !v.cli;
     const flag = S.ctx.chip('Unsaved', 'warn');
-    const save = button('Save seat', 'btn-primary', 'tmodel-save', 'Save the Tests model: CLI, model and effort', () => seatSave(repo));
-    const cancel = button('Cancel', 'btn-quiet', 'tmodel-cancel', 'Put the Tests model back as it is in force', () => { S.tmodel.delete(repo); draw(); });
+    const seatKey = `tests:${repo}:tmodel-save:${repo}`, seatFocus = `tmodel-save:${repo}`;
+    const save = button('Save seat', 'btn-primary af-one', 'tmodel-save', 'Save the Tests model: CLI, model and effort', () => seatSave(repo));
+    save.dataset.focus = seatFocus;
+    const cancel = button('Cancel', 'btn-quiet', 'tmodel-cancel', 'Put the Tests model back as it is in force', () => {
+      window.ACT_FEEDBACK?.clear(seatKey);
+      S.tmodel.delete(repo);
+      draw();
+    });
     // In force says what is saved only while the selects show another value (an unsaved change): else it repeats them.
     // A saved CLI this host does not have lists no efforts, so its effort cannot show: In force shows then too.
     const was = seatWas(h, inForce);
@@ -53,10 +60,12 @@
     function mark() {
       const on = unsaved();
       flag.hidden = !on;
-      save.disabled = cancel.disabled = !on;
+      save.disabled = !on && !window.ACT_FEEDBACK?.isActive(seatKey);
+      cancel.disabled = !on;
       was.hidden = !on && !lost;
     }
     mark();
+    window.ACT_FEEDBACK?.apply(save, seatKey);
     out.push(row('model', 'Model', 'Selected model ID', null, ...models),
       row('effort', 'Effort', 'Reasoning budget', null, effort),
       row('tmodel', 'Tests model', 'Judge and Explain the slowdown use this seat. Run uses none.', null, flag, cancel, save, was));
@@ -93,7 +102,7 @@
     send('tests', args, () => `Saved: the Tests model is now ${d.cli ? `${d.cli} · ${m} · ${d.effort || 'default effort'}` : 'not set'}.`, (t, at) => {
       S.tmodel.delete(repo);
       S.seatSaved = { repo, value: d.cli ? { cli: d.cli, model: m, effort: d.effort || null } : null, was: seatOf(ctlTests()), at, read: S.read };
-    });
+    }, null, false, repo, { key: `tests:${repo}:tmodel-save:${repo}`, focus: `tmodel-save:${repo}`, running: 'Saving', done: 'Saved' });
   }
   function actionsHead() {
     const el = section('tests-actions section-box', 'Tests Model Seat', CONTROL);
@@ -149,6 +158,7 @@
     const btns = h('div', 'tests-act-row');
     // With no Tests model (or every file a runner, for Optimize) a click says why in the bar: each file left out.
     const judge = actBtn('Judge', 'bulk-judge', `Judge the ${n} selected files`, () => startMany('judge', picked));
+    judge.dataset.focus = `bulk-judge:${S.d.repo}`;
     if (!tmodel()) judge.title = NO_SEAT;
     const opt = actBtn('Optimize', 'bulk-optimize', 'Bulk Optimize: plan up to five files', () => {
       const { files: fs, left } = chosen(picked, 'optimize');
@@ -169,13 +179,18 @@
           return a.said;
         }
         a.note = reason;
-      });
+      }, false, S.d.repo, { key: `tests:${S.d.repo}:bulk-optimize`, focus: `bulk-optimize:${S.d.repo}`, running: 'Planning',
+        done: () => { const k = a.ids ? a.ids.length : batch.length; return `${k} ${k === 1 ? 'plan' : 'plans'} started`; } });
     });
+    opt.dataset.focus = `bulk-optimize:${S.d.repo}`;
     if (!chosen(picked, 'optimize').files.length) opt.title = RUNNER_WHY;
     const mut = actBtn('Mutation check', 'bulk-mutate', `Queue a mutation check for the ${n} selected files. ${MUT_WHY}`,
       () => mutAsk(picked, true));
+    mut.dataset.focus = `bulk-mutate:${S.d.repo}`;
     mut.title = MUT_WHY;
-    btns.append(judge, opt, actBtn('Run', 'bulk-run', `Run the ${n} selected files now`, () => startMany('run', picked)), mut,
+    const run = actBtn('Run', 'bulk-run', `Run the ${n} selected files now`, () => startMany('run', picked));
+    run.dataset.focus = `bulk-run:${S.d.repo}`;
+    btns.append(judge, opt, run, mut,
       actBtn('Clear', 'bulk-clear', 'Clear the selection', () => {
         S.sel.clear(); S.answers = null; draw(); say('Selection cleared.');
       }));
@@ -250,12 +265,16 @@
     if (a.built) line('Build requested', a.built);
     if (window.DASH_TESTS_RULES.runner(f)) { line('Unavailable', RUNNER_WHY); return el; }
     const buttons = h('div', 'tests-box-btns');
-    if (facts.build) buttons.append(button('Build', 'btn-primary', 'plan-build', null, () => {
-      send('optimize-plan', ['build', a.id], (text) => text, (text) => {
-        S.keptPlans.add(key);
-        S.notes.set(dk(file), { what: 'Build', state: 'done', text });
+    if (facts.build) {
+      const buildBtn = button('Build', 'btn-primary', 'plan-build', null, () => {
+        send('optimize-plan', ['build', a.id], (text) => text, (text) => {
+          S.keptPlans.add(key);
+          S.notes.set(dk(file), { what: 'Build', state: 'done', text });
+        });
       });
-    }));
+      buildBtn.dataset.focus = `plan-build:${S.d.repo}:${a.id}`;
+      buttons.append(buildBtn);
+    }
     buttons.append(button('Keep', 'btn-quiet', 'plan-keep', null, () => { S.keptPlans.add(key); draw(); }),
       button('Mark slow on purpose', 'btn-quiet', 'plan-mark', null, () => {
         const draft = dk(`mark:${file}`);
@@ -608,14 +627,20 @@
     el.querySelector('.tests-set-head').append(' ', S.ctx.chip(on ? 'On' : 'Off', on ? 'ok' : 'quiet'));
     const sw = on
       ? actBtn('Turn off', 'auto-off', 'Turn auto-file off', () => sendRule('rules-on', ['off'], 'false', 'Auto-file is now Off.'))
-      : actBtn('Turn on (preview matches)', 'auto-on', 'Turn auto-file on: shows the preview first', () => { S.ask = { kind: 'on', repo: S.d.repo }; S.keep = { act: 'auto-on-confirm' }; draw(); say('Check the preview. Then click "Turn on: confirm".'); });
+      : actBtn('Turn on (preview matches)', 'auto-on', 'Turn auto-file on: shows the preview first', () => {
+        window.ACT_FEEDBACK?.clear(`tests:${S.d.repo}:auto-on-confirm:${S.d.repo}`);
+        S.ask = { kind: 'on', repo: S.d.repo }; S.keep = { act: 'auto-on-confirm' }; draw(); say('Check the preview. Then click "Turn on: confirm".');
+      });
+    if (on) sw.dataset.focus = `auto-off:${S.d.repo}`;
     el.append(row('auto-switch', 'Auto-file test issues', 'One switch for all the rules. On: the rules file issues after each card test step. Off: they file none.', null,
       confirm ? null : sw));
     if (confirm && !on) {
       const c = h('div', 'tests-preview');
       c.dataset.armed = '';
+      const confirmBtn = button('Turn on: confirm', 'btn-primary', 'auto-on-confirm', 'Turn auto-file on', () => { S.ask = null; sendRule('rules-on', ['on'], 'true', 'Auto-file is now On.'); });
+      confirmBtn.dataset.focus = `auto-on-confirm:${S.d.repo}`;
       c.append(h('p', 'board-head', 'Check the preview below. With the switch on, the rules file such issues after each card test step.'),
-        button('Turn on: confirm', 'btn-primary', 'auto-on-confirm', 'Turn auto-file on', () => { S.ask = null; sendRule('rules-on', ['on'], 'true', 'Auto-file is now On.'); }),
+        confirmBtn,
         button('Cancel', 'btn-quiet', 'auto-on-cancel', 'Cancel: keep auto-file off', () => { S.ask = null; draw(); say('Canceled. Auto-file stays Off.'); }));
       el.append(c);
     }

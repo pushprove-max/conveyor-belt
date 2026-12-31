@@ -179,7 +179,8 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
     prompt_bytes = len(json.dumps({'prompt': active_prompt}, separators=(',', ':')).encode('utf-8'))
     wi = _watch_idle_mod()
     lane_run = _lane_run_mod()
-    claude_roots = [os.path.join(wi.config_dir(), 'projects')]
+    claude_cfg = wi.config_dir()
+    claude_roots = [os.path.join(claude_cfg, 'projects')]
     agy_roots = [str(f) for f in lane_run.antigravity_folders(Path.home(), now)]
     foreman_roots = _allowed_foreman_roots()
     if source == 'foreman' and not meta.get('foremanDir'):
@@ -188,7 +189,8 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
     try:
         res = read_chat_from_meta(
             session_id, meta, cursor=cursor, tail=tail, before=before,
-            claude_roots=claude_roots, agy_roots=agy_roots, foreman_roots=foreman_roots,
+            claude_roots=claude_roots, claude_config_dir=claude_cfg,
+            agy_roots=agy_roots, foreman_roots=foreman_roots,
             claude_candidates_fn=lambda sid, cwd: wi.transcripts(sid, project_dir=cwd),
             codex_find_fn=lambda root, sid: _find_codex_rollout(root, sid, lane_run.rollouts),
             max_bytes=max(0, _term_host.TERM_HISTORY_MAX_BYTES - prompt_bytes),

@@ -360,6 +360,23 @@ class LoopState(unittest.TestCase):
         self.assertEqual(healthin.daywhy({"rules": {"dayusd": 10}}, {"usd": 9.5}), "today's spend $9.50 is 90% or more of the $10 daily limit")
         self.assertIsNone(healthin.daywhy({"rules": {"dayusd": 10}}, None))
 
+    def test_refreshmode_uses_live_codex_guard_threshold(self):
+        # Bug caught (#4608 E5): _guardpct() copied the old guard.at into threshold so refreshmode() kept health.state
+        # stuck at "paused by guard" after codexGuard was raised above the reading or turned off.
+        f = mock.Mock(host=os.path.join(tempfile.gettempdir(), "conveyor-no-host", "host.json"))
+        f.get.return_value = 2
+        snap = {
+            "control": {"mode": "run", "pauseUntil": None, "guard": None, "codexGuard": 80, "codexGuard5h": None, "signin": None},
+            "health": {
+                "state": "paused by guard", "reason": None, "time": "2026-12-30T12:00:00Z", "diskFreeKb": None,
+                "guard": {"cli": "codex", "account": "codex:", "window": "seven_day", "at": 80, "reading": 85},
+            },
+            "cost": {"todayExact": None},
+        }
+        self.assertEqual(healthin.refreshmode(f, snap, {"codexGuard": 80})["health"]["state"], "paused by guard")
+        self.assertEqual(healthin.refreshmode(f, snap, {"codexGuard": 90})["health"]["state"], "running")
+        self.assertEqual(healthin.refreshmode(f, snap, {"codexGuard": None})["health"]["state"], "running")
+
     def test_statenow_reads_the_all_projects_daily_limit(self):
         # Bug it catches: statenow() left out state()'s last check (lib/control.sh), so under `conveyor.sh machine
         # daylimit 1` with $0.90 spent today and the project's own limit off, the snapshot said "running" while the

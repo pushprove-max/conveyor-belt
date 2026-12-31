@@ -331,3 +331,153 @@ test('Historical references: reuses index on redraw, evaluates near() once on ne
   assert.equal(p.querySelector('.rows > li[data-key="sample:cur"]'), row, 'row node stays in place');
   assert.equal(row.querySelector('.why-at'), null, 'short path a.js:10 unlinks when kin adds an ambiguous path');
 });
+
+// Bug it catches (D1): bulk dismiss across two projects with one refusing did not advance the button count per answer,
+// dropped refusal reasons on the remaining rows, or resent already-dismissed rows on Retry.
+test('Dismiss 5 findings across 2 projects with 1 refusing advances count, shows row reasons, and retries only refused rows', async () => {
+  const rowsData = [
+    line('s1', T0),
+    line('s2', T0 - 1000),
+    { ...line('o1', T0 - 2000), repo: 'other' },
+    { ...line('o2', T0 - 3000), repo: 'other' },
+    { ...line('o3', T0 - 4000), repo: 'other' },
+  ];
+  const [w, p] = await opened(rowsData);
+  for (const box of p.querySelectorAll('.declined-summary input')) box.click();
+  const dock = p.querySelector('.declined-dock');
+  const dismissBtn = () => act(dock, 'dismiss-selected');
+  assert.equal(dismissBtn().textContent, 'Dismiss 5');
+  const pending = new Map();
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return new Promise((resolve) => pending.set(body.repo, resolve));
+  };
+  dismissBtn().click();
+  dismissBtn().click();
+  await settle();
+  assert.match(dismissBtn().textContent, /Dismissing 1 of 5/);
+  assert.doesNotMatch(p.textContent, /Sending…/);
+  // Rows immediately show Dismissing state while requests are in flight (E6).
+  Array.from(p.querySelectorAll('.declined-picks > li')).forEach((li) => {
+    assert.ok(li.classList.contains('is-now'), 'in-flight row is marked is-now immediately');
+    assert.match(li.querySelector('.af-state').textContent, /Dismissing/);
+    assert.equal(li.querySelectorAll('.declined-location').length, 1, 'updatePick keeps a single location line (E1)');
+  });
+  // Project sample (2 findings) answers ok first: count advances to 3 of 5.
+  pending.get('sample')({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.match(dismissBtn().textContent, /Dismissing 3 of 5/);
+  assert.equal(dismissBtn().querySelector('.af-fill').style.width, '40%');
+  // Project other (3 findings) refuses.
+  pending.get('other')({ ok: false, status: 409, text: async () => 'repo locked' });
+  await settle(); await settle();
+  assert.equal(dismissBtn().textContent, 'Try the 3 again');
+  assert.equal(dock.querySelector('.af-sum').textContent, '2 dismissed, 3 not dismissed');
+  assert.match(w.ACT_FEEDBACK.stateOf('declined:bulk:dismiss-selected').reason, /repo locked/, 'multi-item fail reason keeps refusal detail (E10)');
+  const refusedRows = Array.from(p.querySelectorAll('.declined-picks > li'));
+  assert.equal(refusedRows.length, 3, 'succeeded sample rows left, refused other rows remain');
+  refusedRows.forEach((li) => {
+    assert.ok(li.classList.contains('is-bad'), 'refused row is marked is-bad');
+    assert.match(li.querySelector('.af-why').textContent, /Not dismissed: repo locked/);
+    assert.equal(li.querySelectorAll('.declined-location').length, 1, 'refusal redraw does not duplicate .declined-location (E1)');
+  });
+  // Retry sends only the 3 refused rows from project other.
+  w.posts.length = 0;
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return { ok: true, status: 200, text: async () => 'ok' };
+  };
+  dismissBtn().click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'dismiss', args: ['o1', 'o2', 'o3'], repo: 'other' }]);
+  assert.equal(dock.hidden, true, 'dock hides once retry dismisses the remaining rows');
+  assert.match(w.document.querySelector('#toast-stack').textContent, /3 dismissed/);
+});
+
+// Bug it catches (D2): Build this finding and single Dismiss showed "Sending…" or hid the build machine result when
+// the row left or hid its buttons instead of using shared ACT_FEEDBACK and its toast.
+test('Build this finding and single Dismiss show action-specific progress and result in shared feedback when row hides or leaves', async () => {
+  const [w, p] = await opened([line('b1', T0), line('d1', T0 - 1000)]);
+  let resolveBuild;
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return new Promise((resolve) => { resolveBuild = resolve; });
+  };
+  const buildBtn = act(p, 'build');
+  buildBtn.click(); buildBtn.click();
+  await settle();
+  assert.match(buildBtn.textContent, /Filing/);
+  assert.doesNotMatch(p.textContent, /Sending…/);
+  resolveBuild({ ok: true, status: 200, text: async () => 'Filed as #77.' });
+  await settle(); await settle();
+  assert.equal(act(p, 'build').hidden, true);
+  const toast1 = w.document.querySelector('#toast-stack').textContent;
+  assert.match(toast1, /Filed/);
+  assert.match(toast1, /Filed as #77\./);
+
+  let resolveDismiss;
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return new Promise((resolve) => { resolveDismiss = resolve; });
+  };
+  p.querySelectorAll('.declined-pick')[1].click();
+  const detail = p.querySelectorAll('ul.rows > li.row')[1];
+  const dismissBtn = act(detail, 'dismiss');
+  dismissBtn.click(); dismissBtn.click();
+  await settle();
+  assert.match(dismissBtn.textContent, /Dismissing/);
+  assert.doesNotMatch(p.textContent, /Sending…/);
+  resolveDismiss({ ok: true, status: 200, text: async () => 'Dismissed on host.' });
+  await settle(); await settle();
+  const toast2 = w.document.querySelector('#toast-stack').textContent;
+  assert.match(toast2, /Dismissed/);
+  assert.match(toast2, /Dismissed on host\./);
+});
+
+// Bug it catches (E11, E12): under All projects with currentRepo() === 'sample', another project's Build/Dismiss/Retry
+// buttons failed to paint Try again + reason, and changing selection after a partial failure kept Try the N again.
+test('All projects paints refused other-repo buttons and changing selection clears failed bulk feedback', async () => {
+  const [w, p] = await opened([
+    line('s1', T0),
+    { ...line('o1', T0 - 1000), repo: 'other' },
+    { ...line('o2', T0 - 2000), repo: 'other' },
+  ]);
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample');
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return body.repo === 'other'
+      ? { ok: false, status: 409, text: async () => 'other locked' }
+      : { ok: true, status: 200, text: async () => 'ok' };
+  };
+  // Single Build and single Dismiss on repo 'other' must paint Try again and inline reason (E11).
+  p.querySelectorAll('.declined-pick')[1].click();
+  const otherDetail = p.querySelectorAll('ul.rows > li.row')[1];
+  act(otherDetail, 'build').click();
+  act(otherDetail, 'build').click();
+  await settle(); await settle();
+  assert.equal(act(otherDetail, 'build').textContent, 'Try again');
+  assert.match(otherDetail.querySelector('.af-why').textContent, /other locked/);
+  act(otherDetail, 'dismiss').click();
+  act(otherDetail, 'dismiss').click();
+  await settle(); await settle();
+  assert.equal(act(otherDetail, 'dismiss').textContent, 'Try again');
+  assert.match(otherDetail.querySelector('.af-why').textContent, /other locked/);
+  // Bulk dismiss partial failure leaves other's 2 rows with Try the 2 again, then changing selection resets it (E12).
+  for (const box of p.querySelectorAll('.declined-summary input')) box.click();
+  const dock = p.querySelector('.declined-dock');
+  act(dock, 'dismiss-selected').click();
+  act(dock, 'dismiss-selected').click();
+  await settle(); await settle();
+  assert.equal(act(dock, 'dismiss-selected').textContent, 'Try the 2 again');
+  w.posts.length = 0;
+  p.querySelectorAll('.declined-summary input')[0].click();
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('declined:bulk:dismiss-selected'), null, 'selection change clears failed bulk state');
+  assert.equal(act(dock, 'dismiss-selected').textContent, 'Dismiss 1');
+  act(dock, 'dismiss-selected').click();
+  await settle();
+  assert.equal(w.posts.length, 0, 'first click after selection change only arms');
+});

@@ -11,6 +11,9 @@
   const COARSE_FONT_PX = 16;
   const INPUT_LINE_HEIGHT_RATIO = 1.4;
   const {
+    createChatInputBox,
+  } = window.DASH_TERM_CHAT_INPUT;
+  const {
     normalizeUserTextForMatch,
     userEventMatchesPending,
     reconcilePending,
@@ -122,14 +125,6 @@
     if (cls) el.className = cls;
     if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
-  }
-
-  function applyChatInputAttrs(el) {
-    el.setAttribute('autocomplete', 'off');
-    el.setAttribute('data-1p-ignore', 'true');
-    el.setAttribute('data-lpignore', 'true');
-    el.setAttribute('data-bwignore', 'true');
-    el.setAttribute('data-form-type', 'other');
   }
 
   function createComposerState() {
@@ -245,10 +240,17 @@
       const pillsEl = h(document, 'div', 'chat-pills');
       pillsEl.hidden = true;
 
-      const input = h(document, 'textarea', 'chat-input');
+      const input = createChatInputBox(document, 'chat-input', 'Chat message', {
+        onPasteFiles: (ev, clipboardData) => {
+          const files = normalizeClipboardFiles(clipboardData);
+          if (!files.length) return false;
+          ev.preventDefault();
+          ev.stopPropagation();
+          stageFiles(entry, files);
+          return true;
+        },
+      });
       input.rows = state.phoneLayout ? 1 : 2;
-      input.setAttribute('aria-label', 'Chat message');
-      applyChatInputAttrs(input);
 
       const fileInput = h(document, 'input', 'chat-attach-input');
       fileInput.type = 'file';
@@ -289,12 +291,13 @@
           submitDraft(entry);
         }
       });
-      input.addEventListener('paste', (ev) => {
-        const files = normalizeClipboardFiles(ev.clipboardData);
-        if (!files.length) return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        stageFiles(entry, files);
+      cbox.addEventListener('click', (ev) => {
+        if (ev.target !== cbox || input.disabled) return;
+        if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusInto === 'function') {
+          window.DASH_FOCUS.focusInto(input);
+        }
+        const end = input.value.length;
+        input.setSelectionRange(end, end);
       });
       attachBtn.addEventListener('click', () => openAttach(entry));
       fileInput.addEventListener('change', () => {
@@ -457,12 +460,11 @@
             rec.editBtn = null;
             rec.sendNowBtn = null;
             rec.cancelBtn = null;
-            const editInput = h(document, 'textarea', 'chat-queue-input');
+            const editInput = createChatInputBox(document, 'chat-queue-input', 'Edit queued follow-up');
             editInput.rows = 1;
             editInput.value = q.text;
-            editInput.setAttribute('aria-label', 'Edit queued follow-up');
+            editInput.disabled = !writable;
             if (coarse) editInput.setAttribute('enterkeyhint', 'enter');
-            applyChatInputAttrs(editInput);
             editInput.addEventListener('input', () => syncTextareaHeight(entry, editInput));
             editInput.addEventListener('keydown', (ev) => {
               if (ev.key === 'Escape' && !ev.isComposing && ev.keyCode !== 229) {
@@ -489,6 +491,7 @@
             syncTextareaHeight(entry, editInput);
             toFocus.push(editInput);
           } else if (rec.editInput) {
+            rec.editInput.disabled = !writable;
             if (coarse) rec.editInput.setAttribute('enterkeyhint', 'enter');
             else rec.editInput.removeAttribute('enterkeyhint');
             syncTextareaHeight(entry, rec.editInput);

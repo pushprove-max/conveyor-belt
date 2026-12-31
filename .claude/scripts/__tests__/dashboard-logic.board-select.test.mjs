@@ -129,3 +129,169 @@ test('run and bar: a running batch in one project does not block selection actio
   await runA;
   assert.equal(t.btn('sel-hold').disabled, false, 'Hold in project A re-enables once its batch ends');
 });
+
+// Bug it catches (D3): Queue selection did not report per-item outcomes as replies arrived, flashed progress in
+// .board-note, failed to decorate rows, lost skip reasons, or resent done/skipped rows on Retry across Start now,
+// Queue, Hold, Depends on, and Close issue.
+test('run with ACT_FEEDBACK tracks live outcomes, decorates rows, keeps skip reasons visible, and retries only failed items', async () => {
+  const mkEl = (tag, cls, text) => {
+    const kids = [], classes = new Set((cls || '').split(/\s+/).filter(Boolean)), listeners = {};
+    const el = {
+      tag, textContent: text ?? '', value: '', kids, dataset: {}, attrs: {}, style: {}, disabled: false,
+      isConnected: true, hidden: false, parentElement: null,
+      classList: {
+        add: (...xs) => xs.forEach((x) => classes.add(x)),
+        remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+        contains: (x) => classes.has(x),
+        toggle: (x, on) => (on === undefined ? (classes.has(x) ? classes.delete(x) : classes.add(x)) : (on ? classes.add(x) : classes.delete(x))),
+      },
+      setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
+      append(...xs) { for (const x of xs) { if (x && typeof x === 'object') x.parentElement = this; kids.push(x); } },
+      prepend(...xs) { kids.unshift(...xs); }, replaceChildren(...xs) { kids.length = 0; this.append(...xs); },
+      remove() { if (this.parentElement) { const i = this.parentElement.kids.indexOf(this); if (i >= 0) this.parentElement.kids.splice(i, 1); this.parentElement = null; } },
+      after() {}, querySelector: (q) => (q === ':scope > .af-state' ? kids.find((k) => k && k.classList?.contains('af-state')) || null : null),
+      querySelectorAll: () => [],
+      addEventListener(t, fn) { (listeners[t] ||= []).push(fn); },
+      emit(t) { for (const fn of listeners[t] || []) fn({ key: '', preventDefault() {} }); },
+      closest: () => null,
+    };
+    Object.defineProperty(el, 'className', { get: () => [...classes].join(' '), set: (v) => { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((x) => classes.add(x)); } });
+    return el;
+  };
+  const win = { DASH_APP: { part: (n, fn) => { parts[n] = fn; }, chip: (t) => mkEl('span', 'chip', t), text: { fill: (el, t) => { el.append(t); return el; }, pathsIn: () => [] }, waitLine: { text: 'wait' } }, setTimeout: () => 1, clearTimeout() {}, queueMicrotask: (fn) => fn() };
+  const parts = {};
+  const ctx = { window: win, document: { documentElement: { dataset: {} }, addEventListener() {}, createElement: mkEl, querySelectorAll: () => [] } };
+  win.DASH_APP.use = (n, c) => parts[n](c);
+  vm.runInNewContext(read('act-feedback-rules.js'), ctx);
+  vm.runInNewContext(read('act-feedback.js'), ctx);
+  vm.runInNewContext(read('verify-ui.js'), ctx);
+  vm.runInNewContext(read('board-followups.js'), ctx);
+  vm.runInNewContext(read('board-select.js'), ctx);
+  const d = { repo: 'sample', repoUrl: 'https://github.com/example/sample', queue: [{ issue: 1 }, { issue: 2 }, { issue: 3 }] };
+  const sent = [], said = [], pending = [];
+  const rowEls = new Map(['sample:1', 'sample:2', 'sample:3'].map((k) => {
+    const r = mkEl('li', 'bcard'); r.dataset.sel = k; return [k, r];
+  }));
+  const S = { d, ctx: { h: mkEl, chip: (t) => mkEl('span', 'chip', t), setText() {}, renew() {}, tag: (r) => mkEl('span', 'tag', r) }, released: new Set() };
+  const queueSend = (what, id, repo, opts) => {
+    sent.push([what, id, repo, Boolean(opts?.quiet)]);
+    return new Promise((resolve) => pending.push({ id, opts, resolve }));
+  };
+  const shared = {
+    S, num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null), issues: list, ctl: () => ({ order: [] }),
+    kinds: () => [], waitsOf: (x) => list(x.waitsFor), waitsOnly: () => false, PART: 'board', DEPENDS_MAX: 10,
+    elOf: () => null, shape: (_, xs) => xs, unshaped: () => ({ held: [], queue: list(S.d.queue) }),
+    followups: () => ({ soon: [], held: [] }), heldCardsOf: () => ({ all: [] }),
+    startable: (x) => x.issue !== 2, movesOf: () => ({ mine: false }),
+    button: (text, cls, k, title, fn) => Object.assign(mkEl('button', cls, text), { fn, dataset: { act: k } }),
+    guarded: (k, tier, text, ask, act, label, fn) => Object.assign(mkEl('button', k, text), { fn, dataset: { act } }),
+    rows: (box, xs) => { barNodes = xs; }, say: (x) => said.push(x),
+    depNumbers: (t) => (String(t).match(/\d+/g) || []).map(Number),
+    depend: (x, op, ns, repo, opts) => queueSend('depends', String(x.issue), repo, opts),
+    send: (what, ids, cb, repo, undo, again, from, opts) => queueSend(what, ids[0], repo, opts),
+  };
+  shared.pinIds = parts['board-followups'](shared).pinIds;
+  let barNodes = [], clickFn = null;
+  const b = { addEventListener: (t, fn) => { if (t === 'click') clickFn = fn; }, before() {}, querySelectorAll: (q) => (q === '[data-sel]' ? [...rowEls.values()] : []) };
+  const el = { querySelector: (q) => (q === '.board' ? b : null), querySelectorAll: () => [] };
+  b.parentElement = el;
+  shared.draw = () => sel.selDrawn(el);
+  const sel = parts['board-select'](shared);
+  const press = (k) => clickFn({ target: { closest: (q) => (q === '.sel-box' ? { closest: (p) => (p === '[data-sel]' ? { dataset: { sel: k } } : null) } : null) }, preventDefault() {}, stopPropagation() {} });
+  const btnOf = (cls) => barNodes[0].kids.find((k) => k.className && k.className.split(' ').includes(cls));
+  const flush = () => new Promise((r) => setImmediate(r));
+  shared.draw();
+  ['sample:1', 'sample:2', 'sample:3'].forEach(press);
+  const nowRun = btnOf('sel-now').fn();
+  await flush();
+  // While #1 is in flight: live states, decorated rows, and no .board-note progress line.
+  const mid = win.ACT_FEEDBACK.stateOf('board-sel:sample:now');
+  assert.equal(mid.itemStates.get('sample:1').state, 'filing');
+  assert.equal(mid.itemStates.get('sample:3').state, 'waiting');
+  assert.equal(rowEls.get('sample:1').classList.contains('is-now'), true, 'in-flight row gets is-now');
+  assert.equal(rowEls.get('sample:3').classList.contains('is-wait'), true, 'waiting row gets is-wait');
+  assert.equal(said.length, 0, 'no interim .board-note progress while batch is running');
+  assert.equal(sent[0][3], true, 'send called with quiet: true');
+  // #1 succeeds -> #2 skips -> #3 enters flight.
+  pending.shift().resolve(true);
+  await flush(); await flush();
+  assert.equal(mid.itemStates.get('sample:1').state, 'filed');
+  assert.equal(mid.itemStates.get('sample:2').state, 'skipped');
+  assert.equal(mid.itemStates.get('sample:3').state, 'filing');
+  assert.equal(rowEls.get('sample:1').classList.contains('is-done'), true);
+  assert.equal(rowEls.get('sample:2').classList.contains('is-wait'), true);
+  assert.equal(rowEls.get('sample:3').classList.contains('is-now'), true);
+  assert.equal(said.length, 0, 'still no interim .board-note progress between items');
+  // #3 refuses via onRefuse.
+  const p3 = pending.shift();
+  p3.opts.onRefuse('blocked on lock');
+  p3.resolve(false);
+  await nowRun;
+  const st = win.ACT_FEEDBACK.stateOf('board-sel:sample:now');
+  assert.equal(st.phase, 'bad');
+  assert.equal(st.itemStates.get('sample:1').state, 'filed');
+  assert.equal(st.itemStates.get('sample:2').state, 'skipped');
+  assert.match(st.itemStates.get('sample:2').reason, /not built itself/);
+  assert.equal(st.itemStates.get('sample:3').state, 'not-filed');
+  assert.match(st.itemStates.get('sample:3').reason, /blocked on lock/);
+  assert.match(st.reason, /blocked on lock/, 'multi-item fail reason carries refusal detail for toasts');
+  assert.match(st.summary, /1 started, 1 skipped, 1 not started/);
+  assert.match(st.summary, /Skipped 1: not built itself \(#2\)/);
+  assert.equal(rowEls.get('sample:3').classList.contains('is-bad'), true, 'failed row gets is-bad');
+  assert.ok(rowEls.get('sample:3').querySelector(':scope > .af-state'), 'row renders .af-state slot');
+  assert.equal(said.length, 1, 'final summary written once after completion');
+  assert.deepEqual(Array.from(st.retryKeys), ['sample:3']);
+  // Retry sends only #3.
+  sent.length = 0;
+  const retryRun = st.onRetry(st.retryKeys);
+  await flush();
+  assert.deepEqual(sent, [['now', '3', 'sample', true]]);
+  const pr = pending.shift();
+  pr.opts.onRefuse('still locked');
+  pr.resolve(false);
+  await retryRun;
+  assert.equal(win.ACT_FEEDBACK.stateOf('board-sel:sample:now').phase, 'bad');
+  // Changing selection after a failed action clears phase === 'bad' and restores the guarded button (E12).
+  press('sample:1');
+  assert.equal(win.ACT_FEEDBACK.stateOf('board-sel:sample:now'), null, 'selection change clears failed queue feedback');
+  assert.equal(btnOf('sel-now').dataset.act, 'sel-now');
+  assert.equal(btnOf('sel-now').fn !== undefined, true, 'guarded Start now handler restored after selection change');
+  press('sample:1');
+  // Verify Depends on via sel-depends -> input -> sel-dep-add.
+  btnOf('sel-clear').fn();
+  ['sample:1', 'sample:3'].forEach(press);
+  btnOf('sel-depends').fn();
+  const depBox = barNodes[0].kids.find((k) => k.className === 'sel-deps');
+  const depInput = depBox.kids[0];
+  const depAdd = depBox.kids[1];
+  depInput.value = '9';
+  depInput.emit('input');
+  sent.length = 0;
+  depAdd.fn();
+  await flush();
+  assert.equal(win.ACT_FEEDBACK.stateOf('board-sel:sample:depends').running, 'Updating');
+  assert.deepEqual(sent[0], ['depends', '1', 'sample', true]);
+  pending.shift().resolve(true);
+  await flush(); await flush();
+  const dp2 = pending.shift();
+  dp2.opts.onRefuse('dep refused');
+  dp2.resolve(false);
+  await flush(); await flush();
+  const depSt = win.ACT_FEEDBACK.stateOf('board-sel:sample:depends');
+  assert.equal(depSt.phase, 'bad');
+  assert.match(depSt.itemStates.get('sample:3').reason, /dep refused/);
+  // Verify the remaining queue-selection actions wire their action-specific labels.
+  for (const [cls, key, verb] of [
+    ['sel-release', 'release', 'Queuing'],
+    ['sel-hold', 'hold', 'Holding'],
+    ['sel-close', 'close-issue', 'Closing'],
+  ]) {
+    if (barNodes.length) btnOf('sel-clear').fn();
+    ['sample:1', 'sample:3'].forEach(press);
+    const p = btnOf(cls).fn();
+    await flush();
+    assert.equal(win.ACT_FEEDBACK.stateOf(`board-sel:sample:${key}`).running, verb);
+    while (pending.length) { pending.shift().resolve(true); await flush(); await flush(); }
+    await p;
+  }
+});

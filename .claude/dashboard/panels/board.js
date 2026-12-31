@@ -260,68 +260,37 @@
   // what it unpins, if the host saved the unpin first. again: the Undo the line keeps when the host refuses this one
   // (an Undo refused as the pins changed since, which can be clicked again once the newest pins are shown). from: the
   // panel whose line says the answer, for a send that follows another one (sendAll); by default the panel acted in last.
-  function send(action, args, done, repo, undo, again, from) {
+  function send(action, args, done, repo, undo, again, from, opts) {
     // Every action names the project it is for: the one on screen when it was asked for, or the card's own (Needs
     // you). An answer that comes after another project was picked is that project's record: it is not shown.
-    const to = repo || S.d.repo;
+    const to = repo || S.d.repo, quiet = Boolean(opts && opts.quiet);
     if (S.out.has(to) || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait(to);
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = from || S.from, tell = (text, u) => say(text, u, where, to);
     // A refusal that comes after another project was picked names the project it is for, as the line shows over that one.
     const notDone = () => (S.d && to !== S.d.repo ? `Not done for ${to}: ` : 'Not done: ');
     S.out.add(to); window.DASH_APP.control.sending(1, to); draw();
-    tell('Sending…');
+    if (!quiet) tell('Sending…');
     const free = (ok) => { S.out.delete(to); window.DASH_APP.control.sending(-1, to); draw(); return ok; };
     return S.ctx.post('control', { action, args, repo: to }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const said = String(t).trim();
-      if (!r.ok) { tell(`${notDone()}${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
+      if (!r.ok) {
+        const msg = said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`;
+        if (quiet) { opts.onRefuse?.(msg); return false; }
+        tell(`${notDone()}${msg}`, again || null); return false;
+      }
       const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn
       const ms = answerRecord(action, to, said, r, here);
-      tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
+      if (!quiet) tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
       if (done && here) done(ms);
       return true;
-    })).then(free, (e) => { tell(e?.localError || `${notDone()}${window.DASH_APP.NO_ANSWER}.`); return free(false); });
+    })).then(free, (e) => {
+      const msg = e?.localError || `${window.DASH_APP.NO_ANSWER}.`;
+      if (quiet) { opts.onRefuse?.(msg); return free(false); }
+      tell(e?.localError || `${notDone()}${window.DASH_APP.NO_ANSWER}.`); return free(false);
+    });
   }
-  // An ok answer of send(): the control record it brought, if any, stands here (here: its project is on screen) or is
-  // kept for its project. Returns when the page's host had the answer (X-Answered-At: its clock, in whole seconds
-  // rounded up), in ms, or null. A snapshot the collector began at or after it read the record, and the issues, after
-  // this change.
-  function answerRecord(action, to, said, r, here) {
-    let rec = null;
-    try { rec = JSON.parse(said); } catch { /* not a record: the answer is text */ }
-    const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-    const ms = Number.isFinite(at) && at > 0 ? at * 1000 : null;
-    if (rec && typeof rec === 'object' && typeof rec.mode === 'string') {
-      const holds = action === 'pause' || action === 'resume' || action === 'stop';
-      if (here) heard(rec, ms, holds); else keepFor(to, rec, ms, holds);
-      window.DASH_APP.control.answered(hear, to, rec, ms, holds);
-    }
-    return ms;
-  }
-
-  // The record a control answer brought (ms: when the host had it, or null) stands as the one in force here, as long
-  // as the Board's own answer does (render). Each card it moves into or out of Held came to its column then; the
-  // others keep their time (a card the page did not draw before it takes the answer's time in lanes()). holds: the
-  // answer is to Pause, Resume or Stop (S.ctlHolds: render holds only such an answer against a snapshot of another mode).
-  function heard(rec, ms, holds, state = S) {
-    const inHeld = () => new Set(issues(lanes(state).held).map((x) => x.issue));
-    const was = inHeld();
-    state.ctl = rec; state.ctlAt = ms; state.ctlHolds = holds === true;
-    const now = inHeld(), when = ms ? new Date(ms).toISOString() : null;
-    let changed = false;
-    new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) { state.moved.set(n, when); changed = true; } });
-    if (changed) movedVer += 1;
-  }
-  // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render). The line's Undo stays: an Undo of a change to the pins works out what it sends from the newest pins when it is clicked (pinsBack).
-  const keepFor = (repo, rec, ms, holds) => {
-    const k = S.kept.get(repo);
-    if (k && k.d) heard(rec, ms, holds, k);
-    else S.kept.set(repo, { floor: null, ctl: rec, ctlAt: ms, ctlHolds: holds === true });
-  };
-  // One heard before the Board has a part (another tab's snapshot holds none) is kept too: render takes it at the first draw.
-  const hear = (repo, rec, ms, holds) => { clearWait(repo); if (S.d && repo === S.d.repo) { heard(rec, ms, holds); draw(); } else keepFor(repo, rec, ms, holds); };
-  window.DASH_APP.control.hear(hear);
-  window.DASH_APP.control.idle(clearWait);
+  // Control record replies and cross-panel broadcasts live in parts/board-replies.js.
 
   // ---- moving cards between Held and Queue ----
   // Hold and Queue undo each other.
@@ -937,9 +906,9 @@
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { STEP, KINDS, S, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
-    draw, LONG, readOf, meanings, checkTile };
-  ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
+    draw, LONG, readOf, meanings, checkTile, clearWait, onMoved: () => { movedVer += 1; } };
+  ['board-replies', 'board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  const { answerRecord, pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, selKey, selBox, selAll, selDrawn,
     withInspector, ensureSelected, drawInspector, bindInspector, closeDrawer, syncIssuesNow, applyIssuesNow, insertQueued } = shared;

@@ -18,7 +18,8 @@
 # generated mockup given as the page, is shot as the mockup is.
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
-# card on 2026-12-05. So it is limited, and this is the one file .conveyor/no-browser-tests.sh lets name a browser:
+# card on 2026-12-05. So it is limited, and it is one of two exact paths .conveyor/no-browser-tests.sh lets name a
+# browser (the other is conveyor/browser/launch.py, allowed on 2026-12-30):
 # - One browser on the machine: an flock on shots.lock in the machine's shared folder (beside the host file), held from
 #   before the browser starts until its whole process group is gone. A second run waits SHOTS_WAIT seconds, then
 #   ends 3 and starts no browser.

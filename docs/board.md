@@ -273,7 +273,8 @@ shows the host name, **remote** or **local**.
   controls. When the alternate screen is active, tmux has no lines, and the session supports Chat, the title says
   **History · Conversation**, a notice says `This CLI keeps no terminal lines, so History shows the conversation.`, and
   the overlay shows the conversation as plain text with the newest text at the bottom. Select **Load earlier** to add
-  older messages until none remain; the button turns off when no earlier page is left. When the alternate screen is
+  older messages until none remain; the button turns off when no earlier page is left. After `/clear` or `/new`,
+  **History** keeps earlier messages from before the reset while that tab stays open. When the alternate screen is
   active, tmux has no lines, and the session has no Chat, **History** shows `This program keeps its own history` and
   hides the search field and the load button.
 - **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
@@ -483,7 +484,12 @@ shows the host name, **remote** or **local**.
   dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
   relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
   right side shows the model (or CLI name) and effort, the permission mode chip, a context meter when usage data is
-  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. On screens
+  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. For Claude
+  sessions, the context window comes from the newest `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or
+  `~/.claude` on the session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
+  `model_context_window` in the session log. When no window is known (including OpenCode sessions, or when the model
+  list cannot be read or has no entry) or when the token count is above the window, the line shows only the token
+  count (for example, `246k tokens`) with no bar and no percentage. On screens
   960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
   sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
@@ -492,17 +498,20 @@ shows the host name, **remote** or **local**.
   before your text so the CLI attaches it as a picture, and other file paths stay in the text. Between two pastes,
   Conveyor waits until the pane screen changes, for up to 1 second, before it continues. Uploads in **Terminal** mode
   still paste paths directly into the prompt.
-- On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
-  box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
-  until a new transcript message ends with its text (including when consecutive sends are combined into one message),
-  then replaces the dimmer bubble with the full transcript message. An accepted message with no match clears after the
-  next turn ends. If the send fails, the
-  bubble disappears, your text and files return to the text box (before any new text you typed, on their own lines), and
-  the error line shows.
+- On **Send**, your message appears at once in a dimmer bubble with its files, placed before transcript messages dated
+  after its send, and the text box clears right away so you can keep typing. A message that starts with a slash command
+  (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears
+  at the first matching transcript message, a new session, a newer user message, turn end, or 10 seconds after
+  acceptance. Reloading the page never brings a waiting command back. For other messages, the page checks every
+  0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including when consecutive sends
+  are combined into one message), then replaces the dimmer bubble with the full transcript message. An accepted
+  message with no match clears after the next turn ends. If a send fails, the bubble disappears, your text and files
+  return to the text box (before any new text you typed, on their own lines), and the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
-  `POST /api/terms/<id>/chat/stop`). Right after a send is accepted, Chat treats the agent as working until the Board
-  reports a newer state, for up to 10 seconds, so **Queue** shows right away and a second message goes into the queue.
+  `POST /api/terms/<id>/chat/stop`). Right after a non-command send is accepted, Chat treats the agent as working until
+  the Board reports a newer state, for up to 10 seconds, so **Queue** shows right away and a second message goes into
+  the queue.
   You can queue more than one follow-up message; each row shows in order with
   **Edit** (**Save** or **Cancel**), **Send now** to send that row right away, and **×** to remove it. With more than
   three rows, the queue scrolls inside. **Edit** grows with the text up to 8 lines (then scrolls inside) and puts the
@@ -532,7 +541,9 @@ shows the host name, **remote** or **local**.
 - Chat opens with the newest 200 events. Scrolling within one screen of the top loads the previous 200 events while
   keeping the top visible message in place. That quiet line says `Loading older messages` while a page loads, `Could not
   load older messages` with **Try again** if a load fails, and `Start of the session` at the start.
-- A session with no transcript shows `No conversation yet` and `Messages show here when the agent starts.` A shell with
+- After `/clear` or `/new`, an empty new session shows one quiet `New session` line with the time. Earlier messages
+  disappear from Chat and stay in **History** for that tab until you reload. A session with no transcript before any
+  reset shows `No conversation yet` and `Messages show here when the agent starts.` A shell with
   no agent shows `This session has no agent. Use the terminal view.` with **Open Terminal**. Other errors keep their
   own text.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
@@ -691,6 +702,44 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 `termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
 `termaid` or `uvx`.
 
+### Terminal browser
+
+Each `/terminal` session (local shells, Foremen, Fast lanes, Research lanes, and remote SSH shells) reserves its own
+loopback browser endpoint on the host where that terminal runs. Conveyor sets `CB_BROWSER_URL` and
+`PLAYWRIGHT_MCP_CDP_ENDPOINT` in the session environment via `tmux new-session -e` and stores the URL in the
+`@conveyor_browser` tmux option.
+
+The browser manager runs in the lifetime of `conveyor-term`, so it survives Board restarts and Research lane shell
+exits. Terminal creation never starts a browser binary. A terminal gets its endpoint even when no supported browser is
+installed; the browser starts lazily on the first HTTP request to that endpoint. Browsers use persistent per-repo
+profile slots across restarts, and they stay open while idle until you close them or all panes of the terminal end.
+
+Run `cb-browser` inside `/terminal` to drive the session's browser:
+
+```sh
+cb-browser open http://127.0.0.1:3000
+cb-browser snapshot
+cb-browser click @e1
+cb-browser status
+cb-browser cdp-url
+```
+
+If `CB_BROWSER_URL` is unset inside a terminal pane, `cb-browser` looks up the endpoint through `$TMUX_PANE` and the
+daemon's Unix control socket. Scripts using Playwright, Puppeteer, or MCP tools can connect straight to
+`$PLAYWRIGHT_MCP_CDP_ENDPOINT`.
+
+`conveyor.sh doctor` reports the detected browser binary (or the install hint) and whether the browser daemon socket
+answers `/health`, without starting a daemon or browser.
+
+### Browser policy
+
+No automated test starts a real or headless browser. The Board uses jsdom for page behavior tests, and checks fail
+any test run that adds a real-browser dependency or invokes a browser launcher. The browser-test check scans
+`conveyor/`, `.claude/` and `bin/` with two exact-path exemptions: `conveyor/commands/shots.sh` (used by
+`conveyor.sh shots`) and `conveyor/browser/launch.py` (used by the per-terminal browser manager). Tests may not
+invoke `conveyor.sh shots` or the terminal browser manager (`cb-browser`, `browserd.py`, `launch.py`), except
+stubbed and fake-CDP test files.
+
 ## Install the Board
 
 By default, Conveyor and the Board run on one machine. The Board reads the belt, the queue, the costs, the usage and
@@ -773,9 +822,12 @@ the Board opens at the address that sent you to the login page, such as a link t
 **No login on this device** is on by default. The Board opened on the machine it runs on then needs no login, and acts
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the
 server's socket sees it) to `localhost` or a loopback address on the Board's port, with no forwarding or `Tailscale-*`
-headers. Proxied HTTP requests with those headers never count as this device, and requests with
-`Tailscale-Funnel-Request` are refused with `403`. Every other device logs in. Turn the switch off when a raw TCP forward
-on the same machine serves the Board, because it adds no headers and its requests still come from a loopback address.
+headers. While Conveyor's own Tailscale service runs, the Board also checks which program opened each loopback
+connection (`lsof` on macOS, `/proc` on Linux). A connection from `tailscaled`, or from a program that cannot be found,
+needs a login on pages, the API, the terminal and its WebSocket. Proxied HTTP requests with those headers never count as
+this device, and requests with `Tailscale-Funnel-Request` are refused with `403`. Every other device logs in. Turn the
+switch off when a raw TCP forward on the same machine serves the Board, because it adds no headers and its requests
+still come from a loopback address.
 An admin sets the switch in **Account &
 Security**, on its **No login on this device** tab.
 
@@ -807,8 +859,8 @@ where they are). The machine head in Machine Pulse shows the machine's name unde
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, **Slots** shows only the count with no
 bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
-figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
-follows when steps have no price. Point at a measure to read its full words.
+figures can differ. **Cost today** and **Cost, 7 days** show all of Conveyor's costs: cards, Foreman, fast and research lanes across every CLI, plans, self-heals, research reviews, compare readings and test actions. Hover over a cost figure or tile to see the split by kind. A chip such as "2 calls have no price"
+follows when calls or steps have no price. **Cost per landed card**, each card's own cost, and card and issue limits stay card costs only. Point at a measure to read its full words.
 
 **Needs you** counts stopped cards and one item per project with issues that others opened. When
 neither group has entries, the tile and pill count the other open items in the Action Dock.
@@ -1323,6 +1375,17 @@ Use the boxes to select open lines. **Select all visible** checks every open lin
 shows how many lines you selected, even when you switch to **Show every line**.
 Click **Dismiss n** twice to dismiss just those lines.
 
+While a bulk dismiss runs (**Dismiss n**, **Dismiss all shown (n)**, or **Dismiss all (n)**), the button
+counts each finding as the build machine answers (`Dismissing M of N`). Each row shows its state
+(**Dismissing**, **Dismissed**, or **Not dismissed** with the refusal reason). If any finding fails,
+the button changes to **Try again** or **Try the N again** and sends only the failed findings.
+When you change your checkbox selection after a finished dismiss, the bar returns to its normal label.
+
+**Build this finding (costs a build)** and single **Dismiss (do not build)** show inline progress
+(`Filing` then `Filed`, or `Dismissing` then `Dismissed`), the build machine's answer beside the button,
+and **Try again** on failure. When you scroll away or the row leaves, a toast shows the same status and
+result.
+
 **Dismiss all shown (n)** dismisses the open lines in view for good. **Dismiss all (n)** dismisses
 every line in **Open ≤7d**, including lines beyond the current page.
 Click the button, then click it again. If the lines that the button counts change before the second click,
@@ -1646,9 +1709,19 @@ On the right of the strip:
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off. **Remote access** sets up private Tailscale Serve HTTPS for other
-  devices. It checks Tailscale installation, sign-in, MagicDNS, HTTPS certificates, Linux operator permission, port 443
+  devices. When this computer has no Tailscale yet, **Install Tailscale** installs, starts and connects it for the
+  Board's user with no administrator password (Homebrew formula on macOS, or the stable static archive from
+  `pkgs.tailscale.com` checked with its SHA-256 on Linux). It runs in four steps: get Tailscale, start a user service
+  (`launchd` on macOS, `systemd --user` on Linux) in userspace mode with its own socket and state folder, show the
+  `https://login.tailscale.com/` sign-in link while checking every 2 s, and turn on Serve. **Cancel** stops the step and
+  leaves no service or state folder. If a step fails, **Try again** resumes at that step, and **Install it myself**
+  shows the download links and command. With no Homebrew on macOS, the tab shows those links directly. A Tailscale that
+  is already on the computer keeps the present flow: Conveyor never installs a second one or stops it. It checks
+  Tailscale installation, sign-in, MagicDNS, HTTPS certificates, Linux operator permission, port 443
   conflicts (with an opt-in port 8443 fallback), and public Funnel or raw `--tcp` exposure alerts (which suspend
-  pairing and show the command to turn them off). When connected, **+ Pair a device** opens a 3-step guide with app
+  pairing and show the command to turn them off). **Turn off** stops Serve and keeps Tailscale. When Conveyor installed
+  Tailscale, **Remove Tailscale** asks once, then signs out, stops the service, deletes its state folder and removes
+  the program (`dashboard.sh --uninstall` does the same). When connected, **+ Pair a device** (or **Pair a phone**) opens a 3-step guide with app
   download links and optional download QR codes, a one-time pairing QR code and 8-character code (with copy, countdown,
   **New code**, and **Cancel**), Home Screen steps for iPhone and iPad, and a security note that states whether the
   paired device gets terminal access. On this device with no users yet, pairing creates the first admin account inline;
@@ -1739,7 +1812,7 @@ Choose **Inspect diag & logs** for details. If the card has a log, choose
 
 Choose the green **Recommended** button or another action on the card. If the button opens an answer field,
 type your answer and choose **Run**.
-**Handled** means the build machine accepted the action. The card can still block again.
+The pressed button shows the progress (for example **Retrying**), then the result (**✓ Retried**). If the row leaves view or the build machine sends a note or Undo, the shared message shows it. The card can still block again.
 
 For a failed push, choose **Push now** or merge the open landing pull request.
 **Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
@@ -1754,8 +1827,9 @@ If the build machine refuses the dismiss, the row comes back with the reason.
 
 **Custom instructions**
 
-Choose **Custom…**, type up to 500 characters and choose **Run**. For a blocked card, **Run** posts your comment on the issue
-and retries the card. Blocked cards without an issue have no **Custom…** button.
+Choose **Custom…**, type up to 500 characters and choose **Run**. For a blocked card, **Run** sends your note privately
+with `retry --notes -` and forces a build session. It posts on the issue only when you pass `--public` to `comment-retry`.
+Blocked cards without an issue have no **Custom…** button.
 For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
 Keep your answer on one line. The Board accepts joined emoji and treats tabs and nonbreaking spaces as ordinary spaces.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
@@ -1769,8 +1843,13 @@ If a Claude picker recommends an answer that breaks a limit, the Board shows `no
 The green bar counts safe actions across all tabs for the projects in **Show**. Conveyor skips items with a guardrail.
 To review the whole batch, choose **All**. If the button reads **Run 3 Safe Recommended**, one click runs all three
 actions, even if the current tab shows only one.
+While the batch runs, the button counts answered actions (`Running M of N`) and lists each action with its state
+(**Waiting**, **Running**, **Done**, **Failed**, or **Skipped**) and refusal reason.
+If an action fails and the build machine did not take it, the button changes to **Try again** or **Try the N again**
+and sends only the failed actions. An action that the build machine already took (including a `ruling NOT logged`
+error) stays out of retries so the batch and row buttons cannot send it twice. Its failure reason stays visible.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
-The bar disappears when no safe actions remain.
+The bar disappears when no safe actions remain and no failure needs attention.
 
 **Autopilot Log & Rulings drawer**
 
@@ -1867,7 +1946,15 @@ You need a selected plan for the last three tabs. The fourth tab stays off until
 
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
-when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
+when the planner finishes. When the plan has a saved mockup, **Saved Mockup** opens in **Design Mode (Pick)** inside a sandboxed preview frame (`sandbox="allow-scripts"` with no same-origin access and a closed Shadow DOM overlay).
+Click **Interact** to scroll and use the mockup normally, or click **Design Mode (Pick)** to tap elements without navigating links or triggering buttons.
+Selecting an element highlights its row in **Control Map & Notes**, and clicking a row highlights the element in the preview.
+Script-drawn controls missing from the preview show **Not in preview** and still accept notes from their row.
+Type a note and click **Pin note** to attach a numbered badge, or click **Remove** to delete it.
+If you replace the mockup with a new version, notes from the earlier version stay visible and show a **Stale** chip with the old digest.
+Click **Add N notes to Revise** to append each note as `M<line> <tag> "<label>"` into **Revise** without starting a revision run; review the text and click **Revise plan** when ready.
+On narrow phone screens, use **Preview** and **Notes** to switch views while keeping the note editor pinned at the bottom.
+To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 Conveyor adds the plan items the planner assigns to each issue under **From the plan** if the body lacks them.
 Conveyor saves the draft even if a filing check fails. **Draft & Review** lists the points to fix above the draft.
@@ -2265,9 +2352,19 @@ its last output. The Card Inspector has five tabs. The arrow keys move between t
   that the review read. A finding that names a file alone has no **Reviewed lines**.
 - **Diff**: shows the card's patch when you open the tab. It shows a source badge (**Live worktree**, **Kept patch**,
   **Landed commit**, or **No diff**), a file-change summary with total `+added / -removed` counts and each changed
-  file, and the patch with a **Copy diff** button. When the patch is larger than the size limit, a notice says that the
-  diff is truncated and gives the total size. The open tab reads the patch again when the card starts a step,
-  repeats a step, lands or leaves the belt.
+  file, the patch SHA chip, and a **Copy diff** button. When the patch is larger than the size limit, a notice says
+  that the diff is truncated, gives the total size, and marks the truncated region so you cannot annotate omitted
+  lines. Untracked files carry an untracked label (cannot annotate) and have no note buttons. Click **Diff**,
+  **Screenshots**, or **Brief preview** to switch views beside the **Review Notes** tray. Click a diff line to start a
+  note on its old or new line number, or click a second line in the same hunk to select a contiguous range. Use
+  **Clear range** to cancel the selection, **Edit** or **Remove** to change a note in the tray, and the custom note
+  box for feedback that is not about one line. Unsent notes stay in memory per project, card, and full patch SHA while
+  the page refreshes. **Brief preview** shows the exact quoted text that Conveyor gives the next build session.
+  **Request changes · Retry (N)** sends the batch privately to `POST /api/cards/<card>/feedback`. Public issue
+  commenting stays unchecked by default and is disabled for cards with no GitHub issue. If the kept patch changed
+  (`409`), the tray keeps all draft notes and shows a stale-patch banner with **Reload diff**. If **Reload diff**
+  loads a newer patch, the tray shows the earlier patch's notes so you can copy them as custom notes or discard them.
+  The open tab reads the patch again when the card starts a step, repeats a step, lands or leaves the belt.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
@@ -2284,8 +2381,9 @@ When the data does not come, they say why.
 ## Needs you
 
 Through `POST /control`, you can retry a card from scratch, raise an issue's dollar limit ($1 to $10,000) and retry it,
-or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
-If the comment fails, the card stays put. A `comment-retry` note can have up to 2,500 characters across multiple
+or retry without a decision. With `comment-retry`, the Board sends your note privately to the next builder with
+`retry --notes -` and forces a build session. Pass `--public` to also post your note on the issue first.
+If that comment fails, the card stays put. A `comment-retry` note can have up to 2,500 characters across multiple
 lines. A written decision can have up to 500 characters on one line.
 A number alone selects an option. Send it with `--asked` and the time of the question.
 You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.
@@ -2432,9 +2530,13 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   this only if the check is required there.", and a **View failed run**, **View run**, or **Open commit checks** link
   when available. **Merge PR #\<number\>** stays enabled and still merges the pull request when you click it.
 - **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
-  shows the same source badge, file-change summary, truncation notice, and patch pane with **Copy diff** as the Card
-  Inspector **Diff** tab. The Board reads the patch only when you open the fold, reads the latest patch each time you
-  open it, and keeps the fold open without reading again when the row updates.
+  shows the same source badge, file-change summary, truncation notice, patch pane with **Copy diff**, **Diff** /
+  **Screenshots** / **Brief preview** tabs, inline line and range annotations, and **Review Notes** tray as the Card
+  Inspector **Diff** tab. **Request changes · Retry (N)** sends private notes to the next build through
+  `POST /api/cards/<card>/feedback` with public commenting off by default. A stale patch (`409`) keeps every draft note
+  with a recovery banner and **Reload diff**. On visible-change approvals, **Approve** and **Decline** stay separate
+  actions that run the card's existing two-click controls. The Board reads the patch only when you open the fold, reads
+  the latest patch each time you open it, and keeps the fold open without reading again when the row updates.
 - **Retried.** After a retry, the card shows "Retried, waiting for its turn" in place of Blocked, with no buttons.
   The card leaves Needs you at the Board's next full read of Conveyor, and a new card builds the issue in its turn.
   This needs the live feed. Without it, the card shows as Blocked until that read. A card that you held is not shown
@@ -2459,8 +2561,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
   where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
   For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
-  **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. Only that row
-  shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
+  **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. The pressed button shows
+  progress and then the result, and notes appear in the shared message. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
   `conveyor.sh retry <issue>` to build it, or remove it from the `Depends on:` line. When the shut issue is an open
@@ -3030,6 +3132,13 @@ choose **Add an existing project** in the **Add a project** wizard ([Add a proje
 
 When the Board refreshes, the first rule in view stays in place even if a rule above it takes more or less space.
 
+When you change a switch or stepper, it shows the new value at once with a spinner ring beside it. On success, a green
+check shows for 2.5 seconds. If the build machine refuses the change, the old value comes back and the reason shows
+beside the control. A labeled button (such as **Save**, **Apply**, **Export**, **Import**, **Check now**, or
+**Merge**) shows a ring and its action word while the request runs, turns green with its result for 2.5 seconds on
+success, or becomes **Try again** with the reason beside it on refusal. If a dialog or edit form closes, or you scroll
+away, the same status follows in a toast. Host facts and **Undo** stay in the panel's message line.
+
 If the Board gets no answer within the time limit for the change plus 10 seconds, the controls come back on.
 This limit also applies when you pause or resume all projects or change the daily limit for the machine.
 On the Rules tab, the old value shows until the next snapshot gives the saved value. The Board shows this line.
@@ -3098,12 +3207,12 @@ that view.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   With the limit on, type an amount or select $50, $80, $120, $200 or $500. Click **Save** to apply it.
-  When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
-  Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
+  When today's spend across all of Conveyor's costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions) for every project on the machine together reaches 90% of the limit, no project starts a new card.
+  Running cards, Foremen and lanes finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
   "52%" and **The pause comes at** "$720.00". The bar has a warning border when the limit paused the picks. When you save a higher limit, the bar
-  leaves the warning color at once if the spend of today's steps with an exact price is under its new mark. The pause
-  counts only the steps
+  leaves the warning color at once if today's exact-priced spend across all of Conveyor's costs is under its new mark. The pause
+  counts only the calls
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
@@ -3651,28 +3760,28 @@ leave the tab, the changes stay until you save or cancel them. A seat with no mo
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel counts the split check in the cost of a card.
-For today it shows tokens and dollars for **Cards only**, **Foreman**, **Lanes**, **Plans**, **Self-heals**,
-**Research reviews** and **Compare readings**.
-The last row adds those sessions to the cards in view. Only cards count toward the dollar limits.
+For today and the last 7 days, it shows tokens and dollars for **Cards only**, **Foreman**, **Lanes**, **Plans**, **Self-heals**,
+**Research reviews**, **Compare readings** and **Test actions**.
+The last row adds those sessions to the cards in view. Only cards count toward card and issue dollar limits. Both daily dollar limits count all of Conveyor's costs.
+If the Board cannot write `outside-cost.json` to a build machine, or the file is missing or unreadable, Health shows an **Outside cost** warning and daily limits count cards and local spend records until it reads.
 If some requests have no price, the Board marks the session cost for this limit week as partial.
 The Board reads Foreman and lane sessions on this machine. It gets the other session costs from each
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
-The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for
-current and former Foreman sessions and lane work folders. This includes the Foreman's own Codex folder.
-The Board cannot read usage for OpenCode or Antigravity research lanes. Each day one runs, including
-the day it ends, the Board shows a warning, **unknown** for lane tokens and **no price** for lane costs.
-The combined row shows the same. If the Board also cannot read Claude or Codex sessions, it shows both warnings.
-If the Board cannot read a card step's usage, both token totals that include it show **unknown**.
-Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan or self-heal call.
-If you stop a Self-heals check, Conveyor counts the calls that reported usage. If a call has no price or
-you stop a fix during a session, the run shows no price.
-Calls with no record stay out of these rows.
+The token counts include cache writes and exclude cache reads. The Board reads Claude, Codex, Antigravity and OpenCode logs for
+current and former Foreman sessions and lane work folders, including the Foreman's own Codex folder.
+A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs outside Conveyor stay out.
+An Antigravity call with no model takes the model of the call before it in that session.
+An OpenCode call uses its reported cost when positive, or the price table when its cost is 0 or missing.
+If one call has no price, the row still shows the sum of the priced calls beside a chip counting the calls with no price.
+If one session cannot be read, only its own part shows a warning and the known sum stays visible.
+Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan, self-heal or test action call.
+If you stop a Self-heals check, Conveyor counts the calls that reported usage. Calls with no record stay out of these rows.
 
-In **Telemetry › Cost & Judge Replay**, **Cost of cards today** also shows what Claude and Codex
-sessions cost across all projects on the machine that runs the Board. The line names the machine.
+In **Telemetry › Cost & Judge Replay**, **Cost today** and **Cost, last 7 days** show the full Conveyor total with a split by kind on hover.
+**Cost today** also shows what Claude and Codex sessions cost across all projects on the machine that runs the Board. The line names the machine.
 It includes requests outside project folders. If there were no requests today, the Board hides the line.
 If the Board cannot read all requests, it shows a warning. An unused CLI needs no session folder.
-**Limit week** appears under the seven-day card cost. A green **Landed** chip
+**Limit week** appears under the seven-day cost. A green **Landed** chip
 marks each landed card in the table. **Retried** has a warning chip. **First review GO** appears beside the spend figures.
 It shows the share of reviewed cards that passed on the first review and landed in the last 7 days.
 The tile appears only if a reviewed card landed in that period.
@@ -4077,9 +4186,14 @@ anything else. **Clear** unchecks all rows and hides the bar. An action that doe
 - **Depends on…** skips a card with no GitHub issue, and an issue that is in the list you typed.
 - **Close issue** skips a card with no GitHub issue.
 
-**Start now**, **Hold** and **Queue** act on a card with no GitHub issue by its card id. After the action, the
+**Start now**, **Hold** and **Queue** act on a card with no GitHub issue by its card id. While an action runs on
+multiple rows, the pressed button counts answered items (**Starting M of N**, **Queuing M of N**, **Holding M of N**,
+**Updating M of N**, or **Closing M of N**) and each row shows its state (**Waiting**, the active or done state,
+**Skipped** with its reason, or the failed state with the build machine's reason). After the action ends, the
 line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
-reason from the build machine. When you picked another project before the action ended, the line starts with the tag of
+reason from the build machine. If any row failed, the button changes to **Try again** or **Try the N again** and
+sends only the failed rows. Changing the selection clears a completed button label so you can start the next action
+at once. When you picked another project before the action ended, the line starts with the tag of
 the project the action acted in. The issues that it did leave the selection. The others stay selected. The selection
 stays when the Board updates. An issue that is no longer in Held or Queue leaves it. When GitHub does not list the
 open issues, the selected issues stay selected, and an action skips them and says why. The cards with no GitHub
@@ -4719,8 +4833,20 @@ Only an admin can start or stop a plan.
 When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
 and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
 in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and a fold where you can edit its title and
-text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). If an
-edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
+text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). While cards
+file, the button shows a ring, a fill bar and the real count from the plan record (`Filing 3 of 6`), and the Board asks
+for the Tests data every 2 s until the request ends. Each card row shows **Waiting**, **Filing**, **Filed** with a link
+to its card or issue, **Not filed** with the reason, or **Not sent**. On success, the button turns green with the count
+for 2.5 s. If a card fails part way through, the button becomes **Try the N again** and sends only the cards that were
+not filed or not sent. If no answer comes back, the Board shows how many cards are filed and completes the count from
+the next snapshots without calling the request failed. If you reload while some cards of a plan are already filed, each
+row shows its state from the record with no progress bar. When the button is out of view or you open another view, a
+toast at the bottom shows the same count, a bar and **Show**, which brings the button into view. At the end, the toast
+offers **Open Queue** and clears after 6 s; a failure or unknown result stays until you close it. On a phone, the toast
+uses the full width above the safe area. The same button feedback shows on Tests settings **Save**, the selection bar,
+**Apply N settings**, **Run scan**, **Stop**, **Confirm dismiss**, **Move N up to harm**, **Drop N stale/duplicate**,
+and the Debug controls: a ring while running, green on success for 2.5 s, and **Try again** with the reason on failure.
+If an edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
 machine checks all selected cards before it files any. If it refuses a card, it files none and shows the reason (for example,
 no `## Done when` section with an item, more than one `## Done when` heading with their line numbers, or a fenced code line
 inside `## Done when` that changes its items). When a card's `## Done when` item matches the engine's patterns for a measured time or CPU
@@ -4816,10 +4942,12 @@ count and numbers of the checked cards and how many the filters hide. **File N s
 those hidden by filters (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
 You can still search, sort and read cards while the Board files them. Changes to your selection apply to the next filing.
+The button and each card row show the same filing count, retry and lost-answer states as Suite speed, and a toast
+follows the filing when the button is out of view or another view is open.
 If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
-and shows the earlier results with the reason. If the Board gets no answer, check which cards were filed
-before you try again. Cards already filed stay filed. A card that is filed shows "Filed as" and
-its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
+and shows the earlier results with the reason. If the Board gets no answer, the Board shows how many cards are filed
+and completes the count from the next snapshots. Cards already filed stay filed. A card that is filed shows "Filed"
+with a link to its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
 Type one line and click **Confirm dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop scan**, **Confirm dismiss**, **File N selected
@@ -5485,7 +5613,11 @@ row leaves the table at once. The next diff scan leaves the warning out while it
 warning has no line, so it has no **Dismiss**. Under the table, **Dismissed Warnings** lists the dismissed warnings, each
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
 table until the next refresh shows the updated record (when more than 20 active warnings remain, a kept warning past
-the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
+the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the button shows
+**Try again** with the refusal reason beside it. A refused **File a fix card** restores your checked rows
+and shows **Try again** with the reason. **Dismiss**, **Keep**, and **File a fix card** show inline progress
+(`Dismissing` then `Dismissed`, `Keeping` then `Kept`, or `Filing` then `Filed`) and show the build machine's
+result beside the button, or in a toast when the button is out of view. Each
 sends the commit and the tag of the scan the page shows, so the build machine refuses it once a scan of another
 commit or tag has run: reload and check the warning again. A dismiss of a warning that is already dismissed is refused too, so it never replaces the
 reason given first. A dismiss or a keep also moves the warning in the last scan's record, so every tab shows it once

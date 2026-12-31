@@ -561,6 +561,21 @@
   }
   waitLine.text = WAIT_TEXT;
   window.DASH_APP.waitLine = waitLine;
+  // Shared spend split tooltip text (head.js, Pulse, Machine, Belt, Cost).
+  function costSplitText(parts, ctx) {
+    if (!Array.isArray(parts) || !parts.length) return null;
+    const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    const fmt = (ctx && typeof ctx.money === 'function' ? ctx.money : window.DASH_APP.money);
+    const shown = parts.filter((p) => p && typeof p.name === 'string' && ((finite(p.usd) !== null && p.usd > 0) || p.leftOut > 0 || p.partial));
+    if (!shown.length) return null;
+    return shown.map((p) => {
+      const amt = finite(p.usd) !== null ? fmt(p.usd, Boolean(p.estimate)) : 'no price';
+      const gap = p.leftOut > 0 ? ` (${plural(p.leftOut, 'call has', 'calls have')} no price)` : p.partial ? ' (incomplete)' : '';
+      return `${p.name} ${amt}${gap}`;
+    }).join(' · ');
+  }
+  window.DASH_APP.costSplitText = costSplitText;
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;

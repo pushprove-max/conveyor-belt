@@ -89,16 +89,21 @@
     return app.post(path, body).then((r) => r.text().then((t) => {
       const msg = parsePostMsg(t);
       if (r && r.ok) {
-        if (okMsg) toast(ctx, okMsg, 'ok');
+        if (!opts.quietToast && okMsg) toast(ctx, okMsg, 'ok');
+        if (typeof opts.onResult === 'function') opts.onResult({ ok: true, msg });
         if (opts.closeModal && ctx.modal) ctx.modal.close(false);
         if (typeof app.refresh === 'function') app.refresh();
         ctx.redraw();
         return true;
       }
-      toast(ctx, `Not done: ${msg || `server answered ${r ? r.status : 'error'}`}`, 'bad');
+      const err = `Not done: ${msg || `server answered ${r ? r.status : 'error'}`}`;
+      if (!opts.quietToast) toast(ctx, err, 'bad');
+      if (typeof opts.onResult === 'function') opts.onResult({ ok: false, lost: false, error: err });
       return false;
     }), () => {
-      toast(ctx, 'Not done: the Board server did not answer.', 'bad');
+      const err = 'Not done: the Board server did not answer.';
+      if (!opts.quietToast) toast(ctx, err, 'bad');
+      if (typeof opts.onResult === 'function') opts.onResult({ ok: false, lost: true, error: err });
       return false;
     });
   }

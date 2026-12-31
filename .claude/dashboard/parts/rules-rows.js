@@ -9,7 +9,7 @@
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
     offLine, newer, rulesLand, rulesCheck, rulesCi,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -223,7 +223,7 @@
     const { name, key, s, clis } = M, T = S.ctx.text;
     M.flag = S.ctx.chip('Unsaved', 'warn');
     M.save = button('Save', 'btn-primary', `${key}-save`, `Save the CLI, model and effort for ${name}`, () => modelSaveNow(M));
-    M.cancel = button('Cancel', 'btn-quiet', `${key}-cancel`, `Put the ${name} back as it is in force`, () => { draftDrop(key); draw(); });
+    M.cancel = button('Cancel', 'btn-quiet', `${key}-cancel`, `Put the ${name} back as it is in force`, () => { fbClearMatch?.(S.d.repo, (k) => k.includes(`:btn:${key}-save`)); draftDrop(key); draw(); });
     const inForce = s.agent && clis[s.agent] && typeof clis[s.agent] === 'object' ? cliModels(s, s.agent, clis[s.agent]) : null;
     M.unlisted = !!(inForce && inForce.length && s.model && !inForce.includes(bare(s.agent, s.model)));
     (M.was = S.ctx.h('span', 'fact-row rules-in-force')).append(S.ctx.h('span', 'board-label', 'In force'), ...(s.agent ? [T.measure('CLI', s.agent)] : []), T.measure('Model', `${s.model || 'not set'}${M.unlisted ? ' (not listed)' : ''}`), T.measure('Effort', s.effort || 'not set'));
@@ -660,7 +660,7 @@
         () => mine.forEach((P) => S.pickDraft.delete(P.dk)), mine.map((P) => ['pick-models', P.words(P.saved, false)]));
     });
     const cancel = button('Cancel', 'btn-quiet', 'pick-cancel', 'Put the models the pick may give each seat back as saved',
-      () => { picks.forEach((P) => S.pickDraft.delete(P.dk)); draw(); });
+      () => { fbClearMatch?.(S.d.repo, (k) => k.includes(':btn:pick-save')); picks.forEach((P) => S.pickDraft.delete(P.dk)); draw(); });
     function sync() { const on = picks.some((P) => P.changed()); save.disabled = cancel.disabled = !on; flag.hidden = !on; box.dataset.draft = String(on); }
     sync();
     seats.append(...picks.map((P) => P.el));
@@ -952,7 +952,7 @@
       offLine, newer, rulesLand, rulesCheck, rulesCi,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
     // the models from the catalog here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).

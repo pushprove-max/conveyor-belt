@@ -67,13 +67,16 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   // Bug it catches (#4512 E6): Foreman-owned push row keeps non-Recommended owner actions and keyboard shortcuts.
   assert.equal(row('foremanHas').querySelector('.rec-btn'), null, 'Foreman-owned push has no Recommended button');
   assert.deepEqual([...row('foremanHas').querySelectorAll('.act-row button')].map((b) => b.textContent),
-    ['Retry the fix', 'Start the fix over', 'Ask the Foreman']);
+    ['✓ Retried', 'Start the fix over', '✓ Asked']);
   const postsBefore = w.posts.length;
   row('foremanHas').focus();
   key(w, 'r', w.document.activeElement);
   await settle();
-  assert.equal(w.posts.length, postsBefore + 1, 'pressing R in Foreman has it sends a new request');
-  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'retry', args: [cards.blocked[1].card] });
+  assert.equal(w.posts.length, postsBefore, 'pressing R does not repeat a retry that already succeeded');
+  key(w, 'f', w.document.activeElement);
+  await settle();
+  assert.equal(w.posts.length, postsBefore + 1, 'pressing F in Foreman has it sends a new request');
+  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'retry', args: [cards.blocked[1].card, '--fresh'] });
   assert.equal(w.DASH_APP.stoppedOf(data).some(x => x.push), false);
   cards.blocked[1].foreman = { note: 'Retry?', since: new Date().toISOString(), ask: true };
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
@@ -93,7 +96,7 @@ test('A refused retry shows the reason without exposing the origin guard’s HTM
     w.reply = new Response(text, { status, headers: { 'Content-Type': `${type}; charset=utf-8` } });
     retry.click();
     await settle();
-    assert.equal(retry.closest('.triage').querySelector('.answer-note').textContent, `Not done: ${shown}`);
+    assert.equal(retry.closest('.triage').querySelector('.af-why').textContent, `Not done: ${shown}`);
   }
 });
 
@@ -144,7 +147,8 @@ test('Triage sends the clicked action for its own card and question, then marks 
     button.click();
     await settle();
     assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: 'sample', action, args } }]);
-    assert.equal(row.querySelector('.answer-note .chip').textContent, 'Handled');
+    assert.ok(button.classList.contains('is-ok'), label);
+    assert.match(button.textContent, /^✓ /);
   }
   await click('blocked', 0, bump, 'retry', ['13', '--usd', '30']);
   await click('blocked', 1, 'Retry fresh', 'retry', ['14', '--fresh']);
@@ -171,7 +175,8 @@ test('Triage sends the clicked action for its own card and question, then marks 
     run.click();
     await settle();
     assert.deepEqual(w.posts.splice(0), [expected]);
-    assert.equal(row.querySelector('.answer-note .chip').textContent, 'Handled');
+    assert.ok(run.classList.contains('is-ok'), group);
+    assert.match(run.textContent, /^✓ /);
     assert.equal(row.querySelector('.rec-btn').disabled, true);
   }
   await custom('blocked', 'Only fix tests', { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['20', 'Only fix tests'] } });
@@ -205,7 +210,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
   retry.click();
   await settle();
   assert.equal(retry.disabled, false);
-  assert.equal(retry.closest('.triage').querySelector('.answer-note').textContent, 'Not done: Already queued');
+  assert.equal(retry.closest('.triage').querySelector('.af-why').textContent, 'Not done: Already queued');
   assert.equal(deck.querySelector('.batch-bar').hidden, false);
 });
 
@@ -230,7 +235,7 @@ test('Saving a standing rule emits open-drawer without handling the card or leav
   w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
   row().querySelector('.rec-btn').click();
   await settle();
-  assert.match(row().querySelector('.answer-note').textContent, /Already queued/);
+  assert.match(row().querySelector('.af-why').textContent, /Already queued/);
   assert.ok(save.disabled);
   const more = row().querySelector('.block-more'), summary = more.querySelector('summary');
   assert.equal(summary.textContent, 'Inspect diag & logs');
@@ -269,7 +274,7 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
   const retry = $(w, '[data-group="blocked"] .rec-btn');
   retry.click();
   await settle();
-  assert.match(retry.closest('.triage').textContent, /Handled/);
+  assert.match(retry.closest('.triage').textContent, /✓ Retried/);
   assert.equal(run.textContent, 'Run 3 Safe Recommended');
   run.click();
   await settle();
@@ -278,7 +283,7 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
     .find((b) => b !== retry && b.textContent.includes('comment-retry'));
   sent.click();
   await settle();
-  assert.equal(sent.closest('.triage').querySelector('.answer-note').textContent, 'Not done: Already sent');
+  assert.equal(sent.closest('.triage').querySelector('.af-why').textContent, 'Not done: Already sent');
   assert.deepEqual(w.posts, [
     { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['19', 'First failure'] } },
     { url: 'control', body: { repo: 'sample', action: 'shut', args: ['c3-14'] } },
@@ -335,14 +340,14 @@ test('Ops targets the row’s project and waits for removal before releasing or 
   w.addEventListener('open-drawer', (e) => { trigger = e.target; }, { once: true });
   const save = await click(push, 'Always do this');
   assert.equal(trigger, save);
-  assert.match(push.textContent, /Rule saved/);
-  assert.doesNotMatch(push.textContent, /Handled/);
+  assert.match(push.textContent, /✓ Saved/);
+  assert.doesNotMatch(push.textContent, /✓ Started/);
   await click(push, 'Push now · Pushes 3 commits');
-  assert.match(push.textContent, /Handled/);
+  assert.match(push.textContent, /✓ Started/);
   await click(merge, 'Merge PR #416');
-  assert.match(merge.textContent, /Handled/);
+  assert.match(merge.textContent, /✓ Started/);
   await click(close, 'Close #422');
-  assert.match(close.textContent, /Handled/);
+  assert.match(close.textContent, /✓ Closed/);
   assert.deepEqual(w.posts.splice(0), [
     post('standing', 'push-retry', 'on'), post('push-now'), post('merge-pr', '416'), post('close', '422'),
   ]);
@@ -353,14 +358,14 @@ test('Ops targets the row’s project and waits for removal before releasing or 
   assert.match(remove.textContent, /Issue changed/);
   let accept;
   w.reply = new Promise((resolve) => { accept = resolve; });
-  await click(remove, label);
+  await click(remove, 'Try again');
   assert.deepEqual(w.posts, [depends]);
-  assert.doesNotMatch(remove.textContent, /Handled/);
+  assert.doesNotMatch(remove.textContent, /✓ Removed/);
   delete w.reply;
   accept({ ok: true, status: 200, text: async () => 'Removed' });
   await settle();
   assert.deepEqual(w.posts, [depends, post('release', '422')]);
-  assert.match(remove.textContent, /Handled/);
+  assert.match(remove.textContent, /✓ Removed/);
 });
 
 test('Already done shows the evidence and sends the commit only for Close as done', async () => {
@@ -431,7 +436,7 @@ test('Held Intake sends the selected issue and never marks a sibling handled', a
     await settle();
     assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo, action, args: [issue] } }]);
     handled.add(index);
-    rows.forEach((row, i) => assert.equal(row.querySelector('.answer-note').textContent, handled.has(i) ? 'Handled' : '', label));
+    rows.forEach((row, i) => assert.equal(Boolean(row.querySelector('.is-ok')), handled.has(i), label));
   }
 });
 
@@ -496,7 +501,7 @@ test('Ops replaces the shut hint, sends exact controls and keeps only the dismis
   assert.equal(row('whole').hidden, false);
   assert.equal(deck.querySelector('[data-group="whole"]').hidden, false);
   assert.equal(row('whole').querySelector('button').disabled, false);
-  assert.equal(row('whole').querySelector('.answer-note').textContent, 'Not dismissed: already dismissed');
+  assert.equal(row('whole').querySelector('.af-why').textContent, 'Not dismissed: already dismissed');
 });
 
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {
@@ -810,7 +815,7 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   const heldRow = deck.querySelector('[data-group="blocked"] .rows > li');
   assert.ok(heldRow, 'E1: held card moves to Blocked cards');
   assert.equal(heldRow.querySelector('.triage'), null, 'E1: held card renders no triage bar or Custom… in Blocked cards');
-  assert.ok([...heldRow.querySelectorAll('button')].some((b) => b.textContent === 'Undo'), 'E1: held card keeps Undo after live held event');
+  assert.ok([...w.document.querySelectorAll('#toast-stack button')].some((b) => b.textContent === 'Undo'), 'E1: held card keeps Undo in the shared message after live held event');
   assert.equal([...heldRow.querySelectorAll('.answer button:not(.btn-undo)')].filter((b) => !b.hidden && !b.disabled).length, 0, 'E1: held card has no active action buttons');
   customRun.click();
   await settle();
@@ -823,7 +828,7 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   const pendingRow = deck.querySelector('[data-group="blocked"] .rows > li');
   assert.ok(pendingRow.querySelector('.triage'), 'E1: triage bar drawn after note clears without retried');
   assert.ok([...pendingRow.querySelectorAll('.triage button:not(.save-rule), .triage input')].every((el) => el.disabled), 'E1: pending Hold disables all triage controls after note clears');
-  assert.ok([...pendingRow.querySelectorAll('button')].some((b) => b.textContent === 'Undo'), 'E1: pending Hold keeps Undo after note clears');
+  assert.ok([...w.document.querySelectorAll('#toast-stack button')].some((b) => b.textContent === 'Undo'), 'E1: pending Hold keeps Undo in the shared message after note clears');
   const pendingRun = pendingRow.querySelector('.custom-wrap button');
   pendingRun.click();
   await settle();
@@ -896,5 +901,248 @@ test('blocked Hold keeps Undo when live held: true arrives before POST /control 
   const row = deck.querySelector('[data-group="blocked"] .rows > li');
   assert.ok(row.classList.contains('is-pending'), 'row becomes is-pending after reply');
   assert.equal(row.classList.contains('is-sending'), false, 'is-sending clears after reply');
-  assert.ok([...row.querySelectorAll('button')].some((b) => b.textContent === 'Undo'), 'Undo button renders in live row');
+  assert.ok([...w.document.querySelectorAll('#toast-stack button')].some((b) => b.textContent === 'Undo'), 'Undo button renders in the shared message');
+});
+
+// Bug it catches (#4644 slice 2 D1): blocked card Retry showed "Sending…" in a separate note instead of
+// Retrying in the pressed button after confirmation, and hid the result when the row became pending or left.
+test('blocked Retry shows Retrying after confirmation, then reports the result in the shared message', async () => {
+  const d = full(), data = d.panels.needs.data;
+  const base = data.cards.blocked[0];
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  data.retried = [];
+  data.cards.blocked = [{ ...base }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  let resolvePost;
+  w.reply = new Promise((resolve) => { resolvePost = resolve; });
+  const retry = [...deck.querySelectorAll('[data-group="blocked"] .answer button')].find((b) => b.textContent === 'Retry');
+  assert.ok(retry);
+  // First click arms confirmation without starting the request.
+  retry.click();
+  assert.match(retry.textContent, /^Click again to retry/);
+  assert.equal(w.posts.length, 0);
+  // Second click sends and shows Retrying in the button with no legacy note.
+  retry.click();
+  assert.equal(retry.textContent, 'Retrying');
+  assert.ok(retry.classList.contains('is-run'));
+  assert.equal(retry.disabled, true);
+  assert.equal(retry.closest('.answer').querySelector('.answer-note'), null);
+  resolvePost(new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  const toast = w.document.querySelector('#toast-stack .toast.ok');
+  assert.ok(toast, 'shared toast shows result once the row becomes pending and buttons hide');
+  assert.match(toast.textContent, /Retried/);
+  assert.match(toast.textContent, /leaves Needs you in about a minute/);
+});
+
+// Bug it catches (E2): undoing Queue (release) on a held pipeline issue left ACT_FEEDBACK active with keepDisabled,
+// so the restored button showed Queued or stayed disabled after the 2.5 s timer fired.
+test('pipeline Queue Undo restores an enabled Queue button before and after the ok timer', async () => {
+  for (const afterTimer of [false, true]) {
+    const d = full(), data = d.panels.needs.data;
+    data.cards.waiting = [];
+    data.cards.blocked = [];
+    data.cards.asks = [];
+    data.cards.before = [];
+    data.decisions = [];
+    data.retried = [];
+    data.cards.pipeline = [{ repo: 'sample', issue: 77, title: 'Pipeline tweak', reason: 'Touches pipeline' }];
+    const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+    const queue = [...deck.querySelectorAll('[data-group="pipeline"] .answer button')].find((b) => b.textContent === 'Queue');
+    assert.ok(queue);
+    w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    queue.click();
+    await settle();
+    await settle();
+    if (afterTimer) {
+      const fbKey = `needs:issue:sample:77:release`;
+      w.ACT_FEEDBACK.clear(fbKey);
+      // Simulate clearState running after 2.5 s with keepDisabled: true.
+      queue.disabled = true;
+      queue.textContent = 'Queued';
+    }
+    const undo = [...w.document.querySelectorAll('#toast-stack button')].find((b) => b.textContent === 'Undo');
+    assert.ok(undo, `Undo toast present (afterTimer=${afterTimer})`);
+    undo.click();
+    await settle();
+    await settle();
+    assert.equal(queue.textContent, 'Queue', `label restored (afterTimer=${afterTimer})`);
+    assert.equal(queue.disabled, false, `button re-enabled (afterTimer=${afterTimer})`);
+    assert.equal(queue.hidden, false, `button visible (afterTimer=${afterTimer})`);
+    assert.equal(queue.classList.contains('is-ok'), false, `is-ok cleared (afterTimer=${afterTimer})`);
+  }
+});
+
+// Bug it catches (E3): submitting an empty answer on a triaged decision wrote the validation note to a detached element.
+test('triaged decision empty answer shows validation note in the row', () => {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.waiting = [];
+  data.cards.blocked = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions[0].triage = { diag: 'Pick one.', recommended: { label: 'Answer', action: 'answer', args: [data.decisions[0].id] } };
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const row = deck.querySelector('[data-group="decisions"] .triage');
+  row.querySelector('.rec-btn').click();
+  row.querySelector('.custom-wrap .btn-primary').click();
+  const note = row.querySelector('.answer-note');
+  assert.ok(note && note.isConnected, 'validation note attached inside triage');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /Type an answer first/);
+});
+
+// Bug it catches (E5): switching decision options after a refusal reused one fbKey, leaving Try again/.af-why on the
+// first button and relabeling the second button with the first button's origLabel on a taken warning.
+test('switching decision options after a refusal clears prior button state and preserves second option label', async () => {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.waiting = [];
+  data.cards.blocked = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions[0].options = ['Yes', 'No'];
+  data.decisions[0].proposedDefault = 'Yes';
+  delete data.decisions[0].triage;
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const [opt0, opt1] = deck.querySelectorAll('[data-group="decisions"] .btn-option');
+  w.reply = new Response('Conflict', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  opt0.click();
+  await settle();
+  await settle();
+  assert.equal(opt0.textContent, 'Try again');
+  w.reply = new Response('Saved; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  opt1.click();
+  await settle();
+  await settle();
+  assert.match(opt0.textContent, /^Yes/);
+  assert.equal(opt0.parentElement.querySelector(`.af-why[data-for-focus="${opt0.dataset.focus}"]`), null);
+  assert.equal(opt1.textContent, 'No');
+  assert.equal(opt1.disabled, true);
+});
+
+// Bug it catches (E6): retrying a failed Custom instruction after editing text left the prior bad state orphaned,
+// showing a stale red error toast on a later snapshot.
+test('retrying a failed Custom instruction with new text clears the old failure state', async () => {
+  const d = full(), data = d.panels.needs.data;
+  const base = data.cards.blocked[0];
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  data.retried = [];
+  data.cards.blocked = [{ ...base, triage: { diag: 'Failed.', recommended: { label: 'Retry', action: 'retry', args: [base.issue] } } }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const triage = deck.querySelector('[data-group="blocked"] .triage');
+  [...triage.querySelectorAll('button')].find((b) => b.textContent === 'Custom…').click();
+  const field = triage.querySelector('.custom-wrap input');
+  const run = triage.querySelector('.custom-wrap .btn-primary');
+  field.value = 'Try A';
+  w.reply = new Response('Conflict', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  run.click();
+  await settle();
+  await settle();
+  assert.equal(run.textContent, 'Try again');
+  field.value = 'Try B';
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  run.click();
+  await settle();
+  await settle();
+  assert.equal(run.textContent, '✓ Retried');
+  w.ACT_FEEDBACK.onSnapshot();
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null);
+});
+
+// Bug it catches (D4): Run N Safe Recommended did not count answered actions, show item outcomes/refusal reasons,
+// retry only failed actions, or prevent a batch and row press from sending the same recommendation twice.
+test('Run Safe Recommended counts answered actions, shows outcomes and reasons, retries only failed, and prevents duplicate sends', async () => {
+  const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
+  cards.length = 0;
+  const add = (issue, action, args) => cards.push({
+    repo: 'sample', since: d.updatedAt, issue, card: `c4-${issue}`, title: `Card ${issue}`,
+    triage: { safe: true, recommended: { action, args } },
+  });
+  add(21, 'comment-retry', [21, 'First']);
+  add(22, 'shut', ['c4-22']);
+  add(23, 'push-now', []);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const deck = $(w, '.needs-deck-canvas');
+  const run = $(w, '#btn-run-safe');
+  const pending = [];
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return new Promise((resolve) => pending.push({ body, resolve }));
+  };
+  run.click();
+  await settle();
+  assert.match(run.textContent, /Running 1 of 3/);
+  // Pressing the in-flight row's button must not send a second POST.
+  const rowBtn = [...deck.querySelectorAll('[data-group="blocked"] .rec-btn')].find((b) => b.textContent.includes('comment-retry'));
+  rowBtn.click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'batch and row press did not double-send the in-flight item');
+  // Item 1 succeeds: count advances to 2 of 3.
+  pending.shift().resolve({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.match(run.textContent, /Running 2 of 3/);
+  // Item 2 refuses with a reason.
+  pending.shift().resolve({ ok: false, status: 409, text: async () => 'card still active' });
+  await settle(); await settle();
+  assert.match(run.textContent, /Running 3 of 3/);
+  // Item 3 succeeds.
+  pending.shift().resolve({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  const bar = $(w, '.needs-deck-canvas .batch-bar');
+  assert.equal(bar.hidden, false, 'batch bar stays visible after partial failure');
+  assert.equal(run.textContent, 'Try the 1 again');
+  assert.equal(bar.querySelector('.af-sum').textContent, '2 done, 1 failed');
+  const items = Array.from(bar.querySelectorAll('.batch-items > li'));
+  assert.equal(items.length, 3);
+  assert.match(items[1].textContent, /Failed.*card still active/);
+  // Retry sends only item 2 (the failed shut).
+  w.posts.length = 0;
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return { ok: true, status: 200, text: async () => 'ok' };
+  };
+  run.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo: 'sample', action: 'shut', args: ['c4-22'] } }]);
+  assert.equal(bar.hidden, true, 'bar hides once retry completes the failed action');
+  assert.match(w.document.querySelector('#toast-stack').textContent, /1 action done/);
+});
+
+// Bug it catches (E7): a 5xx "ruling NOT logged" reply (taken: true, ok: false) cleared BATCH_KEY in paint()
+// and hid the failure reason, or allowed resending an already-taken action.
+test('Run Safe Recommended keeps taken 5xx ruling NOT logged failure visible and blocks resending it', async () => {
+  const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
+  cards.length = 0;
+  cards.push({
+    repo: 'sample', since: d.updatedAt, issue: 31, card: 'c4-31', title: 'Card 31',
+    triage: { safe: true, recommended: { action: 'shut', args: ['c4-31'] } },
+  });
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return { ok: false, status: 500, text: async () => 'done, but ruling NOT logged' };
+  };
+  const run = $(w, '#btn-run-safe');
+  run.click();
+  await settle(); await settle();
+  const bar = $(w, '.needs-deck-canvas .batch-bar');
+  assert.equal(bar.hidden, false, 'batch bar stays visible for taken failure');
+  assert.equal(run.disabled, true, 'taken action cannot be retried or resent');
+  assert.match(bar.querySelector('.batch-items').textContent, /Failed.*ruling NOT logged/);
+  assert.match(w.ACT_FEEDBACK.stateOf('needs:run-safe').reason, /ruling NOT logged/);
+  run.click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'clicking disabled bar button does not resend taken action');
 });

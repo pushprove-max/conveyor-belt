@@ -5,6 +5,8 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_claim_st
 # unit: conveyor/pylib/locks.py
 # unit: conveyor/pylib/claim/state.py
 # unit: conveyor/pylib/claim/args.py
+# unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/tests/rpchelp.py
 import contextlib
 import importlib
 import io
@@ -276,6 +278,111 @@ class Safety(Folder):
         self.put("c2-2.claim", {"pid": pid, "started": stale, "paths": ["b.txt"], "held": True})
         self.put("c3-3.claim", {"pid": pid, "started": "", "paths": ["c.txt"], "held": True})
         self.assertEqual([c["card"] for c in cs.claims(self.cards, "none")], ["c1-1"])
+
+
+class Daemon(Folder):
+    def setUp(self):
+        super().setUp()
+        self.daemon = importlib.import_module("pylib.daemon")
+        self.rpchelp = importlib.import_module("pylib.tests.rpchelp")
+        for p in (mock.patch.object(self.daemon, "REQ", None),
+                  mock.patch.dict(self.daemon.MODULES),
+                  mock.patch.object(sys, "stdout", sys.stdout),
+                  mock.patch.object(sys, "stderr", sys.stderr)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.daemon.start()
+
+    def rpc(self, folder, args, data=None):
+        fs = [(b"M", b"claimstate"), (b"F", folder.encode())]
+        fs += [(b"A", a.encode()) for a in args] + [(b"D", b"")]
+        if data is not None:
+            fs += [(b"I", data.encode()), (b"E", b"")]
+        return self.rpchelp.rpc(self.daemon, *fs)
+
+    def standalone(self, cmd, folder, args, data=None):
+        env = dict(os.environ, PYTHONPATH=CONVEYOR)
+        r = subprocess.run([sys.executable, "-S", "-m", "pylib.claim.state", cmd, folder, *args],
+                           input="" if data is None else data, capture_output=True, text=True, env=env, check=False)
+        return r.returncode, r.stdout, r.stderr
+
+    # Bug it catches: claimstate served by the daemon drifts from standalone python3 on stdout, stderr or exit code,
+    # accepts an unsafe relative path, or leaks state between two different card folders.
+    def test_daemon_matches_standalone_and_isolates_folders(self):
+        pid = os.getpid()
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        self.put("c1-1.claim", {"pid": pid, "paths": ["a.txt"], "held": True})
+        other_claim = os.path.join(other.name, "c2-2.claim")
+        with open(other_claim, "w", encoding="utf-8") as f:
+            json.dump({"pid": pid, "paths": ["b.txt"], "held": True}, f)
+
+        c1_path = os.path.join(self.cards, "c1-1.claim")
+        for folder, cmd, args, data in (
+            (self.cards, "read", [c1_path], None),
+            (self.cards, "read", [os.path.join(self.cards, "corrupt.claim")], None),
+            (self.cards, "live", ["c9-9"], '["a.txt"]'),
+            (self.cards, "live", ["c9-9"], '{"bad": 1}'),
+            (other.name, "live", ["c9-9"], '["b.txt"]'),
+            (self.cards, "waiting", ["c1-1"], None),
+            (self.cards, "waiting", ["../bad"], None),
+            (self.cards, "orderfix", ["c1-1", "[]", "", ""], ""),
+            (self.cards, "orderfix", ["c1-1", "{}", "", ""], ""),
+            (self.cards, "giveway", ["c9-9", os.path.join(self.cards, "c9-9"), "later", "3"], None),
+        ):
+            if os.path.basename(args[0]) == "corrupt.claim":
+                self.put("corrupt.claim", "{not json")
+            with self.subTest(cmd=cmd, folder=os.path.basename(folder), args=args):
+                want = self.standalone(cmd, folder, args, data)
+                got = self.rpc(folder, [cmd, *args], data)
+                self.assertEqual(got, want)
+
+        # Sequential calls across two folders must not see each other's claims.
+        _, out1, _ = self.rpc(self.cards, ["live", "c9-9"], '["a.txt", "b.txt"]')
+        _, out2, _ = self.rpc(other.name, ["live", "c9-9"], '["a.txt", "b.txt"]')
+        self.assertEqual([c["card"] for c in json.loads(out1)], ["c1-1"])
+        self.assertEqual([c["card"] for c in json.loads(out2)], ["c2-2"])
+
+        # Accepted and refused claim/giveway writes match standalone.
+        wt = os.path.join(self.cards, "c3-3")
+        claim_args = ["claim", "c3-3", wt, str(pid), "{}", "{}", '{"for": []}', "[]"]
+        claim_in = '["x.txt"]\n{"past": [], "fit": []}\n'
+        open(wt + ".cpatch.new", "w").close()
+        want = self.standalone("claim", self.cards, claim_args[1:], claim_in)
+        self.assertEqual(want, (0, "", ""))
+        with open(wt + ".claim", "r", encoding="utf-8") as f:
+            want_claim = f.read()
+        os.remove(wt + ".claim")
+        os.remove(wt + ".cpatch")
+        open(wt + ".cpatch.new", "w").close()
+        got = self.rpc(self.cards, claim_args, claim_in)
+        self.assertEqual(got, want)
+        with open(wt + ".claim", "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), want_claim)
+
+        bad_claim = ["claim", "c3-3", wt, "badpid", "{}", "{}", '{"for": []}', "[]"]
+        got_bad = self.rpc(self.cards, bad_claim, claim_in)
+        self.assertEqual(got_bad[0], 2)
+        self.assertEqual(got_bad, self.standalone("claim", self.cards, bad_claim[1:], claim_in))
+
+        gw_args = ["giveway", "c3-3", wt, "", "3"]
+        want = self.standalone("giveway", self.cards, gw_args[1:])
+        self.assertEqual(want, (0, "", ""))
+        with open(wt + ".claim", "r", encoding="utf-8") as f:
+            want_gw = f.read()
+        with open(wt + ".claim", "w", encoding="utf-8") as f:
+            f.write(want_claim)
+        got = self.rpc(self.cards, gw_args)
+        self.assertEqual(got, want)
+        with open(wt + ".claim", "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), want_gw)
+
+        # Already away: giveway refuses with exit 1 on both.
+        want = self.standalone("giveway", self.cards, gw_args[1:])
+        self.assertEqual(want, (1, "", ""))
+        self.assertEqual(self.rpc(self.cards, gw_args), want)
+
+        self.assertEqual(self.rpc(self.cards, ["read", "rel.claim"])[0], 2)
 
 
 if __name__ == "__main__":

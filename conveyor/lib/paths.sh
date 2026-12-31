@@ -434,7 +434,9 @@ cardaccts() { # <control record>
 # With SEATCARD set to an issue, the accounts of that issue's card, on the seats the record keeps for it (seat()):
 # pick holds that card alone when one of them is at the guard (cardheld(), lib/pick.sh).
 guardread() { # <control record> [ask | fresh | health]
-  if declare -F poolhas >/dev/null && poolhas "${1:-null}"; then poolguardread "$@"; return; fi
+  if declare -F poolguardread >/dev/null && { poolhas "${1:-null}" || codex_poolhas "${1:-null}" || jq -e '(.codexGuard // .codexGuard5h) != null' <<<"${1:-null}" >/dev/null 2>&1; }; then
+    poolguardread "$@"; return
+  fi
   local a f=''; [ "${2:-}" != fresh ] || f=fresh
   subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do
     if [ -n "${2:-}" ]; then ACCT=$a reading "$f" "$2"; else ACCT=$a guardlast stored; fi
@@ -442,8 +444,9 @@ guardread() { # <control record> [ask | fresh | health]
     def best($w): map(select(.window == $w)) | max_by(.pct);
     best("seven_day") as $week | best("five_hour") as $five
     | (if $c.guard5h != null and ($c.guard == null or ($week.pct < $c.guard and $five.pct >= $c.guard5h))
-       then $five else $week end) // empty
-    | . + {threshold:(if .window == "five_hour" then $c.guard5h else $c.guard end),
+       then $five else ($week // $five) end) // empty
+    | . + {cli: "claude", threshold:(if .window == "five_hour" then $c.guard5h else $c.guard end),
+           weeklyThreshold:$c.guard, fiveHourThreshold:$c.guard5h,
            weeklyReading:$week.pct, fiveHourReading:$five.pct, fiveHourResetsAt:$five.resetsAt,
            fiveHourAvailable:($five.pct != null or .fiveHourAvailable == true)}
     | if .window == "seven_day" and $c.guard5h != null then

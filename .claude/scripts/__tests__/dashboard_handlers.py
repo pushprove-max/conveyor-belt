@@ -48,6 +48,8 @@ H = f'127.0.0.1:{PORT}'
 U = 'https://' + H
 
 TOP = os.path.realpath(tempfile.mkdtemp(prefix='dashboard-handlers.'))
+# Keep browser daemon Unix socket paths short (< 104 bytes for macOS/Linux sun_path limits).
+BR_DIR = os.path.realpath(tempfile.mkdtemp(prefix='cb.', dir='/tmp'))
 T, M, A = os.path.join(TOP, 't'), os.path.join(TOP, 'm'), os.path.join(TOP, 'a')
 OUT, F, BIN = os.path.join(T, 'out'), os.path.join(M, 'fake'), os.path.join(M, 'bin')
 AUTH, AU = os.path.join(A, 'dashboard-auth.json'), os.path.join(A, 'dashboard-audit.jsonl')
@@ -58,6 +60,8 @@ _ENV = dict(os.environ)
 os.environ.update(HOME=os.path.join(M, 'home'), XDG_CONFIG_HOME=os.path.join(M, 'config'), CONVEYOR_DASHBOARD_AUTH=AUTH,
                   CONVEYOR_MAIN=M, CONVEYOR_RULING_LOG=RULINGS, CONVEYOR_WORKSPACES=os.path.join(M, 'ws'),
                   CONVEYOR_SCRATCH=os.path.join(M, 'scratch'), CONVEYOR_TERM_SOCKET_DIR=os.path.join(M, 'term-sock'),
+                  CB_BROWSER_STATE_DIR=BR_DIR,
+                  CB_BROWSER_PROFILES_DIR=os.path.join(M, 'browser-profiles'),
                   PATH=BIN + os.pathsep + os.environ.get('PATH', ''))
 for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CONVEYOR_FOREMAN', 'CLAUDE_CODE_SESSION_ID',
            'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_CONFIG', 'CONVEYOR_TERM_TMUX_BIN'):
@@ -65,6 +69,15 @@ for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CON
 
 
 def _end():
+    sock = ds._term_browser.browser_control_socket()
+    if os.path.exists(sock):
+        with contextlib.suppress(OSError):
+            import socket as _sock
+            c = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
+            c.settimeout(1.0)
+            c.connect(sock)
+            c.sendall(b'POST /shutdown HTTP/1.1\r\nHost: localhost\r\nX-Conveyor-Browser: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}')
+            c.close()
     os.environ.clear()
     os.environ.update(_ENV)
     for d, _, files in os.walk(TOP):
@@ -72,6 +85,7 @@ def _end():
             with contextlib.suppress(OSError):
                 os.chmod(p, 0o700)
     shutil.rmtree(TOP, ignore_errors=True)
+    shutil.rmtree(BR_DIR, ignore_errors=True)
 
 
 atexit.register(_end)
@@ -83,6 +97,9 @@ _spec.loader.exec_module(ds)
 # Today's scrypt costs about 0.1 s a hash; each case hashes and checks passwords many times. A hash keeps the
 # parameters it was made with, so a lower cost here is the same code path at a lower price.
 ds.SCRYPT = {'n': 2 ** 4, 'r': 8, 'p': 1}
+# Unrelated handler tests should not start the local browser daemon; browser tests patch these directly.
+ds._term_browser.reserve_local_browser = lambda *a, **kw: None
+ds._term_browser.release_local_browser = lambda *a, **kw: False
 SERVER = types.SimpleNamespace(server_address=('127.0.0.1', PORT))
 LOG = io.StringIO()  # the server's log (its stderr) since fresh()
 
@@ -393,7 +410,7 @@ case $1 in
   health) printf '{"waiting":[{"card":"%s","issue":%s}],"before":[{"issue":%s}]}\n' "$(cat "F/waiting-card" 2>/dev/null || echo c1)" "$(cat "F/waiting" 2>/dev/null || echo 0)" "$(cat "F/before" 2>/dev/null || echo 0)" ;;
   control) echo '{"mode":"run"}' ;;
   state-dir) echo "F/state" ;;  # the host's state folder, where the Release panel's notes are saved
-  retry) echo "conveyor: issue #$2 can be picked again" ;;
+  retry) [ "$3" != --notes ] || [ "$4" != - ] || cat > "F/conveyor-stdin"; echo "conveyor: issue #$2 can be picked again" ;;
   # pr merge <n>: merged, as prmerge() says it; with F/pr-after, merged but a follow-up failed (its exit 3);
   # with F/pr-stall-before or F/pr-stall, stalls before or after printing the merged line (killed by timeout).
   pr) [ ! -e "F/pr-stall-before" ] || sleep 5  # watchdog: real timeout kill before merge finishes

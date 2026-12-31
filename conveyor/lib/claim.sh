@@ -58,7 +58,7 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   { IFS= read -r mine; IFS= read -r kh; IFS= read -r kn; IFS= read -r away; IFS= read -r af; } <<<"$t"; [ -n "$away" ] || away='{"for": []}'
   # Each other live claim, each with the files of this change it holds (shared), in pylib/claim/state.py (live). Its
   # files on stdin (one argument over 128 KiB fails to start a program). raw: away ones too, for af.
-  others=$(printf '%s' "$mine" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state live "$CARDS" "$1") || return 1
+  others=$(printf '%s' "$mine" | claimstate live "$1") || return 1
   raw=$others
   # Cards whose change applies together with this one are no overlap: left out here, as if they shared no file.
   git -C "$2" diff --cached --binary --no-renames > "$2.cpatch.new" || return 1
@@ -113,7 +113,7 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # The claims it went past marked, its own written and each claim away whose files it claims named on it, in
   # pylib/claim/state.py (claim): its files and its wait on stdin, a line each, as one argument over 128 KiB fails to
   # start a program on Linux (a wait on 2,000 long paths).
-  printf '%s\n%s\n' "$mine" "$w" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state claim "$CARDS" "$1" "$2" "$3" "{$kh}" "{$kn}" "$away" "$apart" || return 1
+  printf '%s\n%s\n' "$mine" "$w" | claimstate claim "$1" "$2" "$3" "{$kh}" "{$kn}" "$away" "$apart" || return 1
   # A wait it prints carries us, the microsecond its claim chose it under the lock, for the live record (settle()): of
   # two cards whose live records wait on each other, the one that chose its wait first is stale (waitof(),
   # pylib/snapshot/snapbelt.py), even in one second.
@@ -165,6 +165,16 @@ keptend() { # <issue> <the blocked card>
   local e
   e=$(stdb ask issue retried "$1" 2>/dev/null | jq -cs --arg f "$2" 'map(select(.card == $f and .stop != null and (.step == "filed" or .step == "loopend" or (.step == "review" and .result == "NO-GO")))) | last // {} | with_entries(select(.key == "stop" or .key == "pass" or .key == "rounds"))' 2>/dev/null) || e=''
   printf '%s\n' "${e:-"{}"}"
+}
+# The claim state (pylib/claim/state.py, its module claimstate in pylib/daemon.py) when CONVEYOR_STDB_SOCK is set and
+# CONVEYOR_STDB_DIRECT is not, else in a python3 of its own. Its exit is the command's.
+claimstate() { # <command> [arg...]
+  local cmd=$1 run=(python3 -S -c "$PYMOD" pylib.claim.state); shift
+  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
+    PYTHONPATH="$CODE" stdbrpc claimstate "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}" "${CARDS:-/}" "$cmd" "$@"
+  else
+    PYTHONPATH="$CODE" "${run[@]}" "$cmd" "${CARDS:-/}" "$@"
+  fi
 }
 # The merge at a card's landing claim, in pylib/claim/settle.py (see its usage): <command> with <arg>..., on the daemon
 # (its module claim, pylib/daemon.py) when CONVEYOR_STDB_SOCK is set and CONVEYOR_STDB_DIRECT is not, as ctlpy()
@@ -240,7 +250,8 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
 FITGUARDS='["/conveyor/guards/", "/.claude/hooks/", "/hooks/", "/conveyor/card-settings.json", "/conveyor/guard-*.sh", "/conveyor/opencode/screen.mjs"]'
 FITLINES=10
 fithigh() { # <worktree> <files that conflict, one a line> <tree with markers> <resolved tree>
-  local pipe tp f x d n='' why=()
+  local pipe tp f x d n='' why=() run=(python3 -S -c "$PYMOD" pylib.fastfit)
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc fastfit "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}" "${CARDS:-/}")
   if packget pipelineFiles pipe review.trustPaths tp; then
     while IFS= read -r f; do
       [ -n "$f" ] || continue
@@ -254,7 +265,7 @@ fithigh() { # <worktree> <files that conflict, one a line> <tree with markers> <
     [ -z "$x" ] || mapfile -t -O "${#why[@]}" why <<<"$x"
   else why+=("the pack's pipelineFiles and review.trustPaths could not be read"); fi
   d=$(git -C "$1" diff --no-color --no-ext-diff --no-textconv --text --no-renames -U0 "$3" "$4" 2>/dev/null) \
-    && n=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit changed <<<"$d") && [[ $n =~ ^[0-9]+$ ]] \
+    && n=$(PYTHONPATH="$CODE" "${run[@]}" changed <<<"$d") && [[ $n =~ ^[0-9]+$ ]] \
     || { d=''; why+=("its changed conflict lines could not be counted"); }
   [ -z "$n" ] || [ "$n" -le "$FITLINES" ] || why+=("the judge's answer changed $n lines of the conflicts, more than $FITLINES")
   [ ${#why[@]} -gt 0 ] || return 1
@@ -393,7 +404,7 @@ GIVEWAY=3
 # A claim already away (given way to be fitted, reviewed or fixed: no settle() since) is marked red for the wait too. Each
 # step is in pylib/claim/state.py (giveway).
 giveway() { # <card> <worktree> [fixing|fix|red]; under the lock
-  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state giveway "$CARDS" "$1" "$2" "${3:-}" "$GIVEWAY"
+  claimstate giveway "$1" "$2" "${3:-}" "$GIVEWAY" < /dev/null
 }
 
 # The lap of a wait at a claim (settle()) since its last look, noted for the card's records (waitnote(),
@@ -804,7 +815,7 @@ landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s
     [ $r != passed ] && [ $r != contract ] || break
   done
 }
-claimread() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state read "$CARDS" "$1"; } # <path>: prints compact claim JSON, empty if missing; fails if unsafe/corrupt
+claimread() { claimstate read "$1" < /dev/null; } # <path>: prints compact claim JSON, empty if missing; fails if unsafe/corrupt
 # The order of the cards that wait on the files of <card>, fixed as <card> starts its Test step (cardtest(),
 # lib/cardland.sh; the owner, 2026-11-25: cards that depend on each other wait their turn). Each live claim that waits on
 # <card> (on, claim()) for its files, with no place in the order yet (after), joins the order: of those,
@@ -820,14 +831,14 @@ claimread() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state read "
 # "<card>\t<since>" lines.
 orderfix() { # <card>
   local w c ord s ms rdy
-  w=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state waiting "$CARDS" "$1") || return 1
+  w=$(claimstate waiting "$1" < /dev/null) || return 1
   [ -n "$w" ] || return 0
   ord=$(ctl 2>/dev/null) && ord=$(jq -c '.order // [] | arrays' <<<"$ord") && [ -n "$ord" ] || ord='[]'
   ms=$(readysince "$CARDS/$1") || ms=''
   rdy=$(while read -r c; do s=$(readysince "$CARDS/$c") && ready "$CARDS/$c" && printf '%s\t%s\n' "$c" "$s"; done <<<"$w")
   # The card records read first: a read that failed would read as no card picked, and fix a wrong order.
   w=$(stdb ask lines cards) || return 1
-  printf '%s\n' "$w" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state orderfix "$CARDS" "$1" "$ord" "$ms" "$rdy"
+  printf '%s\n' "$w" | claimstate orderfix "$1" "$ord" "$ms" "$rdy"
 }
 . "${BASH_SOURCE[0]%/*}/postcheck.sh" || return 1
 # The landing holds its share of RELLANDING (holdtake(), lib/push.sh) throughout, so a release run that begins

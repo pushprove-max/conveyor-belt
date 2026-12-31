@@ -417,10 +417,16 @@
     return n >= 1024 ? `${Math.round(n / 1024)} KiB` : `${Math.round(n)} B`;
   }
   // Validate and summarize a GET /diff JSON payload as {source, label, tone, files, fileCount, added, removed,
-  // truncated, totalBytes, diff}, or null when the shape does not match carddiff.sh's contract.
+  // truncated, totalBytes, diff, patchSha}, or null when the shape does not match carddiff.sh's contract.
+  const PATCH_SHA_RE = /^[0-9a-f]{40,64}$/;
   function diffMeta(d) {
     if (!d || typeof d !== 'object' || typeof d.source !== 'string' || !Object.hasOwn(DIFF_SOURCES, d.source)) return null;
     if (typeof d.diff !== 'string' || !Array.isArray(d.files) || typeof d.truncated !== 'boolean' || !num(d.totalBytes) || d.totalBytes < 0) return null;
+    let patchSha = '';
+    if (d.patchSha !== undefined) {
+      if (typeof d.patchSha !== 'string' || (d.patchSha !== '' && !PATCH_SHA_RE.test(d.patchSha))) return null;
+      patchSha = d.patchSha;
+    }
     const files = [];
     let added = 0, removed = 0;
     for (const f of d.files) {
@@ -430,7 +436,7 @@
       removed += f.removed;
     }
     const [label, tone] = DIFF_SOURCES[d.source];
-    return { source: d.source, label, tone, files, fileCount: files.length, added, removed, truncated: d.truncated, totalBytes: d.totalBytes, diff: d.diff };
+    return { source: d.source, label, tone, files, fileCount: files.length, added, removed, truncated: d.truncated, totalBytes: d.totalBytes, diff: d.diff, patchSha };
   }
   // The chip before the step's on a card row while the card gets ready to land or is between steps (the track's
   // lastReview, track.jq): ["Review 3 passed", "ok"] for a review that passed; null for another verdict, no review or

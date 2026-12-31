@@ -9,7 +9,7 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded, fbDirect;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
   const DEFAULT_MACHINES = 12;
   const MAX_MACHINES = 256;
@@ -67,16 +67,25 @@
   // quiet: the retry of a refresh that drew nothing. It draws neither when it starts nor when its answer is what the
   // last check said, so an open select (Group by) stays open; a changed answer (the login made) is drawn, and so is
   // the end of a retry that a draw happened in (BUSY: that draw showed Check the box off while the retry was out).
-  function check(c, args, quiet) {
+  const checkFbKey = (repo) => `rules:${repo}:suite-check`;
+  const mergeFbKey = (repo, pr) => `rules:${repo}:suite-wf-merge:${pr}`;
+  const wfFbKey = (repo, isUpdate) => `rules:${repo}:suite-wf-${isUpdate ? 'update' : 'add'}`;
+  function check(c, args, quiet, btn) {
     if (OUT) return;
     const repo = S.d.repo, key = JSON.stringify(rec(c)), was = last(c), before = was ? JSON.stringify([was.rec, was.error]) : null;
+    const fb = !quiet && btn && fbDirect ? fbDirect(btn, checkFbKey(repo), repo, 'rules', 'Checking', 'Checked', () => check(c, args, false, btn)) : null;
     OUT = true; BUSY = false;
     if (!quiet) draw();
     post('suite-machine-check', args, repo).then((r) => {
       const out = (() => { try { return JSON.parse(r.said); } catch { return null; } })();
       const good = r.ok && out && Array.isArray(out.needs);
-      LAST = { repo, key, at: Date.now(), rec: good ? out : null, error: good ? '' : r.said };
-    }, () => { LAST = { repo, key, at: Date.now(), rec: null, error: 'the host did not answer' }; }).then(() => {
+      LAST = { repo, key, at: Date.now(), rec: good ? out : null, error: good ? '' : r.said, lost: false };
+      if (good) fb?.ok();
+      else fb?.fail({ reason: `The check did not run: ${r.said}` });
+    }, () => {
+      LAST = { repo, key, at: Date.now(), rec: null, error: 'the host did not answer', lost: true };
+      fb?.lost({ msg: 'The check did not run: the host did not answer.' });
+    }).then(() => {
       OUT = false;
       if (!quiet || BUSY || before !== JSON.stringify([LAST.rec, LAST.error])) draw();
     });
@@ -88,6 +97,7 @@
     if (!l) return null;
     // The host's reply as rows, its raw text only through Copy (textRows).
     if (!l.rec) {
+      if (window.ACT_FEEDBACK?.isActive?.(checkFbKey(S.d.repo))) return null;
       const no = h('div', 'rules-refused');
       no.setAttribute('role', 'alert');
       no.append(h('span', null, 'The check did not run: '), S.ctx.textRows(l.error, 'rules-suite-said', 'Copy the reply'));
@@ -358,25 +368,35 @@
     err.hidden = true;
     const foot = h('div', 'ct-row-wrap rules-wf-end');
     const cancel = button('Cancel', 'btn-quiet', 'suite-wf-cancel', 'Cancel', () => { dlg.close ? dlg.close() : dlg.remove(); });
-    const confirm = button(isUpdate ? 'Update the file' : 'Add the file', 'btn-primary', 'suite-wf-confirm', isUpdate ? 'Update the workflow file' : 'Add the workflow file', () => {
-      confirm.disabled = true; cancel.disabled = true; err.hidden = true;
+    const fk = wfFbKey(repo, isUpdate);
+    const runConfirm = () => {
+      cancel.disabled = true; err.hidden = true;
+      const fb = fbDirect ? fbDirect(confirm, fk, repo, 'rules', isUpdate ? 'Updating' : 'Adding', isUpdate ? 'Updated' : 'Added', runConfirm, () => window.ACT_FEEDBACK?.sync?.(dlg)) : null;
+      if (!fb) confirm.disabled = true;
       post('suite-workflow-add', [], repo).then((r) => {
         if (!r.ok) {
-          err.textContent = `Not added: ${r.said}`; err.hidden = false;
-          confirm.disabled = !isAdmin(); cancel.disabled = false;
+          if (fb) fb.fail({ reason: `Not added: ${r.said}` });
+          else { err.textContent = `Not added: ${r.said}`; err.hidden = false; confirm.disabled = !isAdmin(); }
+          cancel.disabled = false;
           return;
         }
+        fb?.ok();
         dlg.close ? dlg.close() : dlg.remove();
         check(c, ['--no-create'], false);
       }, () => {
-        err.textContent = 'Not added: the host did not answer'; err.hidden = false;
-        confirm.disabled = !isAdmin(); cancel.disabled = false;
+        if (fb) fb.lost({ msg: 'Not added: the host did not answer.' });
+        else { err.textContent = 'Not added: the host did not answer'; err.hidden = false; confirm.disabled = !isAdmin(); }
+        cancel.disabled = false;
       });
-    });
+    };
+    const confirm = button(isUpdate ? 'Update the file' : 'Add the file', 'btn-primary', 'suite-wf-confirm', isUpdate ? 'Update the workflow file' : 'Add the workflow file', runConfirm);
+    confirm.dataset.focus = fk;
     confirm.disabled = true;
     foot.append(cancel, confirm);
     dlg.append(head, intro, pre, err, foot);
     dlg.addEventListener('close', () => {
+      const st = window.ACT_FEEDBACK?.stateOf?.(fk);
+      if (st && st.phase !== 'ok' && st.phase !== 'run') window.ACT_FEEDBACK.clear(fk);
       dlg.remove();
       if (opener && opener.isConnected && !opener.disabled) S.ctx.focusQuiet(opener);
     });
@@ -434,18 +454,31 @@
       if (!admin) b.title = 'Only an admin updates the release suite workflow file.';
       wfKids.push(S.ctx.chip('Update ready', 'warn'), b);
     } else if (wfState === 'in_pr' && wfPr !== null) {
-      const b = guarded(`suite-wf-merge:${repo}:${wfPr}`, 'spend', `Merge #${wfPr}`, `Click again to merge #${wfPr}`, 'suite-wf-merge', `Merge pull request #${wfPr}`, () => {
+      const mk = mergeFbKey(repo, wfPr);
+      const runMerge = () => {
         if (!admin || OUT || S.probe) return;
-        OUT = true; WF_ERR = null; draw();
+        OUT = true; WF_ERR = null;
+        const fb = fbDirect ? fbDirect(b, mk, repo, 'rules', 'Merging', 'Merged', runMerge) : null;
+        draw();
         post('suite-workflow-merge', [String(wfPr)], repo).then((r) => {
           OUT = false;
-          if (!r.ok) { WF_ERR = { repo, text: r.said }; draw(); return; }
+          if (!r.ok) {
+            if (fb) fb.fail({ reason: `Not merged: ${r.said}` });
+            else WF_ERR = { repo, text: r.said };
+            draw(); return;
+          }
+          fb?.ok();
           check(c, [], false);
         }, () => {
-          OUT = false; WF_ERR = { repo, text: 'the host did not answer' }; draw();
+          OUT = false;
+          if (fb) fb.lost({ msg: 'Not merged: the host did not answer.' });
+          else WF_ERR = { repo, text: 'the host did not answer' };
+          draw();
         });
-      });
+      };
+      const b = guarded(`suite-wf-merge:${repo}:${wfPr}`, 'spend', `Merge #${wfPr}`, `Click again to merge #${wfPr}`, 'suite-wf-merge', `Merge pull request #${wfPr}`, runMerge);
       b.classList.add('btn-primary');
+      b.dataset.focus = mk;
       b.disabled = !admin || OUT || !!S.probe;
       if (!admin) b.title = 'Only an admin merges the workflow pull request.';
       wfKids.push(S.ctx.chip(`In pull request #${wfPr}`, 'info'), b);
@@ -486,10 +519,11 @@
     } else {
       connKids.push(S.ctx.chip('Not checked', 'quiet'));
     }
-    const checkBtn = button('Check now', 'btn-quiet', 'suite-check', 'Check GitHub Actions connection', () => check(c, []));
+    const checkBtn = button('Check now', 'btn-quiet', 'suite-check', 'Check GitHub Actions connection', () => check(c, [], false, checkBtn));
+    checkBtn.dataset.focus = checkFbKey(repo);
     checkBtn.disabled = OUT || !!S.probe;
     connKids.push(checkBtn);
-    if (l && !l.rec) {
+    if (l && !l.rec && !window.ACT_FEEDBACK?.isActive?.(checkFbKey(repo))) {
       const no = h('div', 'rules-refused');
       no.setAttribute('role', 'alert');
       no.append(h('span', null, 'The check did not run: '), S.ctx.textRows(l.error, 'rules-suite-said', 'Copy the reply'));
@@ -542,7 +576,8 @@
     let off = false;
     if (shown === 'devbox') off = devbox(box, c);
     if (shown === 'ssh') ssh(box, c);
-    const go = button('Check the box', 'btn-quiet', 'suite-check', 'Check the release suite machine', () => check(c, []));
+    const go = button('Check the box', 'btn-quiet', 'suite-check', 'Check the release suite machine', () => check(c, [], false, go));
+    go.dataset.focus = checkFbKey(S.d.repo);
     // Off in the setup's preview of a machine not saved (S.probe, rules-setup.js): the check reads the saved machine.
     go.disabled = OUT || off || shown !== now || drafting() || !!S.probe;
     const back = shown === 'devbox' ? button('Use this machine', 'btn-quiet', 'suite-use-local', 'Run the release suite on this machine', () => send('suite-machine', ['local'])) : null;
@@ -654,7 +689,7 @@
     rulesBuildPrompt(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded } = shared);
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded, fbDirect } = shared);
     // The suite machine's kinds and its control: the Presets editor's rows and preview.
     return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, TESTSKIPBAD, SOLOBAD, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };

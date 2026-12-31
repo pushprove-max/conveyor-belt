@@ -117,15 +117,24 @@
       onAfterReply: (entry) => refreshSoon(entry),
     }) : null;
 
+    function clearTimer(id) {
+      window.clearTimeout(id);
+    }
+
     function addPendingMessage(entry, item) {
       const chat = ensureChatDom(entry);
       if (!chat) return null;
+      const pendingApi = window.DASH_TERM_CHAT_PENDING;
       chat.pendingSeq += 1;
       const id = `pending:${chat.pendingSeq}`;
       const knownUserIds = new Set();
       for (const ev of chat.events) {
         if (ev && ev.kind === 'user' && ev.id) knownUserIds.add(ev.id);
       }
+      const text = typeof item.text === 'string' ? item.text : '';
+      const isCommand = Boolean(pendingApi && pendingApi.isSlashCommand(text));
+      const isSessionReset = Boolean(pendingApi && pendingApi.isSessionResetCommand(text));
+      const afterSessionReset = chat.pending.some((p) => p && p.isSessionReset);
       const atts = Array.isArray(item.attachments) ? item.attachments.slice() : [];
       chat.pending.push({
         id,
@@ -136,10 +145,18 @@
         acceptedDoneAt: '',
         expireAfterPoll: false,
         expireAfterPollSeq: 0,
-        text: typeof item.text === 'string' ? item.text : '',
+        sentAtMs: Date.now(),
+        acceptedAtMs: 0,
+        isCommand,
+        isSessionReset,
+        afterSessionReset,
+        sentBeforeSessionReset: false,
+        commandExpireAtMs: 0,
+        commandTimer: null,
+        text,
         attachments: atts,
         knownUserIds,
-        sig: `${atts.map((a) => (a && a.path) || '').join(',')}|${(item.text || '').length}`,
+        sig: `${atts.map((a) => (a && a.path) || '').join(',')}|${text.length}|${isCommand ? 1 : 0}`,
       });
       chat.tailFollow = true;
       clearUserScrollIntent(chat);
@@ -153,7 +170,11 @@
       if (!chat || !pendingId) return;
       const idx = chat.pending.findIndex((p) => p.id === pendingId);
       if (idx < 0) return;
-      chat.pending.splice(idx, 1);
+      const [removed] = chat.pending.splice(idx, 1);
+      window.DASH_TERM_CHAT_PENDING?.clearPendingTimer(removed, clearTimer);
+      if (removed && removed.isSessionReset && !removed.accepted && !chat.pending.some((p) => p && p.isSessionReset && p.accepted)) {
+        chat.pendingSessionResetAt = 0;
+      }
       if (!chat.pending.length) {
         chat.fastPollUntil = 0;
         chat.fastPollsLeft = 0;
@@ -163,15 +184,33 @@
 
     function acceptPendingMessage(entry, pendingId) {
       const chat = entry && entry.chat;
-      if (!chat || !pendingId) return;
-      const p = chat.pending.find((item) => item.id === pendingId);
-      if (!p) return;
+      if (!chat || !pendingId) return false;
+      const idx = chat.pending.findIndex((item) => item.id === pendingId);
+      if (idx < 0) return false;
+      const p = chat.pending[idx];
+      const pendingApi = window.DASH_TERM_CHAT_PENDING;
       const agent = agentStatusOf(entry);
+      const now = Date.now();
       p.accepted = true;
+      p.acceptedAtMs = now;
       p.sawWorking = Boolean(composerApi && agent && composerApi.isWorkingState(agent.state));
       p.acceptedDoneAt = agent && agent.state === 'done' && agent.doneAt ? agent.doneAt : '';
       p.expireAfterPoll = false;
       p.expireAfterPollSeq = 0;
+      if (p.isSessionReset) {
+        chat.pendingSessionResetAt = now;
+        for (let i = 0; i < idx; i += 1) chat.pending[i].sentBeforeSessionReset = true;
+      }
+      if (p.isCommand && pendingApi) {
+        pendingApi.clearPendingTimer(p, clearTimer);
+        p.commandExpireAtMs = now + pendingApi.PENDING_COMMAND_TTL_MS;
+        p.commandTimer = window.setTimeout(() => {
+          p.commandTimer = null;
+          if (entry.disposed) return;
+          removePendingMessage(entry, p.id);
+        }, pendingApi.PENDING_COMMAND_TTL_MS);
+      }
+      return Boolean(p.isCommand);
     }
 
     function markPendingTurnState(entry, st, healthy) {
@@ -245,8 +284,8 @@
       openLightbox,
       onSendStart: (entry, item) => addPendingMessage(entry, item),
       onSendAccepted: (entry, pendingId) => {
-        acceptPendingMessage(entry, pendingId);
-        startSendWorking(entry);
+        const isCommand = acceptPendingMessage(entry, pendingId);
+        if (!isCommand) startSendWorking(entry);
         startAfterSendPolling(entry);
       },
       onSendFailed: (entry, pendingId) => removePendingMessage(entry, pendingId),
@@ -298,6 +337,10 @@
         events: [],
         pending: [],
         pendingSeq: 0,
+        archivedEvents: [],
+        agentSessionId: null,
+        newSessionAt: '',
+        pendingSessionResetAt: 0,
         usage: null,
         sendWorking: null,
         fastPollUntil: 0,
@@ -416,19 +459,9 @@
         onOpenLightbox: openLightbox,
         openKeys,
         turnEnded,
+        pending: chat.pending,
       };
-      const frag = chat.events.length
-        ? window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts)
-        : document.createDocumentFragment();
-      for (const p of chat.pending) {
-        const el = window.DASH_TERM_CHAT_MD.renderUserBubble(document, p, mdOpts);
-        el.classList.add('chat-ububble-pending');
-        el.dataset.pendingId = p.id;
-        el.dataset.groupKey = `up:${p.id}`;
-        el.dataset.groupSig = `p:${p.id}:${p.sig}`;
-        el.setAttribute('aria-busy', 'true');
-        frag.append(el);
-      }
+      const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts);
       const drawApi = window.DASH_TERM_CHAT_DRAW;
       if (drawApi && typeof drawApi.reconcileStream === 'function') {
         const curStatus = chat.streamInner.querySelector('.chat-page-status');
@@ -481,6 +514,24 @@
       }, delay);
     }
 
+    function applyChatReset(chat, data, prevEvents, nextEvents) {
+      const pendingApi = window.DASH_TERM_CHAT_PENDING;
+      const prevAgentSid = chat.agentSessionId;
+      const nextAgentSid = typeof data.agentSessionId === 'string' && data.agentSessionId ? data.agentSessionId : null;
+      if (nextAgentSid) chat.agentSessionId = nextAgentSid;
+      const hadSessionResetCmd = Boolean(chat.pendingSessionResetAt);
+      chat.pendingSessionResetAt = 0;
+      const isNew = pendingApi && pendingApi.isNewSessionReset({
+        isReset: true, hadSessionResetCmd, prevAgentSid, nextAgentSid, nextEvents,
+      });
+      if (isNew && prevEvents.length) {
+        chat.archivedEvents = chat.archivedEvents.concat(prevEvents);
+      }
+      if (nextEvents.length) chat.newSessionAt = '';
+      else if (isNew) chat.newSessionAt = new Date().toISOString();
+      return pendingApi ? pendingApi.reconcilePendingOnReset(chat, nextEvents, clearTimer) : false;
+    }
+
     function loadOlder(entry) {
       if (!canPoll(entry)) return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null });
       const chat = ensureChatDom(entry);
@@ -519,7 +570,11 @@
             chat.errBanner.textContent = '';
             if (chat.composer && typeof data.paneId === 'string' && data.paneId) chat.composer.paneId = data.paneId;
             if (chat.openFolds) chat.openFolds.clear();
+            const prevEvents = chat.events;
             chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+            applyChatReset(chat, data, prevEvents, chat.events);
+            if (composerApi && typeof composerApi.reconcilePending === 'function') composerApi.reconcilePending(chat, clearTimer);
+            window.DASH_TERM_CHAT_PENDING?.clearExpiredPending(chat, chat.pollSeq, Date.now(), clearTimer);
             chat.usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
             if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
             chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
@@ -575,9 +630,27 @@
         chat.loadedOnce = true;
         const kind = chatRunApi().classifyChatError(err);
         if (kind === 'no-transcript' || kind === 'chat-unsupported') {
+          const resetToEmpty = kind === 'no-transcript' && (Boolean(chat.pendingSessionResetAt) || chat.events.length > 0);
           chat.emptyReason = kind;
           chat.errBanner.hidden = true;
           chat.errBanner.textContent = '';
+          if (resetToEmpty) {
+            const prevEvents = chat.events;
+            chat.events = [];
+            chat.cursor = null;
+            chat.hasMore = null;
+            chat.beforeCursor = null;
+            chat.olderSeq += 1;
+            chat.olderLoading = false;
+            chat.olderError = false;
+            chat.usage = null;
+            chat.tailFollow = true;
+            if (chat.openFolds) chat.openFolds.clear();
+            applyChatReset(chat, {}, prevEvents, []);
+            window.DASH_TERM_CHAT_PENDING?.clearExpiredPending(chat, seq, Date.now(), clearTimer);
+            clearSendWorkingIfNewer(entry);
+            if (composer) composer.syncAgentState(entry);
+          }
         } else {
           chat.emptyReason = null;
           chat.errBanner.textContent = err && err.message ? err.message : 'Could not load chat transcript.';
@@ -600,6 +673,7 @@
           chat.composer.paneId = data.paneId;
         }
         const isReset = Boolean(data.reset);
+        const prevEvents = chat.events;
         const prevUsage = chat.usage;
         if (data.usage && typeof data.usage === 'object') chat.usage = data.usage;
         else if (isReset) chat.usage = null;
@@ -616,13 +690,20 @@
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
         }
         chat.events = nextEvents;
+        let resetRemoved = false;
+        if (isReset) {
+          resetRemoved = applyChatReset(chat, data, prevEvents, nextEvents);
+        } else {
+          if (typeof data.agentSessionId === 'string' && data.agentSessionId) chat.agentSessionId = data.agentSessionId;
+          if (nextEvents.length && chat.newSessionAt) chat.newSessionAt = '';
+        }
         const pendingRemoved = composerApi && typeof composerApi.reconcilePending === 'function'
-          ? composerApi.reconcilePending(chat)
+          ? composerApi.reconcilePending(chat, clearTimer)
           : false;
         const expiredRemoved = window.DASH_TERM_CHAT_PENDING
-          ? window.DASH_TERM_CHAT_PENDING.clearExpiredPending(chat, seq)
+          ? window.DASH_TERM_CHAT_PENDING.clearExpiredPending(chat, seq, Date.now(), clearTimer)
           : false;
-        const changed = isReset || pendingRemoved || expiredRemoved || Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)
+        const changed = isReset || resetRemoved || pendingRemoved || expiredRemoved || Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
@@ -803,6 +884,7 @@
       disposeEntry: (entry) => {
         stopPolling(entry);
         clearSendWorking(entry);
+        if (entry.chat) window.DASH_TERM_CHAT_PENDING?.clearPendingTimers(entry.chat.pending, clearTimer);
         window.DASH_TERM_CHAT_STATUS?.onDispose(entry);
         if (entry.chat && entry.chat.resizeObserver) {
           entry.chat.resizeObserver.disconnect();

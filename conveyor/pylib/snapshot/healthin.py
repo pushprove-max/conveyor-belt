@@ -14,14 +14,14 @@ import sys
 import time
 import types
 
-from .. import summaries, views
+from .. import daycost, summaries, views
 from ..control.checks import quietok, utc
 from ..tracker import get_tracker
 from ..tracker.base import TrackerError
 from . import issues, procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
 from .issues import _gh_auth, trackertype
-from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
+from .jqv import floor, fromdate_or, isnum, loads, tostring
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _DL = None
@@ -64,32 +64,28 @@ def prices(f):
 
 
 def dayspent(f, lines):
-    """dayspent(): today's spend of the project's steps {usd, unpriced}; None when it cannot be read. lines: the card
-    lines and the retried ones, as text."""
+    """dayspent(): today's spend of the project's steps, local ledgers and outside-cost.json; None on read error."""
     try:
         ls = views.records("".join(x + "\n" for x in lines).encode("utf-8"))
+        dash, ps = dashboard(f), prices(f)
         with summaries.PRICE_LOCK:
-            w = dashboard(f).work_cost({"steps": views.day(ls, f.repo, f.now or ""), "live": None, "prices": prices(f)})
+            w = dash.work_cost({"steps": views.day(ls, f.repo, f.now or ""), "live": None, "prices": ps})
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     u = w.get("usd") if isinstance(w, dict) else None
-    return {"usd": (u if isnum(u) else 0) + 0, "unpriced": w.get("unpriced") if isnum(w.get("unpriced")) else None}
+    start, end = daycost.day_bounds(f.clock())
+    return daycost.total(f.st, (u if isnum(u) else 0) + 0, w.get("unpriced") if isnum(w.get("unpriced")) else None,
+                         start, end, ps, dash)
 
 
 def usd(x):
-    c = jround(x * 100)
-    c = int(c)
-    return f"${c // 100}" + ("" if c % 100 == 0 else f".{c % 100:02d}")
+    return daycost.usd(x)
 
 
-def daywhy(c, spent):
+def daywhy(c, spent, now=None):
     """daywhy(): why the daily dollar limit pauses the loop, None when it does not."""
     d = ((c or {}).get("rules") or {}).get("dayusd") if isinstance(c, dict) and isinstance(c.get("rules"), dict) else None
-    if not isnum(d) or d <= 0 or spent is None:
-        return None
-    if spent["usd"] * 100 >= d * 90 - 1e-6:
-        return f"today's spend {usd(spent['usd'])} is 90% or more of the ${tostring(d)} daily limit"
-    return None
+    return daycost.daywhy(d, spent, now)
 
 
 HOSTREPO = re.compile(r"[A-Za-z0-9._-]+")
@@ -114,8 +110,7 @@ def sameplace(a, b):
 
 
 def dayfile(st, n):
-    """The spend of <st>/cards.jsonl.day, the loop's file of today's spend: None when it is not one spend, more than 15
-    minutes old or written before today's local midnight."""
+    """The spend dict of <st>/cards.jsonl.day, None when stale (>15 min), invalid, or from before today's midnight."""
     p = os.path.join(st, "cards.jsonl.day")
     try:
         t = int(os.stat(p).st_mtime)
@@ -124,8 +119,7 @@ def dayfile(st, n):
         return None
     if n - t > 900 or time.strftime("%F", time.localtime(t)) != time.strftime("%F", time.localtime(n)):
         return None
-    u = v.get("usd") if isinstance(v, dict) else None
-    return u if isnum(u) and u >= 0 else None
+    return v if isinstance(v, dict) and isnum(v.get("usd")) and v["usd"] >= 0 else None
 
 
 def otherspent(f, repo, m, st):
@@ -158,10 +152,7 @@ def _record_spend(f, r, m, n, bash, own_day, get_own):
     if not st:
         return None
     s = own_day if st == f.st else dayfile(st, n)
-    if s is not None:
-        return s
-    v = get_own() if st == f.st else otherspent(f, r, m, st)
-    return v["usd"] if v is not None else None
+    return s if s is not None else (get_own() if st == f.st else otherspent(f, r, m, st))
 
 
 def _sum_projects(f, rs, n, bash, spent):
@@ -175,20 +166,20 @@ def _sum_projects(f, rs, n, bash, spent):
 
     if f.st and own_day is None and any(sameplace(m, f.main) for _, m in rs):
         get_own()
-    total, misses = 0, []
+    total, spends, misses = 0, [], []
     for r, m in rs:
         s = _record_spend(f, r, m, n, bash, own_day, get_own)
-        if s is None:
+        if not isinstance(s, dict) or not isnum(s.get("usd")):
             misses.append(r)
         else:
-            total += s
-    return total, misses
+            total += s["usd"]
+            spends.append(s)
+    return total, spends, misses
 
 
 def machinedaywhy(f, spent, on_bad=None, on_miss=None, bash="bash"):
     """machinedaywhy() (lib/records.sh): why the all-projects daily limit (the host file's dayUsd) pauses the loop,
-    None when it does not. The spend of each record of the host file is its fresh day file, else read now (this
-    project's with spent()); one that does not read counts as $0."""
+    None when it does not. Unreadable records count as $0."""
     if nohost(f):
         return None
     h = procs.hostjson(f)
@@ -200,13 +191,12 @@ def machinedaywhy(f, spent, on_bad=None, on_miss=None, bash="bash"):
         if on_bad is not None:
             on_bad(f.host)
         return None
-    total, misses = _sum_projects(f, rs, f.clock(), bash, spent)
+    n = f.clock()
+    total, spends, misses = _sum_projects(f, rs, n, bash, spent)
     if on_miss is not None:
         for r in misses:
             on_miss(r)
-    if total * 100 >= d * 90 - 1e-6:
-        return f"today's spend of every project, {usd(total)}, is 90% or more of the ${tostring(d)} all-projects daily limit"
-    return None
+    return daycost.machinedaywhy(d, total, daycost.merge_parts(spends), daycost.oldest_stale_read(spends, n), n)
 
 
 def statenow(f, c, pct, free, spent, mday=None):
@@ -250,8 +240,14 @@ def statefirst(f, c, pct, free, spent):
         return "stopped"
     threshold = c.get("guard")
     if isinstance(pct, dict):
-        threshold, pct = pct.get("threshold"), pct.get("pct")
-    if threshold is not None and pct is not None and pct >= threshold:
+        cli, win = pct.get("cli"), pct.get("window")
+        wk_k, fv_k = ("codexGuard", "codexGuard5h") if cli == "codex" else ("guard", "guard5h")
+        wt, ft = c.get(wk_k), (c[fv_k] if fv_k in c else (pct.get("threshold") if win == "five_hour" else None))
+        wk = pct.get("weeklyReading") if win == "five_hour" else pct.get("pct")
+        fv = pct.get("fiveHourReading") if isnum(pct.get("fiveHourReading")) else (pct.get("pct") if win == "five_hour" else None)
+        if (wt is not None and isnum(wk) and wk >= wt) or (ft is not None and isnum(fv) and fv >= ft):
+            return "paused by guard"
+    elif threshold is not None and isnum(pct) and pct >= threshold:
         return "paused by guard"
     if free is not None and free < fl * 1048576:
         return f"paused: free disk {tostring(floor(free * 10 / 1048576) / 10)} GB under the {tostring(fl)} GB floor"
@@ -264,11 +260,19 @@ def statefirst(f, c, pct, free, spent):
     return "running"
 
 
-def _modereason(st, old_state, old_h, ctl, today, signin=None):
+def _day_spend(cost):
+    ds = cost.get("daySpent") if isinstance(cost, dict) else None
+    if isinstance(ds, dict) and isnum(ds.get("usd")):
+        return ds
+    exact = cost.get("todayExact") if isinstance(cost, dict) else None
+    return {"usd": exact} if isnum(exact) else None
+
+
+def _modereason(st, old_state, old_h, ctl, today, signin=None, now=None):
     if st == "paused":
         return signin or None
     if st == "paused by daily limit":
-        return daywhy(ctl, today) or (old_h.get("reason") if old_state == "paused by daily limit" else None) or None
+        return daywhy(ctl, today, now) or (old_h.get("reason") if old_state == "paused by daily limit" else None) or None
     if st == "paused by all-projects daily limit":
         return old_h.get("reason") if old_state == "paused by all-projects daily limit" else None
     if st == "running" and old_state == "running":
@@ -280,8 +284,11 @@ def _guardpct(h):
     g = h.get("guard")
     if not isinstance(g, dict):
         return None
-    if g.get("window") == "five_hour":
-        return {"threshold": g.get("at"), "pct": g.get("reading")}
+    cli = g.get("cli") or ("codex" if str(g.get("account") or "").startswith("codex:") else "claude")
+    if g.get("window") == "five_hour" or cli == "codex":
+        fv = g.get("fiveHourReading") if isnum(g.get("fiveHourReading")) else (g.get("reading") if g.get("window") == "five_hour" else None)
+        return {"cli": cli, "window": g.get("window"), "pct": g.get("reading"), "fiveHourReading": fv,
+                **({"threshold": g.get("at")} if g.get("window") == "five_hour" else {})}
     return g.get("reading")
 
 
@@ -297,10 +304,9 @@ def refreshmode(f, snap, live):
     if not isinstance(old_ctl, dict) or not isinstance(old_h, dict) or old_h.get("state") == "control record unreadable":
         return snap
     old_state = old_h.get("state")
-    ctl = {**old_ctl, **{k: live[k] for k in ("mode", "pauseUntil", "guard") if k in live}}
-    cost = snap.get("cost")
-    exact = cost.get("todayExact") if isinstance(cost, dict) else None
-    today = {"usd": exact} if isnum(exact) else None
+    ctl = {**old_ctl, **{k: live[k] for k in ("mode", "pauseUntil", "guard") if k in live},
+           **{k: live[k] for k in ("codexGuard", "codexGuard5h") if k in live and (k in old_ctl or live[k] is not None)}}
+    today = _day_spend(snap.get("cost"))
     at = old_h.get("time")
     sf = types.SimpleNamespace(get=f.get, clockstr=lambda: at) if isinstance(at, str) and len(at) >= 16 else f
     st = statefirst(sf, ctl, _guardpct(old_h), old_h.get("diskFreeKb"), lambda: today)
@@ -310,15 +316,16 @@ def refreshmode(f, snap, live):
                 st = prev
                 break
     signin = live["signin"] if "signin" in live else ctl.get("signin")
+    at_ts = fromdate_or(at) if isinstance(at, str) else None
     return {**snap, "control": ctl, "health": {**old_h, "state": st,
-                                                 "reason": _modereason(st, old_state, old_h, ctl, today, signin)}}
+                                                 "reason": _modereason(st, old_state, old_h, ctl, today, signin, at_ts)}}
 
 
 def _same_mode(old, new):
     """Whether the 5 fields refreshmode() updates match between old and new snapshots."""
     oc, nc = old["control"], new["control"]
     oh, nh = old["health"], new["health"]
-    return (all((k in oc) == (k in nc) and oc.get(k) == nc.get(k) for k in ("mode", "pauseUntil", "guard"))
+    return (all((k in oc) == (k in nc) and oc.get(k) == nc.get(k) for k in ("mode", "pauseUntil", "guard", "codexGuard", "codexGuard5h"))
             and all((k in oh) == (k in nh) and oh.get(k) == nh.get(k) for k in ("state", "reason")))
 
 
@@ -392,12 +399,15 @@ def guardhold(st, row):
     if st != "paused by guard":
         return ""
     g, p = tostring(row["threshold"]), tostring(row["pct"])
+    is_cx = row.get("cli") == "codex" or str(row.get("account") or "").startswith("codex:")
     reset = f" ({row['window']} resets at {row['resetsAt']})" if row.get("resetsAt") else ""
     if row.get("window") == "five_hour":
+        cmd = "codex-guard-5h" if is_cx else "guard-5h"
         return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the five-hour reading falls under {g}% "
-                f"or you turn off the guard (conveyor.sh control guard-5h off){reset}")
+                f"or you turn off the guard (conveyor.sh control {cmd} off){reset}")
+    hint = "conveyor.sh control codex-guard" if is_cx else "conveyor.sh control guard, or Pause at the weekly Claude limit in Rules"
     return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the weekly reading falls under {g}%, or the "
-            f"guard is set above {p}% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules){reset}")
+            f"guard is set above {p}% or turned off ({hint}){reset}")
 
 
 def blocknow(f, c):

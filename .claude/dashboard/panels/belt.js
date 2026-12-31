@@ -169,35 +169,42 @@
     return [step, line];
   }
   // inspect: v2's Inspect button, put before the card's buttons (Inspect, Stop & keep), or null.
-  function cardActs(box, c, ctx, acts, inspect = null) {
-    const h = ctx.h, note = h('p', 'answer-note'), buttons = [];
-    note.setAttribute('aria-live', 'polite');
+  function cardActs(box, c, ctx, acts, inspect = null, surface = 'list') {
+    const h = ctx.h, af = window.ACT_FEEDBACK, buttons = [];
     const all = acts.flatMap((a) => ACTS[a]).filter(([action]) => !inspect || action === 'stop-card');
-    const busy = (on) => buttons.forEach((b) => { b.disabled = on; });
+    const busy = (on, skip = null) => buttons.forEach((b) => { if (b !== skip) b.disabled = on; });
     for (const [action, label, tier, again] of all) {
+      const fbKey = `belt:${c.repo}:${c.card}:${action}`;
+      const focus = `${fbKey}:${surface}`;
       const b = h('button', 'btn', inspect ? 'Stop & keep' : label);
       b.type = 'button';
       b.dataset.act = action;
+      b.dataset.focus = focus;
       ctx.twice(b, tier, again, () => {
-        busy(true);
-        note.textContent = 'Sending…';
+        const [running, doneVerb] = af?.verbs(action) || ['Working', 'Done'];
+        const ctrl = af?.start({ key: fbKey, focus, btn: b, repo: c.repo, page: 'On the belt', dest: 'live', sub: 'active', multiRepo: true, running, done: doneVerb });
+        if (af && !ctrl) return;
+        busy(true, b);
         window.DASH_APP.controlSaid(ctx, { action, args: [c.card], repo: c.repo }).then((r) => {
-          if (!r.ok) busy(false);
-          // The host's reply can name a command in backticks: drawn as a code span (ctx.text.fill), with no links.
-          note.replaceChildren();
-          ctx.text.fill(note, r.ok || r.localError ? r.said : `Not done: ${r.said}`, null, new Set(), 'answer');
+          if (r.ok) {
+            ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
+          } else {
+            if (!r.taken) busy(false);
+            ctrl?.fail({ reason: r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+          }
         });
       });
       buttons.push(b);
+      af?.apply(b, fbKey);
     }
     box.hidden = all.length === 0 && !inspect;
-    box.replaceChildren(...(inspect ? [inspect] : []), ...buttons, note);
+    box.replaceChildren(...(inspect ? [inspect] : []), ...buttons);
   }
   // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
   const canOf = (c) => (Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a)) : []);
   // v2: card c's Card Inspector (parts/belt-inspect.js), at tab or the one it showed, with the card's buttons on
   // Seats & Actions and its step and live lines in its summary (inspectLines). from: the control pressed.
-  const inspect = (ctx, c, from, tab = null) => INSPECT.open(ctx, c, { tab, from, acts: (box, x) => cardActs(box, x, ctx, canOf(x)), lines: (x) => inspectLines(ctx, x) });
+  const inspect = (ctx, c, from, tab = null) => INSPECT.open(ctx, c, { tab, from, acts: (box, x) => cardActs(box, x, ctx, canOf(x), null, 'inspect'), lines: (x) => inspectLines(ctx, x) });
   window.DASH_APP.beltCard = { doing, inspect };
   function inspectButton(ctx, li) {
     const b = ctx.h('button', 'btn btn-primary', 'Inspect');
@@ -263,6 +270,8 @@
     }
     const spend = num(totals?.todayUsd) ? ctx.money(totals.todayUsd, totals.todayEstimate > 0) : 'Not priced';
     const priced = tile('Today spend', spend, num(totals?.todayUsd) && `${landed ?? 'Count not reported'} landed · ${used} active`);
+    const spendSplit = DA.costSplitText?.(totals?.todayParts, ctx);
+    if (spendSplit) priced.title = spendSplit;
     if (totals?.todayLeftOut > 0) priced.lastChild.append(' ', ctx.chip(`${totals.todayLeftOut} unpriced`, 'warn'));
     const tone = rows.some((r) => r.status[1] === 'bad') ? 'bad' : rows.some((r) => r.status[1] === 'warn' || (r.readAt && DA.oldReading(r.readAt))) ? 'warn' : 'ok';
     tile('LLM / CLI quotas', rows.length ? ctx.chip(`${quotas} / ${rows.length} read`, tone) : 'Not reported', limits);
@@ -651,7 +660,7 @@
         }
         // Keep the armed button through a refresh of the card's figures.
         const can = canOf(c);
-        if (redo(acts, [c.repo, c.card, ct, ...can])) cardActs(acts, c, ctx, can, ct ? inspectButton(ctx, li) : null);
+        if (redo(acts, [c.repo, c.card, ct, ...can])) cardActs(acts, c, ctx, can, ct ? inspectButton(ctx, li) : null, 'list');
         // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
         // slot beyond the cap (panels/board.js, cardFoot), these two drawn from the row (c: gaveWay, gaveWayFixing,
         // beyond) with this panel's ctx while the Board holds no project (every project shown). On v2 they are in the

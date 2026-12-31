@@ -69,8 +69,8 @@ test('plan map batchOf: the batch mockup digest is a sha256, the same on each is
   assert.ok(!ok({ batchMockup: null, batchMockupSha: null }), 'no mockup on @2 only');
 });
 
-// Bug it catches (review E2 of #3600): renderKey left out readDoc()'s mockup cache state, so a delayed mockup read
-// never triggered a redraw after the draft read finished (or on a filing-only plan).
+// Bug it catches (review E2 of #3600, E1 of #4654): renderKey left out readDoc()'s mockup cache state, so a delayed
+// mockup read never triggered a redraw after the draft read finished (or on a filing-only or pre-draft plan with a mockup).
 test('PLAN_FILE.docState: transitions unread -> loading -> ready, failed and retry across readDoc', async () => {
   let resolveFetch;
   const localCtx = { window: { AbortController, setTimeout, clearTimeout, DASH_APP: { goLogin: (r) => r },
@@ -81,7 +81,8 @@ test('PLAN_FILE.docState: transitions unread -> loading -> ready, failed and ret
   const okRes = (text) => ({ ok: true, headers: new Map([['Content-Type', 'text/plain; charset=utf-8']]), text: async () => text });
 
   assert.equal(LPF.docState('sample', null), null);
-  assert.equal(LPF.docState('sample', { id: '0123456789ab', batch: null, filing: null, mockups: [{ name: 'ui', sha256: A }] }), null);
+  assert.equal(LPF.docState('sample', { id: '0123456789ab', batch: null, filing: null, mockups: [] }), null);
+  assert.equal(LPF.docState('sample', { id: '0123456789ab', batch: null, filing: null, mockups: [{ name: 'ui', sha256: A }] }), 'unread');
   const filingOnly = { id: '0123456789ab', batch: null, filing: { state: 'done', reason: null, running: false, issues: [] }, mockups: [{ name: 'ui', sha256: A }] };
   assert.equal(LPF.docState('sample', filingOnly), 'unread');
 

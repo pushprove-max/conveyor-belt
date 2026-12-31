@@ -678,20 +678,43 @@ class TerminalChatTests(unittest.TestCase):
         return json.loads(rem.stdout)
 
     def test_chat_usage_claude_jsonl(self):
-        # Bug (#4629 D2): Claude chat responses omitted context usage, misread [1m]/1m limits,
-        # let synthetic/bad records clobber valid usage, or leaked usage on before/empty pages.
+        # Bug (#4661, #4629 D2): Claude chat guessed 200k instead of reading cache/model-catalog/*-cc.json,
+        # capped tokens > limit at 100%, fell back on unreadable catalogs, let synthetic/bad records clobber
+        # valid usage, or leaked usage on before/empty pages.
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
         c_cfg = self.tmp / 'cl-cfg'
+        cat_dir = c_cfg / 'cache' / 'model-catalog'
+        cat_dir.mkdir(parents=True)
         roots = [str(c_cfg / 'projects')]
         pdir = Path(roots[0]) / '-tmp-repo'
         pdir.mkdir(parents=True)
         tpath = pdir / 'cu1.jsonl'
+
+        def _write_cat(name, models, mtime=None):
+            p = cat_dir / name
+            p.write_text(json.dumps({'catalog': {'config': {'models': models}}}), encoding='utf-8')
+            if mtime is not None:
+                os.utime(p, (mtime, mtime))
+            return p
+
+        _write_cat('old-cc.json', [
+            {'id': 'claude-opus-5-6', 'runtime': {'max_input_tokens': 200_000}},
+        ], mtime=1000)
+        new_cat = _write_cat('new-cc.json', [
+            {'id': 'claude-opus-5-6', 'runtime': {'max_input_tokens': 1_000_000}},
+            {'id': 'claude-sonnet-4-6', 'runtime': {'max_input_tokens': 1_000_000}},
+            {'id': 'claude-haiku-4-5-20251001', 'runtime': {'max_input_tokens': 200_000}},
+            {'id': 'claude-small-win', 'runtime': {'max_input_tokens': 200_000}},
+        ], mtime=2000)
+        # Badges file is newer than new-cc.json and must be ignored.
+        _write_cat('newer-cc.badges.json', [], mtime=3000)
+
         base = [
             {'type': 'user', 'uuid': 'u0', 'message': {'content': 'hi'}},
             {'type': 'assistant', 'uuid': 'a1', 'message': {
-                'model': 'claude-sonnet-4-6', 'content': 'one',
-                'usage': {'input_tokens': 1000, 'cache_creation_input_tokens': 500, 'cache_read_input_tokens': 2000, 'output_tokens': 50},
+                'model': 'claude-opus-5-6', 'content': 'one',
+                'usage': {'input_tokens': 200_000, 'cache_creation_input_tokens': 9745, 'cache_read_input_tokens': 20_000, 'output_tokens': 50},
             }},
             {'type': 'assistant', 'uuid': 'a-syn', 'message': {
                 'model': '<synthetic>', 'content': 'skip',
@@ -713,49 +736,110 @@ class TerminalChatTests(unittest.TestCase):
         tpath.write_text(_jsonl(base), encoding='utf-8')
         pane = f'%1\tlane-fast\trepo\tclaude\tcu1\t{tpath}\t\t\t\t/tmp/repo\t0\n'
         wi = mock.Mock(config_dir=lambda: str(c_cfg), transcripts=lambda sid, project_dir=None: [str(tpath)])
+        real_open = open
+        cat_reads = []
+
+        def _counting_open(file, *args, **kwargs):
+            if str(file) == str(new_cat):
+                cat_reads.append(str(file))
+            return real_open(file, *args, **kwargs)
+
         with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane)), \
-                mock.patch.object(ds._term_chat, '_watch_idle_mod', return_value=wi):
+                mock.patch.object(ds._term_chat, '_watch_idle_mod', return_value=wi), \
+                mock.patch('builtins.open', side_effect=_counting_open):
             r = dh.get('/api/terms/ct-1/chat', jar).json()
-            self.assertEqual(r['usage'], {'tokens': 3500, 'limit': 200_000, 'pct': 2})
+            self.assertEqual(r['usage'], {'tokens': 229_745, 'limit': 1_000_000, 'pct': 23})
+            self.assertEqual(len(cat_reads), 1, 'catalog file must be read once on first lookup')
             # Incremental poll with no new usage omits usage.
-            with open(tpath, 'a', encoding='utf-8') as f:
+            with real_open(tpath, 'a', encoding='utf-8') as f:
                 f.write(json.dumps({'type': 'user', 'uuid': 'u1', 'message': {'content': 'next'}}) + '\n')
             r_no = dh.get(f"/api/terms/ct-1/chat?cursor={r['cursor']}", jar).json()
             self.assertNotIn('usage', r_no)
-            # 1m variants, cap at 100, and unknown model (null limit/pct).
+            # Catalog hits (200k exact, date suffix stripped), [1m] override, tokens > limit, unknown/custom model.
             cases = [
-                ('claude-opus-4-6[1m]', 250_000, {'tokens': 250_000, 'limit': 1_000_000, 'pct': 25}),
-                ('claude-sonnet-4-6-1m', 100_000, {'tokens': 100_000, 'limit': 1_000_000, 'pct': 10}),
-                ('claude-sonnet-4-6', 250_000, {'tokens': 250_000, 'limit': 200_000, 'pct': 100}),
+                ('claude-haiku-4-5-20251001', 100_000, {'tokens': 100_000, 'limit': 200_000, 'pct': 50}),
+                ('claude-sonnet-4-6-20260115', 250_000, {'tokens': 250_000, 'limit': 1_000_000, 'pct': 25}),
+                ('claude-small-win[1m]', 250_000, {'tokens': 250_000, 'limit': 1_000_000, 'pct': 25}),
+                ('claude-small-win', 250_000, {'tokens': 250_000, 'limit': None, 'pct': None}),
+                ('claude-unknown-9', 245_500, {'tokens': 245_500, 'limit': None, 'pct': None}),
+                ('claude-sonnet-4-6-1m', 100_000, {'tokens': 100_000, 'limit': None, 'pct': None}),
                 ('custom-model', 4200, {'tokens': 4200, 'limit': None, 'pct': None}),
             ]
             cur = r_no['cursor']
             for idx, (model, inp, expected) in enumerate(cases):
-                with open(tpath, 'a', encoding='utf-8') as f:
+                with real_open(tpath, 'a', encoding='utf-8') as f:
                     f.write(json.dumps({'type': 'assistant', 'uuid': f'ac{idx}', 'message': {
                         'model': model, 'content': 'ok', 'usage': {'input_tokens': inp},
                     }}) + '\n')
                 ri = dh.get(f'/api/terms/ct-1/chat?cursor={cur}', jar).json()
                 self.assertEqual(ri['usage'], expected, model)
                 cur = ri['cursor']
-        # Bundled remote reader matches latest usage.
+            self.assertEqual(len(cat_reads), 1, 'unchanged catalog file must not be re-read')
+            # Updated newest file triggers a re-read and replaces the cached map.
+            _write_cat('new-cc.json', [
+                {'id': 'claude-opus-5-6', 'runtime': {'max_input_tokens': 500_000}},
+            ], mtime=2500)
+            with real_open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'type': 'assistant', 'uuid': 'ac-upd', 'message': {
+                    'model': 'claude-opus-5-6', 'content': 'ok', 'usage': {'input_tokens': 250_000},
+                }}) + '\n')
+            ri_upd = dh.get(f'/api/terms/ct-1/chat?cursor={cur}', jar).json()
+            self.assertEqual(ri_upd['usage'], {'tokens': 250_000, 'limit': 500_000, 'pct': 50})
+            self.assertEqual(len(cat_reads), 2, 'changed catalog file must be re-read')
+            cur = ri_upd['cursor']
+            # Corrupt newest file returns no limit instead of falling back to old-cc.json.
+            bad_cat = cat_dir / 'corrupt-cc.json'
+            bad_cat.write_text('{not json', encoding='utf-8')
+            os.utime(bad_cat, (4000, 4000))
+            with real_open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'type': 'assistant', 'uuid': 'ac-corrupt', 'message': {
+                    'model': 'claude-opus-5-6', 'content': 'ok', 'usage': {'input_tokens': 100_000},
+                }}) + '\n')
+            ri_bad = dh.get(f'/api/terms/ct-1/chat?cursor={cur}', jar).json()
+            self.assertEqual(ri_bad['usage'], {'tokens': 100_000, 'limit': None, 'pct': None})
+            cur = ri_bad['cursor']
+            # Missing catalog directory/files clears cache and gives no limit (no 200k guess).
+            for p in list(cat_dir.glob('*')):
+                p.unlink()
+            with real_open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'type': 'assistant', 'uuid': 'ac-nocat', 'message': {
+                    'model': 'claude-opus-5-6', 'content': 'ok', 'usage': {'input_tokens': 245_500},
+                }}) + '\n')
+            ri_none = dh.get(f'/api/terms/ct-1/chat?cursor={cur}', jar).json()
+            self.assertEqual(ri_none['usage'], {'tokens': 245_500, 'limit': None, 'pct': None})
+            # [1m] keeps 1,000,000 even with no catalog.
+            cur = ri_none['cursor']
+            with real_open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'type': 'assistant', 'uuid': 'ac-1m-nocat', 'message': {
+                    'model': 'claude-opus-5-6[1m]', 'content': 'ok', 'usage': {'input_tokens': 250_000},
+                }}) + '\n')
+            ri_1m = dh.get(f'/api/terms/ct-1/chat?cursor={cur}', jar).json()
+            self.assertEqual(ri_1m['usage'], {'tokens': 250_000, 'limit': 1_000_000, 'pct': 25})
+        # Bundled remote reader reads catalog from CLAUDE_CONFIG_DIR on the build host.
+        _write_cat('rem-cc.json', [
+            {'id': 'claude-opus-5-6', 'runtime': {'max_input_tokens': 1_000_000}},
+        ], mtime=5000)
+        with real_open(tpath, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'type': 'assistant', 'uuid': 'ac-rem', 'message': {
+                'model': 'claude-opus-5-6', 'content': 'ok', 'usage': {'input_tokens': 229_745},
+            }}) + '\n')
         rem = self._run_remote_chat(pane.strip(), {'sessionId': 'host-ct-1'}, {'CLAUDE_CONFIG_DIR': str(c_cfg)})
-        self.assertEqual(rem['usage'], {'tokens': 4200, 'limit': None, 'pct': None})
+        self.assertEqual(rem['usage'], {'tokens': 229_745, 'limit': 1_000_000, 'pct': 23})
         # No-usage transcript omits usage; before history page omits usage.
         t_none = pdir / 'cu-none.jsonl'
         t_none.write_text(_jsonl([{'type': 'user', 'uuid': f'u{i}', 'message': {'content': f'm{i}'}}
                                   for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS + 1)]), encoding='utf-8')
         meta_n = {'paneId': '%1', 'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'cu-none', 'transcriptPath': str(t_none)}
-        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta('ct-1', meta_n, claude_roots=roots))
+        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta('ct-1', meta_n, claude_roots=roots, claude_config_dir=str(c_cfg)))
         t_pg = pdir / 'cu-pg.jsonl'
         pg_recs = [{'type': 'assistant', 'uuid': f'a{i}', 'message': {
-            'model': 'claude-sonnet-4-6', 'content': f'm{i}', 'usage': {'input_tokens': 1000 + i},
+            'model': 'claude-opus-5-6', 'content': f'm{i}', 'usage': {'input_tokens': 1000 + i},
         }} for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS + 2)]
         t_pg.write_text(_jsonl(pg_recs), encoding='utf-8')
         meta_p = dict(meta_n, agentSessionId='cu-pg', transcriptPath=str(t_pg))
-        tail_res = ds._term_chat.read_chat_from_meta('ct-1', meta_p, tail=True, claude_roots=roots)
+        tail_res = ds._term_chat.read_chat_from_meta('ct-1', meta_p, tail=True, claude_roots=roots, claude_config_dir=str(c_cfg))
         self.assertIn('usage', tail_res)
-        before_res = ds._term_chat.read_chat_from_meta('ct-1', meta_p, before=tail_res['beforeCursor'], claude_roots=roots)
+        before_res = ds._term_chat.read_chat_from_meta('ct-1', meta_p, before=tail_res['beforeCursor'], claude_roots=roots, claude_config_dir=str(c_cfg))
         self.assertNotIn('usage', before_res)
 
     def test_chat_usage_codex_rollout(self):
@@ -798,7 +882,7 @@ class TerminalChatTests(unittest.TestCase):
                 ({'last_token_usage': {'total_tokens': 50_000}, 'model_context_window': 200_000},
                  {'tokens': 50_000, 'limit': 200_000, 'pct': 25}),
                 ({'last_token_usage': {'input_tokens': 250_000}, 'model_context_window': 200_000},
-                 {'tokens': 250_000, 'limit': 200_000, 'pct': 100}),
+                 {'tokens': 250_000, 'limit': None, 'pct': None}),
                 ({'last_token_usage': {'input_tokens': 3000}, 'model_context_window': 0},
                  {'tokens': 3000, 'limit': None, 'pct': None}),
             ):

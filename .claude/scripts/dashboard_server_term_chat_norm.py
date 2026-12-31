@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import time
 from contextlib import closing
@@ -78,24 +79,89 @@ TERM_CHAT_PANE_FMT = (
 )
 
 
-_CLAUDE_1M_RE = re.compile(r'(?:\[1m\]|(?<![a-z0-9])1m(?![a-z0-9]))', re.IGNORECASE)
+_CLAUDE_DATE_SUFFIX_RE = re.compile(r'-\d{8}$')
 _CLAUDE_USAGE_KEYS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+_CLAUDE_MODEL_CATALOG_CACHE = {}
 
 
-def _claude_context_limit(model):
+def _claude_config_dir(claude_config_dir=None):
+    if claude_config_dir:
+        return os.path.abspath(os.path.expanduser(claude_config_dir))
+    env = os.environ.get('CLAUDE_CONFIG_DIR')
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    return os.path.join(os.path.expanduser('~'), '.claude')
+
+
+def _read_claude_model_catalog(claude_config_dir=None):
+    cat_dir = os.path.join(_claude_config_dir(claude_config_dir), 'cache', 'model-catalog')
+    newest = None
+    try:
+        paths = glob.glob(os.path.join(glob.escape(cat_dir), '*-cc.json'))
+    except OSError:
+        paths = []
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        key = (st.st_mtime_ns, path)
+        if newest is None or key > newest[0]:
+            newest = (key, (path, st.st_mtime_ns, st.st_size, st.st_ino))
+    if newest is None:
+        _CLAUDE_MODEL_CATALOG_CACHE.pop(cat_dir, None)
+        return {}
+    sig = newest[1]
+    cached = _CLAUDE_MODEL_CATALOG_CACHE.get(cat_dir)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    models_map = {}
+    try:
+        with open(sig[0], 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        catalog = data.get('catalog') if isinstance(data, dict) else None
+        config = catalog.get('config') if isinstance(catalog, dict) else None
+        models = config.get('models') if isinstance(config, dict) else None
+        if isinstance(models, list):
+            for entry in models:
+                if not isinstance(entry, dict):
+                    continue
+                mid = entry.get('id')
+                rt = entry.get('runtime')
+                if not isinstance(mid, str) or not isinstance(rt, dict):
+                    continue
+                lim = rt.get('max_input_tokens')
+                mid_norm = mid.strip().lower()
+                if mid_norm and type(lim) is int and lim > 0:
+                    models_map[mid_norm] = lim
+    except (OSError, UnicodeDecodeError, ValueError):
+        models_map = {}
+    _CLAUDE_MODEL_CATALOG_CACHE[cat_dir] = (sig, models_map)
+    return models_map
+
+
+def _claude_context_limit(model, *, claude_config_dir=None):
     if not isinstance(model, str):
         return None
     ml = model.strip().lower()
     if not ml:
         return None
-    if _CLAUDE_1M_RE.search(ml):
+    if ml.endswith('[1m]'):
         return 1_000_000
-    if ml.startswith('claude'):
-        return 200_000
+    catalog = _read_claude_model_catalog(claude_config_dir)
+    if not catalog:
+        return None
+    if ml in catalog:
+        return catalog[ml]
+    base = _CLAUDE_DATE_SUFFIX_RE.sub('', ml)
+    if base != ml and base in catalog:
+        return catalog[base]
     return None
 
 
-def _claude_usage_from_record(rec):
+def _claude_usage_from_record(rec, *, claude_config_dir=None):
     if rec.get('type') != 'assistant':
         return None
     msg = rec.get('message')
@@ -119,7 +185,7 @@ def _claude_usage_from_record(rec):
         seen = True
     if not seen or total <= 0:
         return None
-    return _usage_entry(total, _claude_context_limit(model))
+    return _usage_entry(total, _claude_context_limit(model, claude_config_dir=claude_config_dir))
 
 
 def _codex_usage_from_record(rec):
@@ -432,7 +498,7 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
     home, agent_sid = os.path.expanduser('~'), meta.get('agentSessionId')
     if source == 'claude':
         roots = list(claude_roots) if claude_roots is not None else [
-            os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(home, '.claude'), 'projects')]
+            os.path.join(_claude_config_dir(), 'projects')]
         tpath = meta.get('transcriptPath')
         if tpath and not _path_under_roots(tpath, roots):
             tpath = None
@@ -483,7 +549,7 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
 
 
 def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=None,
-                        claude_roots=None, codex_root=None, opencode_root=None,
+                        claude_roots=None, claude_config_dir=None, codex_root=None, opencode_root=None,
                         agy_roots=None, foreman_roots=None, claude_candidates_fn=None,
                         codex_find_fn=None, max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None):
     """Read and normalize one session's transcript from validated pane metadata."""
@@ -513,7 +579,7 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
             cl_state['fallbacks'].clear()
             if before is None:
                 envelope.pop('usage', None)
-                found = _latest_usage(r, _claude_usage_from_record)
+                found = _latest_usage(r, lambda rec: _claude_usage_from_record(rec, claude_config_dir=claude_config_dir))
                 if found is not None:
                     envelope['usage'] = found
             return _normalize_claude(r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
@@ -613,6 +679,7 @@ def remote_script(*, max_media_bytes=None):
     here = os.path.dirname(os.path.abspath(__file__))
     order = (
         'dashboard_server_term_chat_media',
+        'dashboard_server_term_chat_hook',
         'dashboard_server_term_chat_step',
         'dashboard_server_term_chat_msg',
         'dashboard_server_term_chat_claude',

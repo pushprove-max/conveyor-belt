@@ -134,7 +134,7 @@ class RemoteServeAndPairing(unittest.TestCase):
 
         # Fallback path discovery checks /usr/local/bin, /opt/homebrew/bin, and macOS app bundle when not in PATH.
         mac_path = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
-        with mock.patch.object(ds._remote.shutil, 'which', return_value=None), \
+        with mock.patch.object(ds._remote_install.shutil, 'which', return_value=None), \
                 mock.patch.object(ds._remote.os.path, 'isfile', side_effect=lambda p: p == mac_path), \
                 mock.patch.object(ds._remote.os, 'access', return_value=True):
             self.assertEqual(ds.find_tailscale(), mac_path)
@@ -753,11 +753,224 @@ class RemoteServeAndPairing(unittest.TestCase):
 
     def test_line_limits(self):
         # Bug: dashboard_server_pages.py or dashboard_server_handler.py grows past the 1000-line lint limit.
-        for name in ('dashboard_server_pages.py', 'dashboard_server_handler.py'):
+        for name in ('dashboard_server_pages.py', 'dashboard_server_handler.py', 'dashboard_server_auth.py',
+                     'dashboard_server_remote.py', 'dashboard_server_remote_install.py', 'dashboard_server_remote_peer.py'):
             path = os.path.join(ROOT, '.claude', 'scripts', name)
             with open(path, encoding='utf-8') as f:
                 count = sum(1 for _ in f)
             self.assertLessEqual(count, 1000, f'{name} has {count} lines (limit 1000)')
+
+    # --- Managed install, cancel, remove, SHA-256 verification ---
+
+    def _clean_managed(self):
+        inst = ds._remote_install
+        inst._CANCEL_EVENT.clear()
+        with inst._JOB_LOCK:
+            inst._ACTIVE_THREAD = None
+            inst._ACTIVE_PROC = None
+        for p in (inst.ts_job_path(), inst.launchd_plist_path(), inst.systemd_unit_path()):
+            if os.path.exists(p):
+                os.remove(p)
+        import shutil
+        shutil.rmtree(inst.ts_root(), ignore_errors=True)
+
+    def test_install_four_steps_persists_state_joins_job_and_filters_auth_url(self):
+        # Bug: one-click install skips a step, drops reload state, spawns duplicate jobs, or shows/logs non-login.tailscale.com AuthURL.
+        import threading
+        import time
+        inst = ds._remote_install
+        self._clean_managed()
+        self.addCleanup(self._clean_managed)
+
+        fake_bin = os.path.join(M, 'fake-brew-bin')
+        os.makedirs(fake_bin, exist_ok=True)
+        fake_brew = os.path.join(fake_bin, 'brew')
+        fake_ts = os.path.join(fake_bin, 'tailscale')
+        fake_tsd = os.path.join(fake_bin, 'tailscaled')
+        for p in (fake_brew, fake_ts, fake_tsd):
+            dh.write(p, '#!/bin/sh\nexit 0\n', 0o755)
+        fake_home = os.path.join(M, 'fake-home')
+        os.makedirs(fake_home, exist_ok=True)
+        # Non-admin refused; missing own_page refused.
+        self.assertEqual(dh.post('/api/remote/install', {}, dh.Jar()).status, 401)
+
+        signed_in = threading.Event()
+        calls = []
+        good_url = 'https://login.tailscale.com/a/valid12345'
+        bad_url = 'https://evil.example.com/a/phish'
+
+        def fake_run_cancel(argv, timeout, env=None):
+            calls.append(list(argv))
+            if argv[0] == fake_brew and argv[1:4] == ['install', '--formula', 'tailscale']:
+                return 0, 'ok', ''
+            if argv[0] == fake_brew and argv[1:3] == ['--prefix', 'tailscale']:
+                return 0, M, ''
+            if argv[0] == 'launchctl':
+                if argv[1] == 'bootstrap':
+                    dh.write(inst.ts_socket_path(), '', 0o600)
+                return 0, '', ''
+            if argv[0] == fake_ts and 'up' in argv:
+                return 0, json.dumps({'AuthURL': bad_url}), ''
+            if argv[0] == fake_ts and 'status' in argv:
+                return 0, ts_status_json(), ''
+            if argv[0] == fake_ts and 'serve' in argv and '--bg' in argv:
+                return 0, '', ''
+            return 0, '', ''
+
+        def fake_run_ts(ts_path, args, timeout=15):
+            calls.append([ts_path, *args])
+            if 'status' in args and 'serve' not in args:
+                if not signed_in.is_set():
+                    return subprocess.CompletedProcess([ts_path, *args], 0, json.dumps({
+                        'BackendState': 'NeedsLogin', 'AuthURL': bad_url,
+                    }), '')
+                return subprocess.CompletedProcess([ts_path, *args], 0, ts_status_json(), '')
+            if 'serve' in args and 'status' in args:
+                return subprocess.CompletedProcess([ts_path, *args], 0, '{}', '')
+            if 'serve' in args and '--bg' in args:
+                return subprocess.CompletedProcess([ts_path, *args], 0, '', '')
+            raise AssertionError(f'unexpected call: {args!r}')
+
+        import tempfile
+        short_dir = tempfile.mkdtemp(prefix='cts-', dir='/tmp')
+        short_sock = os.path.join(short_dir, 'ts.sock')
+        self.addCleanup(lambda: __import__('shutil').rmtree(short_dir, ignore_errors=True))
+        with mock.patch.dict(os.environ, {'CONVEYOR_HOST_OS': 'Darwin', 'HOME': fake_home, 'PATH': '/usr/bin:/bin'}), \
+                mock.patch.object(inst, 'ts_socket_path', return_value=short_sock), \
+                mock.patch.object(inst, 'SIGNIN_POLL_SECONDS', 0.05), \
+                mock.patch.object(inst, 'find_brew', return_value=fake_brew), \
+                mock.patch.object(inst, '_run_cancellable', side_effect=fake_run_cancel), \
+                mock.patch.object(ds._remote, '_run_ts', side_effect=fake_run_ts), \
+                mock.patch.object(ds._remote, '_probe_isolation', return_value=('status', 401)), \
+                mock.patch.object(inst, 'find_system_tailscale', return_value=None), \
+                mock.patch.object(ds._remote, 'TAILSCALE_PATHS', ()):
+            r1 = dh.post('/api/remote/install', {'action': 'start'}, self.adm)
+            self.assertEqual(r1.status, 202, repr(r1))
+            r_join = dh.post('/api/remote/install', {'action': 'start'}, self.adm)
+            self.assertEqual(r_join.status, 202, repr(r_join))
+            # Wait until waiting-signin (step 3).
+            for _ in range(80):
+                st = dh.get('/api/remote', self.adm).json()
+                if (st.get('install') or {}).get('status') == 'waiting-signin':
+                    break
+                time.sleep(0.05)
+            st3 = dh.get('/api/remote', self.adm).json()
+            self.assertEqual(st3['install']['status'], 'waiting-signin', repr(st3))
+            self.assertEqual(st3['install']['step'], 3)
+            self.assertIsNone(st3['install']['authUrl'], 'non-login.tailscale.com AuthURL must be dropped')
+            # Valid login.tailscale.com URL replaces any old value and persists across fresh read.
+            inst._update_job(authUrl=good_url)
+            self.assertEqual(dh.get('/api/remote', self.adm).json()['install']['authUrl'], good_url)
+            # Never pass --cask, --ssh, --advertise-routes, or --advertise-exit-node.
+            for argv in calls:
+                self.assertNotIn('--cask', argv)
+                self.assertNotIn('--ssh', argv)
+                self.assertNotIn('--advertise-routes', argv)
+                self.assertNotIn('--advertise-exit-node', argv)
+            signed_in.set()
+            for _ in range(80):
+                st = dh.get('/api/remote', self.adm).json()
+                if (st.get('install') or {}).get('status') == 'connected':
+                    break
+                time.sleep(0.05)
+            done = dh.get('/api/remote', self.adm).json()
+            self.assertEqual(done['install']['status'], 'connected', repr(done))
+            self.assertEqual(done['enabled'], True)
+            self.assertEqual(done['origin'], ORIGIN_443)
+            # Every tailscale invocation used the managed socket.
+            sock_flag = f'--socket={inst.ts_socket_path()}'
+            ts_calls = [c for c in calls if c[0] == fake_ts]
+            self.assertTrue(ts_calls and all(sock_flag in c for c in ts_calls), repr(ts_calls))
+            # AuthURL never written to audit log.
+            self.assertNotIn(good_url, dh.read(AU) if os.path.exists(AU) else '')
+            # Mode 0700 on state dir.
+            self.assertEqual(os.stat(inst.ts_state_dir()).st_mode & 0o777, 0o700)
+            # E1: enabling via /api/remote clears stale needs-action state in tailscale-install.json.
+            inst._update_job(status='needs-action', step=4, reason='port-busy', portConflict=443)
+            en = dh.post('/api/remote', {'action': 'enable', 'allowPort8443': False}, self.adm)
+            self.assertEqual(en.status, 200, repr(en))
+            j_after = dh.get('/api/remote', self.adm).json()['install']
+            self.assertEqual(j_after['status'], 'connected')
+            self.assertIsNone(j_after['reason'])
+            self.assertIsNone(j_after['portConflict'])
+            # Remove cleans up service, state dir, brew formula, and remote config.
+            rm = dh.post('/api/remote/remove', {}, self.adm)
+            self.assertEqual(rm.status, 200, repr(rm))
+            self.assertTrue(rm.json().get('removed'))
+            self.assertFalse(os.path.exists(inst.launchd_plist_path()))
+            self.assertFalse(os.path.exists(inst.ts_state_dir()))
+            self.assertNotIn('remote', dh.store())
+
+    def test_system_tailscale_never_runs_brew_or_creates_service(self):
+        # Bug: existing system Tailscale triggers Homebrew install or creates a second launchd/systemd service.
+        inst = ds._remote_install
+        self._clean_managed()
+        self.addCleanup(self._clean_managed)
+        brew_mock = mock.MagicMock(return_value='/opt/homebrew/bin/brew')
+        with mock.patch.dict(os.environ, {'CONVEYOR_HOST_OS': 'Darwin'}), \
+                mock.patch.object(inst, 'find_brew', brew_mock), \
+                mock.patch.object(inst, 'find_system_tailscale', return_value=TS_BIN), \
+                mock.patch.object(inst, '_run_cancellable', side_effect=AssertionError('must not run brew/service')):
+            r = dh.post('/api/remote/install', {'action': 'start'}, self.adm)
+            self.assertEqual(r.status, 409, repr(r))
+            self.assertFalse(os.path.exists(inst.service_file_path()))
+
+    def test_cancel_leaves_no_service_or_state_dir(self):
+        # Bug: Cancel during install leaves behind the user service file or state folder.
+        inst = ds._remote_install
+        self._clean_managed()
+        self.addCleanup(self._clean_managed)
+        fake_home = os.path.join(M, 'cancel-home')
+        os.makedirs(fake_home, exist_ok=True)
+        with mock.patch.dict(os.environ, {'CONVEYOR_HOST_OS': 'Darwin', 'HOME': fake_home}):
+            os.makedirs(inst.ts_state_dir(), mode=0o700, exist_ok=True)
+            dh.write(inst.ts_socket_path(), '', 0o600)
+            dh.write(inst.launchd_plist_path(), '<plist/>', 0o644)
+            with mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, '', '')):
+                r = dh.post('/api/remote/install/cancel', {}, self.adm)
+            self.assertEqual(r.status, 200, repr(r))
+            self.assertFalse(os.path.exists(inst.launchd_plist_path()))
+            self.assertFalse(os.path.exists(inst.ts_state_dir()))
+            self.assertFalse(os.path.exists(inst.ts_socket_path()))
+
+    def test_linux_archive_wrong_sha256_refused_and_nothing_installed(self):
+        # Bug: Linux static archive install proceeds when SHA-256 checksum does not match published digest.
+        inst = ds._remote_install
+        self._clean_managed()
+        self.addCleanup(self._clean_managed)
+        fake_meta = json.dumps({'Version': '1.80.0', 'Tarballs': {'amd64': 'tailscale_1.80.0_amd64.tgz'}}).encode()
+        fake_tgz = b'not-a-valid-tarball-with-wrong-hash'
+        wrong_sha = ('0' * 64).encode()
+
+        def fake_fetch(url, timeout=120):
+            if url == inst.STABLE_META_URL:
+                return fake_meta
+            if url.endswith('.sha256'):
+                return wrong_sha
+            return fake_tgz
+
+        with mock.patch.object(inst.platform, 'machine', return_value='x86_64'), \
+                mock.patch.object(inst, '_fetch_bytes', side_effect=fake_fetch), \
+                self.assertRaisesRegex(RuntimeError, 'SHA-256 mismatch'):
+            inst._install_linux_static()
+        self.assertFalse(os.path.exists(os.path.join(inst.ts_bin_dir(), 'tailscale')))
+        self.assertFalse(os.path.exists(os.path.join(inst.ts_bin_dir(), 'tailscaled')))
+
+    def test_validate_auth_url_allowlist(self):
+        # Bug: lookalike or non-HTTPS URLs pass authUrl validation.
+        val = ds._remote_install.validate_auth_url
+        self.assertEqual(val('https://login.tailscale.com/a/12345'), 'https://login.tailscale.com/a/12345')
+        for bad in (
+            'http://login.tailscale.com/a/12345',
+            'https://login.tailscale.com.evil.example/a/12345',
+            'https://evil.example/login.tailscale.com/a/12345',
+            'https://login.tailscale.com@evil.example/a/12345',
+            'https://login.tailscale.com/a/12345\\bad',
+            'https://login.tailscale.com/a/12345\nx',
+            '',
+            None,
+        ):
+            self.assertIsNone(val(bad), f'must reject {bad!r}')
 
 
 if __name__ == '__main__':

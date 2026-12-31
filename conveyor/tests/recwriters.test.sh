@@ -254,7 +254,7 @@ t_recmovedrace() {
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
   mkdir -p "$d/bin" && ev_open held && held=$evp && ev_pipe go && go=$evp || fail "the test's wrappers"
   printf '#!/usr/bin/env bash\n[ $# = 0 ] && [ -n "${HOLD:-}" ] && [ ! -e "$HOLD.done" ] || exec %q "$@"\nt=$(mktemp) && cat > "$t" || exit 1\n%s\n%q < "$t"; rc=$?; rm -f "$t"; exit $rc\n' \
-    "$(command -v cksum)" 'if grep -q "\"field\":\"rerun\"" "$t"; then : > "$HOLD.done"; exec 3<> "$GO"; echo held > "$HOLD"; read -r -t 120 _ <&3; fi' "$(command -v cksum)" > "$d/bin/cksum" && chmod +x "$d/bin/cksum"
+    "$(type -P cksum)" 'if grep -q "\"field\":\"rerun\"" "$t"; then : > "$HOLD.done"; exec 3<> "$GO"; echo held > "$HOLD"; read -r -t 120 _ <&3; fi' "$(type -P cksum)" > "$d/bin/cksum" && chmod +x "$d/bin/cksum"
   (PATH=$d/bin:$PATH HOLD=$held GO=$go loop check > "$d/a.out" 2>&1; echo $? > "$d/a.rc"; ev_signal held) &
   ev_wait held && [ ! -s "$d/a.rc" ] || { printf 'go\n' 1<> "$go"; wait; fail "the first check never reached its cksum of the entry: $(cat "$d/a.out")"; }
   checkwait b7 7 "$ST/quarantined.jsonl.said" "$d/b" "$go" allow

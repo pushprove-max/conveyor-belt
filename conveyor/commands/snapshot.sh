@@ -188,7 +188,7 @@ snapask() { # <since> [nowait]
     cifeedsync "$SNAPGH" || exit 1
     hostclis due >/dev/null 2>&1 || :
     local c CTL_V; if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
-    [ "$(jq -r '(.guard // .guard5h)' <<<"$c" 2>/dev/null)" = null ] || guardread "$c" ask > /dev/null 2>&1 || :
+    ! anyguardon "$c" || guardread "$c" ask > /dev/null 2>&1 || :
   ) 9>>"$SNAPGH.lock"
 }
 # One build (under the lock), put in place by a rename and dated when it began (KEPT.at, kept: one build at a time
@@ -247,12 +247,14 @@ snapbuild() {
   t=${EPOCHREALTIME/[.,]/}; snappy; rc=$?; snaptime python "$t"; return "$rc"
 }
 snapkeep() {
-  local start=$EPOCHSECONDS end rest rc
+  local start=$EPOCHSECONDS end dur rest max rc
   snapmake; rc=$?
   end=$EPOCHSECONDS
-  rest=$((3 * (end - start)))
+  dur=$((end - start))
+  rest=$((3 * dur))
+  max=$((200 - dur))
+  (( rest <= max )) || rest=$max
   (( rest >= SNAPGAP )) || rest=$SNAPGAP
-  (( rest <= 300 )) || rest=300
   printf '%s\n' "$((end + rest))" > "$KEPT.rest" || return 1
   return "$rc"
 }

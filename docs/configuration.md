@@ -1352,15 +1352,13 @@ for this issue): its cards spent $31 of $30`.
 The rule `dayusd` sets a daily limit: near it, Conveyor starts no new card until the next day, unless you change the limit. Cards already in
 flight go on, so the day's spend can pass the limit. It is a whole number of dollars from 1 to 100000, or
 `off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
-machine that runs Conveyor, from midnight. Today's spend is the cost of the steps of all the project's cards that
-ended today, also the cards that `conveyor.sh retry` took out of the records, at the same list prices as the other
-limits. The total also includes model calls to check issues before filing, prepare release notes and suggest rules
-for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
-A step with no price is not counted, and the log of the loop says so.
+machine that runs Conveyor, from midnight. Today's spend counts all of Conveyor's costs for the project: card steps that ended today (including cards that `conveyor.sh retry` took out of the records), Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions. It also includes model calls to check issues before filing, prepare release notes and suggest rules for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
+The Board writes today's Foreman and lane totals to `outside-cost.json` in each project's state folder whenever those figures change. The file holds only the day, the reading time, the dollar totals and the counts with no price (no session text, name or path). A file from another day counts as 0. When the Board is off, the last reading of today still counts, and the pause reason gives its reading time once it is more than 15 minutes old. If the file is missing or unreadable, Conveyor keeps picking on card steps and the local spend records, and Health reports that the outside cost was not read.
+On one machine, OpenCode and Antigravity Foreman calls and all plan, self-heal, research review, compare reading and test action calls count once from the build machine's own spend files, never from `outside-cost.json` too.
+A step or call with no price is not counted, and the log of the loop says so.
 
 When today's spend is 90% or more of the daily limit, Conveyor starts no new card: no issue, review follow-up or split
-part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily
-limit`. A card that is already in flight goes on with its sessions and can land. Picks start again the next day, or
+part. Running cards, Foremen and lanes are not stopped. Health and `foreman status` show the total and, when outside costs are present, the split by kind, for example `paused by daily limit: today's spend $1362 is 90% or more of the $1500 daily limit (cards $1190, Foreman $121, lanes $51)`. Picks start again the next day, or
 when you raise the limit or set it to `off`.
 
 ## Blocked cards in a row
@@ -2183,6 +2181,26 @@ the update on the build host first and waits for the build host's drain window a
 remote `servicecheck` passes does it install the commit on this device, refresh `$HOME/.local/bin/conveyor`, and run
 `conveyor.sh board` to renew the Board and `conveyor-term`.
 
+## Remote access (Tailscale)
+
+An admin can turn on private Tailscale Serve HTTPS from **Account & Security › Remote access**. When Tailscale is not
+installed yet, the Board can install and run it for its own user with no administrator password:
+
+- On macOS, it runs `brew install --formula tailscale` (never the cask) and writes `com.conveyor.tailscale` in
+  `~/Library/LaunchAgents/`. Without Homebrew, the tab shows the manual download links instead.
+- On Linux, it downloads the stable static archive from `pkgs.tailscale.com`, checks its published SHA-256, extracts it
+  under `tailscale/bin/` beside `dashboard-auth.json`, and writes `conveyor-tailscale.service` under
+  `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/`.
+- The user service runs `tailscaled --tun=userspace-networking` with its own socket (`tailscale/tailscaled.sock`) and
+  state folder (`tailscale/state/`, mode `0700`). Job progress stays in `tailscale-install.json` (mode `0600`) beside
+  `dashboard-auth.json`, so reloads and restarts show the same step.
+- While Conveyor's own `tailscaled` runs, the Board identifies the program behind each loopback connection (`lsof` on
+  macOS, `/proc` on Linux) before it applies **No login on this device**. Connections from `tailscaled` or from an
+  unknown program require a login.
+- Funnel, Tailscale SSH, advertised routes and exit nodes are never turned on.
+- **Remove Tailscale** and `dashboard.sh --uninstall` sign out, stop the user service, delete its state folder and
+  remove the program only when Conveyor installed it. A Tailscale already on the computer is left alone.
+
 ## Standalone terminals
 
 Browser terminals on `/terminal` default to `local` mode when `dashboard-term.json` is absent. In `local` mode,
@@ -2644,20 +2662,25 @@ before each of these calls, because a call can take some time.
 The card's record and its timeline on the Board say which route each step used. The Board's Health shows each Claude
 route, the subscription login and the second route, with its state: works, expired, not set, fails, or not checked.
 
-The usage guard watches Claude subscription accounts for the builder, fix, test-fix and reviewer seats.
+The usage guard watches Claude and Codex subscription accounts for the builder, fix, test-fix and reviewer seats.
 It checks each account's latest reading in the saved history, even if another account has many newer readings.
 It skips an account that only the judge uses.
 
-In the control record, `guard` sets the weekly percentage. `guard5h` sets the five-hour percentage.
-The five-hour guard is off by default (`null`). Use `conveyor.sh control guard-5h 80` to pause new picks
-when any of those accounts reaches 80% in five hours. Cards in progress continue.
-Each guard works with the other one off. A missing five-hour reading cannot pause picks.
+In the control record, `guard` sets the Claude weekly percentage and `guard5h` sets the Claude five-hour percentage.
+`codexGuard` sets the Codex weekly percentage and `codexGuard5h` sets the Codex five-hour percentage.
+The five-hour Claude guard and both Codex guards are off by default (`null`). Use `conveyor.sh control guard-5h 80`
+or `conveyor.sh control codex-guard 80` and `conveyor.sh control codex-guard-5h 80` to pause new picks when an account
+reaches that threshold. Cards in progress continue.
+Each guard works with the other guards off. A missing five-hour reading cannot pause picks.
 
-`conveyor.sh health` shows the account, window, reading, threshold (`at`) and reset time (`resetsAt`) under
-`guard`. If both windows hold picks, `seven_day` comes first. Check `fiveHourAt`, `fiveHourReading` and
-`fiveHourResetsAt` for the five-hour limit, highest reading and its reset time.
+`conveyor.sh health` shows the CLI (`cli`), account, window, reading, threshold (`at`) and reset time (`resetsAt`)
+under `guard`. If both windows hold picks, `seven_day` comes first. Check `fiveHourAt`, `fiveHourReading` and
+`fiveHourResetsAt` for the Claude five-hour limit, highest reading and its reset time. Check `codexAt` and
+`codexFiveHourAt` for the Codex guard thresholds, and `accounts` for each tracked Claude and Codex account status
+(`in use`, `at guard`, `limit until HH:MM`, `sign in needed`, or `standby`).
 `fiveHourAvailable` is true when an account reports five-hour usage, even at 0%.
-Conveyor saves the readings and reset times in `limit.jsonl`.
+Conveyor saves the readings and reset times in `limit.jsonl`. Codex accounts are saved under `codex:` (default) or
+`codex:<name>` with opaque `sig` identifiers in the usage cache.
 
 In the snapshot, `health.guard.state` shows `no-subscription` if none of those seats uses a subscription.
 It shows `never-read` if Conveyor has no reading for the accounts it checks. If Claude asks Conveyor to wait

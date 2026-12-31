@@ -149,27 +149,91 @@ function replayBox(r, ctx) {
   controls.append(note);
   return box;
 }
-function sessionWarnings(outside) {
+function sessionWarnings(outside, weekOutside) {
   const warnings = [];
-  if (outside.Lanes?.unmetered) warnings.push('The Board cannot read usage for OpenCode or Antigravity research lanes.');
-  if (outside.Foreman?.partial) warnings.push('The Board could not read all Claude or Codex sessions. The figures include only the sessions it read.');
+  if (outside?.Lanes?.partial || weekOutside?.Lanes?.partial) {
+    warnings.push('The Board could not read all lane sessions. The figures include only the sessions it read.');
+  }
+  if (outside?.Foreman?.partial || weekOutside?.Foreman?.partial) {
+    warnings.push('The Board could not read all Claude or Codex sessions. The figures include only the sessions it read.');
+  }
   return warnings;
 }
 
-function sessionCosts(cards, sessions) {
-  const groups = Object.entries(sessions.outside);
-  const card = { tokens: cards?.todayTokens, usd: cards?.todayLeftOut > 0 ? null : cards?.todayUsd, estimate: cards?.todayEstimate > 0 };
-  const rows = [['Cards only', card], ...groups];
-  const total = (key, parts) => parts.length && parts.every(r => Number.isFinite(r?.[key]))
-    ? parts.reduce((sum, r) => sum + r[key], 0) : null;
-  for (const name of ['Plans', 'Self-heals', 'Research reviews', 'Compare readings']) {
-    const parts = sessions.buildCosts.map(cost => cost?.[name]);
-    rows.push([name, { tokens: total('tokens', parts), usd: total('usd', parts), missing: !parts.length || parts.some(r => !r) }]);
+const HOST_COST_KINDS = ['Plans', 'Self-heals', 'Research reviews', 'Compare readings', 'Test actions'];
+function sumKind(items) {
+  let tok = 0, tokN = 0, tokMissing = false, usd = 0, usdN = 0, leftOut = 0, est = false, partial = false, missing = false;
+  for (const r of items) {
+    if (!r || typeof r !== 'object') { missing = true; partial = true; continue; }
+    if (Number.isFinite(r.tokens)) { tok += r.tokens; tokN += 1; }
+    else { tokMissing = true; }
+    const lo = Number.isFinite(r.leftOut) && r.leftOut > 0 ? r.leftOut : 0;
+    if (Number.isFinite(r.usd)) { usd += r.usd; usdN += 1; }
+    else if (!lo && !r.missing) { leftOut += 1; }
+    leftOut += lo;
+    if (r.estimate) est = true;
+    if (r.partial) partial = true;
   }
-  const parts = rows.map(([, r]) => r);
-  return [...rows, ['Cards and outside sessions', {
-    tokens: total('tokens', parts), usd: total('usd', parts), estimate: parts.some(r => r.estimate),
-  }]];
+  return {
+    tokens: tokN || !(missing || tokMissing) ? tok : null,
+    usd: usdN || !(leftOut || missing) ? usd : null,
+    estimate: est,
+    leftOut,
+    partial,
+    missing,
+  };
+}
+
+function sessionCosts(cards, sessions, only) {
+  const byRepo = only ? sessions.totals?.byRepo?.[only] : null;
+  const pickTot = (win) => (only ? byRepo?.[win] : sessions.totals?.[win]) || null;
+  const buildFromTotals = (t, w) => {
+    const wMap = new Map((w?.parts || []).map((p) => [p.name, p]));
+    const rows = (t.parts || []).map((p) => [p.name === 'Cards' ? 'Cards only' : p.name, {
+      tokens: p.tokens, usd: p.usd, estimate: Boolean(p.estimate), leftOut: p.leftOut || 0,
+      partial: Boolean(p.partial), missing: Boolean(p.missing),
+      week: wMap.has(p.name) ? {
+        tokens: wMap.get(p.name).tokens, usd: wMap.get(p.name).usd, estimate: Boolean(wMap.get(p.name).estimate),
+        leftOut: wMap.get(p.name).leftOut || 0, partial: Boolean(wMap.get(p.name).partial), missing: Boolean(wMap.get(p.name).missing),
+      } : null,
+    }]);
+    rows.push(['Cards and outside sessions', {
+      tokens: t.tokens, usd: t.usd, estimate: Boolean(t.estimate), leftOut: t.leftOut || 0,
+      partial: Boolean(t.partial), missing: false,
+      week: w ? {
+        tokens: w.tokens, usd: w.usd, estimate: Boolean(w.estimate),
+        leftOut: w.leftOut || 0, partial: Boolean(w.partial), missing: false,
+      } : null,
+    }]);
+    return rows;
+  };
+  const totT = pickTot('today'), totW = pickTot('week');
+  if (totT) return buildFromTotals(totT, totW);
+
+  const outsideT = (only ? sessions.outsideByRepo?.[only]?.today : sessions.outside) || {};
+  const outsideW = (only ? sessions.outsideByRepo?.[only]?.week : sessions.outsideWeek) || null;
+  const cardT = {
+    tokens: cards?.todayTokens, usd: cards?.todayUsd, estimate: cards?.todayEstimate > 0,
+    leftOut: Number.isFinite(cards?.todayLeftOut) ? cards.todayLeftOut : 0, partial: false, missing: false,
+    week: outsideW ? {
+      tokens: cards?.weekTokens, usd: cards?.weekUsd, estimate: cards?.weekEstimate > 0,
+      leftOut: Number.isFinite(cards?.weekLeftOut) ? cards.weekLeftOut : 0, partial: false, missing: false,
+    } : null,
+  };
+  const rows = [['Cards only', cardT]];
+  for (const [name, row] of Object.entries(outsideT)) {
+    const t = sumKind([row]);
+    rows.push([name, { ...t, week: outsideW ? sumKind([outsideW[name]]) : null }]);
+  }
+  const bcT = only ? [sessions.buildCostsByRepo?.[only]?.today] : (sessions.buildCosts || []);
+  const bcW = only ? [sessions.buildCostsByRepo?.[only]?.week] : (sessions.buildCostsWeek || []);
+  for (const name of HOST_COST_KINDS) {
+    const t = sumKind(bcT.map((c) => c?.[name]));
+    rows.push([name, { ...t, week: outsideW ? sumKind(bcW.map((c) => c?.[name])) : null }]);
+  }
+  const allT = sumKind(rows.map(([, r]) => r));
+  const allW = outsideW ? sumKind(rows.map(([, r]) => r.week)) : null;
+  return [...rows, ['Cards and outside sessions', { ...allT, week: allW }]];
 }
 function sessionToday(s) {
   if (!Number.isInteger(s.todayRequests) || s.todayRequests < 0) return 'The Board could not read today’s request count.';
@@ -220,12 +284,16 @@ window.DASH_APP.panel({
   render(el, d, ctx) {
     const h = ctx.h, out = [];
     // est: how many of the figure's priced steps are priced as an estimate (the figure then has `~`).
-    const figure = (key, label, value, est) => {
+    const figure = (key, label, value, est, title) => {
       const f = h('div', 'figure');
       f.dataset.figure = key;
+      if (title) f.title = title;
       f.append(ctx.number(key, value, (v) => ctx.money(v, est > 0)), h('span', 'figure-label', label));
       return f;
     };
+    const only = typeof ctx.only === 'function' ? ctx.only() : null;
+    const totScope = d.sessions?.totals ? (only ? d.sessions.totals.byRepo?.[only] : d.sessions.totals) : null;
+    const splitOf = (tot) => tot && window.DASH_APP.costSplitText ? window.DASH_APP.costSplitText(tot.parts, ctx) : null;
     const today = h('div', 'tile-sub session-spend'), week = h('div', 'tile-sub');
     if (d.sessions) {
       const s = d.sessions, label = sessionToday(s);
@@ -235,8 +303,11 @@ window.DASH_APP.panel({
     }
     if (d.cards) {
       const c = d.cards, figures = h('div', 'figures');
-      const daily = figure('today', 'Cost of cards today', c.todayUsd, c.todayEstimate);
-      const weekly = figure('week', 'Cost of cards, last 7 days', c.weekUsd, c.weekEstimate);
+      const tTot = totScope?.today || null, wTot = totScope?.week || null;
+      const daily = figure('today', tTot ? 'Cost today' : 'Cost of cards today',
+        tTot ? tTot.usd : c.todayUsd, tTot ? tTot.estimate : c.todayEstimate, splitOf(tTot));
+      const weekly = figure('week', wTot ? 'Cost, last 7 days' : 'Cost of cards, last 7 days',
+        wTot ? wTot.usd : c.weekUsd, wTot ? wTot.estimate : c.weekEstimate, splitOf(wTot));
       const per = figure('per', 'Cost per landed card (7 days)', c.perLandedUsd, c.perLandedEstimate);
       if (today.hasChildNodes()) daily.append(today);
       if (week.hasChildNodes()) weekly.append(week);
@@ -370,19 +441,30 @@ window.DASH_APP.panel({
         out.push(week);
       }
       if (s.outside) {
+        const costs = sessionCosts(d.cards, s, only);
+        const hasWeek = costs.some(([, row]) => Boolean(row.week));
         const table = h('table', 'tests-table'), head = h('tr');
-        for (const name of ['Today', 'Tokens', 'Cost']) head.append(h('th', null, name));
+        const cols = hasWeek ? ['Kind', 'Today tokens', 'Today cost', '7 days tokens', '7 days cost'] : ['Today', 'Tokens', 'Cost'];
+        for (const name of cols) head.append(h('th', null, name));
         table.append(head);
-        const costs = sessionCosts(d.cards, s);
+        const costCell = (row) => {
+          const td = h('td');
+          td.append(Number.isFinite(row.usd) ? ctx.money(row.usd, row.estimate) : 'no price');
+          if (row.leftOut > 0) td.append(' ', ctx.chip(`${row.leftOut} no price`, 'warn'));
+          return td;
+        };
         for (const [name, row] of costs) {
           const tr = h('tr');
-          tr.append(h('th', null, name), h('td', null, Number.isFinite(row.tokens) ? row.tokens.toLocaleString() : 'unknown'),
-            h('td', null, Number.isFinite(row.usd) ? ctx.money(row.usd, row.estimate) : 'no price'));
+          tr.append(h('th', null, name), h('td', null, Number.isFinite(row.tokens) ? row.tokens.toLocaleString() : 'unknown'), costCell(row));
+          if (hasWeek) {
+            const w = row.week || {};
+            tr.append(h('td', null, Number.isFinite(w.tokens) ? w.tokens.toLocaleString() : 'unknown'), costCell(w));
+          }
           table.append(tr);
         }
         out.push(h('h3', 'group-title', 'Cards and sessions outside cards'), table);
-        if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack some costs for sessions outside cards.'));
-        for (const warning of sessionWarnings(s.outside)) out.push(h('p', 'warn-note', warning));
+        if (costs.some(([, row]) => row.missing || row.week?.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack some costs for sessions outside cards.'));
+        for (const warning of sessionWarnings(s.outside, s.outsideWeek)) out.push(h('p', 'warn-note', warning));
       }
     } else out.push(ctx.unread('The Board could not read the cost of every session on this machine. It reads it again in about a minute.', d.sessionsError));
     // The per-card table and its Show more box stay in the panel, and what is around them is drawn in place (#1940,

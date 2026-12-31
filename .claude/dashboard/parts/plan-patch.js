@@ -188,6 +188,27 @@
     for (let i = chain.length - 1; i >= 0; i--) patchAround(...chain[i]);
     return true;
   }
+  // Keep a mounted Plan picker iframe connected across structural redraws so it never reloads or loses its MessagePort.
+  function patchPickerInPlace(el, studio) {
+    const curStudio = el.childNodes.length === 1 && el.firstElementChild?.classList.contains('plan-studio') ? el.firstElementChild : null;
+    const chain = [];
+    let cur = curStudio, next = studio;
+    for (const sel of [':scope > .plan-canvas', ':scope > .onboard-work', ':scope > #plan-document-view', ':scope > .plan-doc',
+      ':scope > .plan-picker-card', ':scope > .plan-picker-grid', ':scope > .plan-picker-frame-wrap']) {
+      if (!cur || !next) return false;
+      const cc = cur.querySelector(sel), nc = next.querySelector(sel);
+      if (!cc || !nc) return false;
+      chain.push([cur, cc, next, nc]);
+      cur = cc; next = nc;
+    }
+    const curFrame = cur.querySelector(':scope > iframe.plan-picker-frame');
+    const nextFrame = next.querySelector(':scope > .plan-picker-frame-slot, :scope > iframe.plan-picker-frame');
+    if (!curFrame || !nextFrame || curFrame.getAttribute('sandbox') !== 'allow-scripts') return false;
+    if (!curFrame.dataset.frameUrl || curFrame.dataset.plan !== nextFrame.dataset.plan || curFrame.dataset.frameUrl !== nextFrame.dataset.frameUrl) return false;
+    patchAround(cur, curFrame, next, nextFrame);
+    for (let i = chain.length - 1; i >= 0; i--) patchAround(...chain[i]);
+    return true;
+  }
   const FOCUS_SEL = 'a[href], button, summary, select, input, textarea';
   function focusSig(node) {
     const md = node.closest('[data-markdown]')?.dataset.markdown || '';
@@ -220,5 +241,5 @@
     const rail = active.parentElement;
     rail.scrollLeft = window.CT_SHELL.navLeft(rail.getBoundingClientRect(), active.getBoundingClientRect(), rail.scrollLeft);
   }
-  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, holdActivity, holdDrawer, captureFocus, restoreFocus, centerDecision };
+  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, patchPickerInPlace, holdActivity, holdDrawer, captureFocus, restoreFocus, centerDecision };
 })();

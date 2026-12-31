@@ -54,6 +54,7 @@ HOOKS+=(bash-write-rules file-size-cop literal-secret-warning new-test-file-guar
 # (PLUGIN, below), with its tests; the plugin's manifest, whose file fields Claude Code reads.
 ENTRY+=(shim.sh hooks/hooks.json .claude-plugin/plugin.json)
 ENTRY+=('conveyor/vendor/termaid/*' skills/mermaid/SKILL.md)
+ENTRY+=(bin/cb-browser)
 ENTRY+=(hooks/agy-hook.sh hooks/codex-hook.sh hooks/interactive.sh)
 ENTRY+=(hooks/relay.sh hooks/codex-relay.sh)
 ENTRY+=(hooks/opencode-hook.sh hooks/opencode-foreman.js)

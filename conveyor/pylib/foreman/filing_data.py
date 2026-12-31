@@ -324,7 +324,7 @@ def _ref(b, ref, main, part, parts, mock=False, project=""):
     return _writer(main, b, *f.groups(), mock, project) if f else _why(_form(FORM, mock), bullet=b)
 
 
-def main(argv):
+def main(argv, data=None):
     project = ""
     if len(argv) >= 2 and argv[-2] == "--project":
         project, argv = argv[-1], argv[:-2]
@@ -333,7 +333,8 @@ def main(argv):
         print("usage: filing_data <main> [<part> <parts>] [--project <name>] < <body>", file=sys.stderr)
         return 2
     try:
-        text = common.unfenced(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
+        raw = sys.stdin.buffer.read() if data is None else data
+        text = common.unfenced(raw.decode("utf-8", "surrogateescape"))
     except fences.Unparsed as e:
         print(f"the fence reader cannot read the body ({e})", file=sys.stderr)
         return 2

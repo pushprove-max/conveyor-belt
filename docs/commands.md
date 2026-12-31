@@ -137,7 +137,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   review findings to file, `retry` changes nothing if git no longer has the branch commit that the card was picked at
   or the commit it landed. A split part landed by hand reads its part entry instead, and a branch card blocked only on
   the filed list skips that check. If filing fails again, `retry` says why and leaves the card blocked.
-  It changes nothing with `--fresh` or `--usd`, or when the card has review findings
+  It changes nothing with `--fresh`, `--usd` or `--notes`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   This filing-only retry leaves a held issue held.
   If a main-red fix landed but Conveyor could not release the remaining cases, `retry` shows the reason and
@@ -291,6 +291,14 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   If the patch no longer applies to main, Conveyor reviews the merge. It keeps your
   approval of visible changes and lint policy changes. The Test step uses saved passes. A failed test blocks
   the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
+- `conveyor.sh retry <issue | card id> --notes - [--patch <sha>]` sends private retry feedback as JSON on stdin
+  (`{card, patch, notes}` with `kind` `diff`, `pin`, `box` or `text`) and gives a blocked card back. It stores the
+  notes privately in the state folder under `kept/<card>/<card>.notes.json` and posts no public comment. The payload
+  is limited to 65,536 bytes. Non-`text` notes require `--patch <sha>`, and `retry` refuses a stale patch or a wrong
+  card without changing state. Sending identical notes again returns success without changing state or releasing a
+  hold. You cannot combine `--notes` with `--fresh` or `--land`. When notes are present, the next card skips `land`,
+  `review` and `merge` resume shortcuts, runs a build session with the notes quoted as data, and then runs a normal
+  review. Those notes do not approve a visible change, a lint policy change or a pipeline change.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.
@@ -332,6 +340,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
 - `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
   `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
   Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
+  Set the Codex usage guards with `conveyor.sh control codex-guard <1-100|off>` and
+  `conveyor.sh control codex-guard-5h <1-100|off>`. Both are off by default.
 - `conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` pauses new picks until you resume or until the
   set time passes (`conveyor/README.md`, Control). `conveyor.sh control` with no action prints the control record. Its
   other actions (cap, order, rules, models,
@@ -390,14 +400,16 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
 the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
-it cannot find the project's main checkout. `version`, `login`, `help`, and `completion` run before checkout lookup, handoff checks,
+it cannot find the project's main checkout. `version`, `login`, `account`, `help`, and `completion` run before checkout lookup, handoff checks,
 and state folder creation, so they work outside any git checkout and create no state files.
 
 - `help` (also `-h`, `--help`, or no arguments) prints a grouped summary of commands from `conveyor.sh`'s command table and exits 0.
 - `help <command>` (also `<command> --help`) prints the exact usage lines for that command, a short description, and a pointer to `docs/commands.md`. It exits 2 for an unknown command. `release`, `gh-write`, and `foreman` keep their own `--help` handling, so use `help <command>` for them.
 - `completion <bash|zsh>` prints a bash or zsh completion script to standard output and exits 0. Run `eval "$(conveyor completion bash)"` or `eval "$(conveyor completion zsh)"` to enable it in your shell, or save the zsh output as `_conveyor` in a directory on `$fpath`. The script completes public top-level commands, `control` actions, `preset` subcommands, `lane` subcommands, and `login` CLIs. Inside a Conveyor checkout, it also completes active and blocked issue numbers and card IDs for `retry`, `shut`, `unblock`, `decide`, `control hold`, `control release`, and `control now` using `conveyor status --json` with a short timeout. It exits 2 for any other shell name.
 - `version` prints this copy's version and commit.
-- `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`. With `codex --account <name>`, it rejects reserved names (`default`, `review`), signs in with `-c cli_auth_credentials_store=file login --device-auth` in an empty staging directory, promotes the verified `auth.json` (mode `0600`) into a mode-`0700` credential-only directory (default `~/.codex-<name>`), and registers the account in `codexAccounts` in `host.json`.
+- `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`. With `codex --account <name>`, it rejects reserved names (`default`, `review`), signs in with `-c cli_auth_credentials_store=file login --device-auth` in an empty staging directory, promotes the verified `auth.json` (mode `0600`) into a mode-`0700` credential-only directory (default `~/.codex-<name>`), and registers the account in `codexAccounts` in `host.json` under `host.json.lock`.
+- `login start <claude|codex|opencode|antigravity> [--intent add|reauth] [--account <name>] [--json]` starts a detached sign-in worker under `login.lock` (one active job per host). `login status [--job <id>] [--json]` returns the current job state and recovers a dead worker safely. `login code --job <id> [--json]` reads a single-line pasted code from stdin and sends it once through a mode-`0600` FIFO. `login cancel [--job <id>] [--json]` stops an active job unless it is already committing credentials. `login pty --job <id> [--cols <n>] [--rows <n>]` runs `opencode --standalone auth login` in an ephemeral private PTY and removes OSC52 clipboard sequences from output.
+- `account list [--json]` lists the host's accounts and their active runtime marks without printing email addresses. `account remove <claude|codex|opencode|antigravity> <name> [--json]` refuses `default` and refuses removal while any registered project or active or resumable card references the account, naming the affected projects. It fails if a project cannot be inspected, updates `host.json` under `host.json.lock`, and keeps the credential directory on disk.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the

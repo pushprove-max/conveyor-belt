@@ -235,9 +235,10 @@ pa_answers_github() { # <out_file> [target_dir]
 }
 
 # The worker holds the lock from before its start acknowledgement through its final state write.
+# Use 110 s (under the 120 s file budget) so full jobs finishing doctor under parallel load do not trip early.
 pa_wait_terminal() { # <job_id> -> sets PA_ST
   local locked=''
-  flock -w "$(loadlimit 60)" "$PA_MACH/project-add.lock" true || locked=1
+  flock -w "$(loadlimit 110)" "$PA_MACH/project-add.lock" true || locked=1
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$1" --json) || fail "could not read project status for $1"
   [ -z "$locked" ] || fail "project worker $1 did not release its lock: $PA_ST"
   jq -e '.state == "done" or .state == "failed"' <<<"$PA_ST" >/dev/null \
@@ -322,13 +323,120 @@ pa_check_step() { # <spec_json>
   fi
 }
 
+# Validate a `project add` call and set PA_SPEC to its spec JSON.
+pa_validate_add() { # <target> --answers <file> -> sets PA_SPEC
+  pa_load_check_libs
+  PA_SPEC=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-add "$@" 2>&1) \
+    || fail "could not validate project add ($*): $PA_SPEC"
+}
+
+# Create a private job record and initial state for <spec_json> without spawning a worker.
+pa_init_job() { # <spec_json> [job_id] -> sets PA_JOB_ID, PA_ST
+  local spec=$1 id=${2:-pa-step}
+  pa_load_check_libs
+  mkdir -p "$PA_JOBS" && chmod 700 "$PA_JOBS" || fail "could not create jobs dir"
+  PA_JOB_ID=$id
+  printf '%s\n' "$spec" > "$PA_JOBS/$id.job.json" || fail "could not write job spec"
+  PA_ST=$(PA_DIR=$PA_JOBS _pa_initial_state "$id" "$spec") || fail "could not build initial job state"
+  printf '%s\n' "$PA_ST" > "$PA_JOBS/$id.state.json" || fail "could not write job state"
+}
+
+# Run one real step through _pa_run_step on the current job copy (no worker, lock, or status poll).
+# Sets PA_STEP_RC and refreshes PA_ST from the job state file.
+pa_run_step() { # <step> [job_id] [spec_json]
+  local step=$1 id=${2:-${PA_JOB_ID:?}} spec=${3:-} st_f here=$SRC
+  pa_load_check_libs
+  [ -n "$spec" ] || spec=$(<"$PA_JOBS/$id.job.json") || fail "could not read job spec for $id"
+  [ ! -f "${D:-}/conveyor/conveyor.sh" ] || here=$D/conveyor
+  st_f=$PA_JOBS/$id.state.json
+  PA_STEP_RC=0
+  (
+    HERE=$here
+    PATH="$PA_BIN:$PATH"
+    PA_HOST=${PA_HOST:-${XDG_CONFIG_HOME}/conveyor/host.json}
+    PA_MACH=${PA_MACH:-${XDG_CONFIG_HOME}/conveyor/machine}
+    PA_VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
+    PA_DIR=${PA_JOBS:-$PA_MACH/project-jobs}
+    PA_W_ID=$id
+    PA_W_FD=''
+    PA_TOKEN=${PA_TOKEN:-}
+    mkdir -p "$PA_DIR" && chmod 700 "$PA_DIR" || exit 1
+    nofsmonitor || exit 1
+    _pa_init_commits
+    _pa_run_step "$id" "$step" "$spec" "$PA_DIR/$id.log"
+  ) || PA_STEP_RC=$?
+  PA_ST=$(<"$st_f") || fail "could not read job state for $id"
+}
+
+# Build the saved post-setup sample project and job record once per runner into <folder>.
+pa_after_setup_make() ( # <folder>
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC ans
+  pa_fresh_sample "${1#"$T/"}"
+  trap - EXIT # keep the pinned version folder read-only for template copies
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  jq --arg sha "$(git -C "$S" rev-parse HEAD)" '.reviewed = {commit: $sha, commands: true}' "$ans" > "$ans.tmp" \
+    && mv "$ans.tmp" "$ans" || fail "could not prepare template answers"
+  pa_validate_add "$S" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-after-setup
+  pa_run_step check
+  [ "$PA_STEP_RC" = 0 ] || fail "template check step failed (rc=$PA_STEP_RC): $PA_ST"
+  pa_run_step credential
+  [ "$PA_STEP_RC" = 0 ] || fail "template credential step failed (rc=$PA_STEP_RC): $PA_ST"
+  pa_run_step setup
+  [ "$PA_STEP_RC" = 0 ] || fail "template setup step failed (rc=$PA_STEP_RC): $PA_ST"
+  rm -f "$CONVEYOR_TERM_SOCKET"
+)
+
+# Shared immutable post-setup template, made once per run; sets PA_AFTER_SETUP_TPL.
+pa_after_setup_tpl() {
+  template pa_after_setup pa_after_setup_make || fail "the post-setup project stage was not made"
+  PA_AFTER_SETUP_TPL=$T/$(readlink "$FIXTURE.pa_after_setup")
+}
+
+# Copy the saved post-setup sample project and job record into $T/<name> with its own paths.
+# Sets PA_URL, PA_HOST, PA_MACH, PA_JOBS, PA_BIN, PA_JOB_ID, PA_ST, S, G, D, X, and XDG/CLAUDE env vars.
+pa_after_setup() { # <name>
+  export CASE=$1
+  doctortpl
+  pa_after_setup_tpl
+  sampleenv
+  export XDG_DATA_HOME=$T/$CASE/data
+  doctor_copy_tpl "$PA_AFTER_SETUP_TPL" "$T/$CASE"
+  termsock || fail "the conveyor-term socket fixture was not made"
+  doctorpath "$DOCTORTPL/code"
+  PA_URL=https://github.com/example/sample.git
+  # shellcheck disable=SC2034 # read by callers sourcing helpers/projectadd.sh
+  PA_HOST=${XDG_CONFIG_HOME}/conveyor/host.json
+  PA_MACH=${XDG_CONFIG_HOME}/conveyor/machine
+  PA_JOBS=$PA_MACH/project-jobs
+  PA_BIN=$T/$CASE/pabin
+  PA_JOB_ID=pa-after-setup
+  PA_ST=$(<"$PA_JOBS/$PA_JOB_ID.state.json") || fail "could not read saved job state"
+}
+
+# Run a --no-tests project add/create job that fails label lookup after pack creation, then retry it.
+pa_retry_no_tests() { # <dst> <add|create> <args...>
+  local dst=$1 id ans=$T/$CASE/answers.json fail_once=$T/$CASE/fail-label-once
+  shift
+  pa_answers_github "$ans"
+  jq '.setupArgs[2:6] = ["--no-tests"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not set --no-tests"
+  : > "$fail_once"
+  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project "$@" --answers "$ans") || fail "$1 failed to start"
+  pa_wait_terminal "$id"
+  [ ! -e "$fail_once" ] && jq -e '.state == "failed" and any(.steps[]; .name == "setup" and .state == "failed")' <<<"$PA_ST" >/dev/null \
+    && jq -e '.test.command == ""' "$dst/.conveyor/project.json" >/dev/null || fail "expected label failure after pack creation: $PA_ST"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && git -C "$dst" show HEAD:.conveyor/project.json | jq -e '.test.command == "" and .productPaths == []' >/dev/null \
+    || fail "retry did not commit the no-tests pack: $PA_ST"
+}
+
 # Validate a `project add` call and run _pa_step_check in a subshell. Sets PA_CHK_OUT and PA_CHK_RC.
 pa_check_add() { # <target> --answers <file>
-  local spec
-  pa_load_check_libs
-  spec=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-add "$@" 2>&1) \
-    || fail "could not validate project add ($*): $spec"
-  pa_check_step "$spec"
+  local PA_SPEC
+  pa_validate_add "$@"
+  pa_check_step "$PA_SPEC"
 }
 
 # Validate a `project create` call and run _pa_step_check in a subshell. Sets PA_CHK_OUT and PA_CHK_RC.

@@ -522,3 +522,130 @@ test('Diff Scan: the head check box checks and clears all rows; Clear clears the
   act(view(w), 'release-scan-clear').click(); await settle();
   assert.equal(view(w).querySelector('.sh-bar'), null, 'Clear left rows checked');
 });
+
+// Bug it catches (D5): Release scan Dismiss, Keep, and File a fix card lacked shared ACT_FEEDBACK progress/result
+// toasts, failed to show refusal reasons once beside Try again, or re-armed instead of retrying directly.
+test('Diff Scan: Dismiss, Keep, and File a fix card show shared feedback, restore on refusal, and retry directly', async () => {
+  const w = page(scan([SLEEP], [{ ...REAL, why: 'portable' }]));
+  let resolveReq;
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return new Promise((resolve) => { resolveReq = resolve; });
+  };
+  // Dismiss: optimistic row move shows toast progress, refusal restores row/reason with Try again, retry succeeds.
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'false hit'; f.dispatchEvent(new w.Event('input'));
+  act(rows(w)[0], 'release-scan-dismiss').click();
+  await settle();
+  assert.match(w.document.querySelector('#toast-stack').textContent, /Dismissing/);
+  assert.doesNotMatch(flat(view(w)), /Sending…/);
+  resolveReq({ ok: false, status: 409, text: async () => 'scan changed' });
+  await settle(); await settle();
+  assert.equal(act(rows(w)[0], 'release-scan-dismiss').textContent, 'Try again');
+  assert.match(rows(w)[0].querySelector('.af-why').textContent, /Not done: scan changed/);
+  assert.equal(w.document.querySelectorAll('#toast-stack .toast.bad').length, 0, 'no duplicate error toast while live Try again is in view (E3)');
+  w.posts.length = 0;
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return { ok: true, status: 200, text: async () => 'ok' };
+  };
+  act(rows(w)[0], 'release-scan-dismiss').click();
+  await settle(); await settle();
+  assert.equal(w.posts.length, 1, 'Try again retried directly without re-arming');
+  assert.match(w.document.querySelector('#toast-stack').textContent, /Dismissed/);
+
+  // Keep: refusal restores row in Dismissed Warnings with Try again.
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return new Promise((resolve) => { resolveReq = resolve; });
+  };
+  act(fold(w), 'release-scan-keep').click();
+  await settle();
+  assert.match(w.document.querySelector('#toast-stack').textContent, /Keeping/);
+  resolveReq({ ok: false, status: 409, text: async () => 'keep refused' });
+  await settle(); await settle();
+  assert.equal(act(fold(w), 'release-scan-keep').textContent, 'Try again');
+  assert.match(fold(w).querySelector('.af-why').textContent, /Not done: keep refused/);
+  assert.equal(w.document.querySelectorAll('#toast-stack .toast.bad').length, 0, 'no duplicate Keep error toast while live Try again is in view (E3)');
+
+  // File a fix card: refusal restores selection bar with Try again, and retry sends directly.
+  const w2 = page(scan([SLEEP, REAL]));
+  const pick = w2.document.querySelector('input[data-act="release-scan-pick"]');
+  pick.checked = true; pick.dispatchEvent(new w2.Event('change')); await settle();
+  w2.fetch = async (url, init) => {
+    w2.posts.push({ url, body: JSON.parse(init.body) });
+    return new Promise((resolve) => { resolveReq = resolve; });
+  };
+  act(view(w2), 'release-scan-file').click();
+  act(view(w2), 'release-scan-file').click();
+  await settle();
+  assert.match(w2.document.querySelector('#toast-stack').textContent, /Filing/);
+  resolveReq({ ok: false, status: 500, text: async () => 'github down' });
+  await settle(); await settle();
+  const bar = view(w2).querySelector('.sh-bar');
+  assert.ok(bar, 'refusal restored selection bar');
+  assert.equal(act(bar, 'release-scan-file').textContent, 'Try again');
+  assert.match(bar.querySelector('.af-why').textContent, /Not done: github down/);
+  assert.equal(w2.document.querySelectorAll('#toast-stack .toast.bad').length, 0, 'no duplicate File error toast while live Try again is in view (E3)');
+  w2.posts.length = 0;
+  w2.fetch = async (url, init) => {
+    w2.posts.push({ url, body: JSON.parse(init.body) });
+    return { ok: true, status: 200, text: async () => 'conveyor: release-scan: filed 99 with 1 warning' };
+  };
+  act(bar, 'release-scan-file').click();
+  await settle(); await settle();
+  assert.equal(w2.posts.length, 1, 'Try again filed directly without re-arming');
+  assert.match(w2.document.querySelector('#toast-stack').textContent, /Filed/);
+});
+
+// Bug it catches (E11, E12): under All projects with currentRepo() === 'sample', another project's Diff Scan buttons
+// skipped painting Try again + reason, and changing checkboxes after a refused File bypassed the two-click guard.
+test('Diff Scan: other-repo actions paint refusals under All projects and changing picks clears failed File state', async () => {
+  const d = scan([SLEEP]);
+  const otherRec = structuredClone(d.panels.release.data.records[0]);
+  otherRec.repo = 'other';
+  otherRec.release.patternWarnings = { sha: SHA, baseTag: 'v1.2.0', count: 2, items: [SLEEP, REAL],
+    dismissed: 1, dismissedItems: [{ ...REAL, line: 9, why: 'portable' }], dismissError: null, error: null };
+  d.panels.release.data.records.push(otherRec);
+  const w = page(d);
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample');
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return { ok: false, status: 409, text: async () => 'other refused' };
+  };
+  const otherCard = () => Array.from(view(w).querySelectorAll('ul.rows > li'))[1];
+  const otherRow = () => otherCard().querySelector('.release-scan-row');
+  const otherFold = () => otherCard().querySelector('details.release-scan-dismissed');
+  const otherBar = () => Array.from(view(w).querySelectorAll('.sh-bar')).find((b) => b.textContent.includes('other'));
+  // Dismiss refusal on repo 'other' paints inline Try again + reason (E11).
+  act(otherRow(), 'release-scan-dismiss-open').click();
+  const why = otherRow().querySelector('input.release-scan-why');
+  why.value = 'false hit'; why.dispatchEvent(new w.Event('input'));
+  act(otherRow(), 'release-scan-dismiss').click();
+  await settle(); await settle();
+  assert.equal(act(otherRow(), 'release-scan-dismiss').textContent, 'Try again');
+  assert.match(otherRow().querySelector('.af-why').textContent, /other refused/);
+  // Keep refusal on repo 'other' paints inline Try again + reason (E11).
+  act(otherFold(), 'release-scan-keep').click();
+  await settle(); await settle();
+  assert.equal(act(otherFold(), 'release-scan-keep').textContent, 'Try again');
+  assert.match(otherFold().querySelector('.af-why').textContent, /other refused/);
+  // File a fix card refusal on warning A paints Try again on repo 'other' (E11), then changing selection clears it (E12).
+  const otherPicks = () => Array.from(otherCard().querySelectorAll('input[data-act="release-scan-pick"]'));
+  otherPicks()[0].checked = true; otherPicks()[0].dispatchEvent(new w.Event('change')); await settle();
+  act(otherBar(), 'release-scan-file').click();
+  act(otherBar(), 'release-scan-file').click();
+  await settle(); await settle();
+  assert.equal(act(otherBar(), 'release-scan-file').textContent, 'Try again');
+  assert.match(otherBar().querySelector('.af-why').textContent, /other refused/);
+  // Uncheck A and check B: clears failed File feedback and re-arms the two-click spend guard (E12).
+  otherPicks()[0].checked = false; otherPicks()[0].dispatchEvent(new w.Event('change')); await settle();
+  otherPicks()[1].checked = true; otherPicks()[1].dispatchEvent(new w.Event('change')); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('release-scan:other:file:all'), null, 'selection change clears failed File state');
+  assert.equal(act(otherBar(), 'release-scan-file').textContent, 'File a fix card');
+  w.posts.length = 0;
+  act(otherBar(), 'release-scan-file').click();
+  await settle();
+  assert.equal(w.posts.length, 0, 'first click after selection change only arms spend guard');
+});

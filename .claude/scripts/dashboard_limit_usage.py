@@ -61,7 +61,8 @@ def _load_host_accounts():
         if not isinstance(host, dict):
             return {}, []
         listed = host.get("accounts") or []
-        for a in listed if isinstance(listed, list) else []:
+        items = listed.values() if isinstance(listed, dict) else listed if isinstance(listed, list) else ()
+        for a in items:
             if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("configDir"), str) and a["configDir"]:
                 d = a["configDir"]
                 named.append((a["name"], os.path.join(home, d.removeprefix("~/"))))
@@ -81,7 +82,8 @@ def _email_sig(email):
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MAIN_FILE = os.path.join(_HERE, "dashboard_limit.py")
 PARTS = (os.path.join(_HERE, "dashboard_limit_usage.py"), os.path.join(_HERE, "dashboard_limit_pricing.py"),
-         os.path.join(_HERE, "dashboard_limit_probes.py"), os.path.join(_HERE, "dashboard_limit_requests.py"))
+         os.path.join(_HERE, "dashboard_limit_probes.py"), os.path.join(_HERE, "dashboard_limit_requests.py"),
+         os.path.join(_HERE, "dashboard_limit_outside.py"))
 
 
 def closing_root():
@@ -395,7 +397,8 @@ def usage(folder):
     return body, None
 
 
-def project_states(host, checkout, *, grouped=True):
+def foreman_holder_map(host, checkout, *, grouped=True):
+    """Map each project/group Foreman state dir on this machine to its owning (first-named) repo."""
     engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
     if engine not in sys.path:
         sys.path.insert(0, engine)
@@ -415,26 +418,35 @@ def project_states(host, checkout, *, grouped=True):
     groups = groups if isinstance(groups, list) and all(isinstance(g, list) and all(isinstance(n, str) for n in g) for g in groups) else []
     # A name in two groups, or twice in one, is not understood: no claim is made then, and each project's own folder is read.
     groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []
-    holders = set()
+    holders = {}
     remote = lc.is_remote_host(host)
     for m in [checkout, hmain] + [r["main"] for r in recs]:
         if not isinstance(m, str) or not m:
             continue
         rec = lc.find_record(host, main=m)
+        repo = None
         if rec is not None:
             group = next((g for g in groups if rec.get("repo") in g), [rec.get("repo")])
             first = next((r for n in group for r in recs if r.get("repo") == n), rec)
+            repo = first.get("repo") if isinstance(first.get("repo"), str) and first.get("repo") else None
             m = lc.local_checkout(first.get("repo"), recs, host, fallback_main=checkout) if remote else first["main"]
         elif remote and m != checkout:
             continue
         if m:
-            holders.add(lc.state_dir_for_main(m, host))
+            state = lc.state_dir_for_main(m, host)
+            if state not in holders or (holders[state] is None and repo is not None):
+                holders[state] = repo
     return holders
 
 
-def foreman_sessions(host, checkout, *, history=False):
-    sids = set()
-    for state in project_states(host, checkout):
+def project_states(host, checkout, *, grouped=True):
+    return set(foreman_holder_map(host, checkout, grouped=grouped))
+
+
+def foreman_session_repos(host, checkout, *, history=False):
+    """Map each Foreman session ID on this machine to its owning (first-named) repo."""
+    sids = {}
+    for state, repo in sorted(foreman_holder_map(host, checkout).items()):
         folder = os.path.join(state, "foreman")
         marks = set()
         for name in ("session", "former", "threads") if history else ("session",):
@@ -446,7 +458,8 @@ def foreman_sessions(host, checkout, *, history=False):
                             marks.add(sid)
             except FileNotFoundError:
                 continue
-        sids.update(marks)
+        for sid in marks:
+            sids.setdefault(sid, repo)
         if not history:
             continue
         try:
@@ -455,8 +468,12 @@ def foreman_sessions(host, checkout, *, history=False):
         except FileNotFoundError:
             continue
         if client.get("mark") in marks and client.get("cli") == "codex" and client.get("nativeId"):
-            sids.add(client["nativeId"])
+            sids.setdefault(client["nativeId"], repo)
     return sids
+
+
+def foreman_sessions(host, checkout, *, history=False):
+    return set(foreman_session_repos(host, checkout, history=history))
 
 
 def live_ag_groups(groups, now):
@@ -488,6 +505,11 @@ def _codex_clean(row, now):
         out["accountId"] = aid.strip()
     else:
         out.pop("accountId", None)
+    sig = out.get("sig")
+    if isinstance(sig, str) and sig.strip():
+        out["sig"] = sig.strip()
+    else:
+        out.pop("sig", None)
     return out
 
 
@@ -503,10 +525,15 @@ def _codex_better(a, b):
 
 def _codex_same_account(a, b):
     """True when two known-account Codex readings belong to the same account."""
+    sig_a, sig_b = a.get("sig"), b.get("sig")
+    if sig_a and sig_b:
+        return sig_a == sig_b
     aid_a, aid_b = a.get("accountId"), b.get("accountId")
     if aid_a and aid_b:
         return aid_a == aid_b
-    return a["account"].lower() == b["account"].lower()
+    if a.get("account") and b.get("account"):
+        return a["account"].lower() == b["account"].lower()
+    return False
 
 
 def merge_codex_accounts(local_readings, host_readings, now):
@@ -523,7 +550,7 @@ def merge_codex_accounts(local_readings, host_readings, now):
         row = _codex_clean(raw, now)
         if not row.get("readAt") and not row.get("error"):
             continue
-        if not row.get("account"):
+        if not (row.get("account") or row.get("sig")):
             if anon is None:
                 anon = {**row, "_localErr": row.get("error") if is_local else None}
             else:
@@ -541,11 +568,15 @@ def merge_codex_accounts(local_readings, host_readings, now):
             local_err = prev.get("_localErr") or (row.get("error") if is_local else None)
             if _codex_better(row, prev):
                 merged = {**row}
-                if not merged.get("accountId") and prev.get("accountId"):
-                    merged["accountId"] = prev["accountId"]
+                for key in ("accountId", "account", "sig"):
+                    if not merged.get(key) and prev.get(key):
+                        merged[key] = prev[key]
                 merged["_localErr"] = local_err
                 known[match] = merged
             else:
+                for key in ("accountId", "account", "sig"):
+                    if not prev.get(key) and row.get(key):
+                        prev[key] = row[key]
                 prev["_localErr"] = local_err
 
     def finish(entry):
@@ -565,7 +596,7 @@ def merge_codex_accounts(local_readings, host_readings, now):
             winner = {**only, "_localErr": local_err}
         return [finish(winner)]
     rows = [finish(k) for k in known]
-    rows.sort(key=lambda r: (-(epoch(r.get("readAt")) or 0), (r.get("account") or "").lower()))
+    rows.sort(key=lambda r: (-(epoch(r.get("readAt")) or 0), (r.get("account") or r.get("sig") or "").lower()))
     return rows
 
 

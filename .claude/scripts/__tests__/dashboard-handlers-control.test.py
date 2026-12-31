@@ -105,10 +105,12 @@ class ForemanControls(unittest.TestCase):
             (['retry', '42', '--no-decision'], None),
             (['decide', card, note], None),
             (['decide', card, pasted], ['decide', card, clean]),
-            (['comment-retry', '42', pasted], ['retry', '42']),
-            (['comment-retry', '42', note], ['retry', '42']),
+            (['comment-retry', '42', pasted], ['retry', '42', '--notes', '-']),
+            (['comment-retry', '42', note], ['retry', '42', '--notes', '-']),
             # Bug it catches (#3790): multiline/long (>500 char) first-test-failure blocks returned HTTP 400.
-            (['comment-retry', '42', multiline_note], ['retry', '42']),
+            (['comment-retry', '42', multiline_note], ['retry', '42', '--notes', '-']),
+            # Opt-in public comment posts to tracker and still delivers notes privately via retry --notes -.
+            (['comment-retry', '42', note, '--public'], ['retry', '42', '--notes', '-']),
             (['shut', card], None),
             # Bug it catches (#3790): shut --done for already-on-main split parts returned HTTP 400.
             (['shut', split, '--done'], None),
@@ -137,16 +139,20 @@ class ForemanControls(unittest.TestCase):
                     self.assertEqual(h.lines(folder / 'conveyor-args'), expected or request)
                 logged = [clean if arg == pasted else arg for arg in request]
                 if request[0] == 'comment-retry':
-                    self.assertEqual(h.read(folder / 'gh-argv').split('\0'), ['issue', 'comment', '42', '--body', logged[2], ''])
-                    self.assertTrue((folder / 'gh-writes').exists())
+                    self.assertEqual(json.loads(h.read(folder / 'conveyor-stdin')), {'notes': [{'kind': 'text', 'text': logged[2]}]})
+                    if len(request) == 4 and request[3] == '--public':
+                        self.assertEqual(h.read(folder / 'gh-argv').split('\0'), ['issue', 'comment', '42', '--body', logged[2], ''])
+                        self.assertTrue((folder / 'gh-writes').exists())
+                    else:
+                        self.assertFalse((folder / 'gh-writes').exists())
                 rows.append(json.loads(h.lines(log)[-1]))
                 self.assertEqual(rows[-1]['question'], 'Board control: ' + ' '.join(logged))
                 self.assertEqual(len(h.lines(log)), len(rows))
 
-        # A rejected comment must prevent the retry, even when the host would accept it.
+        # A rejected opt-in public comment must prevent the retry, even when the host would accept it.
         h.fresh_control()
         (folder / 'gh-fails').touch()
-        self.assertEqual(h.ctl(h.act('comment-retry', '42', note), jar).status, 409)
+        self.assertEqual(h.ctl(h.act('comment-retry', '42', note, '--public'), jar).status, 409)
         self.assertFalse(h.calls())
 
         # A compound ruling can be read but must never trigger a write.
@@ -170,6 +176,7 @@ class ForemanControls(unittest.TestCase):
             ('reserved', 'add', '   '), ('reserved', 'add', 'two\nlines'),
             ('undo-auto', 'bad'), ('decide', card, '2'),
             *[('decide', card, text) for text in ('', ' padded', 'two\nlines', note + '!')],
+            ('comment-retry', '42', note, '--private'),
             *[('comment-retry', '42', text)
               for text in ('', '   ', '\n\n', 'a\x00b', '\t', 'a\rb', 'x' * (h.ds.TEST_ISSUE_BODY + 1))],
         ]:

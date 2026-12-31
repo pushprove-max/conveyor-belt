@@ -42,6 +42,7 @@
 import base64
 import json
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -51,7 +52,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_ssh as _ssh
-from dashboard_server_plans_mockup import mockup_clean
+from dashboard_server_plans_mockup import mockup_clean, mockup_picker_html
 
 PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.sh) takes it
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
@@ -76,6 +77,12 @@ PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's 
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
+
+
+def plan_mockup_pick_csp(nonce):
+    return ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; "
+            f"script-src 'nonce-{nonce}'; script-src-attr 'none'; connect-src 'none'; "
+            "form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 # The most bytes of a POST's body read: each character of a message up to 12 bytes as JSON writes it (4 of UTF-8, a
 # control character's \u001f escape, or a character out of the BMP as an escaped surrogate pair, 😀, as
@@ -628,8 +635,8 @@ class Plans:
             return self.reply(401, 'log in to see the mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         repo, plan, run, seq = (query[k][0] if len(query.get(k, [])) == 1 else '' for k in ('repo', 'id', 'run', 'seq'))
-        if not (_base.REPO.fullmatch(repo) and PLAN_ID.fullmatch(plan)
-                and all(PLAN_CURSOR.fullmatch(n) and n != '0' for n in (run, seq))):
+        if ('pick' in query or not (_base.REPO.fullmatch(repo) and PLAN_ID.fullmatch(plan)
+                and all(PLAN_CURSOR.fullmatch(n) and n != '0' for n in (run, seq)))):
             return self.reply(400, 'check the project, plan, run and preview number')
         rec = self.plan_record(repo)
         if rec is None:
@@ -647,11 +654,12 @@ class Plans:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to see the plan\'s mockup')
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
-        source = query.get('source')
+        source, pick = query.get('source'), query.get('pick')
         if not (_base.REPO.fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
-                and PLAN_SHA.fullmatch(sha) and (source is None or source == ['1'] and 'frame' not in query)):
+                and PLAN_SHA.fullmatch(sha) and (source is None or source == ['1'] and 'frame' not in query)
+                and (pick is None or pick == ['1'] and source is None and 'frame' not in query)):
             return self.reply(400, 'check the project, plan, mockup name, sha256 and source')
         rec = self.plan_record(repo)
         if rec is None:
@@ -659,15 +667,21 @@ class Plans:
         run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
         if run is None:
             return
-        self.mockup_reply(run.stdout, source is not None)
+        self.mockup_reply(run.stdout, source is not None, pick=pick is not None)
 
-    def mockup_reply(self, text, source=False, seq=None):
-        body = (text if source else mockup_clean(text)).encode()
+    def mockup_reply(self, text, source=False, seq=None, pick=False):
+        if pick:
+            nonce = secrets.token_hex(16)
+            body = mockup_picker_html(mockup_clean(text, stamp=True), nonce).encode()
+            csp = plan_mockup_pick_csp(nonce)
+        else:
+            body = (text if source else mockup_clean(text)).encode()
+            csp = PLAN_MOCKUP_CSP
         self.send_response(200)
         if seq:
             self.send_header('X-Preview-Seq', seq)
         for k, v in (('Content-Type', f'text/{"plain" if source else "html"}; charset=utf-8'), ('Content-Length', str(len(body))),
-                     ('Content-Security-Policy', PLAN_MOCKUP_CSP), ('X-Content-Type-Options', 'nosniff'),
+                     ('Content-Security-Policy', csp), ('X-Content-Type-Options', 'nosniff'),
                      ('Referrer-Policy', 'no-referrer'), ('Cache-Control', 'no-store')):
             self.send_header(k, v)
         self.end_headers()

@@ -385,13 +385,14 @@ def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False, 
     return "".join(y + "\n" for y in out)
 
 
-def main(argv):
+def main(argv, data=None):
     # code goes with mark 0 only: a marked text keeps each line. code 2 is code 1 with the loose read.
     if (len(argv) not in (2, 3, 4) or argv[0] not in ("0", "1") or argv[2:3] not in ([], ["0"], ["1"])
             or argv[3:] not in ([], ["0"], ["1"], ["2"]) or (argv[2:3] == ["1"] and argv[3:] not in ([], ["0"]))):
         sys.stdout.write("usage: fences.py <inline 0|1> <quote> [<mark 0|1> [<code 0|1|2>]]\n")
         return 64
-    text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+    raw = sys.stdin.buffer.read() if data is None else data
+    text = raw.decode("utf-8", "surrogateescape")
     mark, code = len(argv) >= 3 and argv[2] == "1", argv[3] if len(argv) == 4 else "0"
     try:
         got = unfenced(text, argv[0] == "1", argv[1], mark, code != "0", code == "2")
@@ -399,7 +400,10 @@ def main(argv):
         got, rc = (HELD % e if mark else str(e)) + "\n", 2
     else:
         rc = 0
-    sys.stdout.buffer.write(got.encode("utf-8", "surrogateescape"))
+    if data is None:
+        sys.stdout.buffer.write(got.encode("utf-8", "surrogateescape"))
+    else:
+        sys.stdout.write(got)
     return rc
 
 

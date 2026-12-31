@@ -102,7 +102,7 @@ if sys.argv[2] == "opencode":
     os.utime(os.path.join(lane, "opencode-unmetered"), (1, 1))
     host = {"stateDir": os.path.dirname(os.path.dirname(lane))}
     row = limit._requests.outside_cost([], host, os.getcwd(), 86400, 86401, [], None)["Lanes"]
-    assert row["tokens"] is None and row["usd"] is None and row["unmetered"], row
+    assert row["tokens"] == 0 and row["usd"] == 0.0 and not row.get("unmetered"), row
   with open(os.environ["OPENCODE_CONFIG"], encoding="utf-8") as config:
     out["model"] = json.load(config)["model"]
 with open(sys.argv[1], "w", encoding="utf-8") as f:

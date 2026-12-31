@@ -232,14 +232,17 @@ def answer(folder, cache, args, data, unknown):
         entries, issues = json.loads(data)
         ovlended(cards, read(folder, cache, "retried")[0], entries["cards"], issues)
     elif q == "dayspent":
+        from . import daycost
         from .snapshot.healthin import dashboard
         repo, start, end = a
         steps = views.issue(lines + read(folder, cache, "retried")[1], repo)
         lo, hi = int(start), int(end)
         today = [x for x in steps if (t := views.epoch(x.get("time"))) is not None and lo <= t < hi]
         code = os.path.dirname(os.path.dirname(__file__))
-        work = dashboard(SimpleNamespace(code=code)).work_cost({"steps": today, "live": None, "prices": json.loads(data)})
-        print(views.enc({"usd": work["usd"] or 0, "unpriced": work["unpriced"]}))
+        prices = json.loads(data)
+        dash = dashboard(SimpleNamespace(code=code))
+        work = dash.work_cost({"steps": today, "live": None, "prices": prices})
+        print(views.enc(daycost.total(folder, work["usd"] or 0, work["unpriced"], lo, hi, prices, dash)))
     else:
         for line in cards.get(a[0], ()):
             print(views.enc(line))

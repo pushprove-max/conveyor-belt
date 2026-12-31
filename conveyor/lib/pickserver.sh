@@ -9,7 +9,7 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
   local cover='{}'
   if [ -e "$OVLWAITS" ]; then cover=$(<"$OVLWAITS") || return 1; fi
   packget test.surveyHour sh || return 1
-  if acctseatblocked "$c"; then
+  if [ "${DEFGUARD:-0}" = 1 ] || acctseatblocked "$c"; then
     defblk=1
     gd=$(jq -r --argjson c "$c" '.[] | (.number | tostring) as $n | if ($c.cards // {} | has($n)) then "chk\t\($n)" else "blk\t\($n)" end' <<<"$1" \
       | while IFS=$'\t' read -r k n; do { [ "$k" != blk ] && ! cardheld "$c" "$n"; } || echo "$n"; done) || return 1
@@ -181,6 +181,10 @@ pickask() { # <mode> <guard percent> [recheck under lock]
   answer=''
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1
   pickstate "${2:-}" "${1:-}"
+  if [ "$s" = "paused by guard" ] && [ -z "${1:-}" ] && guardoverride "$c" \
+    && [ "$(state "$(jq -c 'del(.guard,.guard5h,.codexGuard,.codexGuard5h)' <<<"$c")" "")" = running ]; then
+    DEFGUARD=1 s=running
+  fi
   if [ "$s" != running ]; then
     relpaused
     [ "$s" = paused ] && [ -z "${1:-}" ] && notes=$(pausenotes) && [ -n "$notes" ] || return 0
@@ -210,7 +214,7 @@ pickask() { # <mode> <guard percent> [recheck under lock]
 }
 
 pick() { # [mode] [guard percent] [issues] [control at the guard reading]
-  local issues=${3:-} c k answer stamp SERVER_US PICKMODE RELONLY PAUSEONLY='' MAINRED=${MAINRED:-}
+  local issues=${3:-} c k answer stamp SERVER_US PICKMODE RELONLY PAUSEONLY='' DEFGUARD=0 MAINRED=${MAINRED:-}
   local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} keep=null
   local back='[]' retryids='' result='' reasked='' n=''
   : >> "$STATE" || return 1
@@ -275,7 +279,7 @@ pickstart() { # <guard percent> <control at the guard reading> <mode>
     prior=$(pickidentity) || return 1
     n=$(jq -r .id <<<"$prior") || return 1
     reasked=-locked
-    c=$current issues=$openissues MAINRED=$redfile PAUSEONLY='' RELONLY='' keep=null
+    c=$current issues=$openissues MAINRED=$redfile PAUSEONLY='' DEFGUARD=0 RELONLY='' keep=null
     pickask "$3" "$1" locked || return 1
     [ -n "$answer" ] || return 0
     latest=$(pickidentity) || return 1
@@ -290,7 +294,11 @@ pickstart() { # <guard percent> <control at the guard reading> <mode>
     fi
     printf '%s\t' "$keep"
   else
-    [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; }
+    local gs=$1
+    if [ "${DEFGUARD:-0}" = 1 ] && jq -e '.ready[0].id | type == "number"' <<<"$answer" >/dev/null; then
+      gs=$(SEATCARD=$(jq -r '.ready[0].id' <<<"$answer") guardread "$c")
+    fi
+    [ "$(state "$c" "$gs")" = running ] && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; }
   fi
   choice=$(jq -ce '.ready[0]' <<<"$answer") || return 1
   n=$(jq -r .id <<<"$choice") && kind=$(jq -r .kind <<<"$choice") && again=$(jq -r .again <<<"$choice") || return 1

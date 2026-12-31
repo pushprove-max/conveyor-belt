@@ -31,7 +31,7 @@ t_projectaddoldqueue() {
 if [[ \${!#} == ${PA_HOST@Q} && ! -e ${snapshot@Q} ]]; then
   cat ${ctl@Q} > ${snapshot@Q} || exit 1
 fi
-exec $(command -v mv) "\$@"
+exec $(type -P mv) "\$@"
 EOF
   chmod +x "$PA_BIN/mv"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "add old folder"
@@ -76,11 +76,22 @@ pa2_azdo_setup() { # <base> <tok>
   pa_start_azdo "$T/$CASE/az.py" "$2"
 }
 
+# Validate <target> with <answers>, initialize <job_id>, and run check then credential.
+pa2_run_auth_steps() { # <target> <answers> <job_id> <fail_label>
+  pa_validate_add "$1" --answers "$2"
+  pa_init_job "$PA_SPEC" "$3"
+  pa_run_step check
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "check") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "$4 check (rc=$PA_STEP_RC): $PA_ST"
+  pa_run_step credential
+}
+
 # Bug caught: E2 unset envVar passed check or new env authRef failed check before credential saved it.
 t_projectaddcredenv() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
-  local tok='pa_env_tok_123456' ans id rc
-  trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
+  local tok='pa_env_tok_123456' ans had_tok=0 old_tok=''
+  [ -z "${PA_E2_TOK+x}" ] || { had_tok=1; old_tok=$PA_E2_TOK; }
+  trap 'if [ "$had_tok" = 1 ]; then export PA_E2_TOK=$old_tok; else unset PA_E2_TOK; fi; pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
   pa2_azdo_setup "$base" "$tok"
   ans=$T/$CASE/answers.json
 
@@ -90,23 +101,22 @@ t_projectaddcredenv() {
     tracker: {type:"azure-devops",host:$h,org:"acme",project:"myproj"},
     authRef: {ref:"ado-env",type:"azure-devops",method:"env",host:$h,org:"acme",envVar:"PA_E2_TOK"}
   }' > "$ans"
-  id=$(env -u PA_E2_TOK PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E2 unset: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("PA_E2_TOK")))' <<<"$PA_ST" >/dev/null \
-    || fail "E2: unset env var did not fail check: $PA_ST"
-  id=$(PA_E2_TOK="$tok" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E2 set: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "E2: new env authRef failed: $PA_ST"
+  pa_validate_add "$S" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-e2-unset
+  unset PA_E2_TOK
+  pa_run_step check
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("PA_E2_TOK")))' <<<"$PA_ST" >/dev/null \
+    || fail "E2: unset env var did not fail check (rc=$PA_STEP_RC): $PA_ST"
+  PA_E2_TOK="$tok" pa2_run_auth_steps "$S" "$ans" pa-e2-set "E2: new env authRef failed"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "credential") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "E2: new env authRef failed (rc=$PA_STEP_RC): $PA_ST"
   pa_assert_no_token_leak "$tok"
 }
 
 # Bug caught: E2 cli authRef failed check on a custom ADO host or let a mismatched host through.
 t_projectaddcredcli() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
-  local tok='pa_env_tok_123456' ans id rc
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
+  local tok='pa_env_tok_123456' ans
   trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
   pa2_azdo_setup "$base" "$tok"
   ans=$T/$CASE/answers.json
@@ -125,28 +135,26 @@ EOF
     tracker: {type:"azure-devops",host:$h,org:"acme",project:"myproj"},
     authRef: {ref:"ado-cli",type:"azure-devops",method:"cli",host:$h,org:"acme"}
   }' > "$ans"
-  id=$(AZDO_PAT="wrong-pat" PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E2 cli: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "E2 cli: custom-host cli authRef failed: $PA_ST"
+  AZDO_PAT="wrong-pat" pa2_run_auth_steps "$PA_URL" "$ans" pa-e2-cli "E2 cli: custom-host cli authRef failed"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "credential") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "E2 cli: custom-host cli authRef failed (rc=$PA_STEP_RC): $PA_ST"
   jq -n --arg td "$T/$CASE/e2-cli-bad" --arg h "http://127.0.0.1:$PA_SRV_PORT" '{
     targetDir: $td,
     setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
     tracker: {type:"azure-devops",host:$h,org:"acme",project:"myproj"},
     authRef: {ref:"ado-cli-bad",type:"azure-devops",method:"cli",host:"http://127.0.0.1:1",org:"acme"}
   }' > "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E2 cli mismatch: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("scoped to")))' <<<"$PA_ST" >/dev/null \
-    || fail "E2 cli: mismatched host was not refused in check: $PA_ST"
+  pa_validate_add "$PA_URL" --answers "$ans"
+  pa_init_job "$PA_SPEC" pa-e2-cli-bad
+  pa_run_step check
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("scoped to")))' <<<"$PA_ST" >/dev/null \
+    || fail "E2 cli: mismatched host was not refused in check (rc=$PA_STEP_RC): $PA_ST"
 }
 
 # Bug caught: E3 already-saved token authRef demanded --token-stdin again on project add.
 t_projectaddcredsaved() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
-  local tok='pa_env_tok_123456' ans id rc
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
+  local tok='pa_env_tok_123456' ans
   trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
   pa2_azdo_setup "$base" "$tok"
   ans=$T/$CASE/answers.json
@@ -159,11 +167,9 @@ t_projectaddcredsaved() {
     tracker: {type:"azure-devops",host:$h,org:"acme",project:"myproj"},
     authRef: {ref:"ado-saved",type:"azure-devops",method:"token",host:$h,org:"acme"}
   }' > "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E3: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and (.steps[] | select(.name == "credential") | .state == "done" and (.lastLine | test("using saved credential")))' <<<"$PA_ST" >/dev/null \
-    || fail "E3: saved token ref did not succeed without --token-stdin: $PA_ST"
+  pa2_run_auth_steps "$PA_URL" "$ans" pa-e3-saved "E3: saved token ref failed"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "credential") | .state == "done" and (.lastLine | test("using saved credential"))' <<<"$PA_ST" >/dev/null \
+    || fail "E3: saved token ref did not succeed without --token-stdin (rc=$PA_STEP_RC): $PA_ST"
 }
 
 # Bug caught: E3 saved token authRef demanded --token-stdin on project retry after check failed.
@@ -361,7 +367,7 @@ t_projectaddlinearurl() {
 
 # Bug caught: E19 folder whose committed pack names an authRef failed check with a new env authRef and no answers.tracker.
 t_projectaddpackauthref() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE tok='pa_e19_tok_12345' ans id rc
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PA_SRV_PID='' PA_SRV_PORT='' base=$CASE tok='pa_e19_tok_12345' ans
   trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
   pa_fresh_sample "$base" "https://dev.azure.com/acme/myproj/_git/app"
   pa_write_azdo_server "$T/$CASE/az.py"
@@ -383,11 +389,9 @@ t_projectaddpackauthref() {
     setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
     authRef: {ref:"ado-pack",type:"azure-devops",method:"env",host:$h,org:"acme",envVar:"PA_E19_TOK"}
   }' > "$ans"
-  id=$(PA_E19_TOK="$tok" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "E19: job did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "E19: folder pack authRef failed with unsaved env authRef and no answers.tracker: $PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
+  PA_E19_TOK="$tok" pa2_run_auth_steps "$S" "$ans" pa-e19-pack "E19: folder pack authRef failed"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "credential") | .state == "done"' <<<"$PA_ST" >/dev/null \
+    || fail "E19: folder pack authRef failed with unsaved env authRef and no answers.tracker (rc=$PA_STEP_RC): $PA_ST log=$(cat "$PA_JOBS/$PA_JOB_ID.log" 2>/dev/null || :)"
   pa_assert_no_token_leak "$tok"
 }
 

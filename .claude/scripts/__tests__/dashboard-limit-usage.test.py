@@ -352,7 +352,8 @@ class RequestCacheAndRows(unittest.TestCase):
                     "records": [{"repo": "sample", "main": str(root / "missing")}]}
             self.assertEqual(limit._usage.foreman_sessions(host, str(root / "local")), {"here"})
 
-    def test_unmetered_research_launch_is_not_zero_lane_spend(self):
+    def test_unmetered_research_launch_no_longer_empties_lane_spend(self):
+        # Bug it catches (#4638): -unmetered marker used to wipe out all lane spend and hide readable sessions.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mark = root / "conveyor/state/lanes/research/opencode-unmetered"
@@ -367,13 +368,10 @@ class RequestCacheAndRows(unittest.TestCase):
                                         "foreman": {"groups": [["a", "b"]]}}))
             env = {"PP_HOST": str(host), "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp, "XDG_DATA_HOME": tmp}
             _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, root / "projects", root / "sessions", [tmp], env)
-            self.assertIsNone(out["outside"]["Lanes"]["tokens"])
-            self.assertIsNone(out["outside"]["Lanes"]["usd"])
-            self.assertTrue(out["outside"]["Lanes"]["unmetered"])
-            # An ended session must not leave every later day unknown.
-            _, later = _run_build("missing", root / "usage", MIDWEEK_NOW + limit.DAY, root,
-                                  root / "projects", root / "sessions", [tmp], env)
-            self.assertFalse(later["outside"]["Lanes"].get("unmetered"))
+            self.assertEqual(out["outside"]["Lanes"]["usd"], 0.0)
+            self.assertEqual(out["outside"]["Lanes"]["tokens"], 0)
+            self.assertFalse(out["outside"]["Lanes"].get("unmetered"))
+            self.assertFalse(out["outside"]["Lanes"].get("partial"))
 
     def test_unmetered_lane_does_not_hide_codex_read_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -395,8 +393,9 @@ class RequestCacheAndRows(unittest.TestCase):
 
             with mock.patch.object(limit._requests, "open", deny_log, create=True):
                 _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, root / "projects", log.parent, [tmp], env)
-            self.assertTrue(out["outside"]["Lanes"]["unmetered"])
+            self.assertFalse(out["outside"]["Lanes"].get("unmetered"))
             self.assertTrue(out["outside"]["Foreman"]["partial"])
+            self.assertTrue(out["outside"]["Lanes"]["partial"])
 
     def test_unused_cli_does_not_warn_about_unread_sessions(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -648,7 +647,7 @@ class RequestCacheAndRows(unittest.TestCase):
             saved = json.loads(claude_cache.read_text())
             self.assertEqual(saved["version"], 9)
             self.assertNotIn("side", saved)
-            self.assertEqual(saved["covered"][0], monday)
+            self.assertEqual(saved["covered"][0], min(monday, limit.week_start(now)))
             self.assertEqual(saved["offsets"][str(cur_log)], len(line1))
             self.assertEqual(json.loads(codex_cache.read_text())["version"], 6)
 
@@ -670,11 +669,12 @@ class RequestCacheAndRows(unittest.TestCase):
                 save.assert_not_called()
                 for path in (claude_cache, codex_cache):
                     self.assertTrue(readers.reuses(memo[str(path)], monday, stamp))
-                    self.assertEqual(memo[str(path)]["covered"], [monday, stamp])
+                    self.assertEqual(memo[str(path)]["covered"], [min(monday, limit.week_start(now)), stamp])
                 # Moving the start earlier changes coverage even with no additional rows.
-                readers.requests(projects, claude_cache, monday - 1, stamp)
+                earlier = min(monday, limit.week_start(now)) - 1
+                readers.requests(projects, claude_cache, earlier, stamp)
                 save.assert_called_once()
-                self.assertEqual(save.call_args.args[1]["covered"], [monday - 1, stamp])
+                self.assertEqual(save.call_args.args[1]["covered"], [earlier, stamp])
 
     def test_cache_reuse_preserves_expiration_and_offset_handling(self):
         # Bug: reusing the request cache across build() helpers could retain expired >2-week rows,
@@ -736,7 +736,7 @@ class RequestCacheAndRows(unittest.TestCase):
             env = {"CONVEYOR_SCRATCH": str(scratch)}
             ghost = projects / "p1" / "ghost.jsonl"
             ghost.write_text("")
-            os.utime(ghost, (now - 3 * limit.DAY, now - 3 * limit.DAY))
+            os.utime(ghost, (now - 8 * limit.DAY, now - 8 * limit.DAY))
             ephemeral = projects / "p1" / "ephemeral.jsonl"
             ephemeral.write_text(_claude_line(now - 60, "req-keep", "/tmp/work"))
             os.utime(ephemeral, (now - 60, now - 60))
@@ -879,6 +879,51 @@ class CardCostsZeroToken(unittest.TestCase):
                 self.assertIsNone(got[i]["usd"])
                 self.assertIn("unpriced", got[i])
         self.assertIsNone(out["cards"][0]["live"]["usd"])
+
+    def test_codex_sources_includes_named_accounts_without_contaminating_default_quota(self):
+        # Bug it catches (#4608): named Codex accounts under codex-accounts/*/sessions must count toward spend
+        # accounting while never contaminating the default account's quota reading.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_sess = root / "user" / "sessions"
+            named_sess = root / "conveyor" / "codex-accounts" / "second" / "sessions"
+            default_sess.mkdir(parents=True)
+            named_sess.mkdir(parents=True)
+            now = MIDWEEK_NOW
+            (default_sess / "def.jsonl").write_text(_codex_usage_line(now - 120, "def") + _codex_limit_line(now - 120, 12, now + limit.DAY))
+            (named_sess / "sec.jsonl").write_text(_codex_usage_line(now - 60, "sec") + _codex_limit_line(now - 60, 91, now + limit.DAY))
+            os.utime(default_sess / "def.jsonl", (now - 120, now - 120))
+            os.utime(named_sess / "sec.jsonl", (now - 60, now - 60))
+            env = {"XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": str(root / "review")}
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(limit._requests, "_codex_cached_read", return_value=None):
+                srcs = limit.codex_sources(str(default_sess))
+                self.assertIn(str(named_sess), srcs)
+                rows = limit.codex_requests(srcs, str(root / "cache.json"), now - limit.DAY, now, [])
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(limit.codex(str(default_sess), now)["usedPct"], 12)
+
+    def test_load_host_accounts_accepts_legacy_dict_and_list_forms(self):
+        # Bug it catches (#4608): _load_host_accounts() dropped legacy object-form host.json accounts that routes.py accepts.
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / "host.json"
+            for form in (
+                [{"name": "work", "configDir": "~/cfg-work"}],
+                {"0": {"name": "work", "configDir": "~/cfg-work"}},
+            ):
+                host.write_text(json.dumps({"accounts": form}))
+                with mock.patch.dict(os.environ, {"PP_HOST": str(host)}):
+                    _, named = limit._usage._load_host_accounts()
+                self.assertEqual(named, [("work", os.path.join(os.path.expanduser("~"), "cfg-work"))])
+
+    def test_merge_codex_accounts_keeps_distinct_sig_only_rows(self):
+        # Bug it catches (#4608): sig-only Codex rows (no persisted email) collapsed into a single anonymous row.
+        now = MIDWEEK_NOW
+        a = {"sig": "1111111111111111", "usedPct": 25, "resetsAt": limit.iso(now + limit.DAY), "readAt": limit.iso(now - 60)}
+        b = {"sig": "2222222222222222", "fiveHour": {"usedPct": 85, "end": limit.iso(now + 3600)}, "readAt": limit.iso(now - 30)}
+        merged = limit.merge_codex_accounts([a], [b], now)
+        self.assertEqual([(r["sig"], r.get("usedPct"), (r.get("fiveHour") or {}).get("usedPct")) for r in merged],
+                         [("2222222222222222", None, 85), ("1111111111111111", 25, None)])
 
 
 if __name__ == "__main__":

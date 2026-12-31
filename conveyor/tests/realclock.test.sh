@@ -421,6 +421,49 @@ t_shotscmdsandboxpaths() {
   [ "$RC" = 0 ] || fail "external sandbox isolation failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#4639 E4): verifies records.sh dayspent() (both recordask and DRYPICK fallback paths), daywhy(),
+# and state() include today's outside-cost.json and local ledgers once, ignore yesterday's file, and fall back to
+# cards on broken JSON.
+t_h25dayoutside() {
+  local n now
+  setup '[]'
+  n=$(date +%s)
+  now=$(date -u -d "@$n" +%FT%TZ 2>/dev/null || date -u -r "$n" +%FT%TZ)
+  : > "$ST/retried.jsonl"
+  usdline c0-d 0 build 60 "$T/$CASE/today" && jq -c --arg t "$now" '.time = $t' "$T/$CASE/today" >> "$ST/cards.jsonl" \
+    || fail "the priced line of today"
+  mkdir -p "$ST/plans"
+  jq -cn --arg t "$now" '{time: $t, usd: 4, step: {model: "unknown", tokens: {claude: 1}}}' > "$ST/plans/spend.jsonl"
+  jq -cn --arg t "$now" '{time: $t, usd: 3, step: {model: "unknown", tokens: {claude: 1}}}' > "$ST/heals-spend.jsonl"
+  # shellcheck disable=SC2034 # read by fx_in's commands
+  CONVEYOR_NOW=$n
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export CONVEYOR_NOW
+    check >/dev/null 2>&1 || exit 1
+    st=${STATE%/*}
+    d=$(p_date "@$CONVEYOR_NOW" +%F)
+    y=$(p_date "$d -1 day" +%F)
+    ra=$now
+    c100="{\"rules\":{\"dayusd\":100}}"
+    jq -cn --arg d "$d" --arg ra "$ra" "{day:\$d,readAt:\$ra,usd:{Foreman:21,Lanes:10},unpriced:{Foreman:0,Lanes:0}}" > "$st/outside-cost.json"
+    printf "ask:%s\n" "$(dayspent | jq -c ".usd | floor")"
+    printf "dry:%s\n" "$(DRYPICK=1 dayspent | jq -c ".usd | floor")"
+    rm -f "$st/plans/spend.jsonl" "$st/heals-spend.jsonl"
+    printf "st1:%s\n" "$(state "$c100" 0 99999999)"
+    printf "why1:%s\n" "$(daywhy "$c100")"
+    jq -cn --arg d "$y" --arg ra "$ra" "{day:\$d,readAt:\$ra,usd:{Foreman:21,Lanes:10},unpriced:{Foreman:0,Lanes:0}}" > "$st/outside-cost.json"
+    printf "yday:%s\n" "$(dayspent | jq -c ".usd | floor")"
+    printf "st2:%s\n" "$(state "$c100" 0 99999999)"
+    daywhy "$c100" && echo "ywhy:unexpected" || echo "ywhy:none"
+    printf "{broken" > "$st/outside-cost.json"
+    printf "bad:%s\n" "$(dayspent | jq -c ".usd | floor")"
+    printf "st3:%s\n" "$(state "$c100" 0 99999999)"
+    daywhy "$c100" && echo "bwhy:unexpected" || echo "bwhy:none"'
+  local want=$'ask:98\ndry:98\nst1:paused by daily limit\nwhy1:today\'s spend $91 is 90% or more of the $100 daily limit (cards $60, Foreman $21, lanes $10)\nyday:60\nst2:running\nywhy:none\nbad:60\nst3:running\nbwhy:none'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "records.sh dayspent/daywhy/state mismatch (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Capture the defining files before run_case strips sibling functions from each worker.
 SANDBOX_CASES=$(
   shopt -s extdebug

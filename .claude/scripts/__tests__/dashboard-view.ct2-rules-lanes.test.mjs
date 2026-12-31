@@ -271,7 +271,8 @@ test('Rules lanes: a starting shape after a `control lanes` the Board has not re
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control lanes from: the lanes are [["issue"],["test"]] now, not [["issue"],[]]: they changed since; nothing changed') };
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [['issue'], []]),
     'All open, drawn from [["issue"],[]] at cap 2, is sent from those lanes');
-  assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not done: .*they changed since/, 'the note shows the host\'s refusal');
+  assert.match(row(w).querySelector('.rules-seg + .af-why[role="alert"]').textContent, /^Not done: .*they changed since/, 'the refusal shows beside the control');
+  assert.equal(rulesP(w).querySelector('.rules-note').textContent, '', 'refusal is not duplicated in .rules-note');
   assert.equal(rulesP(w).querySelector('.rules-note [data-act="undo"]'), null, 'the note offers no Undo of All open');
 });
 

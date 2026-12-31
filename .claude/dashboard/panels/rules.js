@@ -386,13 +386,18 @@
   // last change here. to: the project they are for when it is not the one on screen: an Undo pressed after another
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
-  function run(steps, what, done, undo, to, again, told) {
+  function run(steps, what, done, undo, to, again, told, extFb) {
     const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds skipped because another save held or queued them again (orderBack), the line when all are done
     if (!(steps = orderBack(steps, notes, kept))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
     if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait(repo);  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
-    const where = S.from, tell = (text, u) => say(text, u, where, repo), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
+    const where = S.from;
+    const isOtherPreset = repo !== S.d.repo && where === 'rules-presets' && S.fbTarget?.closest?.('tr[data-repo]')?.dataset.repo === repo;
+    const rawTarget = !extFb && (repo === S.d.repo || isOtherPreset) ? S.fbTarget : null;
+    if (repo === S.d.repo || isOtherPreset) S.fbTarget = null;
+    const tell = (text, u) => say(text, u, where, repo), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
+    const fb = extFb || fbStart(repo, where, rawTarget);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
     // A rule not yet set whose row shows the values copied from a project sends those first, less one the row's own
@@ -400,8 +405,7 @@
     const rule = where === ONB ? OB.rule : null;
     if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     if (rule) OB.out = rule;  // a batch for another project out meanwhile leaves it, and frees only its own (free)
-    S.out.add(repo); S.refused = null; window.DASH_APP.control.sending(1, repo); draw();
-    tell('Sending…');
+    S.out.add(repo); S.refused = null; window.DASH_APP.control.sending(1, repo); tell(''); draw();
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
     // its answer comes after another project was picked.
     const sentFrom = repo === S.d.repo ? { d: S.d, read: S.read } : null;
@@ -410,7 +414,11 @@
     // check, undoRun) has no Undo on the line, and Last change here loses that Undo when it is still that change's (undoGone).
     const refused = (res, check) => {
       const of = steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : '';
-      if (!(res.moved && check)) { tell(`Not done: ${S.ctx.refusal(res.said)}${of}`, again || null); return false; }
+      if (!(res.moved && check)) {
+        const msg = `Not done: ${S.ctx.refusal(res.said)}${of}`;
+        if (fb && !again) { fb.fail({ reason: msg }); return false; }
+        tell(msg, again || null); return false;
+      }
       undoGone(repo, check.at);
       tell(`Not undone: another save changed this rule since. Undo would overwrite that save.${of}`);
       return false;
@@ -425,11 +433,18 @@
       // A value drawn from the snapshot as well as the record (the seed's cap) comes back with the snapshot then shown.
       // Only the project on screen is guessed: ctl() is its record, not another project's.
       const was = { shown: ctl(), at: S.ctlAt, d: S.d }, guess = was.shown && repo === S.d.repo ? guessed(was.shown, action, list(args)) : null;
-      if (guess) { S.ctl = guess[0]; S.guessed = true; draw(); }
+      const hadSt = action === 'standing' && S.standingSaved.has(repo), wasSt = hadSt ? S.standingSaved.get(repo) : null;
+      const hadSp = action === 'split-limits' && S.splitSaved.has(repo), wasSp = hadSp ? S.splitSaved.get(repo) : null;
+      if (action === 'standing' && repo === S.d.repo) { saveStanding(S.d, S.read, list(args), null); draw(); }
+      else if (action === 'split-limits' && repo === S.d.repo) { splitSave(repo, S.d, S.read, args, null); draw(); }
+      else if (guess) { S.ctl = guess[0]; S.guessed = true; draw(); }
       const put = (o) => { if (repo === S.d.repo) Object.assign(S, o); else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), o); };
       const back = (text, at) => {
+        if (action === 'standing') { if (hadSt) S.standingSaved.set(repo, wasSt); else S.standingSaved.delete(repo); }
+        if (action === 'split-limits') { if (hadSp) S.splitSaved.set(repo, wasSp); else S.splitSaved.delete(repo); }
         if (guess && repo === S.d.repo) S.d = was.d;
-        put(guess ? { guessed: false, ctl: was.shown, ctlAt: at !== null ? at : was.at, refused: text && { row: guess[1], text } } : { guessed: false });
+        const ref = text && !(fb && !again) ? { row: guess[1], text } : null;
+        put(guess ? { guessed: false, ctl: was.shown, ctlAt: at !== null ? at : was.at, refused: ref } : { guessed: false });
       };
       // An issue it moves shows as moved while it is out (moveMark).
       const moves = (o) => { if (MOVES[action]) moveMark(repo, action, args, o); };
@@ -490,9 +505,15 @@
         const u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u, of, at, !!left)), repo) : null;
         if (done && repo === S.d.repo) done();
         tell((told && told(left)) || notes.join(' ') || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
+        if (fb) { S.out.delete(repo); if (OB.out === rule) OB.out = null; window.DASH_APP.control.sending(-1, repo); fb.ok(); return ok; }
       }
       return free(ok);
-    }, (e) => { tell(e?.localError || 'Not done: the host did not answer.'); return free(false); });
+    }, (e) => {
+      const msg = e?.localError || 'Not done: the host did not answer.';
+      if (fb) fb.lost({ msg });
+      else tell(msg);
+      return free(false);
+    });
   }
 
   // A split limit saved shows at once too, as long as a model price (run): `split-limits <limit>=<n | default>`; one set
@@ -642,6 +663,7 @@
     ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => {
       dlg.addEventListener(t, (e) => {
         S.from = ONB;
+        if (t !== 'input') fbCapture(e);
         const row = e.target.closest && e.target.closest('.rules-row'), k = row ? row.dataset.rule : null;
         OB.rule = k === 'judge-always' ? 'judge' : k;
       }, true);
@@ -672,7 +694,7 @@
   const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find', 'rules-modified']
     .concat(IFILTERS, SETS.map(([k]) => `rules-set-${k}`)));
   // Ends each draw of a Rules panel and the setup: its long texts as parts (ctx.textParts); while a change is out, controls off.
-  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!b.hasAttribute('data-local') && !STILL.has(b.dataset.act)) b.disabled = true; }); };
+  const lock = (root) => { fbStamp(root, S.d && S.d.repo); S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!b.hasAttribute('data-local') && !STILL.has(b.dataset.act)) b.disabled = true; }); };
   // The panels drawn from the one Rules part, in their default order: [id, title, width, its sections, its count,
   // where it is: {tab, order, closed} (the Rules tab when it has none: panel() in app.js)]. Each has its own line
   // (.rules-note: say) under its sections.
@@ -741,6 +763,7 @@
       const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       // Its sections are put in place (parts/rules-place.js): a kept row stays the node it is, with its new text.
       placed(el.querySelector('.rules'), () => PANELS.find((x) => x[0] === id)[3](all), lock, ctx);
+      fbSync(el, S.d.repo, id);
       tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
       S.shown.set(id, filtersOf(S.ctx));
     });
@@ -788,7 +811,8 @@
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, rareLevels, rareArgs,
     held, rules, index, produce, filtersOf, orderBack, orderUndoOld, issuesSection, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
+    presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey,
+    fbCapture, fbStart, fbStamp, fbSync } = shared;
 
   function saveStanding(view, read, [kind, value], at) {
     const over = list(standingShown(view, read)).filter((x) => x !== kind);
@@ -835,7 +859,7 @@
     const drawn = S.at.has(id) && S.at.get(id).el === el && !!el.querySelector('.rules') && S.shown.get(id) === filtersOf(ctx) && !ctx.param('rule') && !ctx.param('group');
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
-    if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
+    if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, (e) => { S.from = id; if (t !== 'input') fbCapture(e); }, true)); }
     take(d, ctx, id, drawn);
   };
   // True while a value saved here for the project shown (savedShown) still waits on a snapshot read after it.

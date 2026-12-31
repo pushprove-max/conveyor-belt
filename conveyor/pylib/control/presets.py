@@ -293,8 +293,13 @@ def boxed(e, c):
 def keptwhy(e, o):
     """Why presetdiff() keeps the record's value for the entry e (a `kept: ...` text), or None when apply writes it."""
     v = e["value"]
-    if e["path"] == ["suiteMachine"] and o.get("member"):
-        return "kept: only an admin changes where the release suite runs"
+    if o.get("member"):
+        if e["path"] == ["suiteMachine"]:
+            return "kept: only an admin changes where the release suite runs"
+        if e["path"] == ["guard"]:
+            return "kept: only an admin changes the usage guard"
+        if e["path"] in (["account"], ["reviewAccount"]):
+            return "kept: only an admin changes the account"
     if pseat(e) and v is not None and dot(v, "cli") in o["missing"]:
         return "kept: the CLI is not installed"
     if e["path"] in (["account"], ["reviewAccount"]):
@@ -472,9 +477,14 @@ def undo(o, args, err):
         said = "no preset is in force" if pre is None else f"the apply in force is {text(pre.get('id'), dump)} at {text(pre.get('at'), dump)}"
         raise Refused(f"conveyor: the last preset apply is not the one made at {args[1]}: {said}; nothing changed", 2)
     was = dot(pre, "was")
-    # Only an admin chooses where a release's suite runs (diff()): a Board member's Undo never puts one back.
-    if o.get("member") and isinstance(was, dict) and "suiteMachine" in was:
-        raise Refused("conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed", 2)
+    # Only an admin changes suiteMachine, guard, account, or reviewAccount (diff()): a Board member's Undo never puts one back.
+    if o.get("member") and isinstance(was, dict):
+        if "suiteMachine" in was:
+            raise Refused("conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed", 2)
+        if "guard" in was:
+            raise Refused("conveyor: preset undo: only an admin undoes an apply that changed the usage guard; nothing changed", 2)
+        if "account" in was or "reviewAccount" in was:
+            raise Refused("conveyor: preset undo: only an admin undoes an apply that changed the account; nothing changed", 2)
     try:
         if not isinstance(was, dict):
             raise Fails("no was")

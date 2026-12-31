@@ -163,36 +163,61 @@
   function button(ctx, label, act, aria, k, w, fn) {
     const b = ctx.h('button', 'btn btn-quiet release-scan-btn', label);
     b.type = 'button'; b.dataset.act = act; b.dataset.warn = k; b.setAttribute('aria-label', aria);
-    b.addEventListener('click', () => fn(k, w));
+    b.onclick = () => fn(k, w);
     return b;
   }
-  // One action sent (POST control); undo() on a refusal, and the answer said under the project's warnings: done, or
-  // done(the host's answer) when it is a function. Each request ends in one of the two, even when its answer's words
-  // are lost (the status alone then), so a mark never waits past it (split()).
-  function send(ctx, repo, action, args, undo, done) {
+  const rsFocus = (kind, key) => `rs-${kind}:${key}`;
+  const rsKey = (repo, kind, key) => `release-scan:${repo}:${kind}:${key}`;
+  const clearDoneFile = (repo) => {
+    const af = window.ACT_FEEDBACK, fbKey = rsKey(repo, 'file', 'all');
+    const ph = af?.stateOf(fbKey)?.phase;
+    if (ph === 'ok' || ph === 'bad') af.clear(fbKey);
+  };
+  // One action sent (POST control); undo() on a refusal, and the answer reported through ACT_FEEDBACK (and S.said for
+  // file receipts kept on the panel). Each request ends in one of the two, even when its answer's words are lost (the
+  // status alone then), so a mark never waits past it (split()).
+  function send(ctx, repo, action, args, undo, done, fb = null) {
     const status = (r) => `the build machine answered ${r.status}`;
     ctx.post('control', { action, args, repo })
       .then((r) => r.text().then((t) => [r.ok, String(t).trim() || status(r)], () => [r.ok, status(r)]), (e) => [false, 'the build machine did not answer', e?.localError])
       .then(([ok, text, error]) => {
         if (!ok) undo();
-        S.said.set(repo, ok ? (typeof done === 'function' ? done(text) : done) : error || `Not done: ${ctx.refusal(text)}`);
-        ctx.redraw();
+        const msg = ok ? (typeof done === 'function' ? done(text) : done) : (error || `Not done: ${ctx.refusal(text)}`);
+        if (ok) {
+          if (fb?.showInSaid) S.said.set(repo, msg);
+          else S.said.delete(repo);
+          fb?.ctrl?.ok({ note: msg });
+        } else if (fb?.ctrl) {
+          S.said.delete(repo);
+          fb.ctrl.fail({ reason: msg });
+        } else {
+          S.said.set(repo, msg);
+        }
+        if (ok || !fb?.ctrl) ctx.redraw();
       });
   }
   // A row's Dismiss; after its first click, the reason field and the Dismiss that sends it.
   const what = (p) => `${p.id} at ${p.at}`;
   function dismissEls(ctx, repo, pw, p) {
     const k = keyOf(repo, pw, p.x), w = { ctx, repo, pw, p };
-    if (!S.open.has(k)) return [button(ctx, 'Dismiss', 'release-scan-dismiss-open', `Dismiss ${what(p)}`, k, w, (key, w) => { S.open.set(key, ''); w.ctx.redraw(); })];
+    if (!S.open.has(k)) return [button(ctx, 'Dismiss', 'release-scan-dismiss-open', `Dismiss ${what(p)}`, k, w, (key, w) => {
+      const af = window.ACT_FEEDBACK, fbKey = rsKey(w.repo, 'dismiss', key);
+      if (af?.stateOf(fbKey)?.phase === 'ok') af.clear(fbKey);
+      S.open.set(key, '');
+      w.ctx.redraw();
+    })];
     const drawer = window.DASH_APP.use('verify-ui', ctx).inlineDismissEl(() => dismiss(k, w), () => {
       S.open.delete(k);
+      window.ACT_FEEDBACK?.clear(rsKey(repo, 'dismiss', k));
       ctx.redraw();
     });
     drawer.classList.add('vfy-drawer');
     const f = drawer.querySelector('input'), submit = drawer.querySelector('button');
+    const focus = rsFocus('dismiss', k);
     f.classList.add('release-scan-why');
     submit.dataset.act = 'release-scan-dismiss';
     submit.dataset.warn = k;
+    submit.dataset.focus = focus;
     submit.classList.add('release-scan-btn');
     submit.setAttribute('aria-label', `Dismiss ${what(p)} with this reason`);
     f.type = 'text'; f.maxLength = WHY_MAX; f.placeholder = 'Why it is a false hit, one line'; f.value = S.open.get(k); f.dataset.warn = k;
@@ -201,15 +226,31 @@
     return [drawer];
   }
   // Dismiss with the reason typed: none sends nothing; else the warning leaves the table at once, and comes back on a refusal.
-  function dismiss(k, w) {
+  function dismiss(k, w, retry = false) {
+    const af = window.ACT_FEEDBACK, fbKey = rsKey(w.repo, 'dismiss', k), focus = rsFocus('dismiss', k);
     const why = line(S.open.get(k) || '').slice(0, WHY_MAX).trim(), x = w.p.x;
-    if (!why) { S.said.set(w.repo, `Not dismissed: give the reason ${what(w.p)} is a false hit.`); w.ctx.redraw(); return; }
+    if (!why) {
+      af?.clear(fbKey);
+      S.said.set(w.repo, `Not dismissed: give the reason ${what(w.p)} is a false hit.`);
+      w.ctx.redraw();
+      return;
+    }
+    if (af?.isRunning(fbKey)) return;
+    S.said.delete(w.repo);
+    const ctrl = af?.start({
+      key: fbKey, focus, repo: w.repo, multiRepo: true, page: 'Diff Scan', dest: 'tests', sub: 'diffscan',
+      running: 'Dismissing', done: 'Dismissed', retry,
+      onDraw: () => w.ctx.redraw(),
+      onRetry: () => dismiss(k, w, true),
+    }) || null;
     S.open.delete(k);
     const m = { gone: true, why, rev: w.pw.rev, wait: true }, undo = mark(k, m);
     send(w.ctx, w.repo, 'release-scan-dismiss', [x.id, x.file, String(x.line), '--why', why, ...drawn(w.pw)],
       () => { if (undo()) S.open.set(k, why); },
-      answered(m, `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`));
+      answered(m, `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`),
+      { ctrl });
     w.ctx.redraw();
+    if (typeof document !== 'undefined') af?.sync(document);
   }
   // The scan the page drew, as Dismiss and Keep send it: its commit and its tag (a warning's line is read at one of them).
   const drawn = (pw) => ['--sha', String(pw.sha), '--base', String(pw.baseTag)];
@@ -233,14 +274,27 @@
   // the rev the write gave the record.
   const answered = (m, said) => (t) => { m.wait = false; m.after = sentRev(t); return said; };
   // A dismissed warning's Keep: it goes back in the table at once, and back in the dismissed list on a refusal.
+  function runKeep(key, w, retry = false) {
+    const af = window.ACT_FEEDBACK, fbKey = rsKey(w.repo, 'keep', key), focus = rsFocus('keep', key);
+    if (af?.isRunning(fbKey)) return;
+    const ctrl = af?.start({
+      key: fbKey, focus, repo: w.repo, multiRepo: true, page: 'Diff Scan', dest: 'tests', sub: 'diffscan',
+      running: 'Keeping', done: 'Kept', retry,
+      onDraw: () => w.ctx.redraw(),
+      onRetry: () => runKeep(key, w, true),
+    }) || null;
+    const x = w.p.x, m = { gone: false, rev: w.pw.rev, wait: true }, undo = mark(key, m);
+    send(w.ctx, w.repo, 'release-scan-keep', [x.id, x.file, String(x.line), ...drawn(w.pw)], undo,
+      answered(m, `Kept ${what(w.p)}: the next diff scan gives it again.`),
+      { ctrl });
+    w.ctx.redraw();
+    if (typeof document !== 'undefined') af?.sync(document);
+  }
   function keepEl(ctx, repo, pw, p) {
     const k = keyOf(repo, pw, p.x), w = { ctx, repo, pw, p };
-    return button(ctx, 'Keep', 'release-scan-keep', `Keep ${what(p)}: the diff scan gives it again`, k, w, (key, w) => {
-      const x = w.p.x, m = { gone: false, rev: w.pw.rev, wait: true }, undo = mark(key, m);
-      send(w.ctx, w.repo, 'release-scan-keep', [x.id, x.file, String(x.line), ...drawn(w.pw)], undo,
-        answered(m, `Kept ${what(w.p)}: the next diff scan gives it again.`));
-      w.ctx.redraw();
-    });
+    const b = button(ctx, 'Keep', 'release-scan-keep', `Keep ${what(p)}: the diff scan gives it again`, k, w, (key, w) => runKeep(key, w));
+    b.dataset.focus = rsFocus('keep', k);
+    return b;
   }
   // Each dismissed warning ({p, why}) with its reason and Keep.
   // After ctx.patch the list on screen can be the previous draw's node.
@@ -259,8 +313,9 @@
     const more = scanPage(ctx, `dismissed-${repo}`, rows, (page) => {
       page.forEach(({ p, why }) => {
         const li = h('li', 'release-scan-gone');
+        const keep = keepEl(ctx, repo, pw, p);
         li.append(kindChip(ctx, p.kind), ' ', idChip(ctx, p.id), ' ', fill(ctx, h('span', 'release-scan-at'), `\`${p.at}\``, repoUrl, pw),
-          fill(ctx, h('span', 'release-scan-reason'), why ? `Reason: ${why}` : 'No reason kept.', repoUrl, pw), keepEl(ctx, repo, pw, p));
+          fill(ctx, h('span', 'release-scan-reason'), why ? `Reason: ${why}` : 'No reason kept.', repoUrl, pw), keep);
         ul.append(li);
       });
     });
@@ -290,38 +345,62 @@
     const card = filedOf(p.x), k = keyOf(repo, pw, p.x);
     if (card) return [ctx.h('span', 'chip chip-quiet release-scan-filed', `in card ${card}`)];
     if (!dismissable(p.x)) return [];
-    return [pickBox(ctx, 'release-scan-pick', `Check ${what(p)} for a fix card`, S.pick.has(k), k, (key, on) => { if (on) S.pick.add(key); else S.pick.delete(key); })];
+    return [pickBox(ctx, 'release-scan-pick', `Check ${what(p)} for a fix card`, S.pick.has(k), k, (key, on) => {
+      if (on) S.pick.add(key); else S.pick.delete(key);
+      clearDoneFile(repo);
+    })];
   }
   // The selection bar of a project's checked warnings, or null with none: "N selected", File a fix card and Clear.
   function barEl(ctx, repo) {
     const ks = picked(repo);
     if (!ks.length) return null;
+    const af = window.ACT_FEEDBACK, fbKey = rsKey(repo, 'file', 'all'), focus = rsFocus('file', repo);
     const h = ctx.h, bar = h('div', 'sh-bar release-scan-bar'), file = h('button', 'btn btn-primary', 'File a fix card'), clear = h('button', 'btn btn-quiet', 'Clear');
     // data-arm: an armed File a fix card stays armed through a redraw only while the same warnings are checked.
     file.type = 'button'; file.dataset.act = 'release-scan-file'; file.dataset.repo = repo; file.dataset.arm = JSON.stringify(ks);
-    ctx.twice(file, 'spend', 'Click again to file 1 fix card', () => fileCard(ctx, file.dataset.repo));
+    file.dataset.focus = focus;
+    if (af?.stateOf(fbKey)?.phase !== 'bad') {
+      ctx.twice(file, 'spend', 'Click again to file 1 fix card', () => fileCard(ctx, file.dataset.repo));
+    }
     clear.type = 'button'; clear.dataset.act = 'release-scan-clear'; clear.dataset.repo = repo;
-    clear.addEventListener('click', () => { picked(clear.dataset.repo).forEach((k) => S.pick.delete(k)); ctx.redraw(); });
+    clear.addEventListener('click', () => {
+      if (af && !af.isRunning(fbKey)) af.clear(fbKey);
+      picked(clear.dataset.repo).forEach((k) => S.pick.delete(k));
+      ctx.redraw();
+    });
     bar.append(h('span', 'board-label', repo), h('strong', 'sh-bar-n', `${ks.length} selected`), file, clear);
     return bar;
   }
   // File a fix card's second click: release-scan-file with the project's checked warnings; they are cleared at once,
   // and checked again on a refusal. The receipt is the command's own ("filed <card> with N warnings", and those it left
   // out as already in a card), as a warning filed from another tab meanwhile goes in no second card.
-  function fileCard(ctx, repo) {
+  function fileCard(ctx, repo, retry = false) {
+    const af = window.ACT_FEEDBACK, fbKey = rsKey(repo, 'file', 'all'), focus = rsFocus('file', repo);
+    if (af?.isRunning(fbKey)) return;
     const ks = picked(repo).filter((k) => W.has(k)), ps = ks.map((k) => W.get(k).p);
     if (!ps.length) return;
+    const ctrl = af?.start({
+      key: fbKey, focus, repo, multiRepo: true, page: 'Diff Scan', dest: 'tests', sub: 'diffscan',
+      running: 'Filing', done: 'Filed', itemNoun: ['warning', 'warnings'], retry,
+      onDraw: () => ctx.redraw(),
+      onRetry: () => fileCard(ctx, repo, true),
+    }) || null;
     ks.forEach((k) => S.pick.delete(k));
     send(ctx, repo, 'release-scan-file', ps.map((p) => `${p.x.id}:${p.x.file}:${p.x.line}`), () => ks.forEach((k) => S.pick.add(k)),
-      (t) => `${line(t.replace(/^conveyor: release-scan: f/, 'F'))}: the next diff scan shows each warning filed "in card <card>".`);
+      (t) => `${line(t.replace(/^conveyor: release-scan: f/, 'F'))}: the next diff scan shows each warning filed "in card <card>".`,
+      { ctrl, showInSaid: true });
     ctx.redraw();
+    if (typeof document !== 'undefined') af?.sync(document);
   }
   function warnTable(ctx, items, repoUrl, pw, repo, keys) {
     const h = ctx.h, t = h('table', 'tests-table release-scan-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
     const sev = items.some((p) => p.sev);
     const all = h('th', 'release-scan-pick'); all.scope = 'col';
     all.append(keys.length ? pickBox(ctx, 'release-scan-pick-all', 'Check or clear visible warnings', keys.every((k) => S.pick.has(k)), repo,
-      (r, on) => keys.forEach((k) => { if (on) S.pick.add(k); else S.pick.delete(k); })) : h('span', 'sr-only', 'Pick'));
+      (r, on) => {
+        keys.forEach((k) => { if (on) S.pick.add(k); else S.pick.delete(k); });
+        clearDoneFile(r);
+      }) : h('span', 'sr-only', 'Pick'));
     head.append(all);
     ['Kind', 'Id', ...(sev ? ['Severity'] : []), 'File:line', 'Summary'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
     const acts = h('th'); acts.scope = 'col'; acts.append(h('span', 'sr-only', 'Actions')); head.append(acts);
@@ -405,6 +484,7 @@
       li.append(bar, ui.selToolbarEl(keys, new Set(picked(repo)), (next) => {
         picked(repo).forEach((k) => S.pick.delete(k));
         next.forEach((k) => S.pick.add(k));
+        clearDoneFile(repo);
         ctx.redraw();
       }, `${visible.length} of ${shown.length} match · ${keys.length} selectable across all pages`));
       if (visible.length) {
@@ -450,6 +530,7 @@
       el.classList.add('vfy-panel');
       const ui = window.DASH_APP.use('verify-ui', ctx);
       ctx.patch(el, [...(top.length ? [ui.panelHeadEl(top)] : []), body, ...(bars.length ? [dock] : [])]);
+      window.ACT_FEEDBACK?.sync(el);
     },
     // Each second on the Tests tab: the Release Tier's chip turns to a warning as its last whole run passes the limit
     // with no new part (releaseChip() reads the clock), so the notices are built again and drawn when they differ. Bug:

@@ -21,16 +21,30 @@
 
   function create(ctx) {
     const { st, app, OV, rules, byId, h, btn, twice, card, labelled, field, say, at, devName, devSaid, listOf, sentAs, act, draw, load } = ctx;
-    const { nameOk, formatPairCode, formatCountdown, decodeQrBits, remoteStateOf, trustedRowsOf } = rules;
+    const { nameOk, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, trustedRowsOf } = rules;
 
     function stopTimer() {
       if (st.pairTimer !== null) { window.clearInterval(st.pairTimer); st.pairTimer = null; }
+      if (st.installTimer !== null) { window.clearTimeout(st.installTimer); st.installTimer = null; }
+    }
+    function stopInstallTimer() {
+      if (st.installTimer !== null) { window.clearTimeout(st.installTimer); st.installTimer = null; }
+    }
+    function scheduleInstallPoll() {
+      stopInstallTimer();
+      st.installTimer = window.setTimeout(() => {
+        st.installTimer = null;
+        const dlg = byId('account');
+        if (!dlg || dlg.hidden || st.tab !== 'remote') return;
+        loadRemote(true);
+      }, 2000);
     }
     function reset() {
       stopTimer();
       Object.assign(st, {
         remote: null, remoteErr: '', remoteActionErr: '', remoteLoaded: false, remoteBusy: false,
-        operatorCmd: '', portConflict: null, pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false, showAppQrs: false,
+        operatorCmd: '', portConflict: null, pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false,
+        showAppQrs: false, showManualInstall: false,
       });
       st.remoteSeq += 1;
     }
@@ -47,18 +61,32 @@
         return r.text().then((t) => ({ ok: r.ok, status: r.status, data: null, text: t.trim() }));
       }).catch(() => ({ ok: false, status: 0, data: null, text: 'the server did not answer' }));
     }
-    function loadRemote() {
+    function loadRemote(silent = false) {
       const opened = st.opened, seq = ++st.remoteSeq, mine = sentAs();
-      st.remoteLoaded = true; st.remoteErr = ''; st.remoteBusy = true;
-      draw();
+      st.remoteLoaded = true;
+      if (!silent) { st.remoteErr = ''; st.remoteBusy = true; draw(); }
       return remoteReq('GET', '/api/remote').then((r) => {
         if (opened !== st.opened || seq !== st.remoteSeq || !mine()) return;
         st.remoteBusy = false;
-        if (!r.ok || !r.data || typeof r.data !== 'object') { st.remote = null; st.remoteErr = r.text || `the server answered ${r.status}`; }
-        else {
+        if (!r.ok || !r.data || typeof r.data !== 'object') {
+          st.remote = null; st.remoteErr = r.text || `the server answered ${r.status}`;
+          stopInstallTimer();
+        } else {
           st.remote = r.data;
+          const inst = r.data.install;
+          const conflictPort = String((inst && inst.portConflict) || 443);
+          const liveConflict = Boolean(r.data.ports && r.data.ports[conflictPort] && r.data.ports[conflictPort].status === 'conflict');
           if (r.data.enabled) st.portConflict = null;
+          else if (inst && inst.status === 'needs-action' && inst.reason === 'port-busy' && liveConflict) {
+            st.portConflict = { port: Number(conflictPort) || 443, error: inst.error || '', funnel: false };
+          } else if (st.portConflict) {
+            const curPort = String(st.portConflict.port || 443);
+            if (!(r.data.ports && r.data.ports[curPort] && r.data.ports[curPort].status === 'conflict')) st.portConflict = null;
+          }
           if (r.data.funnelActive || r.data.tcpForwardAlert) { stopTimer(); st.pair = null; st.pairMode = ''; }
+          const kind = remoteStateOf(r.data, st);
+          if (kind === 'installing' || kind === 'waiting-signin') scheduleInstallPoll();
+          else stopInstallTimer();
         }
         draw();
       });
@@ -141,6 +169,52 @@
         if (left <= 0) { el.textContent = 'Expired'; stopTimer(); return; }
         el.textContent = `Expires in ${formatCountdown(left)}`;
       }, 1000);
+    }
+    function startInstall(retry = false) {
+      st.remoteActionErr = '';
+      st.showManualInstall = false;
+      return runRemote('POST', '/api/remote/install', { action: retry ? 'retry' : 'start' }, (r, d) => {
+        if (!r.ok) {
+          st.remoteActionErr = r.text || `Could not start Tailscale install (${r.status}).`;
+          OV.toast(st.remoteActionErr, 'bad');
+          draw();
+          return;
+        }
+        if (st.remote && d.install) st.remote = { ...st.remote, install: d.install };
+        scheduleInstallPoll();
+        loadRemote(true);
+      });
+    }
+    function cancelInstall() {
+      stopInstallTimer();
+      st.remoteActionErr = '';
+      return runRemote('POST', '/api/remote/install/cancel', {}, (r, d) => {
+        if (!r.ok) {
+          if (st.remote && d && d.install) st.remote = { ...st.remote, install: d.install };
+          st.remoteActionErr = r.text || `Could not cancel Tailscale install (${r.status}).`;
+          OV.toast(st.remoteActionErr, 'bad');
+          draw();
+          return;
+        }
+        OV.toast('Tailscale setup cancelled.');
+        loadRemote();
+      });
+    }
+    function removeTailscale() {
+      stopTimer();
+      st.remoteActionErr = '';
+      return runRemote('POST', '/api/remote/remove', {}, (r, d) => {
+        if (!r.ok) {
+          st.remoteActionErr = r.text || `Could not remove Tailscale (${r.status}).`;
+          OV.toast(st.remoteActionErr, 'bad');
+          draw();
+          return;
+        }
+        Object.assign(st, { operatorCmd: '', portConflict: null, pair: null, pairMode: '', pairErr: '', pairNeedMfa: false });
+        const warn = Array.isArray(d.warnings) && d.warnings.length ? ` (${d.warnings[0]})` : '';
+        OV.toast(`Tailscale removed.${warn}`, warn ? 'warn' : 'ok');
+        loadRemote();
+      });
     }
     function enableRemote(allow8443) {
       st.remoteActionErr = '';
@@ -274,7 +348,11 @@
         if (r.enabled) box.append(connectedCard(r, true));
         return box;
       }
-      if (kind === 'not-installed') box.append(notInstalledCard());
+      if (kind === 'install') box.append(installCard(r));
+      else if (kind === 'installing') box.append(installProgressCard(r, false));
+      else if (kind === 'waiting-signin') box.append(installProgressCard(r, true));
+      else if (kind === 'install-failed') box.append(installFailedCard(r));
+      else if (kind === 'not-installed') box.append(notInstalledCard(r));
       else if (kind === 'not-signed-in') box.append(notSignedInCard(r));
       else if (kind === 'https-off') box.append(httpsOffCard(r));
       else if (kind === 'operator') box.append(operatorCard());
@@ -283,6 +361,69 @@
       else if (st.pairMode === 'qr' && st.pair) box.append(pairGuideCard(r, st.pair));
       else { box.append(connectedCard(r, false)); if (st.pairMode === 'setup') box.append(pairSetupCard()); }
       return box;
+    }
+    function installCard(r) {
+      const go = btn('Install Tailscale', 'btn-sm btn-primary', () => startInstall(false));
+      go.id = 'acc-remote-install'; go.disabled = st.remoteBusy;
+      const more = h('details', 'tk-more');
+      const how = r.platform === 'Darwin'
+        ? 'Installs Tailscale with Homebrew, for your user only. It starts at login. Other devices in your own Tailscale network can then also reach other programs that listen on this computer. The Board always asks them for a login.'
+        : 'Downloads Tailscale from pkgs.tailscale.com into Conveyor\'s data folder, for your user only. It starts at login. Other devices in your own Tailscale network can then also reach other programs that listen on this computer. The Board always asks them for a login.';
+      more.append(h('summary', null, 'What this does on this computer'), h('p', 'ct-muted acc-when', how));
+      return remoteCard('Install Tailscale on this computer', 'Not installed', 'quiet',
+        h('p', 'ct-muted acc-when', 'Use the Board on your phone away from home. No administrator password is needed.'),
+        row(go), more);
+    }
+    function installStepEnd(stepNum, curStep) {
+      const end = h('span', 'tk-end');
+      if (stepNum < curStep) end.append(app.chip('Done', 'ok'));
+      else if (stepNum === curStep) end.append(h('i', 'af-ring'));
+      else end.append(h('span', 'ct-muted acc-when', 'Waiting'));
+      return end;
+    }
+    function installProgressCard(r, waitingSignIn) {
+      const inst = r.install && typeof r.install === 'object' ? r.install : {};
+      const cur = waitingSignIn ? 3 : Math.min(4, Math.max(1, Number(inst.step) || 1));
+      const titles = [
+        [1, 'Get Tailscale', cur === 1 ? (inst.detail || 'Downloading Tailscale') : ''],
+        [2, 'Start it on this computer', ''],
+        [3, 'Sign in', cur === 3 ? 'Open the page, sign in and approve this computer. The Board sees it by itself.' : ''],
+        [4, 'Turn on remote access', ''],
+      ];
+      const steps = h('div', 'acc-step-list');
+      titles.forEach(([n, title, detail]) => {
+        const item = h('div', 'acc-step-item tk-step-item'), body = h('div', 'acc-step-body');
+        body.append(h('span', 'acc-step-title', title));
+        if (detail) body.append(h('p', 'ct-muted acc-when', detail));
+        item.append(h('span', 'acc-step-num', String(n)), body, installStepEnd(n, cur));
+        steps.append(item);
+      });
+      const cancel = btn('Cancel', 'btn-sm btn-quiet', cancelInstall);
+      cancel.id = 'acc-remote-cancel'; cancel.disabled = st.remoteBusy;
+      const acts = h('div', 'ct-row tk-row');
+      if (waitingSignIn) {
+        const safeUrl = installAuthUrl(inst.authUrl);
+        if (safeUrl) {
+          const link = h('a', 'btn btn-sm btn-primary', 'Sign in to Tailscale ↗');
+          link.id = 'acc-remote-signin'; link.href = safeUrl; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          acts.append(link);
+        }
+      }
+      acts.append(cancel);
+      if (waitingSignIn) return remoteCard('Sign in to Tailscale', 'Waiting for you', 'warn', steps, acts);
+      return remoteCard('Setting up remote access', `Step ${cur} of 4`, 'info', steps, acts);
+    }
+    function installFailedCard(r) {
+      const inst = r.install && typeof r.install === 'object' ? r.install : {};
+      const stepLabels = { 1: 'Get Tailscale', 2: 'Start it on this computer', 3: 'Sign in', 4: 'Turn on remote access' };
+      const stepName = stepLabels[inst.failedStep] ? `Step ${inst.failedStep} (${stepLabels[inst.failedStep]}): ` : '';
+      const verdict = say(h('div', 'acc-verdict bad'), `${stepName}${inst.error || 'Setup failed.'}`);
+      verdict.setAttribute('role', 'alert');
+      const retry = btn('Try again', 'btn-sm btn-primary', () => startInstall(true));
+      retry.id = 'acc-remote-retry'; retry.disabled = st.remoteBusy;
+      const manual = btn('Install it myself', 'btn-sm btn-quiet', () => { st.showManualInstall = true; draw(); });
+      manual.id = 'acc-remote-manual';
+      return remoteCard('Setting up remote access', 'Not installed', 'bad', verdict, row(retry, manual));
     }
     function alertCard(r) {
       const head = h('div', 'ct-between'), chip = h('span', 'chip chip-bad');
@@ -301,14 +442,17 @@
       }
       return card(null, head, box, ...cmds.map(copyBox), acts);
     }
-    function notInstalledCard() {
+    function notInstalledCard(r) {
       const links = h('div', 'acc-app-links');
       links.append(extLink('https://tailscale.com/download/mac', 'Download for macOS'),
         extLink('https://tailscale.com/download/linux', 'Download for Linux'),
         extLink('https://tailscale.com/download', 'All platforms'));
+      const inst = r && r.install && typeof r.install === 'object' ? r.install : null;
+      const back = st.showManualInstall && r && (r.installSupported || (inst && inst.status === 'failed'))
+        ? btn('Back', 'btn-sm btn-quiet', () => { st.showManualInstall = false; draw(); }) : null;
       return remoteCard('Install Tailscale on this computer', 'Not installed', 'quiet',
         h('p', 'ct-muted acc-when', 'Install Tailscale on this computer, or run this script on Linux:'),
-        links, copyBox('curl -fsSL https://tailscale.com/install.sh | sh'), row(checkAgainBtn()));
+        links, copyBox('curl -fsSL https://tailscale.com/install.sh | sh'), row(checkAgainBtn(), back));
     }
     function notSignedInCard(r) {
       return remoteCard('Sign in to Tailscale', r.backendState ? `Not signed in (${r.backendState})` : 'Not signed in', 'warn',
@@ -353,13 +497,34 @@
     function connectedCard(r, suspended) {
       const head = h('div', 'ct-between'), left = h('div', 'ct-row-wrap'), badge = h('span', 'chip chip-ok');
       badge.append(h('span', 'acc-dot'), 'Connected');
-      left.append(badge, h('span', 'ct-muted acc-when', 'Private Tailscale · Verified HTTPS'));
-      const off = btn('Turn off', 'btn-xs btn-quiet', disableRemote);
-      off.id = 'acc-remote-off'; off.disabled = st.remoteBusy;
-      head.append(left, off);
+      const managed = r.managed === true;
+      if (managed) {
+        head.append(h('h3', 'acc-card-title', 'Remote access'), badge);
+      } else {
+        left.append(badge, h('span', 'ct-muted acc-when', 'Private Tailscale · Verified HTTPS'));
+        const off = btn('Turn off', 'btn-xs btn-quiet', disableRemote);
+        off.id = 'acc-remote-off'; off.disabled = st.remoteBusy;
+        head.append(left, off);
+      }
+      const managedNote = managed ? h('p', 'ct-muted acc-when', 'Only devices in your Tailscale network can open this address.') : null;
+      const managedActs = managed ? h('div', 'ct-row tk-row') : null;
+      if (managedActs) {
+        if (!suspended) {
+          const pairBtn = btn('Pair a phone', 'btn-sm btn-primary', openPairFlow);
+          pairBtn.id = 'acc-pair-open'; pairBtn.disabled = st.remoteBusy;
+          managedActs.append(pairBtn);
+        }
+        const off = btn('Turn off', 'btn-sm btn-quiet', disableRemote);
+        off.id = 'acc-remote-off'; off.disabled = st.remoteBusy;
+        const rm = twice('Remove Tailscale', 'Remove Tailscale from this computer', 'final',
+          'Click again: sign out and remove Tailscale', removeTailscale);
+        rm.id = 'acc-remote-remove'; rm.classList.remove('btn-xs'); rm.classList.add('btn-sm', 'btn-quiet');
+        rm.disabled = st.remoteBusy;
+        managedActs.append(off, rm);
+      }
       const devHead = h('div', 'ct-between');
       devHead.append(h('h3', 'acc-card-title', 'Paired & trusted devices'));
-      if (!suspended) {
+      if (!suspended && !managed) {
         const pairBtn = btn('+ Pair a device', 'btn-sm btn-primary', openPairFlow);
         pairBtn.id = 'acc-pair-open'; pairBtn.disabled = st.remoteBusy;
         devHead.append(pairBtn);
@@ -378,7 +543,7 @@
           () => act({ action: 'revoke', user, device: d.id }, () => say(h('span'), `The device ${devSaid(d)} of ${user} is revoked.`)));
         line.append(info, rev); devBox.append(line);
       });
-      return card(null, head, r.origin ? copyBox(r.origin) : null, activeNote, devHead, devBox);
+      return card(null, head, managedNote, r.origin ? copyBox(r.origin) : null, managedActs, activeNote, devHead, devBox);
     }
     function activePairNotice(ap) {
       const row = h('div', 'acc-verdict ct-between'), msg = h('span', 'acc-when');

@@ -541,16 +541,19 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
 
     const shell = doc.getElementById('term-shell');
     const input = doc.querySelector('.chat-input');
-    assert.ok(input, 'composer textarea must render in Chat mode');
+    assert.ok(input, 'composer box must render in Chat mode');
+    assert.equal(input.tagName, 'DIV', 'composer must not be a textarea form field (#4662 D1)');
+    assert.equal(doc.querySelector('.pane-chat textarea'), null, 'Chat must hold no textarea (#4662 D1)');
     assert.equal(shell.classList.contains('active-chat-open'), true, 'mobile Chat hides terminal touch bar');
-    assert.equal(input.readOnly, false, 'mobile Chat uses native editable keyboard');
+    assert.equal(input.getAttribute('contenteditable'), 'plaintext-only', 'mobile Chat uses plaintext-only editable div');
+    assert.equal(input.getAttribute('role'), 'textbox');
+    assert.equal(input.getAttribute('aria-multiline'), 'true');
+    assert.equal(input.getAttribute('aria-label'), 'Chat message');
     assert.equal(input.getAttribute('inputmode'), null, 'mobile Chat must not suppress OS keyboard');
-    // AutoFill/password-manager opt-outs without disabling autocorrect, swipe typing, or dictation (#4546 D6).
-    for (const [k, v] of [['autocomplete', 'off'], ['data-1p-ignore', 'true'], ['data-lpignore', 'true'], ['data-bwignore', 'true'], ['data-form-type', 'other']]) {
-      assert.equal(input.getAttribute(k), v, `.chat-input ${k}`);
+    // Form-field opt-out attributes were removed with the textarea (#4662); spelling/autocorrect stay on.
+    for (const k of ['autocomplete', 'data-1p-ignore', 'data-lpignore', 'data-bwignore', 'data-form-type', 'name', 'id']) {
+      assert.equal(input.getAttribute(k), null, `.chat-input ${k}`);
     }
-    assert.equal(input.getAttribute('name'), null);
-    assert.equal(input.getAttribute('id'), null);
     assert.notEqual(input.getAttribute('autocorrect'), 'off');
     assert.notEqual(input.getAttribute('autocapitalize'), 'off');
     assert.notEqual(input.getAttribute('spellcheck'), 'false');
@@ -784,14 +787,15 @@ test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and au
     // Edit -> Save updates queued follow-up.
     doc.querySelector('.chat-queue-edit').click();
     const editInput = doc.querySelector('.chat-queue-input');
+    assert.equal(editInput.tagName, 'DIV', 'queue edit box must not be a textarea (#4662 D1)');
+    assert.equal(editInput.getAttribute('contenteditable'), 'plaintext-only');
+    assert.equal(editInput.getAttribute('role'), 'textbox');
+    assert.equal(editInput.getAttribute('aria-multiline'), 'true');
+    assert.equal(editInput.getAttribute('aria-label'), 'Edit queued follow-up');
     assert.equal(editInput.value, 'First follow-up');
-    assert.equal(editInput.getAttribute('autocomplete'), 'off');
-    assert.equal(editInput.getAttribute('data-1p-ignore'), 'true');
-    assert.equal(editInput.getAttribute('data-lpignore'), 'true');
-    assert.equal(editInput.getAttribute('data-bwignore'), 'true');
-    assert.equal(editInput.getAttribute('data-form-type'), 'other');
-    assert.equal(editInput.getAttribute('name'), null);
-    assert.equal(editInput.getAttribute('id'), null);
+    for (const k of ['autocomplete', 'data-1p-ignore', 'data-lpignore', 'data-bwignore', 'data-form-type', 'name', 'id']) {
+      assert.equal(editInput.getAttribute(k), null, `.chat-queue-input ${k}`);
+    }
     assert.notEqual(editInput.getAttribute('autocorrect'), 'off');
     editInput.value = 'Edited follow-up';
     doc.querySelector('.chat-queue-save').click();
@@ -1874,7 +1878,7 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     const baseIdx = css.indexOf('.chat-input {');
     const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*max\(16px,\s*calc\(12\.5px\s*\*\s*var\(--chat-font-scale,\s*1\)\)\)/);
     assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: max(16px, calc(12.5px * var(--chat-font-scale, 1))) under @media (pointer: coarse) after the base rule');
-    assert.match(css, /\.chat-input::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/);
+    assert.match(css, /\.chat-input\[data-empty="1"\]::before,\s*\.chat-queue-input\[data-empty="1"\]::before\s*\{[^}]*content:\s*attr\(data-placeholder\)[^}]*text-overflow:\s*ellipsis/s);
   } finally {
     page.close();
   }
@@ -2861,9 +2865,9 @@ test('queue Edit sizes a 6-line message to 6 lines, caps at 8, sets cursor at en
       }
       return origGetCS(el);
     };
-    const origScrollH = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'scrollHeight');
+    const origScrollH = Object.getOwnPropertyDescriptor(w.HTMLElement.prototype, 'scrollHeight');
     let mockedScrollH = 140; // 6 lines * 22px + 8px padding
-    Object.defineProperty(w.HTMLTextAreaElement.prototype, 'scrollHeight', {
+    Object.defineProperty(w.HTMLElement.prototype, 'scrollHeight', {
       configurable: true,
       get() {
         return this.classList && this.classList.contains('chat-queue-input') ? mockedScrollH : (origScrollH ? origScrollH.get.call(this) : 0);
@@ -2886,7 +2890,8 @@ test('queue Edit sizes a 6-line message to 6 lines, caps at 8, sets cursor at en
       assert.equal(editInput.style.height, '186px', 'edit box must cap at 8 lines');
       assert.equal(editInput.style.overflowY, 'auto');
     } finally {
-      if (origScrollH) Object.defineProperty(w.HTMLTextAreaElement.prototype, 'scrollHeight', origScrollH);
+      if (origScrollH) Object.defineProperty(w.HTMLElement.prototype, 'scrollHeight', origScrollH);
+      else delete w.HTMLElement.prototype.scrollHeight;
     }
 
     const css = readDash('terminal.css');
@@ -4116,8 +4121,8 @@ test('Option A chat status line renders live state, timer, model/effort, mode, q
   }
 });
 
-// Bug it catches (#4630): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
-// or warn/bad thresholds (>= 65% / >= 80%) failed to highlight the context meter.
+// Bug it catches (#4630, #4661): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
+// warn/bad thresholds (>= 65% / >= 80%) failed to highlight the meter, or missing/exceeded windows still showed a red 100% bar.
 test('Option A caches usage across empty incremental polls, omits meter when absent, and applies warn/bad thresholds', async () => {
   const session = sessionRow({ id: 'ct-ctx', cli: 'antigravity', model: '', effort: '', mode: '', agentState: 'working', chatSupported: true });
   const replies = [
@@ -4125,7 +4130,11 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
     { source: 'antigravity', cursor: 'c2', reset: false, usage: { tokens: 144_000, limit: 200_000, pct: 72 }, events: [] },
     { source: 'antigravity', cursor: 'c3', reset: false, events: [] },
     { source: 'antigravity', cursor: 'c4', reset: false, usage: { tokens: 172_000, limit: 200_000, pct: 86 }, events: [] },
-    { source: 'antigravity', cursor: 'c5', reset: true, events: [] },
+    { source: 'antigravity', cursor: 'c5', reset: false, usage: { tokens: 245_500, limit: null, pct: null }, events: [] },
+    { source: 'antigravity', cursor: 'c6', reset: false, usage: { tokens: 250_000, limit: 200_000, pct: 100 }, events: [] },
+    { source: 'antigravity', cursor: 'c7', reset: false, usage: { tokens: 229_745, limit: 1_000_000, pct: 23 }, events: [] },
+    { source: 'antigravity', cursor: 'c8', reset: false, usage: { tokens: 100_000, limit: 200_000, pct: 50 }, events: [] },
+    { source: 'antigravity', cursor: 'c9', reset: true, events: [] },
   ];
   let timers;
   const page = await bootTerminalPage({
@@ -4176,6 +4185,42 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
     assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill bad');
     assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), true);
     assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 172k / 200k');
+
+    // No window -> tokens only, no bar, no percentage, no red bar/text.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-track').hidden, true);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '0%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), false);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('muted'), true);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '246k tokens');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').hidden, true);
+
+    // Tokens above window -> tokens only, no bar, no percentage, never capped at 100%.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-track').hidden, true);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), false);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '250k tokens');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').hidden, true);
+
+    // 229,745 / 1,000,000 -> 23% ok bar.
+    await firePoll();
+    assert.equal(sbar.querySelector('.ctx-track').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '23%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '23%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 230k / 1M');
+
+    // 100,000 / 200,000 -> 50% ok bar.
+    await firePoll();
+    assert.equal(sbar.querySelector('.ctx-track').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '50%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '50%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 100k / 200k');
 
     // Reset without usage clears cached usage and hides meter.
     await firePoll();
@@ -4474,6 +4519,707 @@ test('Chat pins inner content growth, anchors reading position and folds, requir
     ih = 3576;
     doc.dispatchEvent(new w.Event('visibilitychange'));
     assert.equal(st, sh - ch, 'return from background with follow on must show newest message');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4663 D1-D4): slash commands were not recognized/ordered by send time,
+// resets kept pre-boundary accepted messages and /clear, and image-ref events could attach to pending bubbles.
+test('pending helpers handle slash commands, reset boundaries, newer user events, and send-time ordering', async () => {
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [], chatReplies: [] }),
+    setup: (w) => loadLinksHelper(w),
+  });
+  try {
+    const { w, doc } = page;
+    const P = w.DASH_TERM_CHAT_PENDING;
+    const MD = w.DASH_TERM_CHAT_MD;
+
+    assert.equal(P.isSlashCommand('/clear'), true);
+    assert.equal(P.isSlashCommand('/new'), true);
+    assert.equal(P.isSlashCommand('/model opus'), true);
+    assert.equal(P.isSlashCommand('/tmp/shot.png'), false, 'file path must not be treated as a slash command');
+    assert.equal(P.isSlashCommand('say /clear'), false);
+    assert.equal(P.isSessionResetCommand('/clear'), true);
+    assert.equal(P.isSessionResetCommand('/new'), true);
+    assert.equal(P.isSessionResetCommand('/model'), false);
+
+    // D1/D2 reset boundary: pre-reset message and accepted /clear drop; follow-up after /clear stays with cleared knownUserIds.
+    const t0 = Date.parse('2026-12-30T10:00:00Z');
+    const resetChat = {
+      events: [{ id: 'u1', kind: 'user', text: 'new other question', ts: '2026-12-30T10:00:10Z' }],
+      pending: [
+        { id: 'p0', text: 'old question', accepted: true, isCommand: false, afterSessionReset: false, sentBeforeSessionReset: false, sentAtMs: t0, knownUserIds: new Set(['u1']) },
+        { id: 'p1', text: '/clear', accepted: true, isCommand: true, isSessionReset: true, sentAtMs: t0 + 1000, commandTimer: 77, knownUserIds: new Set(['u1']) },
+        { id: 'p2', text: 'second msg', accepted: true, isCommand: false, afterSessionReset: true, sentAtMs: t0 + 2000, knownUserIds: new Set(['u1']) },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    const cleared = [];
+    assert.equal(P.reconcilePendingOnReset(resetChat, resetChat.events, (id) => cleared.push(id)), true);
+    assert.deepEqual(cleared, [77], 'dropped command must clear its timer');
+    assert.deepEqual(Array.from(resetChat.pending, (p) => p.id), ['p2']);
+    assert.equal(resetChat.pending[0].knownUserIds.size, 0, 'kept follow-up must clear stale knownUserIds across reset');
+    assert.equal(resetChat.pending[0].afterSessionReset, false, 'kept follow-up must clear afterSessionReset so a later reset can drop it');
+
+    // Bug it catches (E4): a kept follow-up stayed immune to a second reset after a second /clear.
+    resetChat.pending[0].sentBeforeSessionReset = true;
+    assert.equal(P.reconcilePendingOnReset(resetChat, [{ id: 'u2', kind: 'user', text: 'later session', ts: '2026-12-30T10:01:00Z' }], () => {}), true);
+    assert.equal(resetChat.pending.length, 0, 'second reset after second /clear must drop kept follow-up');
+
+    // Bug it catches (E4): a second /clear sent before the first reset arrives must still drop the follow-up.
+    const doubleClearChat = {
+      events: [{ id: 'u3', kind: 'user', text: 'after double clear', ts: '2026-12-30T10:02:00Z' }],
+      pending: [
+        { id: 'p3', text: 'between clears', accepted: true, isCommand: false, afterSessionReset: true, sentBeforeSessionReset: true, sentAtMs: t0 + 5000, knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePendingOnReset(doubleClearChat, doubleClearChat.events, () => {}), true);
+    assert.equal(doubleClearChat.pending.length, 0, 'sentBeforeSessionReset must override afterSessionReset');
+
+    // D3 newer user event drops /model even when that event matches a following pending message.
+    const cmdChat = {
+      events: [
+        { id: 'old-u', kind: 'user', text: 'before', ts: '2026-12-30T10:00:00Z' },
+        { id: 'new-u', kind: 'user', text: 'hello', ts: '2026-12-30T10:00:06Z' },
+      ],
+      pending: [
+        { id: 'pc', text: '/model', attachments: [], accepted: true, isCommand: true, sentAtMs: Date.parse('2026-12-30T10:00:05Z'), commandTimer: 88, knownUserIds: new Set(['old-u']) },
+        { id: 'pm', text: 'hello', attachments: [], accepted: true, isCommand: false, sentAtMs: Date.parse('2026-12-30T10:00:06Z'), knownUserIds: new Set(['old-u']) },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    const clearedCmd = [];
+    assert.equal(P.reconcilePending(cmdChat, (id) => clearedCmd.push(id)), true);
+    assert.deepEqual(clearedCmd, [88]);
+    assert.equal(cmdChat.pending.length, 0);
+
+    // Delayed earlier user event dated before command send must not drop the command.
+    const delayedChat = {
+      events: [{ id: 'delayed-u', kind: 'user', text: 'earlier', ts: '2026-12-30T10:00:01Z' }],
+      pending: [
+        { id: 'pc2', text: '/model', attachments: [], accepted: true, isCommand: true, sentAtMs: Date.parse('2026-12-30T10:00:05Z'), knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(delayedChat), false);
+    assert.equal(delayedChat.pending.length, 1);
+
+    // D4 ordering & image-ref safety: pending message stands above later events and never steals an image-ref.
+    const evs = [
+      { id: 'u1', kind: 'user', text: 'first', ts: '2026-12-30T10:00:00Z' },
+      { id: 'ir1', kind: 'meta', metaType: 'image-ref', images: [{ ref: 'img-1', name: 'a.png' }], ts: '2026-12-30T10:00:02Z' },
+      { id: 'a1', kind: 'assistant', text: 'later reply', ts: '2026-12-30T10:00:10Z' },
+    ];
+    const pending = [
+      { id: 'p-wait', kind: 'user', pending: true, text: 'waiting msg', sentAtMs: Date.parse('2026-12-30T10:00:05Z'), sig: 's1' },
+    ];
+    const frag = MD.renderEventGroups(doc, evs, { sessionId: 'ct-ord', pending });
+    const kids = Array.from(frag.children);
+    assert.equal(kids.length, 3);
+    assert.equal(kids[0].dataset.evId, 'u1');
+    assert.equal(kids[0].querySelectorAll('img').length, 1, 'image-ref must attach to u1, not pending bubble');
+    assert.equal(kids[1].dataset.pendingId, 'p-wait', 'waiting message must stand above later assistant reply');
+    assert.equal(kids[1].querySelectorAll('img').length, 0);
+    assert.equal(kids[2].dataset.evId, 'a1');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4663 D1, D2, D3, D4, D6): /clear stayed below later messages while working,
+// unrecorded /model stayed forever instead of expiring at 10 s, reload or failed send mishandled pending commands.
+test('Chat reconciles /clear and immediate follow-up on reset, expires /model at 10s, orders waiting messages, and handles reload/failure', async () => {
+  const startMs = Date.parse('2026-12-30T15:00:00.000Z');
+  let nextPoll = { source: 'antigravity', paneId: '%1', cursor: 'c1', reset: false, events: [
+    { id: 'u0', kind: 'user', rev: 1, text: 'initial question', ts: '2026-12-30T14:59:50.000Z' },
+  ] };
+  let failSend = false;
+  const sent = [];
+  let clock;
+  const savedStorage = {};
+  const session = sessionRow({ id: 'ct-4663', cli: 'antigravity', label: 'agy', agentState: 'idle', chatSupported: true });
+
+  function installFakeClock(w, initialMs) {
+    let now = initialMs;
+    let nextId = 1;
+    const tasks = [];
+    w.Date.now = () => now;
+    w.setTimeout = (fn, ms = 0) => {
+      const id = nextId++;
+      tasks.push({ id, fn, due: now + Number(ms), cleared: false });
+      return id;
+    };
+    w.clearTimeout = (id) => {
+      const rec = tasks.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    return {
+      get now() { return now; },
+      async advance(ms) {
+        const target = now + ms;
+        while (true) {
+          let earliest = null;
+          for (const t of tasks) {
+            if (t.cleared || t.due > target) continue;
+            if (!earliest || t.due < earliest.due) earliest = t;
+          }
+          if (!earliest) break;
+          now = earliest.due;
+          earliest.cleared = true;
+          earliest.fn();
+          await settle();
+          await settle();
+        }
+        now = target;
+        await settle();
+        await settle();
+      },
+    };
+  }
+
+  const makePage = () => bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [() => jsonResp(nextPoll)],
+      onSend: (_url, body) => {
+        if (failSend) return jsonResp({ ok: false, submitted: false, reason: 'busy' });
+        sent.push(body.text);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      clock = installFakeClock(w, startMs);
+      for (const [k, v] of Object.entries(savedStorage)) w.localStorage.setItem(k, v);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+
+  const page = await makePage();
+  try {
+    const { w, doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4663"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const sendText = async (text) => {
+      const input = doc.querySelector('.chat-input');
+      input.value = text;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+      await settle();
+      await settle();
+    };
+    const triggerPoll = async () => {
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      await settle();
+      await settle();
+    };
+
+    // D1: /clear shows Command with ring; reset with a later question removes /clear even while working.
+    await sendText('/clear');
+    let cmdBubble = doc.querySelector('.chat-ububble-command');
+    assert.ok(cmdBubble, '/clear must render as a pending command bubble');
+    assert.equal(cmdBubble.querySelector('.chat-pending-cmd').textContent, 'Command');
+    assert.ok(cmdBubble.querySelector('.chat-pending-ring'), 'command bubble must show a small ring');
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    nextPoll = {
+      source: 'antigravity', paneId: '%1', cursor: 'c2', reset: true,
+      events: [{ id: 'u-new', kind: 'user', rev: 1, text: 'other question', ts: '2026-12-30T15:00:02.000Z' }],
+    };
+    await triggerPoll();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, '/clear must disappear on reset even while working');
+    assert.match(doc.querySelector('.chat-stream').textContent, /other question/);
+
+    // D2: /clear followed immediately by a second message sends directly (not queued), survives reset, then reconciles.
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    await settle();
+    nextPoll = { source: 'antigravity', paneId: '%1', cursor: 'c2', reset: false, events: [] };
+    await sendText('/clear');
+    assert.equal(doc.querySelector('.chat-submit-btn').textContent, 'Send', 'slash command must not block immediate follow-up send');
+    await sendText('follow up after clear');
+    assert.equal(doc.querySelectorAll('.chat-queue-row').length, 0);
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2);
+    nextPoll = { source: 'antigravity', paneId: '%1', cursor: 'c3', reset: true, events: [] };
+    await triggerPoll();
+    const afterResetPending = [...doc.querySelectorAll('.chat-ububble-pending')];
+    assert.equal(afterResetPending.length, 1, 'only follow-up should stay pending after reset');
+    assert.match(afterResetPending[0].textContent, /follow up after clear/);
+    nextPoll = {
+      source: 'antigravity', paneId: '%1', cursor: 'c4', reset: false,
+      events: [{ id: 'u-fu', kind: 'user', rev: 1, text: 'follow up after clear', ts: '2026-12-30T15:00:03.000Z' }],
+    };
+    await triggerPoll();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'matching event must replace pending follow-up');
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u-fu"]').length, 1);
+
+    // D4: ordinary waiting message stands above a transcript event dated later.
+    await clock.advance(10000);
+    await sendText('wait before later');
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'ordinary message must send directly into pending');
+    nextPoll = {
+      source: 'antigravity', paneId: '%1', cursor: 'c5', reset: false,
+      events: [{ id: 'a-later', kind: 'assistant', rev: 1, text: 'later assistant note', ts: new Date(clock.now + 5000).toISOString() }],
+    };
+    await triggerPoll();
+    const streamChildren = [...doc.querySelector('.chat-stream-inner').children].map((el) => el.textContent);
+    const waitIdx = streamChildren.findIndex((t) => t.includes('wait before later'));
+    const laterIdx = streamChildren.findIndex((t) => t.includes('later assistant note'));
+    assert.ok(waitIdx >= 0 && laterIdx > waitIdx, `waiting message must stand above later transcript event: ${JSON.stringify(streamChildren)}`);
+
+    // D3: unrecorded /model command stays at 9,999 ms and clears at 10,000 ms after acceptance.
+    await clock.advance(10000);
+    nextPoll = { source: 'antigravity', paneId: '%1', cursor: 'c6', reset: false, events: [] };
+    await sendText('/model');
+    assert.equal(doc.querySelectorAll('.chat-ububble-command').length, 1);
+    await clock.advance(9999);
+    assert.equal(doc.querySelectorAll('.chat-ububble-command').length, 1, '/model must still wait at 9,999 ms');
+    await clock.advance(1);
+    assert.equal(doc.querySelectorAll('.chat-ububble-command').length, 0, '/model must disappear at 10,000 ms');
+
+    // D6: failed immediate send removes pending command and restores text to composer.
+    failSend = true;
+    await sendText('/model sonnet');
+    assert.equal(doc.querySelectorAll('.chat-ububble-command').length, 0, 'failed send must remove pending command');
+    assert.equal(doc.querySelector('.chat-input').value, '/model sonnet', 'failed send must restore text to composer');
+    failSend = false;
+
+    // Leave a pending command alive, capture localStorage, and verify reload does not restore it.
+    await sendText('/model');
+    assert.equal(doc.querySelectorAll('.chat-ububble-command').length, 1);
+    for (let i = 0; i < w.localStorage.length; i += 1) {
+      const k = w.localStorage.key(i);
+      savedStorage[k] = w.localStorage.getItem(k);
+    }
+  } finally {
+    page.close();
+  }
+
+  nextPoll = { source: 'antigravity', paneId: '%1', cursor: 'c7', reset: false, events: [] };
+  const reloaded = await makePage();
+  try {
+    reloaded.doc.querySelector('#srail-list .sitem[data-session-id="ct-4663"]').click();
+    await settle();
+    await settle();
+    assert.equal(reloaded.doc.querySelectorAll('.chat-ububble-command').length, 0, 'reload must not restore a pending command');
+  } finally {
+    reloaded.close();
+  }
+});
+
+function noTranscriptResp() {
+  return {
+    ...jsonResp({ error: 'transcript not found' }, 404),
+    headers: { get: (k) => (String(k).toLowerCase() === 'x-chat-error-reason' ? 'no-transcript' : '') },
+  };
+}
+
+async function runEmptyResetCase(cli, cmd, { emptyVia404 = false } = {}) {
+  let replyIdx = 0;
+  const oldEvents = [
+    { id: `${cli}-u1`, kind: 'user', rev: 1, text: `earlier ${cli} question`, ts: '2026-12-30T16:00:00Z' },
+    { id: `${cli}-a1`, kind: 'assistant', rev: 1, text: `earlier ${cli} answer`, ts: '2026-12-30T16:00:05Z' },
+  ];
+  const replies = [
+    () => jsonResp({ source: cli, paneId: '%1', cursor: 'c1', reset: false, events: oldEvents }),
+    () => (emptyVia404 ? noTranscriptResp() : jsonResp({ source: cli, paneId: '%1', cursor: 'c2', reset: true, events: [] })),
+    () => (emptyVia404 ? noTranscriptResp() : jsonResp({ source: cli, paneId: '%1', cursor: 'c2', reset: false, events: [] })),
+  ];
+  const session = sessionRow({ id: `ct-d5-${cli}`, cli, label: cli, agentState: 'idle', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url) => {
+      const u = String(url);
+      if (u === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [session], targets: [], foremen: [] });
+      if (u === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      if (u.includes('/history?')) return jsonResp({ lines: [], alternateOn: true });
+      if (u.includes('/chat/send')) return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
+      if (u.includes('/chat?')) {
+        const make = replies[Math.min(replyIdx, replies.length - 1)];
+        replyIdx += 1;
+        return make();
+      }
+      return jsonResp({}, 404);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector(`#srail-list .sitem[data-session-id="ct-d5-${cli}"]`).click();
+    await settle();
+    await settle();
+    assert.match(doc.querySelector('.chat-stream').textContent, new RegExp(`earlier ${cli} question`));
+
+    const input = doc.querySelector('.chat-input');
+    input.value = cmd;
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    await settle();
+
+    const ns = doc.querySelector('.chat-meta.chat-new-session');
+    assert.ok(ns, `${cli}: empty reset must show quiet New session line`);
+    assert.match(ns.textContent, /^New session · \d{1,2}:\d{2}/, `${cli}: New session line must include time`);
+    assert.equal(doc.querySelectorAll('.chat-ububble-command').length, 0, `${cli}: empty reset must drop pending reset command`);
+    assert.doesNotMatch(doc.querySelector('.chat-stream').textContent, new RegExp(`earlier ${cli} question`), `${cli}: earlier messages must disappear from Chat`);
+
+    doc.getElementById('btn-history').click();
+    await settle();
+    await settle();
+    assert.match(doc.getElementById('history-body').textContent, new RegExp(`earlier ${cli} question`), `${cli}: earlier messages must remain in History`);
+  } finally {
+    page.close();
+  }
+}
+
+// Bug it catches (#4663 D5, E1, E5): empty new session after /clear returning 404 no-transcript kept old Chat
+// messages, kept /clear pending, hid New session, and showed "No conversation yet." in History.
+test('empty reset after /clear returning 404 no-transcript for claude shows New session and keeps History', () => runEmptyResetCase('claude', '/clear', { emptyVia404: true }));
+// Bug it catches (#4663 D5, E5): empty codex reset after /new showed No conversation yet and lost History.
+test('empty reset after /new for codex shows New session and keeps History', () => runEmptyResetCase('codex', '/new'));
+// Bug it catches (#4663 D5, E5): empty opencode reset after /clear showed No conversation yet and lost History.
+test('empty reset after /clear for opencode shows New session and keeps History', () => runEmptyResetCase('opencode', '/clear'));
+// Bug it catches (#4663 D5, E5): empty antigravity reset after /clear showed No conversation yet and lost History.
+test('empty reset after /clear for antigravity shows New session and keeps History', () => runEmptyResetCase('antigravity', '/clear'));
+
+// Bug it catches (E2): merging archived prior-session events by ID overwrote earlier messages when a new
+// session reused event IDs (agy:0:0), and Load earlier dropped or misordered archived messages.
+test('History preserves archived events across colliding IDs, repeated /clear, Load earlier, and reset', async () => {
+  let mode = 'tail1';
+  const session = sessionRow({ id: 'ct-e2', cli: 'antigravity', label: 'agy', agentState: 'idle', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url) => {
+      const u = String(url);
+      if (u === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [session], targets: [], foremen: [] });
+      if (u === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      if (u.includes('/history?')) return jsonResp({ lines: [], alternateOn: true });
+      if (u.includes('/chat/send')) return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
+      if (u.includes('/chat?')) {
+        if (mode === 'tail1') {
+          return jsonResp({ source: 'antigravity', agentSessionId: 'sid-1', paneId: '%1', cursor: 'c1', reset: false, events: [
+            { id: 'agy:0:0', kind: 'user', rev: 1, text: 'session one question', ts: '2026-12-30T16:00:00Z' },
+          ] });
+        }
+        if (mode === 'reset2') {
+          return jsonResp({ source: 'antigravity', agentSessionId: 'sid-2', paneId: '%1', cursor: 'c2', reset: true, hasMore: true, beforeCursor: 'b1', events: [
+            { id: 'agy:0:0', kind: 'user', rev: 1, text: 'session two question', ts: '2026-12-30T16:05:00Z' },
+          ] });
+        }
+        if (mode === 'reset3') {
+          return jsonResp({ source: 'antigravity', agentSessionId: 'sid-3', paneId: '%1', cursor: 'c3', reset: true, hasMore: true, beforeCursor: 'b2', events: [
+            { id: 'agy:0:0', kind: 'user', rev: 1, text: 'session three tail', ts: '2026-12-30T16:10:05Z' },
+          ] });
+        }
+        if (mode === 'older') {
+          return jsonResp({ source: 'antigravity', agentSessionId: 'sid-3', paneId: '%1', cursor: 'c3', reset: false, hasMore: true, beforeCursor: 'b3', events: [
+            { id: 'agy:0:0-old', kind: 'user', rev: 1, text: 'session three earlier', ts: '2026-12-30T16:10:00Z' },
+          ] });
+        }
+        if (mode === 'olderReset') {
+          return jsonResp({ source: 'antigravity', agentSessionId: 'sid-3', paneId: '%1', cursor: 'c4', reset: true, hasMore: false, beforeCursor: null, events: [
+            { id: 'agy:0:0', kind: 'user', rev: 1, text: 'session three after reset', ts: '2026-12-30T16:11:00Z' },
+          ] });
+        }
+      }
+      return jsonResp({}, 404);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const poll = async (nextMode) => {
+      mode = nextMode;
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      await settle();
+      await settle();
+    };
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-e2"]').click();
+    await settle();
+    await settle();
+
+    // First reset to session two (reuses agy:0:0), then second reset to session three (reuses agy:0:0).
+    await poll('reset2');
+    await poll('reset3');
+
+    doc.getElementById('btn-history').click();
+    await settle();
+    await settle();
+    let text = doc.getElementById('history-body').textContent;
+    assert.ok(text.includes('session one question'), 'session one must not be overwritten by colliding agy:0:0');
+    assert.ok(text.includes('session two question'), 'session two must not be overwritten by colliding agy:0:0');
+    assert.ok(text.includes('session three tail'), 'current session tail must appear in History');
+
+    // Load earlier page of current session: must appear after archived sessions and before tail.
+    mode = 'older';
+    doc.getElementById('btn-history-more').click();
+    await settle();
+    await settle();
+    text = doc.getElementById('history-body').textContent;
+    const i1 = text.indexOf('session one question');
+    const i2 = text.indexOf('session two question');
+    const i3Old = text.indexOf('session three earlier');
+    const i3Tail = text.indexOf('session three tail');
+    assert.ok(i1 >= 0 && i2 > i1 && i3Old > i2 && i3Tail > i3Old, `wrong History order: ${text}`);
+
+    // Load earlier returning reset: true must keep archived prior sessions.
+    mode = 'olderReset';
+    doc.getElementById('btn-history-more').click();
+    await settle();
+    await settle();
+    text = doc.getElementById('history-body').textContent;
+    assert.ok(text.includes('session one question'), 'data.reset on Load earlier must keep session one');
+    assert.ok(text.includes('session two question'), 'data.reset on Load earlier must keep session two');
+    assert.ok(text.includes('session three after reset'), 'data.reset on Load earlier must show new tail');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4662 D1/D2/D3/D4/D5): contenteditable Chat boxes must never emit <br>/HTML/&nbsp;,
+// must round-trip empty lines, trailing spaces, tabs, and emoji through send and Edit, strip HTML on paste
+// while still attaching pasted pictures, keep draft + caret across redraws, and behave as editable fields.
+test('contenteditable Chat boxes preserve exact text, strip pasted HTML, attach images, keep caret on redraw, and block disabled focus', async () => {
+  const sessions = [sessionRow({ id: 'ct-ce', cli: 'claude', label: 'ce', agentState: 'working' })];
+  const sent = [];
+  const uploads = [];
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%9', cursor: 'c1', reset: false, events: [{ id: 'a1', kind: 'assistant', text: 'working' }] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%9' });
+      },
+      onUpload: (_url, opts) => {
+        uploads.push(opts.headers['X-File-Name']);
+        return jsonResp({ path: `/tmp/conveyor-term-uploads/ct-ce/${decodeURIComponent(opts.headers['X-File-Name'])}` });
+      },
+    }),
+    setup: (w) => {
+      timers = installFakeTimers(w);
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ce"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // D1: no textarea anywhere in Chat.
+    assert.equal(doc.querySelector('.pane-chat textarea'), null);
+    const input = doc.querySelector('.chat-input');
+    const cbox = doc.querySelector('.chat-cbox');
+    assert.equal(input.tagName, 'DIV');
+    assert.equal(input.getAttribute('contenteditable'), 'plaintext-only');
+    assert.equal(input.getAttribute('role'), 'textbox');
+    assert.equal(input.getAttribute('aria-multiline'), 'true');
+    assert.equal(input.getAttribute('aria-label'), 'Chat message');
+
+    // Empty hint stays active when a browser leaves <br> or <div><br></div> inside the box,
+    // and clicking .chat-cbox places the caret before the sentinel (offset 0), never after it.
+    input.innerHTML = '<br>';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.value, '');
+    assert.equal(input.dataset.empty, '1');
+    input.blur();
+    cbox.click();
+    assert.equal(w.getSelection().anchorNode, input);
+    assert.equal(w.getSelection().anchorOffset, 0);
+    input.innerHTML = '<div><br></div>';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.value, '');
+    assert.equal(input.dataset.empty, '1');
+    input.blur();
+    cbox.click();
+    assert.equal(w.getSelection().anchorNode, input.firstChild);
+    assert.equal(w.getSelection().anchorOffset, 0);
+
+    // Browser DOM shapes (<br>, <div>, &nbsp;) normalize to plain text with no HTML or hard space.
+    input.innerHTML = 'first&nbsp;line<div><br></div><div><br></div><div>🙂\tend   </div>';
+    assert.equal(input.value, 'first line\n\n\n🙂\tend   ');
+
+    // D2: exact text with two empty lines, tab, emoji, and trailing spaces at the very end round-trips through Edit and send.
+    const exact = 'first\n\n\n🙂\tend   ';
+    assert.notEqual(exact.trimEnd(), exact);
+    input.value = exact;
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.dataset.empty, '0');
+    assert.equal(input.value, exact);
+
+    // Queue while working, open Edit, confirm exact value, save, and send.
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    doc.querySelector('.chat-queue-edit').click();
+    const editInput = doc.querySelector('.chat-queue-input');
+    assert.equal(doc.querySelector('.pane-chat textarea'), null);
+    assert.equal(editInput.value, exact);
+
+    // Pasted HTML into queue edit box yields plain text (no tags).
+    editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+    const editHtmlPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    editHtmlPaste.clipboardData = {
+      files: [],
+      items: [],
+      getData: (t) => (t === 'text/html' ? '<b>!</b>' : (t === 'text/plain' ? '!' : '')),
+    };
+    editInput.dispatchEvent(editHtmlPaste);
+    assert.equal(editHtmlPaste.defaultPrevented, true, 'HTML paste must be intercepted');
+    assert.equal(editInput.value, `${exact}!`);
+    // Undo the appended '!' back to exact text before saving.
+    editInput.setRangeText('', exact.length, exact.length + 1, 'end');
+    doc.querySelector('.chat-queue-save').click();
+    doc.querySelector('.chat-queue-send').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text, exact);
+
+    // D3: pasted HTML with no text/plain falls back to plain text, skipping non-rendered tags.
+    input.value = '';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const htmlOnlyPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    htmlOnlyPaste.clipboardData = {
+      files: [],
+      items: [],
+      getData: (t) => (t === 'text/html' ? '<div><style>p{color:red}</style><script>alert(1)</script><noscript>nojs</noscript><template>tpl</template><b>hello</b> <i>world</i></div>' : ''),
+    };
+    input.dispatchEvent(htmlOnlyPaste);
+    assert.equal(htmlOnlyPaste.defaultPrevented, true);
+    assert.equal(input.value, 'hello world');
+    assert.equal(input.innerHTML.includes('<b'), false);
+
+    // setRangeText supports start, select, end, and preserve modes.
+    input.setSelectionRange(0, 5);
+    input.setRangeText('hi', 0, 5, 'select');
+    assert.equal(input.value, 'hi world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 2]);
+    input.setRangeText('!', undefined, undefined, 'end');
+    assert.equal(input.value, '! world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 1]);
+    input.setRangeText('ok', 0, 1, 'start');
+    assert.equal(input.value, 'ok world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 0]);
+    input.setSelectionRange(5, 8);
+    input.setRangeText('NEW', 0, 2, 'preserve');
+    assert.equal(input.value, 'NEW world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [6, 9]);
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    // Click on empty .chat-cbox focuses composer and places caret at end.
+    input.blur();
+    cbox.click();
+    assert.equal(doc.activeElement, input);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [input.value.length, input.value.length]);
+
+    // Selection set before focus is restored on focus().
+    const preFocusText = input.value;
+    input.blur();
+    input.setSelectionRange(1, 3);
+    input.focus();
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 3]);
+    assert.equal(w.getSelection().toString(), preFocusText.slice(1, 3));
+
+    // Native typing updates saved selection so blurring with selection moved outside preserves the caret.
+    input.textContent = 'hello';
+    const nativeRange = doc.createRange();
+    nativeRange.setStart(input.firstChild, 5);
+    nativeRange.setEnd(input.firstChild, 5);
+    const liveSel = w.getSelection();
+    liveSel.removeAllRanges();
+    liveSel.addRange(nativeRange);
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const outsideRange = doc.createRange();
+    outsideRange.setStart(cbox, 0);
+    outsideRange.setEnd(cbox, 0);
+    liveSel.removeAllRanges();
+    liveSel.addRange(outsideRange);
+    input.blur();
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [5, 5]);
+    input.setRangeText('!');
+    assert.equal(input.value, 'hello!');
+    input.value = 'NEW world';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    // D5: redraw (poll) while typing keeps text and caret in place.
+    input.focus();
+    input.setSelectionRange(3, 3);
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(input.value, 'NEW world');
+    assert.equal(doc.activeElement, input);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [3, 3]);
+
+    // Pasted image attaches even when text/html is also present on clipboardData.
+    const imgFile = new w.File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' });
+    const imgPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    imgPaste.clipboardData = {
+      files: [imgFile],
+      items: [],
+      getData: (t) => (t === 'text/html' ? '<img src="x">' : ''),
+    };
+    input.dispatchEvent(imgPaste);
+    await settle();
+    await settle();
+    assert.equal(imgPaste.defaultPrevented, true);
+    assert.equal(uploads.length, 1, 'pasted image must upload instead of pasting HTML');
+    assert.equal(input.value, 'NEW world', 'pasted image must not alter draft text');
+
+    // Editable-field helpers recognize contenteditable="plaintext-only" and exclude disabled contenteditable="false".
+    assert.equal(w.DASH_TERM_CHAT_MODE.isUserUpKey({ key: 'ArrowUp', target: input }), false);
+    assert.equal(w.DASH_TERM_CHAT_MODE.isUserDownKey({ key: 'ArrowDown', target: input }), false);
+    assert.equal(w.DASH_TERM_UI.isEditableOutsidePanes({ els: { paneHost: doc.getElementById('panes') } }, input), true);
+
+    // Disabled box (when session ends) cannot be edited or focused.
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ce"]').click();
+    input.disabled = true;
+    assert.equal(input.getAttribute('contenteditable'), 'false');
+    assert.equal(input.getAttribute('aria-disabled'), 'true');
+    assert.equal(input.getAttribute('tabindex'), null);
+    assert.notEqual(doc.activeElement, input);
+    input.focus();
+    assert.notEqual(doc.activeElement, input, 'disabled box must not accept focus');
+    w.DASH_FOCUS.focusQuiet(input);
+    assert.notEqual(doc.activeElement, input, 'disabled box must not accept focusQuiet');
+    assert.equal(w.DASH_TERM_UI.isEditableOutsidePanes({ els: { paneHost: doc.getElementById('panes') } }, input), false);
+    assert.equal(w.DASH_TERM_CHAT_MODE.isUserUpKey({ key: 'ArrowUp', target: input }), true);
   } finally {
     page.close();
   }

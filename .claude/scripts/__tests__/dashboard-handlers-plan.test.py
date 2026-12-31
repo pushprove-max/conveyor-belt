@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import tempfile
@@ -896,6 +897,38 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
         self.assertEqual(got, {k: [v] for k, v in want.items()}, f'mockup_source_headers: GET {url} sent {got}')
         for bad in (mockup_get(page) + '&source=0', url + '&frame=' + 'a' * 32):
             self.assertEqual(dh.get(bad, self.adm).status, 400, f'mockup_source_refused: GET {bad}')
+
+    def test_mockup_pick_stamps_and_emits_nonced_csp_only_when_allowed(self):
+        # Bug it catches: spoofed data-cb-* attributes, pick=1 accepted on source=1/frame/live, or lost scriptless CSP.
+        raw = ('<!doctype html>\n<html><body>\n'
+               '<button data-cb-line="999" data-cb-n="999" data-cb-evil="x" onclick="evil()">Save</button>\n'
+               '<script>steal()</script><a href="javascript:steal()">Link</a>\n</body></html>')
+        self.assertEqual(ds.mockup_clean(raw), '<!DOCTYPE html>\n<html><body>\n<button>Save</button>\n<a>Link</a>\n</body></html>')
+        stamped = ds.mockup_clean(raw, stamp=True)
+        for bad_s in ('data-cb-evil', 'data-cb-line="999"', '<script', 'onclick', 'javascript:'):
+            self.assertNotIn(bad_s, stamped)
+        self.assertIn('<button data-cb-line="3" data-cb-n="3">Save</button>', stamped)
+        self.assertIn('<a data-cb-line="4" data-cb-n="4">Link</a>', stamped)
+        dh.write(MOCKUP, raw)
+        plain_url, pick_url = mockup_get(raw), mockup_get(raw) + '&pick=1'
+        plain_res = dh.get(plain_url, self.adm)
+        self.assertEqual((plain_res.status, plain_res.headers.get('Content-Security-Policy')), (200, ds.PLAN_MOCKUP_CSP))
+        self.assertNotIn('<script', plain_res.text)
+        self.assertNotIn('data-cb-line', plain_res.text)
+        r1, r2 = dh.get(pick_url, self.adm), dh.get(pick_url, self.adm)
+        self.assertEqual(r1.status, 200)
+        self.assertTrue(r1.text.startswith('<!DOCTYPE html><script nonce="'))
+        csp1, csp2 = r1.headers.get('Content-Security-Policy'), r2.headers.get('Content-Security-Policy')
+        m1, m2 = re.search(r"script-src 'nonce-([0-9a-f]{32})'", csp1), re.search(r"script-src 'nonce-([0-9a-f]{32})'", csp2)
+        self.assertTrue(m1 and m2 and m1.group(1) != m2.group(1), f'bad nonces: {csp1!r} / {csp2!r}')
+        self.assertEqual(csp1, "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; "
+                         f"script-src 'nonce-{m1.group(1)}'; script-src-attr 'none'; connect-src 'none'; "
+                         "form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+        self.assertIn(f'<script nonce="{m1.group(1)}">', r1.text)
+        self.assertIn('<button data-cb-line="3" data-cb-n="3">Save</button>', r1.text)
+        for bad in (pick_url + '&source=1', pick_url + '&frame=' + 'a' * 32, plain_url + '&pick=0', plain_url + '&pick=', pick_url + '&pick=1'):
+            self.assertEqual(dh.get(bad, self.adm).status, 400, bad)
+        self.assertEqual(dh.get(f'/plan/mockup-live?repo=sample&id={ID}&run=2&seq=3&pick=1', self.adm).status, 400)
 
     def test_mockup_limit_is_the_hosts_mockup_max(self):
         # Bug it catches: the Board serving by a size limit of its own instead of conveyor/lib/mockup-max.json, or

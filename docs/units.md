@@ -58,7 +58,9 @@ right-aligned and the title is what gives way.
 
 - A head: `/pulse`, dollars today and the Conveyor host (`● buildbox`; when the view is too narrow for
   both, the host gives way, and when it is narrower still, a gap shows as `+` after the dollars); then the weekly limit with its
-  reset (`weekly limit 94% · resets 1d 18h`) and the counts on the belt and queued. In a narrow view, the dollars
+  reset (`weekly limit 94% · resets 1d 18h`) and the counts on the belt and queued. When the Board's `limit.json`
+  supplies `todayCost`, dollars today is the full Conveyor total (cards, Foreman, lanes, plans, self-heals, research
+  reviews, compare readings and test actions); otherwise it is today's card steps from the snapshot. In a narrow view, the dollars
   today or their gap can take a line of their own between these two lines
   ([Estimates and gaps](#estimates-and-gaps)). With an open follow-up card or issue, the follow-ups figures come
   after the counts: `follow-ups 6 (2 on the belt · 2 queued · 1 held)`. The first figure is every open follow-up,
