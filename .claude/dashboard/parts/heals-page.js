@@ -485,6 +485,10 @@
   const BAR_FB_KEYS = ['heals:harm:bar-harm', 'heals:drop:bar-drop'], barTargets = new Map();
   const activeBarFb = (key) => BAR_FB_KEYS.find((fk) => { const st = window.ACT_FEEDBACK?.stateOf?.(fk); return Boolean(st && st.hasRows && st.items.includes(key)); }) || null;
   const barFbSig = (key) => { const fk = activeBarFb(key), st = fk && window.ACT_FEEDBACK?.stateOf?.(fk), info = st?.itemStates?.get?.(key); return fk ? [fk, st.phase, info?.state || '', info?.reason || '', info?.ref || ''] : null; };
+  function clearStaleBarFb(rs) {
+    const af = window.ACT_FEEDBACK, sel = rs.map((r) => r.key).join(',');
+    BAR_FB_KEYS.forEach((fk) => { const st = af?.stateOf?.(fk); if (st && st.phase !== 'run' && !(st.phase === 'ok' && !rs.length) && (!rs.length || (barTargets.has(fk) && barTargets.get(fk) !== sel))) { af.clear(fk); barTargets.delete(fk); } });
+  }
   function rowSig(r, many) {
     const e = r.e, c = e.check && typeof e.check === 'object' ? [e.check.verdict ?? null, e.check.time ?? null, window.DASH_APP.form()] : null;
     const f = e.fix && typeof e.fix === 'object' && e.fix.result === 'open' ? fix.chipsOf(e.fix, fix.lineOf(e)) : null;
@@ -508,8 +512,8 @@
     meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
     if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.dataset.focus = `harm:${r.key}`; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm', { focus: b.dataset.focus, btn: b }); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
-    if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
     const fk = activeBarFb(r.key), prevSlot = main.querySelector(':scope > .af-state'); if (prevSlot) prevSlot.remove();
+    if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
     const slot = fk ? window.ACT_FEEDBACK?.rowState(li, fk, r.key, '', r.e.repoUrl, false) : null;
     if (slot) main.append(slot); else li.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
     swap(left, remaining(r));
@@ -527,6 +531,7 @@
   function drawEntries() {
     const m = S.m, p = S.parts, k = focusOf(), ctx = S.ctx;
     noteTo(p.note);
+    clearStaleBarFb(checkedNow());
     const empty = m.es.length === 0;
     p.entriesEmpty.hidden = !empty;
     p.entriesWork.hidden = empty;
@@ -644,13 +649,8 @@
     });
     drop.type = 'button'; drop.dataset.act = 'drop'; drop.dataset.key = `drop:${rs.length}`; drop.dataset.focus = 'bar-drop'; drop.disabled = S.busy;
     S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop', { focus: 'bar-drop', btn: drop }); });
-    const af = window.ACT_FEEDBACK, selSig = rs.map((r) => r.key).join(',');
-    BAR_FB_KEYS.forEach((fk) => { const st = af?.stateOf?.(fk); if (st && st.phase !== 'run' && barTargets.has(fk) && barTargets.get(fk) !== selSig) { af.clear(fk); barTargets.delete(fk); } });
     clear.type = 'button'; clear.dataset.act = 'clear';
-    clear.addEventListener('click', () => {
-      BAR_FB_KEYS.forEach((fk) => { const st = af?.stateOf?.(fk); if (st && st.phase !== 'run') { af.clear(fk); barTargets.delete(fk); } });
-      S.checked.clear(); drawEntries();
-    });
+    clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
     bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up);
     bar.push(drop, clear);
     if (many) bar.push(h('span', 'sh-hint', 'A batch card is for one project. Check the entries of one project only.'));

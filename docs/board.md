@@ -5915,7 +5915,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit
   Patterns**), and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
-  **Show**. When the build machine refuses the scan, the note under the header says why.
+  **Show**. When the build machine refuses the scan, the reason shows beside **Audit patterns**.
   **Run check now** checks each open entry of the Self-heals list and of the Docs list against main as it is
   now, and drops the fixed entries whose file main changed (`conveyor.sh heals check`,
   [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose file did not change stays on its list,
@@ -5927,13 +5927,13 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   or at medium, counts as the default. Click
   again to start the check. While a check runs, the button is **Stop check**: click it,
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
-  and the note says why. A stopped check drops nothing and marks nothing. A model call of the check that fails is
+  and the reason shows beside **Stop check**. A stopped check drops nothing and marks nothing. A model call of the check that fails is
   tried one more time, 20 seconds later, while the other calls go on. A call on Claude is not tried again when its
   output says a usage limit or a refused login. When a call fails for good, the check is **Failed**, and its reason gives the call's
   own words, with what looks like a credential left out. That call's prompt, output and error output are kept, readable
   by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
-  button is off, as **Audit patterns** is. When the build machine refuses, the note under the header says why.
+  button is off, as **Audit patterns** is. When the build machine refuses, the reason shows beside the button.
   After a check, the line "last check <date> <time>, N fixed of M, K of them docs" shows under the button. N and M
   count the two lists, and K is the part of N from the Docs list. A check that did not read the Docs list shows no
   "of them docs".

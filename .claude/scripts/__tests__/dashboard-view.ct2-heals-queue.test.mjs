@@ -67,6 +67,11 @@ for (const refuse of [false, true]) {
       const failedRow = [...rows(w)].filter(([, li]) => li.classList.contains('is-bad'));
       assert.equal(failedRow.length, 10, 'all 10 entries in refused wave are marked bad');
       assert.match(failedRow[0][1].querySelector('.af-state .af-why')?.textContent || '', /queue full/, 'failed entry row shows refusal reason');
+      // F8: removing .af-state before updating main.lastChild prevents duplicating p.sh-row-meta across run -> bad redraws.
+      for (const [, li] of rows(w)) {
+        assert.equal(li.querySelectorAll('p.sh-row-meta').length, 1, 'row keeps a single p.sh-row-meta line');
+        assert.ok(li.querySelectorAll('.af-state').length <= 1, 'row keeps at most one .af-state');
+      }
       const selected = [...rows(w)].filter(([, li]) => li.querySelector('.sh-check').checked).map(([id]) => id);
       assert.deepEqual(selected.sort(), ids.filter((id) => !sent.slice(0, 10).includes(id)).sort());
     } else assert.deepEqual(sent.sort(), ids.sort());
@@ -760,4 +765,108 @@ test('Batch sheet on non-first project under All projects keeps inline progress,
   await settle(); await settle();
   assert.equal(qBtn().textContent, 'Try again', 'Retry paints on sheet button for non-first project');
   assert.match(w.document.querySelector('.sh-sheet-row .af-why')?.textContent || '', /other paused/);
+});
+
+// Bug it catches (F1): fillRow() updated main.lastChild before removing an existing .af-state sibling, so a harm row
+// in a batch action duplicated .sh-row-meta and its Queue harm card button on every run -> bad redraw.
+test('Harm rows in a batch action keep one .sh-row-meta and one Queue harm card button across state changes', async () => {
+  const w = show();
+  check(w, 'bug1'); check(w, 'bug2');
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const drop = () => w.document.querySelector('.sh-bar button[data-act="drop"]');
+  drop().click(); drop().click();
+  await settle();
+  const bug1 = () => rows(w).get('bug1');
+  assert.equal(bug1().querySelectorAll('p.sh-row-meta').length, 1, 'one p.sh-row-meta while running');
+  assert.equal(bug1().querySelectorAll('button[data-act="harm"]').length, 1, 'one Queue harm card button while running');
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve('cannot drop') });
+  await settle(); await settle();
+  assert.equal(bug1().querySelectorAll('p.sh-row-meta').length, 1, 'one p.sh-row-meta after failure');
+  assert.equal(bug1().querySelectorAll('button[data-act="harm"]').length, 1, 'one Queue harm card button after failure');
+  assert.equal(bug1().querySelectorAll('.af-state').length, 1, 'one .af-state after failure');
+});
+
+// Bug it catches (F2, F7): Self-heals cleared BAR_FB_KEYS only inside barEl() when rs.length > 0 and after fillRow()
+// ran, leaving stale .is-bad/.af-state badges, an error toast, and afRetry=1 (bypassing twice()) on clear or uncheck.
+test('Self-heals Entries: pick-clear, unchecking all rows, and unchecking one row clear failed Drop feedback before row redraw', async () => {
+  const failTwo = async () => {
+    const w = show();
+    check(w, 'bug1'); check(w, 'bug2');
+    w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('drop blocked') } };
+    const drop = () => w.document.querySelector('.sh-bar button[data-act="drop"]');
+    drop().click(); drop().click();
+    await settle(); await settle();
+    assert.equal(drop().textContent, 'Try again');
+    assert.ok(rows(w).get('bug1').classList.contains('is-bad'));
+    assert.ok(rows(w).get('bug2').classList.contains('is-bad'));
+    return w;
+  };
+  const assertCleared = (w, reselect = false) => {
+    assert.equal(w.ACT_FEEDBACK.stateOf('heals:drop:bar-drop'), null, 'bar-drop feedback cleared');
+    assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no stale error toast');
+    for (const id of ['bug1', 'bug2']) {
+      const li = rows(w).get(id);
+      assert.equal(li.classList.contains('is-bad'), false, `${id} drops .is-bad`);
+      assert.equal(li.querySelector('.af-state'), null, `${id} drops .af-state`);
+    }
+    if (reselect) {
+      check(w, 'bug1'); check(w, 'bug2');
+      const drop = w.document.querySelector('.sh-bar button[data-act="drop"]');
+      assert.equal(drop.textContent, 'Drop selected');
+      assert.equal(drop.dataset.afRetry, undefined, 're-selection does not restore afRetry');
+      w.posts.splice(0);
+      drop.click();
+      assert.equal(w.posts.length, 0, 'first click re-arms twice() instead of dropping immediately');
+      assert.match(drop.textContent, /Click again to drop 2 entries/);
+    }
+  };
+  // 1. Top pick bar Clear (2)
+  const w1 = await failTwo();
+  w1.document.querySelector('.sh-entries [data-act="pick-clear"]').click();
+  await settle();
+  assertCleared(w1, true);
+  // 2. Uncheck both rows manually
+  const w2 = await failTwo();
+  for (const id of ['bug1', 'bug2']) {
+    const b = rows(w2).get(id).querySelector('.sh-check');
+    b.checked = false; b.dispatchEvent(new w2.Event('change'));
+  }
+  await settle();
+  assertCleared(w2, true);
+  // 3. Uncheck 1 of 2 rows: clears before fillRow() so neither row keeps stale badges on that draw
+  const w3 = await failTwo();
+  const b1 = rows(w3).get('bug1').querySelector('.sh-check');
+  b1.checked = false; b1.dispatchEvent(new w3.Event('change'));
+  assertCleared(w3, false);
+});
+
+// Bug it catches (F3): leave() and sheetEl() cleared only phase === 'bad', leaving phase === 'lost' active after
+// afterNoAnswer/judgeList finished, which spawned a stale toast on close and kept stale lost state on reopen or toggle.
+test('Batch sheet: closing or changing kept entries after judgeList ends in lost clears the lost feedback state', async () => {
+  // 1. Close via Cancel, verify no stale toast, and reopen the same area sheet cleanly.
+  const w1 = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
+  const q1 = () => w1.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  assert.equal(q1().dataset.afPhase, 'lost');
+  w1.document.querySelector('.sh-sheet [data-act="sheet-cancel"]').click();
+  await settle(); await settle();
+  assert.equal(w1.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:queue'), null, 'lost feedback cleared on close');
+  assert.equal(w1.document.querySelector('#toast-stack .toast.warn, #toast-stack .toast.bad'), null, 'no stale lost toast after close');
+  // Reopen the same area sheet (cln is still on the list)
+  w1.document.querySelector('.sh-area[data-area="area:board"] .sh-area-batch')?.click();
+  await settle();
+  if (w1.document.querySelector('.sh-sheet')) {
+    assert.equal(q1().dataset.afPhase, undefined, 'reopened sheet has no stale lost button phase');
+    assert.equal(w1.document.querySelector('.sh-sheet .af-sum'), null, 'reopened sheet has no stale lost summary');
+  }
+  // 2. Toggle kept entry on an open sheet in lost state
+  const w2 = await fileUnanswered(['bug1', 'bug2', 'cln']);
+  const q2 = () => w2.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  assert.equal(q2().dataset.afPhase, 'lost');
+  const toggle = w2.document.querySelector('.sh-sheet-row .sh-check');
+  toggle.checked = false; toggle.dispatchEvent(new w2.Event('change'));
+  await settle();
+  assert.equal(w2.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:queue'), null, 'lost feedback cleared when kept entries change');
+  assert.equal(q2().dataset.afPhase, undefined, 'button drops stale lost phase after kept change');
+  assert.equal(w2.document.querySelector('.sh-sheet .af-sum'), null, 'summary drops stale lost message after kept change');
 });

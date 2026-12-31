@@ -295,6 +295,7 @@
     const runs = K.allRuns(), arch = runs.filter((r) => typeof r.archived === 'string').length;
     const d = K.fold('history', `Run history (${K.plural(runs.length, 'run')}, ${arch} archived)`, 'bench-box bench-history'), picked = runs.filter((r) => K.B.sel.includes(r.id));
     K.B.sel = picked.map((r) => r.id);
+    K.clearStaleRunsFb(picked);
     if (!K.activeRunsFb()) d.append(K.saidAt(K.RUNS_SAID));
     if (picked.length) {
       const bar = h('div', 'bench-row bench-selbar');

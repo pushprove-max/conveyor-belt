@@ -4,7 +4,7 @@
 // a pattern scan of the self-heals list alone of the one project the page shows: POST control {action: pattern-scan,
 // args: [--source, selfheals]} (`conveyor.sh testaction pattern-scan --source selfheals`), then opens the Tests tab at
 // that project (on index.html at its Commit Patterns view), whose Commit patterns box (parts/tests-patterns.js) shows the scan as it runs and its triage once done.
-// With more than one project shown it is disabled and says to show one; a refusal shows in the page's note.
+// With more than one project shown it is disabled and says to show one; a refusal shows beside the button.
 (() => {
   // The most entry ids one heals harm (a card each: HEALS_HARM_MAX, dashboard_server_base.py) or heals drop or heals
   // fixed request takes (the control's 400), read by both senders: the Self-heals page's (parts/heals-page.js send) and the Tests

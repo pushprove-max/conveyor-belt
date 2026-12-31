@@ -46,12 +46,12 @@
   }
   // The sheet ends: its own Back takes its address away when the sheet opened it, else the address loses it in place.
   // With no sheet (the list is empty), an address that still names one loses it too: a later entry must not open it.
-  function leave() {
+  function leave(keepFb = false) {
     const at = S.sheet ? addrOf(S.sheet) : S.ctx.param('sheet'), af = window.ACT_FEEDBACK;
-    if (S.sheet) {
+    if (S.sheet && !keepFb) {
       for (const held of [true, false]) {
         const k = sheetFbKey(S.sheet, held), st = af?.stateOf?.(k);
-        if (st && st.phase === 'bad') af.clear(k);
+        if (st && (st.phase === 'bad' || (st.phase === 'lost' && !S.busy))) af.clear(k);
       }
     }
     S.sheet = null;
@@ -191,7 +191,7 @@
     const af = window.ACT_FEEDBACK, keptSig = keptOf(v);
     for (const held of [true, false]) {
       const k = sheetFbKey(sh, held), st = af?.stateOf?.(k);
-      if (st && st.phase === 'bad' && sh.fbKept !== undefined && sh.fbKept !== keptSig) af.clear(k);
+      if (st && (st.phase === 'bad' || (st.phase === 'lost' && !S.busy)) && sh.fbKept !== undefined && sh.fbKept !== keptSig) af.clear(k);
     }
     const max = cards.most(), waves = cards.partitionWaves(v.kept);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
@@ -392,7 +392,7 @@
     const detail = out.said.join('; ');
     const allCount = v.trackedCount || out.filedItems.length;
     sh.filedRows = [];
-    if (S.sheet === sh) leave();
+    if (S.sheet === sh) leave(true);
     S.note = out.total > 1 ? `Filed (${out.total} waves): ${detail}` : `Filed: ${detail}`;
     ctx.redraw();
     ctrl?.ok({ count: allCount, refs: allRefs, note: detail, doneText: `${plural(allCount, 'entry', 'entries')} filed` });
@@ -586,7 +586,7 @@
     }
     const allCount = v.trackedCount || filed.length;
     sh.filedRows = [];
-    if (S.sheet === sh) leave();
+    if (S.sheet === sh) leave(true);
     S.note = prior ? `${prior} ${wavePrefix}${confirmed}` : `Filed: ${confirmed}`;
     ctx.redraw();
     v.ctrl?.ok({ count: allCount, refs: mergedRefs, note: S.note, doneText: `${plural(allCount, 'entry', 'entries')} filed` });

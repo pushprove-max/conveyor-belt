@@ -528,6 +528,21 @@
   };
   const runsFbKey = (verb) => `bench:${B.repo}:runs:${verb}`;
   const activeRunsFb = () => ['archive', 'restore', 'delete'].map((v) => runsFbKey(v)).find((k) => window.ACT_FEEDBACK?.isActive?.(k)) || null;
+  const runsTargets = new Map();
+  // Clears stale runs feedback when the selection clears or changes; preserves the original selection signature across
+  // partial retries so a failed retry of a subset keeps its error state, row outcome and Retry button while B.sel stays intact.
+  function clearStaleRunsFb(runs) {
+    const af = window.ACT_FEEDBACK, selSig = runs.map((r) => r.id).join(',');
+    const verb = runs.length ? (runs.every((r) => typeof r.archived === 'string') ? 'restore' : 'archive') : null;
+    for (const v of ['archive', 'restore', 'delete']) {
+      const k = runsFbKey(v), st = af?.stateOf?.(k);
+      if (!st || st.phase === 'run' || (st.phase === 'ok' && !runs.length)) continue;
+      if (!runs.length || (v !== verb && v !== 'delete') || runsTargets.get(k) !== selSig) {
+        af.clear(k);
+        runsTargets.delete(k);
+      }
+    }
+  }
   function parseFailedRun(ids, text) {
     const s = String(text || '');
     return ids.find((id) => s.includes(id)) || null;
@@ -613,10 +628,7 @@
     arch.dataset.focus = archFocus; del.dataset.focus = delFocus;
     B.ctx.twice(del, 'final', `Click again: delete ${names}${shared ? ` (${plural(shared, 'result')} another run shows ${shared === 1 ? 'stays' : 'stay'}; the rest goes)` : ''}`, () => changeRuns('delete', ids, { btn: del, focus: delFocus }));
     const af = window.ACT_FEEDBACK;
-    for (const v of ['archive', 'restore', 'delete']) {
-      const k = runsFbKey(v), st = af?.stateOf?.(k);
-      if (st && st.phase !== 'run' && (v !== verb && v !== 'delete' || st.items.join(',') !== ids.join(','))) af.clear(k);
-    }
+    clearStaleRunsFb(runs);
     af?.apply?.(arch, runsFbKey(verb));
     af?.apply?.(del, runsFbKey('delete'));
     window.DASH_APP.update.adminOnly(arch);
@@ -636,6 +648,7 @@
       const ok = verb === 'archive' ? typeof r.archived === 'string' : typeof r.archived !== 'string';
       return ok ? { state: 'filed', ref: '' } : null;
     };
+    if (!B.busy && !window.ACT_FEEDBACK?.isRunning?.(fbKey) && !opts.retry) runsTargets.set(fbKey, ids.join(','));
     send(RUNS_SAID, ['runs', verb, ...ids], (t) => t.replace(/^conveyor: /, '').replace(/^./, (c) => c.toUpperCase()), () => {
       ids.forEach((id) => { const o = B.runs.get(`${B.repo}|${id}`); if (o) o.stamp = null; });
       B.sel = B.sel.filter((x) => !ids.includes(x));
@@ -686,7 +699,7 @@
     said, graded, costOf, costSaid, costSum, apart, lossOf, testsOf, testsSaid, linesOf, isTest, isConveyor, colName, verOf, paint, h, chip, button, add,
     answers, verdict, box, grid, stat, note, sub, callout, dot, armSaid, table, fold, kv, bar, ciBar, svg, say, saidAt, refusedAt, go, openTask, live, readHist,
     readRun, hist, allRuns, runsOf, noRuns, armsOf, colsOf, keysOf, benchOf, setSize, reading, studyOf, armOf, figsOf, versionsOf, moved, send, ask,
-    stopRun, runActs, RUNS_SAID, runsFbKey, activeRunsFb, stateOf, elapsed, weekPool, weekFrom, draw: () => draw() };
+    stopRun, runActs, RUNS_SAID, runsFbKey, activeRunsFb, clearStaleRunsFb, stateOf, elapsed, weekPool, weekFrom, draw: () => draw() };
   const P = {};
   ['bench-score', 'bench-versions', 'bench-run', 'bench-plan'].forEach((name) => Object.assign(P, window.DASH_APP.use(name, K)));
   function draw() {

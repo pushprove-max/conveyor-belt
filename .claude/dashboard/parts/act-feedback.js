@@ -146,7 +146,7 @@
 
   const restoreClick = restoreOnclick;
 
-  function clearBtn(btn, st) {
+  function clearBtn(btn) {
     if (!btn) return;
     restoreClick(btn);
     btn.classList.remove('is-run', 'is-ok');
@@ -157,11 +157,8 @@
     btn.style.minWidth = '';
     clearSibling(btn, 'af-ring');
     clearSibling(btn, 'af-check');
-    if (!st || !st.inline) {
-      if (btn.dataset.afDisabled === '1' && (!st || st.phase === 'run' || st.phase === 'ok')) btn.disabled = false;
-      delete btn.dataset.afDisabled;
-      if (st?.origLabel && (st.phase === 'run' || st.phase === 'ok' || st.phase === 'bad')) btn.textContent = st.origLabel;
-    }
+    if (btn.dataset.afDisabled === '1') btn.disabled = false;
+    delete btn.dataset.afDisabled;
     clearSibling(btn, 'af-why');
     clearSibling(btn, 'af-sum');
     clearSibling(btn, 'af-ctl-state');
