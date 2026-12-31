@@ -2279,7 +2279,9 @@ back, Conveyor searches only the later landings. It does the same after a landin
 those cases. If the file broke twice in one push and the record has no fix between, the push line can name the earlier
 landing. When other commits follow the named landing, the push line says "if it broke only once since the last push".
 The fix card names that landing too, unless one of those commits changed a file. Then the fix card names no landing, but
-it still links the test file to the files that the landing changed. If an open fix card has the whole file but not the case that failed now, the search runs
+it still links the test file to the files that the landing changed. If the pack sets a
+[Card Spine](configuration.md#the-card-spine) (`test.cardSpine`), no fix card adds links.
+If an open fix card has the whole file but not the case that failed now, the search runs
 and that case gets its own fix card.
 A case that ran out of time gets the same time limit in each run. If a run cannot start, the push line says why the
 landing is not known. A run has only the failed cases if `test.fileCommand` can run a case by name. As each run starts
