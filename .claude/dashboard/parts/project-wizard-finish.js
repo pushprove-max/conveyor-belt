@@ -152,41 +152,71 @@
     return last ? [last, last.length] : [el, 0];
   }
 
+  // Where a selection of the characters `from` to `to` of the text `was` is in the text `now`, as [start, end]. `to` is
+  // Infinity when the selection goes on after this text. A selected character at the start or the end that both texts
+  // share stays selected: "Set" of "6. Set up" is still "Set" in "Set up". In the part that changed, the selection
+  // keeps its place, or moves back when the new part is too short for it. It never gets longer, but for new text
+  // between two selected characters that stay.
+  function selectionAfter(was, now, from, to) {
+    const short = Math.min(was.length, now.length);
+    let head = 0, tail = 0;
+    while (head < short && was[head] === now[head]) head += 1;
+    while (tail < short - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+    const last = Math.min(to, was.length), partEnd = now.length - tail;
+    const end = to > was.length - tail ? last + now.length - was.length : Math.min(to, partEnd);
+    if (from < head) return [from, end];
+    return [Math.max(head, end - (last - from), from < partEnd ? from : 0), end];
+  }
+
   // Runs draw(), which can write any text in root, and keeps the user's text selection. New text in an element drops
-  // the end of a selection that is in it, so each end is put back at the same count of characters in the innermost
-  // element around it that is still in the page.
+  // the end of a selection that is in it, so each end that moved is put back at its place (selectionAfter) in the text
+  // of the innermost element around it that is still in the page.
   function keepSelection(root, draw) {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) { draw(); return; }
-    const ends = () => [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset];
-    const was = ends();
-    const places = [was.slice(0, 2), was.slice(2)].map(([node, offset]) => {
+    const ends = () => [[sel.anchorNode, sel.anchorOffset], [sel.focusNode, sel.focusOffset]];
+    const range = sel.getRangeAt(0);
+    const forward = range.startContainer === sel.anchorNode && range.startOffset === sel.anchorOffset;
+    // The count of characters in el before a place, or `outside` when the place is not in el.
+    const charsTo = (el, node, offset, outside) => {
+      if (!el.contains(node)) return outside;
+      const before = document.createRange();
+      before.setStart(el, 0);
+      before.setEnd(node, offset);
+      return before.toString().length;
+    };
+    const places = ends().map(([node, offset], i) => {
       const around = [];
       for (let el = node; el && root.contains(el); el = el.parentNode) {
         if (el.nodeType !== 1) continue;
-        const before = document.createRange();
-        before.setStart(el, 0);
-        before.setEnd(node, offset);
-        around.push([el, before.toString().length]);
+        around.push({
+          el, was: el.textContent,
+          from: charsTo(el, range.startContainer, range.startOffset, 0),
+          to: charsTo(el, range.endContainer, range.endOffset, Infinity),
+        });
       }
-      return { node, offset, around };
+      return { node, offset, around, side: (i === 0) === forward ? 0 : 1 };
     });
     draw();
-    if (ends().every((x, i) => x === was[i])) return;
-    sel.setBaseAndExtent(...places.flatMap(({ node, offset, around }) => {
-      const kept = around.find(([el]) => el.isConnected);
-      return kept ? textPoint(...kept) : [node, offset];
+    const now = ends();
+    const moved = places.map(({ node, offset }, i) => now[i][0] !== node || now[i][1] !== offset);
+    if (!moved.includes(true)) return;
+    sel.setBaseAndExtent(...places.flatMap(({ node, offset, around, side }, i) => {
+      const kept = moved[i] && around.find(({ el }) => el.isConnected);
+      if (!kept) return [node, offset];
+      return textPoint(kept.el, selectionAfter(kept.was, kept.el.textContent, kept.from, kept.to)[side]);
     }));
   }
 
   function create(d) {
     const { ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, machineData, W } = d;
 
+    // text: what a command or the server said, so a "[likely]" in it (a folder's name) stays as it is.
     function setFilled(el, text) {
       if (el.dataset.raw === text) return;
       el.dataset.raw = text;
       el.replaceChildren();
-      fillText(el, text);
+      app.fill(el, text, null, new Set(), 'notes', false, undefined, true);
     }
 
     function setReason(el, reason) {
@@ -197,7 +227,7 @@
     function setOut(btn, vm) {
       const empty = !vm.preview;
       setFilled(btn, vm.preview);
-      app.tip(btn, empty ? '' : [vm.fullOutput]);
+      app.tip(btn, empty ? '' : [vm.fullOutput], true);
       if (btn.disabled !== empty) btn.disabled = empty;
       // The tip's title is the whole output as plain text, with no backticks.
       app.setAttr(btn, 'aria-label', empty ? `${vm.label}: no output` : `${vm.label} output: ${btn.title}`);
@@ -328,13 +358,15 @@
       if (!root) return false;
       const titleEl = root.querySelector('[data-pw="setup-title"]');
       const errEl = root.querySelector('[data-pw="setup-err"]');
+      const noteEl = root.querySelector('[data-pw="setup-note"]');
       const metaEl = root.querySelector('[data-pw="setup-meta"]');
       const ol = root.querySelector('ol.pw-job-steps');
       const tailEl = root.querySelector('[data-pw="setup-tail"]');
-      if (!titleEl || !errEl || !metaEl || !ol || !tailEl) return false;
+      if (!titleEl || !errEl || !noteEl || !metaEl || !ol || !tailEl) return false;
       keepSelection(root, () => {
         app.setText(titleEl, job.state === 'done' ? 'Project added' : 'Set up');
         setReason(errEl, W.jobError || '');
+        setReason(noteEl, W.jobNotice || '');
         app.setText(metaEl, `Job ${job.id}: ${job.state}`);
         patchStepsList(ol, job.steps);
         const nextTail = setupTailKey(job, W, ps, machineData());
@@ -357,7 +389,12 @@
       errEl.dataset.pw = 'setup-err';
       errEl.setAttribute('role', 'alert');
       setReason(errEl, W.jobError || '');
-      root.append(titleEl, errEl);
+      // What the CLI said about a retry that it did start.
+      const noteEl = hEl('div', 'tracker-banner tracker-banner-warn');
+      noteEl.dataset.pw = 'setup-note';
+      noteEl.setAttribute('role', 'status');
+      setReason(noteEl, W.jobNotice || '');
+      root.append(titleEl, errEl, noteEl);
       if (!job) {
         root.append(hEl('p', 'tracker-hint', `Loading job ${W.jobId || ''}…`));
         return [root];
@@ -375,7 +412,7 @@
       root.append(metaEl, ol, tailEl);
       return [root];
     }
-    return { renderFinish, bodySetup, patchSetup };
+    return { renderFinish, bodySetup, patchSetup, keepSelection };
   }
 
   window.DASH_APP.part('project-wizard-finish', () => ({ create, stepTone, stepViewModel }));

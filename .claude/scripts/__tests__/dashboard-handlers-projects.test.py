@@ -572,9 +572,10 @@ exit 1
         self.assertNotIn(SECRET, json.dumps(_rulings()))
 
     def test_start_and_retry_each_log_one_ruling_row_with_user_and_no_secret(self):
-        # Bug caught: missing or secret-bearing ruling log rows on project start or retry.
+        # Bugs caught: missing or secret-bearing ruling log rows; a retry reply without the notice that the token was not used.
+        said = f'project job {JOB_1} has saved its login already: the retry uses that login, not the token on stdin'
         def fake_run(argv, timeout, env=None, stdin=None):
-            return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+            return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n', stderr=f'bash: setlocale\nconveyor: {said}\n'))
 
         with mock.patch.object(ds, 'run_script', side_effect=fake_run):
             r_start = dh.post('/api/projects/start', {
@@ -587,6 +588,7 @@ exit 1
 
         self.assertEqual(r_start.status, 202, r_start.text)
         self.assertEqual(r_retry.status, 202, r_retry.text)
+        self.assertEqual(r_retry.json(), {'id': JOB_1, 'state': 'running', 'notice': said})
         rows = _rulings()
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]['question'], 'Board project add')

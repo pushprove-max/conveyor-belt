@@ -804,14 +804,15 @@
   }
   // text: a string, drawn as it is; or a list of lines, each drawn with its own code spans (`x`) as code (fill,
   // app-text.js) and joined by " · ": a code span never runs from one line into the next. The title has the lines
-  // without their backticks.
-  const tipLine = (s) => fill(h('span'), s, null, new Set(), 'tip');
-  function tip(el, text) {
+  // without their backticks. output: the lines are what a command said (fill's output).
+  const tipLine = (s, output) => fill(h('span'), s, null, new Set(), 'tip', false, undefined, output);
+  function tip(el, text, output = false) {
     const lines = Array.isArray(text) ? text.filter((s) => typeof s === 'string' && s) : null;
-    const plain = lines ? lines.map((s) => tipLine(s).textContent).join(' · ') : text;
+    const plain = lines ? lines.map((s) => tipLine(s, output).textContent).join(' · ') : text;
     // Written only when it differs: a draw sets the same tip again on each refresh (the head's tiles, a card's steps).
     setAttr(el, 'title', plain || null); setData(el, 'tip', plain || null);
     setData(el, 'tipLines', lines && lines.length ? JSON.stringify(lines) : null);
+    setData(el, 'tipOutput', output && lines && lines.length ? '1' : null);
     if (el === app.tipAt) { if (plain) openTip(el); else closeTip(); }
     return el;
   }
@@ -828,9 +829,10 @@
   }
   // Each value written only when it differs: a draw that sets an open tip's item to the same tip (tip()) opens it again.
   function openTip(el) {
-    const box = tipBox(), lines = el.dataset.tipLines, of = lines ? `lines:${lines}` : `text:${el.dataset.tip}`;
+    const box = tipBox(), lines = el.dataset.tipLines, output = Boolean(el.dataset.tipOutput);
+    const of = lines ? `${output ? 'output' : 'lines'}:${lines}` : `text:${el.dataset.tip}`;
     if (box.dataset.of !== of) {
-      if (lines) box.replaceChildren(...JSON.parse(lines).flatMap((s, i) => (i ? [' · ', tipLine(s)] : [tipLine(s)])));
+      if (lines) box.replaceChildren(...JSON.parse(lines).flatMap((s, i) => (i ? [' · ', tipLine(s, output)] : [tipLine(s, output)])));
       else setText(box, el.dataset.tip);
       box.dataset.of = of;
     }

@@ -168,7 +168,7 @@
     githubLoading: false, termChecked: false, termOn: false,
     inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
     projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: null, needsToken: false,
-    starting: false, startError: null, jobId: null, job: null, jobError: null,
+    starting: false, startError: null, jobId: null, job: null, jobError: null, jobNotice: null,
     retrying: false, retryToken: '', fieldErrors: new Map(), draftLoaded: false,
   };
 
@@ -477,7 +477,8 @@
 
   function runRetry(btn) {
     if (W.retrying || !W.jobId || !isAdmin()) return;
-    W.retrying = true; W.jobError = null;
+    W.retrying = true; W.jobError = null; W.jobNotice = null;
+    const id = W.jobId;
     const fb = pwFb(btn, 'pw:retry', 'Retrying', 'Started');
     render();
     const tok = W.retryToken.trim();
@@ -486,6 +487,7 @@
       body: JSON.stringify(tok ? { id: W.jobId, token: tok } : { id: W.jobId }),
     }).then((r) => {
       W.retrying = false;
+      if (W.jobId === id) W.jobNotice = r.data.notice || null;
       if (!r.ok) {
         const reason = r.data.error || `Could not retry job (HTTP ${r.status}).`;
         W.jobError = fb ? null : reason;
@@ -519,7 +521,7 @@
       inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
       projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: freshTrackerState(),
       needsToken: false, starting: false, startError: null,
-      jobId: null, job: null, jobError: null, retrying: false, retryToken: '',
+      jobId: null, job: null, jobError: null, jobNotice: null, retrying: false, retryToken: '',
       fieldErrors: new Map(),
     });
     needsRender = true;
@@ -802,12 +804,12 @@
 
   function syncStepNav() {
     if (!rootEl) return;
-    rootEl.querySelectorAll('.onboard-step').forEach((b, i) => {
+    pf.keepSelection(rootEl, () => rootEl.querySelectorAll('.onboard-step').forEach((b, i) => {
       const { done, canClick, label } = stepMeta(i);
       b.disabled = !canClick;
-      b.textContent = label;
+      if (b.textContent !== label) b.textContent = label;
       if (b.parentElement) b.parentElement.className = done ? 'onboard-done' : '';
-    });
+    }));
   }
 
   function buildStudio(bodyNodes, footNode) {
@@ -858,7 +860,7 @@
     const urlJob = paramOf('job');
     if (urlJob && urlJob !== W.jobId) {
       if (W.step < 5 && !W.jobId) draftPos = { step: W.step, maxStep: W.maxStep };
-      W.jobId = urlJob; W.step = 5; W.maxStep = 5; W.job = null; W.jobError = null; W.retryToken = '';
+      W.jobId = urlJob; W.step = 5; W.maxStep = 5; W.job = null; W.jobError = null; W.jobNotice = null; W.retryToken = '';
       startPolling();
       return;
     }
@@ -869,7 +871,7 @@
           const pos = draftPos;
           draftPos = null;
           Object.assign(W, {
-            step: pos.step, maxStep: pos.maxStep, jobId: null, job: null, jobError: null, retrying: false, retryToken: '',
+            step: pos.step, maxStep: pos.maxStep, jobId: null, job: null, jobError: null, jobNotice: null, retrying: false, retryToken: '',
           });
           return;
         }
@@ -877,7 +879,7 @@
         if (!ps.loadDraft(W, null, freshTrackerState, trackerForm())) {
           clearState();
         } else {
-          Object.assign(W, { jobId: null, job: null, jobError: null, retrying: false, retryToken: '' });
+          Object.assign(W, { jobId: null, job: null, jobError: null, jobNotice: null, retrying: false, retryToken: '' });
         }
         return;
       }

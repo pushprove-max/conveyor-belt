@@ -1609,6 +1609,40 @@ test('Try again sends the new token until the credential step is done, and never
   assert.deepEqual(await retry(), { id: 'job-other' });
 });
 
+// Bug caught: a tab with an old view of the job sent a token after another tab saved the login. The retry used the
+// saved login, and the page showed only Started.
+test('Try again shows the notice that the retry used the saved login, until the next retry', async () => {
+  const said = 'project job job-tok has saved its login already: the retry uses that login, not the token on stdin';
+  let state = 'failed', notice = said;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-tok',
+    handlers: {
+      'POST /api/projects/retry': () => jsonRes(202, { id: 'job-tok', state: 'running', ...(notice ? { notice } : {}) }),
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-tok', state, name: 'demo', targetDir: '/repos/demo',
+        steps: [{ name: 'credential', state: state === 'failed' ? 'waiting' : 'done', lastLine: '', reason: null }],
+      }),
+    },
+  });
+  const note = () => wiz(w).querySelector('[data-pw="setup-note"]');
+  assert.equal(note().hidden, true);
+  const token = act(wiz(w), 'pw-retry-token');
+  token.value = 'tok-late-1';
+  token.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-retry').click();
+  await settle(); await settle();
+  assert.equal(calls.filter((c) => c.url === '/api/projects/retry').at(-1).body.token, 'tok-late-1');
+  assert.deepEqual([note().hidden, note().textContent], [false, said]);
+
+  advance(w, 3000);  // a poll, and the end of the button's Started
+  await settle(); await settle();
+  assert.deepEqual([note().hidden, note().textContent], [false, said], 'a poll keeps the notice');
+  notice = '';
+  act(wiz(w), 'pw-retry').click();
+  await settle(); await settle();
+  assert.equal(note().hidden, true);
+});
+
 // Bug caught: the finish summary printed the failed Verify project step's reason again below the steps.
 [
   ['a stopped worker', { reason: 'worker stopped before job finished' }, 'worker stopped before job finished'],
@@ -1669,6 +1703,9 @@ test('running polls write only the changed output row, keep focus and the open t
   for (const row of [runRow, waitRow]) {
     const st = w.getComputedStyle(row);
     assert.deepEqual([st.height, st.overflow, st.textOverflow, st.whiteSpace], ['24px', 'hidden', 'ellipsis', 'nowrap']);
+    // The browser uses the larger of the two: 44px on a phone. A rule that makes only the row with output taller, so
+    // that the steps below it move when output comes, fails here.
+    assert.equal(st.minHeight, '44px', row.disabled ? 'the empty row' : 'the row with output');
   }
   const chips = Array.from(wiz(w).querySelectorAll('.pw-job-head > .chip'));
   assert.deepEqual(chips.map((c) => [c.textContent, w.getComputedStyle(c).width]),
@@ -1711,6 +1748,13 @@ test('running polls write only the changed output row, keep focus and the open t
   }
   assert.doesNotMatch(runRow.title + runRow.getAttribute('aria-label'), /`/);
 
+  // Bug caught: a "[likely]" in a folder's name became a Likely chip in the row and the tip, and lost its brackets
+  // in the title.
+  line = 'cloned into /repos/demo-[likely]';
+  await poll();
+  assert.deepEqual([runRow.textContent, tip.textContent, runRow.title, runRow.getAttribute('aria-label')],
+    [line, line, line, `Clone repository output: ${line}`]);
+
   // A selection stays through a poll that writes the text at one of its ends, in the direction it was made.
   const sel = w.getSelection();
   const chip = runRow.parentElement.querySelector('.chip');
@@ -1729,4 +1773,80 @@ test('running polls write only the changed output row, keep focus and the open t
   cloneState = 'done';
   await poll();
   assert.equal(sel.toString(), 'done');
+
+  // Bug caught: "ing" of "running" (4 to 7) became 4 to 4 of "done", so the poll cleared the selection. It moves back
+  // and stays three characters long. Made forward and backward.
+  for (const [from, to] of [[4, 7], [7, 4]]) {
+    cloneState = 'running';
+    await poll();
+    sel.setBaseAndExtent(chipText(), from, chipText(), to);
+    cloneState = 'done';
+    await poll();
+    assert.equal(sel.toString(), 'one');
+    assert.equal(sel.anchorOffset < sel.focusOffset, from < to, 'the selection keeps its direction');
+  }
+});
+
+// Bug caught: when the job finished, syncStepNav() wrote all six step labels again, outside keepSelection(), so a
+// selection that started in a label that did not change lost its start, and one in the last label was cleared.
+async function bootRunningJob() {
+  let state = 'running';
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-sel',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-sel', state, name: 'demo', targetDir: '/repos/demo',
+        steps: [{ name: 'clone', state, lastLine: 'ok', reason: null }],
+      }),
+    },
+  });
+  const labels = () => Array.from(wiz(w).querySelectorAll('.onboard-step'), (b) => b.firstChild);
+  assert.deepEqual([labels().length, labels()[5].data], [6, '6. Set up']);
+  const finish = async () => {
+    state = 'done';
+    advance(w, 2000);
+    await settle(); await settle();
+    assert.equal(labels()[5].data, 'Set up', 'the job is done, so the last step has no number');
+  };
+  return { w, labels, sel: w.getSelection(), finish };
+}
+
+test('a selection from a step label into the setup panel stays when the job finishes', async () => {
+  const { w, labels, sel, finish } = await bootRunningJob();
+  const first = labels();
+  const name = wiz(w).querySelector('.pw-job-name').firstChild;
+  sel.setBaseAndExtent(first[0], 2, name, 5);
+  await finish();
+  assert.deepEqual([sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset], [first[0], 2, name, 5]);
+  assert.deepEqual(labels().slice(0, 5).map((t, i) => t === first[i]), [true, true, true, true, true]);
+});
+
+test('a selection in the last step label is not cleared when the job finishes', async () => {
+  const { labels, sel, finish } = await bootRunningJob();
+  const last = labels()[5];
+  sel.setBaseAndExtent(last, 0, last, last.length);
+  await finish();
+  assert.equal(sel.toString(), 'Set up');
+});
+
+// Bug caught: "Set" is 3 to 6 of "6. Set up". The same counts in "Set up" selected " up".
+test('a word selected in the last step label is still the selected word when the job finishes', async () => {
+  const { labels, sel, finish } = await bootRunningJob();
+  const last = labels()[5];
+  sel.setBaseAndExtent(last, 3, last, 6);
+  assert.equal(sel.toString(), 'Set');
+  await finish();
+  assert.equal(sel.toString(), 'Set');
+});
+
+// Bug caught: "up" is 4 to 6 of "Set up". Its end went to the end of the new heading, which selected "ect added".
+test('a selection in the setup heading does not get longer when the job finishes', async () => {
+  const { w, sel, finish } = await bootRunningJob();
+  const title = wiz(w).querySelector('[data-pw="setup-title"]');
+  sel.setBaseAndExtent(title.firstChild, 4, title.firstChild, 6);
+  assert.equal(sel.toString(), 'up');
+  await finish();
+  assert.equal(title.textContent, 'Project added');
+  assert.deepEqual([sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset],
+    [title.firstChild, 4, title.firstChild, 6]);
 });

@@ -559,7 +559,7 @@ dialog.rules-wf-modal::backdrop { background: var(--modal-scrim); }
 .pw-job-out:not(:disabled):hover, .pw-job-out:not(:disabled):focus-visible { color: var(--text); }
 .pw-job-reason { margin: 0; overflow-wrap: anywhere; }
 .pw-job-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.pw-job-act[hidden], .pw-job-reason[hidden], [data-pw="setup-err"][hidden], .pw-job-steps[hidden], [data-pw="setup-tail"]:empty { display: none; }
+.pw-job-act[hidden], .pw-job-reason[hidden], [data-pw="setup-err"][hidden], [data-pw="setup-note"][hidden], .pw-job-steps[hidden], [data-pw="setup-tail"]:empty { display: none; }
 /* The Card Spine's picker (parts/rules-spine.js): a box a test file, its run time at the end of the line, and the
    total of the files picked, in the warning colour over 120 s. */
 .rules-spine { flex-basis: 100%; display: grid; gap: var(--sp-2); }

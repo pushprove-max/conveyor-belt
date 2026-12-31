@@ -267,18 +267,20 @@
   }
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
   // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text. pad: as sentences'. ref: fileUrl's.
-  function fill(el, s, repoUrl, known, cls, pad, ref) {
+  // output: s is what a command said, so a "[likely]" in it can be part of a name and stays text, not a chip.
+  function fill(el, s, repoUrl, known, cls, pad, ref, output) {
     const paths = known ?? new Set();
-    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, paths, cls, ref));
+    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, paths, cls, ref, output));
     return el;
   }
   // One sentence of sentences() as fill draws it: a span of class `${cls}-line`.
-  function sentenceEl(parts, repoUrl, known, cls, ref) {
+  function sentenceEl(parts, repoUrl, known, cls, ref, output) {
     const paths = known ?? new Set();
     const line = h('span', `${cls}-line`);
     const code = (q) => line.append(codeEl(repoUrl, q, paths, `${cls}-at`, ref).el);
     for (const [i, p] of parts.entries()) {
       if ('code' in p) eachPlace(p.code, code, (q) => line.append(q));
+      else if (output) barePaths(p.text, code, (q) => line.append(q));
       else tagged(p.text, i === 0, (t) => barePaths(t, code, (q) => line.append(q)), (c) => line.append(c));
     }
     return line;

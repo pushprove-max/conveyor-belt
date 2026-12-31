@@ -3144,8 +3144,8 @@ same status follows in a toast.
 Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
 stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. The page
 keeps the token you entered until the `credential` step is done, and you can change it before you retry. If another
-tab already saved the login, **Try again** uses the saved login, not the token in this tab. If you reloaded the page,
-enter the token again.
+tab already saved the login, **Try again** uses the saved login, not the token in this tab, and a notice above the
+steps tells you so. If you reloaded the page, enter the token again.
 To change your answers after a failure, click **Add project** to start again. **Back** returns to the failed job.
 
 When the job finishes (or when `doctor` fails), the finish page shows:
