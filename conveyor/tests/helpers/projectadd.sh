@@ -124,12 +124,14 @@ EOF
   chmod +x "$bin_dir/git" || fail "could not chmod git stub"
 }
 
+# It accepts each token of its token file, and refuses the issue queries whose numbers PA_AZ_REFUSE lists.
 pa_write_azdo_server() { # <script_path>
   cat > "$1" <<'PY'
 import http.server, json, os, sys, urllib.parse
 port_file, tok_file = sys.argv[1], sys.argv[2]
 with open(tok_file, "r", encoding="utf-8") as tf:
-    tok_expected = tf.read().strip()
+    toks = tf.read().split()
+queries = []
 ITEMS = {
     4: {"id": 4, "fields": {"System.Title": "Open ADO", "System.State": "New", "System.WorkItemType": "Issue", "System.Tags": "bug", "System.CreatedBy": {"uniqueName": "owner@example.com"}}, "relations": []},
     9: {"id": 9, "fields": {"System.Title": "Closed ADO", "System.State": "Closed", "System.WorkItemType": "Issue", "System.Tags": "", "System.CreatedBy": {"uniqueName": "owner@example.com"}}, "relations": []},
@@ -142,9 +144,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def _auth_ok(self):
         import base64
         hdr = self.headers.get("Authorization", "")
-        basic = "Basic " + base64.b64encode((":" + tok_expected).encode("utf-8")).decode("ascii")
-        bearer = "Bearer " + tok_expected
-        return hdr in (basic, bearer)
+        return any(hdr in ("Basic " + base64.b64encode((":" + t).encode("utf-8")).decode("ascii"), "Bearer " + t) for t in toks)
     def do_GET(self):
         if not self._auth_ok():
             self._send(401, {"message": "bad auth"}); return
@@ -168,6 +168,9 @@ class H(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
         p = urllib.parse.urlsplit(self.path).path
         if p.endswith("/_apis/wit/wiql"):
+            queries.append(p)
+            if str(len(queries)) in os.environ.get("PA_AZ_REFUSE", "").split():
+                self._send(401, {"message": "query refused"}); return
             q = body.get("query", "")
             # The only open item has never been closed.
             ids = [] if "EVER [System.State]" in q else [4] if "'New'" in q else [4, 9]

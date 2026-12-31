@@ -228,6 +228,16 @@
     }, POLL_MS);
   }
 
+  function drawJob() {
+    const wasDone = rootEl && Boolean(rootEl.querySelector('.onboard-steps li:last-child.onboard-done'));
+    if (W.step === 5 && isWizardView() && isAdmin() && rootEl && pf.patchSetup(rootEl)) {
+      lastFinishCanOpen = finishCanOpenNow();
+      if (isJobDone() !== wasDone) syncStepNav();
+      return;
+    }
+    render();
+  }
+
   function pollJob(gen = pollGen) {
     if (pollInFlight || !W.jobId || !isAdmin() || !isWizardView()) return;
     pollInFlight = true;
@@ -238,7 +248,7 @@
         if (!r.ok) {
           if (r.status === 404) W.job = { id: W.jobId, state: 'missing' };
           W.jobError = r.data.error || `Could not read job status (HTTP ${r.status}).`;
-          render();
+          drawJob();
           if (isWizardView() && isAdmin() && shouldPollJob(W.job) && ![401, 403, 404].includes(r.status)) {
             schedulePoll(gen);
           } else {
@@ -248,7 +258,8 @@
         }
         W.jobError = null;
         W.job = r.data;
-        render();
+        if (!ps.credentialPending(W.job)) W.retryToken = '';
+        drawJob();
         if (shouldPollJob(W.job) && isWizardView()) schedulePoll(gen);
         else stopPolling();
       })
@@ -256,7 +267,7 @@
         if (gen !== pollGen) return;
         pollInFlight = false;
         W.jobError = 'Could not reach the Board server for job progress.';
-        render();
+        drawJob();
         if (isWizardView() && isAdmin() && shouldPollJob(W.job)) schedulePoll(gen);
       });
   }
@@ -427,9 +438,10 @@
     W.starting = true; W.startError = null;
     const fb = pwFb(btn, 'pw:start', 'Starting', 'Started');
     render();
+    const payload = ps.buildStartPayload(W, st, trackerForm());
     apiCall('/api/projects/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(ps.buildStartPayload(W, st, trackerForm())),
+      body: JSON.stringify(payload),
     }).then((r) => {
       W.starting = false;
       if (!r.ok) {
@@ -448,6 +460,8 @@
       st.tokenDraft = '';
       clearState('pw:start');
       W.jobId = id; W.job = job; W.step = 5; W.maxStep = 5;
+      // The job does not store the token: this page keeps it for Try again until the job saved the login (pollJob).
+      W.retryToken = payload.token || '';
       setUrlJob(id);
       fb?.ok({ doneText: 'Started' });
       render();
@@ -479,7 +493,6 @@
         render();
         return;
       }
-      W.retryToken = '';
       if (W.job) W.job.state = 'running';
       fb?.ok({ doneText: 'Started' });
       render();
@@ -845,7 +858,7 @@
     const urlJob = paramOf('job');
     if (urlJob && urlJob !== W.jobId) {
       if (W.step < 5 && !W.jobId) draftPos = { step: W.step, maxStep: W.maxStep };
-      W.jobId = urlJob; W.step = 5; W.maxStep = 5; W.job = null; W.jobError = null;
+      W.jobId = urlJob; W.step = 5; W.maxStep = 5; W.job = null; W.jobError = null; W.retryToken = '';
       startPolling();
       return;
     }

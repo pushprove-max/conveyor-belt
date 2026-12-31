@@ -3,7 +3,7 @@
 // its entry buttons in the project picker (parts/ct-shell.js) and Rules (panels/machine.js), and
 // shared tracker form reuse (parts/rules-tracker.js).
 import assert from 'node:assert/strict';
-import { cases, css, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
+import { cases, css, cssAt, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -65,10 +65,18 @@ const sampleInspect = (overrides = {}) => ({
 function wiz(w) { return $(w, '#project-wizard'); }
 
 async function bootWizard(opts = {}) {
-  const { query = '?tab=rules&view=add-project', role = 'admin', handlers = {}, sessionData = null } = opts;
+  const { query = '?tab=rules&view=add-project', role = 'admin', handlers = {}, sessionData = null, width } = opts;
   const user = role === 'admin' ? 'alice' : 'bob';
-  const before = `window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: ${JSON.stringify(user)}, role: ${JSON.stringify(role)} }) };`;
-  const w = v2({ query, before });
+  // w.pageWrites: each request but a GET that the page sends from its first script on. Those that mockFetch answers
+  // itself are in calls.
+  const before = `window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: ${JSON.stringify(user)}, role: ${JSON.stringify(role)} }) };
+    window.pageWrites = [];
+    { const send = window.fetch; window.fetch = (url, opts) => {
+      const method = (opts?.method || 'GET').toUpperCase();
+      if (method !== 'GET') window.pageWrites.push(method + ' ' + url);
+      return send(url, opts);
+    }; }`;
+  const w = v2({ query, before, width });
   if (sessionData) {
     Object.entries(sessionData).forEach(([k, v]) => w.sessionStorage.setItem(k, v));
   }
@@ -1505,4 +1513,220 @@ test('wizard tracker input clears failed Test connection button back to Test con
   await settle();
   assert.equal(act(wiz(w), 'tracker-test').textContent, 'Test connection');
   assert.equal(act(wiz(w), 'tracker-test').parentElement.querySelector('.af-why'), null);
+});
+
+// Bug caught: projectadd.sh mirrors failure reason into lastLine, so the wizard showed the refusal twice;
+// compatibility refusals also offered no way to the update dialog, or the button started an update by itself.
+test('failed setup step shows refusal once and compatibility refusal offers one Update Conveyor button', async () => {
+  const compatMsg = "the machine's Conveyor runs commit e5ac78b, which cannot start a loop on commit 39458ca: update Conveyor first (run conveyor.sh install-service in the checkout of a project this machine already serves, or use Update Conveyor on the Board)";
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-compat',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-compat',
+        state: 'failed',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [
+          { name: 'check', state: 'failed', lastLine: compatMsg, reason: compatMsg },
+          { name: 'credential', state: 'waiting', lastLine: '', reason: null },
+        ],
+      }),
+    },
+  });
+
+  const checkStep = wiz(w).querySelector('.pw-job-step[data-step="check"]');
+  assert.ok(checkStep.querySelector('.pw-job-out').disabled, 'duplicated failure reason leaves output row reserved and empty');
+  assert.equal(checkStep.querySelector('.pw-job-reason').textContent, compatMsg);
+  assert.equal(wiz(w).textContent.split(compatMsg).length - 1, 1, 'compatibility refusal reason must appear exactly once');
+
+  const updateBtns = wiz(w).querySelectorAll('[data-act="pw-update-conveyor"]');
+  assert.equal(updateBtns.length, 1, 'must offer exactly one Update Conveyor button');
+  updateBtns[0].focus();
+  updateBtns[0].click();
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  assert.ok(modal && !modal.hidden, 'Update Conveyor must open the update dialog');
+  assert.equal(modal.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Overview & Status');
+  assert.deepEqual([...w.pageWrites, ...calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)], [],
+    'neither the first draw of the refusal nor the dialog may start an update, a restart or a retry');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(modal.hidden, true);
+  assert.equal(w.document.activeElement, updateBtns[0], 'closing the dialog returns to the button');
+});
+
+// Bug caught: the wizard forgot a new token when setup started, or after one retry, so Try again sent none while the
+// login was still not saved, and project_retry refused it. After the login is saved, the page must drop the token.
+test('Try again sends the new token until the credential step is done, and never to another job', async () => {
+  const tok = 'tok-start-77';
+  let steps = [['check', 'failed'], ['credential', 'waiting'], ['setup', 'waiting']];
+  const { w, calls } = await bootWizard({
+    handlers: {
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-tok', state: 'running' }),
+      'POST /api/projects/retry': () => jsonRes(202, { id: 'job-tok', state: 'running' }),
+      'GET /api/projects/job': (u) => jsonRes(200, {
+        id: new URL(u, 'https://example.com').searchParams.get('id'), state: 'failed', name: 'demo', targetDir: '/repos/demo',
+        steps: steps.map(([name, state]) => ({ name, state, lastLine: '', reason: state === 'failed' ? 'stopped' : null })),
+      }),
+    },
+  });
+  const type = (name, value) => {
+    const el = act(wiz(w), name);
+    el.value = value;
+    el.dispatchEvent(new w.Event('input'));
+  };
+  await toTrackerStep(w);
+  act(wiz(w), 'tracker-auth-new').click();
+  await settle();
+  type('tracker-token-input', tok);
+  act(wiz(w), 'pw-next').click();
+  type('pw-q-owner', 'team-a');
+  act(wiz(w), 'pw-next').click();
+  act(wiz(w), 'pw-start').click();
+  await settle(); await settle();
+
+  const retries = () => calls.filter((c) => c.url === '/api/projects/retry');
+  const retry = async () => {
+    const before = retries().length;
+    advance(w, 3000);  // the button shows Started for 2.5 s and takes no click
+    act(wiz(w), 'pw-retry').click();
+    await settle(); await settle();
+    assert.equal(retries().length, before + 1);
+    return retries().at(-1).body;
+  };
+  assert.equal(act(wiz(w), 'pw-retry-token').value, tok);
+  assert.deepEqual(await retry(), { id: 'job-tok', token: tok });
+  steps = [['check', 'done'], ['credential', 'done'], ['setup', 'failed']];
+  assert.deepEqual(await retry(), { id: 'job-tok', token: tok }, 'the check failed again, so the login is still not saved');
+  assert.deepEqual(await retry(), { id: 'job-tok' }, 'the login is saved');
+
+  steps = [['check', 'failed'], ['credential', 'waiting'], ['setup', 'waiting']];
+  await retry();
+  type('pw-retry-token', tok);
+  w.history.pushState(null, '', '?tab=rules&view=add-project&job=job-other');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  assert.deepEqual(await retry(), { id: 'job-other' });
+});
+
+// Bug caught: the finish summary printed the failed Verify project step's reason again below the steps.
+[
+  ['a stopped worker', { reason: 'worker stopped before job finished' }, 'worker stopped before job finished'],
+  ['a doctor fault', {
+    reason: 'missing: gh signed in; fix: run conveyor login gh', faults: [{ issue: 'gh signed in', fix: 'run conveyor login gh' }],
+  }, 'gh signed in'],
+].forEach(([what, doctor, said]) => test(`finish page does not repeat the reason of a Verify project step failed by ${what}`, async () => {
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-verify',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-verify', state: 'failed', name: 'demo', targetDir: '/repos/demo',
+        steps: [{ name: 'doctor', state: 'failed', lastLine: doctor.reason, ...doctor }],
+      }),
+    },
+  });
+  assert.match(wiz(w).textContent, /demo is not ready to build/);
+  assert.equal(wiz(w).querySelector('.pw-job-reason').textContent, doctor.reason);
+  assert.equal(wiz(w).textContent.split(said).length - 1, 1);
+}));
+
+// Bug caught: pollJob rebuilt the whole wizard DOM on every tick, dropping focus and the open tip, resizing steps on
+// 5-to-200-char lines, and stretching state chips across the full grid column. jsdom lays nothing out, so the height
+// is checked by its causes: a poll writes only to the output row, and the row's CSS gives it one fixed height.
+test('running polls write only the changed output row, keep focus and the open tip, and keep chips content-width', async () => {
+  const shortLine = '12345';
+  const longLine = 'x'.repeat(200);
+  let line = shortLine;
+  let cloneState = 'running';
+  let polls = 0;
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-live',
+    width: 390,
+    handlers: {
+      'GET /api/projects/job': () => {
+        polls += 1;
+        return jsonRes(200, {
+          id: 'job-live',
+          state: 'running',
+          name: 'demo',
+          targetDir: '/repos/demo',
+          steps: [
+            { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+            { name: 'clone', state: cloneState, lastLine: line, reason: null },
+            { name: 'setup', state: 'waiting', lastLine: '', reason: null },
+          ],
+        });
+      },
+    },
+  });
+
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+
+  const [, runRow, waitRow] = wiz(w).querySelectorAll('.pw-job-out');
+  assert.equal(waitRow.disabled, true, 'a step with no output keeps its row');
+  for (const row of [runRow, waitRow]) {
+    const st = w.getComputedStyle(row);
+    assert.deepEqual([st.height, st.overflow, st.textOverflow, st.whiteSpace], ['24px', 'hidden', 'ellipsis', 'nowrap']);
+  }
+  const chips = Array.from(wiz(w).querySelectorAll('.pw-job-head > .chip'));
+  assert.deepEqual(chips.map((c) => [c.textContent, w.getComputedStyle(c).width]),
+    [['done', 'fit-content'], ['running', 'fit-content'], ['waiting', 'fit-content']]);
+
+  // A tap opens the Board's shared tip with the whole line.
+  runRow.focus();
+  runRow.click();
+  const tip = w.document.getElementById('tip');
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.textContent, shortLine);
+
+  const writes = [];
+  const seen = new w.MutationObserver((list) => writes.push(...list));
+  seen.observe(wiz(w), { attributes: true, childList: true, characterData: true, subtree: true });
+  const poll = async () => {
+    const before = polls;
+    advance(w, 2000);
+    await settle(); await settle();
+    assert.equal(polls, before + 1);
+    return writes.splice(0).map((m) => (m.target === runRow ? 'running row' : m.target.outerHTML));
+  };
+  assert.deepEqual(await poll(), [], 'a poll with nothing new must write nothing');
+
+  line = longLine;
+  assert.deepEqual([...new Set(await poll())], ['running row'], 'a new line must write only to its own row');
+  assert.equal(runRow.textContent, longLine);
+  assert.equal(runRow.title, longLine);
+  assert.equal(w.document.activeElement, runRow, 'focus on the output row must survive the poll');
+  assert.equal(tip.hidden, false, 'the open tip must stay open across the poll');
+  assert.equal(tip.textContent, longLine);
+  seen.disconnect();
+
+  // projectadd.sh prints the folder as it is, and a folder's name can have backticks.
+  line = 'cloned into /repos/`demo`';
+  await poll();
+  for (const el of [runRow, tip]) {
+    assert.equal(el.textContent, 'cloned into /repos/demo');
+    assert.equal(el.querySelector('code').textContent, 'demo');
+  }
+  assert.doesNotMatch(runRow.title + runRow.getAttribute('aria-label'), /`/);
+
+  // A selection stays through a poll that writes the text at one of its ends, in the direction it was made.
+  const sel = w.getSelection();
+  const chip = runRow.parentElement.querySelector('.chip');
+  const nameText = runRow.parentElement.querySelector('.pw-job-name').firstChild;
+  const chipText = () => chip.querySelector('span').firstChild;
+  sel.setBaseAndExtent(nameText, 5, chipText(), 2);
+  cloneState = 'done';
+  await poll();
+  assert.equal(chip.textContent, 'done');
+  assert.deepEqual([sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset], [nameText, 5, chipText(), 2]);
+
+  // A whole selected word whose new text is shorter: the new word is selected.
+  cloneState = 'running';
+  await poll();
+  sel.setBaseAndExtent(chipText(), 0, chipText(), 'running'.length);
+  cloneState = 'done';
+  await poll();
+  assert.equal(sel.toString(), 'done');
 });

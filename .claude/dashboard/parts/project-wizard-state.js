@@ -451,6 +451,12 @@
     return job && Array.isArray(job.steps) ? job.steps.find((s) => s && s.name === name) || null : null;
   }
 
+  // The job has a login step that did not finish yet: a retry can still need the token.
+  function credentialPending(job) {
+    const cred = stepByName(job, 'credential');
+    return Boolean(cred && cred.state !== 'done');
+  }
+
   function heldCountOf(job) {
     const doc = stepByName(job, 'doctor');
     if (doc && Number.isInteger(doc.heldCount) && doc.heldCount >= 0) return doc.heldCount;
@@ -537,6 +543,7 @@
     usesAuthPayload,
     trackerSummary,
     heldCountOf,
+    credentialPending,
     showFinishPage,
     isPendingRegistration,
     canOpenFinishLinks,

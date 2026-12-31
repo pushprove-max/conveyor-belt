@@ -260,33 +260,38 @@ _pa_running_job_msg() {
   fi
 }
 
-_pa_claim_and_spawn() { # <job_id> <has_tok:0|1> <next_state_json> [prev_state_json]
-  local id=$1 has_tok=$2 next_st=$3 prev_st=${4:-} sfd rc=0
+# Runs <function> <lock fd> <args...> under the lock that starts a worker, with no job running. Returns its exit code.
+_pa_with_start_lock() { # <function> [args...]
+  local fn=$1 sfd rc=0
+  shift
   mkdir -p "$PA_DIR" && chmod 700 "$PA_DIR" || return 1
   exec {sfd}>>"$PA_START_LOCK" || return 1
-  flock -w 15 "$sfd" || { exec {sfd}>&-; echo "conveyor: project: could not lock $PA_START_LOCK" >&2; return 1; }
-  if ! ( flock -n 9 ) 9>>"$PA_LOCK"; then
+  if ! flock -w 15 "$sfd"; then
+    echo "conveyor: project: could not lock $PA_START_LOCK" >&2
+    rc=1
+  elif ! ( flock -n 9 ) 9>>"$PA_LOCK"; then
     _pa_running_job_msg
-    exec {sfd}>&-
-    return 1
+    rc=1
+  else
+    "$fn" "$sfd" "$@" || rc=$?
   fi
-  if ! _pa_state_write "$id" "$next_st"; then
-    exec {sfd}>&-
-    return 1
-  fi
+  exec {sfd}>&-
+  return "$rc"
+}
+
+_pa_claim_and_spawn() { # <start_lock_fd> <job_id> <has_tok:0|1> <next_state_json> [prev_state_json], under the start lock
+  local sfd=$1 id=$2 has_tok=$3 next_st=$4 prev_st=${5:-}
+  _pa_state_write "$id" "$next_st" || return 1
   printf '%s\n' "$id" > "$PA_ACTIVE.new" && chmod 600 "$PA_ACTIVE.new" && mv -f "$PA_ACTIVE.new" "$PA_ACTIVE" || {
     rm -f "$PA_ACTIVE.new"
     [ -z "$prev_st" ] || _pa_state_write "$id" "$prev_st" || :
-    exec {sfd}>&-
     return 1
   }
   if ! _pa_spawn_worker "$id" "$has_tok" "$sfd"; then
     [ "$(cat "$PA_ACTIVE" 2>/dev/null || :)" != "$id" ] || rm -f "$PA_ACTIVE"
     [ -z "$prev_st" ] || _pa_state_write "$id" "$prev_st" || :
-    rc=1
+    return 1
   fi
-  exec {sfd}>&-
-  return "$rc"
 }
 
 _pa_check_host_name() { # <name> <target_dir>
@@ -732,7 +737,7 @@ _pa_enqueue_job() { # <spec_json> <has_tok:0|1>
   job=$(_pa_job_path "$id")
   init=$(_pa_initial_state "$id" "$spec") || { PA_TOKEN=''; return 1; }
   (umask 077 && printf '%s\n' "$spec" > "$job") || { PA_TOKEN=''; return 1; }
-  if ! _pa_claim_and_spawn "$id" "$has_tok" "$init"; then
+  if ! _pa_with_start_lock _pa_claim_and_spawn "$id" "$has_tok" "$init"; then
     rm -f "$job" "$(_pa_state_path "$id")" "$(_pa_log_path "$id")"
     PA_TOKEN=''
     return 1
@@ -847,7 +852,7 @@ project_status() { # <job id> --json
 }
 
 project_retry() { # <job id> [--token-stdin]
-  local id='' tok_stdin=0 has_tok=0 state='' job='' spec='' prev='' jst='' cred_st='' method='' home='' cur=''
+  local id='' tok_stdin=0 job='' spec='' method='' rc=0
   while [ $# -gt 0 ]; do
     case $1 in
       --token-stdin) [ "$tok_stdin" = 0 ] || { echo "conveyor: project: --token-stdin may be given only once" >&2; return 2; }; tok_stdin=1; shift ;;
@@ -857,44 +862,46 @@ project_retry() { # <job id> [--token-stdin]
   done
   [ -n "$id" ] || { echo "usage: conveyor.sh project retry <job id> [--token-stdin]" >&2; return 2; }
   _pa_valid_id "$id" || return 2
-  state=$(_pa_state_path "$id")
   job=$(_pa_job_path "$id")
-  [ -r "$state" ] && [ -r "$job" ] || { echo "conveyor: project job $id not found" >&2; return 1; }
-  if ! ( flock -n 9 ) 9>>"$PA_LOCK"; then
-    _pa_running_job_msg
-    return 1
-  fi
-  prev=$(<"$state") || return 1
+  [ -r "$(_pa_state_path "$id")" ] && [ -r "$job" ] || { echo "conveyor: project job $id not found" >&2; return 1; }
   spec=$(<"$job") || return 1
-  jst=$(jq -r '.state // ""' <<<"$prev") || return 1
-  [ "$jst" != "done" ] || { echo "conveyor: project job $id already finished" >&2; return 1; }
-  cred_st=$(jq -r '.steps[] | select(.name == "credential") | .state' <<<"$prev") || cred_st=''
-  method=$(jq -r '.authRef.method // ""' <<<"$spec") || method=''
+  method=$(jq -r '.authRef.method // ""' <<<"$spec") || return 1
   PA_TOKEN=''
   if [ "$tok_stdin" = 1 ]; then
     [ "$method" = token ] || { echo "conveyor: project: --token-stdin is only valid when authRef.method is 'token'" >&2; return 2; }
     _pa_read_token_stdin
     [ -n "$PA_TOKEN" ] || { echo "conveyor: project: empty token on stdin" >&2; return 2; }
-    has_tok=1
-  elif [ "$cred_st" != "done" ] && [ "$method" = token ]; then
+  fi
+  _pa_with_start_lock _pa_retry_locked "$id" "$tok_stdin" "$spec" "$method" || rc=$?
+  PA_TOKEN=''
+  [ "$rc" = 0 ] || return "$rc"
+  printf '%s\n' "$id"
+}
+
+# Reads the job's steps under the start lock: another retry can save a login and stop while this one waits for the lock.
+_pa_retry_locked() { # <start_lock_fd> <job_id> <has_tok:0|1> <spec_json> <auth_method>
+  local sfd=$1 id=$2 has_tok=$3 spec=$4 method=$5 prev='' jst='' cred_st='' home='' cur=''
+  prev=$(<"$(_pa_state_path "$id")") || return 1
+  jst=$(jq -r '.state // ""' <<<"$prev") || return 1
+  [ "$jst" != "done" ] || { echo "conveyor: project job $id already finished" >&2; return 1; }
+  cred_st=$(jq -r '.steps[] | select(.name == "credential") | .state' <<<"$prev") || return 1
+  if [ "$has_tok" = 1 ] && [ "$cred_st" = "done" ]; then
+    echo "conveyor: project job $id has saved its login already: the retry uses that login, not the token on stdin" >&2
+    PA_TOKEN='' has_tok=0
+  elif [ "$has_tok" = 0 ] && [ "$cred_st" != "done" ] && [ "$method" = token ]; then
     if ! _pa_saved_token_matches "$spec"; then
       echo "conveyor: project: credential was not saved yet; pass --token-stdin to retry job $id" >&2
       return 2
     fi
   fi
-  home=$(jq -r '.home // ""' <<<"$spec") || { PA_TOKEN=''; return 1; }
-  cur=$(jq -c --arg ua "$(_pa_now_utc)" --argjson redo_cred "$has_tok" --arg home "$home" '
+  home=$(jq -r '.home // ""' <<<"$spec") || return 1
+  cur=$(jq -c --arg ua "$(_pa_now_utc)" --arg home "$home" '
     ($home == "github" and ((.repositoryState // "") != "created" or (.repositoryId // "") == "") and any(.steps[]; .name == "push" and .state != "done")) as $redo_repo
     | .state = "running" | .workerPid = null | .workerStarted = null | .completedAt = null | .updatedAt = $ua
     | .steps |= map(
-        if .state == "done" and ($redo_cred == 0 or .name != "credential") and (($redo_repo | not) or .name != "repository") then .
+        if .state == "done" and (($redo_repo | not) or .name != "repository") then .
         else {name: .name, state: "waiting", lastLine: .lastLine, reason: null}
         end)
-  ' <<<"$prev") || { PA_TOKEN=''; return 1; }
-  if ! _pa_claim_and_spawn "$id" "$has_tok" "$cur" "$prev"; then
-    PA_TOKEN=''
-    return 1
-  fi
-  PA_TOKEN=''
-  printf '%s\n' "$id"
+  ' <<<"$prev") || return 1
+  _pa_claim_and_spawn "$sfd" "$id" "$has_tok" "$cur" "$prev"
 }

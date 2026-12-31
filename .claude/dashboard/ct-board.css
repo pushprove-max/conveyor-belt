@@ -544,8 +544,22 @@ dialog.rules-wf-modal::backdrop { background: var(--modal-scrim); }
 .pw-folder-footer { padding: 12px 16px; border-top: 1px solid var(--border); max-height: 40vh; overflow: auto; }
 .pw-warnings { display: grid; gap: var(--sp-2); }
 .pw-inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
-.pw-job-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
-.pw-job-step { display: grid; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.pw-job-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); overflow-anchor: none; }
+.pw-job-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); min-width: 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.pw-job-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.pw-job-head > .chip { flex: 0 0 auto; width: fit-content; max-width: max-content; }
+.pw-job-name { min-width: 0; overflow-wrap: anywhere; }
+.pw-job-out {
+  appearance: none; background: transparent; border: 0; padding: 0; margin: 0; text-align: left;
+  display: block; width: 100%; min-width: 0; height: 1.5rem; line-height: 1.5rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box;
+  font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); cursor: pointer;
+}
+.pw-job-out:disabled { cursor: default; }
+.pw-job-out:not(:disabled):hover, .pw-job-out:not(:disabled):focus-visible { color: var(--text); }
+.pw-job-reason { margin: 0; overflow-wrap: anywhere; }
+.pw-job-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.pw-job-act[hidden], .pw-job-reason[hidden], [data-pw="setup-err"][hidden], .pw-job-steps[hidden], [data-pw="setup-tail"]:empty { display: none; }
 /* The Card Spine's picker (parts/rules-spine.js): a box a test file, its run time at the end of the line, and the
    total of the files picked, in the warning colour over 120 s. */
 .rules-spine { flex-basis: 100%; display: grid; gap: var(--sp-2); }

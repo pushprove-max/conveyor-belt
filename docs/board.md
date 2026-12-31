@@ -3116,7 +3116,11 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
    token authentication, enter the token again here. Click **Set up project** to start the background job.
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
-   its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
+   its state (`waiting`, `running`, `done`, or `failed`), its last line of output on one row, and the full reason if
+   it failed. Tap the row, or point at it, to read the whole line. If a step fails because the machine's service or
+   the Board runs a Conveyor commit that cannot serve the project, click **Update Conveyor** under the reason. This
+   opens the Conveyor Update modal. If the reason tells you to stop the service first, follow the reason. Setup never
+   starts an update. After the update, click **Try again** to continue from that step.
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
@@ -3138,15 +3142,18 @@ entered values and changes the button to **Try again** with the reason beside it
 same status follows in a toast.
 
 Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
-stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. If the
-`credential` step is not done, you can enter a token again before retrying.
+stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. The page
+keeps the token you entered until the `credential` step is done, and you can change it before you retry. If another
+tab already saved the login, **Try again** uses the saved login, not the token in this tab. If you reloaded the page,
+enter the token again.
 To change your answers after a failure, click **Add project** to start again. **Back** returns to the failed job.
 
 When the job finishes (or when `doctor` fails), the finish page shows:
 
 - The project name, folder, repository, and tracker.
 - Each fault that `doctor` found with its fix, plus a banner saying the project is not ready to build (non-failing
-  `CLAUDE.md` and `AGENTS.md` notes are excluded). When there are no faults, no warning banner shows.
+  `CLAUDE.md` and `AGENTS.md` notes are excluded). A fault that the failed step already shows as its reason is not
+  repeated here. When there are no faults, no warning banner shows.
 - The notice "The project's own commands were not run." when the project had runnable commands before setup and they were
   not approved.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.

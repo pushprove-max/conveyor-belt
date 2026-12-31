@@ -513,70 +513,67 @@ EOF
     || fail "F1: worker did not finish after SIGHUP on starter group: $PA_ST"
 }
 
-# Bug caught: F4 project retry --token-stdin silently dropped a new token when credential was already done.
+# Bug caught: a retry with an old token reset a finished credential step and saved that token over the valid one that
+# another retry had saved. One that read the steps before the start lock ran the credential step again and failed there.
 t_projectaddretrytoken() {
   local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
-  local old_tok='pa_old_revoked_111' new_tok='pa_new_valid_222' ans id rc
+  local old_tok='pa_old_stale_111' new_tok='pa_new_valid_222' ans id rc late='' enter release
   local other store=$XDG_CONFIG_HOME/conveyor/tracker-auth.json
-  trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
-  pa2_azdo_setup "$base" "$old_tok"
+  trap 'pa_stop_pid "${late:-}"; pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  # The first issue query is the check step's; the next two are the setup step's, which fails in two retries.
+  PA_AZ_REFUSE='2 3' pa2_azdo_setup "$base" "$old_tok $new_tok"
   ans=$T/$CASE/answers.json
-  cat > "$T/$CASE/azrot.py" <<'PY'
-import base64, http.server, json, sys, urllib.parse
-port_file, old_tok, new_tok = sys.argv[1], sys.argv[2], sys.argv[3]
-hits = {"proj": 0, "wiql": 0}
-class H(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *a): return
-    def _send(self, code, data):
-        raw = json.dumps(data).encode("utf-8")
-        self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
-    def _tok_ok(self, tok):
-        hdr = self.headers.get("Authorization", "")
-        return hdr in ("Basic " + base64.b64encode((":" + tok).encode()).decode(), "Bearer " + tok)
-    def do_GET(self):
-        p = urllib.parse.urlsplit(self.path).path
-        if p.endswith("/_apis/projects/myproj/teams"): self._send(200, {"value": []})
-        elif p.endswith("/_apis/projects/myproj"):
-            hits["proj"] += 1
-            if (hits["proj"] == 1 and self._tok_ok(old_tok)) or self._tok_ok(new_tok):
-                self._send(200, {"name": "myproj", "visibility": "private"})
-            else:
-                self._send(401, {"message": "token revoked"})
-        elif p.endswith("/_apis/wit/workitemtypes/Issue/states"): self._send(200, {"value": [{"name": "New"}, {"name": "Active"}, {"name": "Closed"}, {"name": "Removed"}]})
-        elif p.endswith("/_apis/wit/tags"): self._send(200, {"value": []})
-        else: self._send(404, {"message": p})
-    def do_POST(self):
-        p = urllib.parse.urlsplit(self.path).path
-        if p.endswith("/_apis/wit/wiql"):
-            hits["wiql"] += 1
-            if (hits["wiql"] == 1 and self._tok_ok(old_tok)) or self._tok_ok(new_tok):
-                self._send(200, {"workItems": []})
-            else:
-                self._send(401, {"message": "token revoked"})
-        elif self._tok_ok(new_tok): self._send(200, {"value": []})
-        else: self._send(401, {"message": "token revoked"})
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-with open(port_file, "w", encoding="utf-8") as f: f.write(str(srv.server_address[1]) + "\n")
-srv.serve_forever()
-PY
-  pa_stop_pid "$PA_SRV_PID"; PA_SRV_PID=''
-  rm -f "$T/$CASE/az.fifo" && mkfifo "$T/$CASE/az.fifo"
-  python3 "$T/$CASE/azrot.py" "$T/$CASE/az.fifo" "$old_tok" "$new_tok" </dev/null >/dev/null 2>&1 &
-  PA_SRV_PID=$!; PA_SRV_PORT=$(cat "$T/$CASE/az.fifo"); rm -f "$T/$CASE/az.fifo"
+  printf '%s\n' "$old_tok" | bash "$X" tracker auth set unrelated --type azure-devops --method token \
+    --host "http://127.0.0.1:$PA_SRV_PORT" --org acme --token-stdin >/dev/null || fail "save unrelated login"
   jq -n --arg h "http://127.0.0.1:$PA_SRV_PORT" '{
     setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
     tracker: {type:"azure-devops",host:$h,org:"acme",project:"myproj"},
     authRef: {ref:"ado-rot",type:"azure-devops",method:"token",host:$h,org:"acme"}
   }' > "$ans"
+  printf 'dirty\n' >> "$S/CLAUDE.md"
   id=$(printf '%s\n' "$old_tok" | PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans" --token-stdin); rc=$?
-  [ "$rc" = 0 ] || fail "F4: job did not start: rc=$rc id=$id"
+  [ "$rc" = 0 ] || fail "job did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "credential") | .state == "done") and (.steps[] | select(.name == "setup") | .state == "failed")' <<<"$PA_ST" >/dev/null \
-    || fail "F4: expected setup failure after credential done: $PA_ST"
+  jq -e '.state == "failed" and any(.steps[]; .name == "credential" and .state == "waiting")' <<<"$PA_ST" >/dev/null \
+    || fail "expected a check failure with the credential step waiting: $PA_ST"
+  git -C "$S" checkout -- CLAUDE.md
+
+  # The late retry has the old token. It stops where it asks for the start lock, until the other retry has ended.
+  enter=$T/$CASE/late.enter; release=$T/$CASE/late.rel
+  mkdir "$T/$CASE/late" && mkfifo "$enter" "$release" || fail "could not create the late retry's barrier"
+  # stub: the real flock, but the late retry's wait for the start lock (-w 15) first stops on the barrier, one time.
+  cat > "$T/$CASE/late/flock" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "-w 15" ] && [ -p ${enter@Q} ]; then
+  echo entered > ${enter@Q}; read -r _ < ${release@Q}; rm -f ${enter@Q}
+fi
+exec $(type -P flock) "\$@"
+EOF
+  chmod +x "$T/$CASE/late/flock" || fail "could not chmod the flock stub"
+  printf '%s\n' "$old_tok" > "$T/$CASE/late.tok"
+  PATH="$T/$CASE/late:$PA_BIN:$PATH" bash "$X" project retry "$id" --token-stdin \
+    < "$T/$CASE/late.tok" > "$T/$CASE/late.out" 2>&1 &
+  late=$!
+  read -r -t "$(loadlimit 60)" _ <> "$enter" || fail "the late retry did not ask for the start lock: $(cat "$T/$CASE/late.out")"
+  printf '%s\n' "$new_tok" | PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --token-stdin >/dev/null \
+    || fail "a waiting credential step refused the token"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and any(.steps[]; .name == "credential" and .state == "done")
+    and any(.steps[]; .name == "setup" and .state == "failed")' <<<"$PA_ST" >/dev/null \
+    || fail "expected setup failure after credential done: $PA_ST"
+  jq -e --arg old "$old_tok" --arg new "$new_tok" '.refs["ado-rot"].token == $new and .refs.unrelated.token == $old' \
+    "$store" >/dev/null || fail "a retry with a waiting credential step must save its token to its own login only"
+
+  # A tab that saw the credential step as waiting sends the old token after the other retry ended.
+  printf '%s\n' "$old_tok" | PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --token-stdin >/dev/null 2>&1 \
+    || fail "a retry with an old token did not start"
+  pa_wait_terminal "$id"
+  jq -e --arg new "$new_tok" '.refs["ado-rot"].token == $new' "$store" >/dev/null \
+    || fail "an old token that came in last replaced the valid one"
 
   # A second project could overwrite the first login even before setup ran.
   jq --arg dir "$T/$CASE/second" '.targetDir = $dir' "$ans" > "$T/$CASE/second.json" || fail "second answers"
-  other=$(printf '%s\n' "$new_tok" | PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" \
+  other=$(printf '%s\n' "$old_tok" | PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" \
     --answers "$T/$CASE/second.json" --token-stdin) || fail "second project did not start"
   # Only the worker's terminal state shows which step stopped the second project.
   pa_wait_terminal "$other"
@@ -584,17 +581,18 @@ PY
     and (.reason | contains("a login named ado-rot exists already")))
     and any(.steps[]; .name == "setup" and .state == "waiting")' <<<"$PA_ST" >/dev/null \
     || fail "duplicate login did not stop before setup: $PA_ST"
-  jq -e --arg old "$old_tok" '.refs["ado-rot"].token == $old' "$store" >/dev/null || fail "first login changed"
+  jq -e --arg new "$new_tok" '.refs["ado-rot"].token == $new' "$store" >/dev/null || fail "first login changed"
 
-  printf '%s\n' "$old_tok" | bash "$X" tracker auth set unrelated --type azure-devops --method token \
-    --host "http://127.0.0.1:$PA_SRV_PORT" --org acme --token-stdin >/dev/null || fail "save unrelated login"
-  printf '%s\n' "$new_tok" | PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --token-stdin >/dev/null || fail "F4: retry --token-stdin failed"
+  echo go > "$release"
+  wait "$late" || fail "the late retry did not start: $(cat "$T/$CASE/late.out")"
+  late=''
   pa_wait_terminal "$id"
+  jq -e --arg new "$new_tok" '.refs["ado-rot"].token == $new' "$store" >/dev/null \
+    || fail "the late retry saved its old token over the valid one"
   jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
-    || fail "F4: retry --token-stdin did not save new token and finish: $PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
-  jq -e --arg old "$old_tok" --arg new "$new_tok" \
-    '.refs["ado-rot"].token == $new and .refs.unrelated.token == $old' "$store" >/dev/null \
-    || fail "retry must replace only its own login"
+    || fail "the late retry did not finish with the saved login: $PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
+  grep -qF "uses that login, not the token on stdin" "$T/$CASE/late.out" \
+    || fail "the late retry did not say that its token was not used: $(cat "$T/$CASE/late.out")"
   pa_assert_no_token_leak "$old_tok"
   pa_assert_no_token_leak "$new_tok"
 }
