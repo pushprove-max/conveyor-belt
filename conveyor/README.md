@@ -467,7 +467,7 @@ Each picked line shows how long the server took to answer in seconds (`serverSec
 of 0.25 means 250 milliseconds. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The loop counts the pick as failed, and the next check picks again. The loop's log shows
-`conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
+`conveyor: pick ran out of time`. A snapshot that holds new issues waits for the lock for 10 seconds at most, and the log shows
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
@@ -4327,8 +4327,8 @@ time it is printed: it is true while the process that `loop.json` names runs. So
 record line, the control record, a card's answer, the pack, the test map or the release run's record changes,
 one reader builds a new snapshot and puts it in place whole. Other readers get the last snapshot at once.
 While the live feed builds a snapshot, it can still show new card steps and a pause at once.
-After each build, even one that fails, Conveyor waits three times the build time, at least 5 seconds and at most
-5 minutes. The live feed asks for one more build if an input changed during the build or the wait.
+After each build, even one that fails, Conveyor waits three times the build time, at least 5 seconds, so that the
+build and the wait together take at most 200 seconds. The live feed asks for one more build if an input changed during the build or the wait.
 When a new snapshot appears, the feed reads it. A live record or a new issue read time alone does not start
 another build. When the snapshot is over 30 seconds old, Conveyor checks the issue lists and other card files.
 While no card runs and nothing changes, it can keep the snapshot for up to 15 minutes after the last build.

@@ -4,6 +4,7 @@ held list against the open issues. Run by conveyor/unit/unit.sh when a module na
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_adopted.py."""
 # unit: conveyor/pylib/snapshot/records.py
 # unit: conveyor/pylib/snapshot/issues.py
+import contextlib
 import importlib
 import io
 import json
@@ -348,6 +349,55 @@ class ReadStart(unittest.TestCase):
             self.assertTrue(records.adopt(F(), [issue(1, readAt="2001-09-09T01:46:41Z")], io.StringIO()))
             with open(ctl, encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh)["order"], [1, 9])
+
+    def test_adopt_lock_capped(self):
+        # Bug caught (#4684): adopt() waited the full LOCKLIMIT (120 s) when another writer held the card records'
+        # lock, pushing snapshot age past the Board's Stale limit. With locklimit=120, adopt() must cap its wait at
+        # 10 s and log 10 s, redheld() must keep 120 s, and the next adopt() must hold the unheld issue.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        ctl = os.path.join(tmp, "control.json")
+        was = '{"start":"held","startHeld":[{"from":0,"to":null}]}\n'
+        with open(ctl, "w", encoding="utf-8") as fh:
+            fh.write(was)
+
+        class F:
+            st, state, code, locklimit, now = tmp, os.path.join(tmp, "cards.jsonl"), CONVEYOR, 120, "1000000002"
+            repo = "sample"
+            lanekinds, lanesmax, nowmax, cardidre = ["issue"], 100, 3, "^c[0-9]+$"
+
+            def path(self, name):
+                return ctl if name == "CONTROL" else os.path.join(tmp, name)
+
+            def text(self, k):
+                return "conveyor-followup"
+
+            def get(self, k):
+                return None
+
+        f = F()
+        err = io.StringIO()
+        seen = []
+
+        @contextlib.contextmanager
+        def fake_waited(path, limit, shared=False):
+            seen.append((path, limit, shared))
+            if not shared:
+                raise TimeoutError(path)
+            yield None
+
+        with mock.patch.object(records, "waited", fake_waited):
+            self.assertFalse(records.adopt(f, [issue(4)], err))
+            with records.redheld(f):
+                pass
+        self.assertEqual(seen, [(f.state, 10, False), (f.path("MAINRED") + ".lock", 120, True)])
+        self.assertIn("conveyor: the snapshot's adopt ran out of time: the card records' lock was not free within 10 s", err.getvalue())
+        with open(ctl, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), was, "adopt wrote its hold without the card records' lock")
+        # Once the lock is free, the next adopt holds the issue.
+        self.assertTrue(records.adopt(f, [issue(4)], err))
+        with open(ctl, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh).get("held"), [4])
 
 
 if __name__ == "__main__":

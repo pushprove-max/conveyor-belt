@@ -247,12 +247,14 @@ snapbuild() {
   t=${EPOCHREALTIME/[.,]/}; snappy; rc=$?; snaptime python "$t"; return "$rc"
 }
 snapkeep() {
-  local start=$EPOCHSECONDS end rest rc
+  local start=$EPOCHSECONDS end dur rest max rc
   snapmake; rc=$?
   end=$EPOCHSECONDS
-  rest=$((3 * (end - start)))
+  dur=$((end - start))
+  rest=$((3 * dur))
+  max=$((200 - dur))
+  (( rest <= max )) || rest=$max
   (( rest >= SNAPGAP )) || rest=$SNAPGAP
-  (( rest <= 300 )) || rest=300
   printf '%s\n' "$((end + rest))" > "$KEPT.rest" || return 1
   return "$rc"
 }

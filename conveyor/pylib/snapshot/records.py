@@ -567,11 +567,16 @@ def listsseen(path, issues, err):
     return t is not None and h is not None and h < t
 
 
+# The snapshot's adopt waits at most 10 s for the card records' lock; other callers keep f.locklimit.
+ADOPTLOCK = 10
+
+
 def adopt(f, issues, err):
     """The snapshot's adopt: new issues held in the control record before the copy (under the records' lock); False
-    when the hold could not be saved, said on err when the lock was not free within its limit (as lockedfor() says
-    a step that ran out of time). Its list is fresh (adopted()) when the record's file (listnewer()) or its last
-    write of held, startSeen or released (listsseen()) is older than the list, each read after the record (make())."""
+    when the hold could not be saved, said on err when the lock was not free within its limit (at most ADOPTLOCK
+    seconds, or f.locklimit if shorter; as lockedfor() says a step that ran out of time). Its list is fresh
+    (adopted()) when the record's file (listnewer()) or its last write of held, startSeen or released (listsseen()) is
+    older than the list, each read after the record (make())."""
     d = core.defaults(os.path.join(f.code, "lib", "control-defaults.json"))
     facts = ctlfacts(f)
     ctl = f.path("CONTROL")
@@ -580,17 +585,19 @@ def adopt(f, issues, err):
         newer = listnewer(ctl, issues)
         return adoptnow(f, c, issues, err, newer or listsseen(ctl, issues, err), newer)
 
+    limit = ADOPTLOCK
     try:
         c, _ = core.read(ctl, d, facts)
         if core.dump(make(c)) == core.dump(c):
             return True
-        with waited(f.state, f.locklimit):
+        limit = min(f.locklimit, ADOPTLOCK)
+        with waited(f.state, limit):
             c, held = core.read(ctl, d, facts)
             new = make(c)
             core.write(ctl, core.dump(c), new, held, (os.path.join(f.st, "holds-dropped.jsonl"), "adopt", core.clock(f.now)), err)
         return True
     except TimeoutError:
-        print(f"conveyor: the snapshot's adopt ran out of time: the card records' lock was not free within {f.locklimit} s; "
+        print(f"conveyor: the snapshot's adopt ran out of time: the card records' lock was not free within {limit} s; "
               "the new issues are not held, and the next snapshot tries again", file=err)
         return False
     except core.Refused as e:
