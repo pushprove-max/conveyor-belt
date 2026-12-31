@@ -23,12 +23,12 @@
     return el;
   }
 
-  function linkForRef(ref, repoUrl) {
+  function linkForRef(ref, repoUrl, url) {
     const text = String(ref || '');
     const m = /^#([1-9][0-9]*)$/.exec(text);
     const linkFn = window.CT_OVERLAYS?.issueLink;
     if (m && typeof linkFn === 'function') {
-      const el = linkFn({ issue: Number(m[1]) }, repoUrl);
+      const el = linkFn({ issue: Number(m[1]), ...(url ? { url } : {}) }, repoUrl);
       el.classList.add('issue-link');
       return el;
     }
@@ -72,7 +72,7 @@
       li.classList.add('is-done');
       slot.append(window.DASH_APP.chip(w?.doneChip || words.filed, 'ok'));
       const ref = info.ref || filedRef;
-      if (ref) slot.append(linkForRef(ref, repoUrl));
+      if (ref) slot.append(linkForRef(ref, repoUrl, info.url));
     } else if (info.state === 'skipped') {
       li.classList.add('is-wait');
       slot.append(window.DASH_APP.chip(w?.skipChip || 'Skipped', 'quiet'));

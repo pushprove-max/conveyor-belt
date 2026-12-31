@@ -268,7 +268,7 @@
       poll: fb?.poll || (fb?.readItem && fb?.items?.length ? () => (host.poll ? host.poll(repo) : window.CT_OVERLAYS?.refreshTests?.(repo)) : null),
       onRetry: fb?.onRetry, onDraw: () => host.draw(),
     }) : null);
-    st.busy = true; host.draw(); host.say('Sending…', where);
+    st.busy = true; host.draw();
     st.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];

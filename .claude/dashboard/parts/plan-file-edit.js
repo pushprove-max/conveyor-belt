@@ -273,7 +273,11 @@
     const { plan: p, busy, button, fix } = api, points = p.draftPoints || [];
     if (!list.length && !points.length && !p.recoverable && !p.recoveryError) return null;
     const box = h('section', 'plan-bar plan-points');
-    if (p.recoverable) box.append(button(h, 'Recover the draft', 'btn', 'plan-recover', busy, () => fix('recover')));
+    if (p.recoverable) {
+      const recover = button(h, 'Recover the draft', 'btn', 'plan-recover', busy, () => fix('recover', undefined, recover));
+      recover.dataset.focus = `plan:${api.repo}:${p.id}:recover`;
+      box.append(recover);
+    }
     if (p.recoveryError && !list.length) box.append(h('strong', null, 'This earlier draft cannot be recovered.'));
     if (list.length) box.append(h('span', null, 'Re-draft replaces the present draft.'));
     if (points.length) {
@@ -328,18 +332,24 @@
         row.insertBefore(h('pre', 'plan-file-body', p.lastAnswer), actions);
         const ask = button(h, 'Ask the planner to send it again', 'btn', 'plan-resend',
           busy || plannerOff,
-          () => fix('resend'));
+          () => fix('resend', undefined, ask));
+        ask.dataset.focus = `plan:${api.repo}:${p.id}:resend`;
         ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
         actions.append(ctx.text.rawButton(p.lastAnswer, 'Copy', 'plan-copy-answer'), ask);
       } else if (choices.length) {
-        for (const [choice, label] of choices) actions.append(button(h, label, 'btn', `${id}-${choice}`, off,
-          () => fix('choice', { line: point.line, choice })));
+        for (const [choice, label] of choices) {
+          const btn = button(h, label, 'btn', `${id}-${choice}`, off,
+            () => fix('choice', { line: point.line, choice }, btn));
+          btn.dataset.focus = `plan:${api.repo}:${p.id}:choice:${i}-${choice}`;
+          actions.append(btn);
+        }
       } else {
         actions.append(button(h, 'Edit this issue', 'btn', id + '-edit', off,
           () => editor(h, ctx, api, list.length, { ...deps, point }, point.issue)));
         if (repair?.draftPoints.includes(point)) {
           const ask = button(h, 'Fix with the planner', 'btn', id + '-repair',
-            off || plannerOff, () => fix('repair', repair));
+            off || plannerOff, () => fix('repair', repair, ask));
+          ask.dataset.focus = `plan:${api.repo}:${p.id}:repair:${i}`;
           ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
           actions.append(ask);
         }

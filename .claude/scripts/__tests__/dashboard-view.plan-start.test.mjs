@@ -399,7 +399,9 @@ test('Stop bypasses a pending poll, survives navigation and shows host refusal f
   const review = () => $(w, `#plan-stop-review-${live.id}`);
   run().click();
   assert.deepEqual(w.planPosts, [{ url: stop, body: { repo: 'sample', run: 1, rev: 1 } }]);
-  assert.equal(run().textContent, 'Stopping…');
+  assert.equal(run().textContent, 'Stopping');
+  assert.equal(run().getAttribute('aria-busy'), 'true');
+  assert.ok(run().querySelector('.af-ring'));
   assert.equal(review().textContent, 'Stop');
   $(w, '#plan-document').click();
   $(w, '#page-scope').click();
@@ -409,7 +411,8 @@ test('Stop bypasses a pending poll, survives navigation and shows host refusal f
   $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="sample"]').click();
   await settle();
-  assert.equal(run().textContent, 'Stopping…');
+  assert.equal(run().textContent, 'Stopping');
+  assert.equal(run().getAttribute('aria-busy'), 'true');
   finish({ ok: false, status: 409, text: async () => 'run 1 is not the live run (run 3 is); nothing stopped' });
   await settle();
   assert.match(barText(w), /refused.*nothing stopped/);
@@ -1656,4 +1659,22 @@ test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body
   assert.ok(body.querySelector('.plan-md-table-wrap table.cmp-table'));
   assert.equal(body.querySelector('b'), null);
   assert.match(body.textContent, /<b>literal<\/b>/);
+});
+
+// Bug it catches (#4645 E6): an HTTP 200 reply that did not identify the run called fb.fail() (Try again)
+// instead of fb.lost() (lost-reply warning).
+test('Start plan HTTP 200 non-JSON reply marks ACT_FEEDBACK as lost instead of Try again', async () => {
+  const w = await page('?tab=plan', { sample: [] });
+  const orig = w.fetch;
+  w.fetch = (url, opt) => (opt?.method === 'POST' && url === 'api/plans'
+    ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('not-json') })
+    : orig(url, opt));
+  const brief = $(w, '#plan-brief');
+  brief.value = 'Check lost reply handling';
+  brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  const st = w.window.ACT_FEEDBACK.stateOf('plan:sample:new:start');
+  assert.equal(st.phase, 'lost');
+  assert.notEqual($(w, '#plan-start').dataset.afRetry, '1');
 });

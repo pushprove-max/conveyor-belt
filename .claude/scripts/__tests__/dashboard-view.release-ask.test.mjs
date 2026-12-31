@@ -561,3 +561,28 @@ test('Release: GitHub Actions run renders progress, machine chips, Open on GitHu
   assert.match(p().querySelector('[data-step="release"]').textContent, /Blocked: the run of 1\.24\.0 makes the coverage map/);
   assert.doesNotMatch(p().querySelector('[data-step="release"]').textContent, /Blocked: the suite failed on/);
 });
+
+// Bug it catches (#4645 E8): renaming SENDING to PENDING='Starting…' made Stop display Starting… while stopping.
+test('Release Stop displays Stopping… instead of Starting… while pending', async () => {
+  const T = '2026-12-30T10:00:00Z';
+  const d = full(), r = d.panels.release.data.records[0];
+  Object.assign(r.release, { next: '1.24.0', drafts: ['1.24.0'], written: [] });
+  r.suites = [{
+    kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: null,
+    sha: 'a3f9c21000000000000000000000000000000000',
+    suiteStarted: T,
+  }];
+  const w = telemetryPage('release');
+  const origFetch = w.fetch;
+  let finish;
+  w.fetch = (url, opt) => (opt?.method === 'POST'
+    ? new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, text: () => Promise.resolve('OK') }); })
+    : origFetch(url, opt));
+  deliver(w, d);
+  const stop = act(w.document.getElementById('panel-release'), 'release-stop');
+  stop.click(); stop.click();
+  assert.match(w.document.getElementById('panel-release').textContent, /Stopping…/);
+  assert.doesNotMatch(w.document.getElementById('panel-release').textContent, /Starting…/);
+  finish();
+  await settle();
+});

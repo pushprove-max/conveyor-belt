@@ -2188,7 +2188,7 @@ The build machine checks the revision on a retry or stop. A stop also names the 
 so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
 A small ring beside the status text marks a running plan. The ring stays still.
-The Board shows **Working…** in blue while it waits for a reply.
+Each action button (start, review, stop, preflight, file, pick and decide) shows its own progress and result while the Board waits for a reply, and keeps factual replies in the shared message when the control disappears.
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 2 seconds while a
 plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
@@ -2351,7 +2351,7 @@ Click **4. Preflight & File** or **Go to Preflight & File →** to move focus to
 The bar stays in view as you scroll through the issues. It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
 If the decisions or mockup changed, the bar shows **Plan · outdated** and **Re-draft plan & issues** in place of the filing buttons.
 Conveyor runs preflight unless the current plan and review have already passed.
-While preflight runs, the button shows **Running preflight…**.
+While preflight runs, the button shows **Checking** with a ring.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
 If you can edit the draft, click **Edit issue** on an issue card to open the draft at that issue.
 If preflight names an issue you can edit, click **Edit issue N** in the bar. Save your changes and click **Run preflight**.

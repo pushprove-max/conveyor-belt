@@ -209,12 +209,13 @@
   function draftAction(p, busy, count, filing) {
     const primary = !filing && (!count || p.batchFresh !== true);
     const label = !primary ? 'Re-draft' : p.batch == null ? 'Draft plan & issues' : 'Re-draft plan & issues';
-    const why = draftWhy(p) || (window.CT_SHELL.planAtCap(p) ? 'This plan reached its cap.' : busy ? 'Working…' : '');
+    const why = draftWhy(p) || (window.CT_SHELL.planAtCap(p) ? 'This plan reached its cap.' : busy ? 'Wait for the current action.' : '');
     return { primary, label, why };
   }
   function draftButton(h, ctx, api, draft) {
     const btn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(api.plan));
+    btn.dataset.focus = `plan:${api.repo}:${api.plan.id}:draft`;
     btn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat, 'draft'));
     return btn;
   }
@@ -259,7 +260,8 @@
     const sent = ct.planSeatSent(seat, role, 'Reviewer', 'review');
     const blocked = reviewWhy(plan) || sent.error || (!capOf(plan) && 'No reviewer seats available.');
     const runBtn = api.button(h, 'Run optional review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
-      () => api.review({ rev: plan.planRev, seats: [{ ...sent.seat, lens: 'general' }] }));
+      () => api.review({ rev: plan.planRev, seats: [{ ...sent.seat, lens: 'general' }] }, runBtn));
+    runBtn.dataset.focus = `plan:${api.repo}:${plan.id}:review`;
     runBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, seat, 'review'));
     box.append(runBtn);
     if (blocked) box.append(h('div', 'board-from', blocked));
@@ -360,7 +362,11 @@
       const actions = h('div', 'plan-bar-row');
       const action = (label, how, cls) => {
         const { body } = decideOf(round, f, how, 'Dismissed in Plan');
-        return api.button(h, label, 'btn btn-sm' + cls, how + '-' + f.id, api.busy || !body, () => api.decide(body));
+        const focus = `plan:${api.repo}:${api.plan.id}:decide:${how}:${f.id}`;
+        const btn = api.button(h, label, 'btn btn-sm' + cls, how + '-' + f.id, api.busy || !body,
+          () => api.decide(body, { btn, how, focus }));
+        btn.dataset.focus = focus;
+        return btn;
       };
       if (f.disposition) actions.append(action('Reopen', 'open', ''));
       else actions.append(action('Accept finding', 'accept', ' btn-primary'), action('Dismiss', 'decline', ''));
@@ -386,10 +392,14 @@
     const picked = open.filter((f) => sel.ids.includes(f.id));
     const selReq = decideBatchOf(round, picked, 'accept');
     const allReq = decideBatchOf(round, open, 'accept');
+    const selFocus = `plan:${api.repo}:${api.plan.id}:decide:bulk-selected`;
     const selBtn = api.button(h, `Accept selected (${sel.count})`, 'btn btn-sm btn-primary', 'plan-review-accept-selected',
-      api.busy || !selReq.body, () => api.decide(selReq.body));
+      api.busy || !selReq.body, () => api.decide(selReq.body, { btn: selBtn, how: 'accept', focus: selFocus, items: picked.map((f) => f.id) }));
+    selBtn.dataset.focus = selFocus;
+    const allFocus = `plan:${api.repo}:${api.plan.id}:decide:bulk-all`;
     const allBtn = api.button(h, `Accept all ${open.length} open`, 'btn btn-sm', 'plan-review-accept-all',
-      api.busy || !allReq.body, () => api.decide(allReq.body));
+      api.busy || !allReq.body, () => api.decide(allReq.body, { btn: allBtn, how: 'accept', focus: allFocus, items: open.map((f) => f.id) }));
+    allBtn.dataset.focus = allFocus;
     bar.append(label, count, selBtn, allBtn);
     return bar;
   }
@@ -406,6 +416,7 @@
       if (drawer) api.dismiss();
       api.draft(plan);
     });
+    btn.dataset.focus = `plan:${api.repo}:${plan.id}:draft:${drawer ? 'redraft' : 'unapplied'}`;
     btn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, api.seat, 'draft'));
     row.append(btn);
     if (draft.why) row.append(fill(h('small', 'board-from'), draft.why));

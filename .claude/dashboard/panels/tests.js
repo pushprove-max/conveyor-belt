@@ -353,7 +353,7 @@
       const [path, body] = o.send(v, set), where = S.from;
       const ctrl = window.ACT_FEEDBACK?.start({ key: fbKey, focus: fbFocus, btn: save, repo: S.d.repo, page: 'Tests',
         dest: 'tests', sub: document.documentElement?.dataset?.ctSub || 'settings', running: 'Saving', done: 'Saved', onDraw: () => draw() });
-      S.busy = true; S.refused = null; draw(); say('Sending…', where);
+      S.busy = true; S.refused = null; draw();
       // A 200 whose text was lost on the way is saved all the same: the status is the build machine's answer.
       S.ctx.post(path, body).then((r) => r.text().catch((e) => (r.ok ? '' : Promise.reject(e))).then((t) => {
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);

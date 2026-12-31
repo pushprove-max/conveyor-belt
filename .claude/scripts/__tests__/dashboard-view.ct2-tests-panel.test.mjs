@@ -276,7 +276,10 @@ test('Test settings: a setting\'s answer is said in Test settings after a click 
   w.replies = { control: new Promise((r) => { answer = r; }) };
   type(sp(w).querySelector('[data-act="guard-perDay-field"]'), '4');
   sp(w).querySelector('[data-act="guard-perDay-save"]').click();
-  assert.equal(setSaid(w), 'Sending…');
+  const saveBtn = sp(w).querySelector('[data-act="guard-perDay-save"]');
+  assert.equal(saveBtn.getAttribute('aria-busy'), 'true');
+  assert.equal(saveBtn.textContent, 'Saving');
+  assert.equal(setSaid(w), '', 'legacy Sending… is removed while pending');
   w.document.querySelector('#subribbon [data-sub="explorer"]').click();
   tp(w).querySelector('[data-filter="slower"]').click();
   const before = said(w);
@@ -611,7 +614,7 @@ test('Commit patterns: Drop sent departed ids and hid refusals away from the but
   arm('drop');
   arm('drop');
   press('drop');
-  assert.match(row('drop').textContent, /Sending/);
+  assert.match(row('drop').textContent, /Dropping/);
   await settle();
   assert.deepEqual(w.posts.at(-1).body.args, ['drop', 'h2', 'h3']);
   assert.match(row('drop').textContent, /Not done: .*list locked/);

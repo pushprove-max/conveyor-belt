@@ -30,7 +30,7 @@
   // The version's form and when Release without tests is offered: parts/release-skip.js, which the Pulse pane uses too.
   const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
   const ACTIONS = window.DASH_APP.use('release-actions');
-  const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
+  const pendingText = (args) => (args?.[0] === 'stop' ? 'Stopping…' : 'Starting…');  // what said holds while a press's request is under way (send())
   const PAGE = 10;         // the changes shown at a time
   const typed = new Map();  // repo -> the version typed, kept through a redraw
   const said = new Map();   // repo -> {since, ended, text} for the last press
@@ -193,7 +193,7 @@
   // or Release without tests would stay off until the page reloads.
   function send(ctx, repo, args, what) {
     const [, , run] = drawnFrom.get(repo);
-    const answer = { since: run?.since, ended: run?.ended, text: SENDING };
+    const answer = { since: run?.since, ended: run?.ended, text: pendingText(args) };
     said.set(repo, answer); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })
       .then((r) => window.DASH_APP.textOrStatus(r).then((t) => {

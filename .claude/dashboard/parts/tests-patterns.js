@@ -514,7 +514,7 @@
     const doneRefs = {};
     const go = (i) => {
       const xs = ids.slice(i, i + max);
-      pk.reply[kind] = [...said, 'Sending…'].join(' ');
+      pk.reply[kind] = said.join(' ');
       send('heals', [kind, ...xs], (t) => `${o.did}: ${said.join('; ') || t}`, (t) => {
         said.push(t.replace(/\n/g, ' '));
         pk.reply[kind] = said.join('; ');

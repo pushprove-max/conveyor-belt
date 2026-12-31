@@ -270,7 +270,7 @@
     // A refusal that comes after another project was picked names the project it is for, as the line shows over that one.
     const notDone = () => (S.d && to !== S.d.repo ? `Not done for ${to}: ` : 'Not done: ');
     S.out.add(to); window.DASH_APP.control.sending(1, to); draw();
-    if (!quiet) tell('Sending…');
+    if (!quiet) tell(window.ACT_FEEDBACK_RULES?.verbs(action, args)?.[0] || 'Working');
     const free = (ok) => { S.out.delete(to); window.DASH_APP.control.sending(-1, to); draw(); return ok; };
     return S.ctx.post('control', { action, args, repo: to }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const said = String(t).trim();

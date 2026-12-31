@@ -1137,6 +1137,8 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
   $(w, '#plan-dec-next').click();
   await settle();
   assert.equal($(w, 'dialog.plan-confirm'), null, 'View plan on an already-drafted plan navigates without arming');
+  advance(w, 2500);
+  await settle();
   $(w, '#plan-rv-draft').click();
   assert.doesNotMatch($(w, 'dialog.plan-confirm').textContent, /unsent note/i, 'sent note no longer warns');
   $(w, '#plan-cancel').click();
@@ -1337,11 +1339,9 @@ test('optimistic pick highlights option card and quick-pick immediately before /
   };
   $(w, '#plan-opt-B').click();
   assert.ok($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), 'card B highlights immediately before /pick resolves');
-  assert.match($(w, '#plan-bar').textContent, /Working…/);
-  assert.equal($(w, '#plan-bar').dataset.tone, 'info', 'a pending pick is not a warning');
-  const notice = cssRule('.plan-bar[data-tone="info"]');
-  assert.equal(notice.background, 'var(--info-bg)');
-  assert.equal(notice['border-color'], 'var(--info)');
+  assert.doesNotMatch($(w, '#plan-bar').textContent, /Working…/, 'no bare Working… pill while picking');
+  assert.equal($(w, '#quick-B').getAttribute('aria-busy'), 'true', 'quick-pick B shows ACT_FEEDBACK busy state');
+  assert.ok($(w, '#quick-B').parentElement.querySelector('.af-ring'), 'quick-pick B shows shared feedback ring');
   assert.equal($(w, '#quick-B').getAttribute('aria-pressed'), 'true', 'quick-pick B highlights immediately');
   assert.equal($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), false, 'card A clears immediately');
   finishPick(false, 409, 'rev mismatch');
@@ -1361,6 +1361,27 @@ test('optimistic pick highlights option card and quick-pick immediately before /
   });
   await settle(); await settle();
   assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'saved pick stays highlighted after reread');
+  // Bug it catches (#4645 E4): finishing ACT_FEEDBACK toggle before reread settled re-enabled #quick-B under read-only lock.
+  const baseFetch2 = w.fetch;
+  let finishPickRo;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      return new Promise((resolve) => { finishPickRo = () => resolve({ ok: true, status: 200, text: async () => 'ok' }); });
+    }
+    if (url.startsWith('api/plans?')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new w.Headers({ 'X-Plan-Access': 'read' }),
+        json: async () => w.listNow,
+      });
+    }
+    return baseFetch2(url, opt);
+  };
+  $(w, '#quick-B').click();
+  finishPickRo();
+  await settle(); await settle();
+  assert.equal($(w, '#quick-B').disabled, true, 'read-only lock keeps #quick-B disabled after toggle feedback finishes');
 });
 
 // Bug it catches (#3605): Decisions dock kept the hardcoded "Snooze 1 hour" placeholder, lacked Previous navigation,
@@ -2357,7 +2378,7 @@ test('Plan paint() structural redraws preserve window.scrollX/Y on Brief, Draft,
   const origRect = w.Element.prototype.getBoundingClientRect;
   const origIntoView = w.Element.prototype.scrollIntoView;
   w.Element.prototype.replaceChildren = function (...args) {
-    if (clampOnReplace && this.closest?.('#panel-plan')) {
+    if (clampOnReplace && this.closest?.('#panel-plan') && !this.matches?.('button, .af-why, .af-sum')) {
       sx = 0; sy = 0; clamped += 1;
     }
     return origReplace.apply(this, args);
@@ -2686,4 +2707,57 @@ test('Plan dialogs clear failed/lost feedback on dismiss or local error, and Mor
   releasePost({ ok: true, status: 200, text: async () => 'archived' });
   await settle(); await settle();
   assert.match(Array.from(w.document.querySelectorAll('#toast-stack .toast.ok')).at(-1).textContent, /Archived/);
+});
+
+// Bug it catches (#4645 E12): live-run banner updates replaced Stop with an unpainted button when live.usd changed,
+// and rebar() replaced #plan-bar without re-syncing ACT_FEEDBACK retry state on Retry last turn.
+test('live-run banner poll keeps Stopping feedback on Stop and closing a note keeps Try again on Retry', async () => {
+  const liveRun = {
+    ...RUNNING,
+    live: { kind: 'plan', run: 2, startedAt: '2026-12-08T05:00:00Z', alive: true, lastOutputAt: '2026-12-08T05:00:10Z', usd: 0.10, activity: 'Reading repo' },
+  };
+  const w = await onPlan([liveRun]);
+  const origFetch = w.fetch;
+  let releaseStop;
+  w.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && url.endsWith('/stop')) {
+      return new Promise((resolve) => { releaseStop = resolve; });
+    }
+    return origFetch(url, opt);
+  };
+  const stopBtn = $(w, '.run-banner button');
+  stopBtn.click();
+  await settle();
+  assert.equal($(w, '.run-banner button').getAttribute('aria-busy'), 'true');
+  assert.match($(w, '.run-banner button').textContent, /Stopping/);
+  assert.ok($(w, '.run-banner button').querySelector('.af-ring'));
+
+  // Next poll changes live.usd (same renderSig, enters patchLive -> patchBanners).
+  w.listNow = [{ ...liveRun, live: { ...liveRun.live, usd: 0.25 } }];
+  advance(w, 2000);
+  await settle(); await settle();
+  const polledStop = $(w, '.run-banner button');
+  assert.equal(polledStop.getAttribute('aria-busy'), 'true', 'patchBanners keeps aria-busy on Stop');
+  assert.match(polledStop.textContent, /Stopping/, 'patchBanners keeps Stopping label');
+  assert.ok(polledStop.querySelector('.af-ring'), 'patchBanners keeps .af-ring spinner');
+
+  releaseStop({ ok: true, status: 200, text: async () => 'Stopped' });
+  await settle(); await settle();
+
+  // Closing the error note after a failed Retry triggers rebar() and must keep Try again on Retry.
+  const stoppedPlan = { ...PLAN, state: 'stopped', run: 2, planRev: 4, reason: 'stopped by user' };
+  const wRetry = await onPlan([stoppedPlan]);
+  const origRetryFetch = wRetry.fetch;
+  wRetry.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && url.endsWith('/resume')) {
+      return Promise.resolve({ ok: false, status: 409, text: async () => 'Retry refused' });
+    }
+    return origRetryFetch(url, opt);
+  };
+  $(wRetry, `#plan-rerun-${stoppedPlan.id}`).click();
+  $(wRetry, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal($(wRetry, `#plan-rerun-${stoppedPlan.id}`).textContent, 'Try again');
+  $(wRetry, '#plan-note-close').click();
+  assert.equal($(wRetry, `#plan-rerun-${stoppedPlan.id}`).textContent, 'Try again', 'rebar() keeps Try again after closing note');
 });

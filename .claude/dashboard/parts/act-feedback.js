@@ -164,9 +164,14 @@
   function resetButtonEl(btn, st) {
     if (!btn) return;
     const hadPhase = Boolean(btn.dataset.afPhase);
+    const afDisabled = btn.dataset.afDisabled === '1';
     const taken = st.phase === 'bad' && st.taken;
     clearBtn(btn);
-    if (st.kind === 'toggle' || (hadPhase && !taken)) btn.disabled = Boolean(st.origDisabled);
+    if (st.kind === 'toggle') {
+      if (afDisabled) btn.disabled = Boolean(st.origDisabled);
+    } else if (hadPhase && !taken) {
+      btn.disabled = Boolean(st.origDisabled);
+    }
     if (hadPhase && !taken && st.kind !== 'toggle' && btn.tagName !== 'SELECT') {
       if (st.origNodes && st.origNodes.length) btn.replaceChildren(...st.origNodes.map((n) => n.cloneNode(true)));
       else if (st.origLabel) btn.textContent = st.origLabel;
@@ -718,6 +723,7 @@
       clearSibling(btn, 'af-why');
       clearSibling(btn, 'af-sum');
       if (st.phase === 'run') {
+        if (!btn.disabled) btn.dataset.afDisabled = '1';
         btn.disabled = true;
         btn.setAttribute('aria-busy', 'true');
         const slot = h('span', 'af-state');
@@ -726,17 +732,17 @@
         slot.append(ringEl());
         btn.after(slot);
       } else if (st.phase === 'ok') {
-        btn.disabled = false;
+        if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
         const slot = h('span', 'af-state af-check');
         slot.dataset.forFocus = st.focus;
         slot.setAttribute('role', 'status');
         slot.textContent = '✓';
         btn.after(slot);
       } else if (st.phase === 'bad') {
-        btn.disabled = false;
+        if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
         putSibling(btn, 'af-why', st.reason, 'alert');
       } else if (st.phase === 'lost') {
-        btn.disabled = false;
+        if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
         putSibling(btn, 'af-sum', lostText(st, c), 'status');
       }
       return;
