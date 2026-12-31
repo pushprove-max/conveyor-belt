@@ -104,7 +104,7 @@ def _overlaps(a, b):
     return a['path'] == b['path'] and a['startLine'] <= b['endLine'] and b['startLine'] <= a['endLine']
 
 
-def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind=None):
+def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind=None, check=None):
     pid = f['pairId']
     if pid not in pair_meta:
         return f'FINDING {pid} is not a candidate pairId of the dossier'
@@ -112,6 +112,10 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind
         return f'FINDING {pid} was dismissed by the owner'
     if pid in seen:
         return f'a second FINDING for {pid}'
+    if check:
+        why = check(f)
+        if why:
+            return why
     cn, cp = f[spec.primary.lower()], f.get(spec.secondary.lower())
     if cp and _overlaps(cn, cp):
         return (f'FINDING {pid} has overlapping spans in {cn["path"]}: '
@@ -176,7 +180,7 @@ def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
     return final_findings, kept_cards
 
 
-def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='', *, spec=SPEC, bind=None):
+def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='', *, spec=SPEC, bind=None, check=None):
     """Parse judge text and enforce all hard proof gates against pinned-SHA Git blobs."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
@@ -220,7 +224,7 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='',
     entries, blobs = _load_pinned_blobs(root, sha, paths)
     kept_by_pair, kept_findings = {}, []
     for f in raw_findings:
-        why = _gate_finding(f, pair_meta, dismissed, kept_by_pair, entries, blobs, spec, bind)
+        why = _gate_finding(f, pair_meta, dismissed, kept_by_pair, entries, blobs, spec, bind, check)
         if why:
             skipped.append({'line': f['line'], 'about': f['pairId'], 'why': why})
             continue

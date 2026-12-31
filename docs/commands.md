@@ -807,7 +807,7 @@ Tests:
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
-  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit`, `security-audit` or `leak-audit` before `stop`.
+  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit`, `security-audit`, `leak-audit` or `concurrency-audit` before `stop`.
 - `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
@@ -875,6 +875,16 @@ Tests:
 - `leak-audit dismiss <pair id> --why <reason>` dismisses a finding. `leak-audit restore <pair id>` opens it again.
 - `leak-audit verify [<pair id>]` checks landed fixes on the default branch by replaying the stored witness without quotas or residency cutoffs.
   A missing file or syntax error gives `Could not verify`. A matching leak gives `Still present`. When the leak is gone, it gives `Verified`.
+- `testaction concurrency-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Concurrency** at a pinned commit.
+  It scans Python, JS/TS, Shell, Go and Rust across the full repository so contending readers, writers, locks and callers stay visible, and uses `--area` to filter reported candidates only.
+  It checks unbounded network or remote-CLI calls (up to two caller hops for outer timeouts), torn overwrites and unlocked read-modify-write on shared files, blocking work in async loops or shared locks (one same-file helper hop), and stale async UI or worker writes when the labelled corpus precision is at least 50%.
+  Each finding uses a legal `(detector, fix)` pair, and every fix except `ADD-TIMEOUT` requires a `CONTENDER` quote.
+  Use `testaction concurrency-audit stop <id>` to stop the audit.
+- `concurrency-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Corrupts state** (P1) and **Hangs forever** (P1) before **Stale response** (P2) and **Stalls work** (P3).
+- `concurrency-audit dismiss <pair id> --why <reason>` dismisses a finding. `concurrency-audit restore <pair id>` opens it again.
+- `concurrency-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and head without candidate caps.
+  A missing file, missing symbol, parse error or new ID under the same detector, path and owner gives `Could not verify`. A matching finding gives `Still present`. When the finding is gone, it gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read

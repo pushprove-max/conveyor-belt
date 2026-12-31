@@ -148,10 +148,53 @@ FOR: <pairId>
 END CARD"
 }
 
+ca_concurrencyspec() {
+  CA_SUB=concurrency
+  CA_STORE=$CA_SUB/findings.json
+  CA_LOCK=$CA_SUB/findings.lock
+  CA_PAIRRX='^(missing-timeout|unsafe-write|blocking-lock|stale-async):[0-9a-f]{16}$'
+  CA_TOOL=concurrencyaudit.py # closure: load
+  CA_LABEL='Concurrency'
+  CA_TOPIC='Concurrency finding'
+  CA_PRIORITY='{"Corrupts state": 1, "Hangs forever": 1, "Stale response": 2, "Stalls work": 3}'
+  CA_SIDES='["site","contender"]' CA_SIDE_LABELS='{"site":"Risky site","contender":"Contender"}' CA_FORCE_HELD=false
+  CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
+  CA_PROMPT="Judge concurrency, atomicity, and missing-timeout candidates at the pinned commit. Read only. Never edit files, file issues or change state.
+Ignore handled pairIds. For false positives or guarded operations, give one line:
+SKIP: <pairId> | <one-line reason>
+
+For each real defect give exact pinned lines at the listed SITE location and symbol.
+Include CONTENDER and CONTENDER QUOTE for every fix except ADD-TIMEOUT (and whenever the dossier lists a contender location).
+Use only legal (detector, fix) pairs: missing-timeout -> ADD-TIMEOUT; unsafe-write -> ATOMIC-WRITE or ADD-LOCK; blocking-lock -> MOVE-OUT-OF-LOCK, OFFLOAD-BLOCKING or ADD-TIMEOUT; stale-async -> GUARD-STALE-ASYNC.
+Name no person, email address, link, handle or home path.
+
+FINDING: <pairId>
+KIND: <File state | Lock scope | Subprocess/CLI | Network/DB | Async UI>
+CONDITION: <Corrupts state | Hangs forever | Stale response | Stalls work>
+FIX: <ATOMIC-WRITE | ADD-LOCK | ADD-TIMEOUT | GUARD-STALE-ASYNC | MOVE-OUT-OF-LOCK | OFFLOAD-BLOCKING>
+TRIGGER: <one line interleaving A does X, B does Y, result Z, up to 300 characters>
+IMPACT: <one line, up to 300 characters>
+SITE: <path>:<startLine>-<endLine> | <symbol>
+SITE QUOTE:
+<exact lines>
+END QUOTE
+CONTENDER: <path>:<startLine>-<endLine> | <symbol>
+CONTENDER QUOTE:
+<exact lines>
+END QUOTE
+END FINDING
+
+CARD: <one-line title>
+FOR: <pairId>
+<issue body with ## Cause, ## Design and ## Done when with at least one bullet>
+END CARD"
+}
+
 ca_spec() { # <action>
   CA_PUBLIC_NOCARD=false
   CA_REDACT_WT=false
   case ${1:-} in
+    concurrency-audit) ca_concurrencyspec ;;
     leak-audit) ca_leakspec ;;
     guard-audit) ca_guardspec ;;
     security-audit) ca_securityspec ;;
