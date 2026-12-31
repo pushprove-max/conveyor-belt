@@ -32,7 +32,7 @@ ACCT_LOGIN_MSG = 'log in to manage accounts'
 NO_STORE = {'Cache-Control': 'no-store'}
 
 ACCOUNT_CONTROL_ACTIONS = frozenset({
-    'account', 'review-account', 'account-order', 'account-policy', 'guard', 'guard-5h',
+    'account', 'review-account', 'account-order', 'account-policy', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h',
 })
 
 _FLOWS_LOCK = threading.Lock()

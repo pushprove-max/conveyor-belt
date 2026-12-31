@@ -123,10 +123,12 @@ async function walk(w) {
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules panel later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
 // the Rules panel draws but Reserved cores (the machine's), Outside issues and Why the last 50 cards stopped reviewing
-// (rows that set nothing), the five Self-heals rows and Release notes (set on the Rules tab after setup), in at most 7
+// (rows that set nothing), the five Self-heals rows, Release notes and the five account-policy rows (account,
+// review-account, codex-account, codex-guard, claude-guard-pool, set on the Rules tab after setup), in at most 7
 // steps; Finish records each rule asked.
-test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops and the five Self-heals rows', async () => {
-  const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes'];
+test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops, the five Self-heals rows, relnotes and the five account-policy rows', async () => {
+  const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes',
+    'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool'];
   const w = rulesPage();
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);

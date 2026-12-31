@@ -157,10 +157,40 @@ EOF
   [ "$(wc -l < "$STUB/calls")" -eq 2 ] || fail "expected 2 attempts: $(cat "$STUB/calls")"
   ! grep -q -- '--resume' "$STUB/calls" || fail "passed --resume across accounts: $(cat "$STUB/calls")"
   grep -q 'partial' "$FXWT/a.txt" && grep -q 'finished' "$FXWT/a.txt" || fail "lost worktree edits across failover"
-  tail -1 "$T/$CASE/run.out" | jq -e '.account == "second" and .attemptAccounts == [null, "second"] and .tokens.claude == 180 and .usage.input == 150 and .usage.output == 30' >/dev/null \
+  tail -1 "$T/$CASE/run.out" | jq -e '.account == "second" and .attemptAccounts == [null, "second"] and .attemptReasons == ["Weekly limit hit"] and .tokens.claude == 180 and .usage.input == 150 and .usage.output == 30' >/dev/null \
     || fail "wrong attribution or folded spend: $(cat "$T/$CASE/run.out")"
   jq -e '.out.cli == "claude" and .out.account == "second" and .out.attempt == 2 and .used == ["claude:", "claude:second"]' "$FXWT.acct" >/dev/null \
     || fail "wrong <worktree>.acct sidecar: $(cat "$FXWT.acct")"
+}
+
+# Bug it catches (E10): a single preason overwritten on each failure relabeled an earlier weekly limit as Sign in needed.
+t_acctfailoverreasons() {
+  ap_setup "[$(issue 11 2026-01-01 P2)]"
+  G=$STUB sandboxstubs
+  ctl account-order claude default second third >/dev/null || fail "pool refused"
+  fx_wt : b.txt one
+  # stub: default hits weekly limit, second needs sign-in, third succeeds
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" != --version ] || { echo "2.1.337 (Claude Code)"; exit 0; }
+[ "${1:-}" != --help ] || { echo "--max-budget-usd --permission-prompts --restricted"; exit 0; }
+cat > /dev/null
+if [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
+  echo '{"type":"result","is_error":true,"result":"You\u0027ve hit your weekly limit · resets Jan 5, 10am (UTC)","num_turns":1,"usage":{"input_tokens":10,"output_tokens":5}}'
+  exit 1
+fi
+if [[ "${CLAUDE_CONFIG_DIR}" == */acct2 ]]; then
+  echo '{"type":"result","is_error":true,"result":"Not logged in · Please run /login","num_turns":1,"usage":{"input_tokens":0,"output_tokens":0}}'
+  exit 1
+fi
+echo '{"type":"assistant","session_id":"sess-3","message":{"id":"m3","model":"claude-opus-5-6","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":20,"output_tokens":5}}}'
+echo '{"type":"result","is_error":false,"result":"done","num_turns":1,"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}}'
+EOF
+  chmod +x "$STUB/claude"
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build issue 11."'
+  [ "$RC" = 0 ] || fail "3-account failover build failed: $(cat "$T/$CASE/run.out")"
+  tail -1 "$T/$CASE/run.out" | jq -e '.account == "third" and .attemptAccounts == [null, "second", "third"] and .attemptReasons == ["Weekly limit hit", "Sign in needed"]' >/dev/null \
+    || fail "per-attempt rollover reasons wrong: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: mixed login + quota exhaustion invoked paid API fallback instead of waiting for reset.

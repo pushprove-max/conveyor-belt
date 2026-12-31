@@ -2,8 +2,8 @@
 // Focused jsdom view tests for Health CLI Accounts, Needs You pool alerts, the 4-CLI Sign-In Modal, removal
 // conflicts, immediate code clearing, active-job cancellation, OpenCode PTY/fallback, and non-admin visibility.
 import assert from 'node:assert/strict';
-import { advance, cases, deliver, full, iso, panel, read, settle, T0 } from './dashboard-view.helpers.mjs';
-import { live, v2 } from './dashboard-view.ct2-helpers.mjs';
+import { advance, cases, deliver, full, iso, next, panel, read, settle, T0 } from './dashboard-view.helpers.mjs';
+import { live, showAt, two, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const SIGNIN_RULES = read('parts/ct-cli-signin-rules.js');
@@ -537,4 +537,369 @@ test('Opening Telemetry -> Health Status from Tests loads deferred CLI account i
   await settle(w);
   assert.equal(calls.filter((c) => c.url === '/api/accounts/list').length, 1, 'inventory loads immediately on opening Health Status');
   assert.match(panel(w, 'health').textContent, /standby-tests/, 'standby account from /api/accounts/list renders');
+});
+
+// Bug it catches: Rules Option A auto-enabling newly added standby accounts, failing to save atomically via CAS
+// account-policy, allowing empty pools, clobbering stale 412 saves, or breaking Cancel restore.
+test('Rules Option A manages standby-to-save pool order, review preference, Codex guards, empty/stale saves, and Cancel', async () => {
+  const ctlCalls = [];
+  let hostCtl = {
+    mode: 'run',
+    account: null,
+    reviewAccount: null,
+    accountOrder: null,
+    guard: 98,
+    guard5h: null,
+    codexGuard: null,
+    codexGuard5h: null,
+  };
+  let injectConcurrentGuard = true;
+  const { w } = bootAccounts({
+    role: 'admin',
+    route: '?tab=rules',
+    list: ['rules'],
+    fetchHandler: (url) => {
+      if (url === '/api/accounts/list') {
+        return jsonResp({
+          ok: true,
+          accounts: {
+            claude: [
+              { name: 'default', isDefault: true, configDir: '~/.claude', hasCredentials: true, state: null },
+              { name: 'second', isDefault: false, configDir: '~/.claude-second', hasCredentials: true, state: null },
+              { name: 'reserve', isDefault: false, configDir: '~/.claude-reserve', hasCredentials: true, state: null },
+            ],
+            codex: [
+              { name: 'default', isDefault: true, home: '~/.codex', hasCredentials: true, state: null },
+              { name: 'team-2', isDefault: false, home: '~/.codex-team-2', hasCredentials: true, state: null },
+            ],
+            antigravity: [],
+            opencode: [],
+          },
+          activeJob: null,
+        });
+      }
+      return jsonResp({ ok: false, error: 'host_error' }, 502);
+    },
+  });
+  const origFetch = w.fetch.bind(w);
+  w.fetch = async (url, opt) => {
+    const u = String(url);
+    if (u === 'control' || u.endsWith('/control')) {
+      const body = opt?.body ? JSON.parse(opt.body) : null;
+      ctlCalls.push(body);
+      if (body.action === 'record') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? String(Math.ceil(Date.now() / 1000)) : null) },
+          text: async () => JSON.stringify(hostCtl),
+          json: async () => hostCtl,
+        };
+      }
+      if (body.action === 'account-policy') {
+        if (injectConcurrentGuard) {
+          injectConcurrentGuard = false;
+          hostCtl = { ...hostCtl, guard: 90, guard5h: 75 };
+        }
+        const pol = JSON.parse(body.args[0]);
+        for (const [k, want] of Object.entries(pol.expected || {})) {
+          if (JSON.stringify(hostCtl[k] ?? null) !== JSON.stringify(want ?? null)) {
+            return {
+              ok: false,
+              status: 412,
+              headers: { get: () => null },
+              text: async () => `conveyor: account-policy is stale (${k} changed); nothing changed`,
+            };
+          }
+        }
+        hostCtl = { ...hostCtl, ...pol.set };
+        if (pol.set.accountOrder?.claude?.length) hostCtl.account = pol.set.accountOrder.claude[0];
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? String(Math.ceil(Date.now() / 1000)) : null) },
+          text: async () => JSON.stringify(hostCtl),
+          json: async () => hostCtl,
+        };
+      }
+    }
+    return origFetch(url, opt);
+  };
+
+  const d = full();
+  d.panels.rules.data.accounts = ['second', 'reserve'];
+  d.panels.rules.data.guard = {
+    at: 98,
+    accounts: [
+      { cli: 'claude', account: null, status: 'in use', pct: 44, email: 'primary@example.com' },
+      { cli: 'claude', account: 'second', status: 'ready', pct: 18, email: 'second@example.com' },
+      { cli: 'codex', account: 'codex:', status: 'in use', pct: 64 },
+      { cli: 'codex', account: 'codex:team-2', status: 'ready', pct: 19 },
+    ],
+  };
+  Object.assign(d.panels.rules.data.control, hostCtl);
+  deliver(w, d);
+  await settle(w);
+
+  const rulesEl = panel(w, 'rules');
+  const clList = rulesEl.querySelector('.rules-order-list[data-cli="claude"]');
+  const cxList = rulesEl.querySelector('.rules-order-list[data-cli="codex"]');
+  assert.ok(clList, 'Claude order list rendered');
+  assert.ok(cxList, 'Codex order list rendered');
+  // E2: weekly usage percentages from guard.accounts render for both Claude and Codex rows.
+  assert.match(clList.querySelector('[data-account="default"]').textContent, /44% wk/);
+  assert.match(clList.querySelector('[data-account="second"]').textContent, /18% wk/);
+  assert.match(cxList.querySelector('[data-account="default"]').textContent, /64% wk/);
+  assert.match(cxList.querySelector('[data-account="team-2"]').textContent, /19% wk/);
+  assert.equal(clList.querySelector('[data-account="default"] [data-act="claude-acct-toggle-default"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(clList.querySelector('[data-account="second"] [data-act="claude-acct-toggle-second"]').getAttribute('aria-pressed'), 'false', 'newly added account starts Off (standby)');
+  assert.equal(clList.querySelector('[data-account="reserve"] [data-act="claude-acct-toggle-reserve"]').getAttribute('aria-pressed'), 'false');
+
+  // Empty pool cannot be saved.
+  clList.querySelector('[data-act="claude-acct-toggle-default"]').click();
+  await settle(w);
+  assert.match(rulesEl.querySelector('.rules-policy-error').textContent, /empty/i);
+  assert.equal(rulesEl.querySelector('[data-act="account-policy-save"]').disabled, true);
+  assert.equal(ctlCalls.length, 0);
+
+  // Cancel restores last saved snapshot.
+  rulesEl.querySelector('[data-act="account-policy-cancel"]').click();
+  await settle(w);
+  assert.equal(rulesEl.querySelector('[data-act="claude-acct-toggle-default"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(rulesEl.querySelector('.rules-policy-error'), null);
+
+  // Codex guards default to Off.
+  assert.equal(rulesEl.querySelector('[data-act="policy-codexGuard-off"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(rulesEl.querySelector('[data-act="policy-codexGuard5h-off"]').getAttribute('aria-pressed'), 'true');
+
+  // Enable second, move up above default, enable Codex team-2, set Codex guards, pick review default.
+  rulesEl.querySelector('[data-act="claude-acct-toggle-second"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="claude-acct-up-second"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="codex-acct-toggle-team-2"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="policy-codexGuard-95"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="policy-codexGuard5h-80"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="policy-guard-95"]').click();
+  await settle(w);
+  const revSel = rulesEl.querySelector('[data-act="review-account"]');
+  assert.deepEqual(Array.from(revSel.options, (o) => o.value), ['', 'default', 'second']);
+  assert.match(revSel.options[2].textContent, /second@example\.com/, 'admin sees Claude account email in review dropdown');
+  revSel.value = 'default';
+  revSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(w);
+
+  // First Save fails HTTP 412 because another tab saved guard=90 and guard5h=75;
+  // client fetches latest record, refreshes baseline, adopts untouched guard5h=75, and keeps edited fields.
+  rulesEl.querySelector('[data-act="account-policy-save"]').click();
+  await settle(w);
+  assert.equal(ctlCalls[0].action, 'account-policy');
+  assert.equal(JSON.parse(ctlCalls[0].args[0]).expected.guard, 98);
+  assert.equal(ctlCalls[1].action, 'record');
+  assert.match(rulesEl.querySelector('.rules-policy-stale').textContent, /Another save changed/i);
+  assert.match(rulesEl.querySelector('.rules-policy-stale').textContent, /Claude 5-hour guard/i);
+  assert.equal(rulesEl.querySelector('[data-act="policy-codexGuard-95"]').getAttribute('aria-pressed'), 'true', 'edited draft field kept after 412');
+  assert.equal(rulesEl.querySelector('[data-act="policy-guard5h-75"]').getAttribute('aria-pressed'), 'true', 'E9: untouched guard5h adopts concurrent save');
+
+  // E9: a background snapshot arriving while the stale banner shows must not silently advance baseline.guard.
+  const thirdSnap = full();
+  thirdSnap.panels.rules.data.accounts = ['second', 'reserve'];
+  Object.assign(thirdSnap.panels.rules.data.control, { ...hostCtl, guard: 85, guard5h: 75 });
+  next(w, thirdSnap);
+  await settle(w);
+
+  // Retry Save sends the 412-refreshed baseline expected.guard === 90 (not 85), does NOT touch guard5h=75, and succeeds atomically.
+  rulesEl.querySelector('[data-act="account-policy-save"]').click();
+  await settle(w);
+  const retryCall = ctlCalls[2];
+  assert.equal(retryCall.action, 'account-policy');
+  const sent = JSON.parse(retryCall.args[0]);
+  assert.equal(sent.expected.guard, 90, 'retry Save must use 412-refreshed baseline, not unacknowledged refresh');
+  assert.equal(sent.set.guard, 95);
+  assert.equal(Object.prototype.hasOwnProperty.call(sent.set, 'guard5h'), false, 'E9: retry Save must not revert untouched guard5h');
+  assert.equal(hostCtl.guard5h, 75, 'concurrent save of untouched guard5h preserved on host');
+  assert.deepEqual(sent.set.accountOrder, { claude: ['second', null], codex: [null, 'team-2'] });
+  assert.equal(sent.set.reviewAccount, 'default');
+  assert.equal(sent.set.codexGuard, 95);
+  assert.equal(sent.set.codexGuard5h, 80);
+  assert.match(rulesEl.querySelector('.rules-policy-saved').textContent, /Saved account policy/i);
+});
+
+// Bug it catches: non-admin members able to mutate Rules Option A account policy controls or see account emails.
+test('Rules Option A renders read-only controls without emails for non-admin members', async () => {
+  const { w } = bootAccounts({ role: 'member', route: '?tab=rules', list: ['rules'] });
+  const d = full();
+  d.panels.rules.data.accounts = ['second'];
+  d.panels.rules.data.control.accountOrder = { claude: [null, 'second'], codex: [null] };
+  d.panels.rules.data.guard = {
+    at: 98,
+    accounts: [{ cli: 'claude', account: 'second', pct: 22, email: 'hidden@example.com' }],
+  };
+  deliver(w, d);
+  await settle(w);
+  const rulesEl = panel(w, 'rules');
+  assert.equal(rulesEl.querySelector('[data-act="account-policy-save"]').disabled, true);
+  assert.equal(rulesEl.querySelector('[data-act="claude-acct-toggle-default"]').disabled, true);
+  assert.doesNotMatch(rulesEl.textContent, /hidden@example\.com/);
+  assert.match(rulesEl.textContent, /Only an admin can change account order/i);
+});
+
+// Bug it catches: legacy pre-Option-A control record with reviewAccount set and accountOrder null blocking Rules Save.
+test('Rules Option A preserves legacy reviewAccount when accountOrder is null and allows Codex-only Save', async () => {
+  const ctlCalls = [];
+  const { w } = bootAccounts({ role: 'admin', route: '?tab=rules', list: ['rules'] });
+  const origFetch = w.fetch.bind(w);
+  w.fetch = async (url, opt) => {
+    const u = String(url);
+    if (u === 'control' || u.endsWith('/control')) {
+      const body = JSON.parse(opt.body);
+      ctlCalls.push(body);
+      const rec = { ...d.panels.rules.data.control, codexGuard: 95 };
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify(rec),
+        json: async () => rec,
+      };
+    }
+    return origFetch(url, opt);
+  };
+  const d = full();
+  d.panels.rules.data.accounts = ['second'];
+  Object.assign(d.panels.rules.data.control, { account: null, reviewAccount: 'second', accountOrder: null, codexGuard: null, codexGuard5h: null });
+  deliver(w, d);
+  await settle(w);
+  const rulesEl = panel(w, 'rules');
+  assert.equal(rulesEl.querySelector('.rules-policy-error'), null, 'no validation error on load for legacy reviewAccount');
+  assert.equal(rulesEl.querySelector('[data-act="review-account"]').value, 'second');
+
+  rulesEl.querySelector('[data-act="policy-codexGuard-95"]').click();
+  await settle(w);
+  assert.equal(rulesEl.querySelector('[data-act="account-policy-save"]').disabled, false);
+  rulesEl.querySelector('[data-act="account-policy-save"]').click();
+  await settle(w);
+  assert.deepEqual(JSON.parse(ctlCalls[0].args[0]), { expected: { codexGuard: null }, set: { codexGuard: 95 } });
+
+  // E4: answer had no X-Answered-At header -> a pre-save snapshot must not revert saved codexGuard=95 back to null.
+  const staleSnap = full();
+  staleSnap.panels.rules.data.accounts = ['second'];
+  Object.assign(staleSnap.panels.rules.data.control, { account: null, reviewAccount: 'second', accountOrder: null, codexGuard: null, codexGuard5h: null });
+  next(w, staleSnap);
+  await settle(w);
+  assert.equal(rulesEl.querySelector('[data-act="policy-codexGuard-95"]').getAttribute('aria-pressed'), 'true');
+});
+
+// Bug it catches: in-flight account-policy Save writing project alpha's record into active project beta's Rules state.
+test('Rules Option A routes in-flight Save answer to original project when switched away', async () => {
+  let resolveAlpha;
+  const { w } = bootAccounts({ role: 'admin', route: '?tab=rules&repo=sample', list: ['rules'] });
+  const origFetch = w.fetch.bind(w);
+  w.fetch = async (url, opt) => {
+    const u = String(url);
+    if (u === 'control' || u.endsWith('/control')) {
+      return new Promise((r) => { resolveAlpha = r; });
+    }
+    return origFetch(url, opt);
+  };
+  const d = two();
+  const r = d.panels.rules.data;
+  r.control.codexGuard = null;
+  r.repos = ['sample', 'widgetshop'];
+  r.others = { widgetshop: { ...JSON.parse(JSON.stringify(r)), repo: 'widgetshop', repos: undefined, others: undefined, control: { ...r.control, codexGuard: 80 } } };
+  deliver(w, d);
+  await settle(w);
+  const rulesEl = panel(w, 'rules');
+  rulesEl.querySelector('[data-act="policy-codexGuard-95"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="account-policy-save"]').click();
+  await settle(w);
+
+  // Switch to project 'widgetshop' before sample's Save resolves.
+  showAt(w, 'widgetshop');
+  await settle(w);
+  assert.equal(panel(w, 'rules').querySelector('[data-act="policy-codexGuard-80"]').getAttribute('aria-pressed'), 'true');
+
+  // Resolve sample's Save with codexGuard=95; 'widgetshop' must keep codexGuard=80.
+  const alphaRec = { ...r.control, codexGuard: 95 };
+  resolveAlpha({
+    ok: true,
+    status: 200,
+    headers: { get: () => String(Math.ceil(Date.now() / 1000)) },
+    text: async () => JSON.stringify(alphaRec),
+    json: async () => alphaRec,
+  });
+  await settle(w);
+  assert.equal(panel(w, 'rules').querySelector('[data-act="policy-codexGuard-80"]').getAttribute('aria-pressed'), 'true', 'widgetshop kept its own codexGuard');
+  assert.equal(panel(w, 'rules').querySelector('[data-act="policy-codexGuard-95"]').getAttribute('aria-pressed'), 'false');
+});
+
+// Bug it catches: Card Inspector dropping persisted multi-attempt rollover timeline after worktree cleanup.
+test('Card Inspector renders persisted multi-attempt rollover timeline, spend, and $0.00 paid API fallback', async () => {
+  const { w } = bootAccounts({ role: 'admin', route: '?tab=live&view=active', list: ['belt'] });
+  const d = full();
+  const card = {
+    card: 'c-rollover-1',
+    repo: 'sample',
+    issue: 42,
+    title: 'Rollover card',
+    step: 'landed',
+    landed: true,
+    model: 'claude-sonnet-4-5',
+    usd: 1.42,
+    done: { usd: 1.42 },
+    track: {
+      steps: [
+        { name: 'Build', state: 'done', sec: 120 },
+        { name: 'Review', state: 'done', sec: 30 },
+        { name: 'Fix', state: 'skipped', sec: null },
+        { name: 'Test', state: 'done', sec: 15 },
+        { name: 'Land', state: 'done', sec: 10 },
+        { name: 'Push', state: 'done', sec: 5 },
+      ],
+      records: [
+        {
+          name: 'building',
+          state: 'done',
+          sec: 120,
+          at: iso(T0 - 60000),
+          model: 'claude-sonnet-4-5',
+          effort: 'medium',
+          usd: 1.42,
+          cli: 'claude',
+          account: 'third',
+          attemptAccounts: [null, 'second', 'third'],
+          attemptReasons: ['Weekly limit hit', 'Sign in needed'],
+          route: 'subscription',
+        },
+      ],
+    },
+  };
+  d.panels.belt.data.cards = [card];
+  deliver(w, d);
+  await settle(w);
+  const belt = panel(w, 'belt');
+  const row = belt.querySelector(`li[data-key*="${card.card}"]`);
+  assert.ok(row, 'belt row rendered for rollover card');
+  row.querySelector('[data-act="inspect"]').click();
+  await settle(w);
+  const rollover = w.document.querySelector('#card-inspect .tl-rollover');
+  assert.ok(rollover, 'rollover timeline rendered from persisted step record');
+  assert.match(rollover.textContent, /Zero paid API spend on quota limits/);
+  const items = rollover.querySelectorAll('.tl-rollover-item');
+  assert.equal(items.length, 3);
+  assert.match(items[0].textContent, /Build(?:ing)? \(attempt 1\)/);
+  assert.match(items[0].textContent, /Claude · default/);
+  assert.match(items[0].textContent, /Weekly limit hit/);
+  assert.match(items[0].textContent, /Marked claude: limited in machine\/account-state\.json/);
+  assert.match(items[0].textContent, /fresh session, no cross-account resume/);
+  assert.match(items[1].textContent, /Claude · second/);
+  assert.match(items[1].textContent, /Sign in needed/);
+  assert.match(items[1].textContent, /Marked claude:second sign-in needed in machine\/account-state\.json/);
+  assert.match(items[2].textContent, /Claude · third/);
+  assert.match(items[2].textContent, /\$1\.42/);
+  assert.match(items[2].textContent, /\$0\.00 paid API fallback/);
 });

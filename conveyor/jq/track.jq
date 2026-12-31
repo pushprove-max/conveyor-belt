@@ -32,7 +32,11 @@
           | (if $x >= 0 and $x < ($cs | length) then $cs[$x] else null end) as $s
           | ($s | if . == null then null else .pricedAs // .model end) as $m
           | if ($m | type) == "string" and $m != "" then {model: $m, effort: $s.effort, usd: $s.usd} else {model: $ln.model, effort: null, usd: null} end
-          | if (.model | type) == "string" and .model != "" then . + {cli: ($ln.cli | if type == "string" and . != "" then . else null end)} else {} end end;
+          | if (.model | type) == "string" and .model != "" then . + {cli: ($ln.cli | if type == "string" and . != "" then . else null end)}
+            + (if $s != null and ($s.account | type) == "string" and $s.account != "" then {account: $s.account} else {} end)
+            + (if $s != null and ($s.attemptAccounts | type) == "array" and ($s.attemptAccounts | length) > 1 then {attemptAccounts: $s.attemptAccounts}
+              + (if ($s.attemptReasons | type) == "array" and ($s.attemptReasons | length) > 0 then {attemptReasons: $s.attemptReasons} else {} end) else {} end)
+            + (if $s != null and ($s.route | type) == "string" and $s.route != "" then {route: $s.route} else {} end) else {} end end;
     # The same four of the step in progress, from the card's live record when it names a model; cli its seatCli, the CLI
     # its seat runs it on (watch() writes it; null on an older record) (track.py lmodelnow()).
     def lmodelnow($c): $c.live.model as $m

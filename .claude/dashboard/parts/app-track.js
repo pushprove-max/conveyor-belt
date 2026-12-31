@@ -469,6 +469,30 @@
     else if (typeof s.why === 'string' && s.why) els.push(fill(h('p', 'detail-why'), s.why, at.repoUrl, new Set(pathsIn(s.why)), 'detail-why', undefined, reasonRef(at.t)));
     const cov = testCoverage(s.coverage);
     if (cov) els.push(cov);
+    const rv = window.RULES_ACCOUNTS_RULES?.rolloverView?.(s, money);
+    if (rv && !rv.single) {
+      const box = h('div', 'tl-rollover');
+      const head = h('div', 'tl-rollover-head');
+      head.append(chip(rv.headerChip, rv.zeroPaidApi ? 'ok' : 'warn'));
+      const listEl = h('div', 'tl-rollover-list');
+      for (const a of rv.attempts) {
+        const entry = h('div', 'tl-rollover-item');
+        const hrow = h('div', 'tl-rollover-item-head');
+        hrow.append(h('span', 'tl-rollover-title', a.label), h('span', `chip ${a.chipCls}`, a.chipText), chip(a.status.label, a.status.tone));
+        const body = h('div', 'tl-rollover-body');
+        if (Array.isArray(a.noteParts) && a.noteParts.length) {
+          for (const part of a.noteParts) {
+            body.append(part.code !== undefined ? h('code', null, part.code) : part.text);
+          }
+        } else {
+          body.append(a.note);
+        }
+        entry.append(hrow, body);
+        listEl.append(entry);
+      }
+      box.append(head, listEl);
+      els.push(box);
+    }
     const old = at.mine ? Array.from(at.mine.querySelectorAll('details.output')).find((x) => x.dataset.step === step) : null;
     // A review's findings are one list of rows under the bar; in place of its Show output, a button copies its raw text.
     const review = /^review \d/.test(s.name);

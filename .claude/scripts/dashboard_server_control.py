@@ -198,7 +198,7 @@ def _loop_ok(a, v):
         return (n == 1 or (n == 2 and v[1] == 'keep') or six) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'lanes':  # control lanes <json array> [from <the lanes held>], lanes edit <json array, null for a lane kept> [from <the lanes held>] (a Board edit, and its Undo), or lanes lend on|off
         return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0])) or (n == 3 and v[1] == 'from' and lanes_ok(v[0]) and lanes_ok(v[2])) or (n in (2, 4) and v[0] == 'edit' and lanes_ok(v[1], edit=True) and (n == 2 or (v[2] == 'from' and lanes_ok(v[3]))))
-    if a in ('guard', 'guard-5h'):
+    if a in ('guard', 'guard-5h', 'codex-guard', 'codex-guard-5h'):
         return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
 
 

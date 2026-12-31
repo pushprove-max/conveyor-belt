@@ -339,6 +339,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
   Set the Codex usage guards with `conveyor.sh control codex-guard <1-100|off>` and
   `conveyor.sh control codex-guard-5h <1-100|off>`. Both are off by default.
+- `conveyor.sh control account-order <claude|codex> <default|name>...` sets the ordered account pool for a CLI
+  (`default` stands for the host's default login), and `account-order <claude|codex> --clear` clears it. Empty lists,
+  duplicate names, and unlisted accounts are refused. `conveyor.sh control account-policy <json>` updates `accountOrder`,
+  `account`, `reviewAccount`, `guard`, `guard5h`, `codexGuard`, and `codexGuard5h` together as one compare-and-swap
+  operation (`{"expected": {...}, "set": {...}}`). It changes nothing and exits 3 when any field in `expected` no
+  longer matches the stored record.
 - `conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` pauses new picks until you resume or until the
   set time passes (`conveyor/README.md`, Control). `conveyor.sh control` with no action prints the control record. Its
   other actions (cap, order, rules, models,

@@ -886,12 +886,34 @@ strong.text-pill { font-weight: 700; }
 .term-embed { background: #080b10; color: #e2e8f0; border: 1px solid var(--border); border-radius: 8px; font: 11.5px/1.45 var(--mono); padding: 8px; min-height: 180px; overflow: hidden; }
 .cli-signin-hint { margin-top: 4px; opacity: .9; }
 .cli-signin-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* ---- Option A Rules account order & usage guards, and Card Inspector persisted rollover timeline ---- */
+.rules-policy-head { display: grid; gap: 8px; margin-bottom: var(--sp-2); }
+.rules-policy-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.rules-policy-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rules-order-list { display: grid; gap: 6px; width: 100%; }
+.rules-order-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); min-width: 0; }
+.rules-order-item.is-excluded { opacity: .65; background: transparent; border-style: dashed; }
+.rules-order-left { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.rules-order-name { font-weight: 700; overflow-wrap: anywhere; }
+.rules-order-rank { display: inline-flex; width: 20px; height: 20px; border-radius: 99px; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: var(--info-bg); color: var(--info); flex: none; }
+.rules-order-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.rules-order-acts .btn.on { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.rules-guard-stack { display: grid; gap: 6px; }
+.rules-guard-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rules-guard-item > .board-label { min-width: 54px; font-size: var(--fs-xs); }
+.tl-rollover { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.tl-rollover-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tl-rollover-list { display: grid; gap: 8px; border-left: 2px solid var(--border); margin-left: 6px; padding-left: 12px; }
+.tl-rollover-item { display: grid; gap: 3px; min-width: 0; }
+.tl-rollover-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; }
+.tl-rollover-body { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .acct-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acct-row { grid-template-columns: minmax(0, 1fr); }
   .acct-actions { justify-content: flex-start; }
+  .rules-policy-acts { justify-content: flex-start; }
 }
 @media (max-width: 460px) {
   .acct-kpi-strip { grid-template-columns: minmax(0, 1fr); }
-  .acct-actions .btn, .needs-pool-acts .btn, .cli-signin-actions .btn { min-height: 36px; }
+  .acct-actions .btn, .needs-pool-acts .btn, .cli-signin-actions .btn, .rules-order-acts .btn, .rules-policy-acts .btn { min-height: 36px; }
 }

@@ -116,7 +116,7 @@
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
       ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
     ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
-      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts', 'account', 'review-account'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
+      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts', 'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'quiet', 'lanes'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'suite-setup', 'suite-machines', 'suite-workflow', 'suite-connection', 'nightly']]],
@@ -261,8 +261,8 @@
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
     if (action === 'suite-machine') return ['suite-machine', suite.undoArgs(c)];
-    if (action === 'cap' || action === 'guard' || action === 'guard-5h') {
-      const value = c[action === 'guard-5h' ? 'guard5h' : action];
+    if (action === 'cap' || action === 'guard' || action === 'guard-5h' || action === 'codex-guard' || action === 'codex-guard-5h') {
+      const value = c[{ cap: 'cap', guard: 'guard', 'guard-5h': 'guard5h', 'codex-guard': 'codexGuard', 'codex-guard-5h': 'codexGuard5h' }[action]];
       return [action, [num(value) === null ? 'off' : String(value)]];
     }
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
@@ -619,7 +619,7 @@
   // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
-  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
     'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits', 'pick-models', 'relnotes']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
@@ -805,6 +805,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-tracker', shared));
   Object.assign(shared, window.DASH_APP.use('rules-landing', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-accounts', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));

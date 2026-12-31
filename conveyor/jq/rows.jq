@@ -243,14 +243,20 @@ def stepline($pt): firstused | {step, time, sec: (if .step == "warm" then .sec e
       + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: (if .step == "whole" and .ran == false then false else .sec end), route, wait: (if .step == "test" then .slotWait // .wait else null end),
           waitAt: (if .step == "test" then .slotWaitAt else null end), runEnd: (if .step == "test" then .runEnd else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
-            then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} + resumed
+            then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end),
+          account: (if (.account | type) == "string" and .account != "" then .account else null end),
+          attemptAccounts: (if (.attemptAccounts | type) == "array" and (.attemptAccounts | length) > 1 then .attemptAccounts else null end),
+          attemptReasons: (if (.attemptAccounts | type) == "array" and (.attemptAccounts | length) > 1 and (.attemptReasons | type) == "array" and (.attemptReasons | length) > 0 then .attemptReasons else null end)} + resumed
         | with_entries(select(.value != null)));
 # The session or review a blocked line says failed (spent): a step like the others, result fail; a failed fix keeps
 # its resumedFix and resumeLost, as stepline's.
 def spentline($pt): (.spent | firstused) as $sp
       | {step: $sp.step, time, sec: ((.time | fromdate) - ($pt | fromdate)), tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)},
          usage: $sp.usage} + (if $sp.model then {model: $sp.model} else {} end)
-      + ({result: "fail", effort: $sp.effort, stats: $sp.stats, unread: $sp.unread, alsoUsed: $sp.alsoUsed, ran: $sp.sec, route: $sp.route} + ($sp | resumed) | with_entries(select(.value != null)));
+      + ({result: "fail", effort: $sp.effort, stats: $sp.stats, unread: $sp.unread, alsoUsed: $sp.alsoUsed, ran: $sp.sec, route: $sp.route,
+          account: (if ($sp.account | type) == "string" and $sp.account != "" then $sp.account else null end),
+          attemptAccounts: (if ($sp.attemptAccounts | type) == "array" and ($sp.attemptAccounts | length) > 1 then $sp.attemptAccounts else null end),
+          attemptReasons: (if ($sp.attemptAccounts | type) == "array" and ($sp.attemptAccounts | length) > 1 and ($sp.attemptReasons | type) == "array" and ($sp.attemptReasons | length) > 0 then $sp.attemptReasons else null end)} + ($sp | resumed) | with_entries(select(.value != null)));
 # The state of card $k before its first line. k: the card; an, at: how many lines it has, the last one's time; log: the
 # log; le, lc, lb: the last closing line or push (endline), the last landed or closed line, the last blocked line's
 # time. Of the lines that are no mark: n, gt: how many, the last one's time; first: the first one; l: the last one that

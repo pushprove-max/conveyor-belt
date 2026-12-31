@@ -587,7 +587,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 }
 apirun() {
   local wt=$1 st=$2 o=$3 t rc api how try=0 w at rs used=null s codex=false oc said tc='' sub='' cli='' acct='' route='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
-  local pctl=${CARDCTL:-} pin=0 prole=builder pattempt=1 ptried='[]' pkinds='{}' plist='[]' pfail='' pfresh='' pcur_fresh='' ppushed=0 penv_try='' pfrc=0
+  local pctl=${CARDCTL:-} pin=0 prole=builder pattempt=1 ptried='[]' pkinds='{}' plist='[]' pfail='' preason='' preasons='[]' pfresh='' pcur_fresh='' ppushed=0 penv_try='' pfrc=0
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session's try that ran on Codex
   # (<worktree>.out.codex, which session1() writes or removes at each try): read again at each try, never the seat
   # before the first try, as `control model` can move it to another CLI in a wait, and that try's words are its own.
@@ -623,12 +623,13 @@ apirun() {
       api=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APIERROR" "$o" 2>/dev/null)
       [ -n "$api" ] || [ $codex = false ] || { said=$wt.err; api=$(jq -rRn --argjson codex true --rawfile e "$wt.err" "$APIERROR" "$said" 2>/dev/null); }
     fi
-    pfail=''; [ "$pin" != 1 ] || [ $rc = 0 ] || { [ "$st" = review ] && [ $rc != 2 ]; } || ! jq -e '.start.signin == true' "$wt.spent" >/dev/null 2>&1 || pfail=login
+    pfail='' preason=''; [ "$pin" != 1 ] || [ $rc = 0 ] || { [ "$st" = review ] && [ $rc != 2 ]; } || ! jq -e '.start.signin == true' "$wt.spent" >/dev/null 2>&1 || pfail=login
+    [ "$pfail" != login ] || preason='Sign in needed'
     if [ -n "$api" ]; then how="the model API refused ($api)"
     elif [ "$pfail" = login ]; then how=${t%%$'\n'*}
     else how="the model API refused ($api)"; fi
     [ -n "$api" ] || [ "$1" != session1 ] || [ $rc = 0 ] || [ ! -e "$wt.out.noout" ] || { api=noout how=${t%%$'\n'*}; } # how: a build try with no output (<worktree>.out.noout, session1()) is retried as a refusal is, under session1()'s own reason
-    if [ -z "$api" ] && [ -z "$pfail" ]; then [ "$pin" != 1 ] || [ $rc != 0 ] || t=$(acct_annotate "$t" "$acct" "$plist"); printf '%s\n' "$t"; return $rc; fi
+    if [ -z "$api" ] && [ -z "$pfail" ]; then [ "$pin" != 1 ] || [ $rc != 0 ] || t=$(acct_annotate "$t" "$acct" "$plist" "$preasons"); printf '%s\n' "$t"; return $rc; fi
     # The API refused it: not a CLI that stopped before any work (nostart()), so a start nostart() wrote goes. The fifth
     # refusal of a session's try (session1(): a build, fix or test fix; not a review, which runs again by its own rule, nor a
     # try with no output) gets its seat's start in its place, as nostart() writes it, so a check session on that seat puts
@@ -655,8 +656,15 @@ apirun() {
     [ -n "$route" ] || route=$(proxyroute "$cli" 2>/dev/null) || route=''
     sub=''; [ "$api" != 429 ] || [ "$route" = proxy ] || sub=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISUB" "$said" 2>/dev/null)
     if [ -n "$sub" ]; then
-      rs=$(limitreset "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)"); rs=${rs:-0}
+      local _rsaid
+      _rsaid=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)
+      rs=$(limitreset "$_rsaid"); rs=${rs:-0}
       acctmark "$cli" "$acct" limit "$rs"; pfail=limit
+      case "${_rsaid,,}" in
+        *week*) preason='Weekly limit hit' ;;
+        *'5-hour'*|*'5 hour'*|*5h*|*session*) preason='5-hour limit hit' ;;
+        *) preason='Limit hit' ;;
+      esac
     elif [ "$pfail" = login ]; then acctmark "$cli" "$acct" login 0
     else apimark 0; fi
     # A review that wrote its verdict and then failed (1, not 2) answered: its API error is marked as any is, so the
@@ -680,6 +688,7 @@ apirun() {
     sleep "$w"
     if [ "$pin" = 1 ] && acctfresh "$cli" "$acct"; then
       pool_preselect "$1" "$cli" || return 1
+      preasons=$(jq -cn --argjson r "$preasons" '$r + ["Account unavailable"]')
       pfresh=1 ppushed=0 APIRESUME='' APIRESUMED=''
     fi
     apihold "$wt" "$st" "" 1 "$cli" "$acct"; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)

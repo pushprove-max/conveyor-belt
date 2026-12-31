@@ -59,6 +59,11 @@
     'heals-fix-second': 'each Self-heals step starts on its default model',
     pushCi: 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
     'push-ci': 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
+    account: 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'review-account': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'codex-account': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'codex-guard': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'claude-guard-pool': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'p3fix']);
@@ -821,9 +826,11 @@
     onbDraw();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
-    ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf } = shared);
-    shared0 = shared;
+    if (shared && shared.S) {
+      ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
+        lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf } = shared);
+      shared0 = shared;
+    }
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap,
     // onbCopyPick and onbSlug for their test (dashboard-logic.rules-prices.test.mjs).
     return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick, onbSlug, onbSteps };

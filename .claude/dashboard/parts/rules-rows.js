@@ -9,7 +9,7 @@
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
     offLine, newer, rulesLand, rulesCheck, rulesCi,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch, rulesAccountsSection, policyBar;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -513,11 +513,11 @@
         : S.ctx.h('span', 'board-from', 'The build machine names no models yet.')));
   }
   function rulesAccounts(el, c) {
-    // Card account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
-    // reviewer is Claude. A change reaches the cards started after it; a card in flight keeps its own.
-    el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, ACCOUNT_DFLT.account)));
-    el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, ACCOUNT_DFLT.reviewAccount)));
-
+    if (rulesAccountsSection) rulesAccountsSection(el, c);
+    else {
+      el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, ACCOUNT_DFLT.account)));
+      el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, ACCOUNT_DFLT.reviewAccount)));
+    }
     // Your new issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
   }
@@ -861,7 +861,7 @@
           if (!Array.isArray(x)) return rowsOf([x]);
           const [g, gname, ...grows] = x, group = h('section', 'rules-group rules-card');
           group.dataset.group = g;
-          group.append(h('h5', 'rules-group-name', gname), h('span', 'rules-group-count'), ...rowsOf(grows));
+          group.append(h('h5', 'rules-group-name', gname), h('span', 'rules-group-count'), ...(g === 'accounts' && policyBar && ctl() ? [policyBar(ctl())] : []), ...rowsOf(grows));
           return [group];
         }));
       sets.append(set);
@@ -888,7 +888,7 @@
     const hit = findCache.get(r);
     if (hit && hit.name === name) return hit.text;
     const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent : '';
-    const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label'), (x) => x.textContent || x.value || '');
+    const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label, .rules-ctl .rules-order-name'), (x) => x.textContent || x.value || '');
     const what = r.querySelector('.rules-key > .rules-what');
     const text = [name, gname, r.dataset.rule, r.querySelector('.board-label').textContent, what ? what.textContent : '',
       r.querySelector('.rule-explanation')?.textContent, ...choices, r.dataset.find || ''].join('\n').toLowerCase();
@@ -952,7 +952,7 @@
       offLine, newer, rulesLand, rulesCheck, rulesCi,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch, rulesAccountsSection, policyBar } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
     // the models from the catalog here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).

@@ -203,6 +203,12 @@ def timeline(s):
         t["judgeWrites"] = s["judgeWrites"]
     if s.get("route"):
         t["route"] = s["route"]
+    if isinstance(s.get("account"), str) and s["account"]:
+        t["account"] = s["account"]
+    if isinstance(s.get("attemptAccounts"), list) and len(s["attemptAccounts"]) > 1:
+        t["attemptAccounts"] = s["attemptAccounts"]
+        if isinstance(s.get("attemptReasons"), list) and s["attemptReasons"]:
+            t["attemptReasons"] = s["attemptReasons"]
     return t
 
 

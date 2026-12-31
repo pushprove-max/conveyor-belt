@@ -2432,7 +2432,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the number of cards at once (`conveyor.sh control cap`, or Cards at once on the Rules tab),
 - the lanes: the kinds of card that each card at once can start, and in which order (`conveyor.sh control lanes`, or
   Lanes on the Rules tab; [Lanes](#lanes)),
-- the usage at which no new card starts,
+- the usage at which no new card starts (`guard`, `guard5h`, `codexGuard`, and `codexGuard5h`; Codex guards default to off),
+- project account policy (`accountOrder`, `account`, and `reviewAccount`): `accountOrder` sets an ordered pool per CLI (`claude` and `codex`), where `null` stands for the host's default login. Newly added Claude and Codex accounts register in `host.json` (`accounts` and `codexAccounts`) as standby (`Off`) and never spend on a project until an admin turns them `On` in Rules and saves. While `accountOrder.claude` is set, `account` stays synced to its first entry, and `reviewAccount` must be `null` (follow Claude order), `"default"` (when the pool includes `null`), or an included named account. When a session hits a confirmed usage limit or login refusal mid-step, Conveyor continues on the next eligible account in a fresh session on the same worktree without resuming across accounts, keeps step spend and `attemptAccounts` rollover history (never emails), and spends `$0.00` on paid API fallback for quota limits. Paid API fallback runs only when every eligible account fails sign-in. For the default Codex login, set `codexAuthHome` in `host.json` to a mode-`0700` credential-only folder,
 - the builder, reviewer and judge, each a CLI, a model and an effort, and the ones an issue has of its own ([Settings
   for one card](#settings-for-one-card)),
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,

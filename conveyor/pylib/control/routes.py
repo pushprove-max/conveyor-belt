@@ -236,7 +236,7 @@ def account_order(c, a, args, o):
     c["accountOrder"] = order
 
 
-POLICY_KEYS = frozenset(("account", "accountOrder", "reviewAccount", "guard", "guard5h"))
+POLICY_KEYS = frozenset(("account", "accountOrder", "reviewAccount", "guard", "guard5h", "codexGuard", "codexGuard5h"))
 
 
 def _pool_cli_args(cli, pool):
@@ -305,7 +305,7 @@ def account_policy(c, a, args, o):
                 raise Refused("conveyor: account must match accountOrder.claude[0]; nothing changed", 2)
         else:
             account(c, "account", [] if ac is None else [ac], o)
-    for gk, ga in (("guard", "guard"), ("guard5h", "guard-5h")):
+    for gk, ga in (("guard", "guard"), ("guard5h", "guard-5h"), ("codexGuard", "codex-guard"), ("codexGuard5h", "codex-guard-5h")):
         if gk in updates:
             gv = updates[gk]
             if gv is not None and not (type(gv) is int and 1 <= gv <= 100):

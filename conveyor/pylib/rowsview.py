@@ -479,6 +479,12 @@ def stepline(x, pt):
     if truth(x.get("model")):
         out["model"] = x["model"]
     more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
+    if isinstance(x.get("account"), str) and x["account"]:
+        more["account"] = x["account"]
+    if isinstance(x.get("attemptAccounts"), list) and len(x["attemptAccounts"]) > 1:
+        more["attemptAccounts"] = x["attemptAccounts"]
+        if isinstance(x.get("attemptReasons"), list) and x["attemptReasons"]:
+            more["attemptReasons"] = x["attemptReasons"]
     more.update(ran=False if _step(x) == "whole" and x.get("ran") is False else x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
                 waitAt=x.get("slotWaitAt") if _step(x) == "test" else None, runEnd=x.get("runEnd") if _step(x) == "test" else None,
                 judgeWrites=_writes(x.get("judge")), **_resumed(x))
@@ -494,6 +500,12 @@ def spentline(x, pt):
         out["model"] = sp["model"]
     more = {"result": "fail", **{k: sp.get(k) for k in ("effort", "stats", "unread", "alsoUsed")}, "ran": sp.get("sec"), "route": sp.get("route"),
             **_resumed(sp)}
+    if isinstance(sp.get("account"), str) and sp["account"]:
+        more["account"] = sp["account"]
+    if isinstance(sp.get("attemptAccounts"), list) and len(sp["attemptAccounts"]) > 1:
+        more["attemptAccounts"] = sp["attemptAccounts"]
+        if isinstance(sp.get("attemptReasons"), list) and sp["attemptReasons"]:
+            more["attemptReasons"] = sp["attemptReasons"]
     return {**out, **nonull(more)}
 
 

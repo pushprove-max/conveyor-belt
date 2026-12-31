@@ -228,7 +228,7 @@ def setup_rules(action, args):
     its order: [] for onboarded, the setup's own record; None for an action the Setup box never sends."""
     if action == 'cap':  # a cap without keep drops the lanes past it, their kinds with them (`control cap`)
         return ['cap'] if args[1:] == ['keep'] else ['cap', 'lanes']
-    one = {'onboarded': [], 'guard-5h': ['guard5h'], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
+    one = {'onboarded': [], 'guard-5h': ['guard5h'], 'codex-guard': ['codexGuard'], 'codex-guard-5h': ['codexGuard5h'], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
     if one is not None or action in SETUP_SAME:
         return [action] if one is None else one
     if action == 'start':
@@ -266,7 +266,7 @@ def setup_script(keys, script):
 # (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
 # lib/control.sh), each step one the route takes (control_ok); never with setup: true. The Board's UNDO_CHECKED
 # (panels/rules.js) matches this list.
-UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
                           'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits',
                           'pick-models', 'relnotes'})
 

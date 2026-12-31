@@ -158,7 +158,10 @@
               then {writes: {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)}} else {} end)
            + (if .judgeWrites then {judgeWrites} else {} end)
            # The route a Claude or Codex session took (session1(), claudereview(), codexreview()): subscription or proxy, when a proxy is set.
-           + (if .route then {route} else {} end)]};
+           + (if .route then {route} else {} end)
+           + (if (.account | type) == "string" and .account != "" then {account} else {} end)
+           + (if (.attemptAccounts | type) == "array" and (.attemptAccounts | length) > 1 then {attemptAccounts}
+              + (if (.attemptReasons | type) == "array" and (.attemptReasons | length) > 0 then {attemptReasons} else {} end) else {} end)]};
     # The totals of the cards that ended in a window, with the loop and host samples and the pushes of that window.
     # waitMaxSec of a window is every stretch waiting on the owner ($waits: {from, to} in epoch seconds, from a blocked card
     # ending to its issue next being picked, or to now) clipped to the window, $t0 to $t1: a card blocked yesterday

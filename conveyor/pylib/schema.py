@@ -740,6 +740,7 @@ class CardRecord(Shape):
     fixSession: Literal["resume", "fresh", "lost"] = ABSENT  # a review or test fix's session (session1(), lib/session.sh)
     fixResumeMiss: Literal["missing", "agent", "model", "account", "sig", "age", "ctx", "compacted", "tools", "empty-reply"] = ABSENT  # why fixSession was lost (fixresumemiss(), lib/claudelast.sh)
     attemptAccounts: list[str | None] = ABSENT  # completed-attempt account aliases (null: default login) for rollover history
+    attemptReasons: list[str] = ABSENT  # per-attempt fixed reason labels aligned with attemptAccounts (never raw API text or emails)
     codexCorrection: CodexCorrection = ABSENT  # original counts and bounds from the historical correction
     buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT

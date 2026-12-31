@@ -40,6 +40,22 @@ function loadHealthSnap() {
 const R = loadRules();
 const snap = loadHealthSnap();
 
+function loadRulesAccounts() {
+  const win = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-accounts-rules.js', import.meta.url), 'utf8'), {
+    window: win,
+    Number,
+    Set,
+    Array,
+    Object,
+    String,
+    JSON,
+  });
+  return win.RULES_ACCOUNTS_RULES;
+}
+
+const RA = loadRulesAccounts();
+
 // Bug it catches: malformed, reserved, or duplicate account names slipping through or being silently rewritten.
 test('validateName: enforces strict name regex, reserves default and Codex review, and rejects duplicates without rewriting', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(R.validateName('claude', 'add', 'second', ['default']))), { ok: true, name: 'second' });
@@ -234,4 +250,176 @@ test('poolAlerts and removeConflictView: computes earliest recovery across mixed
   }, 'claude', 'second');
   assert.deepEqual(conflict.affectedProjects, ['alpha', 'beta']);
   assert.deepEqual(conflict.uninspectableProjects, ['gamma']);
+});
+
+// Bug it catches: newly added accounts auto-enabling into project spend instead of staying Off (standby),
+// empty pools or out-of-pool reviewAccount passing validation, or stale/incomplete CAS payloads.
+test('RULES_ACCOUNTS_RULES: standby defaults, reorder/toggle, review options, Codex guards off by default, and atomic CAS payload', () => {
+  const ctl = { account: null, reviewAccount: null, accountOrder: null, guard: 98, guard5h: null, codexGuard: null, codexGuard5h: null };
+  const base = RA.snapshotPolicy(ctl, { claude: ['second', 'reserve'], codex: ['team-2'] }, ['second', 'reserve']);
+  assert.deepEqual(Array.from(base.accountOrder.claude), [null]);
+  assert.deepEqual(Array.from(base.excluded.claude), ['second', 'reserve']);
+  assert.deepEqual(Array.from(base.accountOrder.codex), [null]);
+  assert.deepEqual(Array.from(base.excluded.codex), ['team-2']);
+  assert.equal(base.codexGuard, null);
+  assert.equal(base.codexGuard5h, null);
+
+  let draft = RA.togglePoolItem(base, 'claude', 'second');
+  assert.deepEqual(Array.from(draft.accountOrder.claude), [null, 'second']);
+  draft = RA.movePoolItem(draft, 'claude', 'second', -1);
+  assert.deepEqual(Array.from(draft.accountOrder.claude), ['second', null]);
+  assert.equal(draft.account, 'second');
+
+  const opts = RA.reviewOptions(draft.accountOrder.claude, { second: 'backup@example.com' });
+  assert.deepEqual(Array.from(opts, (o) => o.value), ['', 'default', 'second']);
+  assert.match(opts[0].label, /Follow Claude order/);
+  assert.match(opts[1].label, /Default \(native ~\/\.claude\)/);
+  assert.match(opts[2].label, /second \(backup@example\.com\)/);
+
+  // Turning off selected reviewAccount clears it to Follow Claude order with a visible note.
+  draft.reviewAccount = 'second';
+  draft = RA.togglePoolItem(draft, 'claude', 'second');
+  assert.equal(draft.reviewAccount, null);
+  assert.match(draft.reviewResetNote, /Follow Claude order/);
+
+  // Turning off remaining account yields empty pool rejected by validatePolicyDraft.
+  const emptyDraft = RA.togglePoolItem(draft, 'claude', null);
+  assert.equal(emptyDraft.accountOrder.claude.length, 0);
+  assert.equal(RA.validatePolicyDraft(emptyDraft).ok, false);
+
+  // Re-enable second, set Codex guard, build minimal CAS payload.
+  let ready = RA.togglePoolItem(RA.togglePoolItem(base, 'claude', 'second'), 'codex', 'team-2');
+  ready.codexGuard = 95;
+  ready.codexGuard5h = 80;
+  ready.reviewAccount = 'default';
+  const payload = RA.buildPolicyPayload(base, ready);
+  assert.deepEqual(payload.expected.codexGuard, null);
+  assert.deepEqual(payload.set.codexGuard, 95);
+  assert.deepEqual(payload.set.codexGuard5h, 80);
+  assert.deepEqual(Array.from(payload.set.accountOrder.claude), [null, 'second']);
+  assert.deepEqual(Array.from(payload.set.accountOrder.codex), [null, 'team-2']);
+  assert.equal(payload.set.reviewAccount, 'default');
+  assert.equal(RA.buildPolicyPayload(base, base), null);
+
+  assert.equal(RA.guardChoices('codexGuard', null).find((o) => o.active).label, 'Off');
+  assert.equal(RA.guardChoices('codexGuard5h', null).find((o) => o.active).label, 'Off');
+});
+
+// Bug it catches: legacy pre-Option-A control record with reviewAccount set and accountOrder null failing validation
+// on load, dropping reviewAccount from the Claude pool/dropdown, and blocking unrelated Codex edits.
+test('buildPoolState: preserves legacy reviewAccount in Claude pool when accountOrder is null', () => {
+  const s1 = RA.snapshotPolicy({ account: null, reviewAccount: 'second', accountOrder: null }, { claude: ['second', 'reserve'], codex: ['team-2'] });
+  assert.deepEqual(Array.from(s1.accountOrder.claude), [null, 'second']);
+  assert.deepEqual(Array.from(s1.excluded.claude), ['reserve']);
+  assert.equal(RA.validatePolicyDraft(s1).ok, true);
+  assert.deepEqual(Array.from(RA.reviewOptions(s1.accountOrder.claude), (o) => o.value), ['', 'default', 'second']);
+
+  const draft = RA.clonePolicy(s1);
+  draft.codexGuard = 95;
+  assert.deepEqual(JSON.parse(JSON.stringify(RA.buildPolicyPayload(s1, draft))), {
+    expected: { codexGuard: null },
+    set: { codexGuard: 95 },
+  });
+
+  const s2 = RA.snapshotPolicy({ account: 'first', reviewAccount: 'default', accountOrder: null }, { claude: ['first'] });
+  assert.deepEqual(Array.from(s2.accountOrder.claude), ['first', null]);
+  assert.equal(RA.validatePolicyDraft(s2).ok, true);
+
+  const s3 = RA.snapshotPolicy({ account: 'second', reviewAccount: 'second', accountOrder: null }, { claude: ['second'] });
+  assert.deepEqual(Array.from(s3.accountOrder.claude), ['second']);
+});
+
+// Bug it catches (E9): stale-save (HTTP 412) rebase kept untouched draft fields from the old baseline so retrying Save
+// silently reverted another tab's changes to untouched fields.
+test('rebasePolicy: preserves edited fields and adopts latest baseline for untouched fields after 412', () => {
+  const oldBase = RA.snapshotPolicy({ account: null, reviewAccount: null, accountOrder: null, guard: 98, guard5h: null, codexGuard: null, codexGuard5h: null }, { claude: ['second'], codex: ['team-2'] });
+  const draft = Object.assign(RA.clonePolicy(oldBase), { guard: 95 });
+  const newBase = RA.snapshotPolicy({ account: null, reviewAccount: null, accountOrder: null, guard: 90, guard5h: null, codexGuard: 80, codexGuard5h: null }, { claude: ['second'], codex: ['team-2'] });
+  const res = RA.rebasePolicy(oldBase, draft, newBase, { claude: ['second'], codex: ['team-2'] });
+  assert.equal(res.baseline.guard, 90);
+  assert.equal(res.baseline.codexGuard, 80);
+  assert.equal(res.draft.guard, 95, 'user-edited guard stays in draft');
+  assert.equal(res.draft.codexGuard, 80, 'untouched codexGuard adopts other tab save');
+  assert.deepEqual(Array.from(res.adopted), ['Codex weekly guard']);
+  assert.deepEqual(JSON.parse(JSON.stringify(RA.buildPolicyPayload(res.baseline, res.draft))), {
+    expected: { guard: 90 },
+    set: { guard: 95 },
+  });
+
+  // When the user dropped an account that another tab picked as reviewAccount, reviewAccount resets to Follow order.
+  const o2 = RA.snapshotPolicy({ account: null, reviewAccount: null, accountOrder: { claude: [null, 'second'], codex: [null] } }, { claude: ['second'] });
+  const d2 = RA.togglePoolItem(o2, 'claude', 'second');
+  const n2 = RA.snapshotPolicy({ account: null, reviewAccount: 'second', accountOrder: { claude: [null, 'second'], codex: [null] } }, { claude: ['second'] });
+  const r2 = RA.rebasePolicy(o2, d2, n2, { claude: ['second'] });
+  assert.deepEqual(Array.from(r2.draft.accountOrder.claude), [null]);
+  assert.equal(r2.draft.reviewAccount, null);
+  assert.match(r2.draft.reviewResetNote, /second/);
+});
+
+// Bug it catches (E10): Card Inspector losing per-attempt CLI/account history, distinct rollover reasons, account-state
+// detail, fresh-session continuation, combined spend, or misreporting $0.00 paid API fallback when proxy route ran.
+test('rolloverView: renders multi-attempt rollover timeline with per-attempt reasons and honest paid API fallback text', () => {
+  const rv = RA.rolloverView({
+    name: 'building',
+    state: 'done',
+    cli: 'claude',
+    account: 'second',
+    attemptAccounts: [null, 'second'],
+    attemptReasons: ['Weekly limit hit'],
+    usd: 1.42,
+    route: 'subscription',
+  });
+  assert.equal(rv.single, false);
+  assert.equal(rv.zeroPaidApi, true);
+  assert.equal(rv.attempts.length, 2);
+  assert.equal(rv.attempts[0].chipText, 'Claude · default');
+  assert.equal(rv.attempts[0].status.label, 'Weekly limit hit');
+  assert.match(rv.attempts[0].note, /Marked claude: limited in machine\/account-state\.json/);
+  assert.equal(rv.attempts[1].chipText, 'Claude · second');
+  assert.match(rv.attempts[0].note, /fresh session, no cross-account resume/);
+  assert.match(rv.attempts[1].note, /\$1\.42/);
+  assert.match(rv.attempts[1].note, /\$0\.00 paid API fallback/);
+
+  const multi = RA.rolloverView({
+    name: 'building',
+    state: 'done',
+    cli: 'claude',
+    account: 'third',
+    attemptAccounts: [null, 'second', 'third'],
+    attemptReasons: ['Weekly limit hit', 'Sign in needed'],
+    usd: 2.0,
+    route: 'subscription',
+  });
+  assert.equal(multi.attempts[0].status.label, 'Weekly limit hit');
+  assert.match(multi.attempts[0].note, /Marked claude: limited in machine\/account-state\.json/);
+  assert.equal(multi.attempts[1].status.label, 'Sign in needed');
+  assert.match(multi.attempts[1].note, /Marked claude:second sign-in needed in machine\/account-state\.json/);
+  assert.equal(multi.attempts[2].chipText, 'Claude · third');
+  assert.equal(multi.attempts[2].status.label, 'Done');
+
+  const legacyRv = RA.rolloverView({
+    name: 'building',
+    state: 'done',
+    cli: 'claude',
+    account: 'second',
+    attemptAccounts: [null, 'second'],
+    usd: 1.1,
+    route: 'subscription',
+  });
+  assert.equal(legacyRv.attempts[0].status.label, 'Rolled over');
+  assert.doesNotMatch(legacyRv.attempts[0].note, /Marked claude:/);
+
+  const proxyRv = RA.rolloverView({
+    name: 'building',
+    state: 'done',
+    cli: 'claude',
+    account: 'second',
+    attemptAccounts: [null, 'second'],
+    attemptReasons: ['Sign in needed'],
+    usd: 2.1,
+    route: 'proxy',
+  });
+  assert.equal(proxyRv.zeroPaidApi, false);
+  assert.equal(proxyRv.attempts[0].status.label, 'Sign in needed');
+  assert.doesNotMatch(proxyRv.paidFallbackText, /\$0\.00/);
 });

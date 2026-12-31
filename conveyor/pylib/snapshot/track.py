@@ -698,7 +698,16 @@ def lmodel(ln, s):
     if not isinstance(t.get("model"), str) or t["model"] == "":
         return {}
     cli = ln.get("cli")
-    return {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "cli": cli if isinstance(cli, str) and cli != "" else None}
+    out = {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "cli": cli if isinstance(cli, str) and cli != "" else None}
+    if isinstance(t.get("account"), str) and t["account"]:
+        out["account"] = t["account"]
+    if isinstance(t.get("attemptAccounts"), list) and len(t["attemptAccounts"]) > 1:
+        out["attemptAccounts"] = t["attemptAccounts"]
+        if isinstance(t.get("attemptReasons"), list) and t["attemptReasons"]:
+            out["attemptReasons"] = t["attemptReasons"]
+    if isinstance(t.get("route"), str) and t["route"]:
+        out["route"] = t["route"]
+    return out
 
 
 def lmodelnow(c):
