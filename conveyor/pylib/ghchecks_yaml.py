@@ -303,7 +303,7 @@ def _tokenize_lines(text: str) -> tuple[list[_Line], list[str]]:
         ci = _find_colon(content)
         rhs = content[ci + 1:].strip() if ci >= 0 else ""
         if content.startswith("- ") and _is_block_scalar_header(content[2:].strip()):
-            hdr_indent = indent
+            hdr_indent, rhs = indent, content[2:].strip()
         elif ci >= 0 and _is_block_scalar_header(rhs):
             # In `- name: >-` the text ends at the item's next key, which stands under `name`, not under the dash.
             hdr_indent = indent + len(content) - len(re.sub(r"^(?:- +)+", "", content))
@@ -313,21 +313,30 @@ def _tokenize_lines(text: str) -> tuple[list[_Line], list[str]]:
         # Advance past raw block scalar lines (don't run comment/quote stripping on script bodies).
         block_lines: list[str] = []
         i += 1
-        block_indent = None
+        first = i
+        given = re.search(r"[1-9]", rhs)  # the indent that a header such as `>2` states
+        block_indent = hdr_indent + int(given[0]) if given else None
         while i < len(raw_lines):
             braw = raw_lines[i]
-            if braw.strip() == "":
-                block_lines.append("")
+            if braw.strip(" ") == "":
+                block_lines.append(braw[block_indent:] if block_indent is not None else "")
                 i += 1
                 continue
             bind = len(braw) - len(braw.lstrip(" "))
-            if bind <= hdr_indent:
-                break
             if block_indent is None:
-                block_indent = bind
-            block_lines.append(braw[block_indent:] if len(braw) >= block_indent else braw.lstrip(" "))
+                # YAML takes the deepest of the first line and the blank lines before it.
+                block_indent = max(hdr_indent + 1, bind, *(len(blank) for blank in raw_lines[first:i]))
+            # The text ends at the first line less deep than it: a comment there is no part of it.
+            if bind < block_indent:
+                break
+            block_lines.append(braw[block_indent:])
             i += 1
-        tokens[-1].content = content + "\x00" + "\n".join(block_lines)
+        body = "\n".join(block_lines)
+        if rhs[0] == ">":
+            # YAML folds: one break between two lines is a space, and of more the first goes. Beside a line with a
+            # deeper indent each break stays.
+            body = re.sub(r"^([^ \t\n].*)\n(\n*)(?=[^ \t\n])", lambda m: m[1] + (m[2] or " "), body, flags=re.MULTILINE)
+        tokens[-1].content = content + "\x00" + body
     return tokens, raw_lines
 
 

@@ -14,7 +14,6 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from itertools import takewhile
 from typing import Any
 
 from .ghchecks_yaml import YamlError, parse_workflow
@@ -40,13 +39,10 @@ def only_after_failure(cond: Any) -> bool:
     return all(any(term.strip() in ON_FAILURE for term in part.split("&&")) for part in text.split("||"))
 
 
-def _first_lines(text: str) -> list[str]:
-    """What GitHub can show of a step's text, which it cuts at the first line break. The parser does not tell a literal
-    (`|`) text, cut after its first line, from a folded (`>`) one, whose lines YAML joins with a space up to a blank
-    line or one with a deeper indent."""
-    first, *more = EXPR_RE.sub(ANY, text).strip().splitlines() or [""]
-    joined = takewhile(lambda line: line.strip() and line[0] not in " \t", more)
-    return list(dict.fromkeys([first.strip(), " ".join([first, *joined]).strip()]))
+def _first_line(text: str) -> str:
+    """What GitHub's runner (FormatStepName) shows of a step's text: it trims the start alone and cuts at the first CR or
+    LF. The parser has folded a `>` text already."""
+    return re.split(r"[\r\n]", EXPR_RE.sub(ANY, text).lstrip(" \t\r\n"))[0]
 
 
 def _texts(value: Any) -> list[str]:
@@ -54,22 +50,25 @@ def _texts(value: Any) -> list[str]:
     or an anchor in the text, and a number or a true as its value."""
     if not isinstance(value, str) or value[:1] in ("!", "&", "*"):
         return [ANY]
-    return _first_lines(value)
+    return [_first_line(value)]
 
 
 def _step_names(step: dict[str, Any]) -> list[str]:
     """The names GitHub can give the step in a run."""
     if step.get("name") is not None:
         return _texts(step["name"])
-    shown = _texts(step["uses"]) if step.get("uses") is not None else _first_lines(str(step.get("run") or ""))
+    run = step.get("run") or ""
+    shown = _texts(step["uses"]) if step.get("uses") is not None else [_first_line(run if isinstance(run, str) else str(run))]
     return [f"Run {text}" for text in shown]
 
 
 def _job_names(name: Any) -> list[str]:
     """The names GitHub can show for the job. Whether it cuts one at a line break is not known: all its lines count too."""
     names = _texts(name)
-    lines = EXPR_RE.sub(ANY, str(name)).strip().splitlines()
-    return names if len(lines) < 2 else [*names, ANY.join(line.strip() for line in lines)]
+    lines = EXPR_RE.sub(ANY, str(name)).strip("\r\n").splitlines()
+    if len(lines) < 2:
+        return names
+    return [*names, ANY.join([*(line.strip() for line in lines[:-1]), lines[-1].lstrip()])]
 
 
 @dataclass
@@ -181,6 +180,11 @@ def verdict(text: str, jobs: list[dict[str, Any]]) -> dict[str, Any]:
 
     every = workflow_jobs(text)
     shown = [str(job.get("name")) for job in jobs]
+    # Whether the API keeps the spaces at a name's end is not known. A run that shows some keeps them; in any other run
+    # the file's names count without them.
+    if not any(name != name.rstrip() for name in [*shown, *(str(s.get("name")) for j in jobs for s in j.get("steps") or [])]):
+        for part in [of for job in every for of in (job, *job.steps)]:
+            part.names = [name.rstrip() for name in part.names]
     ran = False
     for name, job, mine in zip(shown, jobs, _jobs_shown(shown, jobs, every)):
         why = _why("job", job, mine)

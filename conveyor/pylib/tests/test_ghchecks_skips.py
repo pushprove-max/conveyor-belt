@@ -218,11 +218,29 @@ jobs:
                           ("name: >-\n          Audit\n\n          trail\n        run: ./audit.sh", "Audit"),
                           ("name: |-\n          Audit\n          trail\n        run: ./audit.sh", "Audit"),
                           ("run: >\n          ./audit.sh\n          --all", "Run ./audit.sh --all"),
+                          # GitHub keeps the spaces at the end of the line it shows, and cuts at no other character.
+                          ('run: "./audit.sh  \\n./trail.sh"', "Run ./audit.sh  "),
+                          ("run: >\n          ./audit.sh\n          --all  ", "Run ./audit.sh --all  "),
+                          # Whether the API keeps them is not known: a run that shows none is read without them.
+                          ('run: "./audit.sh  \\n./trail.sh"', "Run ./audit.sh"),
+                          # A header that states the indent: these lines stand deeper, so YAML does not join them.
+                          ("run: >1\n          ./audit.sh\n          --all", "Run ./audit.sh"),
+                          # A tab before the header's comment: the text folds, and a stated indent counts, as without it.
+                          ("run: >\t# audit\n          ./audit.sh\n          --all", "Run ./audit.sh --all"),
+                          ("run: >1\t# audit\n          ./audit.sh\n          --all", "Run ./audit.sh"),
+                          # A comment less deep than the text, but deeper than its key, ends the text.
+                          ("run: >\n          ./audit.sh  \n         #audit", "Run ./audit.sh  "),
+                          ('run: "./audit.sh\\u2028./trail.sh"', "Run ./audit.sh\u2028./trail.sh"),
                           ("name: !!str Audit\n        run: ./audit.sh", "Audit")):
             staging = f"\n      - {own}\n      - name: Deploy\n        if: ${{{{ false }}}}\n        run: ./deploy.sh"
             answer = skips.verdict(failing % staging, [job("build (linux)", ("Deploy", "skipped"), ("Report", "skipped")),
                                                        job("build (staging)", (name, "success"), ("Deploy", "skipped"), ("Report", "success"))])
             self.assertEqual((answer["ok"], answer["step"]), (False, "Deploy"), own)
+        # Bug: the same skip was excused when the staging job's own name has two lines and spaces at its end.
+        named = (failing % same.replace("run:", "if: ${{ false }}\n        run:")).replace(
+            "${{ format('build ({0})', 'staging') }}", '"build (staging)\\neast  "')
+        answer = skips.verdict(named, [job("build (staging)\neast  ", ("Deploy", "skipped"), ("Report", "success"))])
+        self.assertEqual((answer["ok"], answer["step"]), (False, "Deploy"))
 
     def test_folded_step_names_with_one_first_line(self) -> None:
         """Bug: a deployment that passed was refused, as each of two folded names was read as its first line and any
@@ -244,6 +262,43 @@ jobs:
         steps = [{"name": "Notify failure", "conclusion": "skipped"}, {"name": "Notify success", "conclusion": "success"}]
         self.assertEqual(skips.verdict(text, [{"name": "deploy", "conclusion": "success", "steps": steps}]),
                          {"ok": True, "reason": "", "job": "", "step": ""})
+
+    def test_a_script_is_read_by_the_one_name_github_gives_it(self) -> None:
+        """Bug: a deployment that passed was refused, as its script also counted under names GitHub never gives it (its
+        lines joined, or its end spaces dropped), and one of them was the name of the skipped failure report."""
+        text = """
+jobs:
+  deploy:
+    steps:
+      - run: %s
+      - name: ${{ format('Run {0}', inputs.report) }}
+        if: failure()
+        run: ./report.sh
+"""
+        for run, script, report in (('":\\necho deployed  "', "Run :", "Run : echo deployed  "),
+                                    ("|\n          :\n          echo deployed", "Run :", "Run : echo deployed"),
+                                    (">\n          :\n          echo deployed", "Run : echo deployed", "Run :"),
+                                    ('"./deploy.sh  \\n./log.sh"', "Run ./deploy.sh  ", "Run ./deploy.sh")):
+            steps = [{"name": script, "conclusion": "success"}, {"name": report, "conclusion": "skipped"}]
+            self.assertEqual(skips.verdict(text % run, [{"name": "deploy", "conclusion": "success", "steps": steps}]),
+                             {"ok": True, "reason": "", "job": "", "step": ""}, run)
+
+    def test_a_failure_report_whose_script_starts_with_a_line_of_spaces(self) -> None:
+        """Bug: a deployment that passed was refused, as the skipped report's script was cut at its first line break
+        before the start was trimmed, so its name was read as `Run ` alone."""
+        text = """
+jobs:
+  deploy:
+    steps:
+      - name: Deploy
+        run: ./deploy.sh
+      - run: %s
+        if: failure()
+"""
+        steps = [{"name": "Deploy", "conclusion": "success"}, {"name": "Run ./report.sh", "conclusion": "skipped"}]
+        for run in ('" \\n./report.sh"', "|2\n            \n          ./report.sh"):
+            self.assertEqual(skips.verdict(text % run, [{"name": "deploy", "conclusion": "success", "steps": steps}]),
+                             {"ok": True, "reason": "", "job": "", "step": ""}, run)
 
 
 if __name__ == "__main__":
