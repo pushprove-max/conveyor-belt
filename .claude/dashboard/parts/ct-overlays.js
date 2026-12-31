@@ -426,6 +426,7 @@
     currentRepo: () => env?.app?.projectOnly?.() || env?.app?.param?.('repo') || env?.app?.partData?.('tests')?.repo || '',
     setProject: (repo) => env?.app?.setProject?.(repo),
     refreshTests: (repo) => env?.app?.askTests?.(repo),
+    refreshHeals: (repo) => env?.app?.askHeals?.(repo),
     issueLink: (item, repo) => env?.app?.issueLink?.(item, repo),
     focusQueuedCard, kind: () => { const s = current(); return s ? s.kind : null; } };
 })();

@@ -107,3 +107,31 @@ test('summaryText, countsOf and toastTitle honor itemWords and keep skipped item
   assert.equal(R.summaryText(c.filed, c.notFiled, c.notSent, c.skipped, words), '1 held, 1 skipped, 1 not held');
   assert.equal(R.toastTitle({ phase: 'bad', hasRows: true, itemWords: words }, c), '1 held, 1 not held');
 });
+
+// Bug it catches: single multi-item requests with no confirmed snapshot marks falsely showed "1 of N" instead of an unnumbered ring.
+test('realCountOnly shows unnumbered verb until confirmed items arrive, then counts confirmed items', () => {
+  const zero = R.countsOf(['a', 'b', 'c'], new Map(), 0);
+  assert.equal(R.runningLabel({ running: 'Filing', realCountOnly: true }, zero), 'Filing');
+  assert.equal(R.toastTitle({ phase: 'run', running: 'Filing', realCountOnly: true, itemNoun: ['entry', 'entries'] }, zero), 'Filing entries');
+  const two = R.countsOf(['a', 'b', 'c'], new Map([['a', { state: 'filed' }], ['b', { state: 'filed' }]]), 0);
+  assert.equal(R.runningLabel({ running: 'Filing', realCountOnly: true }, two), 'Filing 2 of 3');
+  assert.equal(R.toastTitle({ phase: 'run', running: 'Filing', realCountOnly: true, itemNoun: ['entry', 'entries'] }, two), 'Filing entries: 2 of 3');
+});
+
+// Bug it catches: a failed wave marked only its first item as failed and mislabelled non-filing actions as "filed".
+test('classifyPartial marks every failedKeys entry with the failure reason and uses custom itemWords', () => {
+  const items = ['e1', 'e2', 'e3', 'e4', 'e5'];
+  const done = new Map([['e1', { state: 'filed', ref: '#301' }]]);
+  const res = R.classifyPartial(items, (k) => done.get(k) || null, 'gh rate limit', null, ['e2', 'e3'], ['moved up', 'not moved up', 'not sent']);
+  assert.equal(res.filedCount, 1);
+  assert.equal(res.notFiledCount, 2);
+  assert.equal(res.notSentCount, 2);
+  assert.deepEqual(Array.from(res.retryKeys), ['e2', 'e3', 'e4', 'e5']);
+  assert.equal(res.itemStates.get('e2').state, 'not-filed');
+  assert.equal(res.itemStates.get('e3').state, 'not-filed');
+  assert.equal(res.itemStates.get('e3').reason, 'gh rate limit');
+  assert.equal(res.itemStates.get('e4').state, 'not-sent');
+  assert.equal(res.summary, '1 moved up, 2 not moved up, 2 not sent');
+  assert.equal(R.toastTitle({ phase: 'bad', hasRows: true, itemWords: ['moved up', 'not moved up', 'not sent'] },
+    { total: 5, filed: 1, notFiled: 2, notSent: 2 }), '1 moved up, 4 not moved up');
+});

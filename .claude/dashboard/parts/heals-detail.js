@@ -135,11 +135,13 @@
       const c = now();
       if (c) openSheet('batch', c.e.repo, c.e.area || null, S.m.es.filter((x) => x.e.repo === c.e.repo && (x.e.area || null) === (c.e.area || null)).sort(byLeft).map((x) => x.key));
     });
-    up.type = 'button'; up.dataset.act = 'harm'; up.disabled = S.busy;
-    drop.type = 'button'; drop.dataset.act = 'drop'; drop.disabled = S.busy;
-    ctx.twice(up, 'spend', 'Click again to file its own follow-up card', () => { const c = now(); if (c) send([c], 'harm'); });
-    ctx.twice(drop, 'final', 'Click again to drop it now', () => { const c = now(); if (c) send([c], 'drop'); });
+    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.focus = `detail-harm:${r.key}`; up.disabled = S.busy;
+    drop.type = 'button'; drop.dataset.act = 'drop'; drop.dataset.focus = `detail-drop:${r.key}`; drop.disabled = S.busy;
+    ctx.twice(up, 'spend', 'Click again to file its own follow-up card', () => { const c = now(); if (c) send([c], 'harm', { focus: up.dataset.focus, btn: up }); });
+    ctx.twice(drop, 'final', 'Click again to drop it now', () => { const c = now(); if (c) send([c], 'drop', { focus: drop.dataset.focus, btn: drop }); });
     acts.append(up, drop, add);
+    window.ACT_FEEDBACK?.apply?.(up, `heals:harm:${up.dataset.focus}`);
+    window.ACT_FEEDBACK?.apply?.(drop, `heals:drop:${drop.dataset.focus}`);
     out.push(acts, h('p', 'sh-hint', `${r.kind === 'harm' ? 'Queue its harm card' : 'Move up to harm'} when it shows up in real logs or records. It then gets its own follow-up card at once.`));
     out.push(h('p', 'sh-label', 'History'), hist);
     return out;
@@ -151,6 +153,7 @@
       const hadFocus = wasShown && d.contains(document.activeElement);
       detailKey = r.key;
       redo(body, r.key, () => detailEl(r));
+      window.ACT_FEEDBACK?.sync?.(d);
       if (!wasShown) body.scrollTop = 0;
       redo(p.detail, '', () => detailEl(null));
       if (!wasShown) {
@@ -164,6 +167,7 @@
     if (S.detailOpen || detailShown()) closeDetail(true);
     const inline = r && (!stacked || !OV()) ? r : null;
     redo(p.detail, inline ? inline.key : '', () => detailEl(inline));
+    window.ACT_FEEDBACK?.sync?.(p.detail);
   }
   window.DASH_APP.part('heals-detail', (shared) => {
     ({ S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, fixOf, copyRef, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ } = shared);

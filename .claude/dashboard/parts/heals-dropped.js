@@ -34,7 +34,12 @@
       if (issue) why.append(e.dropped.why === 'fixed' ? ' by ' : ' as ', issue);
       meta.append(why, location, source, when);
     }
-    if (stuck) { const b = h('button', 'btn', 'Queue again'); b.type = 'button'; b.dataset.act = 'harm-again'; b.dataset.key = 'harm-again'; b.disabled = S.busy; meta.append(' ', S.ctx.twice(b, 'spend', 'Click again to queue its card', () => send([{ e, key: goneKey(e) }], 'again'))); }
+    if (stuck) {
+      const k = goneKey(e), focus = `harm-again:${k}`, b = h('button', 'btn', 'Queue again');
+      b.type = 'button'; b.dataset.act = 'harm-again'; b.dataset.key = 'harm-again'; b.dataset.focus = focus; b.disabled = S.busy;
+      meta.append(' ', S.ctx.twice(b, 'spend', 'Click again to queue its card', () => send([{ e, key: k }], 'again', { focus, btn: b })));
+      window.ACT_FEEDBACK?.apply?.(b, `heals:again:${focus}`);
+    }
     const notes = [...chk.gone(e, meta), ...fix.gone(e, meta), ...notesOf(e)];
     if (history) {
       if (issue) notes.push(source);

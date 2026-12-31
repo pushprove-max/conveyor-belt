@@ -482,10 +482,13 @@
   }
   // Content signature for an active row: every input that fillRow renders besides selection and checkbox state, so
   // clicking a row or toggling a checkbox skips rebuilding unchanged titles, metadata, chips and days left.
+  const BAR_FB_KEYS = ['heals:harm:bar-harm', 'heals:drop:bar-drop'], barTargets = new Map();
+  const activeBarFb = (key) => BAR_FB_KEYS.find((fk) => { const st = window.ACT_FEEDBACK?.stateOf?.(fk); return Boolean(st && st.hasRows && st.items.includes(key)); }) || null;
+  const barFbSig = (key) => { const fk = activeBarFb(key), st = fk && window.ACT_FEEDBACK?.stateOf?.(fk), info = st?.itemStates?.get?.(key); return fk ? [fk, st.phase, info?.state || '', info?.reason || '', info?.ref || ''] : null; };
   function rowSig(r, many) {
     const e = r.e, c = e.check && typeof e.check === 'object' ? [e.check.verdict ?? null, e.check.time ?? null, window.DASH_APP.form()] : null;
     const f = e.fix && typeof e.fix === 'object' && e.fix.result === 'open' ? fix.chipsOf(e.fix, fix.lineOf(e)) : null;
-    return JSON.stringify([text(e), r.kind, e.area || '', fromOf(e), many ? e.repo ?? '' : false, r.seen, r.left, r.days, r.kind === 'harm' ? S.busy : false, c, f]);
+    return JSON.stringify([text(e), r.kind, e.area || '', fromOf(e), many ? e.repo ?? '' : false, r.seen, r.left, r.days, r.kind === 'harm' ? S.busy : false, c, f, barFbSig(r.key)]);
   }
   function fillRow(li, r, many) {
     const ctx = S.ctx, [box, main, left] = li.children, open = main.firstChild, on = S.sel === r.key;
@@ -504,10 +507,14 @@
     const meta = h('p', 'sh-row-meta');
     meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
-    if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm'); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
+    if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.dataset.focus = `harm:${r.key}`; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm', { focus: b.dataset.focus, btn: b }); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
     if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
+    const fk = activeBarFb(r.key), prevSlot = main.querySelector(':scope > .af-state'); if (prevSlot) prevSlot.remove();
+    const slot = fk ? window.ACT_FEEDBACK?.rowState(li, fk, r.key, '', r.e.repoUrl, false) : null;
+    if (slot) main.append(slot); else li.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
     swap(left, remaining(r));
     li.dataset.rowSig = sig;
+    window.ACT_FEEDBACK?.apply?.(li.querySelector(`[data-focus="harm:${r.key}"]`), `heals:harm:harm:${r.key}`);
   }
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
   // a chip, a tool action, or the summary or guide link of "What is a self-heal?" that the owner works from the
@@ -614,6 +621,7 @@
     bar.hidden = !rs.length;
     S.ctx.toggle(S.parts.panes.entries, 'tests-has-selbar', !bar.hidden);
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
+    window.ACT_FEEDBACK?.sync?.(bar);
   }
   function barEl(rs) {
     const bar = [], batch = h('button', 'btn btn-primary', 'Batch fix'), up = h('button', 'btn', cards.upLabel(rs.map((r) => r.kind), plural));
@@ -632,12 +640,17 @@
     up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
     S.ctx.twice(up, 'spend', `Click again to move ${rs.length} up to harm (${plural(rs.length, 'card', 'cards')})`, () => {
       const now = checkedNow();
-      if (now.length) send(now, 'harm');
+      if (now.length) send(now, 'harm', { focus: 'bar-harm', btn: up });
     });
     drop.type = 'button'; drop.dataset.act = 'drop'; drop.dataset.key = `drop:${rs.length}`; drop.dataset.focus = 'bar-drop'; drop.disabled = S.busy;
-    S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop'); });
+    S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop', { focus: 'bar-drop', btn: drop }); });
+    const af = window.ACT_FEEDBACK, selSig = rs.map((r) => r.key).join(',');
+    BAR_FB_KEYS.forEach((fk) => { const st = af?.stateOf?.(fk); if (st && st.phase !== 'run' && barTargets.has(fk) && barTargets.get(fk) !== selSig) { af.clear(fk); barTargets.delete(fk); } });
     clear.type = 'button'; clear.dataset.act = 'clear';
-    clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
+    clear.addEventListener('click', () => {
+      BAR_FB_KEYS.forEach((fk) => { const st = af?.stateOf?.(fk); if (st && st.phase !== 'run') { af.clear(fk); barTargets.delete(fk); } });
+      S.checked.clear(); drawEntries();
+    });
     bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up);
     bar.push(drop, clear);
     if (many) bar.push(h('span', 'sh-hint', 'A batch card is for one project. Check the entries of one project only.'));
@@ -646,45 +659,44 @@
   // POST /control heals <harm | drop | fixed> <ids> (fixed: the Last check's Drop as fixed, parts/heals-check.js), a project at a time, at most healsMax (parts/heals-audit.js) ids a
   // request, one after another; the first refusal stops the rest. An entry the host took is gone from the page at once.
   // again: heals harm --again, an id a request (a harm row's Queue again, goneEl), whose row stays.
-  function send(rs, act) {
-    const ctx = S.ctx, again = act === 'again', WORDS = { harm: ['Not moved up', 'Moved up to harm'], again: ['Not queued', 'Queued again'] }[act] || ['Not dropped', 'Dropped'];
+  function send(rs, act, opts = {}) {
+    const ctx = S.ctx, again = act === 'again', af = window.ACT_FEEDBACK, meta = cards.actionMeta(act, rs);
     const steps = cards.actionWaves(rs, again ? 1 : window.DASH_APP.healsMax[act]);
-    S.busy = true; S.note = steps.length > 1 ? `Wave 1 of ${steps.length}…` : 'Sending…';
-    noteTo(S.parts.note);
+    const focus = opts.focus || (again ? `harm-again:${rs[0]?.key || ''}` : `bar-${act}`), fbKey = `heals:${act}:${focus}`;
+    const ctrl = af ? af.start({
+      key: fbKey, focus, btn: opts.btn, repo: rs[0]?.e?.repo || '', multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub: viewNow(ctx),
+      retry: Boolean(opts.retry), running: meta.running, done: meta.done, itemNoun: meta.noun, itemWords: meta.itemWords, rowWords: meta.rowWords,
+      items: rs.length > 1 ? rs.map((r) => r.key) : [], hasRows: rs.length > 1, realCountOnly: steps.length === 1,
+      onDraw: () => ctx.redraw(), onRetry: (keys) => { const next = keys.length ? rs.filter((r) => keys.includes(r.key)) : rs; if (next.length) send(next, act, { ...opts, retry: true }); },
+    }) : null;
+    if (af && !ctrl) return;
+    if (BAR_FB_KEYS.includes(fbKey)) barTargets.set(fbKey, rs.map((r) => r.key).join(','));
+    S.busy = true; S.note = ''; noteTo(S.parts.note);
     if (!S.parts.panes.entries.hidden) drawEntries();
     S.parts.panes.dropped.querySelectorAll('button[data-act="harm-again"]').forEach((b) => { b.disabled = true; });
-    const said = [];
-    let moved = 0;
+    const said = [], refs = {}; let moved = 0;
     const go = (i) => {
       if (i >= steps.length) return Promise.resolve(true);
-      if (steps.length > 1) { S.note = `Wave ${i + 1} of ${steps.length}…`; noteTo(S.parts.note); }
       const [repo, xs] = steps[i];
       return ctx.post('control', { action: 'heals', args: (again ? ['harm', '--again'] : [act]).concat(xs.map((r) => r.e.id)), repo })
-        .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-          (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
+        .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, lost: /^the build machine answered \d+, but the reply text was lost/.test(String(t)), said: String(t).trim() || `the build machine answered ${res.status}` })),
+          (e) => ({ ok: false, lost: true, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
         .then((a) => {
           if (!a.ok) {
             const reason = a.localError || a.said;
-            if (act === 'harm') {
-              S.note = `Moved ${moved} of ${rs.length} up to harm. Wave ${i + 1} failed: ${reason}`;
-              return false;
-            }
-            S.note = i > 0
-              ? `${WORDS[1]} (${i} of ${steps.length} waves): ${said.join('; ')}. Wave ${i + 1}${a.localError ? '' : ' failed'}: ${reason}`
-              : a.localError || `${WORDS[0]}: ${reason}`;
+            if (a.lost) ctrl?.lost({ refs, msg: i > 0 ? `${moved} of ${rs.length} ${meta.itemWords[0]}. Wave ${i + 1}: ${reason}` : reason });
+            else ctrl?.fail({ reason, failedKeys: xs.map((r) => r.key), refs });
             return false;
           }
-          said.push(a.said);
-          moved += xs.length;
-          if (!again) xs.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; });
+          said.push(a.said); moved += xs.length;
+          const ref = cards.parseCardRef(a.said);
+          xs.forEach((r) => { refs[r.key] = { ref }; if (!again) { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; } });
+          if (BAR_FB_KEYS.includes(fbKey)) barTargets.set(fbKey, rs.filter((r) => !S.gone.has(r.key)).map((r) => r.key).join(','));
+          if (steps.length > 1) ctrl?.progress({ completed: moved, refs });
           return go(i + 1);
         });
     };
-    go(0).then((ok) => {
-      if (ok) S.note = `${WORDS[1]}: ${said.join('; ')}`;
-      S.busy = false;
-      ctx.redraw();
-    });
+    go(0).then((ok) => { S.busy = false; ctx.redraw(); if (ok) ctrl?.ok({ count: rs.length, refs, note: said.join('; ') }); });
   }
 
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
@@ -775,6 +787,7 @@
     if (view === 'tools') drawTools(m);
     dropped.draw(m, view === 'dropped');
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
+    window.ACT_FEEDBACK?.sync?.(el);
     if (!S.sheet && !detail.detailShown()) refocus(k);
   }
   const emptyBox = (ctx) => ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next check. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.');

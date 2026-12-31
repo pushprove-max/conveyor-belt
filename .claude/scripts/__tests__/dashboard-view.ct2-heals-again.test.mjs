@@ -58,11 +58,15 @@ test('Moved up to harm: Queue again sends heals harm --again <id> on its second 
   again(rows(w).get('nor')).click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['harm', '--again', 'nor'], repo: 'sample' }]]);
-  assert.equal(w.document.querySelector('#panel-selfheals .sh-note').textContent, 'Queued again: sent to main');
+  const btn = again(rows(w).get('nor'));
+  assert.match(btn.textContent, /Queued again/);
+  assert.equal(btn.nextElementSibling?.textContent, 'sent to main');
+  assert.equal(w.document.querySelector('#toast-stack .toast.ok'), null, 'no duplicate toast while button stays visible');
+  assert.equal(w.document.querySelector('#panel-selfheals .sh-note').textContent, '', 'no duplicate note line');
   assert.ok(rows(w).get('nor'), 'the row stays in the view');
 });
 
-// Bug it catches: the note drew the host's answer as plain text, so the command a refusal names in backticks (as
+// Bug it catches: the refusal feedback drew the host's answer as plain text, so the command a refusal names in backticks (as
 // `retry` says it for a card that waits on an owner decision) showed its backticks and no code span.
 test('Moved up to harm: a Queue again refusal shows the command it names as a code span, with no backtick', async () => {
   const w = show(), said = 'The card waits on a decision. Answer it with `conveyor.sh decide c-nor yes` first.';
@@ -70,7 +74,10 @@ test('Moved up to harm: a Queue again refusal shows the command it names as a co
   again(rows(w).get('nor')).click();
   again(rows(w).get('nor')).click();
   await settle(); await settle(); await settle();
-  const note = w.document.querySelector('#panel-selfheals .sh-note'), input = `Queue again refused with: ${said}`;
-  assert.deepEqual(Array.from(note.querySelectorAll('code'), (c) => c.textContent), ['conveyor.sh decide c-nor yes'], `${input}: the note's code spans`);
-  assert.doesNotMatch(note.textContent, /`/, `${input}: the note shows a backtick`);
+  const btn = again(rows(w).get('nor'));
+  assert.equal(btn.textContent, 'Try again');
+  const why = btn.nextElementSibling, input = `Queue again refused with: ${said}`;
+  assert.ok(why && why.classList.contains('af-why'), `${input}: refusal shown beside button`);
+  assert.deepEqual(Array.from(why.querySelectorAll('code'), (c) => c.textContent), ['conveyor.sh decide c-nor yes'], `${input}: the refusal's code spans`);
+  assert.doesNotMatch(why.textContent, /`/, `${input}: the refusal shows a backtick`);
 });

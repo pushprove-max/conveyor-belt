@@ -302,17 +302,17 @@ test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid wit
     [`Codex alone · ${LT[10]} · Running agent`, `Claude, then a review · ${LT[10]} · Unresolved`, `Conveyor v1.9.0 · ${LT[10]} · Resolved`], 'the newest event first');
   act(bp(w), 'stop-run').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['stop', BH.LIVE]]);
-  // Bug it guards (#1224): Stop changed its label to "Stopping the run" and an answer line followed it, where the mockup
-  // has the button "Stop the run" and nothing else. The button stays off while the answer is out.
-  assert.deepEqual([act(bp(w), 'stop-run').textContent, act(bp(w), 'stop-run').disabled], ['Stop the run', true]);
+  // Bug it catches (D5): Stop shows action-specific feedback and refusal at the button with no duplicate [data-said] element.
+  assert.deepEqual([act(bp(w), 'stop-run').textContent, act(bp(w), 'stop-run').disabled], ['Stopping', true]);
   await settle();
-  assert.equal(q(w, '[data-said]'), null, 'the answer to Stop is not shown');
-  // Bug it guards (review E1): with the answer line gone, a Stop the build machine refused (a Board member's, 403) showed
-  // nothing, so the run kept going with no word of why. A refusal shows beside the button, as it does for Start.
+  assert.equal(q(w, '[data-said]'), null, 'the answer to Stop is not shown in legacy [data-said]');
+  w.ACT_FEEDBACK.clear(`bench:sample:stop-${BH.LIVE}`);
+  // After ok clears, clicking again hits the 403 refusal and shows Try again + reason beside Stop.
   w.reply = { ok: false, status: 403, text: () => Promise.resolve('conveyor: only an owner can stop a run') };
   act(bp(w), 'stop-run').click();
   await settle();
-  assert.match(text(q(w, '[data-said]')), /^Not done: .*only an owner can stop a run/, 'a refused Stop says why');
+  assert.equal(act(bp(w), 'stop-run').textContent, 'Try again');
+  assert.match(text(act(bp(w), 'stop-run').nextElementSibling), /only an owner can stop a run/, 'a refused Stop says why beside the button');
 });
 
 // Bug it guards (review E9): a reused result takes no trial, yet the forecast counted it as work done (so the time left
@@ -657,17 +657,22 @@ test('Plan a run: no Conveyor version pick and no Run settings fold, and Start s
   act(bp(w), 'start').click(); act(bp(w), 'start').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['run', '50', '--arm', 'conveyor', '--arm', 'solo']], 'the default settings: no --engine and no --settings');
   await settle();
+  assert.match(w.document.querySelector('#toast-stack .toast.ok')?.textContent || '', /Run started.*run r20261109T170000-9 started/, 'toast carries Start result after switching to Live Run');
+  w.ACT_FEEDBACK.clear(`bench:sample:start`);
   go(w, 'plan'); await settle(); // an accepted Start opens Live Run
-  assert.equal(q(w, '[data-said="start"]'), null, 'the mockup has no receipt under Start when it is accepted');
+  assert.equal(q(w, '[data-said="start"]'), null, 'no legacy receipt under Start when it is accepted');
   assert.equal(q(w, '.bench-why'), null, 'no why-not note under Start');
-  // Bug it guards: a Start the build machine refuses before it records a run (the usage guard moved since the page read it)
-  // showed nothing; with the receipts gone, a refusal still says why, so a failed Start is not silent.
+  // A Start the build machine refuses shows Try again and the refusal reason beside the button.
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the usage guard is reached') };
   act(bp(w), 'start').click(); act(bp(w), 'start').click();
   await settle();
-  assert.match(text(q(w, '[data-said="start"]')), /Not done: .*usage guard is reached/, 'a refused Start says why');
+  assert.equal(act(bp(w), 'start').textContent, 'Try again');
+  assert.match(text(act(bp(w), 'start').nextElementSibling), /usage guard is reached/, 'a refused Start says why beside the button');
+  // E4: changing the plan to include an unready arm clears the failed state and keeps Start disabled without Try again.
   act(bp(w), 'arm-caveman').click();
   assert.equal(act(bp(w), 'start').disabled, true, 'an arm not ready still holds Start');
+  assert.equal(act(bp(w), 'start').textContent, 'Start the run', 'stale Try again cleared when plan changes');
+  assert.equal(act(bp(w), 'start').dataset.afRetry, undefined, 'afRetry cleared when plan changes');
 });
 
 // Bug it guards: with no kept result on the engine now, the plan counted none to run, and a cost it could not price

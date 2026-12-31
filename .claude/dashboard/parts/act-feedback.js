@@ -9,6 +9,7 @@
   'use strict';
   const {
     parseFailedKey,
+    itemWordsOf,
     summaryText,
     countsOf,
     classifyPartial,
@@ -20,6 +21,7 @@
     buttonRetryLabel,
     lostText,
   } = window.ACT_FEEDBACK_RULES;
+  const DEFAULT_ROW_WORDS = { waiting: 'Waiting', filing: 'Filing', filed: 'Filed', notFiled: 'Not filed', notSent: 'Not sent' };
   const OK_MS = 2500;
   const TOAST_OK_MS = 6000;
   const POLL_MS = 2000;
@@ -116,13 +118,15 @@
   }
 
   function observeBtn(st, btn) {
-    if (!btn || st.obsEl === btn) return;
-    unobserve(st);
-    st.obsEl = btn;
+    if (!btn) return;
     if (typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function') {
+      st.obsEl = btn;
       st.inView = isShown(btn) && onSameView(st);
       return;
     }
+    if (st.obsEl === btn) return;
+    unobserve(st);
+    st.obsEl = btn;
     st.obs = new window.IntersectionObserver((entries) => {
       if (!entries || !entries.length) return;
       const entry = entries[entries.length - 1];
@@ -155,15 +159,21 @@
 
   const restoreClick = restoreOnclick;
 
-  function clearBtn(btn) {
+  function clearBtn(btn, st) {
     if (!btn) return;
     restoreClick(btn);
     btn.classList.remove('is-run', 'is-ok');
     btn.removeAttribute('aria-busy');
     delete btn.dataset.afPhase;
+    delete btn.dataset.afRetry;
     btn.style.minWidth = '';
     clearSibling(btn, 'af-ring');
     clearSibling(btn, 'af-check');
+    if (!st || !st.inline) {
+      if (btn.dataset.afDisabled === '1' && (!st || st.phase === 'run' || st.phase === 'ok')) btn.disabled = false;
+      delete btn.dataset.afDisabled;
+      if (st?.origLabel && (st.phase === 'run' || st.phase === 'ok' || st.phase === 'bad')) btn.textContent = st.origLabel;
+    }
     clearSibling(btn, 'af-why');
     clearSibling(btn, 'af-sum');
     clearSibling(btn, 'af-ctl-state');
@@ -231,7 +241,7 @@
         }
       }
       if (newlyFiled) {
-        const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey);
+        const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey, st.failedKeys, st.itemWords);
         st.itemStates = res.itemStates;
         st.retryKeys = res.retryKeys;
         st.summary = res.summary;
@@ -329,7 +339,7 @@
         tone: 'run',
         title: toastTitle(st, c),
         detail: st.okMsg || metaDetail(st, c),
-        pct: c.total > 0 ? c.fillPct : null,
+        pct: c.total > 0 && (!st.realCountOnly || c.done > 0) ? c.fillPct : null,
         show: () => showTarget(st),
         closeable: false,
         duration: null,
@@ -447,6 +457,8 @@
       toastDuration: typeof opts.toastDuration === 'number' ? opts.toastDuration : null,
       itemNoun: opts.itemNoun || ['item', 'items'],
       itemWords: opts.itemWords || null,
+      rowWords: opts.rowWords ? { ...DEFAULT_ROW_WORDS, ...opts.rowWords } : DEFAULT_ROW_WORDS,
+      realCountOnly: Boolean(opts.realCountOnly),
       customOutcomes: Boolean(opts.customOutcomes),
       doneAction: opts.doneAction || null,
       doneDetail: opts.doneDetail ? String(opts.doneDetail) : '',
@@ -465,6 +477,7 @@
       completed: 0,
       reason: '',
       failedKey: null,
+      failedKeys: null,
       lostMsg: '',
       summary: '',
       retryKeys: [],
@@ -547,7 +560,7 @@
         if (keepDisabled !== undefined) st.keepDisabled = Boolean(keepDisabled);
         finishOk(st, typeof count === 'number' ? count : (st.total || 1));
       },
-      fail({ reason, failedKey, refs, outcomes, retryKeys, summary, taken, takenTitle, forceToast } = {}) {
+      fail({ reason, failedKey, failedKeys, refs, outcomes, retryKeys, summary, taken, takenTitle, forceToast } = {}) {
         if (states.get(st.key) !== st) return;
         stopPoll(st);
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
@@ -555,6 +568,7 @@
         st.endedAt = Date.now();
         st.reason = String(reason || 'The request failed.');
         st.failedKey = failedKey != null ? String(failedKey) : null;
+        st.failedKeys = Array.isArray(failedKeys) ? failedKeys.map(String) : null;
         st.taken = Boolean(taken);
         if (takenTitle) st.takenTitle = String(takenTitle);
         if (forceToast !== undefined) st.forceToast = Boolean(forceToast);
@@ -568,7 +582,7 @@
             ? summary
             : summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords);
         } else if (st.total > 0 && st.hasRows) {
-          const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey);
+          const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey, st.failedKeys, st.itemWords);
           st.itemStates = res.itemStates;
           st.retryKeys = res.retryKeys;
           st.summary = res.summary;
@@ -729,11 +743,13 @@
     clearSibling(btn, 'af-ring');
     clearSibling(btn, 'af-check');
     if (st.phase === 'run') {
+      if (!btn.disabled) btn.dataset.afDisabled = '1';
       btn.disabled = true;
+      delete btn.dataset.afRetry;
       btn.classList.add('is-run');
       btn.setAttribute('aria-busy', 'true');
       const parts = [];
-      if (c.total > 0) {
+      if (c.total > 0 && (!st.realCountOnly || c.done > 0)) {
         const fill = h('i', 'af-fill');
         fill.style.width = `${c.fillPct}%`;
         fill.setAttribute('aria-hidden', 'true');
@@ -747,7 +763,9 @@
       clearSibling(btn, 'af-sum');
       saveAndSetOnclick(btn, noopClick);
     } else if (st.phase === 'ok') {
+      if (!btn.disabled) btn.dataset.afDisabled = '1';
       btn.disabled = true;
+      delete btn.dataset.afRetry;
       btn.classList.add('is-ok');
       const txt = h('span', null, `✓ ${st.doneText || doneLabel(st, c.total || 1)}`);
       txt.setAttribute('role', 'status');
@@ -757,7 +775,19 @@
       else clearSibling(btn, 'af-sum');
       saveAndSetOnclick(btn, noopClick);
     } else if (st.phase === 'bad') {
+      if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
+      if (!st.taken) {
+        if (btn.disabled) {
+          delete btn.dataset.afRetry;
+          restoreClick(btn);
+          clearSibling(btn, 'af-why');
+          clearSibling(btn, 'af-sum');
+          return;
+        }
+        btn.dataset.afRetry = '1';
+      }
       if (st.taken) {
+        delete btn.dataset.afRetry;
         btn.disabled = true;
         btn.textContent = st.origLabel || btn.textContent;
         clearSibling(btn, 'af-sum');
@@ -783,8 +813,16 @@
         }
       }
     } else if (st.phase === 'lost') {
-      btn.disabled = false;
-      btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} ${st.itemWords?.done || 'filed'}` : (st.origLabel || btn.textContent);
+      if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
+      delete btn.dataset.afRetry;
+      if (btn.disabled) {
+        restoreClick(btn);
+        clearSibling(btn, 'af-why');
+        putSibling(btn, 'af-sum', lostText(st, c), 'status');
+        return;
+      }
+      const [doneW] = itemWordsOf(st.itemWords);
+      btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} ${doneW}` : (st.origLabel || btn.textContent);
       clearSibling(btn, 'af-why');
       putSibling(btn, 'af-sum', lostText(st, c), 'status');
       restoreClick(btn);
@@ -797,9 +835,9 @@
     if (!st) return null;
     if (btn.dataset?.focus && st.focus && btn.dataset.focus !== st.focus) return null;
     if (!onSameView(st)) return null;
-    observeBtn(st, btn);
+    if (btn.isConnected) observeBtn(st, btn);
     paintButton(btn, st);
-    updateToast(st);
+    if (btn.isConnected) updateToast(st);
     return st;
   }
 
@@ -866,6 +904,7 @@
   function rowState(li, key, itemKey, filedRef, repoUrl, reloading) {
     const k = String(itemKey);
     const st = key ? states.get(key) : null;
+    const words = st?.rowWords || DEFAULT_ROW_WORDS;
     let info = null;
     if (st) {
       syncItems(st);
@@ -882,15 +921,16 @@
     const w = st?.itemWords || null;
     if (info.state === 'waiting') {
       li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip(w?.waitChip || 'Waiting', 'quiet'));
+      slot.append(window.DASH_APP.chip(w?.waitChip || words.waiting, 'quiet'));
     } else if (info.state === 'filing') {
       li.classList.add('is-now');
-      slot.append(ringEl(), h('span', null, w?.activeChip || 'Filing'));
+      slot.append(ringEl(), h('span', null, w?.activeChip || words.filing));
       slot.setAttribute('role', 'status');
     } else if (info.state === 'filed') {
       li.classList.add('is-done');
-      slot.append(window.DASH_APP.chip(w?.doneChip || 'Filed', 'ok'));
-      if (!w?.noRefLink || info.ref || filedRef) slot.append(linkForRef(info.ref || filedRef, repoUrl));
+      slot.append(window.DASH_APP.chip(w?.doneChip || words.filed, 'ok'));
+      const ref = info.ref || filedRef;
+      if (ref) slot.append(linkForRef(ref, repoUrl));
     } else if (info.state === 'skipped') {
       li.classList.add('is-wait');
       slot.append(window.DASH_APP.chip(w?.skipChip || 'Skipped', 'quiet'));
@@ -902,12 +942,13 @@
     } else if (info.state === 'not-filed') {
       li.classList.add('is-bad');
       const why = h('span', 'af-why');
-      fillText(why, info.reason || (w ? 'Not done.' : 'Not filed.'));
+      const fallback = w && !Array.isArray(w) && words.notFiled === DEFAULT_ROW_WORDS.notFiled ? 'Not done.' : `${words.notFiled}.`;
+      fillText(why, info.reason || fallback);
       why.setAttribute('role', 'alert');
-      slot.append(window.DASH_APP.chip(w?.badChip || 'Not filed', 'bad'), why);
+      slot.append(window.DASH_APP.chip(w?.badChip || words.notFiled, 'bad'), why);
     } else if (info.state === 'not-sent') {
       li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip(w?.notSentChip || 'Not sent', 'quiet'));
+      slot.append(window.DASH_APP.chip(w?.notSentChip || words.notSent, 'quiet'));
     }
     return slot;
   }

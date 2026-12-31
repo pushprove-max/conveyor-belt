@@ -5640,9 +5640,11 @@ place of that row. The **This page answers** banner gives the question for each 
 answer and the reason. On a phone, the four figures fill two rows and the task facts stack in one column. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or
 deleted, or a button of the Board changes something, it shows them again at once. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
-a member. The answer to **Archive**, **Restore** and **Delete** shows in the run history, and stays there until you
-click again. A refusal of **Start the run** or **Check the arms first** shows under the two buttons. **Stop the run**
-shows no answer when it works, and shows a refusal beside the button.
+a member. Each action button (**Archive**, **Restore**, **Delete**, **Start the run**, **Check the arms first**,
+**Stop the run** and **Run this task again**) shows its progress, result and refusal at the button. A toast carries
+the result when the button leaves the screen or the view changes. **Archive**, **Restore** and **Delete** send one
+request and show an unnumbered ring until the run list confirms any run. If the request fails, each run shows its
+state and retry sends only the failed runs.
 
 The Board waits up to 60 seconds for the history or a run. If the read fails, the Board says why and keeps
 the last figures it read. Select **Try again** to repeat the read. If Conveyor cannot read the control
@@ -6221,9 +6223,12 @@ the finding lines, not the entries.
 keep. An entry whose card has not ended (landed, closed or finished a whole-feature review) is not in that number. The sheet asks the build machine for this
 number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
 the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue** (or **File docs sweep cards and queue**). Each card gets the title with
-"(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
-entry whose card has not ended waits for a later batch card, and the answer says so. When the build
-machine refuses, the sheet stays open with its answer.
+"(1 of 2)" and the next number at its end. Multi-wave filing counts entries across waves in the button and marks
+each entry with its outcome. A single multi-item request counts confirmed entries from snapshot marks and shows an
+unnumbered ring otherwise. When the build machine refuses, the sheet stays open with the item counts beside the
+button and the failure reason on each failed entry row, and retry sends only the failed or unsent entries. When filing finishes, the sheet closes and a toast keeps
+the result. Filed entries leave the list with the next read. An
+entry whose card has not ended waits for a later batch card, and the answer says so.
 
 When the filing gets no answer, the cards can still be filed. This is also true when the Board says that the build
 machine did not answer or did not finish in time, or when the answer cannot be read. The sheet does not say "Not

@@ -154,7 +154,7 @@
     const stop = K.add(h('div', 'bench-row bench-stop'), [h('span', 'bench-small bench-muted', 'Keeps the finished tasks.'), K.stopRun(r.id, typeof r.stopping === 'string')]);
     const side = K.box('Score so far', 'Tasks that every arm finished.');
     side.prepend(stop);
-    side.append(K.refusedAt(`stop-${r.id}`), scoreSoFar(data, cols));
+    side.append(scoreSoFar(data, cols));
     return [liveVerdict(r, cols, p, data), liveStats(cols, p, data), side, grid, tail(data, cols)].filter(Boolean);
   }
   // The mockup's line: when the last run ended, after how long. A run that did not start, or has no end recorded, has neither.
@@ -366,16 +366,19 @@
       : !names.length ? 'No arm reached this task, so no arm has run it.'
       : eng.length > 1 || eng.includes('') ? 'The arms ran this task on more than one engine, or on one that is not known, and one run takes one engine.'
       : sets.length > 1 ? 'The arms ran this task with different task sets or limits, and one run takes one set of them.' : '';
+    const fbKey = `bench:${K.B.repo}:again-${id}`, focus = `bench-again:${K.B.repo}:${id}`;
     const b = K.button('Run this task again', '', 'run-again', 'Run this task again', () => K.send(`again-${id}`,
       ['run', '1', ...names.flatMap((a) => ['--arm', a]), '--task', id, ...(eng.length ? ['--engine', eng[0]] : []), ...(sets.length === 1 && sets[0] !== '{}' ? ['--settings', sets[0]] : []), '--again'],
-      (t) => t.replace(/^conveyor: /, ''), () => K.readHist(true)));
-    // The button has no receipt line (the mockup has none): where it is off the page says why under it, in that place, and
-    // a refusal of the build machine shows there too, as under Start and Stop.
-    const off = why || (l && l.state === 'running' ? 'A run goes now: this task can run again when it ends.' : K.B.busy ? 'The Board waits for the answer to the last action.' : '');
-    b.disabled = Boolean(off);
+      (t) => t.replace(/^conveyor: /, ''), () => K.readHist(true), null, null,
+      { key: fbKey, focus, btn: b, running: 'Starting', done: 'Task run started' }));
+    b.dataset.focus = focus;
+    // Where the button is off before press, the page says why under it; ACT_FEEDBACK owns in-flight progress, errors and results.
+    const off = why || (l && l.state === 'running' ? 'A run goes now: this task can run again when it ends.' : K.B.busy && !window.ACT_FEEDBACK?.isRunning?.(fbKey) ? 'The Board waits for the answer to the last action.' : '');
+    b.disabled = Boolean(off) || Boolean(window.ACT_FEEDBACK?.isRunning?.(fbKey));
     b.title = off || `Runs this task alone on ${K.plural(names.length, 'arm')}, and keeps the results apart.`;
+    window.ACT_FEEDBACK?.apply?.(b, fbKey);
     window.DASH_APP.update.adminOnly(b);
-    return [b, off ? h('p', 'bench-small bench-muted bench-again-why', off) : '', K.refusedAt(`again-${id}`)];
+    return [b, off ? h('p', 'bench-small bench-muted bench-again-why', off) : ''];
   }
   // The mockup's Back to the page the task was opened from (the Scoreboard when that is not known: a reload, a link),
   // and Switch task: the study's shared tasks, and the task shown when it is not one of them.

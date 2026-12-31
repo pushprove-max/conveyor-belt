@@ -514,6 +514,11 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
   .btn.af-go { width: 100%; min-width: 0; }
   .rules-ctl .af-why, .rules-ctl .af-sum { flex-basis: 100%; }
 }
+.bench-runs tr.is-bad td { background: var(--bad-bg); }
+.bench-runs tr.is-done td { color: var(--muted); }
+.bench-runs tr.is-wait td { color: var(--muted); }
+.bench-selbar, .sh-acts, .sh-bar, .sh-row-meta { flex-wrap: wrap; }
+.sh-acts .af-why, .sh-acts .af-sum, .bench-selbar .af-why, .bench-selbar .af-sum, .sh-bar .af-why, .sh-bar .af-sum { flex-basis: 100%; }
 
 /* ---- On the Belt: the List | Stages toggle, the Stages board, the Card Inspector and Live Activity (parts/belt-inspect.js) ---- */
 .seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }

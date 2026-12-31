@@ -25,24 +25,40 @@
     S.ctx.setAttr(b, 'title', label);
   }
   const ONE = 'Show one project (Show, above the tabs) to audit its self-heals.';
+  function startAudit(btn) {
+    const ctx = S.ctx, repo = repoOf(), af = window.ACT_FEEDBACK;
+    if (!repo) return;
+    const fbKey = `heals-audit:${repo}`;
+    const ctrl = af ? af.start({
+      key: fbKey, focus: 'heals-audit', btn, repo, multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub: 'tools',
+      running: 'Starting', done: 'Scan started',
+      onDraw: () => ctx.redraw(),
+      onRetry: () => startAudit(null),
+    }) : null;
+    if (af && !ctrl) return;
+    S.note = '';
+    ctx.post('control', { action: 'pattern-scan', args: ['--source', 'selfheals'], repo })
+      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
+        (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
+      .then((a) => {
+        if (!a.ok) {
+          const reason = a.localError || `Not started: ${ctx.refusal(a.said)}`;
+          if (ctrl) ctrl.fail({ reason });
+          else { S.note = reason; ctx.redraw(); }
+          return;
+        }
+        ctx.params({ repo });
+        ctx.goTo('tests');
+        // On index.html the jump lands on the Tests tab's first view (File Explorer): the scan shows in Commit Patterns.
+        ctx.params({ view: 'patterns' });
+        ctrl?.ok({ note: a.said });
+      });
+  }
   function button() {
     const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-audit'), 'Audit patterns', null, new Set(), 'notes');
     b.type = 'button'; b.dataset.act = 'heals-audit'; b.dataset.focus = 'heals-audit';
     const ask = S.ctx.text.fill(document.createDocumentFragment(), 'Click again to start a scan of the self-heals', null, new Set(), 'notes');
-    return S.ctx.twice(b, 'spend', ask, () => {
-      const ctx = S.ctx, repo = repoOf();
-      if (!repo) return;
-      ctx.post('control', { action: 'pattern-scan', args: ['--source', 'selfheals'], repo })
-        .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-          (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
-        .then((a) => {
-          if (!a.ok) { S.note = a.localError || `Not started: ${ctx.refusal(a.said)}`; ctx.redraw(); return; }
-          ctx.params({ repo });
-          ctx.goTo('tests');
-          // On index.html the jump lands on the Tests tab's first view (File Explorer): the scan shows in Commit Patterns.
-          ctx.params({ view: 'patterns' });
-        });
-    });
+    return S.ctx.twice(b, 'spend', ask, () => startAudit(b));
   }
   // At each draw: disabled, with why, unless the page shows one project.
   function draw(b) {
@@ -54,8 +70,9 @@
       b = next;
     }
     b.disabled = !repo;
-    if (repo) S.ctx.setAttr(b, 'title', 'Starts a pattern scan of the self-heals list on the Tests tab');
-    else choose(b);
+    if (repo) { b.dataset.focus = 'heals-audit'; S.ctx.setAttr(b, 'title', 'Starts a pattern scan of the self-heals list on the Tests tab'); }
+    else { delete b.dataset.focus; choose(b); }
+    if (repo) window.ACT_FEEDBACK?.apply?.(b, `heals-audit:${repo}`);
   }
   // The other tools also act on the one project shown.
   window.DASH_APP.part('heals-audit', (shared) => { ({ S, h } = shared); return { button, draw, repoOf, choose, ONE }; });

@@ -430,7 +430,7 @@
         if (tab === 'overview') projectWanted.delete(repo);
       }
       redrawParts(PARTS_OF[tab]);
-      if (tab === 'tests' && !why) window.ACT_FEEDBACK?.onSnapshot?.();
+      if ((tab === 'tests' || tab === 'heals' || tab === 'bench') && !why) window.ACT_FEEDBACK?.onSnapshot?.();
       const then = projectThen.get(k);
       projectThen.delete(k);
       if (then) then();
@@ -947,6 +947,7 @@
         return '';
       },
       askTests(repo) { if (repo) askOne('tests', repo); },
+      askHeals(repo) { if (repo) askOne('heals', repo); },
       get histVer() { return histVer; }, get histError() { return histError; } };
   });
 })();
