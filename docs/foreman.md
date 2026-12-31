@@ -868,6 +868,10 @@ these forms:
   part of the same command.
 - `- none: this part draws no data`, as the only bullet.
 
+A data name may hold a colon inside single backticks (for example `DECLINED:`). A writer may be in backticks,
+and a bullet may name more than one writer separated by commas or `and` (including `, and`); each writer is checked
+with the rules above.
+
 If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
 form, or a file or function that the checkout does not have, is refused, and the reason names the bullet; for a
 missing file or function, it also names the checkout path it read and that checkout's project. This check

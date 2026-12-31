@@ -19,7 +19,7 @@ FORM = '`- <data name>: <the engine command or the server route the test calls> 
 NO_TEST = "no test joins <name> from part <k> to part <j>: add it to the last part's `## Chain`, a bullet " + FORM + "."
 TWO = "the last part has more than one `## Chain` section: keep one, with a bullet for each piece of data."
 BAD = 'the `## Chain` bullet "<bullet>" of the last part is not of the form ' + FORM + ": write it so."
-_CHAIN = re.compile(r"-[ \t]+([^ \t:][^:]*?):[ \t]+\S.*?[ \t]+->[ \t]+\S.*")  # - <name>: <call> -> <what it holds>
+_CHAIN = re.compile(rf"-[ \t]+({filing_data._NAME}):[ \t]+\S.*?[ \t]+->[ \t]+\S.*")  # - <name>: <call> -> <what it holds>
 
 
 def _parted(text):
@@ -37,9 +37,10 @@ def _parted(text):
                 continue
             r = mock and filing_data._RANGED.fullmatch(m.group(1))
             t = mock and filing_data._AGAIN.fullmatch(m.group(2))
-            k = filing_data._PART.fullmatch(t.group(1) if t else m.group(2))
-            if k:
-                out.append(((r.group(1) if r else m.group(1)).strip(), int(k.group(1))))
+            for ref in filing_data._refs(t.group(1) if t else m.group(2)):
+                k = filing_data._PART.fullmatch(ref)
+                if k:
+                    out.append(((r.group(1) if r else m.group(1)).strip(), int(k.group(1))))
     return out
 
 

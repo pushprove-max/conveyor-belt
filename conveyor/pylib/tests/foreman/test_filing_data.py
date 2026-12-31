@@ -189,6 +189,57 @@ class CheckIssue(unittest.TestCase):
         self.assertIn("Mockup lines: M3-5", why)
         self.assertIn("Mockup lines: M7-9", why)
 
+    def test_inline_code_colons_backticked_writers_and_multiple_writers(self):
+        # Bug caught (#4688): _BULLET rejected colons inside backticks, _FILE treated backticks as part of the path,
+        # and multi-writer bullets had no valid form.
+        from pylib.foreman import filing_chain, filing_data
+        h = checkout(self)
+        os.makedirs(h + "/.claude/scripts", exist_ok=True)
+        with open(h + "/.claude/scripts/dashboard_term_state.py", "w") as f:
+            f.write("def term_parse_session_fields(line):\n    pass\n")
+        with open(h + "/lib/cardland.sh", "w") as f:
+            f.write("land_run() { :; }\n")
+        subprocess.run(["git", "-C", h, "add", ".claude/scripts/dashboard_term_state.py", "lib/cardland.sh"], check=True)
+        base = "## Cause\nThe panel draws stale state.\nBenefit: accurate state.\n## Controls\n- \"Plan\": no action\n## Data\n"
+        dw = "\n## Done when\n- The panel shows current state.\n"
+        for bullet in (
+            "- `DECLINED:`, and `mask_tokens()`: written by #4679",
+            "- (`usage: { tokens, limit, pct }` ...): written by #4629",
+            "- Session fields: written by `.claude/scripts/dashboard_term_state.py:term_parse_session_fields`",
+            "- Both: written by lib/store.sh:store_put, lib/cardland.sh:land_run",
+            "- Both: written by lib/store.sh:store_put and lib/cardland.sh:land_run",
+            "- Both: written by `lib/store.sh:store_put`, and `lib/cardland.sh:land_run`",
+            "- Mixed: written by `lib/store.sh:store_put` and #4679",
+            "- Land word: written by lib/cardland.sh:land_run",
+        ):
+            with self.subTest(bullet=bullet):
+                self.assertIsNone(filing_data.issue_no_data(base + bullet + dw, h))
+        # Multi-writer with a part writer and backticked part writer: both filing_data and filing_chain accept/see them.
+        part_body = base + "- `DECLINED:`: written by `lib/store.sh:store_put` and `part 1`" + dw
+        self.assertIsNone(filing_data.issue_no_data(part_body, h, part=2, parts=2))
+        self.assertIn("no test joins `DECLINED:` from part 1 to part 2", filing_chain.chain_missing([ONE, part_body]))
+        chain_body = part_body + "## Chain\n- `DECLINED:`: conveyor.sh show -> shows declined\n"
+        self.assertIsNone(filing_chain.chain_missing([ONE, chain_body]))
+        # Refusals: missing file, missing function, test file, bad part, bare colon, unbalanced backtick, bad separators.
+        for bullet, want in (
+            ("- Both: written by lib/store.sh:store_put, lib/missing.sh:fn", "names `lib/missing.sh`, which is not a file"),
+            ("- Both: written by lib/store.sh:store_put and lib/cardland.sh:no_fn", "names `no_fn`, which is not in `lib/cardland.sh`"),
+            ("- Both: written by lib/store.sh:store_put, `lib/store.test.sh:store_put`", "a test is not a writer: `lib/store.test.sh`"),
+            ("- Both: written by lib/store.sh:store_put, part 3", "names part 3"),
+            ("- bare: name: written by #4679", "is not of the form"),
+            ("- Unbalanced: written by `lib/store.sh:store_put", "is not of the form"),
+            ("- Trailing comma: written by lib/store.sh:store_put,", "is not of the form"),
+            ("- Double comma: written by lib/store.sh:store_put, , lib/cardland.sh:land_run", "is not of the form"),
+            ("- Trailing and: written by lib/store.sh:store_put and", "is not of the form"),
+            ("- Comma and: written by lib/store.sh:store_put, and", "is not of the form"),
+            ("- Space split: written by lib/store.sh:store_put lib/cardland.sh:land_run", "is not of the form"),
+            ("- Empty backticks: written by ``", "is not of the form"),
+        ):
+            with self.subTest(bad_bullet=bullet):
+                why = filing_data.issue_no_data(base + bullet + dw, h, part=2, parts=2)
+                self.assertIsNotNone(why, bullet)
+                self.assertIn(want, why, bullet)
+
     def test_check_issue_and_cli_name_checkout_path_and_project_record(self):
         # Bug caught (#3891): check-issue and the filing_data CLI omitted the checkout path and project record name, and
         # the CLI must read locally without touching HOSTF or SSH even when host.json names an ssh target.
