@@ -908,6 +908,68 @@ class ConnectorHubSecurityAndApiTest(unittest.TestCase):
         hub.drain_deliveries()
         self.assertEqual(len(imsg_stub.sent), 1)
 
+    def test_decision_notification_keeps_question_and_tokens_when_cards_none(self):
+        """Catches on_snapshot() dropping decision question/tokens via stale needs_baseline() when cards is None, and E1 replacing a None card baseline with {'decisions': ...} so host recovery alerts on pre-existing items."""
+        snap_panels = importlib.import_module('pylib.snapshot.panels')
+        self._pair_and_enable({'notifications': True, 'richContent': True, 'decisionReplies': True})
+        new_dec = {
+            'repo': 'sample', 'id': 'dec-offline-1', 'askedAt': '2026-12-31T01:00:00Z',
+            'question': 'Deploy despite offline host?', 'options': ['Wait', 'Proceed'],
+        }
+        existing_ask = {
+            'repo': 'sample', 'card': 'card-ask-keep', 'issue': 11, 'title': 'Existing ask',
+            'question': 'Keep me', 'since': '2026-12-31T00:00:00Z',
+        }
+        base = {
+            'belt': {'data': {'cards': []}},
+            'needs': {'error': None, 'data': {
+                'decisions': [],
+                'cards': {'asks': [existing_ask], 'waiting': [], 'pipeline': [], 'before': []},
+            }},
+        }
+        offline_needs = snap_panels._panel_needs(
+            None, 'host unreachable', {'decisions': [new_dec], 'error': None}, [], [], [], [], [],
+        )
+        self.assertIsNone(offline_needs['data']['cards'])
+        offline = {'belt': {'error': 'host unreachable', 'data': None}, 'needs': offline_needs}
+        self.hub.on_snapshot(base)
+        prev_needs = self.hub.prev_panels['needs']
+        self.hub.on_snapshot(offline)
+        self.assertEqual(prev_needs['decisions'], [])
+        self.hub.drain_deliveries()
+        self.assertEqual(len(self.stub.sent), 1)
+        msg = self.stub.sent[0]['message']
+        self.assertIn('Deploy despite offline host?', msg['text'])
+        self.assertEqual([b['label'] for b in msg['buttons'][0]], ['Wait', 'Proceed'])
+        # Recovery with the same decision and existing ask must not re-alert either item.
+        recovered = {
+            'belt': {'data': {'cards': []}},
+            'needs': {'error': None, 'data': {
+                'decisions': [new_dec],
+                'cards': {'asks': [existing_ask], 'waiting': [], 'pipeline': [], 'before': []},
+            }},
+        }
+        self.hub.on_snapshot(recovered)
+        self.hub.drain_deliveries()
+        self.assertEqual(len(self.stub.sent), 1)
+
+        # E1: offline startup with cards: None keeps card baseline None until first healthy snapshot.
+        self.hub.reset_state()
+        self.stub.sent.clear()
+        self.hub.on_snapshot({'belt': {'error': 'down', 'data': None}, 'needs': snap_panels._panel_needs(
+            None, 'down', {'decisions': [], 'error': None}, [], [], [], [], [],
+        )})
+        self.assertIsNone(self.hub.prev_panels['needs'])
+        self.hub.on_snapshot(offline)
+        self.assertIsNone(self.hub.prev_panels['needs'])
+        self.hub.drain_deliveries()
+        self.assertEqual(len(self.stub.sent), 1)
+        self.assertIn('Deploy despite offline host?', self.stub.sent[0]['message']['text'])
+        self.assertEqual([b['label'] for b in self.stub.sent[0]['message']['buttons'][0]], ['Wait', 'Proceed'])
+        self.hub.on_snapshot(recovered)
+        self.hub.drain_deliveries()
+        self.assertEqual(len(self.stub.sent), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

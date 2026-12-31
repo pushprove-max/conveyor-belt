@@ -720,7 +720,8 @@ class ConnectorHub:
         with self.lock:
             prev = self.prev_panels
             prev_dec = self.prev_decisions
-            next_snap['needs'] = _wpr.needs_baseline(prev.get('needs') if prev else None, next_snap.get('needs'))
+            base_needs = _wpr.needs_baseline(prev.get('needs') if prev else None, next_snap.get('needs'))
+            next_snap['needs'] = base_needs
             self.prev_panels = next_snap
             if raw_decisions is not None:
                 self.prev_decisions = list(raw_decisions)
@@ -730,6 +731,10 @@ class ConnectorHub:
                 self._rearm_decision_seen(raw_decisions, seen)
             if prev is None and prev_dec is None:
                 return
+            job_panels = (
+                dict(next_snap, needs=dict(base_needs if isinstance(base_needs, dict) else {}, decisions=list(raw_decisions)))
+                if raw_decisions is not None else next_snap
+            )
             deliveries = []
             prefs = {'enabled': True, 'events': {'needs': True, 'suite': True, 'idle': False, 'terminal': False}}
             for name in PROVIDERS:
@@ -746,7 +751,7 @@ class ConnectorHub:
                         'peerId': entry['paired']['peerId'],
                         'user': entry['paired']['user'],
                         'ev': ev,
-                        'panels': next_snap,
+                        'panels': job_panels,
                         'now': now,
                     })
         for job in deliveries:
