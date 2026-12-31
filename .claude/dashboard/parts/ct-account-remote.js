@@ -409,24 +409,25 @@
         [3, 'Sign in', cur === 3 ? 'Open the page, sign in and approve this computer. The Board sees it by itself.' : ''],
         [4, 'Turn on remote access', cur === 4 ? (inst.detail || '') : ''],
       ];
+      const safeUrl = waitingSignIn ? installAuthUrl(inst.authUrl) : null;
       const steps = h('div', 'acc-step-list');
       titles.forEach(([n, title, detail]) => {
         const item = h('div', 'acc-step-item tk-step-item'), body = h('div', 'acc-step-body');
         body.append(h('span', 'acc-step-title', title));
         if (detail) body.append(h('p', 'ct-muted acc-when', detail));
+        if (n === 3 && safeUrl && inst.authUrlReplaced) {
+          body.append(h('p', 'ct-muted acc-when', 'This is a new link. The one before it no longer works.'));
+        }
         item.append(h('span', 'acc-step-num', String(n)), body, installStepEnd(n, cur));
         steps.append(item);
       });
       const cancel = btn('Cancel', 'btn-sm btn-quiet', cancelInstall);
       cancel.id = 'acc-remote-cancel'; cancel.disabled = st.remoteBusy;
       const acts = h('div', 'ct-row tk-row');
-      if (waitingSignIn) {
-        const safeUrl = installAuthUrl(inst.authUrl);
-        if (safeUrl) {
-          const link = h('a', 'btn btn-sm btn-primary', 'Sign in to Tailscale ↗');
-          link.id = 'acc-remote-signin'; link.href = safeUrl; link.target = '_blank'; link.rel = 'noopener noreferrer';
-          acts.append(link);
-        }
+      if (waitingSignIn && safeUrl) {
+        const link = h('a', 'btn btn-sm btn-primary', 'Sign in to Tailscale ↗');
+        link.id = 'acc-remote-signin'; link.href = safeUrl; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        acts.append(link);
       }
       acts.append(cancel);
       if (waitingSignIn) return remoteCard('Sign in to Tailscale', 'Waiting for you', 'warn', steps, acts);

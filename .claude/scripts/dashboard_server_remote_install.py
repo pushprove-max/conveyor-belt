@@ -642,9 +642,9 @@ def _finish_cancel():
         if j.get('installedByConveyor') and j.get('method') == 'static':
             shutil.rmtree(ts_bin_dir(), ignore_errors=True)
         _update_job(
-            status='cancelled', step=0, authUrl=None, error=None, failedStep=None, detail=None,
-            portConflict=None, reason=None, managed=False, installedByConveyor=False,
-            binPath=None, tailscaledPath=None, method=None,
+            status='cancelled', step=0, authUrl=None, authUrlSeen=None, authUrlSeenAt=None, authUrlReplaced=False,
+            error=None, failedStep=None, detail=None, portConflict=None, reason=None, managed=False,
+            installedByConveyor=False, binPath=None, tailscaledPath=None, method=None,
         )
         return {'ok': True, 'error': None}
 
@@ -798,6 +798,7 @@ def _job_public_dict(j, alive):
         'version': j.get('version'),
         'error': _scrub_error_text(j['error']) if j.get('error') else None,
         'authUrl': validate_auth_url(j.get('authUrl')),
+        'authUrlReplaced': bool(j.get('authUrlReplaced')),
         'reason': j.get('reason'),
         'portConflict': j.get('portConflict'),
         'method': j.get('method'),
@@ -837,7 +838,7 @@ def job_public_state():
         alive = _ACTIVE_THREAD is not None and _ACTIVE_THREAD.is_alive()
         cur = _read_job_unlocked()
         if not alive and cur.get('status') == snap_status:
-            cur.update({'status': 'failed', 'step': next_step, 'failedStep': next_step, 'error': msg, 'authUrl': None})
+            cur.update({'status': 'failed', 'step': next_step, 'failedStep': next_step, 'error': msg, 'authUrl': None, 'authUrlReplaced': False})
             _write_job_unlocked(cur)
         return _job_public_dict(cur, alive)
 
@@ -867,8 +868,12 @@ def start_install(board_port, actor, fallback_paths, retry=False):
             'portConflict': None,
             'detail': 'Installing Tailscale' if start_step == 1 else f'Resuming step {start_step}',
             'authUrl': None,
+            'authUrlReplaced': False,
             'managed': True if start_step >= 2 else bool(cur.get('managed')),
         })
+        if start_step < 3:
+            cur['authUrlSeen'] = None
+            cur['authUrlSeenAt'] = None
         _write_job_unlocked(cur)
         t = threading.Thread(
             target=_run_job, args=(start_step, board_port, actor, fallback_paths),

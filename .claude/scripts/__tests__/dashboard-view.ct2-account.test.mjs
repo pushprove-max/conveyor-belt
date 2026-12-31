@@ -448,6 +448,19 @@ test('Remote access: managed install renders install, progress, waiting-signin, 
   w.CT_ACCOUNT.open(null, 'remote');
   await flush();
   assert.equal($(w, '#acc-remote-signin').getAttribute('href'), 'https://login.tailscale.com/a/ok123');
+  assert.doesNotMatch($(w, '#account-body').textContent, /This is a new link\./);
+
+  // Replaced expired link shows the notice only when a valid link is present.
+  reply = baseStatus({ installed: true, managed: true, install: { status: 'waiting-signin', step: 3, authUrl: null, authUrlReplaced: true, active: true } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.doesNotMatch($(w, '#account-body').textContent, /This is a new link\./);
+
+  reply = baseStatus({ installed: true, managed: true, install: { status: 'waiting-signin', step: 3, authUrl: 'https://login.tailscale.com/a/new456', authUrlReplaced: true, active: true } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.equal($(w, '#acc-remote-signin').getAttribute('href'), 'https://login.tailscale.com/a/new456');
+  assert.match($(w, '#account-body').textContent, /This is a new link\. The one before it no longer works\./);
   $(w, '#acc-remote-cancel').click();
   await flush();
   assert.ok(calls.some((c) => c.url === '/api/remote/install/cancel' && c.method === 'POST'));

@@ -18,6 +18,7 @@ _CMD_SCRUB_RE = re.compile(r"Command\s+(?:'\[[^\]]*\]'|\"\[[^\]]*\]\"|\[[^\]]*\]
 _SOCKET_FLAG_RE = re.compile(r'--socket=\S+\s*')
 _STREAM_TAIL_BYTES = 65536
 _POLL_SLICE_SECONDS = 0.25
+AUTH_URL_MAX_AGE_SECONDS = 30 * 60
 
 STEP_LABELS = {
     1: 'Get Tailscale',
@@ -148,6 +149,54 @@ def _read_pipe_chunk(stream, fd):
     return data
 
 
+def _is_timestamp(val):
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _check_want_running(remote, ts_path, base_args, st_data):
+    """Return True only when status --json or debug prefs confirms WantRunning is true."""
+    if isinstance(st_data.get('WantRunning'), bool):
+        return st_data['WantRunning']
+    prefs_data, prefs_err = remote._run_ts_json(ts_path, [*base_args, 'debug', 'prefs'])
+    # If debug prefs fails or omits WantRunning, treat it as not confirmed so `up` can recover.
+    return prefs_err is None and isinstance(prefs_data, dict) and prefs_data.get('WantRunning') is True
+
+
+def _clear_signin_url(inst):
+    inst._update_job(authUrl=None, authUrlSeen=None, authUrlSeenAt=None, authUrlReplaced=False)
+
+
+def _publish_signin_url(inst, url, *, up_lock=None, up_state=None):
+    """Publish a validated sign-in URL, recording first-seen time and skipping any rejected URL."""
+    url = validate_auth_url(url)
+    if not url:
+        return False
+
+    def _apply():
+        if up_state is not None and (
+            up_state['done'] or url == up_state.get('ignore_url') or url == up_state.get('last_url')
+        ):
+            return False
+        if inst._CANCEL_EVENT.is_set() or inst._STOP_EVENT.is_set():
+            return False
+        cur = inst.read_job()
+        fields = {'authUrl': url}
+        if cur.get('authUrlSeen') != url or not _is_timestamp(cur.get('authUrlSeenAt')):
+            fields['authUrlSeen'] = url
+            fields['authUrlSeenAt'] = time.time()
+        if up_state is not None and up_state.get('replaced_expired'):
+            fields['authUrlReplaced'] = True
+        if up_state is not None:
+            up_state['last_url'] = url
+        inst._update_job(**fields)
+        return True
+
+    if up_lock is not None:
+        with up_lock:
+            return _apply()
+    return _apply()
+
+
 def _drain_stream(stream, tail_key, up_lock, up_state, inst, wake):
     """Read a subprocess pipe incrementally, recording its tail and publishing new AuthURLs immediately."""
     if stream is None:
@@ -162,15 +211,8 @@ def _drain_stream(stream, tail_key, up_lock, up_state, inst, wake):
     url_buf = ''
 
     def _publish(found):
-        if not found:
-            return
-        newest = found[-1]
-        with up_lock:
-            if up_state['done'] or inst._CANCEL_EVENT.is_set() or inst._STOP_EVENT.is_set():
-                return
-            if newest != up_state['last_url']:
-                up_state['last_url'] = newest
-                inst._update_job(authUrl=newest)
+        if found:
+            _publish_signin_url(inst, found[-1], up_lock=up_lock, up_state=up_state)
 
     try:
         while True:
@@ -209,23 +251,77 @@ def _close_stream_if_joined(stream, thread):
         pass
 
 
+def _wait_with_existing_link(inst, remote, ts_path, base_args, status_url):
+    """Show a still-valid sign-in link and poll status --json without spawning `tailscale up`."""
+    _publish_signin_url(inst, status_url)
+    last_url = status_url
+    next_poll = time.monotonic() + inst.SIGNIN_POLL_SECONDS
+    while True:
+        if inst._CANCEL_EVENT.is_set():
+            raise RuntimeError('cancelled')
+        if inst._STOP_EVENT.is_set():
+            return
+        now = time.monotonic()
+        if now >= next_poll:
+            st_data, st_err = remote._run_ts_json(ts_path, [*base_args, 'status', '--json'])
+            if inst._CANCEL_EVENT.is_set():
+                raise RuntimeError('cancelled')
+            if inst._STOP_EVENT.is_set():
+                return
+            if st_err is None:
+                if remote._parse_ts_status(st_data)['running']:
+                    _clear_signin_url(inst)
+                    return
+                next_url = validate_auth_url(st_data.get('AuthURL'))
+                if next_url and next_url != last_url:
+                    last_url = next_url
+                    _publish_signin_url(inst, next_url)
+            next_poll = time.monotonic() + inst.SIGNIN_POLL_SECONDS
+        wait_s = max(0.0, min(_POLL_SLICE_SECONDS, next_poll - time.monotonic()))
+        inst._CANCEL_EVENT.wait(timeout=wait_s)
+
+
 def run_signin_step(inst, ts_path):
-    """Step 3: run `tailscale up --json` in the background and poll `status --json` until Running."""
+    """Step 3: keep a fresh NeedsLogin link when WantRunning is true; else run `tailscale up --json`."""
     import dashboard_server_remote as _remote
     sock = inst.ts_socket_path()
     base_args = [f'--socket={sock}']
-    inst._update_job(step=3, status='waiting-signin', detail='Waiting for sign-in', error=None, failedStep=None)
+    inst._update_job(
+        step=3, status='waiting-signin', detail='Waiting for sign-in',
+        error=None, failedStep=None, authUrl=None, authUrlReplaced=False,
+    )
     if inst._CANCEL_EVENT.is_set():
         raise RuntimeError('cancelled')
     if inst._STOP_EVENT.is_set():
         return
     st_data, st_err = _remote._run_ts_json(ts_path, [*base_args, 'status', '--json'])
-    if st_err is None and _remote._parse_ts_status(st_data)['running']:
-        inst._update_job(authUrl=None)
+    if inst._CANCEL_EVENT.is_set():
+        raise RuntimeError('cancelled')
+    if inst._STOP_EVENT.is_set():
         return
-    last_status_url = validate_auth_url((st_data or {}).get('AuthURL')) if isinstance(st_data, dict) else None
-    if last_status_url:
-        inst._update_job(authUrl=last_status_url)
+    if st_err is None and _remote._parse_ts_status(st_data)['running']:
+        _clear_signin_url(inst)
+        return
+    backend_state = st_data.get('BackendState') if st_err is None and isinstance(st_data, dict) else None
+    status_url = validate_auth_url(st_data.get('AuthURL')) if st_err is None and isinstance(st_data, dict) else None
+    replaced_expired = False
+    if backend_state == 'NeedsLogin' and status_url:
+        cur_job = inst.read_job()
+        seen_at = cur_job.get('authUrlSeenAt')
+        expired = (
+            cur_job.get('authUrlSeen') == status_url
+            and _is_timestamp(seen_at)
+            and (time.time() - float(seen_at)) > AUTH_URL_MAX_AGE_SECONDS
+        )
+        if expired:
+            replaced_expired = True
+        elif _check_want_running(_remote, ts_path, base_args, st_data):
+            if inst._CANCEL_EVENT.is_set():
+                raise RuntimeError('cancelled')
+            if inst._STOP_EVENT.is_set():
+                return
+            _wait_with_existing_link(inst, _remote, ts_path, base_args, status_url)
+            return
     if inst._CANCEL_EVENT.is_set():
         raise RuntimeError('cancelled')
     if inst._STOP_EVENT.is_set():
@@ -238,7 +334,10 @@ def run_signin_step(inst, ts_path):
         start_new_session=True,
     )
     up_lock = threading.Lock()
-    up_state = {'done': False, 'last_url': None, 'stdout_tail': '', 'stderr_tail': ''}
+    up_state = {
+        'done': False, 'last_url': None, 'ignore_url': status_url,
+        'replaced_expired': replaced_expired, 'stdout_tail': '', 'stderr_tail': '',
+    }
     wake = threading.Event()
     t_out = threading.Thread(
         target=_drain_stream, args=(proc.stdout, 'stdout_tail', up_lock, up_state, inst, wake), daemon=True,
@@ -281,7 +380,7 @@ def run_signin_step(inst, ts_path):
                     if st_err is None and _remote._parse_ts_status(st_data)['running']:
                         with up_lock:
                             up_state['done'] = True
-                            inst._update_job(authUrl=None)
+                            _clear_signin_url(inst)
                         return
                     with up_lock:
                         err_text = up_state['stderr_tail'] or up_state['stdout_tail']
@@ -298,14 +397,11 @@ def run_signin_step(inst, ts_path):
                     if parsed['running']:
                         with up_lock:
                             up_state['done'] = True
-                            inst._update_job(authUrl=None)
+                            _clear_signin_url(inst)
                         return
                     next_url = validate_auth_url(st_data.get('AuthURL'))
-                    if next_url and next_url != last_status_url:
-                        last_status_url = next_url
-                        with up_lock:
-                            if not up_state['done'] and not inst._CANCEL_EVENT.is_set() and not inst._STOP_EVENT.is_set():
-                                inst._update_job(authUrl=next_url)
+                    if next_url:
+                        _publish_signin_url(inst, next_url, up_lock=up_lock, up_state=up_state)
                 next_poll = time.monotonic() + inst.SIGNIN_POLL_SECONDS
             wait_s = max(0.0, min(_POLL_SLICE_SECONDS, next_poll - time.monotonic()))
             if wake.wait(timeout=wait_s):
