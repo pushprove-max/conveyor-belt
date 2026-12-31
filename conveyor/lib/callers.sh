@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Review caller dossier (reviewcallers()): extracts changed, renamed, and deleted function/method declarations
 # from both sides of the staged diff, resolves syntactic call sites (including member calls such as obj.name(),
-# this.name(), and self.name()) via briefsg --member (lib/testmap.sh), ranks member-call candidates into two
+# this.name(), and self.name()) via briefsg --member (lib/briefsg.sh), ranks member-call candidates into two
 # affinity tiers, and emits a bounded (<= 1536 bytes) section appended to review()'s brief (lib/review.sh).
 # Missing or failing ast-grep degrades cleanly to empty output with exit 0 so reviews never block.
 declare -F briefsgbin >/dev/null || . "${BASH_SOURCE[0]%/*}/testmap.sh" || return 1
 
-# Syntactic member-call rules (mcall-<lang>-<name>) passed to ast-grep via briefsg --member.
+# Combined syntactic member-call rules (mcall-<lang>) passed to ast-grep via briefsg --member.
 # Each rule was verified against ast-grep 0.51.3 to match member/qualified calls without comments or strings.
-callersmemberrules() { # <name>
-  local l r="regex: '^$1\$'" rule x
+callersmemberrules() { # <space-separated languages> <match expr>
+  local want=" $1 " r=$2 l rule x REPLY
   while IFS='|' read -r l rule; do
     for x in $l; do
-      printf 'id: mcall-%s-%s\nlanguage: %s\nrule: %s\n---\n' "$x" "$1" "$x" "${rule//@/$r}"
+      [[ $want == *" $x "* ]] || continue
+      briefsgsub "$rule" "$r"
+      printf 'id: mcall-%s\nlanguage: %s\nrule: %s\n---\n' "$x" "$x" "$REPLY"
     done
   done <<EOF
 javascript typescript tsx|{kind: call_expression, has: {field: function, kind: member_expression, has: {field: property, @}}}
@@ -393,7 +395,7 @@ reviewcallers() { # <worktree>
   [ "${#names[@]}" -gt 0 ] || return 0
 
   local matches syntax
-  matches=$(git -C "$wt" -c core.quotePath=false grep --cached -InwF "${grep_args[@]}" 2>/dev/null) || return 0
+  matches=$(git -C "$wt" -c core.quotePath=false grep --cached -InwF "${grep_args[@]}" -- . ':(exclude)*.min.js' ':(exclude)*.min.css' 2>/dev/null) || return 0
   [ -n "$matches" ] || return 0
   syntax=$(briefsg --member "$wt" "$matches" "${names[@]}" 2>/dev/null) || return 0
   [ -n "$syntax" ] || return 0

@@ -697,68 +697,7 @@ briefref() { # <basename count> <path>
   if [ "$same" -gt 1 ] && [ -n "$sfx" ]; then printf '%s' "(^|[^A-Za-z0-9_./-])($sfx)$b$end|$v($sfx)$b$end"
   else printf '%s' "(^|[^A-Za-z0-9_./-])(${sfx:-^})?$b$end|$v${sfx:+($sfx)?}$b$end"; fi
 }
-# The ast-grep the brief's searches use: the plugin's bin/ast-grep, when it runs (ast-grep is installed). Fails when not.
-briefsgbin() { local b; b=$(sgbindir) && echo "$b/ast-grep"; } # sgbindir(): lib/agy.sh
-# The ast-grep rules (scan --rule) for definitions (def-<language>-<name>) and calls (call-<language>-<name>) of
-# the function <name>, for each language hooks/ast-grep.sh lists that has functions; CSS, HCL, HTML, JSON, Markdown and
-# YAML have none of their own, so their files keep the text search. A call is the name alone in the call's function
-# place (a shell command's name, also in $( )), as the text search's name( is: not obj.name(). Each rule was checked
-# against ast-grep 0.51.3 on a file of its language with a definition, a call, a comment and a string.
-briefsgrules() { # <name>
-  local l d c x r="regex: '^$1\$'" ex="kind: arguments, inside: {kind: call, has: {field: target, regex: '^defp?\$'}}"
-  while IFS='|' read -r l d c; do
-    for x in $l; do printf 'id: def-%s-%s\nlanguage: %s\nrule: %s\n---\nid: call-%s-%s\nlanguage: %s\nrule: %s\n---\n' "$x" "$1" "$x" "${d//@/$r}" "$x" "$1" "$x" "${c//@/$r}"; done
-  done <<EOF
-bash|{kind: function_definition, has: {field: name, @}}|{kind: command_name, @}
-c cpp|{kind: function_declarator, has: {field: declarator, @}}|{kind: call_expression, has: {field: function, @}}
-csharp|{any: [{kind: method_declaration}, {kind: local_function_statement}], has: {field: name, @}}|{kind: invocation_expression, has: {field: function, @}}
-dart|{kind: function_signature, has: {field: name, @}}|{kind: call_expression, has: {field: function, @}}
-elixir|{kind: call, has: {field: target, @}, inside: {$ex}}|{kind: call, has: {field: target, @}, not: {inside: {$ex}}}
-go|{any: [{kind: function_declaration}, {kind: method_declaration}], has: {field: name, @}}|{kind: call_expression, has: {field: function, @}}
-haskell|{kind: function, has: {field: name, @}}|{kind: apply, has: {field: function, @}}
-java|{kind: method_declaration, has: {field: name, @}}|{kind: method_invocation, has: {field: name, @}, not: {has: {field: object, regex: ''}}}
-javascript typescript tsx|{any: [{kind: function_declaration}, {kind: generator_function_declaration}, {kind: method_definition}, {kind: variable_declarator, has: {field: value, any: [{kind: arrow_function}, {kind: function_expression}]}}], all: [{has: {field: name, @}}]}|{kind: call_expression, has: {field: function, @}}
-kotlin|{kind: function_declaration, has: {kind: simple_identifier, @}}|{kind: call_expression, has: {kind: simple_identifier, @}}
-lua|{kind: function_declaration, has: {field: name, @}}|{kind: function_call, has: {field: name, @}}
-nix|{kind: binding, all: [{has: {field: expression, kind: function_expression}}, {has: {field: attrpath, @}}]}|{kind: apply_expression, has: {field: function, @}}
-php|{any: [{kind: function_definition}, {kind: method_declaration}], has: {field: name, @}}|{kind: function_call_expression, has: {field: function, @}}
-python|{kind: function_definition, has: {field: name, @}}|{kind: call, has: {field: function, @}}
-ruby|{any: [{kind: method}, {kind: singleton_method}], has: {field: name, @}}|{kind: call, has: {field: method, @}, not: {has: {field: receiver, regex: ''}}}
-rust|{kind: function_item, has: {field: name, @}}|{kind: call_expression, has: {field: function, @}}
-scala|{kind: function_definition, has: {field: name, @}}|{kind: call_expression, has: {field: function, @}}
-solidity|{kind: function_definition, has: {field: name, @}}|{kind: call_expression, has: {field: function, @}}
-swift|{kind: function_declaration, has: {field: name, @}}|{kind: call_expression, has: {kind: simple_identifier, @}}
-zig|{kind: function_declaration, has: {field: name, @}}|{kind: call_expression, has: {field: function, @}}
-EOF
-}
-# Scan the union of tracked files containing any requested word. Rule IDs carry the
-# name so a line that calls two functions contributes to both. Files with applied
-# rules use syntax results in place of text matches.
-briefsg() { # [--member] <worktree> <word matches> <name>...
-  local wt s t files rc=0 n mem=''
-  [ "${1:-}" != --member ] || { mem=1; shift; }
-  wt=$1
-  [ -n "$2" ] || return 0
-  s=$(briefsgbin 2>/dev/null) || return 1
-  mapfile -t files < <(cut -d: -f1 <<<"$2" | uniq)
-  shift 2
-  t=$(mktemp -d) || return 1
-  # A run that read its files ends its report with the file summary line and names no error (a missing file is an
-  # ERROR line with exit 0).
-  # A single inline argument can exceed the system limit with 20 sets of rules.
-  for n in "$@"; do briefsgrules "$n"; [ -z "$mem" ] || callersmemberrules "$n"; done > "$t/rules.yml" &&
-    (cd "$wt" && "$s" scan --rule "$t/rules.yml" --json=stream --inspect entity -- "${files[@]}" > "$t/out" 2> "$t/err") || rc=1
-  if [ "$rc" = 0 ] && grep -q '^sg: summary|file:' "$t/err" && ! grep -q '^ERROR' "$t/err"; then
-    sed -n 's/^sg: entity|file|\(.*\): language=[^,]*,appliedRuleCount=[1-9][0-9]*$/file\t\1/p' "$t/err"
-    jq -r '(.ruleId | split("-")) as $r | "\($r[2])\t\($r[0])\t\($r[1])\t\(.file):\(.range.start.line + 1):\(.lines | split("\n")[0])"' "$t/out" || rc=1
-  else rc=1; fi
-  rm -rf "$t"
-  return "$rc"
-}
-# The lines of <git grep -n output> (stdin) in no file of <briefsg() output>: the files the syntax search covers.
-briefsgout() { # <briefsg() output>
-  awk -F'\t' 'FILENAME == ARGV[1] { if ($1 == "file") p[$2]; next } { f = $0; sub(/:[0-9]+:.*$/, "", f) } !(f in p)' <(printf '%s\n' "$1") -
-}
+. "${BASH_SOURCE[0]%/*}/briefsg.sh" || return 1 # briefsgbin(), briefsglang(), briefsgre(), briefsgsub(), briefsgrules(), briefsg(), briefsgout()
 # The files that call the function <name>, one a line with its first lines (briefat()): a shell command (a *.sh or *.bash file, the name at the start
 # of a line, or after ; & | ( { ! then do else if while until, and followed by a space, a ; & or the end) and, in any
 # other file but a Markdown page, a call written name( that is not a definition. Not a line in a comment. With ast-grep

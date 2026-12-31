@@ -59,6 +59,48 @@ t_briefcovered() {
     fail "text search must only see uncovered files: $(cat "$STUB/searched")"
 }
 
+# Bug it catches: combined briefsg() rules dropped a second symbol on the same line, emitted rules for absent
+# languages, passed unmapped extensions to ast-grep, or lost briefsgout() text fallback for .txt and unknown extensions.
+t_briefsgfilter() {
+  local real_sg=${BOARDPY%/*}/ast-grep wrap=$T/$CASE/sgwrap log=$T/$CASE/sg
+  [ -x "$real_sg" ] || real_sg=$(command -v ast-grep 2>/dev/null) || fail "ast-grep binary not available"
+  setup '[]'
+  tune '.test.map = "off"'
+  printf 'export function fooFn() {}\nexport function barFn() {}\n' > "$R/lib.js"
+  printf '// fooFn(0)\nconst s = "barFn(0)";\nfooFn(1) + barFn(2);\n' > "$R/use.js"
+  printf 'fooFn(3)\n' > "$R/notes.txt"
+  printf 'barFn(4)\n' > "$R/extra.xyz"
+  printf 'fooFn(5)\n' > "$R/doc.md"
+  git -C "$R" add lib.js use.js notes.txt extra.xyz doc.md || fail "track briefsgfilter files"
+  cat > "$wrap" <<EOF
+#!/usr/bin/env bash
+rule=''
+while [ \$# -gt 0 ]; do
+  case \$1 in
+    --rule) rule=\$2; shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+grep '^id: ' "\$rule" | sed 's/^id: //' | LC_ALL=C sort >> "$log.ids"
+printf '%s\n' "\$@" | LC_ALL=C sort >> "$log.files"
+exec "$real_sg" scan --rule "\$rule" --json=stream --inspect entity -- "\$@"
+EOF
+  chmod +x "$wrap"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in "briefsgbin() { printf '%s\\n' '$wrap'; }
+    startbrief \"\$R\" '{\"body\":\"fooFn() barFn()\"}'"
+  [ "$RC" = 0 ] || fail "startbrief failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(tr '\n' ' ' < "$log.ids")" = "call-javascript def-javascript " ] ||
+    fail "expected only combined javascript rules, got: $(cat "$log.ids")"
+  [ "$(tr '\n' ' ' < "$log.files")" = "lib.js use.js " ] ||
+    fail "unmapped files passed to ast-grep: $(cat "$log.files")"
+  grep -Fxq -- '- `fooFn()`: defined in lib.js:1; called in notes.txt:1, use.js:3' "$T/$CASE/run.out" &&
+    grep -Fxq -- '- `barFn()`: defined in lib.js:2; called in extra.xyz:1, use.js:3' "$T/$CASE/run.out" ||
+    fail "wrong syntax/fallback brief output: $(cat "$T/$CASE/run.out")"
+  ! grep -q 'doc.md' "$T/$CASE/run.out" || fail "Markdown file leaked into brief callers: $(cat "$T/$CASE/run.out")"
+}
+
 # The stand-in issue of slice 1 of a split of #<parent>, a card with no GitHub issue, as splitcards() (lib/slices.sh)
 # writes it, to $STUB/slice.<parent>.json, and, unless <nosplit>, the split line of card c1 that split #<parent> and
 # the entry in the cards record that makes card c2 (brief_parentbrief()'s) one of its parts.
