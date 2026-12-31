@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // jsdom tests for the in-pane page panel and framing probe cache on /terminal (#4570).
 import assert from 'node:assert/strict';
-import { cases, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -610,11 +610,14 @@ test('probeUrl drops answers after lock, 403, or tab close and retries after unl
   }
 });
 
-// The page inside the Board (or alone), its 8-second and 15-second timers run by hand, and what it posts to the Board.
-async function alertPage({ embedded = true, needs = null, url } = {}) {
+// The page inside the Board (or alone), its 8-second and 15-second timers and its frames run by hand, and what it posts
+// to the Board.
+async function alertPage({ embedded = true, needs = null, url, width, sessions = [], css = read('terminal.css') } = {}) {
   const timers = new Map(), polls = [], posted = [], asked = [];
+  let frame = null;
   const page = await bootTerminalPage({
     url,
+    width,
     parentUrl: embedded ? 'https://localhost:8443/?tab=terminal' : null,
     setup(w) {
       const { setTimeout: later, clearTimeout: drop, setInterval: every } = w;
@@ -626,13 +629,16 @@ async function alertPage({ embedded = true, needs = null, url } = {}) {
       };
       w.clearTimeout = (id) => (timers.has(id) ? timers.set(id, null) : drop.call(w, id));
       w.setInterval = (fn, ms, ...rest) => { if (ms === 15000) { polls.push(fn); return 0; } return every.call(w, fn, ms, ...rest); };
+      w.requestAnimationFrame = (fn) => { frame = fn; return 1; };
+      w.cancelAnimationFrame = () => { frame = null; };
       if (embedded) w.parent.postMessage = (data, origin) => posted.push([data, origin]);
       const style = w.document.createElement('style');
-      style.textContent = read('terminal.css');
+      style.textContent = css;
       w.document.head.append(style);
     },
     fetchHandler: (target) => {
-      if (target === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [], foremen: [] });
+      if (target === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      if (/^\/api\/terms\/[^/]+\/chat/.test(target)) return jsonResp({ events: [], cursor: 'c1', reset: true, hasMore: false, beforeCursor: null, prompt: null });
       if (target === '/part?tab=needs') { asked.push(target); return needs.now(); }
       return jsonResp({});
     },
@@ -642,6 +648,7 @@ async function alertPage({ embedded = true, needs = null, url } = {}) {
     origin, source, data: { type: 'conveyor-term-alert', alerts } }));
   return { ...page, el, send, asked, polls,
     opened: () => posted.filter(([data]) => data.type === 'conveyor-term-alert-open'),
+    nextFrame: () => { const fn = frame; frame = null; fn?.(); },
     running: () => [...timers.values()].filter(Boolean).length,
     pass8s: () => { for (const [id, fn] of timers) if (fn) { timers.set(id, null); fn(); } },
     line: () => (el('sbar-slot').classList.contains('alerting') ? el('sbar-alert-text').textContent : null) };
@@ -677,6 +684,109 @@ test('an alert takes the place of the status line for 8 seconds, out of the page
     send([blocked(512)]);
     el('btn-alert-close').click();
     assert.deepEqual([line(), page.running(), page.opened().length], [null, 0, 0]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): an alert that takes room, or that takes the status line out of the page, moves the Chat message
+// box. jsdom gives no positions, so the case compares every style that sets one, of each element of the page.
+for (const width of [390, 1280]) {
+  test(`at ${width} px, an alert leaves the Chat message box and the status line where they are`, async () => {
+    const css = ['terminal.css', 'terminal-mobility.css', 'terminal-browser.css'].map((f) => cssAt(width, read(f))).join('\n');
+    const page = await alertPage({ width, sessions: [sessionRow()], css });
+    try {
+      const { w, doc, el, send, line } = page;
+      await openChat(page);
+      const line0 = el('sbar-alert'), sbar = el('sbar'), box = doc.querySelector('.pane:not([hidden]) .chat-comp');
+      for (const shown of [box, sbar]) {
+        for (let n = shown; n; n = n.parentElement) assert.notEqual(w.getComputedStyle(n).display, 'none', `${shown.className} is on the page`);
+      }
+      const PLACE = ['display', 'position', 'top', 'right', 'bottom', 'left', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+        'margin', 'padding', 'border-width', 'flex', 'flex-direction', 'flex-wrap', 'order', 'gap', 'grid-template-rows', 'grid-template-columns',
+        'transform', 'font-size', 'line-height', 'white-space'];
+      const places = () => [...el('term-shell').querySelectorAll('*')].filter((n) => !line0.contains(n)).map((n) => {
+        const s = w.getComputedStyle(n);
+        return [n.id || n.className, ...PLACE.map((p) => s.getPropertyValue(p)), n.children.length ? '' : n.textContent].join('|');
+      });
+      const before = places();
+      send([blocked(512)]);
+      assert.notEqual(line(), null);
+      assert.deepEqual(places(), before);
+      assert.equal(w.getComputedStyle(line0).position, 'absolute', 'the alert takes no room itself');
+      assert.equal(line0.parentElement, sbar.parentElement);
+      assert.deepEqual(['position', 'display'].map((p) => w.getComputedStyle(line0.parentElement).getPropertyValue(p)), ['relative', 'block'], 'its box is the status line\'s');
+      page.pass8s();
+      assert.deepEqual(places(), before);
+    } finally {
+      page.close();
+    }
+  });
+}
+
+// Bug it catches (#4733): on a phone on its side, the alert lay on the top bar and took the taps on its tabs and Display,
+// or lay over the message box when a long draft left the messages less than its height.
+test('on a phone on its side, the alert lies on the pane\'s content, clear of every bar and of the message box', async () => {
+  // jsdom reads no media query and lays nothing out: the landscape rules are applied, and each box is given.
+  const css = cssAt(844, read('terminal.css').replaceAll('(pointer: coarse) and (max-height: 499px)', '(min-width: 0px)'));
+  const page = await alertPage({ width: 844, sessions: [sessionRow()], css });
+  try {
+    const { w, doc, el, send, line } = page;
+    await openChat(page);
+    const pane = doc.querySelector('.pane:not([hidden])');
+    const put = (node, top, height, left = 0, width = 844) => {
+      node.getBoundingClientRect = () => ({ top, left, width, height, right: left + width, bottom: top + height });
+      return node;
+    };
+    const alertBox = () => {
+      const s = w.getComputedStyle(el('sbar-alert')), n = (p) => parseFloat(s.getPropertyValue(p));
+      return { top: n('top'), bottom: n('top') + n('height'), left: n('left'), right: n('left') + n('width') };
+    };
+    const clearOf = (bars) => {
+      const a = alertBox();
+      assert.ok(a.bottom - a.top >= 32 && a.right > a.left, JSON.stringify(a));
+      for (const bar of bars) {
+        const b = bar.getBoundingClientRect();
+        assert.ok(a.top >= b.bottom || a.bottom <= b.top || a.left >= b.right || a.right <= b.left, `${bar.id || bar.className}: ${JSON.stringify([a, b])}`);
+      }
+    };
+    // Chat: the message box is under the messages.
+    put(el('term-shell'), 0, 390);
+    const bar = put(doc.querySelector('.tbar'), 0, 32), box = put(doc.querySelector('.chat-comp'), 290, 100);
+    const chat = put(pane.querySelector('.chat-stream-wrap'), 32, 258);
+    send([blocked(512)]);
+    assert.equal(w.getComputedStyle(el('sbar')).display, 'none', 'the landscape rules apply');
+    clearOf([bar, box]);
+
+    // Find opens while the alert shows, beside the browser: the alert moves with the messages.
+    const find = put(el('find-bar'), 32, 36), browser = put(doc.createElement('div'), 68, 322, 440, 404);
+    put(chat, 68, 222, 0, 434);
+    page.nextFrame();
+    clearOf([bar, find, box, browser]);
+
+    // A long draft leaves the messages less than the alert's 32 px: the alert goes, and is back for its 8 seconds with the room.
+    put(chat, 68, 31, 0, 434);
+    put(box, 99, 291);
+    page.nextFrame();
+    assert.deepEqual([line(), page.running()], [null, 0]);
+    send([blocked(513)]);
+    assert.equal(line(), null, 'an alert that comes then waits too');
+    put(chat, 68, 32, 0, 434);
+    put(box, 100, 290);
+    page.nextFrame();
+    assert.deepEqual([line(), page.running()], ['2 cards blocked · newest: #513', 1]);
+    clearOf([bar, find, box, browser]);
+
+    // The user goes to the terminal: the touch keys are under it.
+    put(chat, 0, 0, 0, 0);
+    put(pane.querySelector('.gcanvas'), 68, 289);
+    page.nextFrame();
+    clearOf([bar, find, put(el('touch-bar'), 357, 33)]);
+
+    page.pass8s();
+    put(pane.querySelector('.gcanvas'), 32, 325);
+    page.nextFrame();
+    assert.equal(alertBox().top, 68, 'a closed alert measures nothing');
   } finally {
     page.close();
   }
@@ -738,8 +848,10 @@ test('a press or the keyboard focus holds the line, and an alert waits for the s
     assert.deepEqual([line(), page.running()], ['Blocked: #512 Add <b>login</b>', 1]);
     el('btn-alert-close').click();
 
-    // What terminal.css sets on a phone on its side, which has no status line (jsdom reads no media query): never shown.
+    // What terminal.css sets on a phone on its side, which has no status line (jsdom reads no media query).
+    // The line then needs room on the pane's content (jsdom gives no box a size).
     el('sbar').style.display = 'none';
+    el('term-empty').getBoundingClientRect = () => ({ top: 32, left: 0, width: 844, height: 358 });
     send([blocked(512)]);
     assert.deepEqual([line(), page.running()], ['Blocked: #512 Add <b>login</b>', 1]);
   } finally {
@@ -747,10 +859,12 @@ test('a press or the keyboard focus holds the line, and an alert waits for the s
   }
 });
 
-// Bug it catches (#4733): the page opened from a Board cut to one project counted every project in its badge.
+// Bug it catches (#4733): the page opened from a Board cut to one project counted every project in its badge; or one
+// opened from a link to a project since removed counted that project alone (none), while the Board's header counts all.
 test('Pop out keeps the project of the Board\'s Scope, and the badge counts and opens that project alone', async () => {
   const card = (repo, issue) => ({ repo, card: `c${issue}`, issue });
-  const needs = { now: () => jsonResp({ panels: { needs: { error: null, data: { decisions: [],
+  let machine = { error: null, data: { repos: ['alpha', 'beta'] } };
+  const needs = { now: () => jsonResp({ panels: { machine, needs: { error: null, data: { decisions: [],
     cards: { waiting: [card('beta', 1)], blocked: [card('alpha', 2), card('alpha', 3)], asks: [], before: [], pipeline: [] } } } } }) };
   const inside = await alertPage({ needs });
   let href;
@@ -772,6 +886,14 @@ test('Pop out keeps the project of the Board\'s Scope, and the badge counts and 
     const badge = page.el('needs-badge');
     assert.deepEqual([badge.hidden, badge.textContent], [false, '1']);
     assert.equal(badge.getAttribute('href'), '/?tab=overview&view=active&dock=open&project=beta');
+    const reread = async () => { page.polls.forEach((fn) => fn()); await settle(); await settle(); };
+    machine = { error: null, data: { repos: ['alpha'] } };
+    await reread();
+    assert.deepEqual([badge.hidden, badge.textContent, page.el('needs-notice').hidden], [false, '3', true], 'beta is removed');
+    machine = { error: 'the host file is damaged', data: null };
+    await reread();
+    assert.deepEqual([badge.textContent, page.el('needs-notice').hidden], ['3', false]);
+    assert.match(page.el('needs-notice').textContent, /every project: the host file is damaged/);
   } finally {
     page.close();
   }

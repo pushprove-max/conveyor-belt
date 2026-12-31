@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { cases, full, clone, deliver, installNotifyStub, settle, tick, advance } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $ } from './dashboard-view.ct2-helpers.mjs';
+import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -885,6 +886,52 @@ async function alertBoard() {
     return d1;
   };
   return { w, stub, frame, posted, block, toasts: () => $(w, '#toast-stack').children.length };
+}
+
+// Bug it catches (#4733): a wait that a background terminal reported itself had the time of the state before it, or a time
+// by the browser's clock (here 5 seconds behind the host's), so a group of alerts named an earlier wait as the newest.
+for (const { name, polledAt, since } of [
+  { name: 'a browser clock behind the host\'s', polledAt: '12:00:10', since: '12:00:11' },
+  { name: 'an earlier wait stamped by a build host whose clock is ahead', polledAt: '12:00:40', since: '12:00:40' },
+]) {
+  test(`a wait that a terminal reports before the next status poll is the newest of its group: ${name}`, async () => {
+    const { w, frame, posted } = await alertBoard();
+    frame.contentWindow.DASH_TERM_ALERT = true;
+    frameState(w, 'complete');
+    const at = (time) => `2026-12-31T${time}Z`;
+    const row = (id) => ({ id, kind: 'shell-local', repo: 'alpha', label: id, agentState: 'working', agentUpdatedAt: at('11:00:00') });
+    const sessions = [row('ct-1'), row('ct-2'), row('ct-3')];
+    const hostNow = Date.parse(at('12:00:11'));
+    const terms = () => ({ ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] }),
+      headers: new Map([['X-Host-Time', String(hostNow)]]) });
+    let page;
+    try {
+      const poll = async () => { w.termsReply = terms(); w.dispatchEvent(new w.Event('focus')); await settle(); };
+      await poll();
+      Object.assign(sessions[2], { agentState: 'waiting', agentUpdatedAt: at(polledAt) });
+      await poll();
+      page = await bootTerminalPage({
+        parentUrl: 'https://localhost:8443/?tab=terminal',
+        setup(p) {
+          p.Date.now = () => hostNow - 5000;
+          p.parent.postMessage = (data) => w.dispatchEvent(new w.MessageEvent('message', { source: frame.contentWindow, origin: w.location.origin, data }));
+        },
+        fetchHandler: (url) => (url === '/api/terms/ticket' ? jsonResp({ ticket: 'tok' }) : terms()),
+      });
+      for (const id of ['ct-2', 'ct-1']) {
+        page.doc.querySelector(`.sitem[data-session-id="${id}"] .sitem-sel`).click();
+        await settle();
+        page.sockets.at(-1).open();
+        await settle();
+      }
+      page.adapters[0].emitProgramStatus({ state: 'blocked', kind: 'permission' });
+      const alerts = posted.flatMap(([list]) => list);
+      assert.deepEqual(alerts.map((a) => [a.ref, a.since]), [['ct-3', at(polledAt)], ['ct-2', at(since)]]);
+      assert.equal(w.CT_NOTIFY_RULES.alertLine(alerts).text, '2 agents waiting for input · newest: ct-2');
+    } finally {
+      page?.close();
+    }
+  });
 }
 
 // Bug it catches (#4733): an alert that came while the Terminal page loaded covered the tab as a toast, or was lost when

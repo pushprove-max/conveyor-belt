@@ -76,6 +76,7 @@
       foremen: [],
       foremenError: '',
       hostError: '',
+      hostAheadMs: null,
       loadError: '',
       noticeText: '',
       noticeSessionId: null,
@@ -103,6 +104,21 @@
       pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search) || (pendingOpen ? null : window.DASH_TERM_CHROME.readLastSession()),
       unloading: false,
     };
+  }
+
+  // How far the Board host's clock is ahead of this browser's, from an answer that gives its time (GET /api/terms).
+  function readHostTime(state, res) {
+    const at = typeof res.headers?.get === 'function' && res.headers.get('X-Host-Time');
+    if (at) state.hostAheadMs = Number(at) - Date.now();
+    return res;
+  }
+
+  // The time of a wait that begins now, as the server stamps one: by the host's clock, in whole seconds. A build host
+  // stamps by its own clock, so it is never before a wait the page already knows. '' until the host's time is known.
+  function waitStamp(state) {
+    if (!Number.isFinite(state.hostAheadMs)) return '';
+    const now = new Date(Date.now() + state.hostAheadMs).toISOString().replace(/\.\d+Z$/, 'Z');
+    return state.sessions.reduce((at, s) => (s.agentState === 'waiting' && s.agentUpdatedAt > at ? s.agentUpdatedAt : at), now);
   }
 
   function phoneSessionLabel(session) {
@@ -152,6 +168,8 @@
 
   window.DASH_TERM_STATE = Object.freeze({
     createState,
+    readHostTime,
+    waitStamp,
     phoneSessionLabel,
     groupSessionsByRepo,
     orderedRows,

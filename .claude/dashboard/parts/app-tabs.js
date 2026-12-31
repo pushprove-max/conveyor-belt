@@ -89,17 +89,18 @@
   // The data of the part the machine head is drawn from (head.js names it), or null. The host's projects, in its order,
   // are its repos; its state is the whole machine's (Pause all projects leaves each project's own state as it was).
   const machinePart = () => { const m = app.last && app.last.panels && app.headMod && app.headMod.machine && app.last.panels[app.headMod.machine.part]; return m && m.data && typeof m.data === 'object' ? m.data : null; };
-  const repoNames = () => { const d = machinePart(); return d && Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : []; };
+  // app-shared.js holds what /terminal uses too: the host's projects, the one the address asks for, one project's rows,
+  // and the Self-heals counts of a cut snapshot.
+  const { isObj, byProject, healsSummary, healsSummaryCount, reposOf, projectIn } = window.DASH_SHARED;
+  const repoNames = () => reposOf(machinePart());
   // The machine's state: the one the host just took it to (Pause or Resume all projects, head.js set) until a snapshot
   // reads a new state, else the one read.
   const machineState = () => {
     const d = machinePart(), read = d && typeof d.state === 'string' ? d.state : null, set = app.headMod && app.headMod.machine.set;
     return (read && typeof set === 'function' && set(read)) || read;
   };
-  const projectOnly = () => { const p = param('project'); return p && repoNames().includes(p) ? p : null; };
+  const projectOnly = () => projectIn(machinePart(), param('project'));
   const projectSort = () => param('psort') === '1';
-  // One project's rows, and the Self-heals counts of a cut snapshot: app-shared.js, as /terminal counts with them too.
-  const { byProject, healsSummary, healsSummaryCount } = window.DASH_SHARED;
   // ---- the history: the older entries of the lists the snapshot cuts to its newest (conveyor/README.md, The snapshot) ----
   // A panel with older(live, history) is drawn from its live part with the older entries laid in from the history:
   // the page server's GET /history, the same part built from every entry. It is asked for when such a panel is drawn
@@ -165,7 +166,6 @@
     histTag = tag;
     return next;
   }
-  const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   // patched(old, node): old with a patch node of GET /history laid in (its forms: dashboard_server_history.py), as new
   // objects and arrays that share the parts it leaves; old is not changed. undefined for a node of any other form, or
   // one that does not fit old.

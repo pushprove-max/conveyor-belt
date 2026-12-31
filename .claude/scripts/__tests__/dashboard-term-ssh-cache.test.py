@@ -6,6 +6,7 @@ import queue
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -64,6 +65,16 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
             self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
             self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), NEW_SOCK)
             self.assertNotIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
+
+    def test_both_session_reads_give_the_hosts_time(self):
+        # Bug (#4733): /terminal stamped a wait it saw itself by the browser's clock, as no answer gave it the host's.
+        local = fixture_dir(self.addCleanup, 'local.', 24)
+        with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=local), mock.patch.object(ds, '_STATE_CACHE', {}), \
+                mock.patch.object(ds, 'term_host_status_sessions', return_value=([], None)):
+            for path in ('/api/terms', '/api/terms?state=1'):
+                before = int(time.time() * 1000)
+                reply = dh.get(path, self.jar)
+                self.assertTrue(before <= int(reply.headers['X-Host-Time']) <= time.time() * 1000, path)
 
     def test_remote_state_empty_tmux_has_no_host_error_but_refused_ssh_does(self):
         # tmux 3.6 lists no sessions, then list-panes fails on the running, empty server.

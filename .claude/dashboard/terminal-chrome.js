@@ -36,6 +36,8 @@
     } else if (next?.state !== 'done') {
       entry.programDoneAt = '';
     }
+    if (next?.state !== 'blocked') entry.programWaitAt = '';
+    else if (entry.programStatus?.state !== 'blocked') entry.programWaitAt = window.DASH_TERM_STATE.waitStamp(ctx.state);
     entry.programStatus = next;
     entry.programStatusSeq = (entry.programStatusSeq || 0) + 1;
     window.DASH_TERM_STATUS.syncActivity(ctx.state);

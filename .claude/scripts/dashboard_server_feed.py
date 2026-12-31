@@ -31,8 +31,8 @@ SEND_GAP = 1.0
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
 PART_TABS = {'overview': ('board', 'rules'), 'board': ('board',), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
 # A part that GET /part gives whole, for every project and with no repo: a page with no live feed asks for it
-# (/terminal, its Needs you count).
-HOST_TABS = {'needs': ('needs',)}
+# (/terminal, its Needs you count; the machine part names the host's projects).
+HOST_TABS = {'needs': ('needs', 'machine')}
 # The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
 # the Rules part's cores (the machine's reserved cores and test slots). Each project's data carries them.
 HOST_FIELDS = ('repos', 'cores')

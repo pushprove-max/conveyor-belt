@@ -371,7 +371,7 @@
       seen.add(event.key);
       const session = event.sessionId;
       const row = sessions.find(s => s.id === session), detail = rules().cleanText(row.agentDetail);
-      return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: row.agentUpdatedAt,
+      return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: row.waitingSince ?? row.agentUpdatedAt,
         body: [event.body, detail].filter(Boolean).join(' · '),
         target: { kind: 'view', dest: 'terminal', openParams: { session } } };
     }), prefs);

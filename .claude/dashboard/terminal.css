@@ -2177,10 +2177,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     align-self: center;
   }
   .sbar { display: none; }
-  /* With no status line here, an alert takes the place of the top bar, away from the message box. */
+  /* With no status line here, an alert lies over the first row of the pane's content (place(), terminal-alert.js), clear
+     of the bars and the message box: above the History and page panels (20), below the pane menu (24) and the sheets. */
   .shell-app { position: relative; }
   .sbar-slot { position: static; }
-  .sbar-alert { inset: 0 0 auto; height: 32px; z-index: 36; }
+  .sbar-alert { inset: var(--alert-top, 32px) auto auto var(--alert-left, 0px); width: var(--alert-width, 100%); height: 32px; z-index: 23; }
   .sbar-slot.alerting > .sbar-alert { border-top: 0; border-bottom: 1px solid var(--chrome-border); }
   .touch-bar,
   .shell-app.embedded .touch-bar {

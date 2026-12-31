@@ -26,6 +26,18 @@ test('patched: runs of the old list and new rows make the new list', () => {
   assert.equal(app.patched(old.metrics.cards, { a: [0, 0, []] }), undefined, 'the old splice form');
 });
 
+// Bug it catches (#4733): app-tabs.js had its own copy of app-shared.js's object check, so a change to one missed the other.
+test('app-tabs.js reads the object check of app-shared.js, not a copy of it', () => {
+  const part = { bind: (f) => f() }, seen = [];
+  vm.runInNewContext(`${read('app-shared.js')}
+    { const { isObj } = window.DASH_SHARED; window.DASH_SHARED = { ...window.DASH_SHARED, isObj: (v) => { seen.push(v); return isObj(v); } }; }
+    ${read('parts/app-tabs.js')}`, { seen, window: { DASH_APP: { core: (fn) => Object.assign(part, fn(part)) } } });
+  const node = { v: 'new' };
+  assert.equal(part.patched('old', node), 'new');
+  assert.equal(part.patched('old', [node]), undefined);
+  assert.deepEqual(seen, [node, [node]]);
+});
+
 // Bug it catches (#3549): cut declined snapshots with healsSummary still triggered eager tab=heals fetches, or malformed
 // / absent summaries failed to trigger the old-server fallback, or byProject kept whole-host counts for a single repo.
 test('healsSummary: validates shape, decides old-server fallback, and projects per-repo counts in byProject', () => {

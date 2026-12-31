@@ -6,24 +6,49 @@
   'use strict';
 
   const SHOW_MS = 8000;
+  const LINE_PX = 32;  // the line's height on a phone on its side (terminal.css)
   const NEEDS_MS = 15000;
-  const { TONE_ICONS, byProject } = window.DASH_SHARED;
+  const { TONE_ICONS, byProject, projectIn } = window.DASH_SHARED;
   const byId = (id) => document.getElementById(id);
+  // What a pane shows below its bars, the one on top first.
+  const CONTENT = ['#history-body', '.pane-page-host', '.browser-stage', '.chat-stream-wrap', '.gcanvas', '#term-empty'];
 
   function startLine() {
+    const shell = byId('term-shell');
     const slot = byId('sbar-slot'), sbar = byId('sbar'), line = byId('sbar-alert');
     const icon = byId('sbar-alert-icon'), text = byId('sbar-alert-text');
     const openBtn = byId('btn-alert-open'), closeBtn = byId('btn-alert-close');
     let alerts = [];      // those the line stands for, the oldest first
     let drawn = false;
     let timer = null;
+    let frame = 0;        // the next watch()
     let due = false;      // the 8 seconds ended while the line was held
     let pressed = false, focused = false;  // each holds the line
     let from = null;      // where the keyboard focus came from
 
     // The status line, and the alert with it, is off the page while a phone's keyboard is open. An alert waits for it.
-    // A phone on its side has no status line at all: the line is then at the top bar (terminal.css).
-    const canShow = () => !sbar.hidden;
+    // A phone on its side has no status line at all: the line is then at the top of the pane's content (place()), and an
+    // alert waits while that content has no room for it.
+    const canShow = () => !sbar.hidden && (window.getComputedStyle(sbar).display !== 'none' || place());
+
+    // Says where that content is, for terminal.css; false when the line would reach past it, over the message box.
+    function place() {
+      const box = CONTENT.flatMap((sel) => [...shell.querySelectorAll(sel)]).map((el) => el.getBoundingClientRect())
+        .find((r) => r.width > 0 && r.height > 0);
+      if (!box || box.height < LINE_PX) return false;
+      const at = shell.getBoundingClientRect();
+      line.style.setProperty('--alert-top', `${box.top - at.top}px`);
+      line.style.setProperty('--alert-left', `${box.left - at.left}px`);
+      line.style.setProperty('--alert-width', `${box.width}px`);
+      return true;
+    }
+
+    // Each frame while there is an alert: a bar, a panel, a long draft, another tab or a turn of the phone moves the content.
+    function watch() {
+      if (!alerts.length) return;
+      sync();
+      frame = window.requestAnimationFrame(watch);
+    }
 
     function draw() {
       const { text: said, tone } = window.CT_NOTIFY_RULES.alertLine(alerts);
@@ -78,6 +103,8 @@
       const keys = new Set(data.alerts.map((a) => a.key));
       alerts = alerts.filter((a) => !keys.has(a.key)).concat(data.alerts);
       if (canShow()) draw();
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(watch);
     });
     new window.MutationObserver(sync).observe(sbar, { attributes: true, attributeFilter: ['hidden'] });
 
@@ -102,14 +129,17 @@
     });
   }
 
-  // The count the Board's header shows for a project (every one with none), and why it can miss items ('' when it cannot).
-  async function readNeeds(project) {
+  // The count the Board's header shows for an address with this ?project= (asked, or null), and why it can miss items
+  // ('' when it cannot). With a project the host does not have, or a project list it could not read, it counts every one.
+  async function readNeeds(asked) {
     const res = await window.fetch('/part?tab=needs');
     if (!res.ok) throw new Error((await res.text()).trim() || `the Board answered ${res.status}`);
-    const part = (await res.json())?.panels?.needs;
+    const { needs: part, machine } = (await res.json())?.panels ?? {};
     if (!part?.data) throw new Error(part?.error || 'the Board sent no Needs you list');
     const { needsTotal, unreadOf } = window.DASH_APP.needActions;
-    return { count: needsTotal(project ? byProject(part.data, project) : part.data), why: [part.error, ...unreadOf(part.data)].filter(Boolean).join('; ') };
+    const project = projectIn(machine?.data, asked);
+    const noList = asked && !machine?.data && `the count is for every project: ${machine?.error || 'the Board sent no project list'}`;
+    return { count: needsTotal(project ? byProject(part.data, project) : part.data), why: [part.error, noList, ...unreadOf(part.data)].filter(Boolean).join('; ') };
   }
 
   function startBadge() {

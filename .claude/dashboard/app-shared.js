@@ -50,5 +50,10 @@
     return forRepo && typeof forRepo === 'object' ? Object.assign(o, forRepo) : o;
   }
 
-  window.DASH_SHARED = Object.freeze({ TONE_ICONS, healsSummary, healsSummaryCount, byProject });
+  // The host's projects, in its order, as the machine part's data (d) names them; and the one project an address asks for
+  // (its ?project=, p), or null when the host does not have it (one since removed): every project is then shown.
+  const reposOf = (d) => (isObj(d) && Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : []);
+  const projectIn = (d, p) => (p && reposOf(d).includes(p) ? p : null);
+
+  window.DASH_SHARED = Object.freeze({ TONE_ICONS, isObj, healsSummary, healsSummaryCount, byProject, reposOf, projectIn });
 })();

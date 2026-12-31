@@ -155,7 +155,7 @@
   }
 
   async function fetchJson(url, opts) {
-    const res = await window.fetch(url, opts);
+    const res = window.DASH_TERM_STATE.readHostTime(state, await window.fetch(url, opts));
     if (!res.ok) {
       const text = await readErrorText(res, `Request failed (${res.status})`);
       const err = new Error(text);

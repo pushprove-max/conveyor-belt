@@ -43,8 +43,7 @@
   const DEPENDS_MAX = 20;   // the issues one depends takes (mirrors DEPENDS_MAX in dashboard_server_base.py)
   const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-panels.css .folding), then the panels below close up
   const SVG = 'http://www.w3.org/2000/svg';
-  const ICONS = {
-    ...window.DASH_SHARED.TONE_ICONS,  // ok, warn, bad, info
+  const ICONS = {  // ok, warn, bad and info: TONE_ICONS (app-shared.js), read when one is drawn (icon())
     grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
     up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', right: 'M9 6l6 6-6 6',
     close: 'M6 6l12 12M18 6L6 18', sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
@@ -91,7 +90,7 @@
   function icon(name) {
     const svg = doc.createElementNS(SVG, 'svg'), path = doc.createElementNS(SVG, 'path');
     svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ico'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-    path.setAttribute('d', ICONS[name] || ICONS.quiet);
+    path.setAttribute('d', ICONS[name] || window.DASH_SHARED.TONE_ICONS[name] || ICONS.quiet);
     svg.append(path);
     return svg;
   }
