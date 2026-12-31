@@ -55,8 +55,9 @@ test('Push & Checks refreshes preparation steps without calling them the pre-pus
   assert.match(state(w).textContent, /Choosing the test files/);
   next(w, snap(running({ stage: 'checking' })));
   assert.match(state(w).textContent, /Checking which test files can be skipped/);
-  next(w, snap(running({ stage: 'search', files: { chosen: ['a'], done: [], failed: ['a'], now: 'a', started: iso(T0 - 60000) } })));
-  assert.match(state(w).textContent, /Finding the cause: Looking for the landing that broke 1 file: 0 of 1/);
+  next(w, snap(running({ stage: 'search', files: { chosen: ['a'], done: [], failed: ['a'], now: 'a', started: iso(T0 - 60000),
+    run: 1, of: 2, commit: 'abc1234def01' } })));
+  assert.match(state(w).textContent, /Finding the cause: Looking for the landing that broke 1 file: run 1 of at most 2, at abc1234de/);
   assert.match(state(w).textContent, /Now: a, 1 min.*Failed again: a/);
   assert.equal(state(w).querySelector('.board-push-bad code').textContent, 'a');
   // Cycle reads and failed snapshots must not hide a gone process behind a connection error.

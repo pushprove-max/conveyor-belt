@@ -254,7 +254,7 @@
     const count = chosen === 1 ? 'file' : 'files';
     const progress = done + ' of ' + chosen;
     const runs = search && Number.isInteger(files.run) && Number.isInteger(files.of);
-    // Between two files' searches the record keeps run and of with no commit: that run is done.
+    // Between two runs the record keeps run and of with no commit: that run is done.
     const running = runs && typeof files.commit === 'string';
     let text;
     if (retry) {
@@ -269,7 +269,8 @@
     }
     if (files.resume) text += ' · ' + files.resume;
     if (retry || search) for (const file of files.failed) facts.push(['Failed again', file]);
-    return { tag, text, facts, file: files.now, fileStarted: files.started,
+    // A search keeps its file in now between two runs, when no test runs.
+    return { tag, text, facts, file: search && !running ? null : files.now, fileStarted: files.started,
       bar: runs ? { done: running ? files.run - 1 : files.run, chosen: files.of, progress: text } : done < chosen ? { done, chosen, progress: text } : null };
   }
   const landsAsPr = b => (b.control?.landAs ?? b.packLandAs) === 'pr';

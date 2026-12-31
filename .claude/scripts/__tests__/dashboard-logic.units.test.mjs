@@ -321,6 +321,15 @@ test('a search between two files counts the runs done, not the files', () => {
   }
 });
 
+// Bug it catches: while the next run of a search waited for a landing to end, the Now line named its file as running.
+test('a search with no run under way shows no Now file, before its first run and after it', () => {
+  for (const [counts, said] of [[{}, '0 of 1'], [{ run: 1, of: 2 }, '1 of at most 2 runs done']]) {
+    const p = window.UNITS.pushProgress({ stage: 'search', files: { chosen: ['a'], done: [], failed: ['a'], now: 'a', ...counts } });
+    assert.equal(p.text, 'Looking for the landing that broke 1 file: ' + said);
+    assert.equal(p.file, null);
+  }
+});
+
 test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
   const repo = 'one';
   const cards = ['todo', 'now'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,

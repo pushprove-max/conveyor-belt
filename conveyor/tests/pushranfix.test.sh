@@ -112,15 +112,16 @@ EOF
     assert.deepEqual(steps.map(p => [p.tag, p.file, p.bar?.done, p.bar?.chosen]), [
       ["Checking failures", a, 0, 2], ["Checking failures", undefined, 1, 2],
       ["Checking failures", b, 1, 2], ["Checking failures", undefined, undefined, undefined],
-      ["Finding the cause", "lib/cart.test.js", 0, 1], ["Finding the cause", "lib/cart.test.js", 0, 1],
-      ["Finding the cause", undefined, undefined, undefined],
+      // Only the run itself has a Now file: not the wait before it, nor the time after it.
+      ["Finding the cause", null, 0, 1], ["Finding the cause", "lib/cart.test.js", 0, 1],
+      ["Finding the cause", null, 1, 1], ["Finding the cause", null, undefined, undefined],
     ]);
     for (const p of steps) assert.equal(Number.isFinite(Date.parse(p.fileStarted)), !!p.file);
     assert.match(steps[3].text, /2 done · 1 passed · 1 failed again/);
     // c1, the oldest landing, added the file, so of the commit before it and c1 only c1 has a run.
     assert.equal(steps[5].text, `Looking for the landing that broke 1 file: run 1 of at most 1, at ${process.argv[2].slice(0, 9)}`);
-    assert.match(steps[6].text, /broke 1 file: 1 of 1/);
-    assert.deepEqual(steps[6].facts, [["Failed again", "lib/cart.test.js"]]);
+    assert.match(steps[7].text, /broke 1 file: 1 of 1/);
+    assert.deepEqual(steps[7].facts, [["Failed again", "lib/cart.test.js"]]);
   ' "$SRC/../.claude/dashboard" "$l1" < "$STUB/stages" || fail "wrong retry progress: $(cat "$STUB/stages")"
   jq -es 'any(.step == "push" and .failedChecks == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
     [ "$(grep -cF ' lib/cart-all.test.js' "$STUB/ran")" = 2 ] &&

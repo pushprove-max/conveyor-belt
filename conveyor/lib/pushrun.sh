@@ -397,9 +397,9 @@ pushbroken() { # <file> <commit> <the most runs still to come, this one with the
   [ ! -s "$wt.rerun" ] || list=$wt.rerun
   [ -z "${limitat[$1]:-}" ] || pushsamelimit "$1" || { nowhy="its time limit at ${at:0:12} could not be set"; return 2; }
   searched=$((searched + 1))
-  pushupdate search "$1" "$searched" "$((searched + $3 - 1))" "$at"
   i=$(cat "$wt.at.log" 2>/dev/null | wc -l)
-  pushfile "$wt.at" "$1" 1 "$list" "${limitat[$1]:-}" || x=$?
+  pushfile "$wt.at" "$1" "$searched" "$list" "${limitat[$1]:-}" "$((searched + $3 - 1))" "$at" || x=$?
+  pushupdate search "$1"
   [ $x != 0 ] || return 1
   if ! pushlogs "$wt.at.testlog" "$wt.at.log" "$i" "$1" "$x"; then nowhy="the logs of its run at ${at:0:12} could not be read"
   elif ! nowhy=$(voidrun "$wt.cases" "$x"); then return 0
@@ -626,7 +626,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
         fi
       done
     fi
-    # The runs that look for the landing that broke a file go untraced (<fresh> 1).
+    # The runs that look for the landing that broke a file go untraced (<run> of pushfile()).
     local failures=() probe='' searched=0 nowhy=''
     for ((i = 0; i < ${#bad[@]}; i++)); do
       f=${bad[i]}
@@ -739,12 +739,12 @@ pushwt() { # <worktree> [<commit>]
 # folder, the load factor (CONVEYOR_LOAD_FACTOR: loadfactor()) and CONVEYOR_TEST_TIME, which a test.fileCommand the
 # Board's Record CPU time wrapped calls (cputwrap()). When it fails, <worktree>.failat says why, a line each: `it
 # failed at <place>` for each place its output's stack traces say it failed (failat(), lib/failat.sh), or, when it ran
-# past its time limit, that limit with the load factor it was scaled by. With <fresh> set, the landing search
-# in <worktree>.at tells the command to skip tracing, and the run does not start when main has dealt with the file
-# (pushmoved()). <list> names the cases to run (CONVEYOR_TEST_RERUN), and <factor>
+# past its time limit, that limit with the load factor it was scaled by. <run>, <of> and <commit> are those of a run of
+# the landing search (pushupdate()), in <worktree>.at: it tells the command to skip tracing, and does not start when main
+# has dealt with the file (pushmoved()). <list> names the cases to run (CONVEYOR_TEST_RERUN), and <factor>
 # is a load factor to use in place of the one of now. A file that could not be started is logged as the runner logs one
 # (TESTRUN host: hostonly(), lib/testlist.sh), so voidrun() does not read it as a failed test.
-pushfile() { # <worktree> <test file> [<fresh>] [<list>] [<factor>]
+pushfile() { # <worktree> <test file> [<run>] [<list>] [<factor>] [<of> <commit>]
   local cmd n=0 rc f s host=$1.testlog/push-host
   rm -f "$1.failat"
   cmd=$(mapone "$1" "$2" '') || { printf 'TESTRUN host\t%s\tno command runs this one file\n' "$2" >> "$host"; return 1; }
@@ -765,6 +765,8 @@ pushfile() { # <worktree> <test file> [<fresh>] [<list>] [<factor>]
       ( recordslock || { printf 'TESTRUN host\t%s\tthe lock of the card records could not be had\n' "$2" >> "$host"; exit 1; }
         ! pushmoved "$2" "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}")" \
           || { printf 'TESTRUN host\t%s\tmain has dealt with its failure\n' "$2" >> "$host"; exit 1; }
+        # Not before the lock is had: the wait for a landing is no time of the run.
+        pushupdate search "$2" "$3" "$6" "$7"
         timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&- 9>&- &
         exec 9>&-
         wait $! ) 9>>"$STATE"
@@ -821,7 +823,8 @@ pushside() { # <worktree> <test.fileCommand> <file>...
 # links: of each file that failed, the files linked to it (testlinked(), read once a file), as the Foreman's wake for a
 # slow push names the later commits that change one (slowpush(), pylib/snapshot/healthrun.py).
 # A run of the search has its number (run), the most runs the search can need (of) and its commit, and started is its own.
-# After a file's search, run and of stay without a commit until the next run: run is then the number of runs done.
+# Between two runs, also of two files, and while one waits for the records lock (pushfile()), commit and started are
+# absent, and run counts the runs done. run and of stay until the search of the last file ends.
 # Only update this push's record. An idle merge has none of its own.
 pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each> <running, a line each>
   pushupdate tests "$@"
@@ -845,7 +848,8 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running>
       .files |= (
         if $new then {chosen: .failed, done: [], failed: (if $stage == "search" then .failed else [] end), links: (.links // {})} else . end |
         if $c != "" then .now = $c | .started = (now | todate)
-          | if $at == "" then . else .run = ($d | tonumber) | .of = ($f | tonumber) | .commit = $at end
+          | if $at != "" then .run = ($d | tonumber) | .of = ($f | tonumber) | .commit = $at
+            elif $stage == "search" then del(.started, .commit) else . end
         else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started, .commit)
           | if (.done | length) < (.chosen | length) then . else del(.run, .of) end end)
     elif $c == "" and $skipped == 0 then del(.files)

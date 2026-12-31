@@ -171,7 +171,7 @@ t_pushsearchhalves() {
   jq -e --arg s "$l2" '.reds[0].cases[0] | .landing.sha == $s and .landing.card == "c2" and .links == {"lib/cart.js": ["lib/cart.test.js"]}' "$ST/mainred.json" >/dev/null ||
     fail "the fix card lost landing c2 or its link: $(cat "$ST/mainred.json" "$T/$CASE/push.out")"
   # What the Board shows: the runs in order, each with the commit it is at.
-  [ "$(jq -r 'select(.files.run) | "\(.files.run) \(.files.of <= 6) \(.files.commit)"' "$STUB/stages")" = "$(awk '{ print NR, "true", $0 }' "$STUB/search")" ] ||
+  [ "$(jq -r 'select(.files.commit) | "\(.files.run) \(.files.of <= 6) \(.files.commit)"' "$STUB/stages")" = "$(awk '{ print NR, "true", $0 }' "$STUB/search")" ] ||
     fail "wrong run numbers: $(cat "$STUB/stages")"
 }
 # Bug it catches: when the search of the first of two failed files ended, the record lost its run numbers, so the Board's
@@ -190,10 +190,10 @@ t_pushsearchbetween() {
     global.document = {};
     for (const f of ["app-shared.js", "app.js", "parts/units-data.js"]) require(process.argv[1] + "/" + f);
     const search = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s)).filter(r => r.stage === "search");
-    const last = search.findIndex(r => r.files.done.length === 1) - 1, { run, of } = search[last].files;
+    const last = search.findIndex(r => r.files.done.length === 1) - 2, { run, of } = search[last].files;
     assert.ok(run >= 1 && search[last].files.commit, "the first file had no run");
     const next = search.findIndex((r, i) => i > last && r.files.commit);
-    assert.equal(next, last + 3, "want the end of one file and the start of the next between two runs");
+    assert.equal(next, last + 4, "want the end of the run, the end of its file and the start of the next file between two runs");
     assert.equal(search[next].files.run, run + 1);
     for (const r of search.slice(last + 1, next)) {
       const { bar } = UNITS.pushProgress(r);
@@ -470,8 +470,31 @@ t_pushsearchfullrun() {
   pushedto "$l2"
   [ ! -e "$STUB/ran" ] || fail "the push ran a test file: $(cat "$STUB/ran" "$T/$CASE/push.out")"
 }
-# The same for a landing while the search writes its first run on the push record, the last step before that run. Bug it
-# catches: main was read before that write, or with the records lock free after it, so a run with no more use started.
+# What must stay true: the push record gives a run of the search its number and start only while its test command runs.
+# The other writer is a landing that has the records lock as each run comes to it. Bug it catches: the Board showed the
+# run and counted its time while the test still waited for that lock, or kept the run before it on show.
+t_pushsearchwaits() {
+  local tip
+  searchfix 1
+  echo 'git rev-parse HEAD >> "$STUB/ran"; jq -c .files "'"$ST"'/pushing" >> "$STUB/runs"; bash "$1"' > "$STUB/one"
+  pushnow 'eval "orig_$(declare -f recordslock)"; mkfifo "$STUB/held" && exec {held}<>"$STUB/held" || exit 1
+    recordslock() {
+      if [ "$PWD" = "$CARDS/pushtest.at" ]; then
+        ( flock 9 && echo held >&"$held" && jq -c .files "$PUSHING" >> "$STUB/waits" ) 9>>"$STATE" &
+        read -r -t 30 -u "$held" || return 1
+      fi
+      orig_recordslock
+    }
+    push c3 3'
+  tail -n +3 "$STUB/ran" | awk '{ print NR, $0, "true" }' > "$STUB/search"
+  [ "$(wc -l < "$STUB/search")" = 2 ] || fail "want two runs of the search: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [ "$(jq -c '[.now, .run, .of, .commit, .started]' "$STUB/waits")" = "$(printf '["lib/cart.test.js",%s,null,null]\n' null,null 1,2)" ] ||
+    fail "a run that waits for the records lock has its number, commit or start: $(cat "$STUB/waits")"
+  [ "$(jq -r 'select(.commit) | "\(.run) \(.commit) \(.started != null)"' "$STUB/runs")" = "$(cat "$STUB/search")" ] ||
+    fail "a run under way lacks its number, commit or start: $(cat "$STUB/runs")"
+}
+# The same as t_pushsearchmoved for a landing that ends just before the search's run gets the records lock. Bug it
+# catches: main was read before the run had that lock, or with the lock free after it, so a run with no more use started.
 t_pushsearchmovedstart() {
   local tip
   searchfix 3
@@ -481,8 +504,8 @@ t_pushsearchmovedstart() {
   sed '1d;$d' "$STUB/one" > "$STUB/land"
   echo 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1"' > "$STUB/one"
   # A landing that gets the lock as the search's run looks at main (it is in the run's worktree) could end before the start.
-  pushnow 'eval "orig_$(declare -f pushupdate)"; eval "orig_$(declare -f pushmoved)"
-    pushupdate() { orig_pushupdate "$@"; [ "$1 ${5:-}" != "search '"$l2"'" ] || ( cd "$CARDS/pushtest.at" && bash "$STUB/land" ); }
+  pushnow 'eval "orig_$(declare -f recordslock)"; eval "orig_$(declare -f pushmoved)"
+    recordslock() { [ "$PWD" != "$CARDS/pushtest.at" ] || bash "$STUB/land"; orig_recordslock; }
     pushmoved() { [ "$PWD" != "$CARDS/pushtest.at" ] || if flock -n "$STATE" true; then echo free; else echo held; fi >> "$STUB/lock"; orig_pushmoved "$@"; }
     push c5 5'
   startedagain
