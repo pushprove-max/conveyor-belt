@@ -592,7 +592,8 @@ of the package that holds the file: `node --test`, vitest, jest or `bun test` un
 test` for the package of a `_test.go` file, `cargo test` for a `tests/<name>.rs` file, and `rspec`. For a Rust file
 under `src/` with a test inside, it runs the unit tests of the library (`cargo test --lib`) or of the program
 (`cargo test --bin <name>`) that the file is part of. If the file is part of more than one, it runs the tests of each.
-When a card's test files include several files of one library or program, these tests run once. It also runs
+When a card's test files include several files of one library or program, these tests run once.
+But each file in `test.cardSpine` always runs, so two Spine files of one library run its tests twice. It also runs
 the class of a `src/<set>/java/` (or `kotlin/`, `groovy/`) file with Gradle or Maven, through `gradlew` or `mvnw` when
 the project has one. It runs the class named as a `.cs` file with `dotnet test`, and the class named as a
 `Tests/<target>/` file with `swift test`. It runs a `*Test.php` file with PHPUnit, a `*_test.exs` file with `mix test`,

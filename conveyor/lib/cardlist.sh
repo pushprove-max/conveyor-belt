@@ -19,7 +19,7 @@
 listcmd() { # <worktree> [report args] [batch: defer linked files]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
   local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
-  LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
+  LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''; TEST_SPINE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
   # testlist.sh runnersout() off those the map and the links give; RUNOFF names those, which tests() names in its output.
@@ -38,7 +38,7 @@ listcmd() { # <worktree> [report args] [batch: defer linked files]
   # With no own files, distinguish a deferred selection from a genuinely untested change (zeroowed).
   local linkedonly='' OWNONLY=${OWNONLY:-}
   if [ "${3:-}" = batch ] && [ ${#fs[@]} = 0 ]; then linkedonly=1; OWNONLY=''; fi
-  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'; TEST_SPINE=''
+  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'
   if [ -z "${NOSPINE:-}" ] && { [ -z "$OWNONLY" ] || [ "${3:-}" = batch ]; }; then spinelist "$1" || return 1; fi
   if [ -n "$TEST_SPINE" ]; then :; elif [ ${#fs[@]} != 0 ]; then listown "$1" || return 1
   elif [ -z "${OWNONLY:-}" ]; then

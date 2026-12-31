@@ -202,7 +202,8 @@ ownrunner() { # <worktree> <file>...
 }
 # Takes off the list (listcmd()'s fs) each Rust src/ file whose library or programs the run of another file on it runs:
 # one run of a crate's unit tests is enough. The file that stays runs whole, as the cases named of it (TEST_CASES) are
-# not those of the file that goes. With test.fileCommand (listcmd()'s fc) each file stays.
+# not those of the file that goes. With test.fileCommand (listcmd()'s fc) each file stays, and so does each Spine file
+# (TEST_SPINE, spinelist()), as a card's Test step always lists the Spine.
 onetarget() { # <worktree>
   local f g w x k=()
   local -A run=()
@@ -213,6 +214,7 @@ onetarget() { # <worktree>
   done
   [ ${#run[@]} -gt 1 ] || return 0
   for f in "${fs[@]}"; do
+    ! grep -qxF -- "$f" <<<"${TEST_SPINE:-}" || { k+=("$f"); continue; }
     for g in "${!run[@]}"; do
       [ -n "${run[$f]:-}" ] && [ -n "${run[$g]:-}" ] && [ "$f" != "$g" ] && [ "${run[$f]%%$'\t'*}" = "${run[$g]%%$'\t'*}" ] || continue
       while IFS= read -r w; do [[ ${run[$g]}$'\t' == *$'\t'"$w"$'\t'* ]] || continue 2; done < <(tr '\t' '\n' <<<"${run[$f]#*$'\t'}")

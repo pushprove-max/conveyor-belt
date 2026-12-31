@@ -69,11 +69,24 @@ t_firstnorunner() {
 }
 
 # Bug: tests inside src/ were no test files. Two files of the library must not run its unit tests twice, also when a
-# test link names the second one (bug: the link put it back on the list).
+# test link names src/lib.rs, the one the first onetarget() takes off (bug: the link put it back on the list).
 t_firstrustinline() {
   sq_rust 'test result: ok. 2 passed; 0 failed; 0 ignored' 0 src/lib.rs "mod util;"$'\n'"$RUSTTEST" src/util.rs "$RUSTTEST" \
-    .conveyor/test-links.json '{"src/lib.rs":["src/util.rs"]}'
+    .conveyor/test-links.json '{"src/util.rs":["src/lib.rs"]}'
   sq_ran src/util.rs 'cargo-run test --lib'
+}
+
+# Bug: of two Spine files of one library, onetarget() took one off the list. The card's own src/net.rs, no Spine file,
+# still leaves it, as the Spine runs its library.
+t_rustspinekept() {
+  setup '[]'
+  tune '.test = {command:"run-suite",cardSpine:["src/lib.rs","src/util.rs"]} | .tests.patterns = ["src/"]' || fail "pack"
+  mkdir -p "$R/src" || fail "src"
+  cargostub "$STUB" '[["lib","app","src/lib.rs"]]'
+  fx_wt 'printf "%s\n" "#[test]" "fn net() {}" > src/net.rs' Cargo.toml '[package]' \
+    src/lib.rs $'mod net;\nmod util;\n'"$RUSTTEST" src/util.rs "$RUSTTEST"
+  fx_in "listcmd \"$FXWT\" && printf '%s\n' \"\$TEST_FILES\" > \"$STUB/files\""
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/files")" = $'src/lib.rs\nsrc/util.rs' ] || fail "the list is not the two Spine files: $(cat "$STUB/files" "$T/$CASE/run.out" 2>&1)"
 }
 
 # A failed unit test must go to the builder by its name.
