@@ -55,6 +55,7 @@ sub subst_outputs {
 
 sub analyze_shell_args {
   my ($words, $sub_lists, $depth, $stdin) = @_;
+  local $in_nested = 1;
   my @expanded;
   for my $idx (0 .. $#$words) {
     push @expanded, subst_outputs($words->[$idx], $sub_lists->[$idx]);
@@ -63,13 +64,17 @@ sub analyze_shell_args {
 }
 
 sub analyze_pipelines {
-  my ($pipes, $depth, $stdin) = @_;
+  my ($pipes, $depth, $stdin, $in_group) = @_;
   my @outputs;
   for my $pipe (@$pipes) {
     my $cmds = $pipe->{cmds};
+    my $in_pipe = (@$cmds > 1) ? 1 : 0;
+    my $pipe_cond = $pipe->{cond} || 0;
+    my $pipe_bg = $pipe->{bg} || 0;
+    my $top = ($depth == 0 && !$in_group && !$in_pipe && !$pipe_cond && !$pipe_bg && !$in_nested) ? 1 : 0;
     my @pipe_data = $stdin ? @$stdin : ();
     for my $idx (0 .. $#$cmds) {
-      my @outs = analyze_cmd($cmds->[$idx], \@pipe_data, $depth);
+      my @outs = analyze_cmd($cmds->[$idx], \@pipe_data, $depth, $top);
       push @pipe_data, @outs;
       if ($idx == $#$cmds) {
         push @outputs, @outs;
@@ -96,9 +101,16 @@ sub record_output {
   }
 }
 
+my %SPECIAL_VARS = map { $_ => 1 } qw(
+  HOME PWD OLDPWD DIRSTACK _ REPLY MAPFILE OPTARG OPTIND
+  BASH_REMATCH PIPESTATUS RANDOM SRANDOM SECONDS LINENO
+  EPOCHSECONDS EPOCHREALTIME HISTCMD FUNCNAME BASH_SOURCE
+  BASH_LINENO BASH_COMMAND GROUPS
+);
+
 our ($cmd_line, %patterns, %shell_text);
 sub analyze_cmd {
-  my ($cmd, $pipe_data, $depth) = @_;
+  my ($cmd, $pipe_data, $depth, $top) = @_;
   local $cmd_line = $cmd->{line};
   my @cmd_outs;
 
@@ -145,7 +157,7 @@ sub analyze_cmd {
   my @produced;
   my $stdin = [@hd_bodies, @hs_bodies, @$pipe_data];
   if ($cmd->{group}) {
-    push @produced, analyze_pipelines($cmd->{group}, $depth, $stdin);
+    push @produced, analyze_pipelines($cmd->{group}, $depth, $stdin, 1);
   } else {
     push @produced, @hd_bodies, @hs_bodies;
   }
@@ -173,6 +185,28 @@ sub analyze_cmd {
   }
 
   push @cmd_outs, @produced;
+
+  # Record standalone top-level plain assignments once; taint all other writes.
+  if ($paths && @argv) {
+    my $aa = $cmd->{arg_assign} // [];
+    for my $i (0 .. $#argv) {
+      last unless $aa->[$i];
+      if ($aa->[$i] eq "taint") {
+        taint_var($1) if $argv[$i] =~ /^([A-Za-z_][A-Za-z0-9_]*)(?:\[|\+=)/;
+        next;
+      }
+      last unless $argv[$i] =~ /^([A-Za-z_][A-Za-z0-9_]*)=(.*)\z/s;
+      my ($name, $val) = ($1, $2);
+      if ($SPECIAL_VARS{$name} || $name eq "IFS") { taint_var($name) }
+      elsif (@argv == 1 && $top && !$VAR_TAINT{$name} && !exists $VAR_SEEN{$name}
+             && !@{$cmd->{subs}} && !@{$cmd->{heredocs}} && !@{$cmd->{herestrings}}) {
+        $VAR_SEEN{$name} = 1;
+        push @PATH_OUT, "var:$name=" . ($aa->[$i] eq "ok" ? "u:" : "q:") . $val;
+      } else {
+        taint_var($name);
+      }
+    }
+  }
 
   # Track simple directory changes for written-then-run scripts.
   if ($head eq "cd" && @argv >= 2 && $argv[1] !~ /[\$`]/) {
@@ -244,8 +278,8 @@ sub analyze_argv {
   my @argv = @$argv_ref;
   my @asubs = @$subs_ref;
 
-  # Strip leading VAR=VALUE assignments.
-  while (@argv && $argv[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+  # Strip leading VAR=VALUE, VAR+=VALUE and VAR[sub]=VALUE assignments.
+  while (@argv && $argv[0] =~ /^[A-Za-z_][A-Za-z0-9_]*(?:\[.*?\])?\+?=/s) {
     shift @argv; shift @asubs;
   }
   return unless @argv;
@@ -253,6 +287,42 @@ sub analyze_argv {
   my $head = basename_of($argv[0]);
   my @rest = @argv[1..$#argv];
   my @rsubs = @asubs[1..$#asubs];
+
+  if ($paths) {
+    if ($head =~ /^(?:cd|pushd|popd)$/) {
+      $VAR_TAINT{PWD} = 1;
+    } elsif ($head =~ /^(?:eval|source|\.)$/) {
+      $TAINT_ALL = 1;
+    } elsif ($head =~ /^(?:export|declare|typeset|local|readonly|unset|read|mapfile|readarray|getopts)$/) {
+      my $is_nameref_cmd = $head =~ /^(?:declare|typeset|local)$/;
+      my $ended = 0;
+      for my $a (@rest) {
+        if (!$ended && $a eq "--") { $ended = 1; next }
+        if (!$ended && $a =~ /^-/) {
+          $TAINT_ALL = 1 if $is_nameref_cmd && $a =~ /^-[A-Za-z]*n/;
+          taint_var($1) if $head eq "read" && $a =~ /^-[A-Za-z]*a([A-Za-z_][A-Za-z0-9_]*)/;
+          next;
+        }
+        if ($a =~ /^([A-Za-z_][A-Za-z0-9_]*)(?:[+=]|\[|\z)/) {
+          taint_var($1);
+        } elsif ($a =~ /[\$`*?\[{}]/) {
+          $TAINT_ALL = 1;
+        }
+      }
+    } elsif ($head eq "printf") {
+      for (my $i = 0; $i < @rest; $i++) {
+        last if $rest[$i] eq "--";
+        if ($rest[$i] eq "-v" || $rest[$i] =~ /^-v(.+)/s) {
+          my $vn = $rest[$i] eq "-v" ? ($rest[++$i] // "") : $1;
+          if ($vn =~ /^([A-Za-z_][A-Za-z0-9_]*)(?:\[|\z)/) {
+            taint_var($1);
+          } else { $TAINT_ALL = 1 }
+          next;
+        }
+        last unless $rest[$i] =~ /^-/;
+      }
+    }
+  }
 
   if ($paths) {
     my $i = 0;
@@ -277,6 +347,7 @@ sub analyze_argv {
         shift @rest; shift @rsubs;
         my $sv = shift @rest // ""; shift @rsubs;
         my @sp = split_env_s($sv);
+        if ($paths) { local $in_nested = 1; emit_paths("path", @sp) }
         unshift @rest, @sp;
         unshift @rsubs, map { [] } @sp;
         next;
@@ -284,6 +355,7 @@ sub analyze_argv {
       if ($o =~ /^--split-string=(.*)$/) {
         shift @rest; shift @rsubs;
         my @sp = split_env_s($1);
+        if ($paths) { local $in_nested = 1; emit_paths("path", @sp) }
         unshift @rest, @sp;
         unshift @rsubs, map { [] } @sp;
         next;
@@ -398,6 +470,7 @@ sub analyze_argv {
     if (@rest) {
       analyze_argv(\@rest, \@rsubs, $depth, $head eq "xargs" ? [] : $stdin);
     } elsif ($sudo_shell) {
+      local $in_nested = 1;
       run_text($_, $depth + 1, 1) for @$stdin;
     }
     return;
@@ -426,6 +499,7 @@ sub analyze_argv {
   # eval <args...>
   if ($head eq "eval") {
     return unless @rest;
+    local $in_nested = 1;
     analyze_shell_args(\@rest, \@rsubs, $depth);
     return;
   }
@@ -454,6 +528,7 @@ sub analyze_argv {
       }
       if ($pass == 1) { shift @rest; shift @rsubs } # destination host
     }
+    local $in_nested = 1;
     if (@rest) {
       analyze_shell_args(\@rest, \@rsubs, $depth, $stdin);
     } else {
@@ -464,6 +539,7 @@ sub analyze_argv {
 
   # su ... -c <cmd>
   if ($head eq "su") {
+    local $in_nested = 1;
     my ($i) = (0);
     while ($i < @rest) {
       my $o = $rest[$i];
@@ -520,6 +596,7 @@ sub analyze_argv {
     if ($has_c) {
       if ($i < @rest) {
         $shell_text{$rsubs[$i]} = 1 if $paths;
+        local $in_nested = 1;
         analyze_shell_args([$rest[$i]], [$rsubs[$i] // []], $depth, $stdin);
         analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
       }
@@ -529,6 +606,7 @@ sub analyze_argv {
       run_script_if_written($rest[$i], "shell", $depth, $rsubs[$i]);
       analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
     } else {
+      local $in_nested = 1;
       run_text($_, $depth + 1, 1) for @$stdin;
     }
     emit("cmd", @argv);
@@ -588,6 +666,7 @@ sub analyze_argv {
       elsif ($rest[$i] =~ /^-c(.+)$/) { $val = $1 }
       elsif ($rest[$i] eq "--") { last }
       if (defined $val && $val =~ /^alias\.[^=]+=!(.*)$/s) {
+        local $in_nested = 1;
         run_text($1, $depth + 1, 1);
       }
     }
@@ -625,7 +704,7 @@ sub written_inputs {
 sub run_script_if_written {
   my ($path, $role, $depth, $subs) = @_;
   for my $body (written_inputs($path, $subs)) {
-    if ($role eq "shell") { run_text($body, $depth + 1, 1) }
+    if ($role eq "shell") { local $in_nested = 1; run_text($body, $depth + 1, 1) }
     else { emit("code", $role, $body) }
   }
 }
@@ -639,5 +718,10 @@ for my $rec (@RECORDS) {
   }
   print $kind, "\0", scalar(@$rec), "\0";
   print $_, "\0" for @$rec;
+}
+if ($paths) {
+  print "taint:*\0" if $TAINT_ALL;
+  print "taint:$_\0" for sort keys %VAR_TAINT;
+  print "$_\0" for @PATH_OUT;
 }
 '

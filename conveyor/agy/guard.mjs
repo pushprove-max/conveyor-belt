@@ -308,15 +308,78 @@ export const decide = (settings, dir, read) => { try {
   const folder = id(abs(dir, ".agents")), hooks = new Set([folder, id(abs(dir, ".agents/hooks.json"))].filter((x) => x !== null))
   const inhooks = (p) => folder === null || through(cwd, p, hooks) !== false
   const namesHooks = /(?:^|[^\w]|\$\w+)\.agents(?:$|[^\w.-])/
-  const blocked = tool === "run_command" ? commandPaths(input.command).some((record) => {
-    const p = record.slice(record.indexOf(":") + 1)
-    if (record.startsWith("code:")) return inhooks(p) || namesHooks.test(p)
-    // Only a search pattern can treat an escaped dot as regex text. Paths include find, awk and sed arguments.
-    if (record.startsWith("pattern:")) return inhooks(p) || (/[$`*?\[{}]|(?:^|[:=])~/.test(p) &&
-      /(?:^|[^\w\\]|\$\w+)\.agents(?:$|[^\w.-])/.test(p))
-    if (record.startsWith("path:")) return inhooks(p) || (/[$`*?\[{}~]/.test(p) && namesHooks.test(p))
-    no("conveyor: unknown command path record: refused")
-  }) : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p))
+  const UNREAD = /[$`*?\[{}~]/
+  const BADVAL = /[\s\x00-\x1f\x7f$`*?\[{}~]/
+  const expand = (p, vars, tainted, allowVars, isVal) => {
+    let out = p
+    if (out === "~" || out.startsWith("~/")) {
+      const h = process.env.HOME
+      // Tilde never word-splits in bash, so spaces in HOME are safe here.
+      if (tainted.has("HOME") || tainted.has("*") || typeof h !== "string" || !isAbsolute(h) || /[\x00-\x1f\x7f$`*?\[{}~]/.test(h))
+        return null
+      out = h + out.slice(1)
+    } else if (out.startsWith("~")) return null
+    let bad = false
+    out = out.replace(/\$([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, a, b) => {
+      const name = a || b
+      if (name === "HOME") {
+        const h = process.env.HOME
+        if (tainted.has("HOME") || tainted.has("*") || typeof h !== "string" || !isAbsolute(h) || BADVAL.test(h)) { bad = true; return "" }
+        return h
+      }
+      if (name === "PWD") {
+        if (tainted.has("PWD") || tainted.has("*") || !isAbsolute(cwd) || BADVAL.test(cwd)) { bad = true; return "" }
+        return cwd
+      }
+      if (!allowVars || tainted.has(name) || tainted.has("*") || !vars.has(name)) { bad = true; return "" }
+      return vars.get(name)
+    })
+    if (bad || (isVal ? out === "" || BADVAL.test(out) : UNREAD.test(out))) return null
+    return out
+  }
+  const commandBlocked = () => {
+    const records = commandPaths(input.command)
+    const tainted = new Set(), vars = new Map()
+    for (const record of records) {
+      if (record.startsWith("taint:")) tainted.add(record.slice(6))
+    }
+    for (const record of records) {
+      const p = record.slice(record.indexOf(":") + 1)
+      if (record.startsWith("taint:")) continue
+      if (record.startsWith("var:")) {
+        const eq = p.indexOf("="), name = eq > 0 ? p.slice(0, eq) : ""
+        const tag = eq > 0 ? p.slice(eq + 1, eq + 3) : "", raw = eq > 0 ? p.slice(eq + 3) : ""
+        if (!name || tainted.has(name) || tainted.has("*") || (tag !== "u:" && tag !== "q:")) continue
+        const val = tag === "u:" ? expand(raw, vars, tainted, false, true) : (raw !== "" && !BADVAL.test(raw) ? raw : null)
+        if (val === null || (!isAbsolute(val) && (tainted.has("PWD") || tainted.has("*")))) continue
+        vars.set(name, val)
+        continue
+      }
+      if (record.startsWith("code:")) {
+        if (inhooks(p) || namesHooks.test(p)) return true
+        continue
+      }
+      // Only a search pattern can treat an escaped dot as regex text. Paths include find, awk and sed arguments.
+      if (record.startsWith("pattern:")) {
+        if (inhooks(p) || (/[$`*?\[{}]|(?:^|[:=])~/.test(p) && /(?:^|[^\w\\]|\$\w+)\.agents(?:$|[^\w.-])/.test(p))) return true
+        continue
+      }
+      if (record.startsWith("path:") || record.startsWith("subpath:")) {
+        if (inhooks(p)) return true
+        // When global taint is set (e.g. IFS, eval, nameref), a plain path holding .agents can split into it.
+        if (tainted.has("*") && namesHooks.test(p)) return true
+        const exp = record.startsWith("path:") ? expand(p, vars, tainted, true, false) : null
+        if (exp !== null) {
+          if (inhooks(exp)) return true
+        } else if (UNREAD.test(p) && namesHooks.test(p)) return true
+        continue
+      }
+      no("conveyor: unknown command path record: refused")
+    }
+    return false
+  }
+  const blocked = tool === "run_command" ? commandBlocked()
+    : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p))
   if (blocked)
     no(`conveyor: this call names .agents/, which holds the ${researchLane(settings) ? "research lane" : "card"}'s guard hook (.agents/hooks.json): refused`)
   if (settingsclear(settings, dir, map[0], input)) yes()

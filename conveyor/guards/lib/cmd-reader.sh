@@ -18,7 +18,7 @@
 # substitutions $(...), backticks, process substitutions <(...) / >(...), and
 # unquoted here-document substitutions are extracted and parsed as commands.
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
-# cmd_read <command> paths <search flags JSON> prints NUL-separated path:, pattern: and code: records, including redirects.
+# cmd_read <command> paths <search flags JSON> prints NUL-separated taint:, var:, path:, subpath:, pattern: and code: records, including redirects.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
@@ -57,6 +57,14 @@ if ($paths) {
   $search_flags = JSON::PP::decode_json($ARGV[1]);
 }
 our @RECORDS;
+our (@PATH_OUT, %VAR_TAINT, %VAR_SEEN, $TAINT_ALL, $in_nested);
+$TAINT_ALL = 0;
+$in_nested = 0;
+sub taint_var {
+  my ($name) = @_;
+  if ($name eq "IFS") { $TAINT_ALL = 1 }
+  else { $VAR_TAINT{$name} = 1 }
+}
 my %WRITTEN;
 our $CWD = "";
 
@@ -65,7 +73,7 @@ sub emit {
   my ($kind, @args) = @_;
   if ($paths && $kind eq "code") {
     # Keep the expression intact too. A quoted path can be only a suffix of a computed filename.
-    print "code:$args[1]\0";
+    push @PATH_OUT, "code:$args[1]";
     while ($args[1] =~ /(["\x27])((?:\\[^\n]|(?!\1)[^\\\n])*)\1/g) {
       # Keep raw strings too. Only undo quoting here: data escapes are not shell syntax.
       my ($quote, $raw) = ($1, $2);
@@ -80,6 +88,7 @@ sub emit {
         # Probe interpreter strings as shell, but syntax errors here can be prose.
         local @RECORDS;
         # Analyze even incomplete heredocs before classifying probe diagnostics. Bash can run them at EOF.
+        local $in_nested = 1;
         run_text($s, $shell_depth + 1, 1);
         my @errors = grep { $_->[0] eq "raw" } @RECORDS;
         for my $error (@errors) {
@@ -96,14 +105,15 @@ sub emit {
 
 sub emit_paths {
   my $kind = shift;
+  my $ek = ($kind eq "path" && $in_nested) ? "subpath" : $kind;
   for my $word (@_) {
     next if $word eq "";
-    print "$kind:$word\0";
+    push @PATH_OUT, "$ek:$word";
     my $p = $word;
     $p =~ s/^(?:--?[\w-]+|\w+)=//;
     $p =~ s{^\$(?:PWD|\{PWD\})/}{};
-    print "$kind:$p\0" if $p ne $word;
-    print "$kind:$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
+    push @PATH_OUT, "$ek:$p" if $p ne $word;
+    push @PATH_OUT, "$ek:$CWD/$p" if $CWD ne "" && $p !~ m{^/};
   }
 }
 
@@ -336,19 +346,23 @@ sub parse_shell {
   my $in_case_pat = 0;
   my $case_depth = 0;
   my $expect_in = 0;
+  my $pipe_cond = 0;
+  my $in_loop_cond = 0;
+  my @pending_loops;
 
   my $new_cmd = sub {
     return { argv => [], in_files => [], out_files => [], heredocs => [], herestrings => [],
-             subs => [], arg_subs => [], kw_lead => 1,
+             subs => [], arg_subs => [], arg_assign => [], kw_lead => 1,
              skip_redir => 0, is_out_redir => 0, is_herestr => 0,
-             is_for_hdr => 0 };
+             is_for_hdr => 0, is_loop_var => 0 };
   };
   $cur_cmd = $new_cmd->();
 
   my $open_group = sub {
     my ($end) = @_;
-    push @groups, [$end, scalar @pipelines, [@cur_pipe]];
+    push @groups, [$end, scalar @pipelines, [@cur_pipe], $pipe_cond];
     @cur_pipe = ();
+    $pipe_cond = 0;
   };
   my $finish_cmd = sub {
     if ($cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} || @{$cur_cmd->{subs}} || @{$cur_cmd->{out_files}} || @{$cur_cmd->{herestrings}}) {
@@ -359,13 +373,14 @@ sub parse_shell {
   my $close_group = sub {
     my ($end) = @_;
     return unless @groups && $groups[-1][0] eq $end;
-    my (undef, $start, $outer) = @{pop @groups};
+    my (undef, $start, $outer, $outer_cond) = @{pop @groups};
     my @body = splice @pipelines, $start;
     # An empty case arm can still have substitutions in the selector or pattern.
     $finish_cmd->();
-    push @body, { cmds => [@cur_pipe] } if @cur_pipe;
+    push @body, { cmds => [@cur_pipe], cond => ($pipe_cond || $in_loop_cond > 0 ? 1 : 0), bg => 0 } if @cur_pipe;
     $cur_cmd->{group} = \@body;
     @cur_pipe = @$outer;
+    $pipe_cond = $outer_cond;
   };
 
   my $line_no = $line_off;
@@ -373,13 +388,22 @@ sub parse_shell {
   my $have_word = 0;
   my $word_quoted = 0;
   my $word_arg_subs = [];
+  my $word_assign = "";
+  my $word_rhs_sq = 0;
+  my $word_rhs_dq_prefix = 0;
+  my $reset_word = sub {
+    $word = ""; $have_word = 0; $word_quoted = 0; $word_arg_subs = [];
+    $word_assign = ""; $word_rhs_sq = 0; $word_rhs_dq_prefix = 0;
+  };
 
   my $flush_word = sub {
     return unless $have_word;
     my $w = $word;
     my $as = $word_arg_subs;
     my $quoted = $word_quoted;
-    $word = ""; $have_word = 0; $word_quoted = 0; $word_arg_subs = [];
+    my $assign = $word_assign;
+    my $rhs_sq = $word_rhs_sq || ($word_rhs_dq_prefix && $w =~ /=~/);
+    $reset_word->();
 
     if ($cur_cmd->{skip_redir}) {
       if ($cur_cmd->{is_out_redir}) {
@@ -411,6 +435,10 @@ sub parse_shell {
         return;
       }
       if ($w eq "{" || $w eq "do" || $w eq "if") {
+        if ($w eq "do") {
+          my $is_cond = @pending_loops ? pop @pending_loops : 0;
+          $in_loop_cond-- if $is_cond && $in_loop_cond > 0;
+        }
         $open_group->($w eq "{" ? "}" : $w eq "do" ? "done" : "fi");
         return;
       }
@@ -418,8 +446,15 @@ sub parse_shell {
         $close_group->($w);
         return;
       }
+      if ($w eq "while" || $w eq "until") {
+        push @pending_loops, 1;
+        $in_loop_cond++;
+        return;
+      }
       if ($w eq "for" || $w eq "select") {
+        push @pending_loops, 0;
         $cur_cmd->{is_for_hdr} = 1;
+        $cur_cmd->{is_loop_var} = 1;
         $cur_cmd->{kw_lead} = 0;
         return;
       }
@@ -450,23 +485,35 @@ sub parse_shell {
       return;
     }
     if ($cur_cmd->{is_for_hdr}) {
+      if ($cur_cmd->{is_loop_var}) {
+        taint_var($w) if $paths && !$quoted && $w =~ /^[A-Za-z_][A-Za-z0-9_]*\z/;
+        $cur_cmd->{is_loop_var} = 0;
+      }
       emit_paths("path", $w) if $paths;
       return;
     }
 
+    taint_var($1) if $paths && $assign =~ /^taint:(.+)\z/;
     $cur_cmd->{line} //= $line_no;
     push @{$cur_cmd->{argv}}, $w;
     push @{$cur_cmd->{arg_subs}}, $as;
+    my $aa_val = $assign eq "ok" ? ($rhs_sq ? "sq" : "ok")
+               : ($assign =~ /^taint:/ && $w =~ /^[A-Za-z_][A-Za-z0-9_]*(?:\[.*?\])?\+?=/s) ? "taint"
+               : "";
+    push @{$cur_cmd->{arg_assign}}, $aa_val;
   };
 
   my $end_cmd = sub {
-    my ($is_pipe) = @_;
+    my ($is_pipe, $bg, $sets_cond) = @_;
     $flush_word->();
     $finish_cmd->();
     if (!$is_pipe) {
       if (@cur_pipe) {
-        push @pipelines, { cmds => [@cur_pipe] };
+        push @pipelines, { cmds => [@cur_pipe], cond => ($pipe_cond || $in_loop_cond > 0 ? 1 : 0), bg => $bg || 0 };
         @cur_pipe = ();
+        $pipe_cond = $sets_cond || 0;
+      } elsif ($sets_cond) {
+        $pipe_cond = 1;
       }
     }
   };
@@ -508,12 +555,14 @@ sub parse_shell {
 
     if ($mode eq "dq") {
       if ($c eq "\\") {
+        $word_rhs_sq = 1 if $word_assign eq "ok";
         if ($n eq "\n") { $line_no++; $i++; next }
         if ($n =~ /^[\\\$`"]$/) { $word .= $n; $i++ }
         elsif ($i + 1 < $len) { $word .= $c . $n; $i++ }
         else { emit("raw", "trailing backslash in double quote at line $line_no", substr($text, $i)) }
         next;
       }
+      if ($c eq "~" && $word_assign eq "ok") { $word_rhs_sq = 1 }
       if ($c eq "\"") { $mode = "code"; $prev = "\""; next }
       if ($c eq "\n") { $word .= $c; $line_no++; next }
       if ($c eq "\$" && $n eq "(") {
@@ -575,15 +624,27 @@ sub parse_shell {
     if ($c eq "\\") {
       if ($n eq "\n") { $line_no++; $i++; next }
       $have_word = 1;
+      if ($word_assign eq "") { $word_assign = "no" }
+      elsif ($word_assign eq "ok") { $word_rhs_sq = 1 }
       if ($i + 1 < $len) { $word .= $n; $i++; $prev = $n }
       else { emit("raw", "trailing backslash at line $line_no", substr($text, $i)) }
       next;
     }
-    if ($c eq "\x27") { $mode = "sq"; $have_word = 1; $word_quoted = 1; next }
-    if ($c eq "\"") { $mode = "dq"; $have_word = 1; $word_quoted = 1; next }
+    if ($c eq "\x27") {
+      if ($word_assign eq "") { $word_assign = "no" }
+      elsif ($word_assign eq "ok") { $word_rhs_sq = 1 }
+      $mode = "sq"; $have_word = 1; $word_quoted = 1; next;
+    }
+    if ($c eq "\"") {
+      if ($word_assign eq "") { $word_assign = "no" }
+      elsif ($word_assign eq "ok" && $word =~ /=(?:~[^\/:]*)?\z/) { $word_rhs_dq_prefix = 1 }
+      $mode = "dq"; $have_word = 1; $word_quoted = 1; next;
+    }
     if ($c eq "#" && $comment_prev{$prev}) { $mode = "comment"; next }
 
     if ($c eq "\$" && $n eq "\x27") {
+      if ($word_assign eq "") { $word_assign = "no" }
+      elsif ($word_assign eq "ok") { $word_rhs_sq = 1 }
       my $raw = "";
       my $j = $i + 2;
       my $closed = 0;
@@ -614,6 +675,8 @@ sub parse_shell {
     }
 
     if ($c eq "\$" && $n eq "\"") {
+      if ($word_assign eq "") { $word_assign = "no" }
+      elsif ($word_assign eq "ok" && $word =~ /=(?:~[^\/:]*)?\z/) { $word_rhs_dq_prefix = 1 }
       $have_word = 1;
       $word_quoted = 1;
       $mode = "dq";
@@ -622,6 +685,7 @@ sub parse_shell {
     }
 
     if (($c eq "\$" || $c eq "<" || $c eq ">") && $n eq "(") {
+      $word_assign = "no" if $word_assign eq "";
       if ($c eq "\$" && ($i + 2) < $len && substr($text, $i + 2, 1) eq "(" && $i >= $aend) {
         my $ae = arith_end($text, $i + 1);
         if (defined $ae) {
@@ -656,6 +720,7 @@ sub parse_shell {
     }
 
     if ($c eq "`") {
+      $word_assign = "no" if $word_assign eq "";
       my $e = find_matching_bt($text, $i + 1, 0);
       if (!defined $e) {
         emit("raw", "unclosed backtick substitution at line $line_no", substr($text, $i));
@@ -691,7 +756,7 @@ sub parse_shell {
     if ($c eq ";" || $c eq "&" || $c eq "|") {
       if ($in_case_pat && $c eq "|") {
         # Pattern separator inside case branch: a|b)
-        $word = ""; $have_word = 0; $word_quoted = 0; $word_arg_subs = [];
+        $reset_word->();
         $prev = $c;
         next;
       }
@@ -719,7 +784,7 @@ sub parse_shell {
       }
       if ($c eq "|") {
         if ($n eq "|") {
-          $end_cmd->(0);
+          $end_cmd->(0, 0, 1);
           $i++;
         } elsif ($n eq "&") {
           $end_cmd->(1);
@@ -731,8 +796,12 @@ sub parse_shell {
         next;
       }
       if ($c eq "&") {
-        $end_cmd->(0);
-        $i++ if $n eq "&";
+        if ($n eq "&") {
+          $end_cmd->(0, 0, 1);
+          $i++;
+        } else {
+          $end_cmd->(0, 1, 0);
+        }
         $prev = "&";
         next;
       }
@@ -749,7 +818,7 @@ sub parse_shell {
     }
     if ($c eq ")") {
       if ($in_case_pat) {
-        $word = ""; $have_word = 0; $word_quoted = 0; $word_arg_subs = [];
+        $reset_word->();
         $in_case_pat = 0;
         $cur_cmd->{is_for_hdr} = 0;
         $cur_cmd->{kw_lead} = 1;
@@ -772,7 +841,7 @@ sub parse_shell {
       if (($i + 2) < $len && substr($text, $i + 2, 1) eq "<") {
         # Here-string <<<
         $flush_word->() if $have_word && ($word_quoted || $word !~ /^[0-9]*$/);
-        $word = ""; $have_word = 0; $word_quoted = 0;
+        $reset_word->();
         $cur_cmd->{skip_redir} = 1;
         $cur_cmd->{is_herestr} = 1;
         $i += 2;
@@ -788,7 +857,7 @@ sub parse_shell {
       }
       # Heredoc opener
       $flush_word->() if $have_word && ($word_quoted || $word !~ /^[0-9]*$/);
-      $word = ""; $have_word = 0; $word_quoted = 0;
+      $reset_word->();
       if (substr($text, $i, 120) !~ $plain_end_re) {
         my $nl = index($text, "\n", $i);
         my $snip = substr($text, $i, ($nl >= 0 ? $nl - $i : 40));
@@ -820,7 +889,7 @@ sub parse_shell {
       if ($have_word && ($word_quoted || $word !~ /^[0-9]*$/)) {
         $flush_word->();
       }
-      $word = ""; $have_word = 0; $word_quoted = 0;
+      $reset_word->();
       my $op_end = $i;
       if ($c eq ">" && ($n eq ">" || $n eq "|" || $n eq "&")) { $op_end = $i + 1 }
       elsif ($c eq "<" && ($n eq ">" || $n eq "&")) { $op_end = $i + 1 }
@@ -848,6 +917,15 @@ sub parse_shell {
       next;
     }
 
+    if ($word_assign eq "") {
+      if ($c eq "=") {
+        if ($word =~ /^([A-Za-z_][A-Za-z0-9_]*)\z/) { $word_assign = "ok" }
+        elsif ($word =~ /^([A-Za-z_][A-Za-z0-9_]*)\+\z/) { $word_assign = "taint:$1" }
+        else { $word_assign = "no" }
+      } elsif ($c eq "[") {
+        $word_assign = $word =~ /^([A-Za-z_][A-Za-z0-9_]*)\z/ ? "taint:$1" : "no";
+      }
+    }
     $have_word = 1;
     $word .= $c;
     $prev = $c;
