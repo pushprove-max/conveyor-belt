@@ -46,10 +46,11 @@ async function bootCreate(opts = {}) {
     terms = () => ({ mode: 'local', unlocked: true, sessions: [] }),
     handlers = {},
     sessionData = null,
+    query = '?tab=rules&view=add-project',
   } = opts;
   const calls = [];
   const before = 'window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: "alice", role: "admin" }) };';
-  const w = v2({ query: '?tab=rules&view=add-project', before });
+  const w = v2({ query, before });
   if (sessionData) {
     Object.entries(sessionData).forEach(([k, v]) => w.sessionStorage.setItem(k, v));
   }
@@ -958,4 +959,100 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   assert.equal(wiz(w3).querySelector('.onboard-body h3').textContent, 'Project');
   assert.match(wiz(w3).querySelector('.pw-field-err').textContent, /Repository/);
   assert.equal(calls3.filter((c) => c.url === '/api/projects/start').length, 0);
+});
+
+// Bug caught: the create page had no field for the project brief, a reload dropped it, the start request trimmed it, or
+// the next project started with it.
+test('G1: the project brief shows only under Empty project, survives a reload and starts the job as typed', async () => {
+  const about = '  A booking site\n\nin Python, with "pytest" \n';
+  const { w } = await bootCreate();
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'rooms');
+  setInput(w, 'pw-about', about);
+  clickByText(wiz(w), 'Copy another repository');
+  await settle();
+  assert.equal(wiz(w).querySelector('[data-act="pw-about"]'), null);
+  clickByText(wiz(w), 'Empty project');
+  await settle();
+
+  const { w: w2, calls } = await bootCreate({
+    sessionData: { 'conveyor-project-wizard-draft': w.sessionStorage.getItem('conveyor-project-wizard-draft') },
+    handlers: {
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-g1', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, { id: 'job-g1', state: 'done', name: 'rooms', steps: [] }),
+    },
+  });
+  assert.equal(act(wiz(w2), 'pw-about').value, about);
+  await walkCreateToReview(w2);
+  act(wiz(w2), 'pw-start').click();
+  await settle();
+  await settle();
+  assert.equal(calls.find((c) => c.url === '/api/projects/start').body.about, about);
+
+  act(wiz(w2), 'pw-another').click();
+  await settle();
+  await openCreateRepo(w2);
+  assert.equal(act(wiz(w2), 'pw-about').value, '');
+});
+
+// Bug caught: a brief typed before the change to Copy another repository went with the start request, which the engine refuses.
+test('G2: a copied repository starts with no project brief', async () => {
+  const { w, calls } = await bootCreate({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, { kind: 'url', name: 'template', questions: [], commands: [] }),
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-g2', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, { id: 'job-g2', state: 'done', name: 'rooms', steps: [] }),
+    },
+  });
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'rooms');
+  setInput(w, 'pw-about', 'A booking site');
+  clickByText(wiz(w), 'Copy another repository');
+  await settle();
+  setInput(w, 'pw-template-url', 'https://example.com/team/template.git');
+  await walkCreateToReview(w);
+  act(wiz(w), 'pw-start').click();
+  await settle();
+  await settle();
+  const { body } = calls.find((c) => c.url === '/api/projects/start');
+  assert.equal(body.starter, 'https://example.com/team/template.git');
+  assert.equal('about' in body, false);
+});
+
+async function skeletonLine(job) {
+  const { w } = await bootCreate({
+    query: '?tab=rules&view=add-project&job=job-g3',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, { id: 'job-g3', state: 'done', name: 'rooms', steps: [], ...job }),
+    },
+  });
+  assert.ok(act(wiz(w), 'pw-another'), 'expected the finish page');
+  return { w, line: wiz(w).querySelector('[data-act="pw-finish-skeleton"]') };
+}
+
+// Bug caught: the finish page did not name the first issue, so the owner released other issues before the skeleton.
+test('G3: the finish page links the skeleton issue of the job and says to release it first', async () => {
+  const url = 'https://github.com/octo-user/rooms/issues/1';
+  const { line } = await skeletonLine({
+    tracker: { type: 'github', repo: 'octo-user/rooms' },
+    skeletonIssue: { number: 1, ref: '#1', url, held: true, noBuilder: null },
+  });
+  assert.equal(line.querySelector('a').href, url);
+  assert.equal(line.textContent, 'Release #1 first. It sets up the project skeleton. Let it land before you release other issues.');
+
+  const none = await skeletonLine({ tracker: { type: 'github', repo: 'octo-user/rooms' } });
+  assert.equal(none.line, null);
+});
+
+// Bug caught: a Local Markdown issue has no address, so the finish page named it with no way to open it.
+test('G4: the finish page opens a local skeleton issue in the Board once the project is on it', async () => {
+  const job = { tracker: { type: 'local' }, skeletonIssue: { number: 1, ref: '#1', url: null, held: true, noBuilder: null } };
+  const { w, line } = await skeletonLine(job);
+  line.querySelector('button').click();
+  await settle();
+  assert.match(w.document.querySelector('.local-issue-drawer').textContent, /Issue #1/);
+
+  const waiting = await skeletonLine({ ...job, registered: false, registrationPending: true });
+  assert.equal(waiting.line.querySelector('a, button'), null);
+  assert.match(waiting.line.textContent, /^Release #1 first\./);
 });

@@ -93,6 +93,7 @@
       createFolderTouched: Boolean(W.createFolderTouched),
       folderBase: strOr(W.folderBase),
       starterChoice: W.starterChoice,
+      about: W.about,
       templateUrl: W.templateUrl,
       homeChoice: W.homeChoice,
       homeUrl: W.homeUrl,
@@ -168,6 +169,7 @@
     W.createFolderTouched = Boolean(data.createFolderTouched);
     W.folderBase = W.createFolderTouched && W.createFolder ? parentFolder(W.createFolder) : strOr(data.folderBase);
     W.starterChoice = ['node', 'python'].includes(data.starterChoice) ? 'empty' : strOr(data.starterChoice);
+    W.about = strOr(data.about);
     W.templateUrl = strOr(data.templateUrl);
     W.homeChoice = ['url', 'local'].includes(data.homeChoice) ? data.homeChoice : 'github';
     W.homeUrl = strOr(data.homeUrl);
@@ -408,6 +410,8 @@
       folder: W.createFolder.trim(),
       starter,
       home,
+      // As typed: the text goes in the first issue unchanged. Only an empty project gets that issue.
+      ...(W.starterChoice === 'empty' && strOr(W.about).trim() ? { about: W.about } : {}),
       ...(W.homeChoice === 'github' ? { public: Boolean(W.repoPublic) } : {}),
       answers,
       ...(token ? { token } : {}),
@@ -534,6 +538,7 @@
     const doctorFailed = Boolean(doc && doc.state === 'failed');
     const notReady = doctorFailed || (readiness ? readiness !== 'ready' : faults.length > 0);
     const repo = strOr(job && job.repository).trim() || strOr(job && job.source).trim();
+    const skeleton = objOrNull(job && job.skeletonIssue);
     return {
       name: strOr(job && job.name).trim(),
       folder: strOr(job && job.targetDir).trim(),
@@ -545,6 +550,8 @@
       doctorFailed,
       notReady,
       heldCount: heldCountOf(job),
+      // The first issue of an empty project. An issue of a Local Markdown tracker has no address of its own.
+      skeleton: skeleton && { ...skeleton, local: job.tracker?.type === 'local' },
       commandsNotRun: Boolean(doc && doc.commandsNotRun === true),
       commitMessage: commit && commit.state === 'done' ? strOr(commit.lastLine).trim() : '',
       registrationError: strOr(job && job.registrationError).trim(),

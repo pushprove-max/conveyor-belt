@@ -162,7 +162,7 @@
   const W = {
     step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
     createName: '', createFolder: '', createFolderTouched: false, folderBase: '',
-    starterChoice: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
+    starterChoice: '', about: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
     trackerHomeSynced: null, lastAutoRepo: '',
     starters: [], createOptions: null, github: null, optionsLoaded: false, optionsLoading: false, optionsError: null,
     githubLoading: false, termChecked: false, termOn: false,
@@ -516,7 +516,7 @@
     Object.assign(W, {
       step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
       createName: '', createFolder: '', createFolderTouched: false, folderBase: '', optionsLoaded: false,
-      starterChoice: W.starters.length ? W.starters[0] : '', templateUrl: '',
+      starterChoice: W.starters.length ? W.starters[0] : '', about: '', templateUrl: '',
       homeChoice: 'github', homeUrl: '', repoPublic: false, trackerHomeSynced: null, lastAutoRepo: '',
       inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
       projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: freshTrackerState(),
@@ -651,8 +651,10 @@
 
   function textField(label, val, placeholder, act, errKey, onVal, type = 'text', disabled = false) {
     const wrap = hEl('div', 'tracker-field tracker-field-full');
-    const inp = hEl('input', 'field tracker-input');
-    inp.type = type; inp.value = val; inp.placeholder = placeholder; inp.dataset.act = act;
+    const area = type === 'textarea';
+    const inp = area ? hEl('textarea', 'field tracker-input local-issue-textarea') : hEl('input', 'field tracker-input');
+    if (!area) inp.type = type;
+    inp.value = val; inp.placeholder = placeholder; inp.dataset.act = act;
     inp.disabled = Boolean(disabled);
     inp.addEventListener('input', () => { onVal(inp.value); });
     wrap.append(hEl('label', 'tracker-label', label), inp);

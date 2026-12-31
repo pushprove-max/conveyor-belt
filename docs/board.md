@@ -3110,7 +3110,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    - For **Create a new project**, enter the project name. To change where Conveyor creates the project,
      click **Browse…**. Conveyor adds the project name to the folder you choose.
      **Empty project** is selected by default. It starts with a short README. Conveyor adds tests with the first
-     code it builds. To copy files without their history, choose **Copy another repository** and enter its address.
+     code it builds. Under it, you can write what you will build and with which language or tools. The text goes
+     unchanged into the first issue, which asks for the project skeleton.
+     To copy files without their history, choose **Copy another repository** and enter its address.
      **Next** inspects that repository for setup questions. Choose where the new repository will live:
      **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
      signed out plus **Open Terminal** when standalone terminals are on), **Use an empty repository**, or
@@ -3158,7 +3160,8 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`. For **Empty project**, it then runs
+     `skeleton` (files the first issue and holds it).
 
 The Board wizard has no control for a starting preset or skipping the pack commit. When you run
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
@@ -3190,6 +3193,8 @@ When the job finishes (or when `doctor` fails), the finish page shows:
 - The notice "The project's own commands were not run." when the project had runnable commands before setup and they were
   not approved.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.
+- For **Empty project**, a link to the skeleton issue. Release that issue first, and let it land before you release
+  other issues.
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
   project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
   jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until

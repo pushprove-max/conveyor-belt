@@ -82,6 +82,18 @@
     done.append(row);
   }
 
+  function appendSkeleton(hEl, info, done, canOpen) {
+    if (!info.skeleton) return;
+    const { number, ref, url, local } = info.skeleton;
+    // The Board's own data can still lack a project this new, and issueLink() needs its tracker type to open the drawer.
+    if (local) window.DASH_LOCAL_ISSUES.setTrackerType(info.name, 'local');
+    const link = app.issueLink({ issue: number, issueKey: ref, url, repo: local && canOpen ? info.name : '' });
+    const line = hEl('p', 'board-from');
+    line.dataset.act = 'pw-finish-skeleton';
+    line.append('Release ', link, ' first. It sets up the project skeleton. Let it land before you release other issues.');
+    done.append(line);
+  }
+
   const STEP_LABELS = {
     check: 'Check repository and tools',
     mkdir: 'Create project folder',
@@ -95,6 +107,7 @@
     preset: 'Apply preset',
     commit: 'Commit Conveyor pack',
     doctor: 'Verify project',
+    skeleton: 'File the skeleton issue',
   };
 
   // The refusals of _pa_check_machine() (conveyor/lib/projectreview.sh), which the steps check and setup run. Matched from
@@ -310,6 +323,7 @@
       }
       done.append(appendSummaryRows(hEl, info));
       appendHeld(hEl, info, ps, done, canOpen);
+      appendSkeleton(hEl, info, done, canOpen);
       const next = hEl('div', 'pw-inline-actions');
       // Only link into the project once the Board lists it (host.json registered or machine.repos has it).
       if (canOpen) {

@@ -765,6 +765,17 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self.assertIn('refs/heads/main', refs, f'expected main pushed to empty bare repo: {refs}')
         self._assert_in_board_project_list('empty-new-app', target_dir)
 
+    def test_chain_start_refuses_a_brief_that_no_argument_can_hold(self):
+        # Bug caught: such a brief crashed the host driver, so the page showed a Python error (502) with no field name.
+        for bad in (7, None, 'a\0b', 'a\ud800b'):
+            with self.subTest(about=bad):
+                status, body = self._post_json('/api/projects/start', {
+                    'kind': 'create', 'name': 'bad-brief', 'folder': os.path.join(self.repos_dir, 'bad-brief'),
+                    'starter': 'empty', 'home': 'local', 'about': bad, 'answers': {},
+                })
+                self.assertEqual(status, 400, body)
+                self.assertIn('about must be', body['error'])
+
     def test_flow_5_new_project_machine_only_makes_no_github_calls(self):
         # Bug caught: machine-only project creation calling stand-in GitHub (gh or git) or omitting project from Board list.
         self._reset_host_records()
@@ -776,8 +787,9 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self._clear_gh_logs()
         answers = {'--owner': 'example', '--fast-lane': 'no', '--research-lane': 'no',
                    '--claude-key': 'none', '--codex-key': 'none'}
+        about = '--A "booking" site for $HOME & rooms,\n\n  in Python 3.12 — `pytest` \n'
         state = {
-            'flow': 'create', 'createName': 'local-new-app', 'createFolder': target_dir,
+            'flow': 'create', 'createName': 'local-new-app', 'createFolder': target_dir, 'about': about,
             'starterChoice': options['starters'][0], 'homeChoice': 'local',
             'inspectResult': options,
             'qAnswers': {q['flag']: answers[q['flag']] for q in options['questions']},
@@ -796,6 +808,13 @@ class ProjectWizardE2ETests(unittest.TestCase):
         job = self._wait_job_done(start['id'])
         self._assert_all_steps_done(job)
         self._assert_in_board_project_list('local-new-app', target_dir)
+        # Bug caught: the text of the create page was refused or changed on its way to the first issue, or the finish
+        # page got no local tracker type and so could not open that issue.
+        self.assertEqual(job['tracker']['type'], 'local', job)
+        status, filed = self._get_json(f"/api/tracker/local/issues/{job['skeletonIssue']['number']}?repo=local-new-app")
+        self.assertEqual(status, 200, filed)
+        quoted = '\n'.join('> ' + line for line in about.split('\n'))
+        self.assertIn(f'text\n{quoted}\n', filed['issue']['body'])
         recorded = {}
         for path in self._gh_log_paths():
             if os.path.exists(path):

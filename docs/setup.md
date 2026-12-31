@@ -754,7 +754,10 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder, records
    the commit SHA and each runnable command in `.conveyor/project.json` without running any command, and removes the
    copy when done. For a new project, choose a name and a folder on the build machine. **Empty project** is
-   selected by default and starts with a short README. To copy files without their history, choose
+   selected by default and starts with a short README. Under it, you can write what you will build and with which
+   language or tools. The text goes unchanged into the first issue, which asks for the project skeleton: the folders, a
+   small working feature, a test, the lint command, the test settings and `.conveyor/card-rules.md`. If you leave the
+   field empty, add this to the issue before you release it. To copy files without their history, choose
    **Copy another repository** and enter its address. **Next** inspects that repository for setup questions.
    Choose where the new repository lives (**Create on GitHub**,
    **Use an empty repository**, or **Keep on this machine only**). If project options fail to load, you can
@@ -791,7 +794,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
      validated files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`. For **Empty project**, it then runs
+     `skeleton` (files the first issue and holds it).
 
 The Board wizard has no control for a starting preset or skipping the pack commit. Only the `--answers` file of
 `conveyor.sh project add` and `conveyor.sh project create` can set `preset` (adding a `preset` step) or
@@ -828,7 +832,8 @@ unfinished step. The finish page lists what was created, what is **Still to do**
 link to **Queue**, and links to **Set up rules** (the Setup Wizard in Rules) and **Open Plan**. **Still to do** shows
 what is missing, then the warnings and the notes of `setup` and `doctor`, each with its fix when it has one. Only a
 `doctor` fault or a Board-only hold marks the project not ready to build. A missing `CLAUDE.md` or `AGENTS.md`, a
-warning, or a note does not.
+warning, or a note does not. For **Empty project**, the finish page also links the skeleton issue. Release that issue
+first, and let it land before you release other issues.
 
 A machine-only project (**Keep on this machine only**, or `--home local`) needs no remote account, and it lacks
 these features:

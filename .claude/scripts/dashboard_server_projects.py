@@ -39,7 +39,7 @@ HOST_PATH_RE = _pending.HOST_PATH_RE
 RUNNING_JOB_RE = re.compile(r'project job ([A-Za-z0-9][A-Za-z0-9._-]{0,80}) is already running')
 
 _ADD_KEYS = frozenset({'kind', 'target', 'answers', 'token'})
-_CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public', 'answers', 'token'})
+_CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public', 'about', 'answers', 'token'})
 _ADD_ANSWER_KEYS = frozenset({'name', 'targetDir', 'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl', 'authOnly'})
@@ -603,10 +603,16 @@ def _validate_start_create(body, token):
     is_public, flerr = _validate_create_flags(body, home, token)
     if flerr:
         return None, flerr
+    about = body.get('about', '')
+    # Only what no command argument can hold: the engine's _validate_about() checks the rest.
+    if not isinstance(about, str) or re.search('[\0\ud800-\udfff]', about):
+        return None, 'about must be UTF-8 text with no NUL character'
     answers, aerr = _validate_answers(body.get('answers'), _CREATE_ANSWER_KEYS, token is not None)
     if aerr:
         return None, aerr
     cli_args = ['create', '--name', name, '--folder', folder, '--starter', starter, '--home', home]
+    if about:
+        cli_args.extend(['--about', about])
     if is_public:
         cli_args.append('--public')
     return {'kind': 'create', 'cliArgs': cli_args, 'answers': answers, 'token': token, 'ruling': f'{name} (home={safe_home}, starter={safe_starter})'}, None
