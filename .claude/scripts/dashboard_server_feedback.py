@@ -31,6 +31,9 @@ _STALE_CHANGED_RE = re.compile(
 _STALE_MISSING_RE = re.compile(
     r'^(?:conveyor:\s*)?stale patch: card \S+ has no kept patch \(expected [0-9a-f]{40,64}\)$'
 )
+_SHOT_ERR_RE = re.compile(
+    r'^(?:conveyor:\s*)?(?:invalid|missing|mismatched) screenshot\b.*$'
+)
 
 
 def _retrynotes():
@@ -56,6 +59,15 @@ def _stale_patch_of(stderr):
             return m.group(1), text
         if _STALE_MISSING_RE.fullmatch(text) is not None:
             return '', text
+    return None
+
+
+def _shot_error_of(stderr):
+    """Return error line if stderr reports a pylib.retrynotes screenshot validation failure, else None."""
+    for line in stderr.splitlines():
+        text = line.strip()
+        if _SHOT_ERR_RE.fullmatch(text) is not None:
+            return text
     return None
 
 
@@ -212,6 +224,11 @@ def _finish_reply(handler, req, user, host, target, run):
         if stale is not None:
             current_patch, err_line = stale
             return handler.json_reply(409, {'stale': True, 'currentPatch': current_patch, 'error': err_line})
+        shot_err = _shot_error_of(run.stderr)
+        if run.returncode == 4 or shot_err is not None:
+            err_lines = run.stderr.strip().splitlines()
+            said = shot_err or (err_lines or [f'{host} rejected screenshot reference (exit {run.returncode})'])[-1]
+            return handler.json_reply(400, {'stale': False, 'error': said})
         err_lines = run.stderr.strip().splitlines()
         said = (err_lines or [f'{host} refused it (exit {run.returncode})'])[-1]
         return handler.json_reply(409, {'stale': False, 'error': said})

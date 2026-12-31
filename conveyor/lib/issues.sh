@@ -146,7 +146,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     ends=$({ printf '%s\n' "$l"; stdb ask lines retried; } | jq -r --arg n "$n" --arg was "$([ "$k" = '.issue == $n' ] || resumewas "$n")" \
       'select(.step == "blocked" and ((.issue | tostring) == $n or .card == $n or (.card | IN($was | split("\n")[])))) | .card' | sort -u) || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
     for c in $ends; do
-      for f in "$ST/kept/$c" "$CARDS/$c.review" "$CARDS/$c.notes.json"; do
+      for f in "$ST/kept/$c" "$CARDS/$c.review" "$CARDS/$c.notes.json" "$CARDS/$c.feedback"; do
         [ -e "$f" ] && [ "$f" != "$ST/$BACKKEPT" ] || continue
         mkdir -p "$d" && mv "$f" "$d/" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; echo "conveyor: $f could not be moved to $d; $what is still blocked" >&2; return 1; }
       done

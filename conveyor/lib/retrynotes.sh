@@ -1,13 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
-# Private per-attempt retry feedback helpers ($ST/kept/<card>/<card>.notes.json) and kept-work resume readers
-# (moved from lib/issues.sh to stay under the file size limit). Sourced by lib/issues.sh.
+# Private per-attempt retry feedback helpers ($ST/kept/<card>/feedback/<card>.notes.json and verified shots)
+# and kept-work resume readers (moved from lib/issues.sh to stay under the file size limit). Sourced by lib/issues.sh.
 
 retrynotes_find() { # <card> <kept dir or empty>
   local c=$1 k=${2:-}
   if [ -f "$CARDS/$c.notes.json" ] && [ -s "$CARDS/$c.notes.json" ]; then printf '%s\n' "$CARDS/$c.notes.json"
-  elif [ -n "$k" ] && [ -f "$k/$c.notes.json" ] && [ -s "$k/$c.notes.json" ]; then printf '%s\n' "$k/$c.notes.json"
-  elif [ -f "$ST/kept/$c/$c.notes.json" ] && [ -s "$ST/kept/$c/$c.notes.json" ]; then printf '%s\n' "$ST/kept/$c/$c.notes.json"
+  elif [ -n "$k" ] && [ -f "$k/feedback/$c.notes.json" ] && [ -s "$k/feedback/$c.notes.json" ]; then printf '%s\n' "$k/feedback/$c.notes.json"
+  elif [ -f "$ST/kept/$c/feedback/$c.notes.json" ] && [ -s "$ST/kept/$c/feedback/$c.notes.json" ]; then printf '%s\n' "$ST/kept/$c/feedback/$c.notes.json"
   else return 1; fi
+}
+
+retrynotes_copy() { # <notes path> <worktree> [<from card>]
+  local src=$1 wt=$2 fromc=${3:-} d='' dir f base
+  cp "$src" "$wt.notes.json" 2>/dev/null || return 1
+  dir=${src%/*}
+  if [ "$dir" != "$CARDS" ] && [ "${dir##*/}" = feedback ]; then d=$dir
+  elif [ -n "$fromc" ] && [ -d "$CARDS/$fromc.feedback" ]; then d=$CARDS/$fromc.feedback; fi
+  [ -n "$d" ] && [ -d "$d" ] && [ ! -L "$d" ] || return 0
+  for f in "$d"/*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    base=${f##*/}
+    [[ $base =~ ^[0-9a-f]{40,64}\.(png|jpg|gif|webp)$ ]] || continue
+    mkdir -p "$wt.feedback" && cp "$f" "$wt.feedback/$base" || return 1
+  done
+}
+
+retrynotes_stage() { # <worktree> [<from card>] [<from kept>]
+  PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.retrynotes stage "$ST" "$MAIN" "$1" "$1.notes.json" "${2:-}" "${3:-}"
 }
 
 retrynotes_store() { # <card> <cli patch or empty> <notes file>
@@ -18,21 +37,21 @@ retrynotes_same() { # <card> <cli patch or empty> <notes file>
   PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.retrynotes check-same "$ST" "$MAIN" "$1" "$2" "$3" 2>/dev/null
 }
 
-retrynotes_brief() { # <notes path>
-  PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.retrynotes render "$1"
+retrynotes_brief() { # <notes path> [<staged feedback dir>]
+  PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.retrynotes render "$1" "${2:-}"
 }
 
 retrynotes_drop_if_changed() { # <worktree>
-  [ -e "$1.notes.json" ] || return 0
+  [ -e "$1.notes.json" ] || [ -d "$1.feedback" ] || return 0
   local rc1=0 rc2=0 u=''
   git -C "$1" diff --quiet HEAD 2>/dev/null || rc1=$?
   git -C "$1" diff --cached --quiet HEAD 2>/dev/null || rc2=$?
   if [ "$rc1" = 1 ] || [ "$rc2" = 1 ]; then
-    rm -f "$1.notes.json"; return 0
+    rm -f "$1.notes.json"; rm -rf "$1.feedback"; return 0
   fi
   [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || return 0
   u=$(git -C "$1" ls-files --others --exclude-standard 2>/dev/null) || return 0
-  [ -z "$u" ] || rm -f "$1.notes.json"
+  [ -z "$u" ] || { rm -f "$1.notes.json"; rm -rf "$1.feedback"; }
 }
 
 # Under retry lock when ends == none and NOTESFILE is set: return 0 if the last retried blocked card already has the

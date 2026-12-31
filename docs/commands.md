@@ -293,7 +293,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
 - `conveyor.sh retry <issue | card id> --notes - [--patch <sha>]` sends private retry feedback as JSON on stdin
   (`{card, patch, notes}` with `kind` `diff`, `pin`, `box` or `text`) and gives a blocked card back. It stores the
-  notes privately in the state folder under `kept/<card>/<card>.notes.json` and posts no public comment. The payload
+  notes privately in the state folder under `kept/<card>/feedback/<card>.notes.json`, with verified screenshot copies
+  in the same folder, and posts no public comment. The payload
   is limited to 65,536 bytes. Non-`text` notes require `--patch <sha>`, and `retry` refuses a stale patch or a wrong
   card without changing state. Sending identical notes again returns success without changing state or releasing a
   hold. You cannot combine `--notes` with `--fresh` or `--land`. When notes are present, the next card skips `land`,

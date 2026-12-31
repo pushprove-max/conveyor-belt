@@ -496,7 +496,7 @@ cardbuild() {
     # A main-red fix card (its entry in the main-red record names it, with no push block: redfix.sh pushred(), whose check its cases passing does not make pass)
     # whose cases all pass on main, in their one run (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
-    [ ! -s "$wt.notes.json" ] || { t=$(retrynotes_brief "$wt.notes.json") || { block "$c" "$n" "$wt" "build: could not read owner retry feedback in $wt.notes.json"; return; }; more+=$'\n\n'"$t"; }
+    [ ! -s "$wt.notes.json" ] || { retrynotes_stage "$wt" "${from:-}" "${fromk:-}" || :; t=$(retrynotes_brief "$wt.notes.json" "$wt.shots.d/feedback") || { block "$c" "$n" "$wt" "build: could not read owner retry feedback in $wt.notes.json"; return; }; more+=$'\n\n'"$t"; }
     more+=$(startbrief "$wt" "$issue" "${slicej:-}" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last dependency check before the build session, gives the card back for a Depends on line its issue got after the pick
     plan=$(planneed "$issue" "$n" "${from:-}" "$c") || { block "$c" "$n" "$wt" "build: the engine could not read the issue's size. Check the project pack and retry."; return; }
     local wct; redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: keep them out of sprompt, which fixes also read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone
@@ -758,7 +758,7 @@ resumeplan() {
   if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") && [ -n "$prev" ]; then
     from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev"); pnotes=$(jq -r '.notes // ""' <<<"$prev")
     [ -z "$rev" ] || cp "$rev" "$wt.review"
-    [ -z "$pnotes" ] || [ ! -s "$pnotes" ] || { cp "$pnotes" "$wt.notes.json" 2>/dev/null || { err="worktree: could not copy owner retry feedback from $pnotes"; return 1; }; }
+    [ -z "$pnotes" ] || [ ! -s "$pnotes" ] || retrynotes_copy "$pnotes" "$wt" "${from:-}" || { err="worktree: could not copy owner retry feedback from $pnotes"; return 1; }
     rland=$(jq -r '.by // ""' <<<"$prev")
     [[ $rland =~ ^(owner|review)-land$ ]] && { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ "$(verdict "$wt.review")" != none ] || rland=''
     if [ -n "$from" ]; then
