@@ -32,7 +32,8 @@ valid pack. Correct the file to let Conveyor start cards again.
 Some pack settings that this site names:
 
 - `ruleFiles`: an optional list of trusted repository-relative paths read into every full card's static rules after
-  `.conveyor/card-rules.md`. It is empty by default and takes at most 10 entries, deduplicated in order, with a total
+  `.conveyor/card-rules.md`. Setup can put your `CLAUDE.md` and `AGENTS.md` here ([Setup](setup.md)). It is empty by
+  default and takes at most 10 entries, deduplicated in order, with a total
   cap of 32,768 bytes across all listed files. Each path must stay inside the repository: Conveyor refuses leading `/`,
   `..`, `.`, empty path segments, backslashes, control characters, local secret paths (such as `.env*`, `.git`, `.ssh`,
   `.aws`, `.pem`, `.key` and credential files), missing files, symlinks, FIFOs and non-regular files, and stops the
@@ -353,6 +354,7 @@ Some pack settings that this site names:
 ## How test files are found
 
 If your project has no pack and no tests, run `conveyor.sh setup --no-tests`. Leave out `--test` and `--product`.
+On the Board's **Add a project** page, set **No tests yet** to **yes**.
 You can also put `--no-tests` in `setupArgs`. Setup writes `test.command` as `""` and `productPaths` as `[]`.
 It leaves out `test.full` and `test.fileCommand`.
 

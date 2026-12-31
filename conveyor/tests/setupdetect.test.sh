@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases (#4782): the answers setup detects for a repository that exists already, and its rows for no tests, lint
+# and the project's rules files (lib/setupquestions.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pty.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/setupquestions.sh"
+
+# The sample project with <path> <text> pairs committed on it.
+sd_sample() {
+  doctor_sample
+  while [ $# -gt 0 ]; do
+    mkdir -p "$(dirname "$S/$1")" && printf '%s\n' "$2" > "$S/$1" || fail "could not write $1"
+    shift 2
+  done
+  git -C "$S" add -A && git -C "$S" -c user.name=t -c user.email=t${AT}example.com commit -qm files || fail "could not commit the project's files"
+}
+
+# Bug caught: the test and product rows of a Python project were empty, and listed the test, docs and hidden folders.
+t_detectpython() {
+  sd_sample pyproject.toml '[tool.pytest.ini_options]' src/a.py 'x = 1' tools/run.py 'x = 1' tests/test_a.py 'def test_a(): pass' \
+    checks/test_b.py 'def test_b(): pass' docs/conf.py 'x = 1' .ci/x.py 'x = 1' data/a.csv 1
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e '
+    (map(select(.flag == "--test"))[0] | .detected == "pytest" and (.text | contains("pytest (pyproject.toml)")))
+    and (map(select(.flag == "--product"))[0] | .detected == ["src/", "tools/"] and (.text | contains("src/, tools/")))
+  ' <<<"$OUT" >/dev/null || fail "wrong Python answers (rc=$RC): $OUT $ERR"
+  # The slash command reads the exit-2 text, which must name the same answers and still fail with none given.
+  sq_run bash "$X" setup
+  [ "$RC" = 2 ] && [[ $ERR == *'--product <'*'src/, tools/'*'> (one for each)'* && $ERR == *'--test <'*'pytest (pyproject.toml)>'* ]] \
+    || fail "setup needs left out what it found (rc=$RC): $ERR"
+}
+
+# Bug caught: the Board's inspection of a Rust project gave no test, product or lint answers, and no pathspecs beside the lint command.
+t_detectrust() {
+  sd_sample Cargo.toml '[package]' src/main.rs 'fn main() {}'
+  sq_run bash "$X" project inspect "$S" --json
+  [ "$RC" = 0 ] && jq -e '.questions
+    | (map(select(.flag == "--test"))[0] | .detected == "cargo test" and (.text | contains("cargo test (Cargo.toml)")))
+    and (map(select(.flag == "--product"))[0].detected == ["src/"])
+    and (map(select(.flag == "--lint"))[0] | (.detected | startswith("cargo clippy")) and .required == false)
+    and (map(select(.flag == "--lint-files"))[0].detected == ["*.rs"])
+    and (map(select(.flag == "--rule-files"))[0] | .detected == "yes" and (.text | contains("CLAUDE.md and AGENTS.md")))
+  ' <<<"$OUT" >/dev/null || fail "wrong Rust answers (rc=$RC): $OUT $ERR"
+}
+
+# Bug caught: with two test commands setup picked one, and npm's placeholder script counted as a test command.
+t_detecttwo() {
+  sd_sample Cargo.toml '[package]' package.json '{"scripts":{"test":"vitest","lint":"eslint ."}}' yarn.lock '' web/a.ts 'let a'
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--test"))[0] | .detected == null
+      and (.text | contains("yarn test (package.json scripts.test) and cargo test (Cargo.toml): choose one"))' <<<"$OUT" >/dev/null \
+    || fail "two test commands (rc=$RC): $OUT $ERR"
+  # shellcheck disable=SC2016 # JSON text
+  printf '%s\n' '{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}' > "$S/package.json"
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--test"))[0].detected == "cargo test"' <<<"$OUT" >/dev/null || fail "placeholder script offered (rc=$RC): $OUT $ERR"
+  printf '{' > "$S/package.json"
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--test"))[0].text | contains("package.json does not read")' <<<"$OUT" >/dev/null || fail "a broken package.json was hidden (rc=$RC): $OUT $ERR"
+}
+
+# Bug caught: a project with code and no tests could not be added as the Board sends the answer (--no-tests yes), and a
+# yes to the rules row did not reach ruleFiles.
+t_addnotests() {
+  sd_sample src/a.py 'x = 1'
+  git -C "$S" rm -q a.test.sh && git -C "$S" -c user.name=t -c user.email=t${AT}example.com commit -qm rm || fail "could not remove the sample test"
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--no-tests"))[0] | .choices == ["yes","no"] and .detected == "no"' <<<"$OUT" >/dev/null \
+    || fail "no choice for no tests (rc=$RC): $OUT $ERR"
+  sq_run bash "$X" setup --no-tests yes --owner example --lint no --rule-files yes --fast-lane no --research-lane no --pin
+  [ "$RC" = 0 ] || fail "setup --no-tests yes: $OUT $ERR"
+  jq -e '.test.command == "" and .productPaths == [] and .ruleFiles == ["CLAUDE.md","AGENTS.md"] and (has("lint") | not)' "$S/.conveyor/project.json" >/dev/null \
+    || fail "wrong pack: $(cat "$S/.conveyor/project.json")"
+  [[ $OUT == *'ok: CLAUDE.md, the project'*'and each card'* ]] || fail "setup still says that cards do not read CLAUDE.md: $OUT"
+  # An answered row is not asked again. The Board also sends --no-tests no beside a test command.
+  sq_run bash "$X" setup --questions --json --no-tests no --test t
+  [ "$RC" = 0 ] && jq -e 'all(.flag != "--rule-files")' <<<"$OUT" >/dev/null || fail "asked for ruleFiles again (rc=$RC): $OUT $ERR"
+}
+
+# Bug caught: setup wrote a rules file over the cards' limit, which stops each card, or offered it with a yes.
+t_bigrules() {
+  # One byte over with the line's end: the limit is 32,768 bytes for all files together.
+  sd_sample CLAUDE.md "$(printf '%32768s' x)"
+  git -C "$S" rm -q AGENTS.md || fail "could not remove AGENTS.md"
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--rule-files"))[0] | .detected == "no" and (.text | contains("32768-byte"))' <<<"$OUT" >/dev/null \
+    || fail "a file over the limit does not start at no (rc=$RC): $OUT $ERR"
+  sq_run bash "$X" setup --owner example --product src/ --test t --spine no --fast-lane no --research-lane no --pin --rule-files yes
+  [ "$RC" = 2 ] && [[ $ERR == *32768-byte*'--rule-files no'* ]] && [ ! -e "$S/.conveyor/project.json" ] \
+    || fail "a file over the limit was taken (rc=$RC): $OUT $ERR"
+  # At the limit it is offered with a yes.
+  printf '%32768s' x > "$S/CLAUDE.md"
+  sq_run bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--rule-files"))[0].detected == "yes"' <<<"$OUT" >/dev/null || fail "refused a file at the limit (rc=$RC): $OUT $ERR"
+}
+
+# Bug caught: the terminal asked no lint, no-tests or rules row, and an empty answer did not take the detected one.
+t_detecttty() {
+  local b=$T/$CASE/bin
+  sd_sample Cargo.toml '[package]' src/main.rs 'fn main() {}'
+  sq_nocli "$b" "$T/$CASE/cli.log"
+  # stub: no cargo-llvm-cov, so setup asks no test map question on any machine.
+  printf '#!/bin/sh\nexit 1\n' > "$b/cargo" && chmod +x "$b/cargo" || fail "could not write the cargo stub"
+  sq_run pty_run "$S" pty '[["Owner name","Dana"],["No tests yet",""],["Product path prefixes",""],["Test command",""],["Lint command","true"],["Lint files","*.rs"],["Make a fast lane",""],["Make a research lane",""],["Card Spine","no"],["to each card?",""]]' \
+    env PATH="$b:$PATH" bash "$X" setup
+  jq -e '.test.command == "cargo test" and .productPaths == ["src/"] and .ruleFiles == ["CLAUDE.md","AGENTS.md"]
+      and .lint.commands == [{files: ["*.rs"], run: "true"}]' "$S/.conveyor/project.json" >/dev/null \
+    || fail "the terminal's answers did not reach the pack (rc=$RC): $(cat "$S/.conveyor/project.json") $OUT $ERR"
+}

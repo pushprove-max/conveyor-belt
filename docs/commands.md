@@ -1778,6 +1778,8 @@ Setup and the engine:
 - `setup [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no]
   [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--pin] [--foreman]` and `doctor` ([Setup](setup.md)). `--tracker-file <file>` reads the pack's `tracker` JSON object from `<file>` (no secrets, only `authRef`). When `origin` is a folder on this machine, setup sets `forge` to `"none"` (and defaults to the Local tracker when `--tracker-file` is omitted). Switching `tracker.type` on an existing pack refuses while cards run and holds open issues on the new tracker. Setup skips label creation and prints one line when the tracker reports `create_label: false` (such as Azure DevOps). Yes to a lane makes that lane
   ([Lanes](lanes.md)). If the project has no pack and no tests, use `--no-tests` in place of `--product` and `--test`.
+  `--lint <command>` with `--lint-files <pathspec>`, or `--lint no`, answers the lint question. `--rule-files yes|no`
+  answers if each card reads the project's `CLAUDE.md` and `AGENTS.md`. `--no-tests` also takes `yes` or `no`.
   `--spine yes|no|later` answers the Card Spine question, and `--spine-files <test file>`, once
   for each file, gives the list on yes ([Setup's Spine question](configuration.md#setups-spine-question)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
   and `--worktree-setup <command>` installs them in each card's worktree instead.

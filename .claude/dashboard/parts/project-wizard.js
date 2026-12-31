@@ -735,6 +735,15 @@
     return out.filter(Boolean);
   }
 
+  // An answer can show or hide other rows (questionsOf()).
+  function answerQuestion(q, v) {
+    const shown = () => ps.questionsOf(W.inspectResult, W.qAnswers).length, before = shown();
+    W.qAnswers[q.flag] = v;
+    W.fieldErrors.delete(`q:${q.flag}`);
+    ps.saveDraft(W, ensureTracker());
+    if (shown() !== before) render();
+  }
+
   function questionField(q) {
     const val = String(W.qAnswers[q.flag] ?? '');
     if (q.kind === 'choice' && Array.isArray(q.choices) && q.choices.length) {
@@ -743,20 +752,14 @@
       if (!q.detected && !val) { const blank = hEl('option', null, 'Choose…'); blank.value = ''; blank.selected = true; sel.append(blank); }
       q.choices.forEach((c) => { const o = hEl('option', null, c); o.value = c; o.selected = c === val; sel.append(o); });
       sel.dataset.act = `pw-q-${q.flag.replace(/^--/, '')}`;
-      sel.addEventListener('change', () => {
-        W.qAnswers[q.flag] = sel.value;
-        W.fieldErrors.delete(`q:${q.flag}`);
-        ps.saveDraft(W, ensureTracker());
-        if (q.flag === '--spine') render();
-      });
+      sel.addEventListener('change', () => answerQuestion(q, sel.value));
       wrap.append(hEl('label', 'tracker-label', q.text || q.flag), sel);
       const er = errLine(`q:${q.flag}`);
       if (er) wrap.append(er);
       return wrap;
     }
     return textField(q.text || q.flag, val, q.kind === 'list' ? 'Comma-separated values' : '',
-      `pw-q-${q.flag.replace(/^--/, '')}`, `q:${q.flag}`,
-      (v) => { W.qAnswers[q.flag] = v; W.fieldErrors.delete(`q:${q.flag}`); ps.saveDraft(W, ensureTracker()); });
+      `pw-q-${q.flag.replace(/^--/, '')}`, `q:${q.flag}`, (v) => answerQuestion(q, v));
   }
 
   function bodyProject() {

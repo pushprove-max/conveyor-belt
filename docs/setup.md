@@ -479,9 +479,24 @@ The question names the lockfiles it finds. In that case, give the install comman
 the build and the tests. Setup asks again on each run until the pack has `linkFromMain` or `worktree.setup`. It never
 changes them after that, so your own edits stay.
 
-When the pack has no `lint` field, setup asks for your project's own lint command and the files it reads
-([Lint](configuration.md#lint)). The answer is `--lint <command>` with `--lint-files <pathspec>`, one for each git
-pathspec. Setup tries the command once, as `conveyor.sh doctor` does, and shows the result:
+For a project with no pack, setup reads your files and proposes the first answers. It shows where it found each one,
+and you confirm or change it:
+
+- The test command: the `test` script in `package.json`, `cargo test` for `Cargo.toml`, `go test ./...` for `go.mod`,
+  or `pytest` when its settings or its tests are there. When two fit, setup names both and picks none.
+- The product paths: the top folders with code that git tracks, without the test, docs and hidden folders.
+- **No tests yet**: answer **yes** when your project has no tests. Setup then asks for no test command and no product
+  paths. In a shell the flag is `--no-tests`.
+
+When the pack has no `ruleFiles` and git tracks a `CLAUDE.md` or an `AGENTS.md` at the top of your project, setup asks
+if it should give the files to each card (`--rule-files yes` or `--rule-files no`). On yes, it writes them in the pack's
+[`ruleFiles`](configuration.md#the-pack), and each card then uses tokens to read them. When the files are over
+the `ruleFiles` size limit, the question says so and starts at no. Setup refuses a yes until the files fit.
+
+When the pack has no `lint` field and none of the ready entries below fits, setup asks for your project's own lint
+command and the files it reads ([Lint](configuration.md#lint)). It proposes the `lint` script in `package.json`, or
+`cargo clippy` for `Cargo.toml`. The answer is `--lint <command>` with `--lint-files <pathspec>`, one for each git
+pathspec, or `--lint no` for no lint. Setup tries the command once, as `conveyor.sh doctor` does, and shows the result:
 
 - `ok` or `findings: <n>`: setup writes the command in the pack's `lint.commands`.
 - `missing: <tool>`: the tool is not installed. Setup writes nothing. Install the tool, then run setup again.
@@ -659,7 +674,8 @@ Setup and `doctor` also check the root of your main checkout for the two files t
 project's context. When you run setup from a linked worktree, that is the main checkout, not the worktree.
 `conveyor.sh setup` only reports a missing file. `/conveyor-belt:setup` writes it in the main checkout when you say
 yes (below). `CLAUDE.md` is read by the Foreman and the lanes. The builder and the fixer do not read it: they read
-the card rules: Conveyor's core rules, and your `.conveyor/card-rules.md` when you have one. `AGENTS.md` is read by the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
+the card rules: Conveyor's core rules, and your `.conveyor/card-rules.md` when you have one. When the pack's `ruleFiles`
+name `CLAUDE.md` or `AGENTS.md`, each card reads that file too. `AGENTS.md` is read by the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
 does not stop Conveyor, but its sessions then know your project only from the card rules. For each missing one,
 `/conveyor-belt:setup` asks if it should write an optimized one. On yes, it writes the file from your project: what
 the project is, its layout, its languages, how its tests run, its conventions and where its other docs are. It keeps
@@ -700,7 +716,7 @@ When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, r
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]`,
+`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint no | --lint <command> --lint-files <pathspec>...] [--rule-files yes|no] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`).
 When a key is missing, setup asks for `--claude-key`, `--codex-key` or both and leaves out all other route questions.
 Run `conveyor.sh setup --questions --json` again with the key answers to see the other route questions.
@@ -748,8 +764,10 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the repository.
    You can choose any tracker and use a separate login for it. If the tracker uses the GitHub repository you
    plan to create, **Test connection** checks the login only.
-4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
-   detects. For a new project, enter the owner's name.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in the answers it
+   detects, such as the test command, the product paths and the lint command, and shows where it found them. Check each
+   one. If the project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`. For a new project, enter
+   the owner's name.
    Open **Advanced** to change the defaults. If you enter a test command, you can choose whether Conveyor uses it
    for individual files when the command accepts file names. You can also use the test file patterns that setup finds.
    If you select **yes** for the Card Spine, enter the test file paths separated by commas.

@@ -53,9 +53,12 @@ researchdefault() {
 # name.
 # --test-progress yes|no (yes when not given; /conveyor-belt:setup asks it): yes wires Conveyor's test reporter for
 # each runner the pack's test.fileCommand runs into it, or says where it goes (progresswire()).
-# The question "Which command lints the project?" (docs/setup.md): asked by /conveyor-belt:setup while the pack has no
-# lint field, answered by --lint <command> with --lint-files <pathspec> (one for each). The command is probed as doctor
+# The question "Lint command": in SETUP_QUESTIONS while the pack has no lint field and no ready entry fits, answered by
+# --lint no or --lint <command> with --lint-files <pathspec> (one for each). The command is probed as doctor
 # probes it (setuplint()) and written in the pack's lint.commands only when the probe says ok or findings.
+# The question "Give CLAUDE.md to each card?" (AGENTS.md too): in SETUP_QUESTIONS while the pack's ruleFiles is empty,
+# answered by --rule-files yes|no; yes writes the files as ruleFiles, and is refused before any write when a card could
+# not read them (setup_q_eval_rule_files()). These two and --no-tests are optional: a call that leaves them out goes on.
 # While the pack has no lint field, setup also offers a ready entry for shellcheck, ruff and ESLint, each only when
 # the project tracks that tool's config (lintready()), answered by --lint-ready; a pyproject.toml that holds ruff's
 # config is asked of apart, --lint-shared, as lint policy (setupready()). A project with files of a language that has
@@ -97,7 +100,7 @@ researchdefault() {
 # linkFromMain; --worktree-setup <command> writes worktree.setup, the install run in each card worktree, which a
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
-SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint no | --lint <command> --lint-files <pathspec>...] [--rule-files yes|no] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no][--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -116,12 +119,13 @@ setup_trim() {
   _sa_v=${_sa_v%"${_sa_v##*[![:space:]]}"}
   printf '%s' "$_sa_v"
 }
-setup_ask_text() { # <var> <prompt> [required]
-  local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_ans
+setup_ask_text() { # <var> <prompt> [required] [default]
+  local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_def=${4:-} _sa_ans
   while :; do
-    printf '%s: ' "$_sa_prompt"
+    printf '%s%s: ' "$_sa_prompt" "${_sa_def:+ (default: $_sa_def)}"
     IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
+    [ -n "$_sa_ans" ] || _sa_ans=$_sa_def
     if [ -n "$_sa_ans" ] || [ "$_sa_req" != required ]; then
       printf -v "$_sa_var" '%s' "$_sa_ans"
       return 0
@@ -148,13 +152,14 @@ setup_ask_choice() { # <var> <prompt> <default> <choice>...
     echo "conveyor: please answer one of: $_sa_opts"
   done
 }
-setup_ask_list() { # <array var> <prompt> [required]
+setup_ask_list() { # <array var> <prompt> [required] [default, comma-separated]
   local -n _sa_out=$1
-  local _sa_prompt=$2 _sa_req=${3:-} _sa_ans _sa_part _sa_raw=() _sa_items=()
+  local _sa_prompt=$2 _sa_req=${3:-} _sa_def=${4:-} _sa_ans _sa_part _sa_raw=() _sa_items=()
   while :; do
-    printf '%s: ' "$_sa_prompt"
+    printf '%s%s: ' "$_sa_prompt" "${_sa_def:+ (default: $_sa_def)}"
     IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
+    [ -n "$_sa_ans" ] || _sa_ans=$_sa_def
     _sa_items=()
     if [ -n "$_sa_ans" ]; then
       IFS=, read -ra _sa_raw <<<"$_sa_ans"
@@ -218,7 +223,7 @@ setup() { # as SETUP_USAGE
   local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() rfa='' rfs='' rfx='' lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
@@ -240,7 +245,8 @@ setup() { # as SETUP_USAGE
     [ "$1" != --json ] || { qjson=1; shift; continue; }
     [ "$1" != --board-only ] || { bo=1; shift; continue; }
     [ "$1" != --start-held ] || { start_held=1; shift; continue; }
-    [ "$1" != --no-tests ] || { no_tests=1; shift; continue; }
+    # A bare --no-tests is a yes. The Board and project add give the answer too.
+    [ "$1" != --no-tests ] || { no_tests=yes; shift; case ${1-} in yes|no) no_tests=$1; shift ;; esac; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
     case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-}; test_given=1 ;;
@@ -261,6 +267,7 @@ setup() { # as SETUP_USAGE
       --worktree-setup) ws=${2-}; [ -n "$ws" ] || { set -- x; break; } ;;
       --lint) lc=${2-}; [ -n "$lc" ] || { set -- x; break; } ;;
       --lint-files) lfs+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
+      --rule-files) rfa=${2-}; [[ $rfa == yes || $rfa == no ]] || { set -- x; break; } ;;
       --size) sz=${2-}; [[ $sz =~ ^([1-9][0-9]*|no)$ ]] || { set -- x; break; } ;;
       --size-files) szf+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
       --size-skip) szs+=("${2-}"); [[ -n ${2-} && ${2-} != /* && ${2-} != *\** ]] || { set -- x; break; } ;;
@@ -289,7 +296,7 @@ setup() { # as SETUP_USAGE
         fi ;; esac
     [ $# -ge 2 ] || { set -- x; break; }; shift 2
   done
-  if [ -n "$no_tests" ]; then
+  if [ "$no_tests" = yes ]; then
     if [ -n "$test_given" ] || [ ${#prods[@]} -gt 0 ]; then
       echo "conveyor: use --no-tests without --test or --product" >&2; return 2
     fi
@@ -297,8 +304,8 @@ setup() { # as SETUP_USAGE
       echo "conveyor: $PACK already exists. Run setup without --no-tests" >&2; return 2
     fi
   fi
-  # --lint-files names the files of --lint's command only: given alone, it is a wrong call.
-  [ -n "$lc" ] || [ ${#lfs[@]} = 0 ] || set -- x
+  # --lint-files names the files of --lint's command only: given alone, or with --lint no, it is a wrong call.
+  { [ -n "$lc" ] && [ "$lc" != no ]; } || [ ${#lfs[@]} = 0 ] || set -- x
   # --size-files and --size-skip belong to --size <lines>: given with no limit, or with no, they are a wrong call.
   { [ -n "$sz" ] && [ "$sz" != no ]; } || [ $((${#szf[@]} + ${#szs[@]})) = 0 ] || set -- x
   # --spine-files is the list of --spine yes: given with no yes, it is a wrong call.
@@ -314,7 +321,7 @@ setup() { # as SETUP_USAGE
       || { echo "conveyor: --tracker-file $tf must hold a JSON object" >&2; return 1; }
   fi
   if [ -n "$bo" ]; then
-    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no}
+    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no} lc=${lc:-no} rfa=${rfa:-no}
   fi
   if [ -n "$qmode" ]; then
     if [ -z "$bo" ]; then routeask nomodel || return; fi
@@ -354,6 +361,10 @@ setup() { # as SETUP_USAGE
     [ -n "$sv" ] || sv=no
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
     p='' f=''
+  fi
+  # Before any write: each card stops on a rules file it cannot read.
+  if [ "$rfa" = yes ] && [ -n "$rfx" ]; then
+    echo "conveyor: --rule-files yes cannot be done: $rfx; correct that, or run setup again with --rule-files no" >&2; return 2
   fi
   if [ -z "$p$f" ] && [ -n "$pin" ]; then
     ownclone || { echo "conveyor: the pin could not be written: $HERE is in no git checkout of its own; remove --pin to follow releases" >&2; return 1; }
@@ -447,7 +458,12 @@ setup() { # as SETUP_USAGE
     echo "conveyor: wrote the pack's worktree.setup: $ws, run in each card's worktree before its build and tests"
   fi
   if [ "$lra" = yes ] && [ -n "$lro" ] && [ "$lro" != '[]' ]; then setupready "$p" "$lro" "$lsa" || return 1; fi
-  [ -z "$lc" ] || setuplint "$p" "$lc" "${lfs[@]}" || return 1
+  [ -z "$lc" ] || [ "$lc" = no ] || setuplint "$p" "$lc" "${lfs[@]}" || return 1
+  if [ "$rfa" = yes ] && [ -n "$rfs" ]; then
+    jq --argjson r "$rfs" '.ruleFiles = $r' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
+      || { rm -f "$PACK.new"; echo "conveyor: the pack's ruleFiles could not be written" >&2; return 1; }
+    echo "conveyor: wrote the pack's ruleFiles: $(jq -r 'join(", ")' <<<"$rfs"), given to each card"
+  fi
   if [ "$lwa" = yes ] && [ "${_sq_lwo_ok:-0}" = 1 ]; then setupworkflows "$p" || return 1; fi
   if [ "$tpa" = yes ] && [ -n "$tp" ]; then
     tp=$(jq -c 'map(.p)' <<<"$tp") || return 1
@@ -795,8 +811,8 @@ packcommit() {
 heldline() { echo "$1 open issue$([ "$1" = 1 ] || echo s) held; release one with \`conveyor.sh control release <issue>\` or on the Board"; }
 # The project's instruction files that Conveyor's sessions read, at the root of the main checkout: CLAUDE.md (the
 # Foreman and the lanes; a card's Claude sessions run with --setting-sources "" (lib/session.sh) and read the card
-# rules instead) and AGENTS.md (the Codex reviewer). One `ok:` or `missing:` line for
-# each, printed by setup and by doctor. Only read: /conveyor-belt:setup asks the user whether to write a missing one,
+# rules instead) and AGENTS.md (the Codex reviewer). Each card reads one that the pack's ruleFiles name. One `ok:` or
+# `missing:` line for each, printed by setup and by doctor. Only read: /conveyor-belt:setup asks the user whether to write a missing one,
 # and an existing one is never changed. A missing one is not counted as a fault: sessions run without it, with no
 # project context beyond the card rules. When no .conveyor/card-rules.md exists and a readable pack has empty
 # ruleFiles, prints a note reminding the user that cards read .conveyor/card-rules.md and ruleFiles for project SSOT
@@ -805,6 +821,7 @@ agentfiles() {
   local f w rf=''
   for f in CLAUDE.md AGENTS.md; do
     [ "$f" = CLAUDE.md ] && w="the Foreman and the lanes (card sessions, the builder and the fixer, read the card rules, not this file)" || w="the Codex reviewer"
+    if jq -e --arg f "$f" '.ruleFiles | arrays | index($f) != null' "$PACK" >/dev/null 2>&1; then w="${w%% (*} and each card (the pack's ruleFiles)"; fi
     if [ -f "$MAIN/$f" ]; then echo "ok: $f, the project's instructions for $w"
     else echo "missing: $f at the root of $MAIN, the project's instructions for $w; fix: run /conveyor-belt:setup and answer yes when it asks to write it, or write it yourself"; fi
   done
@@ -1528,6 +1545,8 @@ testcount() { # <patterns>
   rx=$(jq -r "$GLOBRX"'globsrx' <<<"$1") || return 1
   git -C "$MAIN" -c core.quotePath=false ls-files | { grep -cE -- "$rx" || :; }
 }
+# The files that are documents or data, by extension: testguess() and setup's product paths (lib/setupquestions.sh) skip them.
+TESTDATARX='\.(md|txt|json|ya?ml|snap|lock|csv|html|css|svg|png|jpe?g|gif)$'
 # Setup's guess at the test files <patterns> (a JSON list) miss: of the tracked files that are not documents or data,
 # those whose own name reads as a test's (it starts with test or spec and a - or _, or ends so, or with Test, Tests or
 # Spec, before its extension), each made a glob: its test word kept, the rest a *, in any folder. Prints the globs
@@ -1535,8 +1554,8 @@ testcount() { # <patterns>
 testguess() { # <patterns>
   local rx
   rx=$(jq -r "$GLOBRX"'globsrx' <<<"$1") || return 1
-  git -C "$MAIN" -c core.quotePath=false ls-files | jq -rRn --arg rx "$rx" '
-    [inputs | select(test($rx) | not) | select(test("\\.(md|txt|json|ya?ml|snap|lock|csv|html|css|svg|png|jpe?g|gif)$"; "i") | not)
+  git -C "$MAIN" -c core.quotePath=false ls-files | jq -rRn --arg rx "$rx" --arg data "$TESTDATARX" '
+    [inputs | select(test($rx) | not) | select(test($data; "i") | not)
       | split("/")[-1] as $b | ($b | capture("(?<x>\\.[^.]+)$").x // "") as $e
       | if $b | test("^(?i:test|spec)s?[-_]") then ($b | capture("^(?<w>(?i:test|spec)s?[-_])").w) + "*" + $e
         elif $b | test("[-_.](?i:test|spec)s?\\.[^.]+$") then "*" + ($b | capture("(?<w>[-_.](?i:test|spec)s?)\\.[^.]+$").w) + $e

@@ -327,10 +327,17 @@
     return true;
   }
 
+  // The rows that a yes to --no-tests answers, as in setup_q_eval() (conveyor/lib/setupquestions.sh).
+  const TEST_FLAGS = new Set(['--product', '--test', '--test-patterns', '--file-command', '--spine', '--spine-files', '--test-map']);
+
   function questionsOf(inspectResult, answers) {
     const qs = inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
-    if (!answers || answers['--spine'] === 'yes') return qs;
-    return qs.filter((q) => q?.flag !== '--spine-files');
+    if (!answers) return qs;
+    const noTests = answers['--no-tests'] === 'yes';
+    const noLint = ['', 'no'].includes(strOr(answers['--lint']).trim());
+    return qs.filter((q) => !(noTests && TEST_FLAGS.has(q?.flag))
+      && !(q?.flag === '--spine-files' && answers['--spine'] !== 'yes')
+      && !(q?.flag === '--lint-files' && noLint));
   }
 
   function inspectCommands(inspectResult) {

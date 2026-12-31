@@ -14,6 +14,7 @@
 #   prompt       interactive prompt text (required)
 #   need         non-interactive `setup needs:` text (optional; built from flag/choices/prompt when absent)
 SETUP_QUESTIONS=(
+  '{"id":"lint","flag":"--lint","kind":"text","choices":[],"default":"","required":false,"safeDefault":false,"when":"lint","prompt":"Lint command (no: no lint)"}'
   '{"id":"lint-files","flag":"--lint-files","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"need_lint_files","prompt":"Lint files (git pathspec, comma-separated)","need":"--lint-files <a git pathspec of the files the lint command reads> (one for each)"}'
   '{"id":"size-files","flag":"--size-files","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"need_size_files","prompt":"Size limit files (git pathspec, comma-separated)","need":"--size-files <a git pathspec of the files that the size limit reads> (one for each)"}'
   '{"id":"fast-lane","flag":"--fast-lane","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":true,"when":"always","prompt":"Make a fast lane (your own worktree for changes made by hand)?","need":"--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>"}'
@@ -36,11 +37,13 @@ SETUP_QUESTIONS=(
   '{"id":"lint-ready","flag":"--lint-ready","kind":"choice","choices":["yes","no"],"default":"yes","required":true,"safeDefault":true,"when":"lint_ready","prompt":"Write ready lint entries?"}'
   '{"id":"lint-shared","flag":"--lint-shared","kind":"choice","choices":["yes","no"],"default":"yes","required":true,"safeDefault":true,"when":"lint_shared","prompt":"Put pyproject.toml in lint.policy?"}'
   '{"id":"lint-workflows","flag":"--lint-workflows","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":false,"when":"lint_workflows","prompt":"Put .github/workflows in lint.policy so a card that changes CI workflows stops for your yes?"}'
+  '{"id":"rule-files","flag":"--rule-files","kind":"choice","choices":["yes","no"],"default":"yes","required":false,"safeDefault":false,"when":"rule_files","prompt":"Give the project'\''s CLAUDE.md and AGENTS.md to each card?"}'
   '{"id":"owner","flag":"--owner","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Owner name (whose yes a visible change needs)","need":"--owner <whose yes a visible change needs>"}'
-  '{"id":"product","flag":"--product","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Product path prefixes (comma-separated, e.g. src/)","need":"--product <a path prefix of product code> (one for each)"}'
-  '{"id":"test","flag":"--test","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Test command (runs a change'\''s tests)","need":"--test <the command that runs a change'\''s tests>"}'
+  '{"id":"no-tests","flag":"--no-tests","kind":"choice","choices":["yes","no"],"default":"no","required":false,"safeDefault":false,"when":"no_tests","prompt":"No tests yet (yes: add the project with no test command and no product paths)"}'
+  '{"id":"product","flag":"--product","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"product","prompt":"Product path prefixes (comma-separated, e.g. src/)","need":"--product <a path prefix of product code> (one for each)"}'
+  '{"id":"test","flag":"--test","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"test","prompt":"Test command (runs a change'\''s tests)","need":"--test <the command that runs a change'\''s tests>"}'
 )
-SETUP_Q_WHENS='["always","no_pack","need_lint_files","need_size_files","route_key","route_role","route_fallback","route_proxy","route_proxy_key","link","test_patterns","file_command","spine","spine_files","test_map","lint_ready","lint_shared","lint_workflows"]'
+SETUP_Q_WHENS='["always","no_pack","no_tests","product","test","lint","rule_files","need_lint_files","need_size_files","route_key","route_role","route_fallback","route_proxy","route_proxy_key","link","test_patterns","file_command","spine","spine_files","test_map","lint_ready","lint_shared","lint_workflows"]'
 
 # Strict allowlist validator for SETUP_QUESTIONS. Rejects malformed JSON, unknown keys, unknown `when`,
 # invalid flag/kind/choices/default, or missing prompt, naming the 1-based row number.
@@ -88,6 +91,122 @@ setup_q_flag_spec() { # <flag>
 setup_q_tp_list() { # <tp json>
   jq -r 'map(.p + " (\(.n) tracked file" + (if .n == 1 then "" else "s" end)
     + (if .from == "default" then "" elif .from == "names" then ", by the names of tracked files" else ", from \(.from)" end) + ")") | join(", ")' <<<"$1"
+}
+
+# The test or lint commands the files of the project's checkout name. They are only read: nothing of the project runs. Prints
+# {found: [{run, from, files}], note}: from is the file that names it, files the pathspecs a lint command reads, and note
+# says that package.json could not be read.
+setup_q_commands() { # <test|lint>
+  local sc='{}' py='' note=''
+  if [ -n "$(git -C "$MAIN" ls-files -- package.json)" ]; then
+    sc=$(jq -ce '.scripts // {} | objects' "$MAIN/package.json" 2>/dev/null) \
+      || { sc='{}'; note="package.json does not read as JSON with a scripts object, so its scripts are not offered"; }
+  fi
+  if [ -n "$(git -C "$MAIN" ls-files -- pytest.ini)" ]; then py=pytest.ini
+  elif grep -qsE '^\[tool\.pytest[].]' "$MAIN/pyproject.toml"; then py=pyproject.toml
+  elif grep -qsE '^\[tool:pytest\]' "$MAIN/setup.cfg"; then py=setup.cfg
+  elif grep -qsE '^\[pytest\]' "$MAIN/tox.ini"; then py=tox.ini; fi
+  git -C "$MAIN" ls-files -z | jq -Rsc --arg want "$1" --argjson sc "$sc" --arg py "$py" --arg note "$note" '
+    split("\u0000") as $fs
+    | def top($n): any($fs[]; . == $n);
+      def script($n): $sc[$n] | strings | select(test("\\S"));
+      (if top("pnpm-lock.yaml") then "pnpm" elif top("yarn.lock") then "yarn" elif top("bun.lock") or top("bun.lockb") then "bun" else "npm" end) as $pm
+    | {note: $note, found: (if $want == "test" then
+        [(script("test") | select(contains("no test specified") | not) | {run: "\($pm) \(if $pm == "bun" then "run " else "" end)test", from: "package.json scripts.test"}),
+         (select(top("Cargo.toml")) | {run: "cargo test", from: "Cargo.toml"}),
+         (select(top("go.mod")) | {run: "go test ./...", from: "go.mod"}),
+         (($py | select(. != "")) // first($fs[] | select(test("(^|/)(test_[^/]*|[^/]*_test)\\.py$"))) | {run: "pytest", from: .})]
+      else
+        [(script("lint") | {run: "\($pm) run lint", from: "package.json scripts.lint",
+           files: [("js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "vue", "svelte") as $e | select(any($fs[]; endswith("." + $e))) | "*." + $e]}),
+         # Clippy exits 101 on a finding, and lintresult() (lib/lint.sh) reads findings only from an exit of 1.
+         (select(top("Cargo.toml")) | {run: "cargo clippy --quiet --message-format=short -- -D warnings || exit 1", from: "Cargo.toml", files: ["*.rs"]})]
+      end)}'
+}
+
+# Adds what setup found to the row's text and to its need text, inside the <...>.
+setup_q_say() { # <text>
+  _sq_text+=". $1"
+  [ -z "$_sq_need" ] || _sq_need="${_sq_need%%>*}. $1>${_sq_need#*>}"
+}
+
+# Fills the row from setup_q_commands(): one command is the detected answer; of two or more, each is named and none picked.
+setup_q_offer() { # <found json>
+  local w
+  _sq_detected=$(jq -c 'if .found | length == 1 then .found[0].run else null end' <<<"$1") || return 1
+  w=$(jq -r '[(.found | select(. != []) | "Setup found " + (map("\(.run) (\(.from))") | join(" and ")) + (if length > 1 then ": choose one" else "" end)), (.note | select(. != ""))] | join(". ")' <<<"$1") || return 1
+  [ -z "$w" ] || setup_q_say "$w"
+}
+
+setup_q_eval_test() {
+  local found
+  _sq_show=0
+  [ ! -e "$PACK" ] || return 0
+  found=$(setup_q_commands test) && setup_q_offer "$found" || return 1
+  _sq_show=1
+}
+
+# The detected product paths: the top folders that hold a tracked file that is no test, no document and no data.
+setup_q_eval_product() {
+  local pats
+  _sq_show=0
+  [ ! -e "$PACK" ] || return 0
+  pats=$(jq -c '.properties.tests.properties.patterns.default' "$SCHEMA") || return 1
+  _sq_detected=$(git -C "$MAIN" ls-files -z | jq -Rsc --argjson pats "$pats" --arg doc "$TESTDOCRX" --arg data "$TESTDATARX" "$GLOBRX"'
+    ($pats | globsrx) as $tests
+    | [split("\u0000")[] | select(contains("/") and (startswith(".") | not)) | select(test($tests) or test($doc) or test($data; "i") | not) | split("/")[0]]
+    | unique | map(select(test("^(docs?|documentation|tests?|specs?|e2e)$"; "i") | not) + "/")') || return 1
+  [ "$_sq_detected" = '[]' ] || setup_q_say "Setup found $(jq -r 'join(", ")' <<<"$_sq_detected") (the top folders with code)"
+  _sq_show=1
+}
+
+# The ready lint entries (lintready()) as lro, read once a run.
+setup_q_lintready() {
+  [ -z "${_sq_lro_done:-}" ] || return 0
+  _sq_lro_done=1
+  lro=$(lintready "$MAIN")
+}
+
+setup_q_eval_lint_command() {
+  local found
+  _sq_show=0
+  [ "$lc" != no ] && ! jq -e '.lint' "$PACK" >/dev/null 2>&1 || return 0
+  setup_q_lintready || return 1
+  # A project with no tracked file has nothing to lint.
+  [ "$lro" = '[]' ] && [ -n "$(git -C "$MAIN" ls-files | sed -n 1p)" ] || return 0
+  found=$(setup_q_commands lint) && setup_q_offer "$found" || return 1
+  ! jq -e '.found == []' <<<"$found" >/dev/null || _sq_detected='"no"'
+  _sq_lint_shown=1
+  _sq_show=1
+}
+
+# An inspection asks for the files beside the command, as the user answers both on one page.
+setup_q_eval_lint_files() {
+  local found
+  _sq_show=0
+  { [ -n "$lc" ] && [ "$lc" != no ]; } || [[ $_sq_inspect && $_sq_lint_shown ]] || return 0
+  found=$(setup_q_commands lint) || return 1
+  _sq_detected=$(jq -c --arg r "$lc" '.found | (if $r == "" then select(length == 1) else map(select(.run == $r)) end | .[0].files) // []' <<<"$found") || return 1
+  [ "$_sq_detected" = '[]' ] || setup_q_say "Setup found $(jq -r 'join(", ")' <<<"$_sq_detected")"
+  _sq_show=1
+}
+
+# Whether each card gets the project's CLAUDE.md and AGENTS.md. Sets rfs, the files --rule-files yes writes as ruleFiles,
+# and rfx, why it cannot: cards read the files as cardstatic() (lib/prompts.sh) does, so its reader and limit decide.
+setup_q_eval_rule_files() {
+  local w
+  _sq_show=0 rfs='' rfx=''
+  [ "$rfa" != no ] && ! jq -e '.ruleFiles | arrays | length > 0' "$PACK" >/dev/null 2>&1 || return 0
+  # Mode 100...: a regular file. A card refuses a link.
+  rfs=$(git -C "$MAIN" ls-files -s -- CLAUDE.md AGENTS.md | jq -Rnc '[inputs | select(startswith("100")) | split("\t")[1]] as $f | ["CLAUDE.md", "AGENTS.md"] | map(select(IN($f[])))') || return 1
+  if [ "$rfs" = '[]' ]; then rfx="git tracks no CLAUDE.md or AGENTS.md as a regular file at the root of $MAIN"; return 0; fi
+  w=$(jq -r 'join(" and ")' <<<"$rfs")
+  _sq_text="Give $w to each card? Each card then reads $([[ $w == *' and '* ]] && echo "these files" || echo "this file"), for the tokens of its text"
+  if ! rfx=$(python3 -S -I "$HERE/pylib/nofollow.py" --rules "$MAIN" "$RULEFILES_MAX" <<<"$rfs" 2>&1 >/dev/null); then
+    _sq_default=no _sq_detected='"no"'
+    _sq_text="Give $w to each card? Cards cannot read it now: $rfx"
+  fi
+  _sq_show=1
 }
 
 setup_q_eval_link() {
@@ -249,10 +368,7 @@ setup_q_eval_test_map() {
 setup_q_eval_lint() { # <lint_ready|lint_shared>
   _sq_show=0
   [ -z "$bo" ] && ! jq -e '.lint' "$PACK" >/dev/null 2>&1 || return 0
-  if [ -z "${_sq_lro_done:-}" ]; then
-    _sq_lro_done=1
-    lro=$(lintready "$MAIN") || return 1
-  fi
+  setup_q_lintready || return 1
   [ "$lro" != '[]' ] && [ "$lra" != no ] || return 0
   if [ "$1" = lint_ready ]; then
     _sq_text="write the ready lint entries, $(jq -r 'map("\(.tool) (for \(.entry.triggers | join(", ")))") | join(", ")' <<<"$lro"), in the pack's lint.commands? Each reads the files only, adds no rule, and is skipped while its tool is not installed"
@@ -295,13 +411,18 @@ print("yes" if _workflow_protected({"lint.policy": pol}) else "no")
 # and `_sq_detected` for dynamic questions.
 setup_q_eval() {
   _sq_show=0
-  if [ -n "$no_tests" ]; then
-    case $_sq_flag in --product|--test|--test-patterns|--file-command|--spine|--spine-files|--test-map) return 0 ;; esac
+  # The wizard hides the same rows (TEST_FLAGS, .claude/dashboard/parts/project-wizard-state.js).
+  if [ "$no_tests" = yes ]; then
+    case $_sq_flag in --no-tests|--product|--test|--test-patterns|--file-command|--spine|--spine-files|--test-map) return 0 ;; esac
   fi
   case $_sq_when in
     always) _sq_show=1 ;;
-    no_pack) [ ! -e "$PACK" ] && _sq_show=1 || : ;;
-    need_lint_files) [ -n "$lc" ] && _sq_show=1 || : ;;
+    no_pack|no_tests) [ ! -e "$PACK" ] && _sq_show=1 || : ;;
+    product) setup_q_eval_product ;;
+    test) setup_q_eval_test ;;
+    lint) setup_q_eval_lint_command ;;
+    rule_files) setup_q_eval_rule_files ;;
+    need_lint_files) setup_q_eval_lint_files ;;
     need_size_files) [ -n "$sz" ] && [ "$sz" != no ] && _sq_show=1 || : ;;
     route_key|route_role|route_fallback|route_proxy|route_proxy_key)
       [[ -n "${_sq_route_need[$_sq_flag]+x}" ]] || return 0
@@ -325,6 +446,9 @@ setup_q_eval() {
 setup_q_cli_detected() { # <flag>
   # shellcheck disable=SC2154 # lfs, szf, spf, prods, keyarg, pxarg, pkarg are declared local in setup()
   case $1 in
+    --lint) [ -z "$lc" ] || _sq_detected=$(jq -cn --arg v "$lc" '$v') ;;
+    --rule-files) [ -z "$rfa" ] || _sq_detected=$(jq -cn --arg v "$rfa" '$v') ;;
+    --no-tests) [ -z "$no_tests" ] || _sq_detected=$(jq -cn --arg v "$no_tests" '$v') ;;
     --lint-files) [ ${#lfs[@]} = 0 ] || _sq_detected=$(jq -cn '$ARGS.positional' --args "${lfs[@]}") ;;
     --size-files) [ ${#szf[@]} = 0 ] || _sq_detected=$(jq -cn '$ARGS.positional' --args "${szf[@]}") ;;
     --fast-lane) [ -z "$fl" ] || _sq_detected=$(jq -cn --arg v "$fl" '$v') ;;
@@ -360,6 +484,9 @@ setup_q_cli_detected() { # <flag>
 setup_q_answered() { # <flag>
   # shellcheck disable=SC2154 # lfs, szf, spf, prods, keyarg, pxarg, pkarg are declared local in setup()
   case $1 in
+    --lint) [ -n "$lc" ] ;;
+    --rule-files) [ -n "$rfa" ] ;;
+    --no-tests) [ -n "$no_tests" ] ;;
     --lint-files) [ ${#lfs[@]} -gt 0 ] ;;
     --size-files) [ ${#szf[@]} -gt 0 ] ;;
     --fast-lane) [ -n "$fl" ] ;;
@@ -402,14 +529,18 @@ setup_q_need_text() {
 }
 
 setup_q_prompt_one() {
-  local _sqp_var='' _sqp_req='' _sqp_val='' _sqp_arr=() _sqp_cs=()
+  local _sqp_var='' _sqp_req='' _sqp_val='' _sqp_arr=() _sqp_cs=() _sqp_def
   [ "$_sq_req" = true ] && _sqp_req=required
+  _sqp_def=$(jq -r 'if type == "array" then join(", ") else . // "" end' <<<"$_sq_detected") || return 1
   case $_sq_flag in
     --link) setup_ask_link lk ws "$_sq_text Choose install to set worktree.setup instead."; return ;;
     --spine-files) setup_ask_spine spf "$spp"; return ;;
     --owner) _sqp_var=owner ;;
     --product) _sqp_var=prods ;;
     --test) _sqp_var='test' ;;
+    --no-tests) _sqp_var=no_tests ;;
+    --lint) _sqp_var=lc ;;
+    --rule-files) _sqp_var=rfa ;;
     --lint-files) _sqp_var=lfs ;;
     --size-files) _sqp_var=szf ;;
     --fast-lane) _sqp_var=fl ;;
@@ -424,24 +555,24 @@ setup_q_prompt_one() {
   esac
   case $_sq_kind in
     text)
-      if [ -n "$_sqp_var" ]; then setup_ask_text "$_sqp_var" "$_sq_text" "$_sqp_req"
+      if [ -n "$_sqp_var" ]; then setup_ask_text "$_sqp_var" "$_sq_text" "$_sqp_req" "$_sqp_def"
       else setup_ask_text _sqp_val "$_sq_text" "$_sqp_req" && _sq_extra_ans[$_sq_flag]=$_sqp_val; fi ;;
     choice)
       mapfile -t _sqp_cs < <(jq -r '.[]' <<<"$_sq_choices")
       if [ -n "$_sqp_var" ]; then setup_ask_choice "$_sqp_var" "$_sq_text" "${_sq_default:-${_sqp_cs[0]}}" "${_sqp_cs[@]}"
       else setup_ask_choice _sqp_val "$_sq_text" "${_sq_default:-${_sqp_cs[0]}}" "${_sqp_cs[@]}" && _sq_extra_ans[$_sq_flag]=$_sqp_val; fi ;;
     list)
-      if [ -n "$_sqp_var" ]; then setup_ask_list "$_sqp_var" "$_sq_text" "$_sqp_req"
+      if [ -n "$_sqp_var" ]; then setup_ask_list "$_sqp_var" "$_sq_text" "$_sqp_req" "$_sqp_def"
       else setup_ask_list _sqp_arr "$_sq_text" "$_sqp_req" && _sq_extra_ans[$_sq_flag]=$(IFS=,; printf '%s' "${_sqp_arr[*]}"); fi ;;
   esac
 }
 
 setup_q_in_phase() { # <phase> <when>
   case $1 in
-    project) [ "$2" = no_pack ] ;;
-    early) case $2 in always|need_lint_files|need_size_files) return 0 ;; *) return 1 ;; esac ;;
+    project) case $2 in no_pack|no_tests|product|test) return 0 ;; *) return 1 ;; esac ;;
+    early) case $2 in always|lint|need_lint_files|need_size_files) return 0 ;; *) return 1 ;; esac ;;
     route) case $2 in route_key|route_role|route_fallback|route_proxy|route_proxy_key) return 0 ;; *) return 1 ;; esac ;;
-    late) case $2 in link|test_patterns|file_command|spine|spine_files|test_map|lint_ready|lint_shared|lint_workflows) return 0 ;; *) return 1 ;; esac ;;
+    late) case $2 in link|test_patterns|file_command|spine|spine_files|test_map|lint_ready|lint_shared|lint_workflows|rule_files) return 0 ;; *) return 1 ;; esac ;;
     *) return 1 ;;
   esac
 }
@@ -449,7 +580,7 @@ setup_q_in_phase() { # <phase> <when>
 # Drives SETUP_QUESTIONS in <mode> (`json`, `need`, or `interactive`) for one or more phases (`project`, `early`, `route`, `late`).
 setup_q_run() { # <mode> <phase>...
   local _sq_mode=$1 _sq_raw _sq_rows=() _sq_out=() _sq_phases=() _sq_p lf='' _sq_lf_done=''
-  local _sq_inspect='' _sq_pending_test=''
+  local _sq_inspect='' _sq_pending_test='' _sq_lint_shown=''
   if [[ $_sq_mode == json && ${CONVEYOR_PROJECT_INSPECT:-} == 1 ]]; then
     _sq_inspect=1
     if [[ ! -e $PACK && -z $test ]]; then _sq_pending_test=1; fi

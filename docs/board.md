@@ -3125,8 +3125,10 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the
    repository. You can choose any tracker and use a separate login for it. If the tracker uses the GitHub
    repository you plan to create, **Test connection** checks the login only.
-4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
-   detects. For a new project, enter the owner's name.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in the answers it
+   detects, such as the test command, the product paths and the lint command, and shows where it found them. If the
+   project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`. You can also choose to give the
+   project's `CLAUDE.md` and `AGENTS.md` to each card. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults, including whether to make fast and research lanes.
    You can use the test file patterns that setup finds. If you select **yes** for the Card Spine, enter the test file
    paths separated by commas.

@@ -581,7 +581,7 @@ t_setuptty() {
     || fail "bare setup EOF cancel failed (rc=$RC, log=$(cat "$log")): $OUT"
   # 4. Bare setup on a PTY prompts interactively (including linkFromMain), writes pack, skips route checks, and makes zero AI CLI calls.
   printf 'node_modules/\n' >> "$S/.gitignore" && mkdir -p "$S/node_modules"
-  ob_run pty_run "$S" pty '[["Owner name","Dana"],["Product path prefixes","src/, lib/"],["Test command","t"],["Make a fast lane","no"],["Make a research lane","no"],["link the dependency folders","yes"],["Card Spine","no"]]' \
+  ob_run pty_run "$S" pty '[["Owner name","Dana"],["No tests yet","no"],["Product path prefixes","src/, lib/"],["Test command","t"],["Lint command","no"],["Make a fast lane","no"],["Make a research lane","no"],["link the dependency folders","yes"],["Card Spine","no"],["to each card?","no"]]' \
     env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake bash "$X" setup
   grep -qF 'skipping live route checks in interactive setup (no model calls)' <<<"$OUT" \
     && jq -e '.owner.name == "Dana" and .productPaths == ["src/", "lib/"] and .test.command == "t" and .linkFromMain == ["node_modules"]' "$S/.conveyor/project.json" >/dev/null \

@@ -10,18 +10,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pty.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/firstcard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/setupquestions.sh"
 # shellcheck disable=SC2034 # SRC is read by tools/closure.sh to follow test helper paths
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# Build failing claude/codex stubs so every setup --questions --json run proves zero model or route calls.
-sq_nocli() { # <bin-dir> <log-file>
-  mkdir -p "$1"; : > "$2"
-  # stub: records and fails any non-version claude call so tests prove setup makes no model calls.
-  printf '#!/bin/sh\n[ "${1:-}" = --version ] && { echo "2.1.337 (Claude Code)"; exit 0; }\necho "claude $*" >> "%s"\nexit 1\n' "$2" > "$1/claude"
-  # stub: records and fails any codex call so tests prove setup makes no model calls.
-  printf '#!/bin/sh\necho "codex $*" >> "%s"\nexit 1\n' "$2" > "$1/codex"
-  chmod +x "$1/claude" "$1/codex" || fail "could not chmod nocli stubs"
-}
 
 # Extract the ordered list of flags named in a `setup needs: ...` output string as a compact JSON array.
 sq_need_flags() { # <setup stderr/stdout>
@@ -45,14 +36,6 @@ sq_check_schema() { # <json>
       and (.safeDefault | type == "boolean")
     )
   ' <<<"$1" >/dev/null || fail "setup --questions --json failed schema check: $1"
-}
-
-# Run setup in $S with optional env vars, saving stdout in OUT, stderr in ERR, and exit code in RC.
-sq_run() {
-  local o=$T/$CASE/sq.out e=$T/$CASE/sq.err
-  RC=0
-  (cd "$S" && "$@") >"$o" 2>"$e" || RC=$?
-  OUT=$(cat "$o"); ERR=$(cat "$e")
 }
 
 sq_remove_test() {
@@ -238,7 +221,7 @@ t_questionsmatch() {
   sq_run env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake bash "$X" setup --questions --json
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "setup --questions --json failed (rc=$RC): out=$OUT err=$ERR"
   sq_check_schema "$OUT"
-  json_f=$(jq -c 'map(.flag)' <<<"$OUT")
+  json_f=$(jq -c 'map(select(.required) | .flag)' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "fresh flags mismatch: json=$json_f need=$need_f"
   jq -e '
     (map(select(.flag == "--owner"))[0] | .kind == "text" and .required == true and .safeDefault == false)
@@ -261,7 +244,7 @@ t_questionsmatch() {
   sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup --questions --json "${early[@]}"
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "missing claudeProxy --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
-  json_f=$(jq -c 'map(.flag | select(IN("--fast-lane","--research-lane") | not))' <<<"$OUT")
+  json_f=$(jq -c 'map(select(.required) | .flag | select(IN("--fast-lane","--research-lane") | not))' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "missing claudeProxy flags mismatch: json=$json_f need=$need_f"
   jq -e 'map(select(.flag == "--claude-key"))[0] | .kind == "text" and .required == true and .safeDefault == false' \
     <<<"$OUT" >/dev/null || fail "--claude-key missing or wrong metadata in JSON: $OUT"
@@ -284,7 +267,7 @@ t_questionsmatch() {
   sq_run env PATH="$b:$PATH" CLAUDE_PLUGIN_ROOT="$D" bash "$X" setup --questions --json --owner Dana --product src/ --test 'node --test'
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "cond --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
-  jflags=$(jq -c '[ .[].flag | select(IN("--owner","--product","--test") | not) ]' <<<"$OUT")
+  jflags=$(jq -c '[ .[] | select(.required) | .flag | select(IN("--owner","--product","--test") | not) ]' <<<"$OUT")
   [ "$jflags" = "$need_f" ] || fail "cond flags mismatch: json=$jflags need=$need_f"
   jq -e 'all(["--link","--file-command","--spine","--lint-ready"][]; . as $f | any($json[]; .flag == $f))' \
     --argjson json "$OUT" -n >/dev/null || fail "cond questions missing expected flags: $jflags"
@@ -387,7 +370,7 @@ PY
 
   # 3. Both custom rows are prompted interactively on a TTY (optional accepts empty) before EOF cancels cleanly.
   OUT=''; RC=0
-  OUT=$(pty_run "$S" pty '[["Owner name","Dana"],["Product path prefixes","src/"],["Test command","t"],["Make a fast lane","no"],["Make a research lane","no"],["Custom note for setup","hi"],["Optional note for setup",null]]' \
+  OUT=$(pty_run "$S" pty '[["Owner name","Dana"],["No tests yet","no"],["Product path prefixes","src/"],["Test command","t"],["Lint command","no"],["Make a fast lane","no"],["Make a research lane","no"],["Custom note for setup","hi"],["Optional note for setup",null]]' \
     env PATH="$b:$PATH" bash "$cx" setup 2>&1) || RC=$?
   [ "$RC" = 1 ] && grep -qF 'Custom note for setup:' <<<"$OUT" && grep -qF 'Optional note for setup:' <<<"$OUT" && grep -qF 'setup canceled' <<<"$OUT" \
     || fail "custom rows were not prompted on TTY (rc=$RC): $OUT"

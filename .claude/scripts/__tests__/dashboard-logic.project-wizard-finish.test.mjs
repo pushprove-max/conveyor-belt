@@ -60,6 +60,19 @@ test('Card Spine requires actual files only for yes and drops stale files after 
   assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--spine', 'later']);
 });
 
+test('No tests yet must drop the test and product answers, and no lint must drop its files', () => {
+  const q = (flag, required) => ({ flag, kind: ['--product', '--lint-files'].includes(flag) ? 'list' : 'text', required });
+  const inspect = { questions: [q('--lint', false), q('--lint-files', true), q('--rule-files', false),
+    q('--no-tests', false), q('--product', true), q('--test', true)] };
+  const answers = { '--lint': 'no', '--lint-files': '*.rs', '--rule-files': 'yes', '--no-tests': 'yes', '--product': 'src/', '--test': '' };
+  const errors = new Map();
+  assert.equal(state.validateProject('demo', answers, inspect, errors), true, [...errors.keys()].join());
+  assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--lint', 'no', '--rule-files', 'yes', '--no-tests', 'yes']);
+  Object.assign(answers, { '--lint': 'cargo clippy', '--no-tests': 'no', '--test': 'cargo test' });
+  assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--lint', 'cargo clippy', '--lint-files', '*.rs',
+    '--rule-files', 'yes', '--no-tests', 'no', '--product', 'src/', '--test', 'cargo test']);
+});
+
 test('folder spaces cannot leave a login name that setup will reject', () => {
   const st = { draft: { type: 'linear' }, logins: [], authMethod: 'token' };
   const { proposal } = state.loginOptions(st, 'My Project');

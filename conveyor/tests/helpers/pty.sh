@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Run a command on a PTY via Python stdlib pty/select (no sleeps), answering matching prompts.
+# Run a command on a PTY via Python stdlib pty/select (no sleeps), answering matching prompts. It ends with 124 after
+# 30 seconds with no output, as at a prompt with no answer: a whole setup can take longer than that on a busy machine.
 pty_run() {
   python3 - "$@" <<'PY'
 import json, os, pty, select, subprocess, sys, time
@@ -25,6 +26,7 @@ while True:
     except OSError: break
     if not chunk: break
     buf += chunk; pend += chunk
+    end = time.monotonic() + 30.0
     while mode == "pty" and idx < len(pairs):
         needle, reply = pairs[idx]
         if needle.encode() not in pend: break

@@ -614,8 +614,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self.assertEqual(len(by_flag), len(questions), f'duplicate question flags: {questions}')
         expected = {
             '--owner': ('text', True, None),
-            '--product': ('list', True, []),
-            '--test': ('text', True, None),
+            '--product': ('list', True, ['src/']),
+            '--test': ('text', True, 'npm test'),
             '--fast-lane': ('choice', True, 'no'),
             '--research-lane': ('choice', True, 'no'),
             '--spine': ('choice', True, 'later'),

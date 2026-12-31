@@ -462,6 +462,33 @@ test('D6 & D7: Next enforces required fields inline, and Back plus step-list lin
   assert.equal(act(wiz(w), 'pw-target').textContent, '/repos/demo');
 });
 
+test('typing a lint command shows its files without losing focus, and No tests yet hides the test command', async () => {
+  const questions = [
+    { flag: '--lint', text: 'Lint command', kind: 'text', choices: [], detected: 'no', required: false, safeDefault: false },
+    { flag: '--lint-files', text: 'Lint files', kind: 'list', choices: [], detected: ['*.rs'], required: true, safeDefault: false },
+    { flag: '--no-tests', text: 'No tests yet', kind: 'choice', choices: ['yes', 'no'], detected: 'no', required: false, safeDefault: false },
+    { flag: '--test', text: 'Test command', kind: 'text', choices: [], detected: null, required: true, safeDefault: false },
+  ];
+  const { w } = await bootWizard({ handlers: { 'POST /api/projects/inspect': () => jsonRes(200, sampleInspect({ questions })) } });
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-q-lint-files'), null, 'no lint asks for no files');
+  const lint = act(wiz(w), 'pw-q-lint');
+  lint.focus();
+  lint.value = 'cargo';
+  lint.dispatchEvent(new w.Event('input'));
+  assert.equal(act(wiz(w), 'pw-q-lint-files').value, '*.rs');
+  assert.equal(w.document.activeElement, act(wiz(w), 'pw-q-lint'), 'the redraw must keep the field in use');
+  const none = act(wiz(w), 'pw-q-no-tests');
+  none.value = 'yes';
+  none.dispatchEvent(new w.Event('change'));
+  assert.equal(act(wiz(w), 'pw-q-test'), null);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.match(wiz(w).textContent, /--lint cargo --lint-files \*\.rs --no-tests yes/);
+});
+
 test('a failed login read can be retried without restarting the wizard', async () => {
   let reads = 0;
   const { w } = await bootWizard({
