@@ -321,8 +321,8 @@ def _login_argv(command):
 def _login_run(command, env=None, folder=None):
     """Run a sh command through the login shell that env names, with env as its environment (None: _cli_env()). The
     shell starts in folder (None: the Board's own). Returns the run and the last line it printed: a profile can print
-    lines of its own before."""
-    argv = _login_argv(command)
+    lines of its own before, and the last of them can have no newline, so `echo` ends it."""
+    argv = _login_argv(f'echo; {command}')
     if folder is not None:
         argv = ['sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', folder, *argv]
     try:

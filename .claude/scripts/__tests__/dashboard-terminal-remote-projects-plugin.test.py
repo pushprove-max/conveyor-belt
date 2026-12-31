@@ -89,6 +89,19 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
             self._try_again()
             self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
 
+    def test_login_greeting_with_no_newline_hides_no_account(self):
+        # Bug: a greeting with no newline joined the line of the account's environment. The wizard failed with the
+        # plugin on, and the copy was not trusted in that account.
+        home = os.path.dirname(self._claude_home({}))
+        records, trust = (os.path.join(home, 'profile', name) for name in ('records.json', '.claude.json'))
+        dh.write(records, json.dumps([{'id': PLUGIN}]))
+        dh.write(os.path.join(home, '.bash_profile'), 'printf \'Welcome \'\nexport CLAUDE_CONFIG_DIR="$HOME/profile"\n')
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertTrue(self._json(trust)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
     def test_board_on_the_build_host_turns_the_plugin_on(self):
         # Bug: with one machine the wizard was done with the plugin off. It has no copy to show: that can never run.
         shop = init_main_repo(os.path.join(self.parent, 'shop-here'))
