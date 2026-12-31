@@ -77,7 +77,8 @@ privhere() { # <repo> <command> <gh arguments>
 # row is used whatever its age; with none, it prints public (a leak from a public repository is the worse error) and
 # logs one line on the engine's own stderr (LOGFD) that says so. A kept file that is not one such object counts as no
 # row. Never fails. With fresh, GitHub's answer alone: no kept row is used, of any age, and when gh fails it prints
-# public (release's read before its push: a private answer that GitHub did not give then would publish unchecked text).
+# public (the read before a push of release and of a card's GitHub check, cc_privacy_check(): a private answer that GitHub
+# did not give then would publish unchecked text).
 # The read, the ask and the write hold the lock <PRIVVIS>.lock, so a second caller (gh-write in another process) waits
 # and reads the row the first one wrote, with no second gh call; a lock that cannot be taken is no error. Bug: both
 # callers read an old row before either wrote, and both asked GitHub. A caller waits at most PRIVVIS_WAIT seconds for
@@ -93,8 +94,11 @@ privmode() { # [fresh]
   [ -z "$lock" ] || exec {lock}>&-
 }
 privmodeheld() { # <remaining seconds> [fresh]: privmode(), under its lock
-  local rem=$1 r k v; shift
+  local rem=$1 r k v h=''; shift
   r=$(privrepo)
+  # privrepo() names a repository on the pack's host. Bug: gh asked GH_HOST's host for it, and a private repository of the
+  # same name there made a public one count as private.
+  if ghpackhost h; then local -x GH_HOST=$h; fi
   if [ "${1:-}" = fresh ]; then k=fresh-only; else k=$(jq -rs --arg r "$r" --argjson m "$PRIVVIS_MAX" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $n
     | if length == 1 and (.[0] | type == "object" and (keys == ["at", "repo", "visibility"]) and (.repo | type == "string")
         and (.visibility | IN("public", "private")) and (.at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")))

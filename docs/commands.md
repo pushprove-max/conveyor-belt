@@ -2074,7 +2074,8 @@ GitHub and releases:
   before starting if any required secret is missing, printing the missing names and GitHub's new-secret page URL.
 - `github-checks skip <card> [--by <who>]` lands a card that waits on its GitHub check without it. Conveyor cancels the
   run, deletes the card's branch on GitHub and writes who did it in the card's records. A card session and the Foreman
-  cannot run it. It refuses a card that does not wait on GitHub, or whose check has just ended.
+  cannot run it. It refuses a card that does not wait on GitHub, or whose check has just ended. When the card is skipped
+  already, the command changes nothing and names who skipped it first.
 - Non-GitHub remotes are refused with a reason and make no changes.
 
 Admin-only control actions for GitHub checks:

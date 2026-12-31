@@ -3085,7 +3085,9 @@ build and land. `cardChecksWait` sets how many cards run on GitHub at once. The 
 - The run goes past `testTimeout` in `.conveyor/project.json`: Conveyor cancels it and blocks the card. A run that
   ended after that time does not count.
 - The loop stops or starts again during the wait, also after `conveyor.sh control stop`: the issue's next card takes up
-  the change and goes on with the same run. The run keeps its place under `cardChecksWait`.
+  the change and goes on with the same run. If that run failed, `cardChecksRepair` decides if the card fixes the change or is
+  blocked, as above. The run keeps its place under `cardChecksWait`, and its branch, until it ends on GitHub, also when
+  it goes past `testTimeout` while the loop is stopped.
 
 To land a card without its check, run `conveyor.sh github-checks skip <card>`. The card's records name who did it.
 

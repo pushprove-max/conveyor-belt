@@ -30,6 +30,10 @@ ccsetup() { # <issues json> [jq filter of the control record]
 C=$STUB/cc.json
 put() { exec 9> "$C.lock"; flock 9; jq -c "$@" "$C" > "$C.new" && mv "$C.new" "$C"; }
 ep=''; for x; do case $x in repos/o/r | repos/o/r/*) ep=${x#repos/o/r}; break ;; esac; done
+# An o/r of another host is a private one, which has no runs.
+if [ "${GH_HOST:-github.com}" != github.com ]; then
+  case "$1 $2 $ep" in 'repo view '*) echo '{"visibility": "PRIVATE"}'; exit ;; "api "*" /actions/runs?"*) echo '{"workflow_runs": []}'; exit ;; esac
+fi
 [ "$1" = api ] && [ -n "$ep" ] || [ "$*" = "api repos/o/r" ] || exec "$STUB/gh.fixture" "$@"
 case $ep in
   '') echo '{"default_branch": "main"}' ;;
@@ -40,11 +44,12 @@ case $ep in
     in=$(p=''; for x; do [ "$p" != --input ] || cat "${x/#%-//dev/stdin}"; p=$x; done); sha=$(git --git-dir="$STUB/../origin" rev-parse "refs/heads/$(jq -r .ref <<<"$in")") || exit 1
     put --argjson in "$in" --arg sha "$sha" '(501 + (.runs | length)) as $id | .runs = [{updated_at: (now | floor | todate)} + .next + {id: $id, html_url: "https://github.com/o/r/actions/runs/\($id)",
       display_title: "ours", event: "workflow_dispatch", head_sha: $sha, in: $in}] + .runs' ;;
-  /actions/workflows/ci.yml/runs* | /actions/runs/[0-9]*)
-    [ "$(jq .fail "$C")" = 0 ] || { put '.fail -= 1'; echo 'gh: Service Unavailable (HTTP 503)' >&2; exit 1; }
+  /actions/workflows/ci.yml/runs* | /actions/runs/[0-9]* | /actions/runs\?*)
+    [[ $ep == */jobs* ]] || [ "$(jq .fail "$C")" = 0 ] || { put '.fail -= 1'; echo 'gh: Service Unavailable (HTTP 503)' >&2; exit 1; }
     id=${ep#/actions/runs/}
     case $ep in
       */workflows/*) jq -c '{workflow_runs: .runs}' "$C" ;;
+      /actions/runs\?*) sha=${ep#*head_sha=}; jq -c --arg s "${sha%%&*}" '{workflow_runs: [.runs[] | select(.head_sha == $s)]}' "$C" ;;
       */cancel) id=${id%/cancel}; put --argjson id "$id" '.cancelled += [$id]' ;;
       */jobs*) jq -nc '{total_count: 3, jobs: [{id: 1, name: "linux", conclusion: "success"},
         {id: 3, name: "macos", conclusion: "cancelled", steps: [{name: "Set up", conclusion: "cancelled"}]},
@@ -186,6 +191,25 @@ t_ccrestart() {
   [ -z "$(branches)" ] && [ "$(cc .cancelled)" = '[]' ] || fail "a branch is left, or a run that ended was cancelled: $(branches) $(cc .cancelled)"
 }
 
+# Bug: a card that stopped while it read the log of its failed run lost that result, and its next card ran the same change
+# again: always at first, later when GitHub did not answer 6 reads of the run, as here. The stop is the end of the card's
+# process in that read, and its work is given back as stoppedback() does.
+t_ccstoplog() {
+  ccsetup '[]' '.cardChecksRepair = false'
+  ccset '.next.conclusion = "failure"'
+  echo 'kill -KILL "$(cat "$STUB/pid")"' > "$STUB/onlog"
+  ccstep src/a.js 'echo "$BASHPID" > "$STUB/pid"; gh_step'
+  [ "$RC" != 0 ] && [ -e "$STUB/onlog.done" ] && [ "$(st 'select(.step == "github" or .step == "blocked")')" = '' ] \
+    || fail "the card did not stop in the read of the log (exit $RC): $(cat "$T/$CASE/run.out")"
+  ccset '.fail = 6'
+  ccrun 'git -C "$wt" diff --cached > "$STUB/patch"; block c7 7 "$wt" "$GONE"
+    c=c8; wt=$CARDS/c8; git worktree add -q --detach "$wt" && git -C "$wt" apply --index "$STUB/patch" && cc_adopt "$wt" "$ST/kept/c7/c7.github" && [ -s "$wt.github" ] || exit 4
+    record c8 7 picked ok; gh_step'
+  [ "$(cc '.runs | length')" = 1 ] || fail "the same change ran again after the stop (exit $RC): $(cc .runs) $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "github") | "\(.card) \(.result) \(.runId)"')" = 'c8 fail 501' ] && blockedfor 'the check failed (windows: Run tests).*actions/runs/501' \
+    || fail "the next card did not act on the failed run: $(st 'select(.step == "github" or .step == "blocked")') $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: a skip did not end the wait, or did not name who did it. The owner's command runs while the card reads its run.
 t_ccskip() {
   ccsetup '[]'
@@ -198,6 +222,18 @@ t_ccskip() {
   [ "$(grep -c '^go=$' "$T/$CASE/run.out")" = 2 ] || fail "the skipped card did not go on to land: $(cat "$STUB/skip" "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "github") | [.result, .skippedBy] | tojson')" = '["skipped","alex"]' ] || fail "the record does not name who skipped the check once: $(st 'select(.step == "github")')"
   [ "$(cc '[.cancelled, (.runs | length)]')" = '[[501],1]' ] && [ -z "$(branches)" ] || fail "the run was not cancelled, or its branch is left: $(cc .) $(branches)"
+}
+
+# Bug: a second skip before the card read the first one said that its own actor skipped the check; the card's record
+# names the first. Both commands run in one read of the run.
+t_ccskiptwice() {
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  printf 'for who in alex sam; do bash %q github-checks skip c7 --by "$who" > "$STUB/skip.$who" 2>&1; done\n' "$SRC/conveyor.sh" > "$STUB/onread"
+  ccstep src/a.js 'gh_step'
+  [ "$(st 'select(.step == "github") | [.result, .skippedBy] | tojson')" = '["skipped","alex"]' ] || fail "the record does not name the first skip: $(st 'select(.step == "github")') $(cat "$STUB"/skip.*)"
+  grep -q '(by alex)' "$STUB/skip.alex" && grep -q 'skipped by alex' "$STUB/skip.sam" && ! grep -q sam "$STUB/skip.sam" \
+    || fail "the second skip does not name who the record names: $(cat "$STUB/skip.sam")"
 }
 
 # Bug: a skip that the command took once the card had read that its run failed was lost: the card started a fix, or was
@@ -221,6 +257,58 @@ t_cclate() {
   ccstep src/a.js 'TEST_TIMEOUT=30 gh_step'
   blockedfor 'ended after the time limit of a test run, 30 s.*actions/runs/501' && [ -z "$(branches)" ] \
     || fail "a run that ended after testTimeout was not refused: $(st 'select(.step == "github" or .step == "blocked")') $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the read at the time limit came before the cancel, so a slow read kept the run going past testTimeout; a read just
+# before the limit could pass it too. The clock is the case's: only a wait moves it. $STUB/reads has a line for each read
+# of a run: the second, the seconds the read may take, and the runs cancelled before it. The first change's run ends in
+# time in the last wait, so it still passes; the second's never ends.
+CCCLOCK='CONVEYOR_CARDCHECKS_POLL_SEC=20 TEST_TIMEOUT=30; unset EPOCHSECONDS; EPOCHSECONDS=1000
+    timeout() { [[ "$*" != *" gh api repos/o/r/actions/runs/"[0-9]* || "$*" == */cancel* ]] || echo "$EPOCHSECONDS $1 $(jq -c .cancelled "$STUB/cc.json")" >> "$STUB/reads"; command timeout "$@"; }'
+t_ccdeadline() {
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  ccstep src/a.js "$CCCLOCK"'
+    sleep() { EPOCHSECONDS=$((EPOCHSECONDS + $1)); [ "$EPOCHSECONDS" != 1030 ] || [ -n "$never" ] || { jq -c ".runs[0] += {status: \"completed\", conclusion: \"success\", updated_at: (1025 | todate)}" "$STUB/cc.json" > "$STUB/cc.new" && mv "$STUB/cc.new" "$STUB/cc.json"; }; }
+    never=""; gh_step
+    never=1 EPOCHSECONDS=1000; echo more > "$wt/src/a.js"; git -C "$wt" add -A; gh_step'
+  [ "$(paste -sd ';' "$STUB/reads")" = '1020 10 [];1030 20 [501];1020 10 [501];1030 20 [501,502]' ] \
+    || fail "a read could pass the time limit, or came before the cancel at it: $(cat "$STUB/reads" "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "github") | "\(.result) \(.runId)"')" = 'pass 501' ] || fail "the run that ended in time did not pass: $(st 'select(.step == "github" or .step == "blocked")')"
+  blockedfor 'went past the time limit of a test run, 30 s.*actions/runs/502' && [ "$(cc .cancelled)" = '[501,502]' ] \
+    || fail "the run past the limit did not block its card after one cancel: $(cc .cancelled) $(st 'select(.step == "blocked") | .reason')"
+}
+# Bug: a card that took a run up again at second 29 of 30 gave its first read 20 s, so the cancel came up to 19 s late.
+# The first process ends in its first wait.
+t_ccdeadlineagain() {
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  ccstep src/a.js "$CCCLOCK"'
+    ( sleep() { exit 7; }; gh_step ); echo "first=$?"
+    sleep() { EPOCHSECONDS=$((EPOCHSECONDS + $1)); }; EPOCHSECONDS=1029; gh_step'
+  ccout first=7 "the first process did not end in its wait"
+  [ "$(paste -sd ';' "$STUB/reads")" = '1029 1 [];1030 20 [501]' ] && [ "$(cc '.runs | length')" = 1 ] \
+    || fail "the first read of the card that went on could pass the time limit: $(cat "$STUB/reads" "$T/$CASE/run.out")"
+}
+
+# Bug: the place of a stopped card went once GitHub took the cancel of its run, while the run was still going, so another
+# card's run started beside it. The process of c7 ends in the read after the cancel. The other reader is c8, which asks
+# for the one place; GitHub ends c7's run in c8's second wait.
+t_cccancelplace() {
+  ccsetup '[]' '.cardChecksWait = 1'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  echo 'kill -KILL "$(cat "$STUB/pid")"' > "$STUB/onread"
+  ccstep src/a.js 'echo "$BASHPID" > "$STUB/pid"; TEST_TIMEOUT=0 gh_step'
+  [ "$RC" != 0 ] && [ -e "$STUB/onread.done" ] && [ "$(cc .cancelled)" = '[501]' ] || fail "c7 did not stop after the cancel of its run (exit $RC): $(cc .) $(cat "$T/$CASE/run.out")"
+  ccset '.next = {status: "completed", conclusion: "success"}'
+  ccrun 'block c7 7 "$wt" "$GONE"; k=$ST/kept/c7/c7.github; [ -s "$k" ] && jq ".startedAt = 1000" "$k" > "$STUB/k" && mv "$STUB/k" "$k" || exit 3
+    c=c8 n=8 wt=$CARDS/c8; git worktree add -q --detach "$wt" && echo eight > "$wt/other.txt" && git -C "$wt" add -A || exit 4
+    record c8 8 picked ok
+    w=0; sleep() { w=$((w + 1)); echo "waits with $(jq ".runs | length" "$STUB/cc.json") runs"
+      [ $w != 2 ] || { jq -c ".runs[0].status = \"completed\"" "$STUB/cc.json" > "$STUB/cc.new" && mv "$STUB/cc.new" "$STUB/cc.json"; }; }
+    gh_step'
+  [ "$(grep -E '^(waits|go)' "$T/$CASE/run.out" | paste -sd ';' -)" = 'waits with 1 runs;waits with 1 runs;go=' ] && [ "$(cc '.runs | length')" = 2 ] \
+    || fail "c8 did not wait for the end of c7's cancelled run (exit $RC): $(cc .runs) $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: a fault of GitHub was the card's. Each is started again once: a cancelled run twice blocks with the link, and 6
@@ -265,6 +353,20 @@ t_ccgoneplace() {
   [ "$(cc '.runs | length')" = 1 ] || fail "c7 did not run once the place was free: $(cc .runs)"
 }
 
+# Bug: the place of a stopped card went at the time limit while its run was still going on GitHub, so another card's run
+# started beside it. c8's run started in second 1000. c7 asks for the one place: GitHub gives no answer, then lists the
+# run as going, then as ended. GH_HOST names another host, whose o/r has no runs: asked there, the place went at once.
+t_cclongrun() {
+  ccsetup '[]' '.cardChecksWait = 1'
+  ccset '.fail = 1 | .runs = [{id: 501, status: "in_progress", conclusion: null, event: "workflow_dispatch", head_sha: "c8c8"}]'
+  ccstep src/a.js 'export GH_HOST=ghe.example.com; k=$ST/kept/c8/c8.github; mkdir -p "${k%/*}"; jq -cn "{status: \"running\", runId: \"501\", commit: \"c8c8\", branch: \"conveyor/ci/c8\", startedAt: 1000}" > "$k"
+    w=0; sleep() { w=$((w + 1)); echo "waits with $(jq ".runs | length" "$STUB/cc.json") runs"
+      [ $w != 2 ] || { jq -c ".runs[0].status = \"completed\"" "$STUB/cc.json" > "$STUB/cc.new" && mv "$STUB/cc.new" "$STUB/cc.json"; }; }
+    gh_step'
+  [ "$(grep -E '^(waits|go)' "$T/$CASE/run.out" | paste -sd ';' -)" = 'waits with 1 runs;waits with 1 runs;go=' ] && [ "$(cc '.runs | length')" = 2 ] \
+    || fail "c7 did not wait for the end of c8's run past the time limit: $(cc .runs) $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: a workflow that the card's change edits was started with the inputs of the file on main, which GitHub refuses.
 t_ccownworkflow() {
   ccsetup '[]'
@@ -285,17 +387,21 @@ t_ccleft() {
   [ -z "$(branches)" ] || fail "the hourly pass left the branch: $(branches)"
 }
 
-# Bug: the hourly pass deleted the branch of a card that still waits, or a branch that is no card's.
+# Bug: the hourly pass deleted the branch of a card that still waits, of a stopped card whose run was still going past
+# the time limit, or a branch that is no card's.
 t_ccsweep() {
   ccsetup '[]'
-  local b; for b in conveyor/ci/c7 conveyor/ci/c8 conveyor/ci/c9 conveyor/ci/c10 conveyor/other; do git --git-dir="$T/$CASE/origin" update-ref "refs/heads/$b" main; done
-  # c7 waits, c8 has landed, c9's process was gone and its run can still pass, c10's is past its time limit.
-  ccrun 'mkdir -p "$CARDS" "$ST/kept/c9" "$ST/kept/c10"; f() { jq -cn --arg b "conveyor/ci/$1" --argjson s "$2" "{status: \"running\", branch: \$b, startedAt: \$s}"; }
+  ccset '.runs = [{id: 501, status: "completed", head_sha: "sha-c10"}, {id: 502, status: "in_progress", head_sha: "sha-c11"}]'
+  local b; for b in conveyor/ci/c7 conveyor/ci/c8 conveyor/ci/c9 conveyor/ci/c10 conveyor/ci/c11 conveyor/other; do git --git-dir="$T/$CASE/origin" update-ref "refs/heads/$b" main; done
+  # c7 waits, c8 has landed. The processes of the others were gone: c9's run is in its time limit, those of c10 and c11
+  # are past it, and only c11's is still going.
+  ccrun 'mkdir -p "$CARDS" "$ST"/kept/c{9,10,11}; f() { jq -cn --arg c "$1" --argjson s "$2" "{status: \"running\", commit: \"sha-\(\$c)\", branch: \"conveyor/ci/\(\$c)\", startedAt: \$s}"; }
     record c7 7 picked ok; record c8 8 picked ok; record c8 8 closed ok
-    f c7 1 > "$CARDS/c7.github"; f c8 1 > "$CARDS/c8.github"; f c9 "$EPOCHSECONDS" > "$ST/kept/c9/c9.github"; f c10 1 > "$ST/kept/c10/c10.github"
+    f c7 1 > "$CARDS/c7.github"; f c8 1 > "$CARDS/c8.github"; f c9 "$EPOCHSECONDS" > "$ST/kept/c9/c9.github"
+    f c10 1 > "$ST/kept/c10/c10.github"; f c11 1 > "$ST/kept/c11/c11.github"
     : > "$ST/github-branches"; cc_sweep_branches; echo "rc=$?"'
   ccout rc=0 "the hourly pass failed"
-  [ "$(branches)" = 'conveyor/ci/c7 conveyor/ci/c9 conveyor/other' ] || fail "the hourly pass left: $(branches): $(cat "$T/$CASE/run.out")"
+  [ "$(branches)" = 'conveyor/ci/c11 conveyor/ci/c7 conveyor/ci/c9 conveyor/other' ] || fail "the hourly pass left: $(branches): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: a private word reached a public repository on the card's branch. The token is made here, so this file has none.
@@ -314,6 +420,38 @@ t_ccprivmain() {
   ccrun 'gh_step'
   blockedfor "the privacy check finds something in commit $(git -C "$R" rev-parse --short=12 main) of main" && [ -z "$(branches)" ] \
     || fail "a commit of main with a token was pushed: $(branches) $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
+}
+# Bug: with the remote's URL changed to a public repository, the tracking refs of the private one before it still held
+# its history, so a word in that history went out unchecked. main is on such a ref here, and not on GitHub.
+t_ccprivstale() {
+  ccsetup '[]'
+  fx_wt 'echo seven > a.txt' k.txt "ghp_$(printf '%036d' 7)"
+  git -C "$R" update-ref refs/remotes/origin/main main
+  ccrun 'gh_step'
+  blockedfor "the privacy check finds something in commit $(git -C "$R" rev-parse --short=12 main) of main" && [ -z "$(branches)" ] \
+    || fail "a commit that only a stale tracking ref holds was pushed: $(branches) $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
+}
+# Bug: once main on GitHub had moved on to a commit that is not here, the check read all of the history as new, and a word
+# that is on GitHub already blocked the card.
+t_ccprivnewer() {
+  ccsetup '[]'
+  fx_wt 'echo seven > a.txt' k.txt "ghp_$(printf '%036d' 7)"
+  local o=$T/$CASE/origin new
+  git -C "$R" push -q "$o" main && new=$(git --git-dir="$o" commit-tree 'main^{tree}' -p main -m newer) && git --git-dir="$o" update-ref refs/heads/main "$new" \
+    || fail "main on GitHub did not move on"
+  ! git -C "$R" cat-file -e "$new" 2>/dev/null || fail "the newer commit is here already"
+  ccrun 'gh_step'
+  ccout go= "a word in a commit that is on GitHub already blocked the card: $(st 'select(.step == "blocked") | .reason')"
+}
+# Bug: the visibility was asked of GH_HOST's host, where o/r is private (the stand-in), so the push to the public o/r on
+# github.com was not checked.
+t_ccprivhost() {
+  ccsetup '[]'
+  local tok; tok=ghp_$(printf '%036d' 7)
+  fx_wt "echo '$tok' > k.txt" other.txt old
+  ccrun 'export GH_HOST=ghe.example.com; gh_step'
+  blockedfor 'the privacy check finds something in the change' && [ -z "$(branches)" ] \
+    || fail "with GH_HOST on another host, a change with a token was pushed: $(branches) $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
 }
 # Bug: with a push URL of another repository, the change went there, where no visibility was read and no run started.
 t_ccpushurl() {
