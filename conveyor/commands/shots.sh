@@ -29,13 +29,14 @@
 # - A time limit: at SHOTS_LIMIT seconds the browser's process group is ended (TERM, then KILL 5 s later); the run ends
 #   4 and leaves no picture.
 # - At most SHOTS_MAX runs for one card in one round (<worktree>.shots.d/count, read and raised under its own flock): the
-#   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
+#   next ends 5. Up to SHOTS_FREE_MAX runs that end before the first picture from a tool fault are refunded (line 2).
+#   The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
 # A Board view that fails leaves the other pictures and exits 1. File and snapshot errors exit 2 before the run.
 # A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
-SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS=${SHOTS_WIDTHS:-'1280 660 390'}
+SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_FREE_MAX=2 SHOTS_HIGH=6000 SHOTS_WIDTHS=${SHOTS_WIDTHS:-'1280 660 390'}
 
 # The newest Chromium of Playwright's browsers folder (PLAYWRIGHT_BROWSERS_PATH, else the cache folder Playwright uses
 # on this OS; SHOTS_BROWSERS, set by a test, in place of both), one whose install finished: prints its program. 1 with none.
@@ -99,8 +100,94 @@ function connect(url) {
   const on = (method, session, fn) => hears.push({ method, session, fn });
   return new Promise((res, rej) => { ws.onopen = () => res({ send, once, on }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
 }
+// Example Benchmarks reply matching dashboard-view.helpers.mjs (BH.live()), with no real project names.
+function benchExample() {
+  const E = (c) => c.repeat(40);
+  const SET = { dataset: 'example/bench', revision: E('c'), seed: 'example' };
+  const TASKS = ['example__alpha-10001', 'example__alpha-10002', 'example__alpha-10003', 'example__beta-10004'];
+  const LIVE_TASKS = ['example__alpha-10005', 'example__alpha-10006', 'example__beta-10007', 'example__beta-10008'];
+  const ARMS = [
+    ['conveyor', 'Conveyor', 'conveyor', 3, 1.5, 18, 320000, 3, 0.9],
+    ['agent-review', 'Agent, then a review', 'agent', 2, 0.6, 6, 95000, 2, 0.8],
+    ['agent-solo', 'Agent alone', 'agent', 1, 0.3, 3, 48000, 1, 0.76],
+  ];
+  const colOf = ([arm, label, kind], v = 'v1.9.0') => ({
+    arm, key: kind === 'conveyor' ? `${arm}-${E(v[3])}` : arm, label, kind,
+    engine: kind === 'conveyor' ? E(v[3]) : null, version: kind === 'conveyor' ? v : null, model: null,
+  });
+  const stepsOf = (yes) => (yes ? ['build', 'review:GO', 'test', 'landed'] : ['build', 'review:NO-GO', 'fix', 'review:NO-GO', 'blocked']).map((s, j) => {
+    const [step, result = 'ok'] = s.split(':');
+    return {
+      step, result, time: `2026-12-01T10:${String(10 + j * 4).padStart(2, '0')}:00Z`,
+      tokens: step === 'build' ? { claude: 0, codex: 180000 } : { claude: 20000, codex: 0 },
+      ...(step === 'blocked' ? { reason: 'review: the second review found the same defect' } : {}),
+    };
+  });
+  const cellOf = (a, yes) => {
+    const [arm, , kind, , usd, minutes, tokens, sessions] = a;
+    const cls = yes ? 'resolved' : kind === 'conveyor' ? 'nopatch' : 'nofix';
+    const f2p = yes ? [2, 0] : [0, 2];
+    return {
+      arm, result: yes ? 'resolved' : 'unresolved', reused: false, state: 'finished', resolved: yes, fired: true,
+      why: null, ended: null, timedOut: false, sessions, tokens, minutes,
+      cost: { usd, state: kind === 'conveyor' ? 'known' : 'estimate' },
+      findingsFixed: kind === 'conveyor' ? (yes ? 1 : 0) : null, fixRounds: kind === 'conveyor' ? (yes ? 0 : 1) : null,
+      steps: kind === 'conveyor' ? stepsOf(yes) : [],
+      patch: [{ path: 'pkg/example.py', added: 6, removed: 2 }],
+      class: cls,
+      tests: cls === 'nopatch' ? null : { failToPass: { passed: f2p[0], failed: f2p[1], failedTests: [] }, passToPass: { passed: 20, failed: 0, failedTests: [] } },
+      ref: { code: { files: 1, added: 6, removed: 2 }, test: { files: 1, added: 10, removed: 0 } },
+      measures: cls === 'nopatch' ? null : { files: 1, codeAdded: 6, codeRemoved: 2, testAdded: kind === 'conveyor' ? 10 : 0, size: 1.0, strays: false, lintClean: true, provesFix: kind === 'conveyor', clean: yes },
+    };
+  };
+  const costState = (list) => (list.some((x) => x.cost.state === 'estimate') ? 'estimate' : 'known');
+  const sumCost = (list) => ({ usd: Math.round(list.reduce((s, x) => s + x.cost.usd, 0) * 100) / 100, state: costState(list) });
+  const runOf = (id, started, ended, list, ids) => {
+    const groups = list.map(([a, yes, v]) => ({ c: colOf(a, v), cells: ids.map((_, i) => cellOf(a, yes(i))) }));
+    const cols = groups.map(({ c, cells }) => ({
+      ...c, done: ids.length, resolved: cells.filter((x) => x.resolved).length, notRun: 0,
+      sessions: cells.reduce((s, x) => s + x.sessions, 0), tokens: cells.reduce((s, x) => s + x.tokens, 0),
+      minutes: cells.reduce((s, x) => s + x.minutes, 0), classes: null, wall: 0, cost: sumCost(cells),
+    }));
+    const line = { id, state: 'done', started, ended, n: ids.length, set: SET, arms: list.map(([a]) => a[0]), current: null, cols, shared: {}, cost: sumCost(cols) };
+    return { line, show: { run: line, tasks: ids.map((tid, i) => ({ id: tid, title: `Example task ${i + 1}`, cells: groups.map((g) => g.cells[i]) })), tail: [] } };
+  };
+  const study = runOf('r20261201T100000-2', '2026-12-01T10:00:00Z', '2026-12-01T12:00:00Z', ARMS.map((a) => [a, (i) => i < a[3]]), TASKS);
+  const older = runOf('r20261130T100000-1', '2026-11-30T10:00:00Z', '2026-11-30T11:30:00Z', [[ARMS[0], (i) => i < 2, 'v1.8.0']], TASKS);
+  const live = runOf('r20261202T100000-3', '2026-12-02T10:00:00Z', null, ARMS.map((a) => [a, (i) => i < a[3]]), LIVE_TASKS);
+  live.show.tasks.forEach((t, i) => t.cells.forEach((c, j) => {
+    if (i === 0 || (i === 1 && j < 2)) return;
+    for (const k of Object.keys(c)) if (!['arm', 'state'].includes(k)) delete c[k];
+    c.result = null; c.reused = false; c.state = i === 1 && j === 2 ? 'active' : 'waiting';
+    if (c.state === 'active') c.phase = 'Running agent';
+  }));
+  live.line = {
+    ...live.line, state: 'running', ended: null, updated: '2026-12-02T10:25:00Z',
+    active: { arm: 'agent-solo', task: LIVE_TASKS[1], phase: 'Running agent', since: '2026-12-02T10:23:00Z', start: '2026-12-02T10:21:00Z' },
+    cols: live.line.cols.map((c, j) => ({ ...c, done: j < 2 ? 2 : 1, resolved: live.show.tasks.slice(0, j < 2 ? 2 : 1).filter((t) => t.cells[j].resolved === true).length })),
+  };
+  live.show.run = live.line;
+  live.show.tail = [
+    { at: '2026-12-02T10:19:00Z', arm: 'conveyor', task: LIVE_TASKS[1], event: 'Resolved' },
+    { at: '2026-12-02T10:21:00Z', arm: 'agent-solo', task: LIVE_TASKS[1], event: 'Running agent' },
+  ];
+  const runs = [live, study, older];
+  const arms = ARMS.map(([name, label, kind, , usd, minutes, , ses]) => ({
+    name, label, kind, state: 'ready', why: null, guard: kind === 'conveyor' ? 'conveyor' : 'agent',
+    perTask: { usual: ses, worst: ses * 2, minutes, session: usd / ses },
+    key: kind === 'conveyor' ? null : name, keyPrefix: kind === 'conveyor' ? `${name}-` : null,
+  }));
+  const keys = runs.flatMap((r) => r.line.cols.map((c) => ({
+    key: c.key, at: [0, 1, 2, 3], live: [0, 1, 2, 3], figures: { sameTwice: (ARMS.find((a) => a[0] === c.arm) || [])[8] ?? null },
+  })));
+  return {
+    hist: { set: SET, limits: { cpus: 4, memory: '8g', taskTimeout: 3600 }, guard: { conveyor: false, agent: false }, arms, runs: runs.map((r) => r.line), keys, order: [...TASKS, ...LIVE_TASKS] },
+    shows: Object.fromEntries(runs.map((r) => [r.line.id, r.show])),
+  };
+}
 // The page's folder over 127.0.0.1, its data.js the snapshot's text: a file outside the folder is a 404.
 async function serve(dir, { text, api }) {
+  const bench = benchExample();
   const srv = http.createServer((req, res) => {
     let rel = '';
     try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, ''); } catch { rel = '\0'; }
@@ -116,10 +203,24 @@ async function serve(dir, { text, api }) {
       res.end(JSON.stringify(api[key]));
       return;
     }
-    if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
-    if (req.method === 'GET' && rel === 'me' && Object.hasOwn(api, 'api/me')) {
+    if (req.method === 'GET' && rel === 'bench') {
+      const u = new URL(req.url, 'http://x');
+      if (!(u.searchParams.get('repo') || '')) { res.writeHead(400); res.end('missing repo'); return; }
+      const runId = u.searchParams.get('run');
+      if (runId !== null) {
+        if (!Object.hasOwn(bench.shows, runId)) { res.writeHead(404); res.end(); return; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(bench.shows[runId]));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(api['api/me']));
+      res.end(JSON.stringify(bench.hist));
+      return;
+    }
+    if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
+    if (req.method === 'GET' && (rel === 'me' || rel === 'users') && Object.hasOwn(api, `api/${rel}`)) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(api[`api/${rel}`]));
       return;
     }
     if (req.method === 'GET' && (rel === 'terminal' || rel === 'pulse')) {
@@ -168,8 +269,9 @@ const settle = (wait, broken) => `(async () => {
     return Boolean(tv && !tv.hidden && fr && fr.contentDocument?.readyState === 'complete' && fr.contentDocument.getElementById('btn-pulse'));
   };
   const drawn = () => main()?.dataset.drawn || (termReady() ? 'terminal/default' : '');
+  const benchReading = () => tab() === 'bench' && /^Reading /.test(main()?.querySelector('.panel[data-panel="bench"]:not([data-ct-off]) .bench-page .state-empty .state-title')?.textContent || '');
   const missingRow = () => main()?.querySelector('.panel:not([data-ct-off]) [data-missing]')?.dataset.missing;
-  while (${wait && !broken} && !drawn() && !missingRow() && !main()?.querySelector('[data-state="error"]:not([data-ct-off])') && Date.now() - t < 20000)
+  while (${wait && !broken} && (!drawn() || benchReading()) && !missingRow() && !main()?.querySelector('[data-state="error"]:not([data-ct-off])') && Date.now() - t < 20000)
     await new Promise((r) => setTimeout(r, 50));
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -194,53 +296,58 @@ const clickFor = (pi) => {
   return Number(m[1]) === pi ? m[2] : '';
 };
 const clickStep = (sel) => `(async () => {
-  const parts = ${JSON.stringify(sel)}.split('>>').map((s) => s.trim());
-  if (parts.length > 2 || parts.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
-  const docOf = () => {
-    if (parts.length === 1) return document;
-    const fr = document.querySelector(parts[0]);
-    return fr && fr.contentDocument?.readyState === 'complete' ? fr.contentDocument : null;
-  };
-  const btnSel = parts[parts.length - 1];
-  const t = Date.now();
-  let doc = null, btn = null;
-  while (Date.now() - t < 10000) {
-    doc = docOf();
-    btn = doc ? doc.querySelector(btnSel) : null;
-    if (btn) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  if (!btn) throw new Error('SHOTS_CLICK target not found: ' + ${JSON.stringify(sel)});
-  const prev = new Set(doc.querySelectorAll('iframe'));
-  const noticeEl = doc.getElementById('pulse-notice'), authEl = doc.getElementById('pulse-auth');
-  const noticeWasHidden = !noticeEl || noticeEl.hidden, authWasHidden = !authEl || authEl.hidden;
-  const pulsePane = doc.getElementById('pulse-pane'), pulseWasHidden = !pulsePane || pulsePane.hidden;
-  btn.click();
-  const openedPulse = Boolean(pulsePane && pulseWasHidden && !pulsePane.hidden);
-  const t2 = Date.now();
-  let ready = false;
-  while (Date.now() - t2 < 10000) {
-    const added = [...doc.querySelectorAll('iframe')].filter((f) => !prev.has(f));
-    const notice = doc.getElementById('pulse-notice'), auth = doc.getElementById('pulse-auth');
-    if (notice && !notice.hidden && (openedPulse || noticeWasHidden))
-      return { error: 'Pulse error: ' + (notice.innerText || notice.textContent || 'notice shown').trim() };
-    if (auth && !auth.hidden && (openedPulse || authWasHidden))
-      return { error: 'Pulse auth required: ' + (auth.innerText || auth.textContent || 'sign-in shown').trim() };
-    if (added.length && added.every((f) => {
-      const d = f.contentDocument;
-      return d?.readyState === 'complete' && ((d.querySelector('main')?.innerText || d.body?.innerText || '').trim().length > 0);
-    })) {
-      await added[0].contentDocument.fonts.ready;
-      ready = true;
-      break;
+  const steps = ${JSON.stringify(sel)}.split(';;').map((s) => s.trim());
+  if (steps.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
+  for (let si = 0; si < steps.length; si += 1) {
+    const step = steps[si];
+    const parts = step.split('>>').map((s) => s.trim());
+    if (parts.length > 2 || parts.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
+    const docOf = () => {
+      if (parts.length === 1) return document;
+      const fr = document.querySelector(parts[0]);
+      return fr && fr.contentDocument?.readyState === 'complete' ? fr.contentDocument : null;
+    };
+    const btnSel = parts[parts.length - 1];
+    const t = Date.now();
+    let doc = null, btn = null;
+    while (Date.now() - t < 10000) {
+      doc = docOf();
+      btn = doc ? doc.querySelector(btnSel) : null;
+      if (btn) break;
+      await new Promise((r) => setTimeout(r, 50));
     }
-    if (!openedPulse && !added.length) {
-      ready = true;
-      break;
+    if (!btn) throw new Error('SHOTS_CLICK target not found: ' + step);
+    const prev = new Set(doc.querySelectorAll('iframe'));
+    const noticeEl = doc.getElementById('pulse-notice'), authEl = doc.getElementById('pulse-auth');
+    const noticeWasHidden = !noticeEl || noticeEl.hidden, authWasHidden = !authEl || authEl.hidden;
+    const pulsePane = doc.getElementById('pulse-pane'), pulseWasHidden = !pulsePane || pulsePane.hidden;
+    btn.click();
+    const openedPulse = Boolean(pulsePane && pulseWasHidden && !pulsePane.hidden);
+    const t2 = Date.now();
+    let ready = false;
+    while (Date.now() - t2 < 10000) {
+      const added = [...doc.querySelectorAll('iframe')].filter((f) => !prev.has(f));
+      const notice = doc.getElementById('pulse-notice'), auth = doc.getElementById('pulse-auth');
+      if (notice && !notice.hidden && (openedPulse || noticeWasHidden))
+        return { error: 'Pulse error: ' + (notice.innerText || notice.textContent || 'notice shown').trim() };
+      if (auth && !auth.hidden && (openedPulse || authWasHidden))
+        return { error: 'Pulse auth required: ' + (auth.innerText || auth.textContent || 'sign-in shown').trim() };
+      if (added.length && added.every((f) => {
+        const d = f.contentDocument;
+        return d?.readyState === 'complete' && ((d.querySelector('main')?.innerText || d.body?.innerText || '').trim().length > 0);
+      })) {
+        await added[0].contentDocument.fonts.ready;
+        ready = true;
+        break;
+      }
+      if (!openedPulse && !added.length) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 50));
     }
-    await new Promise((r) => setTimeout(r, 50));
+    if (!ready) return { error: 'SHOTS_CLICK timed out waiting for iframe after ' + step };
   }
-  if (!ready) return { error: 'SHOTS_CLICK timed out waiting for iframe after ' + ${JSON.stringify(sel)} };
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   return { height: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0) };
@@ -249,7 +356,7 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   await b.send('Page.enable', {}, s);
-  const failures = new Set(), rows = new Set(), requests = new Map();
+  const failures = new Set(), rows = new Set(), requests = new Map(), inFlight = new Set();
   let broken = false;
   if (wait) {
     const failed = (url, type, why) => {
@@ -258,13 +365,15 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
       const at = new URL(url);
       if (type === 'Script' && !['/bundle/limits.js', '/alive.js'].includes(at.pathname)) broken = true;
     };
-    b.on('Network.requestWillBeSent', s, ({ requestId, request }) => requests.set(requestId, request.url));
+    b.on('Network.requestWillBeSent', s, ({ requestId, request }) => { requests.set(requestId, request.url); inFlight.add(requestId); });
+    b.on('Network.loadingFinished', s, ({ requestId }) => inFlight.delete(requestId));
     b.on('Network.responseReceived', s, ({ response, type }) => {
       const at = new URL(response.url);
       if (at.pathname === '/part' && response.status >= 400) rows.add(partKey(at));
       if (response.status >= 400) failed(response.url, type, response.status);
     });
     b.on('Network.loadingFailed', s, ({ requestId, type, errorText }) => {
+      inFlight.delete(requestId);
       if (requests.has(requestId)) failed(requests.get(requestId), type, errorText);
     });
     b.on('Runtime.exceptionThrown', s, ({ exceptionDetails: e }) => {
@@ -317,6 +426,12 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
         return broken ? 8 : 7;
       }
       tall = clicked.height;
+      if (wait && click.includes(';;')) {
+        const settleEnd = Date.now() + 5000;
+        while (inFlight.size && Date.now() < settleEnd) await new Promise((r) => setTimeout(r, 25));
+        const sr = await b.send('Runtime.evaluate', { expression: '(async () => { await new Promise((r) => setTimeout(r, 50)); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0); })()', awaitPromise: true, returnByValue: true }, s);
+        if (!sr.exceptionDetails && Number(sr.result?.value) > 0) tall = sr.result.value;
+      }
     }
   }
   const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));
@@ -443,7 +558,7 @@ shotsboards() {
 
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
 shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>]... [--data <snapshot.json>]" >&2; }
-shotsend() { # <pg> <w> <tmp>
+shotsend() { # <pg> <w> <tmp> [prof]
   local n
   if [ -n "$1" ]; then
     kill -KILL -- -"$1" 2>/dev/null
@@ -451,16 +566,46 @@ shotsend() { # <pg> <w> <tmp>
   fi
   [ -z "$2" ] || kill -KILL -- -"$2" 2>/dev/null
   [ -z "$3" ] || rm -rf "$3"
+  [ -z "${4:-}" ] || rm -rf "$4"
 }
-# Check before waiting and again at start. The subshell releases the count lock on every return.
-shotscount() ( # <dir> <check|start|refund>
-  local dir=$1 cfd n=0
+# True when at least one non-empty picture was written to <out>.
+shotsfirstpic() { # <out>
+  local f
+  for f in "$1"/*.png; do [ -s "$f" ] && return 0; done
+  return 1
+}
+# Check before waiting and again at start. Line 1 is runs charged; optional line 2 is free tool-fault runs used.
+# The subshell releases the count lock on every return.
+shotscount() ( # <dir> <check|start|refund|refund-free>
+  local dir=$1 cfd n=0 free=0 lines=()
   { mkdir -p "$dir" && exec {cfd}>>"$dir/count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
   # An empty file (including one just created) means no runs.
-  [ ! -s "$dir/count" ] || { n=$(head -n 1 "$dir/count") && [[ $n =~ ^[0-9]{1,6}$ ]]; } \
-    || { echo "shots: $dir/count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
+  if [ -s "$dir/count" ]; then
+    mapfile -t lines < "$dir/count"
+    n=${lines[0]-}
+    [[ $n =~ ^[0-9]{1,6}$ ]] || { echo "shots: $dir/count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
+    if [ "${#lines[@]}" -ge 2 ]; then
+      free=${lines[1]}
+      [[ $free =~ ^[0-9]{1,6}$ ]] || { echo "shots: $dir/count, line 2, is '${free:0:40}', not a count of free runs; no pictures taken" >&2; return 5; }
+    fi
+    [ "${#lines[@]}" -le 2 ] || { echo "shots: $dir/count, line 3, is unexpected; no pictures taken" >&2; return 5; }
+  fi
+  write_count() {
+    if [ "$2" -gt 0 ]; then printf '%s\n%s\n' "$1" "$2" > "$dir/count"; else echo "$1" > "$dir/count"; fi
+  }
   if [ "$2" = refund ]; then
-    [ "$n" -gt 0 ] && echo $((10#$n - 1)) > "$dir/count" || { echo "shots: cannot refund the run in $dir/count" >&2; return 1; }
+    [ "$n" -gt 0 ] && write_count $((10#$n - 1)) "$((10#$free))" || { echo "shots: cannot refund the run in $dir/count" >&2; return 1; }
+    return 0
+  fi
+  if [ "$2" = refund-free ]; then
+    [ "$n" -gt 0 ] || { echo "shots: cannot refund the run in $dir/count" >&2; return 1; }
+    if [ "$((10#$free))" -lt "$SHOTS_FREE_MAX" ]; then
+      free=$((10#$free + 1))
+      write_count $((10#$n - 1)) "$free" || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
+      echo "shots: failed before the first picture ($free of $SHOTS_FREE_MAX free runs used); this run does not count" >&2
+    else
+      echo "shots: failed before the first picture, and $SHOTS_FREE_MAX free runs were already used; this run counts" >&2
+    fi
     return 0
   fi
   [ "$n" -lt "$SHOTS_MAX" ] || { echo "shots: this card has run shots $n times, the most a card may; no pictures taken" >&2; return 5; }
@@ -470,11 +615,11 @@ shotscount() ( # <dir> <check|start|refund>
     find "$dir/shots" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null \
       || { echo "shots: $dir/shots cannot be cleared; no pictures taken" >&2; return 1; }
   fi
-  echo $((10#$n + 1)) > "$dir/count" || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
+  write_count $((10#$n + 1)) "$((10#$free))" || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
 )
-# Run the browser step inside a scratch folder that shots()'s trap removes if killed.
-shotsrun() { # <lfd> <bin> <tmp> <mockup> <data> <run> <dir> <page...>
-  local lfd=$1 bin=$2 tmp=$3 m=$4 data=$5 run=$6 dir=$7 out=$3/new prof=$3/profile sm='' rc f n wd i names=() pages=("${@:8}")
+# Run the browser step inside a scratch folder and short /tmp profile that shots()'s trap removes if killed.
+shotsrun() { # <lfd> <bin> <tmp> <prof> <mockup> <data> <run> <dir> <page...>
+  local lfd=$1 bin=$2 tmp=$3 prof=$4 m=$5 data=$6 run=$7 dir=$8 out=$3/new sm='' rc f n wd i names=() pages=("${@:9}")
   if ! mkdir -p "$out" "$prof"; then
     exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
   fi
@@ -486,7 +631,7 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <data> <run> <dir> <page...>
   # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotscount "$dir" start &&
+  ( { [ -z "$sm" ] || slot_mine; } && shotscount "$dir" start && : > "$out.started" &&
     shotsbrowse "$bin" "$out" "$prof" "$m" "${pages[0]}" "$data" "$run" "${pages[@]:1}" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
@@ -498,7 +643,14 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <data> <run> <dir> <page...>
   pg='' w=''
   # The browser returns 7 for missing rows or a readiness timeout, 8 for a script failure, 9 if it never started.
   local partial=0
-  if [ "$rc" = 7 ] || [ "$rc" = 9 ]; then shotscount "$dir" refund || echo 'shots: the failed run still counts' >&2; fi
+  if [ -e "$out.started" ]; then
+    if [ "$rc" = 7 ]; then
+      shotscount "$dir" refund || echo 'shots: the failed run still counts' >&2
+    elif [ "$rc" != 0 ] && [ "$rc" != 5 ] && [ "$rc" != 8 ] && { [ "$rc" = 9 ] || ! shotsfirstpic "$out"; }; then
+      shotscount "$dir" refund-free || echo 'shots: the failed run still counts' >&2
+    fi
+    rm -f "$out.started"
+  fi
   if [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
     partial=1
     rc=0
@@ -535,7 +687,7 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <data> <run> <dir> <page...>
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
 # order, then the page's), else 1 to 6. A partial run prints the paths it kept.
 shots() { # <mockup> <page[?address]>... [--data <snapshot>]
-  local m p data='' wt dir bin f lk lfd='' rc pg='' w='' tmp='' nb why run='' pages=() runs=()
+  local m p data='' wt dir bin f lk lfd='' rc pg='' w='' tmp='' prof='' nb why run='' pages=() runs=()
   if [ $# -ge 2 ] && [ "${@: -2:1}" = --data ]; then
     data=${@: -1}; set -- "${@:1:$#-2}"
   fi
@@ -588,10 +740,13 @@ shots() { # <mockup> <page[?address]>... [--data <snapshot>]
   fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-shots.XXXXXX") \
     || { exec {lfd}>&-; echo "shots: a temporary folder cannot be made; no pictures taken" >&2; return 1; }
-  # Remove the scratch folder and stop the browser group if killed (e.g. a card command timeout).
-  trap 'shotsend "$pg" "$w" "$tmp"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
-  rc=0; shotsrun "$lfd" "$bin" "$tmp" "$m" "$data" "$run" "$dir" "${pages[@]}" || rc=$?
-  shotsend "$pg" "$w" "$tmp"; trap - EXIT TERM INT HUP
+  # Keep Chromium's profile under /tmp regardless of TMPDIR so SingletonSocket stays within the Unix socket limit.
+  prof=$(mktemp -d /tmp/cs.XXXXXX) \
+    || { exec {lfd}>&-; rm -rf "$tmp"; echo "shots: a browser profile folder cannot be made under /tmp; no pictures taken" >&2; return 1; }
+  # Remove the scratch folders and stop the browser group if killed (e.g. a card command timeout).
+  trap 'shotsend "$pg" "$w" "$tmp" "$prof"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+  rc=0; shotsrun "$lfd" "$bin" "$tmp" "$prof" "$m" "$data" "$run" "$dir" "${pages[@]}" || rc=$?
+  shotsend "$pg" "$w" "$tmp" "$prof"; trap - EXIT TERM INT HUP
   return "$rc"
 }
 [ "${1-}" != shots ] || { . "$HERE/lib/slots.sh" || exit 1; shots "${@:2}"; exit; }

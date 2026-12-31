@@ -18,10 +18,11 @@ t_ssotskipledger() {
   local pid id ta=$ST/testactions reason
   pid=$(ssot_seed_dup) && [ -n "$pid" ] || fail "missing pairId"
   for reason in test@example.com "Separate formats" unchanged; do
+    local want=done; [ "$reason" != test@example.com ] || want=failed
     printf 'SKIP: %s | %s\n' "$pid" "$reason" > "$STUB/ta-last"
     id=$(loop testaction ssot-audit --model claude:m:low 2>&1) || fail "audit: $id"
-    # wait_until: the background runner writes the ledger before reporting completion.
-    wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json'" || fail "audit not done"
+    # wait_until: the background runner writes the ledger (or fails on 0 valid decisions) before completion.
+    wait_until "[ \"\$(tarec $id .state)\" = $want ]" "cat '$ta/$id.json'" || fail "audit did not end $want"
   done
   [ "$(wc -l < "$STUB/ta-args")" = 2 ] && jq -e '.modelSkipped' "$ta/$id.json" >/dev/null || fail "wrong judge count"
   jq -e --arg p "$pid" '.skippedLedger[$p].reason == "Separate formats"' "$ta/ssot/findings.json" >/dev/null || fail "wrong skip"
@@ -114,16 +115,16 @@ t_ssottruncated() {
   printf 'RETRY_WINDOW = 60\n' >> "$R/src/b.py"
   git -C "$R" add src && git -C "$R" commit -qm 'two groups' || fail "commit two groups"
   sha1=$(git -C "$R" rev-parse HEAD)
-  ssot_valid_block "$pid" > "$STUB/ta-last"
+  { ssot_valid_block "$pid"; echo; ssot_skip_reply "Intentional" | grep -v "$pid"; } > "$STUB/ta-last"
   id1=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id1 =~ ^[0-9a-f]{12}$ ]] || fail "scan1: $id1"
   # wait_until: background scan completion is reported via action record state.
   wait_until "[ \"\$(tarec $id1 .state)\" = done ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "scan1 not done"
   jq -e --arg s "$sha1" --arg p "$pid" '.watermarkSha == $s and any(.findings[]; .pairId == $p and .status == "Open")' "$ta/ssot/findings.json" > /dev/null \
     || fail "scan1 did not set watermark and persist Open finding: $(cat "$ta/ssot/findings.json")"
   # Second commit + truncated run (SSOT_MAX_GROUPS=1, SSOT_MAX_BATCHES=1) omitting the earlier finding.
-  printf '# bump\n' >> "$R/src/a.py"
-  git -C "$R" add src/a.py && git -C "$R" commit -qm 'bump commit' || fail "bump commit"
-  : > "$STUB/ta-last"
+  printf 'OTHER_LIMIT = 10\n' >> "$R/src/a.py"; printf 'OTHER_LIMIT = 20\n' >> "$R/src/b.py"
+  git -C "$R" add src && git -C "$R" commit -qm 'bump commit' || fail "bump commit"
+  ssot_skip_reply "Reviewed first group only" 1 > "$STUB/ta-last"
   id2=$(SSOT_MAX_GROUPS=1 SSOT_MAX_BATCHES=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
   # wait_until: background truncated scan completion is reported via action record state.
   wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "scan2 not done"
@@ -315,7 +316,7 @@ EOF
       {pairId: $p1, status: "Dismissed"}, {pairId: $pc, status: "Filed"},
       {pairId: $ov, status: "Verified"}, {pairId: $of, status: "Filed"}, {pairId: $ol, status: "Landed"}]}' \
     > "$ta/ssot/findings.json" || fail "seed store"
-  : > "$STUB/ta-last"
+  ssot_skip_reply "Reviewed" > "$STUB/ta-last"
   id=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "scan: $id"
   # wait_until: background judge session completion is reported via action record state.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "scan not done"

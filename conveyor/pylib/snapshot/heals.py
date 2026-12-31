@@ -419,7 +419,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         do = [{**x, "heal": healof(x)} for x in _open(ds)]
         dropped = harmends(kept, en)
         acts = os.path.join(f.st, "testactions")
-        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards"}
+        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency"}
         records = {action: [] for action in audits}
         if actions is None:
             actions = actrecords(acts)
@@ -427,11 +427,17 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
             action = record.get("action")
             if isinstance(action, str) and action in records:
                 records[action].append(record)
+        from . import suite, testmap
+        ps = suite.psnap(f, actions)
+        if isinstance(ps.get("running"), dict):
+            run = ps["running"]
+            ps = {**ps, "running": {**run, "hasText": testmap.hastext(acts, run.get("id"))}}
         return {"entries": o, "areas": _areas(o), "batched": {**dropped_batched, **_held(es)}, "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
                 "droppedTotal": dropped_total,
                 "droppedByReason": by_reason,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fix,
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f),
+                "patternScan": ps,
                 **{subdir: auditpart(acts, records[action], subdir) for action, subdir in audits.items()}}
     except JqError:
         return None
@@ -602,9 +608,10 @@ def fixpart(f):
     return {**r, "entries": es}
 
 
-AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "modelSkipped", "watermarkHeld", "reason")
+AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
 AUDIT_OPEN_CAP = 200
+AUDIT_CORR_VERDICTS = ("confirmed", "disputed", "unavailable")
 
 
 def _audit_cov(v):
@@ -621,17 +628,38 @@ def _audit_cov(v):
         "truncated": v.get("truncated") is True,
         "truncationReason": v["truncationReason"] if isinstance(v.get("truncationReason"), str) else None,
     }
-    for k in ("handledGroups", "batchCount"):
+    for k in ("handledGroups", "batchCount", "expectedPairs"):
         val = v.get(k)
         if type(val) is int and val >= 0:
             out[k] = val
     return out
 
 
+def _audit_corroboration(v):
+    """Project bounded corroboration fields from a finding, None when absent or invalid."""
+    if not isinstance(v, dict) or v.get("mode") != "skeptic" or v.get("verdict") not in AUDIT_CORR_VERDICTS:
+        return None
+    out = {
+        "mode": "skeptic",
+        "verdict": v["verdict"],
+        "by": v["by"][:240] if isinstance(v.get("by"), str) else "",
+        "note": v["note"][:400] if isinstance(v.get("note"), str) else "",
+    }
+    if v["verdict"] == "disputed":
+        if isinstance(v.get("counterLoc"), str) and v["counterLoc"]:
+            out["counterLoc"] = v["counterLoc"][:260]
+        if isinstance(v.get("counterQuote"), str) and v["counterQuote"]:
+            cq = v["counterQuote"]
+            out["counterQuote"] = cq[:1023] + "…" if len(cq) > 1024 else cq
+    return out
+
+
 def _audit_preview(item):
     """Limit the snapshot copy of each location and card, including standalone run cards."""
-    for obj, key, limit in ((item, "quote", 1024), (item.get("canonical"), "quote", 1024),
-                            (item.get("copy"), "quote", 1024), (item, "body", 3000), (item.get("card"), "body", 3000)):
+    for obj, key, limit in ((item, "quote", 1024),
+                            *((v, "quote", 1024) for v in item.values() if isinstance(v, dict)),
+                            (item.get("corroboration"), "counterQuote", 1024),
+                            (item, "body", 3000), (item.get("card"), "body", 3000)):
         if not isinstance(obj, dict):
             continue
         value = obj.get(key)
@@ -683,6 +711,16 @@ def _audit_card_numbers(recs):
     return card_ns
 
 
+def _repo_visibility(st):
+    """Read cached repository visibility from privacy-visibility.json; fail closed to 'public'."""
+    data = readjson(os.path.join(st, "privacy-visibility.json"))
+    if (isinstance(data, dict) and set(data.keys()) == {"repo", "visibility", "at"}
+            and isinstance(data.get("repo"), str) and isinstance(data.get("at"), str)
+            and data.get("visibility") == "private"):
+        return "private"
+    return "public"
+
+
 def auditpart(acts, recs, subdir):
     """Project one audit's findings and action records into the live snapshot."""
     folder = os.path.join(acts, subdir)
@@ -702,7 +740,13 @@ def auditpart(acts, recs, subdir):
             continue
         sid = x.get("scanId")
         cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) else None
-        item = {**x, "cardN": cn} if cn is not None else x
+        item = {**x, "cardN": cn} if cn is not None else dict(x)
+        if "corroboration" in x:
+            corr = _audit_corroboration(x.get("corroboration"))
+            if corr is None:
+                item.pop("corroboration", None)
+            else:
+                item["corroboration"] = corr
         st = x.get("status")
         if st == "Open":
             opened.append(item)
@@ -710,7 +754,18 @@ def auditpart(acts, recs, subdir):
             dismissed.append(item)
         elif st in AUDIT_FILED_STATES:
             filed.append(item)
-    out = {"run": None if raw_run is None else _audit_run(raw_run, folder), "coverage": cov}
+    store_u = store.get("unjudged")
+    run_u = raw_run.get("unjudged") if raw_run is not None else None
+    raw_u = store_u if isinstance(store_u, list) else (run_u if isinstance(run_u, list) else [])
+    unjudged = [dict(x) for x in raw_u if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
+    wh = (raw_run.get("watermarkHeld") is True if raw_run is not None and isinstance(raw_run.get("watermarkHeld"), bool)
+          else bool(unjudged))
+    ep = cov.get("expectedPairs") if isinstance(cov, dict) and type(cov.get("expectedPairs")) is int else None
+    dp = max(0, ep - len(unjudged)) if ep is not None else None
+    out = {"run": None if raw_run is None else _audit_run(raw_run, folder), "coverage": cov,
+           "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp}
+    if subdir == "security":
+        out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)

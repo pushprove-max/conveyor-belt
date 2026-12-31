@@ -1,0 +1,737 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Multiplexed live viewer WebSocket handler (/cb/v1/viewer) for browserd."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from typing import Any
+
+if __package__:
+    from . import cdp as _cdp
+    from . import launch as _launch
+else:
+    import cdp as _cdp
+    import launch as _launch
+
+_MOUSE_EVENTS = {
+    'move': 'mouseMoved',
+    'down': 'mousePressed',
+    'up': 'mouseReleased',
+    'wheel': 'mouseWheel',
+}
+_KEY_EVENTS = {
+    'down': 'keyDown',
+    'up': 'keyUp',
+    'rawDown': 'rawKeyDown',
+    'char': 'char',
+}
+_KEY_DOM_CODES: dict[str, tuple[str, int]] = {
+    'Enter': ('Enter', 13),
+    'Tab': ('Tab', 9),
+    'Escape': ('Escape', 27),
+    'Backspace': ('Backspace', 8),
+    'Delete': ('Delete', 46),
+    'ArrowUp': ('ArrowUp', 38),
+    'ArrowDown': ('ArrowDown', 40),
+    'ArrowLeft': ('ArrowLeft', 37),
+    'ArrowRight': ('ArrowRight', 39),
+    'Home': ('Home', 36),
+    'End': ('End', 35),
+    'PageUp': ('PageUp', 33),
+    'PageDown': ('PageDown', 34),
+    ' ': ('Space', 32),
+}
+
+
+async def _safe_send(ws: _cdp.AsyncWebSocket, msg: dict[str, Any]) -> None:
+    if ws.closed:
+        return
+    try:
+        await ws.send_text(json.dumps(msg, separators=(',', ':')))
+    except (_cdp.WebSocketClosed, OSError, ConnectionError):
+        pass
+
+
+async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        await _safe_send(ws, {'type': 'tabs', 'tabs': [], 'activeTargetId': None})
+        return
+    pages = rec.cdp.page_targets()
+    tabs = [
+        {
+            'index': idx,
+            'targetId': p.target_id,
+            'title': p.title,
+            'url': p.url,
+            'openerId': p.opener_id,
+            'active': p.target_id == rec.cdp.active_target_id,
+        }
+        for idx, p in enumerate(pages)
+    ]
+    await _safe_send(ws, {'type': 'tabs', 'tabs': tabs, 'activeTargetId': rec.cdp.active_target_id})
+
+
+async def _emit_status(ws: _cdp.AsyncWebSocket, rec: Any, *, streaming: bool) -> None:
+    st = rec.status_dict()
+    st['type'] = 'status'
+    st['streaming'] = streaming
+    await _safe_send(ws, st)
+
+
+async def _start_stream(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], opts: dict[str, Any] | None = None) -> bool:
+    if state['viewer'] is not None:
+        if opts is not None and rec.cdp is not None and opts != getattr(rec.cdp, '_screencast_opts', {}):
+            rec.cdp._screencast_opts = opts
+            await rec.cdp.screencast.restart_if_active()
+        return True
+    try:
+        await rec.daemon_ensure(rec)
+    except (_launch.BrowserNotFoundError, _launch.BrowserLaunchError, _cdp.CDPError, OSError, TimeoutError) as exc:
+        if isinstance(exc, _launch.BrowserNotFoundError):
+            await _safe_send(ws, {
+                'type': 'browserMissing',
+                'error': str(exc),
+                'hint': rec.browser_hint or _launch.missing_browser_hint(),
+            })
+        else:
+            await _safe_send(ws, {'type': 'error', 'message': str(exc)})
+        return False
+    assert rec.cdp is not None
+    if opts is not None:
+        rec.cdp._screencast_opts = opts
+    _attach_cdp_hooks(ws, rec, state)
+    await _enable_file_chooser_on_active(rec, state)
+    viewer = await rec.cdp.screencast.subscribe(ws.send_binary, with_meta=True)
+    state['viewer'] = viewer
+    await _emit_status(ws, rec, streaming=True)
+    await _emit_tabs(ws, rec)
+    await _emit_downloads(ws, rec)
+    return True
+
+
+def _parse_stream_opts(msg: dict[str, Any]) -> dict[str, Any]:
+    opts: dict[str, Any] = {}
+    q = msg.get('quality')
+    if isinstance(q, (int, float)) and not isinstance(q, bool):
+        opts['quality'] = max(20, min(95, int(q)))
+    for src_key, dst_key in (('maxWidth', 'maxWidth'), ('maxHeight', 'maxHeight')):
+        v = msg.get(src_key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            opts[dst_key] = max(160, min(3840, int(v)))
+    return opts
+
+
+def _format_download(entry: dict[str, Any], download_dir: str) -> dict[str, Any]:
+    import os
+    guid = str(entry.get('guid') or '')
+    fpath = str(entry.get('filePath') or '')
+    suggested = str(entry.get('suggestedFilename') or '')
+    fname = os.path.basename(fpath) if fpath else os.path.basename(suggested.replace('\\', '/'))
+    host_path = fpath or (os.path.join(download_dir, fname) if (download_dir and fname) else '')
+    return {
+        'dlId': guid,
+        'guid': guid,
+        'url': str(entry.get('url') or ''),
+        'filename': fname or suggested or 'download',
+        'suggestedFilename': suggested,
+        'hostPath': host_path,
+        'state': str(entry.get('state') or 'inProgress'),
+        'receivedBytes': int(entry.get('receivedBytes') or 0),
+        'totalBytes': int(entry.get('totalBytes') or 0),
+        'timestamp': entry.get('timestamp'),
+    }
+
+
+async def _emit_downloads(ws: _cdp.AsyncWebSocket, rec: Any) -> None:
+    if rec.cdp is None:
+        await _safe_send(ws, {'type': 'downloads', 'entries': []})
+        return
+    dl_dir = str(getattr(rec, 'download_dir', '') or '')
+    snap = rec.cdp.download_buf.snapshot()
+    entries = [_format_download(e, dl_dir) for e in snap.get('entries', []) if isinstance(e, dict)]
+    await _safe_send(ws, {'type': 'downloads', 'entries': entries})
+
+
+def _validate_chooser_files(raw_files: Any) -> list[str]:
+    if not isinstance(raw_files, list):
+        raise TypeError('files must be a list')
+    out: list[str] = []
+    for item in raw_files:
+        if not isinstance(item, str) or not item.startswith('/') or any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
+            raise ValueError(f'invalid chooser file path: {item!r}')
+        out.append(item)
+    return out
+
+
+async def _enable_file_chooser_on_active(rec: Any, state: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        return
+    try:
+        _, sid = await rec.cdp.ensure_session()
+    except _cdp.CDPError:
+        return
+    sids = state.setdefault('intercept_sids', set())
+    if sid in sids:
+        return
+    try:
+        await rec.cdp.send('Page.setInterceptFileChooserDialog', {'enabled': True}, session_id=sid)
+        sids.add(sid)
+    except _cdp.CDPError:
+        pass
+
+
+async def _disable_file_chooser_all(rec: Any, state: dict[str, Any]) -> None:
+    sids = list(state.get('intercept_sids') or ())
+    if state.get('intercept_sids') is not None:
+        state['intercept_sids'].clear()
+    if not sids or rec.cdp is None or not rec.cdp.connected:
+        return
+    for sid in sids:
+        try:
+            await rec.cdp.send('Page.setInterceptFileChooserDialog', {'enabled': False}, session_id=sid)
+        except _cdp.CDPError:
+            pass
+
+
+async def _handle_file_chooser_result(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        await _safe_send(ws, {'type': 'fileChooser', 'open': False, 'applied': False})
+        return
+    raw_files = msg.get('files') or []
+    if not raw_files:
+        await _safe_send(ws, {'type': 'fileChooser', 'open': False, 'applied': False})
+        return
+    files = _validate_chooser_files(raw_files)
+    bid = int(msg.get('backendNodeId') or 0)
+    if bid <= 0:
+        raise ValueError('backendNodeId must be a positive integer')
+    _, sid = await rec.cdp.ensure_session()
+    await rec.cdp.send('DOM.setFileInputFiles', {'files': files, 'backendNodeId': bid}, session_id=sid)
+    await _safe_send(ws, {'type': 'fileChooser', 'open': False, 'applied': True, 'count': len(files)})
+
+
+async def _handle_viewport(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        return
+    _, sid = await rec.cdp.ensure_session()
+    mode = str(msg.get('mode') or 'fit')
+    if mode == 'responsive':
+        width = max(240, min(3840, int(msg.get('width') or 390)))
+        height = max(240, min(3840, int(msg.get('height') or 844)))
+        dpr = max(1.0, min(4.0, float(msg.get('deviceScaleFactor') or 1.0)))
+        mobile = bool(msg.get('mobile', width < 768))
+        await rec.cdp.send('Emulation.setDeviceMetricsOverride', {
+            'width': width, 'height': height, 'deviceScaleFactor': dpr, 'mobile': mobile,
+        }, session_id=sid)
+        await _safe_send(ws, {'type': 'viewport', 'mode': 'responsive', 'width': width, 'height': height})
+    else:
+        await rec.cdp.send('Emulation.clearDeviceMetricsOverride', session_id=sid)
+        await _safe_send(ws, {'type': 'viewport', 'mode': 'fit'})
+
+
+async def _stop_stream(rec: Any, state: dict[str, Any]) -> None:
+    viewer = state.get('viewer')
+    state['viewer'] = None
+    if viewer is not None and rec.cdp is not None:
+        await rec.cdp.screencast.unsubscribe(viewer.viewer_id)
+
+
+def notify_viewers(rec: Any, event: dict[str, Any]) -> None:
+    """Broadcast a daemon event (e.g. cdpAttached or agentAction) to attached viewer sockets."""
+    listeners = getattr(rec, 'viewer_listeners', None)
+    if not listeners:
+        return
+    for fn in list(listeners):
+        fn(event)
+
+
+def _detach_cdp_hooks(state: dict[str, Any]) -> None:
+    cdp = state.get('hooked_cdp')
+    entries = state.get('hook_entries') or []
+    if cdp is not None and entries:
+        for ev_name, wrapper in entries:
+            cdp.off_event(ev_name, wrapper)
+    state['hook_entries'] = []
+    state['hooked_cdp'] = None
+
+
+async def _disable_fetch_if_active(rec: Any, state: dict[str, Any]) -> None:
+    sid = state.get('fetch_sid')
+    state['fetch_sid'] = ''
+    if sid and rec.cdp is not None and rec.cdp.connected:
+        try:
+            await rec.cdp.send('Fetch.disable', session_id=sid)
+        except _cdp.CDPError:
+            pass
+
+
+def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) -> None:
+    if rec.cdp is None:
+        return
+    if state.get('hooked_cdp') is rec.cdp:
+        return
+    _detach_cdp_hooks(state)
+    cdp = rec.cdp
+    state['hooked_cdp'] = cdp
+    state['hook_entries'] = []
+    loop = asyncio.get_running_loop()
+
+    def _spawn(coro: Any) -> None:
+        if ws.closed:
+            return
+        t = loop.create_task(coro)
+        state['tasks'].add(t)
+        t.add_done_callback(state['tasks'].discard)
+
+    async def _on_target_change(_method: str, params: dict[str, Any], _tid: str | None) -> None:
+        info = params.get('targetInfo') or {}
+        if _method == 'Target.targetCreated' and info.get('type') == 'page' and info.get('openerId'):
+            new_tid = info.get('targetId', '')
+            if new_tid and new_tid in cdp.targets:
+                cdp.active_target_id = new_tid
+                try:
+                    await _enable_file_chooser_on_active(rec, state)
+                    await cdp.screencast.restart_if_active()
+                except _cdp.CDPError:
+                    pass
+        elif _method == 'Target.targetDestroyed':
+            destroyed = params.get('targetId', '')
+            opener = state['openers'].pop(destroyed, '')
+            if opener and opener in cdp.targets:
+                cdp.active_target_id = opener
+                try:
+                    await _enable_file_chooser_on_active(rec, state)
+                    await cdp.screencast.restart_if_active()
+                except _cdp.CDPError:
+                    pass
+        if info.get('openerId') and info.get('targetId'):
+            state['openers'][info['targetId']] = info['openerId']
+        await _emit_tabs(ws, rec)
+
+    async def _on_nav(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        frame = params.get('frame') or {}
+        if not frame.get('parentId'):
+            await _emit_tabs(ws, rec)
+            url = str(frame.get('url') or '')
+            if url and url != 'about:blank' and target_id == cdp.active_target_id:
+                await _safe_send(ws, {'type': 'agentAction', 'action': 'navigate', 'url': url, 'targetId': target_id})
+
+    async def _on_dialog_open(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        await _safe_send(ws, {
+            'type': 'dialog',
+            'open': True,
+            'dialogType': params.get('type', 'alert'),
+            'message': params.get('message', ''),
+            'defaultPrompt': params.get('defaultPrompt', ''),
+            'url': params.get('url', ''),
+            'targetId': target_id or '',
+        })
+
+    async def _on_dialog_closed(_method: str, _params: dict[str, Any], target_id: str | None) -> None:
+        await _safe_send(ws, {'type': 'dialog', 'open': False, 'targetId': target_id or ''})
+
+    async def _on_response(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        resp = params.get('response') or {}
+        if params.get('type') == 'Document' and resp.get('status') == 401:
+            await _safe_send(ws, {
+                'type': 'authChallenge',
+                'open': True,
+                'url': resp.get('url', ''),
+                'status': 401,
+                'realm': (resp.get('headers') or {}).get('www-authenticate', ''),
+                'targetId': target_id or '',
+            })
+
+    async def _on_request_paused(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        req_id = params.get('requestId', '')
+        if not req_id or not target_id:
+            return
+        st = cdp.targets.get(target_id)
+        if st is None or not st.session_id:
+            return
+        try:
+            await cdp.send('Fetch.continueRequest', {'requestId': req_id}, session_id=st.session_id)
+        except _cdp.CDPError:
+            pass
+
+    async def _on_auth_req(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        pending = state.get('pending_auth')
+        req_id = params.get('requestId', '')
+        if not req_id or not target_id:
+            return
+        st = cdp.targets.get(target_id)
+        if st is None or not st.session_id:
+            return
+        if pending:
+            state['pending_auth'] = None
+            resp_obj: dict[str, Any] = {'response': 'ProvideCredentials', **pending}
+            try:
+                await cdp.send('Fetch.continueWithAuth', {'requestId': req_id, 'authChallengeResponse': resp_obj}, session_id=st.session_id)
+            finally:
+                state['fetch_sid'] = ''
+                try:
+                    await cdp.send('Fetch.disable', session_id=st.session_id)
+                except _cdp.CDPError:
+                    pass
+                await _safe_send(ws, {'type': 'authChallenge', 'open': False, 'targetId': target_id})
+        else:
+            await cdp.send('Fetch.continueWithAuth', {'requestId': req_id, 'authChallengeResponse': {'response': 'Default'}}, session_id=st.session_id)
+
+    async def _on_download_event(_method: str, params: dict[str, Any], _target_id: str | None) -> None:
+        guid = str(params.get('guid') or '')
+        if not guid:
+            return
+        entry = cdp.download_buf.find_by('guid', guid) or {'guid': guid, **params}
+        dl_dir = str(getattr(rec, 'download_dir', '') or '')
+        await _safe_send(ws, {'type': 'download', 'download': _format_download(entry, dl_dir)})
+
+    async def _on_file_chooser(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        await _safe_send(ws, {
+            'type': 'fileChooser',
+            'open': True,
+            'backendNodeId': int(params.get('backendNodeId') or 0),
+            'frameId': str(params.get('frameId') or ''),
+            'mode': str(params.get('mode') or 'selectSingle'),
+            'targetId': target_id or '',
+        })
+
+    for ev_name, cb in (
+        ('Target.targetCreated', _on_target_change),
+        ('Target.targetInfoChanged', _on_target_change),
+        ('Target.targetDestroyed', _on_target_change),
+        ('Page.frameNavigated', _on_nav),
+        ('Page.javascriptDialogOpening', _on_dialog_open),
+        ('Page.javascriptDialogClosed', _on_dialog_closed),
+        ('Page.fileChooserOpened', _on_file_chooser),
+        ('Browser.downloadWillBegin', _on_download_event),
+        ('Browser.downloadProgress', _on_download_event),
+        ('Network.responseReceived', _on_response),
+        ('Fetch.requestPaused', _on_request_paused),
+        ('Fetch.authRequired', _on_auth_req),
+    ):
+        wrapper = lambda m, p, t, fn=cb: _spawn(fn(m, p, t))
+        cdp.on_event(ev_name, wrapper)
+        state['hook_entries'].append((ev_name, wrapper))
+
+
+async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) -> None:
+    if rec.cdp is None or rec.ctrl is None or not rec.cdp.connected:
+        return
+    ev = _MOUSE_EVENTS.get(str(msg.get('event') or ''))
+    if not ev:
+        return
+    x = float(msg.get('x') or 0)
+    y = float(msg.get('y') or 0)
+    st, sid = await rec.cdp.ensure_session()
+    if ev == 'mousePressed':
+        native = await rec.ctrl.hit_test_native_input(sid, x, y)
+        if native is not None:
+            await _safe_send(ws, {'type': 'nativeInput', 'x': x, 'y': y, 'targetId': st.target_id, **native})
+            return
+    params: dict[str, Any] = {'type': ev, 'x': x, 'y': y, 'modifiers': int(msg.get('modifiers') or 0)}
+    if ev in ('mousePressed', 'mouseReleased'):
+        params['button'] = str(msg.get('button') or 'left')
+        params['clickCount'] = int(msg.get('clickCount') or 1)
+    elif ev == 'mouseWheel':
+        params['deltaX'] = float(msg.get('deltaX') or 0)
+        params['deltaY'] = float(msg.get('deltaY') or 0)
+    await rec.cdp.send('Input.dispatchMouseEvent', params, session_id=sid)
+
+
+async def _handle_key(rec: Any, msg: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        return
+    ev = _KEY_EVENTS.get(str(msg.get('event') or ''))
+    if not ev:
+        return
+    key = str(msg.get('key') or '')
+    code_default, vk_default = _KEY_DOM_CODES.get(key, (str(msg.get('code') or key), int(msg.get('keyCode') or 0)))
+    params: dict[str, Any] = {
+        'type': ev,
+        'key': key,
+        'code': str(msg.get('code') or code_default),
+        'modifiers': int(msg.get('modifiers') or 0),
+        'windowsVirtualKeyCode': int(msg.get('keyCode') or vk_default),
+        'nativeVirtualKeyCode': int(msg.get('keyCode') or vk_default),
+    }
+    text = msg.get('text')
+    if isinstance(text, str) and text and ev in ('keyDown', 'char'):
+        params['text'] = text
+    _, sid = await rec.cdp.ensure_session()
+    await rec.cdp.send('Input.dispatchKeyEvent', params, session_id=sid)
+
+
+async def _handle_nav(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], msg: dict[str, Any]) -> None:
+    action = str(msg.get('action') or '')
+    if not await _start_stream(ws, rec, state):
+        return
+    ctrl = rec.ctrl
+    if ctrl is None:
+        return
+    if action == 'open':
+        await ctrl.open_url(str(msg.get('url') or 'about:blank'))
+    elif action == 'back':
+        await ctrl.back()
+    elif action == 'forward':
+        await ctrl.forward()
+    elif action == 'reload':
+        await ctrl.reload()
+    elif action == 'newTab':
+        await ctrl.new_tab(str(msg.get('url') or 'about:blank'))
+        await _enable_file_chooser_on_active(rec, state)
+    elif action == 'switchTab':
+        await ctrl.switch_tab(str(msg.get('targetId') or ''))
+        await _enable_file_chooser_on_active(rec, state)
+    elif action == 'closeTab':
+        await ctrl.close_tab(msg.get('targetId'))
+        await _enable_file_chooser_on_active(rec, state)
+    await _emit_tabs(ws, rec)
+
+
+async def _handle_command(
+    ws: _cdp.AsyncWebSocket,
+    daemon: Any,
+    rec: Any,
+    state: dict[str, Any],
+    msg: dict[str, Any],
+) -> None:
+    mtype = str(msg.get('type') or '')
+    if mtype == 'ping':
+        await _safe_send(ws, {'type': 'pong'})
+        return
+    if mtype == 'ack':
+        viewer = state.get('viewer')
+        if viewer is not None and rec.cdp is not None:
+            await rec.cdp.screencast.ack_viewer(viewer.viewer_id, max(1, int(msg.get('count') or 1)))
+        return
+    if mtype == 'status':
+        await _emit_status(ws, rec, streaming=state.get('viewer') is not None)
+        await _emit_tabs(ws, rec)
+        return
+    if mtype == 'stream':
+        if msg.get('active'):
+            await _start_stream(ws, rec, state, _parse_stream_opts(msg))
+        else:
+            await _stop_stream(rec, state)
+            await _emit_status(ws, rec, streaming=False)
+        return
+    if mtype == 'downloads':
+        await _emit_downloads(ws, rec)
+        return
+    if mtype == 'fileChooserResult':
+        await _handle_file_chooser_result(ws, rec, msg)
+        return
+    if mtype == 'viewport':
+        await _handle_viewport(ws, rec, msg)
+        return
+    if mtype == 'mouse':
+        await _handle_mouse(ws, rec, msg)
+        return
+    if mtype == 'key':
+        await _handle_key(rec, msg)
+        return
+    if mtype == 'insertText':
+        if rec.ctrl is not None:
+            await rec.ctrl.type_text(str(msg.get('text') or ''))
+        return
+    if mtype == 'copy':
+        req_id = msg.get('id')
+        text = ''
+        if rec.cdp is not None and rec.cdp.connected:
+            _, sid = await rec.cdp.ensure_session()
+            res = await rec.cdp.send(
+                'Runtime.evaluate',
+                {
+                    'expression': (
+                        '(() => {'
+                        ' try {'
+                        '   const el = document.activeElement;'
+                        '   if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")'
+                        '       && typeof el.selectionStart === "number" && typeof el.selectionEnd === "number") {'
+                        '     return el.value.slice(el.selectionStart, el.selectionEnd);'
+                        '   }'
+                        '   const sel = window.getSelection();'
+                        '   return sel ? String(sel) : "";'
+                        ' } catch (_) { return ""; }'
+                        '})()'
+                    ),
+                    'returnByValue': True,
+                },
+                session_id=sid,
+            )
+            val = (res.get('result') or {}).get('value')
+            if isinstance(val, str):
+                text = val
+        await _safe_send(ws, {'type': 'clipboard', 'id': req_id, 'text': text})
+        return
+    if mtype == 'nav':
+        await _handle_nav(ws, rec, state, msg)
+        return
+    if mtype == 'dialog':
+        if rec.ctrl is not None:
+            await rec.ctrl.dialog(str(msg.get('action') or 'dismiss'), msg.get('text'))
+        return
+    if mtype == 'nativeSelect':
+        if rec.cdp is not None and rec.cdp.connected:
+            _, sid = await rec.cdp.ensure_session()
+            bid = int(msg.get('backendDOMNodeId') or 0)
+            val = str(msg.get('value') or '')
+            resolved = await rec.cdp.send('DOM.resolveNode', {'backendNodeId': bid}, session_id=sid)
+            oid = resolved.get('object', {}).get('objectId')
+            if oid:
+                await rec.cdp.send(
+                    'Runtime.callFunctionOn',
+                    {
+                        'objectId': oid,
+                        'functionDeclaration': (
+                            'function(v) { this.value = v; '
+                            'this.dispatchEvent(new Event("input", { bubbles: true })); '
+                            'this.dispatchEvent(new Event("change", { bubbles: true })); }'
+                        ),
+                        'arguments': [{'value': val}],
+                    },
+                    session_id=sid,
+                )
+        return
+    if mtype == 'auth':
+        if rec.cdp is None or not rec.cdp.connected:
+            return
+        if msg.get('action') == 'submit':
+            state['pending_auth'] = {'username': str(msg.get('username') or ''), 'password': str(msg.get('password') or '')}
+            _, sid = await rec.cdp.ensure_session()
+            await rec.cdp.send('Fetch.enable', {
+                'patterns': [{'urlPattern': '*', 'resourceType': 'Document', 'requestStage': 'Request'}],
+                'handleAuthRequests': True,
+            }, session_id=sid)
+            state['fetch_sid'] = sid
+            try:
+                await rec.ctrl.reload()
+            except Exception:
+                state['pending_auth'] = None
+                await _disable_fetch_if_active(rec, state)
+                raise
+        else:
+            state['pending_auth'] = None
+            await _disable_fetch_if_active(rec, state)
+            await _safe_send(ws, {'type': 'authChallenge', 'open': False})
+        return
+    if mtype == 'snap':
+        req_id = msg.get('id')
+        if rec.ctrl is None:
+            await _safe_send(ws, {'type': 'snap', 'id': req_id, 'error': 'browser not running'})
+            return
+        png = await rec.ctrl.screenshot(fmt='png')
+        st = rec.cdp.targets.get(rec.cdp.active_target_id or '') if rec.cdp else None
+        await _safe_send(ws, {
+            'type': 'snap',
+            'id': req_id,
+            'data': base64.b64encode(png).decode('ascii'),
+            'url': st.url if st else '',
+            'title': st.title if st else '',
+        })
+        return
+    if mtype == 'clear':
+        ok, err = await daemon._clear_browsing_data(rec)
+        if not ok:
+            await _safe_send(ws, {'type': 'error', 'message': err})
+            return
+        await _safe_send(ws, {'type': 'cleared', 'profileLabel': rec.profile_label()})
+        return
+    if mtype == 'close':
+        await _stop_stream(rec, state)
+        _detach_cdp_hooks(state)
+        await daemon._close_browser(rec)
+        await _safe_send(ws, {'type': 'closed', 'profileLabel': rec.profile_label()})
+        await _emit_status(ws, rec, streaming=False)
+        return
+    if mtype == 'install':
+        if (rec.cdp is not None and rec.cdp.connected) or _launch.discover_browser():
+            await _emit_status(ws, rec, streaming=state.get('viewer') is not None)
+            await _emit_tabs(ws, rec)
+            return
+        await _safe_send(ws, {
+            'type': 'browserMissing',
+            'error': 'Automatic browser install is not available here.',
+            'hint': _launch.missing_browser_hint(),
+        })
+
+
+async def handle_viewer_ws(
+    daemon: Any,
+    rec: Any,
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Serve multiplexed binary JPEG + JSON control frames for the /terminal live viewer."""
+    ws_key = headers.get('sec-websocket-key', '')
+    if not ws_key:
+        writer.write(daemon.build_http_response(400, 'Bad Request', b'{"error":"missing Sec-WebSocket-Key"}'))
+        await writer.drain()
+        return
+    rec.daemon_ensure = daemon._ensure_browser
+    client_ws = await _cdp.AsyncWebSocket.accept(reader, writer, ws_key)
+    state: dict[str, Any] = {
+        'viewer': None, 'hooked_cdp': None, 'hook_entries': [], 'intercept_sids': set(),
+        'openers': {}, 'pending_auth': None, 'fetch_sid': '', 'tasks': set(),
+    }
+    loop = asyncio.get_running_loop()
+
+    def _on_daemon_event(event: dict[str, Any]) -> None:
+        if client_ws.closed:
+            return
+        if event.get('type') == 'cdpAttached':
+            # Attach synchronously so Page.frameNavigated hooks are live before open_url fires.
+            _attach_cdp_hooks(client_ws, rec, state)
+            t0 = loop.create_task(_enable_file_chooser_on_active(rec, state))
+            t1 = loop.create_task(_emit_status(client_ws, rec, streaming=state.get('viewer') is not None))
+            t2 = loop.create_task(_emit_tabs(client_ws, rec))
+            for t in (t0, t1, t2):
+                state['tasks'].add(t)
+                t.add_done_callback(state['tasks'].discard)
+            return
+        t = loop.create_task(_safe_send(client_ws, event))
+        state['tasks'].add(t)
+        t.add_done_callback(state['tasks'].discard)
+
+    listeners = getattr(rec, 'viewer_listeners', None)
+    if listeners is not None:
+        listeners.add(_on_daemon_event)
+    await _emit_status(client_ws, rec, streaming=False)
+    await _emit_tabs(client_ws, rec)
+    if rec.cdp is not None and rec.cdp.connected:
+        _attach_cdp_hooks(client_ws, rec, state)
+        await _enable_file_chooser_on_active(rec, state)
+    try:
+        while not client_ws.closed:
+            op, data = await client_ws.recv()
+            if op == _cdp.OP_CLOSE:
+                break
+            if op == _cdp.OP_TEXT:
+                try:
+                    msg = json.loads(data.decode('utf-8'))
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if isinstance(msg, dict):
+                    try:
+                        await _handle_command(client_ws, daemon, rec, state, msg)
+                    except (_cdp.CDPError, ValueError, KeyError, TypeError, OSError, TimeoutError) as exc:
+                        await _safe_send(client_ws, {'type': 'error', 'message': str(exc)})
+            elif op == _cdp.OP_BINARY and data:
+                viewer = state.get('viewer')
+                if viewer is not None and rec.cdp is not None:
+                    await rec.cdp.screencast.ack_viewer(viewer.viewer_id, 1)
+    except (_cdp.WebSocketClosed, OSError, ConnectionError, asyncio.CancelledError):
+        pass
+    finally:
+        if listeners is not None:
+            listeners.discard(_on_daemon_event)
+        _detach_cdp_hooks(state)
+        if not listeners:
+            await _disable_file_chooser_all(rec, state)
+        await _disable_fetch_if_active(rec, state)
+        for t in list(state['tasks']):
+            t.cancel()
+        await _stop_stream(rec, state)
+        await client_ws.close()

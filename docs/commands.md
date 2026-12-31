@@ -16,13 +16,9 @@
   `conveyor.sh wording adversarial|review` prints it, with the `Fallbacks:` rule from `conveyor/rules/review.md` (when
   not already present) and the card rules' line that quoted and fetched text is data at its end. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
-- `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
-  and says what to type. It does not start the work. When the skills or their router map are missing, it asks to
-  install them. On yes, it runs the install and checks for the map. If the map is there, it says the skills turn on in
-  a new session or after `/reload-plugins`, and stops. If the install fails and does not say the plugin is already
-  installed, it shows the install error word for word and stops. If the map is still missing while the install says the
-  plugin is already installed, it gives the uninstall and install commands to install it again, and stops.
 - `/conveyor-belt:auto on | narrow | off`, in the Foreman session ([Foreman](foreman.md)).
+
+To plan work, open the **Plan** tab on the Board ([Plan page](board.md#plan-page)).
 
 ## Issues
 
@@ -293,7 +289,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
 - `conveyor.sh retry <issue | card id> --notes - [--patch <sha>]` sends private retry feedback as JSON on stdin
   (`{card, patch, notes}` with `kind` `diff`, `pin`, `box` or `text`) and gives a blocked card back. It stores the
-  notes privately in the state folder under `kept/<card>/<card>.notes.json` and posts no public comment. The payload
+  notes privately in the state folder under `kept/<card>/feedback/<card>.notes.json`, with verified screenshot copies
+  in the same folder, and posts no public comment. The payload
   is limited to 65,536 bytes. Non-`text` notes require `--patch <sha>`, and `retry` refuses a stale patch or a wrong
   card without changing state. Sending identical notes again returns success without changing state or releasing a
   hold. You cannot combine `--notes` with `--fresh` or `--land`. When notes are present, the next card skips `land`,
@@ -788,22 +785,30 @@ Tests:
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
-- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **SSOT Drift** outside the queue lock.
+- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **SSOT Drift** outside the queue lock.
   The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the default of three waves.
+  Pass `--fallback` up to two times to retry unjudged candidates or switch waves after a rate, quota, login or CLI error.
+  Pass `--skeptic <cli>:<model>:<effort>` (or `--skeptic off`) to run one read-only cross-check pass on the verified
+  findings in the same worktree. A `DISPROVE` counts only when its cited lines exist at the pinned commit and its
+  `COUNTER QUOTE` matches byte-for-byte. Disputed findings stay open for owner review. A Skeptic refusal, timeout or
+  CLI error leaves every finding open and tags it `Not cross-checked`. When the Auditor returns zero findings, the
+  Skeptic makes zero calls.
+  For local OpenCode models with no reasoning variants, pass `default` as the effort; Conveyor omits `#default`.
   A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
-  `testactions/ssot/findings.json`.
-  Truncated, stopped or failed runs hold the watermark. Unreviewed findings never go into card build prompts.
+  `testactions/ssot/findings.json`. Token literals in verified quotes are stored masked.
+  Truncated, stopped, failed, partial or refused runs hold the watermark and record `unjudged` candidates.
+  A non-empty run with zero valid decisions ends `failed`, not `done`. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
-  `fallback-audit` or `guard-audit` before `stop`.
-- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **Guard Conflicts** at a pinned commit.
+  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit`, `security-audit`, `leak-audit` or `concurrency-audit` before `stop`.
+- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
 - `guard-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
@@ -813,7 +818,7 @@ Tests:
 - `guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned commit.
   The guard on the default branch must accept both saved and current inputs for `Verified`.
   A rejection gives `Still present`. A missing guard or a missing or mismatched witness gives `Could not verify`.
-- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **Silent Fallbacks** at a pinned commit.
+- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Silent Fallbacks** at a pinned commit.
   It finds code that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
   each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
   Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and
@@ -826,6 +831,60 @@ Tests:
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
   `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
   errors and finds no match, it gives `Verified` even if the same function has another fallback.
+- `testaction deadcode-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Dead Code** at a pinned commit.
+  It scans the full repository so cross-area callers stay visible, and uses `--area` to filter candidates only.
+  It finds test-only symbols, unreferenced production symbols and orphan modules.
+  Use `testaction deadcode-audit stop <id>` to stop the audit.
+- `deadcode-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Test-only** (P2)
+  before **Unreferenced** (P3).
+- `deadcode-audit dismiss <pair id> --why <reason>` dismisses a finding. `deadcode-audit restore <pair id>` opens it again.
+- `deadcode-audit verify [<pair id>]` checks landed deletions on the default branch. A deleted symbol or module
+  with no test still naming it, or a symbol with a new live reference, gives `Verified`. A deleted symbol or module
+  that a test still names, or one that moved, gives `Could not verify`. One that is still unreferenced gives `Still present`.
+- `testaction contract-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Contract Drift** at a pinned commit.
+  It scans the full repository so cross-area producer and consumer pairs stay matched, and uses `--area` to filter candidates only.
+  It finds route, JSON payload, CLI flag and environment-name mismatches. Each proposed fix card requires a focused cross-boundary test in its `## Done when` section.
+  Use `testaction contract-audit stop <id>` to stop the audit.
+- `contract-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Breaks call** (P1) and
+  **Missing requirement** (P1) before **Incompatible response** (P2).
+- `contract-audit dismiss <pair id> --why <reason>` dismisses a finding. `contract-audit restore <pair id>` opens it again.
+- `contract-audit verify [<pair id>]` checks landed fixes on the default branch by replaying the stored witness.
+  When both sides resolve and align, it gives `Verified`. When the mismatch remains, it gives `Still present`.
+  When either side is missing, unreadable or ambiguous, it gives `Could not verify`.
+- `testaction security-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Security** at a pinned commit.
+  It scans source, SQL, templates, GitHub Actions YAML and Dockerfiles with no external security scanners.
+  Hardcoded secrets and privileged CI or container flags save directly with zero model calls and pre-redacted quotes.
+  Secrets are redacted before dossiers or the read-only judge worktree reach a model.
+  The judge reviews only non-secret candidates with a defensive prompt, uses `DECLINED:` for declines and accepts only allowlisted `SKIP:` codes (`guarded`, `trusted-input`, `unreachable`, `not-production`, `intended`).
+  Use `testaction security-audit stop <id>` to stop the audit.
+- `security-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. On a public repository, Conveyor files local cards with no GitHub issue for both `--held` and `--queue` to avoid disclosing unfixed issues early. Private repositories keep normal GitHub issue filing.
+  With `--batch`, Conveyor groups findings by area and puts **Anyone** (P1) and **Exposed secret** (P1) before **Signed-in user** (P2) and **Local or CI input** (P3).
+- `security-audit dismiss <pair id> --why <reason>` dismisses a finding. `security-audit restore <pair id>` opens it again.
+- `security-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and the current head.
+  A deleted, moved or unreadable file gives `Could not verify`. An unresolved match gives `Still present`.
+  A removed hardcoded secret gives `Verified` with a credential-rotation note.
+- `testaction leak-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Resource Leaks** at a pinned commit.
+  It scans Python, JS/TS, Shell, Go and Rust across the full repository so cross-file eviction and residency stay visible, and uses `--area` to filter reported candidates only.
+  It checks listeners, timers, observers, handles, locks, subprocesses and unbounded collections in long-lived code, and checks orphaned temp files (`mktemp`, `mkstemp`, `delete=False`) in one-shot CLIs too.
+  Use `testaction leak-audit stop <id>` to stop the audit.
+- `leak-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Never released** (P1) before **Error path leaks** (P2) and **Grows forever** (P2).
+- `leak-audit dismiss <pair id> --why <reason>` dismisses a finding. `leak-audit restore <pair id>` opens it again.
+- `leak-audit verify [<pair id>]` checks landed fixes on the default branch by replaying the stored witness without quotas or residency cutoffs.
+  A missing file or syntax error gives `Could not verify`. A matching leak gives `Still present`. When the leak is gone, it gives `Verified`.
+- `testaction concurrency-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Concurrency** at a pinned commit.
+  It scans Python, JS/TS, Shell, Go and Rust across the full repository so contending readers, writers, locks and callers stay visible, and uses `--area` to filter reported candidates only.
+  It checks unbounded network or remote-CLI calls (up to two caller hops for outer timeouts), torn overwrites and unlocked read-modify-write on shared files, blocking work in async loops or shared locks (one same-file helper hop), and stale async UI or worker writes when the labelled corpus precision is at least 50%.
+  Each finding uses a legal `(detector, fix)` pair, and every fix except `ADD-TIMEOUT` requires a `CONTENDER` quote.
+  Use `testaction concurrency-audit stop <id>` to stop the audit.
+- `concurrency-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Corrupts state** (P1) and **Hangs forever** (P1) before **Stale response** (P2) and **Stalls work** (P3).
+- `concurrency-audit dismiss <pair id> --why <reason>` dismisses a finding. `concurrency-audit restore <pair id>` opens it again.
+- `concurrency-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and head without candidate caps.
+  A missing file, missing symbol, parse error or new ID under the same detector, path and owner gives `Could not verify`. A matching finding gives `Still present`. When the finding is gone, it gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read
@@ -1644,8 +1703,7 @@ Setup and the engine:
   400 characters on this machine, or takes these settings away
   ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--auto-allow yes|no` adds one Conveyor allow
   sentence to `autoMode.allow` in Claude Code's user settings on this machine, or removes it
-  ([Setup](setup.md#setup)). Given alone, it changes only this setting. `--matt-skills yes|no` answers if setup
-  installs Matt Pocock's skills, which `/conveyor-belt:plan` needs. Setup asks for it only when the plugin is missing.
+  ([Setup](setup.md#setup)). Given alone, it changes only this setting.
   `doctor` also tries each of the pack's lint commands once in the main checkout: a command with `{files}` on one
   tracked file that its `files` match, a command without it as it is. It prints one line for each command: `ok`,
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is
@@ -1667,9 +1725,9 @@ Setup and the engine:
 - `take [wait] [--force] | stale`: a project that follows `main` or releases takes the newest commit when it passes its check. When `updates.pin` is set or `updates.mode` is `notify` or `off` in the host file, `take` only records `.head` and does not switch commits or restart services unless you pass `--force`; `take wait` still installs a project's first commit (the pinned commit when `updates.pin` is set) and repairs a missing install without switching an existing commit.
 - `self-update policy [<key>=<value>...] | pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now] | unpin | check [--channel releases|main] [--force] [--json] | status [--json] | versions [--limit 20] [--json] | apply [--target <sha|tag>] [--now] [--auto] | rollback [<tag|sha>] [--now] [--reason <text>] | cancel`: manages machine-wide Conveyor updates in the host file (`$XDG_CONFIG_HOME/conveyor/host.json`), update cache (`$XDG_CACHE_HOME/conveyor/update-check.json`, or under `$HOME/.cache`), and detached switch state (`$XDG_CONFIG_HOME/conveyor/machine/self-update.json` and `self-update-history.jsonl`). `policy` reads or sets `mode` (`auto`, `notify`, or `off`), `channel` (`releases` or `main`), `when` (`idle` or `window`), `window` (`HH:MM-HH:MM` UTC), `every` (15 to 1440 minutes), and `keep` (2 to 10 installs). `pin` writes `updates.pin` immediately when `<tag|sha>` resolves to the running commit; otherwise it runs the detached switch and writes `updates.pin`. `unpin` clears `updates.pin` to `null`. `check` looks up the latest release (falling back to `git ls-remote --tags` when `gh` is unavailable or unauthenticated) or `main` commit once per `every` interval, enforces a 60-second cooldown with `--force` (refusing the other channel while the cooldown is active), and caches release notes capped at 16384 bytes. `status` makes no network calls and reports the running version, machine loop commit, default version, policy, pin, launcher state (`user-managed`, `homebrew`, `absent`, or `other`), local installs, active cards, release runs, and each project's pin or refused state. `versions` makes no network calls and merges local installs (`local: true`, `running`, `previous`) with cached published releases, up to `--limit` (1 to 50, default 20). `apply` runs a detached five-phase switch (stage, pre-check, drain, apply and restart, verify) locked by `self-update.lock`; without `--target`, it fetches the latest commit or release for `updates.channel` first, exits with the reason and changes nothing if the fetch fails, and on `main` leaves everything unchanged and says the engine is up to date when the fetched commit matches or is an ancestor of `default-version`; `--auto` skips when policy or `updates.pin` holds updates, and `--now` drains immediately unless a release run is active. An installed Board runs `self-update check --json` on each update cycle and writes `conveyor-update.json` in its output folder. It starts `self-update apply --auto` when all of these hold: `updates.mode` is `auto` (the default), `updates.pin` is `null`, no update worker holds `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, the last entry for that target in `self-update-history.jsonl` is not an automatic attempt that ended `failed` (`failed-before`) or `idle` with error `cancelled` (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), and `updates.when` allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`, `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks again. Every switch refreshes `default-version` and a regular-file `$HOME/.local/bin/conveyor`, leaving symlinked launchers untouched. `rollback` switches to the previous local version (or the given `<tag|sha>`) and writes `updates.pin` so auto-update stays paused. `cancel` delegates to `machine-restart --cancel` to stop a waiting drain and exits `1` once the restart has begun.
 - `tracker detect [--json] [--remote <name>]`: parses the configured Git remote (or `--remote <name>`, defaulting to `origin`) into suggested `tracker` and `forge` coordinates for GitHub, GHES, GitLab (including nested subgroups), Azure Repos, and bare SSH remotes. Strips userinfo from `http` and `https` URLs before printing `remoteUrl`.
-- `tracker capabilities [--type <github|gitlab|azure-devops|linear|local>] [--json]`: prints the default capability flags for `--type`, or for the project pack's `tracker.type` (default `github`). Without `--type`, it refuses an invalid `tracker.host` or `tracker.repo` for `github` and `gitlab`, an invalid `tracker.authRef` or `tracker.useWorkItems` for `gitlab`, an invalid `tracker.host`, `tracker.stateMap`, `tracker.markdownFields`, or empty `tracker.authRef` for `azure-devops`, and an invalid `tracker.host`, `tracker.team`, `tracker.project`, `tracker.stateMap`, `tracker.syncPriority`, `tracker.forge`, or empty `tracker.authRef` for `linear`. GitLab reports `edit_history` as `no` and `close_on_push` as `yes`. Azure DevOps reports `close_on_push`, `create_label`, and `edit_history` as `no`. Linear reports `edit_history`, `close_on_push`, and `forge` as `no`. Local Markdown reports `subissues`, `rate_limit`, `close_on_push`, `forge`, `issue_url`, and `auth_required` as `no`. See [Choosing an issue tracker](setup.md#choosing-an-issue-tracker).
+- `tracker capabilities [--type <github|gitlab|azure-devops|linear|jira|local>] [--json]`: prints the default capability flags for `--type`, or for the project pack's `tracker.type` (default `github`). Without `--type`, it refuses an invalid `tracker.host` or `tracker.repo` for `github` and `gitlab`, an invalid `tracker.authRef` or `tracker.useWorkItems` for `gitlab`, an invalid `tracker.host`, `tracker.stateMap`, `tracker.markdownFields`, or empty `tracker.authRef` for `azure-devops`, an invalid `tracker.host`, `tracker.team`, `tracker.project`, `tracker.stateMap`, `tracker.syncPriority`, `tracker.forge`, or empty `tracker.authRef` for `linear`, and an invalid `tracker.host`, `tracker.project`, `tracker.queueFilter`, `tracker.stateMap`, `tracker.forge`, or empty `tracker.authRef` for `jira`. GitLab reports `edit_history` as `no` and `close_on_push` as `yes`. Azure DevOps reports `close_on_push`, `create_label`, and `edit_history` as `no`. Linear reports `edit_history`, `close_on_push`, and `forge` as `no`. Jira reports `create_label`, `edit_history`, `close_on_push`, and `forge` as `no`. Local Markdown reports `subissues`, `rate_limit`, `close_on_push`, `forge`, `issue_url`, and `auth_required` as `no`. See [Choosing an issue tracker](setup.md#choosing-an-issue-tracker).
 - `tracker test [--config <file>] [--token-stdin] [--json]`: checks a tracker configuration and its `authRef` entry (or default CLI on `PATH`) without printing raw tokens or environment variable values. By default it reads the project pack's `tracker` block; `--config <file>` reads an unsaved JSON tracker block from `<file>` without following symlinks, and `--token-stdin` reads a token from stdin (refusing `--token` on the command line and refusing `local`), strips `authRef` for the test, binds the token to the config's `host` (or `GH_HOST` for `github` when `host` is unset) in the process environment, and checks live access without saving credentials to disk. For a `github` tracker with no `authRef`, it runs `gh auth token`, `gh repo view`, and `gh label list` on the configured host (using the pack's `remote` when `tracker.repo` is unset), checks `auth`, `repo`, `labels`, and `visibility`, and reports `visibility` (`public` or `private`). With an `authRef` on `github`, it validates the entry (`env` and `token` bind the resolved token to the configured host as `GH_TOKEN` or `GH_ENTERPRISE_TOKEN` for another host than `github.com`, and refuse a mismatched entry host or empty token; `cli` uses the `gh` login), runs `gh api user` to check the sign-in, and then runs `gh repo view` and `gh label list`. A missing or refused profile fails naming the profile, with no fallback to the `gh` login. For a `gitlab` tracker with an `authRef`, it validates that entry first and calls the GitLab API only when the entry is valid. Without an `authRef`, it resolves a token from `GITLAB_TOKEN` or `glab config get token --host <host>`. Against the configured host (using the pack's `remote` when `tracker.repo` is unset), it calls `GET /api/v4/user`, `GET /api/v4/projects/:id` (with the URL-encoded project path), and `GET /api/v4/projects/:id/labels?per_page=1`. It checks `auth`, `repo`, `visibility`, and `labels`, and reports `repo` and `visibility` (`public`, or `private` for `internal` and `private` projects). For an `azure-devops` tracker, it authenticates with `tracker.authRef` (scoped to the entry's `--host`, or `https://dev.azure.com` when omitted), with `--token-stdin` (bound to the config's `host`), or on `https://dev.azure.com` only with ambient `AZDO_PAT` (Basic auth) or `az account get-access-token` (Entra bearer token). For persistent use on an on-prem Azure DevOps Server URL or any other non-default host, save a matching `authRef` with `tracker auth set <ref> --type azure-devops --method <cli|env|token> --host <base_url>`. It then runs a WIQL query (`access`), verifies the configured `stateMap` states (`states` and `labels`), and reads project `visibility` (`public` or `private`). For a `linear` tracker, it authenticates with `tracker.authRef` (scoped to the entry's `--host`, or `https://api.linear.app` when omitted), with `--token-stdin` (bound to the config's `host`), or on `https://api.linear.app` only with ambient `LINEAR_API_KEY`. It checks `auth` (against `viewer`), `team` lookup (with `tracker.team`), optional `project` lookup (when `tracker.project` is set), `states` resolution (`done` and `canceled` via `tracker.stateMap` or the team's first `completed` and `canceled` states), `labels` access, reports `visibility` (`private`), and checks `forge` pairing (`auto` or `same` reads the pack's Git remote and fails if its provider is not GitHub, GitLab, or Azure Repos; `none` skips remote lookup). For a `local` tracker, it requires no credentials and runs `config`, `auth`, and `storage` checks against the storage folder (`local-issues` in the state folder by default for `storage: "state"`, or `.conveyor/issues` in the main checkout for `storage: "repo"`). It refuses symlinked, non-directory, unreadable, or unwritable paths without creating missing folders.
-- `tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local> --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin] [--new] | list [--json] | remove <ref>`: manages machine-local tracker credentials in `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`) at mode `0600`. Use `--new` to refuse a name that already has a saved login. Without `--new`, `auth set` replaces that login. Writes take an exclusive lock on `tracker-auth.lock`, refuse symlinked, hard-linked, non-regular, or wrong-owner files and directories, and replace the file atomically. Ref names are 1 to 64 characters matching `[A-Za-z0-9][A-Za-z0-9._-]*`. For `azure-devops`, `--host` binds the credential to that normalized base URL, and omitting `--host` binds it to `https://dev.azure.com`. For `linear`, `--host` binds the credential to that normalized base URL, and omitting `--host` binds it to `https://api.linear.app`. `--method env` requires `--env-var <NAME>`. `--method token` requires `--token-stdin` (refusing `--token` on the command line, and refusing `--token-stdin` for `cli` or `env`). `auth list` shows only masked last-4 tokens (`****` for 4 characters or fewer) and never prints raw tokens.
+- `tracker auth set <ref> --type <github|gitlab|azure-devops|linear|jira|local> --method <cli|env|token> [--host <host>] [--org <org>] [--user <email>] [--env-var <NAME>] [--token-stdin] [--new] | list [--json] | remove <ref>`: manages machine-local tracker credentials in `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`) at mode `0600`. Use `--new` to refuse a name that already has a saved login. Without `--new`, `auth set` replaces that login. Writes take an exclusive lock on `tracker-auth.lock`, refuse symlinked, hard-linked, non-regular, or wrong-owner files and directories, and replace the file atomically. Ref names are 1 to 64 characters matching `[A-Za-z0-9][A-Za-z0-9._-]*`. For `azure-devops`, `--host` binds the credential to that normalized base URL, and omitting `--host` binds it to `https://dev.azure.com`. For `linear`, `--host` binds the credential to that normalized base URL, and omitting `--host` binds it to `https://api.linear.app`. For `jira`, `--host` binds the credential to that normalized base URL, and `--user <email>` selects Basic auth for Jira Cloud (omit `--user` for Server/Data Center Bearer PAT). `--method env` requires `--env-var <NAME>`. `--method token` requires `--token-stdin` (refusing `--token` on the command line, and refusing `--token-stdin` for `cli` or `env`). `auth list` shows only masked last-4 tokens (`****` for 4 characters or fewer) and never prints raw tokens.
 - `project` commands back the Board's **Add project** wizard ([Add a project](board.md#add-a-project)). Set up the first project on a machine with `conveyor setup` ([Setup](setup.md#setup)). After that, a Board admin can open **Add project** from the **Show** menu or **Telemetry › Projects & Foremen** to add an existing project or create a new one through six steps (**Start**, **Repository**, **Issue tracker**, **Project**, **Review**, and **Set up**). Nothing changes until **Review** starts the background job. In the job, `check` reads and validates without writing, `clone` clones a remote address, `mkdir` creates the folder, `copy` copies starter or validated template files without `.git`, `first-commit` initializes `main` and commits, `repository` creates or connects `origin`, `push` pushes `main` and sets `origin/HEAD`, `credential` saves `authRef` in `tracker-auth.json` (mode `0600`), `setup` writes `.conveyor/project.json` and registers the project in `host.json` while holding existing open issues, `preset` applies a preset set in the CLI `--answers` file (not available in the Board wizard), `commit` commits the pack unless the CLI `--answers` file sets `commitPack` to `false` (not available in the Board wizard), and `doctor` checks faults, build readiness, and held open issues without changing configuration. A machine-only project (`--home local`) needs no account, uses the `local` tracker (`forge: "none"`), stores a bare repository at `$XDG_DATA_HOME/conveyor/repos/<name>.git`, lands straight on `main`, and lacks off-machine backup, pull requests, and remote issue trackers.
 - `project inspect <folder | address> --json`: inspects a local Git folder or an `https` or `ssh` repository URL in a private temporary copy, sets the copy's `origin` to the real remote, and prints the setup questions, the detected tracker, the default branch, the proposed project name, whether the folder has uncommitted changes, `commit` (the full commit SHA it read), and `commands` (each runnable command field from `.conveyor/project.json` at that commit as `{field, command}`, or `[]` when there is no pack). It reads the pack without running any command, removes the temporary copy when it finishes or fails, leaves a given folder unchanged, removes credentials from printed remote addresses, and refuses addresses with a password, a leading dash, or a scheme other than `https` or `ssh`.
 - `project options --json` lists `empty` in `starters`. The `questions` array has the same form as in `project inspect`. It lists the setup questions for an empty project, except those that `--no-tests` answers. The command also tells you whether `gh` is installed and signed in, and which account is active. You can run it outside a Git checkout. It does not start a sign-in.
@@ -1940,3 +1998,23 @@ GitHub and releases:
   or `failed` with its link). It starts the probe once per new version of the workflow file on the default branch. When
   `test.passEnv` names values, or when the repository is private, it adds informational lines that stop nothing
   ([Releases](releases.md)).
+
+### Scheduled automations
+
+- `automation list [--json]` lists saved automations, their schedule, action, enabled state, and last run status.
+- `automation add --id <id> --name <name> --cadence <daily|weekly> [--day <mon..sun|1-7>] --time <HH:MM> [--timezone <IANA>] --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] --gate <cmd> [--gate-timeout <sec>] [--budget <usd>] [--action <plan|held-issue>] (--prompt <text> | --prompt-file <file|->) [--disabled]`
+  saves an automation under the project's state folder (`automations/<id>/definition.json`). `timezone` defaults to
+  `UTC`, `gate-timeout` defaults to 60 seconds, and `action` defaults to `plan`.
+- `automation run <id>` runs one automation now. It checks host pause, project pause, daily dollar limits, and the
+  automation's `budgetUsd` before running the gate or calling a model.
+- `automation pause <id>` and `automation resume <id>` turn scheduled runs off or back on for one automation.
+- `automation delete <id>` removes an automation definition and its run history when no run is active.
+- `automation history [<id>] [--json]` prints past runs newest first, with status, trigger, spend, duration,
+  investigated commit, and any filed issue number.
+
+Gate commands run in a detached worktree of `HEAD` with the configured timeout. Exit `0` sends size-capped stdout
+to a read-only `lane ask` call and saves the report. Exit `1` records `skipped` at `$0.00` with zero model calls.
+Any other exit code or timeout records `gate-failed` at `$0.00` with zero model calls. Non-empty findings with
+`action: "plan"` save the report path for Open in Plan. Non-empty findings with `action: "held-issue"` keep at most
+one open held issue per automation and leave it held until the owner releases it. The `serve` loop starts due
+automations with per-automation locks and period keys so missed windows run once.

@@ -1564,10 +1564,12 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, by area. The Board's Self-heals tab splits into eight subribbon sections with live counts:
-**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
-([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
-and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
+The list is fixed in batches, by area. The Board's Self-heals tab splits into six subribbon sections with live counts:
+**Overview & Areas**, **Entries**, **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm**
+([Self-heals tab](board.md#self-heals-tab)). **Code Audits** groups **SSOT Drift**, **Silent Fallbacks**, and
+**Guard Conflicts** behind scanner switcher pills and accepts older `?view=ssot`, `?view=fallbacks`, and `?view=guards`
+links. When a project has no active self-heals entries, only **Overview & Areas**
+and **Entries** show the empty-list state, while **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
 entries and their count. **Review batch** on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
@@ -1663,9 +1665,13 @@ files at one commit, even when the list is empty. **SSOT Drift** compares copies
 that block a feature or contradict another guard. Review the evidence before you file a card.
 Conveyor holds changes that relax a security guard or add an exception for the owner to review.
 
-Conveyor saves findings, draft cards and skips after each wave. It leaves dismissed, filed and landed pairs
+Conveyor saves findings, draft cards, skips and `unjudged` candidates after each attempt. It leaves dismissed, filed and landed pairs
 out of the next review. A `SKIP` also keeps a pair out while its evidence fingerprint matches.
-If no candidates remain, Conveyor makes no model call. A verified pair can reopen if the problem returns.
+A `DECLINED:` line or a refusal leaves the candidate in `unjudged` and holds the watermark instead of recording a skip.
+If you pass `--fallback` (up to two models), Conveyor retries only unjudged pairs on the next model with the same prompt.
+If all models refuse a multi-candidate batch, Conveyor splits the batch into smaller slices (at most six calls on the last model).
+If no candidates remain, Conveyor makes no model call. A non-empty run with zero valid decisions ends `failed`.
+A verified pair can reopen if the problem returns.
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 

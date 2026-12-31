@@ -18,18 +18,18 @@ import tempfile
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from xml.sax.saxutils import escape as _xml_escape
 
 import dashboard_server_base as _base
+import dashboard_server_remote_signin as _signin
 
 LAUNCHD_LABEL = 'com.conveyor.tailscale'
 SYSTEMD_UNIT = 'conveyor-tailscale.service'
 BREW_PATHS = ('/opt/homebrew/bin/brew', '/usr/local/bin/brew')
 STABLE_META_URL = 'https://pkgs.tailscale.com/stable/?mode=json'
 STABLE_BASE_URL = 'https://pkgs.tailscale.com/stable/'
-AUTH_URL_PREFIX = 'https://login.tailscale.com/'
+AUTH_URL_PREFIX = _signin.AUTH_URL_PREFIX
 SIGNIN_POLL_SECONDS = 2.0
 SOCKET_WAIT_SECONDS = 15.0
 DOWNLOAD_TIMEOUT = 120
@@ -39,7 +39,6 @@ UNIX_SOCKET_MAX_BYTES = 103
 _VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
 _TARBALL_RE = re.compile(r'^tailscale_\d+\.\d+\.\d+_(amd64|arm64)\.tgz$')
 _SHA256_RE = re.compile(r'^([0-9a-fA-F]{64})(?:\s+.*)?$')
-_AUTH_URL_SCRUB_RE = re.compile(r'https://login\.tailscale\.com/[^\s\'"<>]*', re.IGNORECASE)
 _ARCH_MAP = {'x86_64': 'amd64', 'amd64': 'amd64', 'arm64': 'arm64', 'aarch64': 'arm64'}
 
 _JOB_LOCK = threading.Lock()
@@ -47,6 +46,13 @@ _CLEANUP_LOCK = threading.Lock()
 _ACTIVE_THREAD = None
 _ACTIVE_PROC = None
 _CANCEL_EVENT = threading.Event()
+_STOP_EVENT = threading.Event()
+
+validate_auth_url = _signin.validate_auth_url
+_scrub_auth_urls = _signin.scrub_auth_urls
+_scrub_error_text = _signin.scrub_error_text
+_last_error_line = _signin.last_error_line
+_extract_auth_url = _signin.extract_auth_url
 
 
 def _host_os():
@@ -109,34 +115,6 @@ def _path_in_dir(path, folder):
         return False
 
 
-def _scrub_auth_urls(text):
-    if not isinstance(text, str):
-        return ''
-    return _AUTH_URL_SCRUB_RE.sub('[sign-in link redacted]', text)
-
-
-def _last_error_line(text, fallback='command failed'):
-    cleaned = _scrub_auth_urls(text or '').strip()
-    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
-    return lines[-1] if lines else fallback
-
-
-def validate_auth_url(raw):
-    """Accept only HTTPS URLs on login.tailscale.com with no credentials, backslashes, or control chars."""
-    if not isinstance(raw, str) or not raw.startswith(AUTH_URL_PREFIX):
-        return None
-    if any(ord(c) <= 32 or ord(c) >= 127 for c in raw) or '\\' in raw:
-        return None
-    try:
-        parts = urllib.parse.urlsplit(raw)
-    except ValueError:
-        return None
-    if (parts.scheme != 'https' or parts.hostname != 'login.tailscale.com'
-            or parts.port not in (None, 443) or parts.username is not None or parts.password is not None):
-        return None
-    return raw
-
-
 def _read_job_unlocked():
     path = ts_job_path()
     try:
@@ -167,7 +145,7 @@ def _update_job(**fields):
         if 'authUrl' in fields:
             fields['authUrl'] = validate_auth_url(fields['authUrl'])
         if 'error' in fields and fields['error'] is not None:
-            fields['error'] = _scrub_auth_urls(str(fields['error']))
+            fields['error'] = _scrub_error_text(str(fields['error']))
         cur.update(fields)
         cur['updatedAt'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         _write_job_unlocked(cur)
@@ -292,18 +270,31 @@ def _run_cancellable(argv, timeout, env=None):
     global _ACTIVE_PROC
     if _CANCEL_EVENT.is_set():
         raise RuntimeError('cancelled')
+    if _STOP_EVENT.is_set():
+        raise RuntimeError('stopped')
     proc = subprocess.Popen(
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True, env=env,
     )
     with _JOB_LOCK:
         _ACTIVE_PROC = proc
+        if _CANCEL_EVENT.is_set():
+            _ACTIVE_PROC = None
+            _terminate_proc(proc)
+            raise RuntimeError('cancelled')
+        if _STOP_EVENT.is_set():
+            _ACTIVE_PROC = None
+            _terminate_proc(proc)
+            raise RuntimeError('stopped')
     deadline = time.monotonic() + timeout
     try:
         while True:
             if _CANCEL_EVENT.is_set():
                 _terminate_proc(proc)
                 raise RuntimeError('cancelled')
+            if _STOP_EVENT.is_set():
+                _terminate_proc(proc)
+                raise RuntimeError('stopped')
             left = deadline - time.monotonic()
             if left <= 0:
                 _terminate_proc(proc)
@@ -319,7 +310,7 @@ def _run_cancellable(argv, timeout, env=None):
                 _ACTIVE_PROC = None
 
 
-def _terminate_proc(proc):
+def _terminate_proc(proc, grace=3.0):
     if proc is None or proc.poll() is not None:
         return
     try:
@@ -330,7 +321,7 @@ def _terminate_proc(proc):
         except OSError:
             pass
     try:
-        proc.wait(timeout=3)
+        proc.wait(timeout=grace)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -343,6 +334,17 @@ def _terminate_proc(proc):
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             pass
+
+
+def stop_active_proc():
+    """End any active install/sign-in subprocess on Board shutdown without cancelling the managed install."""
+    _STOP_EVENT.set()
+    with _JOB_LOCK:
+        proc = _ACTIVE_PROC
+        t = _ACTIVE_THREAD
+    _terminate_proc(proc, grace=0.5)
+    if t is not None and t is not threading.current_thread():
+        t.join(timeout=1.0)
 
 
 # --- Step 1: Install (macOS Homebrew formula / Linux static archive) ---
@@ -527,7 +529,7 @@ def _step_start_service(ts_path, tailscaled_path):
     state_dir = ts_state_dir()
     sock = ts_socket_path()
     if len(sock.encode('utf-8')) > UNIX_SOCKET_MAX_BYTES:
-        raise RuntimeError(f'Tailscale socket path exceeds {UNIX_SOCKET_MAX_BYTES} bytes: {sock}')
+        raise RuntimeError(f'Tailscale socket path exceeds {UNIX_SOCKET_MAX_BYTES} bytes.')
     os.makedirs(root, mode=0o700, exist_ok=True)
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     os.chmod(state_dir, 0o700)
@@ -612,8 +614,10 @@ def _uninstall_brew_formula(job):
                                 capture_output=True, text=True, timeout=BREW_TIMEOUT, check=False)
         if proc_b.returncode != 0:
             return False, _last_error_line(proc_b.stderr or proc_b.stdout, 'brew uninstall failed')
+    except subprocess.TimeoutExpired:
+        return False, f'brew uninstall timed out after {BREW_TIMEOUT}s'
     except (OSError, subprocess.SubprocessError) as e:
-        return False, getattr(e, 'strerror', None) or str(e)
+        return False, _last_error_line(getattr(e, 'strerror', None) or str(e), 'brew uninstall failed')
     return True, None
 
 
@@ -638,58 +642,17 @@ def _finish_cancel():
         if j.get('installedByConveyor') and j.get('method') == 'static':
             shutil.rmtree(ts_bin_dir(), ignore_errors=True)
         _update_job(
-            status='cancelled', step=0, authUrl=None, error=None, failedStep=None, detail=None,
-            portConflict=None, reason=None, managed=False, installedByConveyor=False,
-            binPath=None, tailscaledPath=None, method=None,
+            status='cancelled', step=0, authUrl=None, authUrlSeen=None, authUrlSeenAt=None, authUrlReplaced=False,
+            error=None, failedStep=None, detail=None, portConflict=None, reason=None, managed=False,
+            installedByConveyor=False, binPath=None, tailscaledPath=None, method=None,
         )
         return {'ok': True, 'error': None}
 
 
 # --- Step 3: Sign in ---
 
-def _extract_auth_url(text):
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    return validate_auth_url(data.get('AuthURL'))
-
-
 def _step_signin(ts_path):
-    import dashboard_server_remote as _remote
-    sock = ts_socket_path()
-    base_args = [f'--socket={sock}']
-    _update_job(step=3, status='waiting-signin', detail='Waiting for sign-in', error=None, failedStep=None)
-    st_data, st_err = _remote._run_ts_json(ts_path, [*base_args, 'status', '--json'])
-    if st_err is None and _remote._parse_ts_status(st_data)['running']:
-        _update_job(authUrl=None)
-        return
-    auth_url = validate_auth_url((st_data or {}).get('AuthURL')) if isinstance(st_data, dict) else None
-    if auth_url:
-        _update_job(authUrl=auth_url)
-    # Run `up --json` without SSH, routes, or exit nodes.
-    rc, out, err = _run_cancellable([ts_path, *base_args, 'up', '--json'], 30)
-    parsed_url = _extract_auth_url(out)
-    if parsed_url:
-        _update_job(authUrl=parsed_url)
-    elif rc != 0:
-        raise RuntimeError(_last_error_line(err or out, f'tailscale up exited {rc}'))
-    while True:
-        if _CANCEL_EVENT.is_set():
-            raise RuntimeError('cancelled')
-        st_data, st_err = _remote._run_ts_json(ts_path, [*base_args, 'status', '--json'])
-        if st_err is None:
-            parsed = _remote._parse_ts_status(st_data)
-            if parsed['running']:
-                _update_job(authUrl=None)
-                return
-            next_url = validate_auth_url(st_data.get('AuthURL'))
-            if next_url:
-                _update_job(authUrl=next_url)
-        if _CANCEL_EVENT.wait(SIGNIN_POLL_SECONDS):
-            raise RuntimeError('cancelled')
+    return _signin.run_signin_step(sys.modules[__name__], ts_path)
 
 
 # --- Step 4: Enable Serve ---
@@ -701,7 +664,7 @@ def _step_enable_serve(ts_path, board_port, actor):
     base_args = [f'--socket={ts_socket_path()}']
     st_data, st_err = _remote._run_ts_json(ts_path, [*base_args, 'status', '--json'])
     if st_err:
-        raise RuntimeError(_scrub_auth_urls(st_err))
+        raise RuntimeError(_scrub_error_text(st_err))
     ts_info = _remote._parse_ts_status(st_data)
     if not ts_info['running']:
         raise RuntimeError(f'Tailscale is not signed in (state: {ts_info["backendState"] or "unknown"}).')
@@ -710,7 +673,7 @@ def _step_enable_serve(ts_path, board_port, actor):
         return
     serve_data, serve_err = _remote._run_ts_json(ts_path, [*base_args, 'serve', 'status', '--json'], allow_empty=True)
     if serve_err:
-        raise RuntimeError(_scrub_auth_urls(serve_err))
+        raise RuntimeError(_scrub_error_text(serve_err))
     serve_info = _remote._parse_serve_status(serve_data, board_port, expected_host=ts_info['fqdn'])
     if serve_info['tcpForwardAlert']:
         raise RuntimeError(serve_info['alerts'][0])
@@ -725,11 +688,23 @@ def _step_enable_serve(ts_path, board_port, actor):
         raise RuntimeError(_last_error_line(err or out, f'tailscale serve exited {rc}'))
     fqdn = ts_info['fqdn']
     origin = _remote._origin_for(fqdn, port)
-    kind, result = _remote._probe_isolation(fqdn, port, board_port)
-    if kind == 'error':
-        _update_job(step=4, status='needs-action', reason='pending', origin=origin, port=port,
-                    error=f'Waiting for Tailscale HTTPS certificate or network: {result}')
+    import dashboard_server_remote_probe as _probe
+    def _mark_cert_wait():
+        _update_job(step=4, status='running', detail=_probe.CERT_WAIT_DETAIL, error=None, failedStep=None, authUrl=None)
+    kind, result = _probe.probe_with_wait(
+        _remote._probe_isolation, fqdn, port, board_port,
+        ts_path=ts_path, base_args=base_args, target_ip=ts_info.get('tailscaleIp'),
+        timeout=_remote.PROBE_TIMEOUT, on_wait=_mark_cert_wait,
+        cancel_event=_CANCEL_EVENT, stop_event=_STOP_EVENT,
+    )
+    if kind == 'cancelled':
+        raise RuntimeError('cancelled')
+    if kind == 'stopped':
         return
+    if kind == 'error':
+        off_err = _remote._turn_serve_off(ts_path, port, base_args=base_args)
+        msg = result if off_err is None else f'{result} {_probe.SERVE_OFF_FAILED_NOTE}'
+        raise RuntimeError(msg)
     if result == 200:
         _remote._turn_serve_off(ts_path, port, base_args=base_args)
         _auth.audit(actor or '-', 'remote-isolation-failed', '-', origin=origin, port=port)
@@ -759,26 +734,52 @@ def _run_job(start_step, board_port, actor, fallback_paths):
             _update_job(managed=True, **info)
         if _CANCEL_EVENT.is_set():
             raise RuntimeError('cancelled')
+        if _STOP_EVENT.is_set():
+            return
         if cur_step <= 2:
             cur_step = 2
             _step_start_service(ts_path, tsd_path)
         if _CANCEL_EVENT.is_set():
             raise RuntimeError('cancelled')
+        if _STOP_EVENT.is_set():
+            return
         if cur_step <= 3:
             cur_step = 3
             _step_signin(ts_path)
         if _CANCEL_EVENT.is_set():
             raise RuntimeError('cancelled')
+        if _STOP_EVENT.is_set():
+            return
         cur_step = 4
         _step_enable_serve(ts_path, board_port, actor)
     except RuntimeError as e:
         if str(e) == 'cancelled' or _CANCEL_EVENT.is_set():
             _finish_cancel()
             return
+        if str(e) == 'stopped' or _STOP_EVENT.is_set():
+            return
         _update_job(status='failed', step=cur_step, failedStep=cur_step, error=_last_error_line(str(e)), authUrl=None)
+    except subprocess.TimeoutExpired:
+        if _CANCEL_EVENT.is_set():
+            _finish_cancel()
+            return
+        if _STOP_EVENT.is_set():
+            return
+        msg = _signin.STEP_TIMEOUT_MESSAGES.get(cur_step, 'This step took too long.')
+        _update_job(status='failed', step=cur_step, failedStep=cur_step, error=msg, authUrl=None)
+    except subprocess.CalledProcessError as e:
+        if _CANCEL_EVENT.is_set():
+            _finish_cancel()
+            return
+        if _STOP_EVENT.is_set():
+            return
+        msg = f'Command failed (exit code {e.returncode}).'
+        _update_job(status='failed', step=cur_step, failedStep=cur_step, error=msg, authUrl=None)
     except (OSError, ValueError, urllib.error.URLError, tarfile.TarError, subprocess.SubprocessError) as e:
         if _CANCEL_EVENT.is_set():
             _finish_cancel()
+            return
+        if _STOP_EVENT.is_set():
             return
         _update_job(status='failed', step=cur_step, failedStep=cur_step,
                     error=_last_error_line(getattr(e, 'strerror', None) or str(e)), authUrl=None)
@@ -795,8 +796,9 @@ def _job_public_dict(j, alive):
         'failedStep': j.get('failedStep'),
         'detail': j.get('detail'),
         'version': j.get('version'),
-        'error': _scrub_auth_urls(j['error']) if j.get('error') else None,
+        'error': _scrub_error_text(j['error']) if j.get('error') else None,
         'authUrl': validate_auth_url(j.get('authUrl')),
+        'authUrlReplaced': bool(j.get('authUrlReplaced')),
         'reason': j.get('reason'),
         'portConflict': j.get('portConflict'),
         'method': j.get('method'),
@@ -836,7 +838,7 @@ def job_public_state():
         alive = _ACTIVE_THREAD is not None and _ACTIVE_THREAD.is_alive()
         cur = _read_job_unlocked()
         if not alive and cur.get('status') == snap_status:
-            cur.update({'status': 'failed', 'step': next_step, 'failedStep': next_step, 'error': msg, 'authUrl': None})
+            cur.update({'status': 'failed', 'step': next_step, 'failedStep': next_step, 'error': msg, 'authUrl': None, 'authUrlReplaced': False})
             _write_job_unlocked(cur)
         return _job_public_dict(cur, alive)
 
@@ -856,6 +858,7 @@ def start_install(board_port, actor, fallback_paths, retry=False):
         if retry and isinstance(cur.get('failedStep'), int) and 1 <= cur['failedStep'] <= 4:
             start_step = cur['failedStep']
         _CANCEL_EVENT.clear()
+        _STOP_EVENT.clear()
         cur.update({
             'status': 'running',
             'step': start_step,
@@ -865,8 +868,12 @@ def start_install(board_port, actor, fallback_paths, retry=False):
             'portConflict': None,
             'detail': 'Installing Tailscale' if start_step == 1 else f'Resuming step {start_step}',
             'authUrl': None,
+            'authUrlReplaced': False,
             'managed': True if start_step >= 2 else bool(cur.get('managed')),
         })
+        if start_step < 3:
+            cur['authUrlSeen'] = None
+            cur['authUrlSeenAt'] = None
         _write_job_unlocked(cur)
         t = threading.Thread(
             target=_run_job, args=(start_step, board_port, actor, fallback_paths),
@@ -916,7 +923,7 @@ def _clear_remote_record(auth_path):
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
-        return f'could not clear remote config in {auth_path}: {getattr(e, "strerror", None) or e}'
+        return f'could not clear remote config: {getattr(e, "strerror", None) or _scrub_error_text(str(e))}'
     return None
 
 
@@ -948,7 +955,7 @@ def remove_managed(board_port, fallback_paths, actor=None):
                 try:
                     saved = _remote._validate_remote_record(_remote._read_json_file(_base.AUTH).get('remote'))
                 except (OSError, ValueError) as e:
-                    errors.append(f'could not read {_base.AUTH}: {getattr(e, "strerror", None) or e}')
+                    errors.append(f'could not read remote config: {getattr(e, "strerror", None) or _scrub_error_text(str(e))}')
             exp_host = _remote._origin_host(saved['origin']) if saved else None
             _, off_err = _remote._turn_off_owned_ports(ts_path, serve_data, board_port, exp_host, base_args=base_args)
             if off_err:
@@ -957,8 +964,10 @@ def remove_managed(board_port, fallback_paths, actor=None):
             proc_out = subprocess.run([ts_path, *base_args, 'logout'], capture_output=True, text=True, timeout=15, check=False)
             if proc_out.returncode != 0:
                 errors.append(_last_error_line(proc_out.stderr or proc_out.stdout, 'logout failed'))
+        except subprocess.TimeoutExpired:
+            errors.append('tailscale logout timed out after 15s')
         except (OSError, subprocess.SubprocessError) as e:
-            errors.append(getattr(e, 'strerror', None) or str(e))
+            errors.append(_last_error_line(getattr(e, 'strerror', None) or str(e), 'logout failed'))
     _stop_and_remove_service()
     _remove_state_dir()
     shutil.rmtree(ts_root(), ignore_errors=True)

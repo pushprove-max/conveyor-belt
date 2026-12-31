@@ -27,10 +27,14 @@ test('Debug and preset seats use the shared roster so pack-only models cannot di
   const expected = window.CT_SHELL.roleModels(role, 'codex', role.clis.codex);
   assert.deepEqual([...expected], ['second', 'first', 'pack']);
   const roster = t.mock.method(window.CT_SHELL, 'roleModels');
-  let debug;
-  load('tests-debug', { CT_SHELL: window.CT_SHELL, DASH_APP: { part: (name, fn) => {
-    debug = fn({ S: { d: role }, ta: () => role, obj: (v) => v });
-  } } });
+  const parts = {};
+  const dw = { CT_SHELL: window.CT_SHELL, DASH_APP: {
+    part: (name, fn) => { parts[name] = fn(name === 'tests-debug' ? { S: { d: role }, ta: () => role, obj: (v) => v } : undefined); },
+    use: (name) => parts[name],
+  } };
+  load('model-picker', dw);
+  load('tests-debug', dw);
+  const debug = parts['tests-debug'];
   assert.deepEqual(debug.modelsOf('codex'), expected);
   assert.equal(roster.mock.callCount(), 1);
   assert.deepEqual(presets.seatOffer({ reviewer: role }, 'tests', { cli: 'codex' }, false).listed, expected);

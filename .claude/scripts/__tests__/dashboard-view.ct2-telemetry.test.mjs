@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, deliver, frames, full, iso, next, panel, settle, STORE, T0 } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, deliver, frames, full, iso, next, panel, read, settle, STORE, T0 } from './dashboard-view.helpers.mjs';
 import { live, telemetryPage, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -457,4 +457,46 @@ test('Health Status hides Usage limit Not read for empty limits list and shows i
   const wOk = telemetryPage('health', { query: '?tab=overview&view=health&project=sample' });
   deliver(wOk, two);
   assert.equal(panel(wOk, 'health').querySelector('dt[data-check="Usage limit"]'), null);
+});
+
+// Bug it catches (#4693): on narrow screens .metrics-reviewers caption stayed display: table-caption while its table
+// and tbody were display: block (shrinking to one letter wide), and .metrics-compare's last heading collapsed to
+// "(MEDIAN)" width, stretching the head row above the visible headings.
+test('Metrics Reviewers caption is block on narrow screens and panels, and side-by-side keeps its last heading wide', () => {
+  const d = full(), rec = d.panels.metrics.data.records[0];
+  rec.reviewerRates = [{ key: 'm1', model: 'm1', reviews: 2, findings: 1, accepted: 1, declined: 0, outside: 0, declinedPct: 0, byKind: {} }];
+  d.panels.metrics.data.compare = {
+    projects: [{ repo: 'sample', landed: 2, blocked: 0, firstGo: 1, usd: 1, perLandedUsd: 0.5, runHours: 1, cardsPerRunH: 2, usdPerRunH: 1, leadSec: 600 }],
+    machine: { landed: 2, blocked: 0, firstGo: 1, usd: 1, perLandedUsd: 0.5, runHours: 1, cardsPerRunH: 2, usdPerRunH: 1, leadSec: 600 },
+  };
+  const w = telemetryPage('metrics');
+  deliver(w, d);
+  const p = panel(w, 'metrics');
+  const revCaption = p.querySelector('.metrics-reviewers caption.group-title');
+  const cmpTable = p.querySelector('.metrics-compare');
+  const cmpLastTh = cmpTable.querySelector('thead th:last-child');
+  assert.ok(revCaption && cmpLastTh);
+  assert.ok(cmpTable.closest('.metrics-scroll'), '.metrics-compare stays inside .metrics-scroll');
+  assert.equal(cmpLastTh.textContent, 'Issue opened to landed (median)');
+
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [390, 676, 720]) {
+    style.textContent = cssAt(width);
+    assert.equal(w.getComputedStyle(revCaption).display, 'block', `Reviewers caption is block at ${width}px`);
+    assert.equal(w.getComputedStyle(cmpLastTh).minWidth, '168px', `compare last heading keeps 14em min-width at ${width}px`);
+    assert.equal(w.getComputedStyle(cmpTable.closest('.metrics-scroll')).overflowX, 'auto', `.metrics-scroll scrolls horizontally at ${width}px`);
+  }
+  style.textContent = cssAt(1280);
+  assert.equal(w.getComputedStyle(revCaption).display, 'table-caption', 'Reviewers caption stays table-caption at 1280px');
+
+  // jsdom ignores @container blocks when computing styles, so verify the container rule in ct-views.css directly.
+  const viewsCss = read('ct-views.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const idx = viewsCss.indexOf('@container panel-col (max-width: 700px)');
+  assert.ok(idx >= 0, 'ct-views.css has @container panel-col (max-width: 700px)');
+  const open = viewsCss.indexOf('{', idx);
+  let depth = 1, end = open + 1;
+  for (; depth > 0 && end < viewsCss.length; end++) { if (viewsCss[end] === '{') depth++; else if (viewsCss[end] === '}') depth--; }
+  assert.match(viewsCss.slice(open + 1, end - 1), /\.metrics-reviewers\s+caption\.group-title\s*\{\s*display:\s*block;\s*\}/,
+    'Reviewers caption is block at <=700px panel-col container');
 });

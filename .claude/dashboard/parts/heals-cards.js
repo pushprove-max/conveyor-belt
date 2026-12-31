@@ -305,9 +305,38 @@
     });
     return out;
   }
+  // Parse an issue or card reference from a heals control reply ("filed #301", "card c123", etc.).
+  function parseCardRef(text) {
+    const s = String(text || '');
+    const issue = /#([1-9][0-9]*)\b/.exec(s);
+    if (issue) return `#${issue[1]}`;
+    const card = /\bcard\s+([A-Za-z0-9_.-]+)\b/i.exec(s);
+    return card ? card[1] : '';
+  }
+  // Action-specific ACT_FEEDBACK labels for Self-heals send() actions (harm, drop, fixed, again).
+  function actionMeta(act, rs) {
+    const n = Array.isArray(rs) ? rs.length : 1;
+    const allHarm = act === 'harm' && n > 0 && rs.every((r) => r && r.kind === 'harm');
+    if (act === 'again') {
+      return { running: 'Queuing', done: () => 'Queued again', noun: ['card', 'cards'],
+        itemWords: ['queued', 'not queued', 'not sent'],
+        rowWords: { waiting: 'Waiting', filing: 'Queuing', filed: 'Queued', notFiled: 'Not queued', notSent: 'Not sent' } };
+    }
+    if (act === 'harm') {
+      return { running: allHarm ? 'Queuing' : 'Moving up',
+        done: (k) => (allHarm ? `${k} ${k === 1 ? 'harm card' : 'harm cards'} queued` : `${k} ${k === 1 ? 'entry' : 'entries'} moved up`),
+        noun: ['entry', 'entries'],
+        itemWords: ['moved up', 'not moved up', 'not sent'],
+        rowWords: { waiting: 'Waiting', filing: allHarm ? 'Queuing' : 'Moving up', filed: allHarm ? 'Queued' : 'Moved up', notFiled: 'Not moved up', notSent: 'Not sent' } };
+    }
+    return { running: 'Dropping', done: (k) => `${k} ${k === 1 ? 'entry' : 'entries'} dropped`,
+      noun: ['entry', 'entries'],
+      itemWords: ['dropped', 'not dropped', 'not sent'],
+      rowWords: { waiting: 'Waiting', filing: 'Dropping', filed: 'Dropped', notFiled: 'Not dropped', notSent: 'Not sent' } };
+  }
   window.DASH_APP.part('heals-cards', () => ({
     fileOf, primaryFileOf, partitionWaves, countOf, retainUnfiled, runWaves, waveTitle, quickKeep,
-    visiblePageState, pickKeys, wavesOf, actionWaves, upLabel, sheetOf,
+    visiblePageState, pickKeys, wavesOf, actionWaves, upLabel, sheetOf, parseCardRef, actionMeta,
     MOST: most(), most, overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage,
     isStuckHarm, sortHarms, filterDropped, logProject, filterAreas, splitAreas,
   }));

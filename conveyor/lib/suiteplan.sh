@@ -414,16 +414,16 @@ sys.stdout.write(json.dumps(info, separators=(",", ":")))' "${FENCES_PY%/*}"); r
 # even when rules.testissues is off or unedited. For suite-plan, spdwmove() runs even when rules.testissues is off.
 spfilecheck() { # <all: 0|1>
   local all=${1:-0} out='' u='' i k a why n chk rc mv m
-  [ "$all" = 1 ] || [ "$act" = suite-plan ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
+  [ "$all" = 1 ] || [ "$act" = suite-plan ] || [ "$act" = security-audit ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
   for i in "${!todo[@]}"; do
     k=${todo[$i]}
     a=$(jq -r --argjson k "$k" 'has($k.n | tostring)' <<<"$ed") \
       || { echo "conveyor: the edits of the $what $id do not read; nothing filed" >&2; return 1; }
     chk=1
     [ "$all" = 1 ] || [ "$nocard" != true ] || [ "$a" = true ] || chk=0
-    [ "$chk" = 1 ] || [ "$act" = suite-plan ] || continue
+    [ "$chk" = 1 ] || [ "$act" = suite-plan ] || [ "$act" = security-audit ] || continue
     n=$(jq -r .n <<<"$k")
-    if [ "$all" = 1 ] || { { [ "$act" = pattern-scan ] || [ -n "$priority" ]; } && [ "$a" = true ]; }; then
+    if [ "$all" = 1 ] || [ "$act" = security-audit ] || { { [ "$act" = pattern-scan ] || [ -n "$priority" ]; } && [ "$a" = true ]; }; then
       why=$(psprivate "$(jq -r .title <<<"$k")" "$(jq -r .body <<<"$k")")
       [ -z "$why" ] || u+="${u:+; }$([ "$a" = true ] && echo "the edit of card $n" || echo "card $n") of the $what $id $why"
     fi
@@ -477,6 +477,13 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
     || { echo "conveyor: the $what $id has no cards to file (state $(jq -r '.state' <<<"$rec")); nothing filed" >&2; exec {lock}>&-; return 2; }
   c=$(ctl 2>/dev/null) || c=''
   nocard=$(jq -r '.rules.testissues == false' <<<"$c" 2>/dev/null) || nocard=false
+  if [ "${CA_PUBLIC_NOCARD:-false}" = true ] && [ "$nocard" != true ]; then
+    local _vis=public
+    if declare -F privmode >/dev/null 2>&1; then
+      _vis=$(privmode) || _vis=public
+    fi
+    [ "$_vis" = private ] || nocard=true
+  fi
   # The cards to file, in wave order, or why none is: each card it depends on is chosen or filed as its kind is.
   plan=$(jq -c --arg sel "$sel" --argjson nocard "${nocard:-false}" --slurpfile e <(printf '%s' "$ed") '(.filed // {}) as $f | .cards as $cs
     | (if $sel == "" then $cs | map(.n) else $sel | split(",") | map(tonumber) | unique end) as $s
@@ -497,9 +504,16 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   # landed or verified finding (ca_held()), is not filed (spfileheld()).
   spfileheld "$act" "$(jq -c .todo <<<"$plan")" || { rc=$?; exec {lock}>&-; return "$rc"; }
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
-  if [ "$act" = guard-audit ] && jq -e 'any(.todo[]; .forceHeld)' <<<"$plan" >/dev/null; then
+  if [ -n "$priority" ] && { [ "${CA_FORCE_HELD:-false}" = true ] || jq -e --slurpfile rec <(printf '%s' "$rec") '
+      ([.todo[].pairId | strings] | unique) as $pids
+      | any(.todo[]; .forceHeld == true)
+        or any($rec[0].findings | arrays // [] | .[]; (.pairId | IN($pids[])) and .forceHeld == true)' <<<"$plan" >/dev/null; }; then
     if [ -n "$queued" ]; then
-      echo "conveyor: a selected guard change needs owner review. File it with --held instead of --queue" >&2
+      if [ "$act" = guard-audit ]; then
+        echo "conveyor: a selected guard change needs owner review. File it with --held instead of --queue" >&2
+      else
+        echo "conveyor: a selected $CA_LABEL finding needs owner review. File it with --held instead of --queue" >&2
+      fi
       exec {lock}>&-
       return 2
     fi

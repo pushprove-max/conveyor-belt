@@ -1168,6 +1168,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
+      w.Date.now = () => Date.parse('2026-12-30T12:00:00Z');
       w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
@@ -1252,8 +1253,11 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     const updatedFold = stream.querySelector('details.chat-run-fold');
     assert.equal(updatedFold.open, true, 'open run stays open across poll');
     assert.match(updatedFold.querySelector('.chat-run-label').textContent, /^Ran 5 commands$/);
-    assert.equal(updatedFold.querySelector('.chat-run-time').textContent, '12s', 'split-poll tool duration adds to run total');
-    assert.equal(updatedFold.querySelectorAll('.chat-step')[4].querySelector('.chat-step-meta').textContent, '5s');
+    const b5Start = new Date('2026-12-30T05:00:00Z');
+    const b5Dt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(b5Start);
+    const b5T = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(b5Start);
+    assert.equal(updatedFold.querySelector('.chat-run-time').textContent, `${b5Dt}\u00a0· 12s`, 'split-poll tool duration adds to run total');
+    assert.equal(updatedFold.querySelectorAll('.chat-step')[4].querySelector('.chat-step-meta').textContent, `${b5T}\u00a0· 5s`);
     assert.equal(st, 200, 'detached scroll position does not jump on update');
 
     // E1/E4 unit edge cases: preserve start ts & durationSec only on pending -> ok/error; ignore re-emits, partial pending output, unknown status, and clock skew.
@@ -2287,15 +2291,15 @@ test('Chat colors known code fences safely, preserves exact Copy code, skips unk
     assert.ok(inlineCodes.includes('\\(x\\)'));
 
     // Wait: confirm unchanged message DOM node is reused when a new message arrives on next poll.
-    const a1Before = doc.querySelector('.chat-abubble[data-group-key="a:a1"]');
+    const a1Before = doc.querySelector('.ct-a[data-group-key="a:a1"]');
     assert.ok(a1Before);
     w.document.dispatchEvent(new w.Event('visibilitychange'));
     await settle();
     await settle();
     await settle();
-    const a1After = doc.querySelector('.chat-abubble[data-group-key="a:a1"]');
+    const a1After = doc.querySelector('.ct-a[data-group-key="a:a1"]');
     assert.equal(a1After, a1Before, 'unchanged message must keep its exact DOM node across polls');
-    assert.ok(doc.querySelector('.chat-abubble[data-group-key="a:a3"]'));
+    assert.ok(doc.querySelector('.ct-a[data-group-key="a:a3"]'));
   } finally {
     page.close();
   }
@@ -2557,7 +2561,7 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
     bubbles = [...doc.querySelectorAll('.chat-ububble')];
     assert.equal(bubbles.length, 2, 'real u1 must replace pending bubble with never two');
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
-    assert.equal(bubbles[1].dataset.evId, 'u1');
+    assert.equal(bubbles[1].closest('.ct-u').dataset.evId, 'u1');
 
     // E1: Sending "ok" twice before either reaches the transcript must keep the second pending bubble
     // across an empty poll after the first matches u2, and keep fast polling active until u3 arrives.
@@ -3065,7 +3069,7 @@ test('prefixed user event with picture replaces pending bubble, respects knownUs
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'prefixed user event must clear pending bubble');
     const bubbles = [...doc.querySelectorAll('.chat-ububble')];
     assert.equal(bubbles.length, 2, 'must leave u0 and one transcript bubble u1');
-    assert.equal(bubbles[1].dataset.evId, 'u1');
+    assert.equal(bubbles[1].closest('.ct-u').dataset.evId, 'u1');
     assert.ok(bubbles[1].querySelector('img'), 'u1 must keep its picture');
     assert.ok(bubbles[1].textContent.includes(`${prefix}check this`), 'u1 must keep the full logged text including prefix');
 
@@ -3342,7 +3346,7 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     await settle();
     await settle();
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
-    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u1"]').length, 1, 'event delivered with turn end must reconcile');
+    assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u1"]').length, 1, 'event delivered with turn end must reconcile');
 
     // Subcase D: turn end while a poll is already in flight waits for a fresh post-turn poll before clearing.
     sendText('late');
@@ -3366,12 +3370,12 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     resolvePoll = null;
     assert.ok(resolvePostTurnPoll, 'post-turn poll must be in flight after stale poll finishes');
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'pending bubble must stay visible after stale poll finishes');
-    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u2"]').length, 0, 'u2 must not appear before post-turn poll completes');
+    assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u2"]').length, 0, 'u2 must not appear before post-turn poll completes');
     resolvePostTurnPoll();
     await settle();
     await settle();
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
-    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u2"]').length, 1, 'must wait for post-turn poll before clearing');
+    assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u2"]').length, 1, 'must wait for post-turn poll before clearing');
 
     // Subcase E: unmatched accepted bubble clears even when a queued follow-up dispatches on the same turn ending.
     sendText('ghost');
@@ -3598,7 +3602,7 @@ test('normalized multiline Claude transcript replaces matching pending sent bubb
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'normalized multiline event must clear pending bubble');
     const bubbles = [...doc.querySelectorAll('.chat-ububble')];
     assert.equal(bubbles.length, 1, 'must leave one transcript bubble');
-    assert.equal(bubbles[0].dataset.evId, 'p1:0');
+    assert.equal(bubbles[0].closest('.ct-u').dataset.evId, 'p1:0');
     assert.ok(bubbles[0].textContent.includes('line 1') && bubbles[0].textContent.includes('line 3'));
     assert.equal(bubbles[0].textContent.includes('pasted_content'), false, 'must not show pasted_content tags');
   } finally {
@@ -3949,6 +3953,7 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
+      w.Date.now = () => Date.parse('2026-12-30T12:00:00Z');
       w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
@@ -3961,13 +3966,19 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     assert.equal(stream.querySelectorAll('details.chat-run-fold').length, 1, 'hidden bg success must not split the run');
     assert.equal(stream.querySelector('details.chat-run-fold .chat-err').textContent, '1 failed');
     assert.equal(stream.querySelector('details.chat-run-fold .chat-stopped').textContent, '1 stopped');
+    const bgTFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+    const bgDtFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const c1T = bgTFmt.format(new Date('2026-12-30T10:00:00Z'));
+    const c2T = bgTFmt.format(new Date('2026-12-30T10:00:03Z'));
+    const c3T = bgTFmt.format(new Date('2026-12-30T10:00:04Z'));
+    const orphanDt = bgDtFmt.format(new Date('2026-12-30T10:00:05Z'));
     const stepMetas = [...stream.querySelectorAll('.chat-step .chat-step-meta')].map((el) => el.textContent.trim());
-    assert.equal(stepMetas[1], 'failed (exit code 1)');
-    assert.equal(stepMetas[2], 'stopped (exit code 143)');
+    assert.equal(stepMetas[1], `failed (exit code 1)${c2T}`);
+    assert.equal(stepMetas[2], `stopped (exit code 143)${c3T}`);
     assert.ok(!stream.textContent.includes('secret-hidden-ok'));
     const metaFolds = [...stream.querySelectorAll('details.chat-meta-fold.chat-meta-quiet')];
     assert.equal(metaFolds.length, 2);
-    assert.equal(metaFolds[0].querySelector('summary').textContent, 'Background command failed (exit code 2)');
+    assert.equal(metaFolds[0].querySelector('summary').textContent, `Background command failed (exit code 2)${orphanDt}`);
     assert.equal(metaFolds[0].querySelector('pre').textContent, 'orphan boom');
     assert.equal(metaFolds[1].querySelector('summary').textContent, 'Conveyor: idle');
 
@@ -3977,7 +3988,7 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     await settle();
     const c1El = stream.querySelector('.chat-step[data-step-id="tool:c1"]');
     assert.equal(c1El.querySelector('pre.chat-tool-out').textContent, 'all green');
-    assert.equal(c1El.querySelector('.chat-step-meta').textContent.trim(), '10s');
+    assert.equal(c1El.querySelector('.chat-step-meta').textContent.trim(), `${c1T}\u00a0· 10s`);
   } finally {
     page.close();
   }
@@ -4765,7 +4776,7 @@ test('Chat reconciles /clear and immediate follow-up on reset, expires /model at
     };
     await triggerPoll();
     assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'matching event must replace pending follow-up');
-    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u-fu"]').length, 1);
+    assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u-fu"]').length, 1);
 
     // D4: ordinary waiting message stands above a transcript event dated later.
     await clock.advance(10000);
@@ -5220,6 +5231,184 @@ test('contenteditable Chat boxes preserve exact text, strip pasted HTML, attach 
     assert.notEqual(doc.activeElement, input, 'disabled box must not accept focusQuiet');
     assert.equal(w.DASH_TERM_UI.isEditableOutsidePanes({ els: { paneHost: doc.getElementById('panes') } }, input), false);
     assert.equal(w.DASH_TERM_CHAT_MODE.isUserUpKey({ key: 'ArrowUp', target: input }), true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4670 D1-D4): Chat showed only run duration with no date/time on user messages,
+// answers, runs, steps, hooks, machine lines, pending sends, or older pages; invented times for missing ts;
+// recreated completed DOM nodes on elapsed ticks; or allowed run labels to push times off a 390px screen.
+test('Chat displays device-zone date and time across messages, runs, steps, hooks, pending sends, and older pages', async () => {
+  const dtFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const tFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const fullFmt = new Intl.DateTimeFormat(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+  });
+  const fmtDt = (iso) => dtFmt.format(new Date(iso));
+  const fmtT = (iso) => tFmt.format(new Date(iso));
+  const fmtFull = (iso) => fullFmt.format(new Date(iso));
+
+  const t29u = '2026-12-29T22:41:10Z';
+  const t29r1 = '2026-12-29T22:41:20Z';
+  const t29r2 = '2026-12-29T22:42:05Z';
+  const t29a = '2026-12-29T22:42:30Z';
+  const t30u = '2026-12-30T18:47:00Z';
+  const t30h = '2026-12-30T18:47:30Z';
+  const t30m = '2026-12-30T18:47:45Z';
+  const t30p = '2026-12-30T18:48:00Z';
+  const t30run = '2026-12-30T18:48:10Z';
+  const t30a = '2026-12-30T18:52:00Z';
+  const t30old = '2026-12-29T20:00:00Z';
+  const baseNow = Date.parse('2026-12-30T18:48:15Z');
+
+  let pollCount = 0;
+  let timers;
+  let nowMs = baseNow;
+  const session = sessionRow({ id: 'ct-4670', cli: 'claude', agentState: 'working', chatSupported: true });
+  const baseRouter = makeChatRouter({
+    sessions: [session],
+    chatReplies: [
+      {
+        source: 'claude', cursor: 'c1', reset: false, hasMore: true, beforeCursor: 'older-1',
+        events: [
+          { id: 'u29', kind: 'user', rev: 1, text: 'Is the release ready?', ts: t29u },
+          { id: 'r1', kind: 'tool', rev: 2, tool: 'Read', stepKind: 'read', label: 'Read release notes', status: 'ok', durationSec: 2, ts: t29r1 },
+          { id: 'r2', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Check test run', status: 'ok', durationSec: 31, ts: t29r2 },
+          { id: 'a29', kind: 'assistant', rev: 1, text: 'Not yet.', ts: t29a },
+          { id: 'u-nots', kind: 'user', rev: 1, text: 'No timestamp here' },
+          { id: 'u30', kind: 'user', rev: 1, text: 'Build it now', ts: t30u },
+          { id: 'h30', kind: 'meta', rev: 1, metaType: 'hook', hookKind: 'conveyor', hookName: 'Stop', text: 'Conveyor: idle', detail: 'Details', ts: t30h },
+          { id: 'm30', kind: 'meta', rev: 1, metaType: 'compacted', text: 'Conversation shortened', ts: t30m },
+          { id: 'p30', kind: 'prompt', rev: 1, promptId: 'pr1', text: 'Pick one', ts: t30p },
+          { id: 't-live', kind: 'tool', rev: 1, tool: 'Bash', stepKind: 'run', label: 'Very long running command label that must truncate before the time on 390px screens', status: 'pending', ts: t30run },
+          { id: 'a30', kind: 'assistant', rev: 1, text: 'Done soon.', ts: t30a },
+        ],
+      },
+    ],
+  });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: async (url, init) => {
+      const u = String(url);
+      if (u.includes('before=older-1')) {
+        return jsonResp({
+          source: 'claude', cursor: 'c1', reset: false, hasMore: false, beforeCursor: null,
+          events: [{ id: 'u-old', kind: 'user', rev: 1, text: 'Earlier message', ts: t30old }],
+        });
+      }
+      if (u.includes('/chat?cursor=')) {
+        pollCount += 1;
+        return jsonResp({ source: 'claude', cursor: 'c1', reset: false, hasMore: true, beforeCursor: 'older-1', events: [] });
+      }
+      return baseRouter(url, init);
+    },
+    setup: (w) => {
+      timers = installFakeTimers(w);
+      w.Date.now = () => nowMs;
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4670"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    // Dec 29 user + assistant + run + steps (no date inside run steps).
+    const u29Time = stream.querySelector('.ct-u[data-ev-id="u29"] > time.ct-when');
+    assert.ok(u29Time);
+    assert.equal(u29Time.textContent, fmtDt(t29u));
+    assert.equal(u29Time.dateTime, new Date(t29u).toISOString());
+    assert.equal(u29Time.title, fmtFull(t29u));
+
+    const a29El = stream.querySelector('.ct-a[data-ev-id="a29"]');
+    const a29Time = a29El.querySelector(':scope > time.ct-when');
+    assert.equal(a29Time.textContent, fmtDt(t29a));
+
+    const runFold = stream.querySelector('details.chat-run-fold');
+    assert.equal(runFold.querySelector('.chat-run-time time').textContent, fmtDt(t29r1));
+    assert.equal(runFold.querySelector('.chat-run-time').textContent, `${fmtDt(t29r1)}\u00a0· 33s`);
+    const steps = [...runFold.querySelectorAll('.chat-step')];
+    assert.equal(steps[0].querySelector('.chat-step-meta').textContent, `${fmtT(t29r1)}\u00a0· 2s`);
+    assert.equal(steps[1].querySelector('.chat-step-meta').textContent, `${fmtT(t29r2)}\u00a0· 31s`);
+
+    // Missing ts shows no <time> element.
+    assert.equal(stream.querySelector('.ct-u[data-ev-id="u-nots"] time'), null);
+
+    // Hook fold, machine line, and Question fold show time at the right end.
+    assert.equal(stream.querySelector('[data-ev-id="h30"] .chat-run-meta time').textContent, fmtDt(t30h));
+    const m30El = stream.querySelector('.chat-meta[data-ev-id="m30"]');
+    assert.ok(m30El.classList.contains('has-time'));
+    assert.equal(m30El.querySelector('time.chat-meta-time').textContent, fmtDt(t30m));
+    assert.equal(stream.querySelector('.chat-prompt[data-ev-id="p30"] .chat-run-meta time').textContent, fmtDt(t30p));
+
+    // Ongoing run shows start date+time and elapsed time so far; ticking updates in place without recreating nodes.
+    const liveStep = stream.querySelector('details.chat-step.is-now');
+    assert.equal(liveStep.querySelector('.chat-step-time').textContent, `${fmtDt(t30run)}\u00a0· 5s`);
+    nowMs = baseNow + 10000;
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.ok(pollCount >= 1);
+    assert.equal(stream.querySelector('.ct-a[data-ev-id="a29"]'), a29El, 'completed answer node must not be recreated');
+    assert.equal(stream.querySelector('details.chat-step.is-now'), liveStep, 'active run node must not be recreated');
+    assert.equal(liveStep.querySelector('.chat-step-time').textContent, `${fmtDt(t30run)}\u00a0· 15s`);
+
+    // E1: Find marking elapsed text inside .chat-step-time must not duplicate duration on the next poll.
+    doc.getElementById('btn-find').click();
+    const findInput = doc.getElementById('find-input');
+    findInput.value = '15s';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.ok(liveStep.querySelector('.chat-step-time mark.chat-find-hit'), 'Find highlights active elapsed time');
+    nowMs = baseNow + 12000;
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(liveStep.querySelector('.chat-step-time').textContent, `${fmtDt(t30run)}\u00a0· 17s`);
+    doc.getElementById('btn-find-close').click();
+    assert.equal(liveStep.querySelector('.chat-step-time').textContent, `${fmtDt(t30run)}\u00a0· 17s`);
+
+    // Pending message displays its send time.
+    const pendingFrag = w.DASH_TERM_CHAT_MD.renderEventGroups(doc, [
+      { id: 'u-prev', kind: 'user', text: 'before', ts: t30u },
+    ], {
+      sessionId: 'ct-4670',
+      pending: [{ id: 'p-1', kind: 'user', pending: true, text: 'waiting', sentAtMs: Date.parse(t30a), sig: 's' }],
+    });
+    const pTime = pendingFrag.querySelector('[data-pending-id="p-1"] > time.ct-when');
+    assert.ok(pTime);
+    assert.equal(pTime.textContent, fmtDt(t30a));
+    assert.equal(pTime.dateTime, new Date(t30a).toISOString());
+
+    // Completed + active step in the same run: run line shows start date+time and elapsed so far,
+    // while active step below shows time only (no date).
+    const runMixed = w.DASH_TERM_CHAT_RUN.renderToolGroup(doc, [
+      { id: 'rm1', kind: 'tool', rev: 2, tool: 'Read', stepKind: 'read', label: 'Read a', status: 'ok', durationSec: 2, ts: t30u },
+      { id: 'rm2', kind: 'tool', rev: 1, tool: 'Bash', stepKind: 'run', label: 'Long running step', status: 'pending', ts: t30run },
+    ], { nowMs: Date.parse(t30run) + 10000 });
+    assert.equal(runMixed.querySelector('.chat-run-time').textContent, `${fmtDt(t30u)}\u00a0· 1m 20s`);
+    assert.equal(runMixed.querySelector('details.chat-step.is-now .chat-step-time').textContent, `${fmtT(t30run)}\u00a0· 10s`);
+
+    // Older messages loaded later show their date and time.
+    Object.defineProperties(stream, {
+      scrollHeight: { configurable: true, get: () => 2000 },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: { configurable: true, get: () => 0, set: () => {} },
+    });
+    stream.dispatchEvent(new w.Event('scroll'));
+    await settle();
+    await settle();
+    const uOldTime = stream.querySelector('.ct-u[data-ev-id="u-old"] > time.ct-when');
+    assert.ok(uOldTime, 'older page message must show time');
+    assert.equal(uOldTime.textContent, fmtDt(t30old));
+
+    const css = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal.css'), 'utf8');
+    assert.match(css, /\.ct-when\s*\{[^}]*white-space:\s*nowrap/);
+    assert.match(css, /\.chat-run-meta,\s*\.chat-step-meta\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap/);
+    assert.match(css, /\.chat-run-label,\s*\.chat-step-label,\s*\.chat-meta-quiet-label\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap/);
+    assert.match(css, /\.chat-meta-quiet-label\s*\{[^}]*overflow-wrap:\s*anywhere/);
   } finally {
     page.close();
   }

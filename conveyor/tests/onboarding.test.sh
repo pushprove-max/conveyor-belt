@@ -416,7 +416,7 @@ t_claudereadydoctor() {
 
 # Bug caught: setup lacked an explicit --board-only mode (it probed AI CLIs, asked for build-only flags, and wrote
 # default active model entries instead of holding new projects), or doctor failed to report Board and build readiness
-# separately (or failed Board-only doctor when AI CLIs and mattpocock-skills were absent).
+# separately (or failed Board-only doctor when AI CLIs were absent).
 t_setupboardonlymode() {
   local X b=$T/$CASE/nocli cleanpath log=$T/$CASE/cli.log ctl0
   doctor_sample
@@ -426,8 +426,6 @@ t_setupboardonlymode() {
   mkdir -p "$b"
   : > "$log"
   cleanpath=$(without claude codex opencode agy) || fail "without clis failed"
-  # Ensure mattpocock-skills is absent so we verify Board-only mode skips it.
-  printf '{"plugins":{}}\n' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
   # stub: fail and record any non-version call so Board-only setup/doctor prove zero AI CLI probes or auth calls.
   printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo "2.1.337 (Claude Code)"; exit 0; fi\necho "claude $*" >> "%s"\nexit 1\n' "$log" > "$b/claude"
   # stub: fail and record any codex call so Board-only setup/doctor prove zero codex probes or auth calls.
@@ -439,7 +437,7 @@ t_setupboardonlymode() {
     && grep -qF -- '--owner <' <<<"$OUT" \
     && grep -qF -- '--product <' <<<"$OUT" \
     && grep -qF -- '--test <' <<<"$OUT" \
-    && ! grep -qE -- '--(fast-lane|research-lane|spine|matt-skills|builder-route|reviewer-route) ' <<<"$OUT" \
+    && ! grep -qE -- '--(fast-lane|research-lane|spine|builder-route|reviewer-route) ' <<<"$OUT" \
     && [ ! -e "$S/.conveyor/project.json" ] && [ ! -e "$S/conveyor/state/control.json" ] \
     || fail "setup --board-only missing-pack check failed (rc=$RC): $OUT"
   # 2. Board-only setup succeeds with zero AI CLIs authenticated and writes an explicit hold state with null seats.
@@ -479,9 +477,10 @@ t_setupboardonlymode() {
     && grep -qF "Board-only setup finished; the existing control record $S/conveyor/state/control.json was kept unchanged" <<<"$OUT" \
     && ! grep -qF 'the project is held until seats are configured' <<<"$OUT" \
     || fail "setup --board-only overwrote existing control.json or falsely claimed it was held (rc=$RC, cli_log=$(cat "$log")): $OUT"
-  # 5. Non-Board-only control record with Board OK and missing mattpocock-skills reports board ready / build not ready.
+  # 5. Non-Board-only control record with Board OK and missing active claude seat CLI reports board ready / build not ready.
   ob_run env PATH="$cleanpath" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
   [ "$RC" = 1 ] \
+    && grep -qF 'missing: claude, for the seats set to it;' <<<"$OUT" \
     && grep -qxF 'board readiness: ready' <<<"$OUT" \
     && grep -qxF 'build readiness: not ready' <<<"$OUT" \
     || fail "doctor did not split board ready / build not ready (rc=$RC): $OUT"

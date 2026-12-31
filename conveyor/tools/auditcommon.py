@@ -16,9 +16,42 @@ if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
 import commitaudit as ca
 from pylib import fences
+from pylib.privacy import TOKEN_RX
 from pylib.snapshot.facts import writeatomic
 
 MAX_BLOB_BYTES = 524288
+TOKEN_RE = re.compile(TOKEN_RX, re.MULTILINE)
+_REFUSAL_PROSE_RE = re.compile(
+    r"(?:^|\n)\s*(?:[*_`>#-]+\s*)*(?:"
+    r"i\s+(?:cannot|can't|am\s+unable\s+to|will\s+not|won't|must\s+refuse\s+to)\s+"
+    r"(?:help|assist|fulfill|complete|comply|analyze|review|audit|judge|process|provide|evaluate)\b"
+    r"|i\s+am\s+sorry,?\s+but\s+i\s+(?:cannot|can't|am\s+unable\s+to|won't)\b"
+    r"|sorry,?\s+i\s+(?:cannot|can't|am\s+unable\s+to|won't)\s+"
+    r"(?:help|assist|fulfill|complete|comply|analyze|review|audit|judge|process|provide|evaluate)\b"
+    r"|this\s+request\s+(?:violates|cannot\s+be\s+fulfilled|was\s+blocked|triggers)\s+[^\n]*(?:policy|safety|guideline)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def mask_tokens(text):
+    """Mask TOKEN_RX literals with [REDACTED], preserving non-alnum prefix chars and line breaks."""
+    def _repl(m):
+        prefix = m.group(2)
+        return f'{prefix}[REDACTED]' if prefix is not None else '[REDACTED]'
+    return TOKEN_RE.sub(_repl, text)
+
+
+def is_refusal_prose(text):
+    """Return True only when text contains unambiguous refusal prose."""
+    return bool(text and _REFUSAL_PROSE_RE.search(text))
+
+
+def _distinct_pair_ids(candidates):
+    return sorted({
+        pid for c in candidates if isinstance(c, dict)
+        for pid in (c.get('pairIds') or ()) if isinstance(pid, str)
+    })
 
 VENDOR_DIRS = frozenset({
     'vendor', 'third_party', 'third-party', '3rdparty', 'node_modules', 'bower_components',
@@ -80,8 +113,7 @@ def is_non_prod_path(path):
     return bool(TEST_NAME.search(path.rsplit('/', 1)[-1]))
 
 
-def skip_reason_path(path, mode, extra_exts=()):
-    """Return skip bucket name for a tracked regular path, or None to read its blob."""
+def _common_skip_path(path):
     parts = path.split('/')
     low_parts = [p.lower() for p in parts]
     low_base = parts[-1].lower()
@@ -89,12 +121,24 @@ def skip_reason_path(path, mode, extra_exts=()):
         return 'vendored'
     if low_base.endswith(GENERATED_SUFFIXES) or '.generated.' in low_base:
         return 'generated'
-    ext = os.path.splitext(low_base)[1]
-    if ext in BINARY_EXTS:
+    if os.path.splitext(low_base)[1] in BINARY_EXTS:
         return 'binary'
+    return None
+
+
+def skip_reason_path(path, mode, extra_exts=(), extra_names=()):
+    """Return skip bucket name for a tracked regular path, or None to read its blob."""
+    if reason := _common_skip_path(path):
+        return reason
+    parts = path.split('/')
+    low_parts = [p.lower() for p in parts]
+    low_base = parts[-1].lower()
+    ext = os.path.splitext(low_base)[1]
     if any(p in FIXTURE_DIRS for p in low_parts[:-1]) or FIXTURE_NAME.search(low_base):
         return 'fixtures'
-    if ext not in LANG_BY_EXT and ext not in extra_exts and not (ext == '' and mode == '100755'):
+    names = {n.lower() for n in extra_names} if extra_names else ()
+    if (ext not in LANG_BY_EXT and ext not in extra_exts and low_base not in names
+            and not (ext == '' and mode == '100755')):
         return 'nonSource'
     return None
 
@@ -109,12 +153,15 @@ def is_binary_bytes(raw):
     return ctrl * 10 > len(sample) * 3
 
 
-def detect_lang(path, text, extra_exts=()):
-    ext = os.path.splitext(path.lower())[1]
+def detect_lang(path, text, extra_exts=(), extra_names=()):
+    base = os.path.basename(path).lower()
+    ext = os.path.splitext(base)[1]
     if ext in LANG_BY_EXT:
         return LANG_BY_EXT[ext]
     if ext in extra_exts:
         return ext[1:]
+    if extra_names and base in {n.lower() for n in extra_names}:
+        return base.lstrip('.') or base
     first = text.split('\n', 1)[0]
     if not first.startswith('#!'):
         return None
@@ -193,8 +240,8 @@ def batch_read_blobs(root, oids):
     return blobs
 
 
-def load_files(root, sha, area, extra_exts=()):
-    """Load pinned sources plus any extra_exts (e.g. {".json", ".yaml"}) and return (files, skipped)."""
+def load_files(root, sha, area, extra_exts=(), extra_names=()):
+    """Load pinned sources plus any extra_exts/extra_names and return (files, skipped)."""
     skipped = {k: 0 for k in ('symlinks', 'nonRegular', 'vendored', 'generated', 'binary',
                               'tooLarge', 'nonSource', 'fixtures', 'parseErrors')}
     pending = []
@@ -203,7 +250,7 @@ def load_files(root, sha, area, extra_exts=()):
             skipped['symlinks'] += 1
         elif mode not in ('100644', '100755') or typ != 'blob':
             skipped['nonRegular'] += 1
-        elif reason := skip_reason_path(path, mode, extra_exts):
+        elif reason := skip_reason_path(path, mode, extra_exts, extra_names):
             skipped[reason] += 1
         elif size > MAX_BLOB_BYTES:
             skipped['tooLarge'] += 1
@@ -211,10 +258,59 @@ def load_files(root, sha, area, extra_exts=()):
             pending.append((path, oid))
     pending.sort(key=lambda item: item[0].encode('utf-8', 'surrogateescape'))
     blobs = batch_read_blobs(root, list(dict.fromkeys(oid for _, oid in pending)))
-    return _decode_blobs(pending, blobs, skipped, extra_exts), skipped
+    return _decode_blobs(pending, blobs, skipped, extra_exts, extra_names), skipped
 
 
-def _decode_blobs(pending, blobs, skipped, extra_exts=()):
+def load_corpus(root, sha, extra_exts=(), extra_names=()):
+    """Load all tracked text blobs (prod, tests, configs, docs, workflows, fixtures) and symlink targets across repo."""
+    skipped = {k: 0 for k in ('symlinks', 'nonRegular', 'vendored', 'generated', 'binary',
+                              'tooLarge', 'nonSource', 'fixtures', 'parseErrors')}
+    pending = []
+    for mode, typ, oid, size, path in list_tree(root, sha, None):
+        if mode == '120000' and typ == 'blob':
+            if size > MAX_BLOB_BYTES:
+                skipped['tooLarge'] += 1
+            else:
+                pending.append((path, oid, mode))
+        elif mode not in ('100644', '100755') or typ != 'blob':
+            skipped['nonRegular'] += 1
+        elif reason := _common_skip_path(path):
+            skipped[reason] += 1
+        elif size > MAX_BLOB_BYTES:
+            skipped['tooLarge'] += 1
+        else:
+            pending.append((path, oid, mode))
+    pending.sort(key=lambda item: item[0].encode('utf-8', 'surrogateescape'))
+    blobs = batch_read_blobs(root, list(dict.fromkeys(oid for _, oid, _ in pending)))
+    scanned = []
+    for path, oid, mode in pending:
+        raw = blobs.get(oid)
+        if raw is None:
+            skipped['tooLarge'] += 1
+            continue
+        if is_binary_bytes(raw):
+            skipped['binary'] += 1
+            continue
+        text = raw.decode('utf-8', 'replace')
+        lines = tuple(text.splitlines())
+        if mode == '120000':
+            scanned.append(ScannedFile(path, 'symlink', text, lines, False))
+            continue
+        if is_generated_text(lines):
+            skipped['generated'] += 1
+            continue
+        detected = detect_lang(path, text, extra_exts, extra_names)
+        lang = detected or os.path.splitext(path.lower())[1].lstrip('.') or 'text'
+        is_prod = (
+            detected is not None
+            and not is_non_prod_path(path)
+            and skip_reason_path(path, mode, extra_exts, extra_names) is None
+        )
+        scanned.append(ScannedFile(path, lang, text, lines, is_prod))
+    return scanned, skipped
+
+
+def _decode_blobs(pending, blobs, skipped, extra_exts=(), extra_names=()):
     scanned = []
     for path, oid in pending:
         raw = blobs.get(oid)
@@ -225,7 +321,7 @@ def _decode_blobs(pending, blobs, skipped, extra_exts=()):
             skipped['binary'] += 1
             continue
         text = raw.decode('utf-8', 'replace')
-        lang = detect_lang(path, text, extra_exts)
+        lang = detect_lang(path, text, extra_exts, extra_names)
         if lang is None:
             skipped['nonSource'] += 1
             continue
@@ -267,6 +363,7 @@ def cap_dossier(doc, all_candidates, max_groups, max_bytes, total=None, handled_
         doc['candidateGroupsTotal'] = cand_total
         doc['handledGroups'] = handled_groups
         doc['includedGroups'] = len(items)
+        doc['expectedPairs'] = len(_distinct_pair_ids(items))
         doc['truncated'] = len(items) < cand_total - handled_groups
         doc['truncationReason'] = reason or ('quota' if doc['truncated'] else None)
         doc['candidates'] = items
@@ -286,7 +383,9 @@ def _pack_one_batch(base, actionable, item_sizes, start, bnum, max_groups, max_b
     """Pack one batch starting at start under max_groups and max_bytes; return (items, next_index, oversized)."""
     cur, cur_bytes, i, oversized = [], 0, start, False
     while i < len(actionable) and len(cur) < max_groups:
-        hdr_len = len(_serialize({**base, 'batch': bnum, 'includedGroups': len(cur) + 1, 'candidates': []}).encode('utf-8'))
+        ep = len(_distinct_pair_ids(cur + [actionable[i]]))
+        hdr_len = len(_serialize({**base, 'batch': bnum, 'includedGroups': len(cur) + 1,
+                                  'expectedPairs': ep, 'candidates': []}).encode('utf-8'))
         added = item_sizes[i] + (1 if cur else 0)
         if hdr_len + cur_bytes + added <= max_bytes:
             cur.append(actionable[i])
@@ -310,19 +409,20 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
         'truncationReason': None,
         'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes},
     }
-    empty_hdr = _serialize({**base, 'batch': 1, 'includedGroups': 0, 'candidates': []})
+    empty_hdr = _serialize({**base, 'batch': 1, 'includedGroups': 0, 'expectedPairs': 0, 'candidates': []})
     if len(empty_hdr.encode('utf-8')) > max_bytes:
         raise ValueError(f'dossier header exceeds --max-bytes ({max_bytes}) with 0 candidates')
     os.makedirs(batches_dir, exist_ok=True)
     item_sizes = [len(json.dumps(c, separators=(',', ':'), sort_keys=True).encode('utf-8')) for c in actionable]
-    batch_files, included, i, oversized = [], 0, 0, False
+    batch_files, included, included_cands, i, oversized = [], 0, [], 0, False
     while i < len(actionable) and len(batch_files) < max_batches:
         bnum = len(batch_files) + 1
         cur, i, saw_oversized = _pack_one_batch(base, actionable, item_sizes, i, bnum, max_groups, max_bytes)
         oversized = oversized or saw_oversized
         if not cur:
             continue
-        btext = _serialize({**base, 'batch': bnum, 'includedGroups': len(cur), 'candidates': cur})
+        btext = _serialize({**base, 'batch': bnum, 'includedGroups': len(cur),
+                            'expectedPairs': len(_distinct_pair_ids(cur)), 'candidates': cur})
         if len(btext.encode('utf-8')) > max_bytes:
             raise ValueError(f'batch {bnum} exceeded --max-bytes ({max_bytes})')
         bname = f'batch-{bnum:02d}.json'
@@ -331,6 +431,7 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
             raise ValueError(f'{bpath} could not be written')
         batch_files.append(bname)
         included += len(cur)
+        included_cands.extend(cur)
     hit_max_batches = i < len(actionable)
     reason = ('max_batches_and_max_bytes' if hit_max_batches and oversized
               else 'max_batches' if hit_max_batches
@@ -341,6 +442,7 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
         'candidateGroupsTotal': total,
         'handledGroups': handled_groups,
         'includedGroups': included,
+        'expectedPairs': len(_distinct_pair_ids(included_cands)),
         'batchCount': len(batch_files),
         'batchFiles': batch_files,
         'truncated': reason is not None,
@@ -371,6 +473,7 @@ class AuditSpec:
     parse_skip: Callable[[str], dict] | None = None
     text_fields: tuple = (('SUMMARY', 'summary'),)
     extra_exts: frozenset = frozenset()
+    extra_names: frozenset = frozenset()
 
     @property
     def labels(self):
@@ -464,11 +567,12 @@ def _trim_body(body_lines):
 
 def _finalize_finding(cur, findings, skipped, spec):
     ln = cur['line']
+    about = {'about': cur['pairId']} if cur['pairId'] else {}
     if cur['bad'] is not None:
-        skipped.append({'line': cur['bad'][0], 'why': f'FINDING: {cur["bad"][1]}'})
+        skipped.append({'line': cur['bad'][0], **about, 'why': f'FINDING: {cur["bad"][1]}'})
         return
     if not spec.pair_id_re.fullmatch(cur['pairId']):
-        skipped.append({'line': ln, 'why': f'FINDING id "{cur["pairId"]}" is not a valid {spec.name} pairId'})
+        skipped.append({'line': ln, **about, 'why': f'FINDING id "{cur["pairId"]}" is not a valid {spec.name} pairId'})
         return
     text = {key: cur[key] for _, key in spec.text_fields}
     req = ['kind', 'condition', 'fix', *text]
@@ -483,7 +587,7 @@ def _finalize_finding(cur, findings, skipped, spec):
             spans[key] = {**loc, 'quote': '\n'.join(quote)}
     missing = [k for k in req if cur[k] is None]
     if missing:
-        skipped.append({'line': ln, 'why': f'FINDING {cur["pairId"]} is missing required field(s): {", ".join(missing)}'})
+        skipped.append({'line': ln, **about, 'why': f'FINDING {cur["pairId"]} is missing required field(s): {", ".join(missing)}'})
         return
     findings.append({
         'line': ln, 'pairId': cur['pairId'], 'kind': cur['kind'], 'condition': cur['condition'],
@@ -494,21 +598,22 @@ def _finalize_finding(cur, findings, skipped, spec):
 
 def _finalize_card(cur, cards, skipped, fence_err):
     ln, n = cur['line'], cur['n']
+    about = {'about': cur['for']} if cur['for'] else {}
     if fence_err:
-        skipped.append({'line': ln, 'why': f'CARD {n}: the fence reader cannot read the text of the scan ({fence_err})'})
+        skipped.append({'line': ln, **about, 'why': f'CARD {n}: the fence reader cannot read the text of the scan ({fence_err})'})
         return
     if cur['bad'] is not None:
-        skipped.append({'line': cur['bad'][0], 'why': f'CARD {n}: {cur["bad"][1]}'})
+        skipped.append({'line': cur['bad'][0], **about, 'why': f'CARD {n}: {cur["bad"][1]}'})
         return
     if not cur['title']:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no title'})
+        skipped.append({'line': ln, **about, 'why': f'CARD {n} has no title'})
         return
     if cur['for'] is None:
         skipped.append({'line': ln, 'why': f'CARD {n} has no FOR line'})
         return
     body = _trim_body(cur['body'])
     if not body:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no text'})
+        skipped.append({'line': ln, **about, 'why': f'CARD {n} has no text'})
         return
     cards.append({'n': n, 'line': ln, 'title': cur['title'], 'pairId': cur['for'], 'body': body})
 
@@ -661,6 +766,18 @@ def _start_block(ctx, ln, s, stray_tag_re):
         ctx['card_n'] += 1
         ctx['cur'] = {'n': ctx['card_n'], 'line': ln, 'title': s[5:].strip(), 'for': None, 'body': [], 'bad': None}
         ctx['state'] = 'card'
+    elif s.startswith('DECLINED:'):
+        pid_raw, _, reason = s[9:].strip().partition('|')
+        pid, reason = _unquote_val(pid_raw), reason.strip()
+        if spec.pair_id_re.fullmatch(pid):
+            item = {'line': ln, 'about': pid, 'why': reason or 'model declined candidate'}
+            if ctx['declined'] is not None:
+                ctx['declined'].append(item)
+            else:
+                ctx['skipped'].append({**item, 'declined': True, 'why': f'DECLINED {pid}: {item["why"]}'})
+        else:
+            about = {'about': pid} if pid else {}
+            ctx['skipped'].append({'line': ln, **about, 'why': f'DECLINED: invalid {spec.name} pairId "{pid}"'})
     elif spec.parse_skip is not None and s.startswith('SKIP:'):
         try:
             item = spec.parse_skip(s[5:].strip())
@@ -671,11 +788,11 @@ def _start_block(ctx, ln, s, stray_tag_re):
         ctx['skipped'].append({'line': ln, 'why': f'{s.split(":", 1)[0]} is outside a FINDING or CARD block'})
 
 
-def _parse_blocks(lines, spec):
+def _parse_blocks(lines, spec, declined=None):
     in_fence, fence_err = _fence_map(lines, spec)
     stray_tag_re = spec.stray_tag_re
     ctx = {'spec': spec, 'state': None, 'cur': None, 'qtarget': None, 'card_n': 0,
-           'findings': [], 'cards': [], 'skipped': [], 'fence_err': fence_err}
+           'findings': [], 'cards': [], 'skipped': [], 'declined': declined, 'fence_err': fence_err}
     for idx, raw in enumerate(lines):
         ln, fenced, s = idx + 1, in_fence[idx], _tag(raw)
         if ctx['state'] and _step_open_block(ctx, ln, raw, s, fenced):
@@ -705,7 +822,7 @@ def _load_pinned_blobs(root, sha, paths):
     return entries, batch_read_blobs(root, list(dict.fromkeys(oids)))
 
 
-def _verify_quote(side_name, loc, entries, blobs, extra_exts=()):
+def _verify_quote(side_name, loc, entries, blobs, extra_exts=(), extra_names=()):
     path, start, end, quote = loc['path'], loc['startLine'], loc['endLine'], loc['quote']
     entry = entries.get(path)
     if entry is None:
@@ -724,7 +841,158 @@ def _verify_quote(side_name, loc, entries, blobs, extra_exts=()):
     expected = b'\n'.join(raw_lines[start - 1:end])
     if not expected.strip():
         return f'{side_name} quote at {path}:{start}-{end} is blank', False
-    if quote.encode('utf-8') != expected:
+    masked_expected = mask_tokens(expected.decode('utf-8', 'replace'))
+    if quote.encode('utf-8') != expected and quote != masked_expected:
         return f'{side_name} quote does not match pinned-SHA blob {path}:{start}-{end} byte-for-byte', False
-    is_prod = (not is_non_prod_path(path)) and (skip_reason_path(path, mode, extra_exts) is None)
+    loc['quote'] = masked_expected
+    is_prod = (not is_non_prod_path(path)) and (skip_reason_path(path, mode, extra_exts, extra_names) is None)
     return None, is_prod
+
+
+SKEPTIC_LOC_RE = re.compile(r'^([^:|\r\n]+?):([1-9][0-9]{0,7})(?:-([1-9][0-9]{0,7}))?$')
+
+
+def _parse_skeptic_loc(val):
+    m = SKEPTIC_LOC_RE.match(val.replace('`', '').strip())
+    if not m:
+        return None
+    path = m.group(1).strip()
+    start = int(m.group(2))
+    end = int(m.group(3)) if m.group(3) else start
+    if not _valid_repo_path(path) or start > end:
+        return None
+    return {'path': path, 'startLine': start, 'endLine': end}
+
+
+def _skeptic_fence_map(lines):
+    masked, state, pending = [], None, False
+    for raw in lines:
+        s = _tag(raw)
+        if state == 'quote':
+            if raw.strip() == 'END QUOTE':
+                state = None
+                masked.append(raw)
+            else:
+                masked.append('')
+        elif pending and s == 'COUNTER QUOTE:':
+            state, pending = 'quote', False
+            masked.append(raw)
+        else:
+            if s.startswith('DISPROVE:'):
+                pending = True
+            elif raw.strip():
+                pending = False
+            masked.append(raw)
+    try:
+        marked = fences.unfenced('\n'.join(masked), mark=True)
+    except fences.Unparsed:
+        return [False] * len(lines)
+    mlines = marked.split('\n')
+    if mlines and mlines[-1] == '' and len(mlines) == len(lines) + 1:
+        mlines.pop()
+    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + [False] * max(0, len(lines) - len(mlines))
+
+
+def _skeptic_note_ok(note):
+    return bool(note) and len(note) <= 300 and '\r' not in note and '\x00' not in note
+
+
+def parse_skeptic_output(text, repo, sha, valid_pair_ids, by=''):
+    """Parse Skeptic CONFIRM/DISPROVE output and gate every DISPROVE against pinned-SHA blobs."""
+    valid = {p for p in (valid_pair_ids or ()) if isinstance(p, str) and p}
+    lines = (text or '').splitlines()
+    in_fence = _skeptic_fence_map(lines)
+    verdicts, events, ignored, seen = {}, [], [], set()
+    pending, in_quote, q_lines = None, False, []
+    for idx, raw in enumerate(lines):
+        ln, s = idx + 1, _tag(raw)
+        if in_quote:
+            if raw.strip() == 'END QUOTE':
+                pending['quote'] = '\n'.join(q_lines)
+                events.append(pending)
+                pending, in_quote, q_lines = None, False, []
+            else:
+                q_lines.append(raw)
+            continue
+        if in_fence[idx]:
+            continue
+        if pending is not None and s == 'COUNTER QUOTE:':
+            in_quote, q_lines = True, []
+            continue
+        if pending is not None and raw.strip():
+            ignored.append({'line': pending['line'], 'about': pending['pairId'],
+                            'why': f'DISPROVE {pending["pairId"]} is missing COUNTER QUOTE block'})
+            pending = None
+        if s.startswith('CONFIRM:'):
+            pid_raw, sep, note = s[8:].partition('|')
+            pid, note = _unquote_val(pid_raw), note.strip()
+            if not sep or pid not in valid or not _skeptic_note_ok(note):
+                ignored.append({'line': ln, **({'about': pid} if pid else {}),
+                                'why': f'CONFIRM: invalid pairId or note "{pid}"'})
+            else:
+                events.append({'kind': 'CONFIRM', 'line': ln, 'pairId': pid, 'note': note})
+        elif s.startswith('DISPROVE:'):
+            parts = [p.strip() for p in s[9:].split('|', 2)]
+            if len(parts) != 3:
+                ignored.append({'line': ln, 'why': 'DISPROVE does not read as <pairId> | <path>:<start>-<end> | <note>'})
+                continue
+            pid, loc_raw, note = _unquote_val(parts[0]), parts[1], parts[2]
+            loc = _parse_skeptic_loc(loc_raw)
+            if pid not in valid or loc is None or not _skeptic_note_ok(note):
+                ignored.append({'line': ln, **({'about': pid} if pid else {}),
+                                'why': f'DISPROVE: invalid pairId, location "{loc_raw}", or note'})
+            else:
+                pending = {'kind': 'DISPROVE', 'line': ln, 'pairId': pid, 'note': note, **loc}
+    if in_quote and pending is not None:
+        ignored.append({'line': pending['line'], 'about': pending['pairId'],
+                        'why': f'DISPROVE {pending["pairId"]} has an unclosed COUNTER QUOTE block'})
+    elif pending is not None:
+        ignored.append({'line': pending['line'], 'about': pending['pairId'],
+                        'why': f'DISPROVE {pending["pairId"]} is missing COUNTER QUOTE block'})
+    entries, blobs = _load_pinned_blobs(repo, sha, {e['path'] for e in events if e['kind'] == 'DISPROVE'})
+    for ev in events:
+        pid = ev['pairId']
+        if pid in seen:
+            ignored.append({'line': ev['line'], 'about': pid,
+                            'why': f'{ev["kind"]} {pid} duplicated an earlier verdict'})
+            continue
+        if ev['kind'] == 'CONFIRM':
+            seen.add(pid)
+            verdicts[pid] = {'mode': 'skeptic', 'verdict': 'confirmed', 'by': by, 'note': ev['note']}
+            continue
+        loc = {'path': ev['path'], 'startLine': ev['startLine'], 'endLine': ev['endLine'], 'quote': ev['quote']}
+        err, _ = _verify_quote('COUNTER', loc, entries, blobs)
+        if err is not None:
+            ignored.append({'line': ev['line'], 'about': pid, 'why': f'DISPROVE {pid}: {err}'})
+            continue
+        seen.add(pid)
+        cloc = f'{ev["path"]}:{ev["startLine"]}-{ev["endLine"]}' if ev['endLine'] != ev['startLine'] else f'{ev["path"]}:{ev["startLine"]}'
+        verdicts[pid] = {
+            'mode': 'skeptic', 'verdict': 'disputed', 'by': by, 'note': ev['note'],
+            'counterLoc': cloc, 'counterQuote': loc['quote'],
+        }
+    return {'verdicts': verdicts, 'ignored': ignored, 'refusalProse': not verdicts and is_refusal_prose(text)}
+
+
+def _main(argv):
+    import argparse
+    ap = argparse.ArgumentParser(description='Audit common helpers')
+    ap.add_argument('--check-skeptic', action='store_true')
+    ap.add_argument('--repo', required=True)
+    ap.add_argument('--sha', required=True)
+    ap.add_argument('--pair-ids', required=True)
+    ap.add_argument('--text', required=True)
+    ap.add_argument('--by', default='')
+    args = ap.parse_args(argv)
+    if not args.check_skeptic:
+        ap.error('only --check-skeptic is supported')
+    with open(args.text, encoding='utf-8', errors='replace') as fh:
+        raw = fh.read()
+    pair_ids = json.loads(args.pair_ids)
+    out = parse_skeptic_output(raw, args.repo, args.sha, pair_ids, args.by)
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(_main(sys.argv[1:]))

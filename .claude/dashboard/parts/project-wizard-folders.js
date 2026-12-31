@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  function create({ W, ps, hEl, mkBtn, textField, errLine, fillText, chipEl, apiCall, hostName, ensureTracker, syncStepNav, render }) {
+  function create({ W, ps, hEl, mkBtn, textField, errLine, fillText, chipEl, apiCall, hostName, ensureTracker, syncStepNav, render, clearInspectFb }) {
     const modal = hEl('div', 'modal-card pw-folders');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
@@ -122,6 +122,7 @@
             W.createFolderTouched = true;
           }
           W[key] = key === 'createFolder' ? ps.proposeCreateFolder(W.createName, base) : destination(base);
+          if (key === 'target') clearInspectFb?.();
           W.fieldErrors.delete(key);
           W.maxStep = Math.min(W.maxStep, 1);
           ps.saveDraft(W, ensureTracker());
@@ -151,6 +152,7 @@
         const b = mkBtn(label, 'btn-quiet tracker-seg-btn', `pw-mode-${val}`, label, () => {
           if (W.inspecting) return;
           if (val === W.mode) return;
+          clearInspectFb?.();
           W.mode = val;
           W.target = '';
           W.targetDir = '';
@@ -173,7 +175,7 @@
             const name = ps.cloneName(v);
             W.targetDir = W.cloneBase && name ? ps.childFolder(W.cloneBase, name) : '';
             dir.update();
-            if (v.trim() !== W.inspectedTarget) W.maxStep = Math.min(W.maxStep, 1);
+            if (v.trim() !== W.inspectedTarget) { W.maxStep = Math.min(W.maxStep, 1); clearInspectFb?.(); }
             syncStepNav();
             ps.saveDraft(W, ensureTracker());
           }, 'text', W.inspecting), dir.el);
@@ -185,7 +187,6 @@
         const warn = hEl('div', 'tracker-banner tracker-banner-warn', 'Warning: this folder has changes that are not committed.');
         warn.setAttribute('role', 'status'); out.push(warn);
       }
-      if (W.inspecting) out.push(hEl('p', 'tracker-hint', 'Inspecting repository and reading setup questions…'));
       return out;
     }
     return { field, bodyRepo };

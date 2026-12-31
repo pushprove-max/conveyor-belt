@@ -10,6 +10,19 @@ import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
+const pp = (w) => w.document.querySelector('.sh-pane-patterns');
+const pSaid = (w) => pp(w).querySelector('.tests-note').textContent;
+const toHeals = (d) => {
+  const t = d.panels.tests.data;
+  const rows = [t, ...Object.values(t.others || {})].map((x) => ({
+    repo: x.repo, repoUrl: x.repoUrl || null, days: 30, areas: [], docs: { areas: [], entries: [] }, dropped: [],
+    entries: (x.healsOpen || []).map((id) => ({ repo: x.repo, id, area: 'area:a', effect: 'self-heals', heal: 'wait', time: new Date(T0).toISOString(), finding: id })),
+    batched: x.healsBatched || {}, clis: x.clis || null, models: x.testActions?.models || null,
+    testsSeat: x.control?.tests || null, audits: {}, patternScan: x.tests?.patternScan || {},
+  }));
+  d.panels.declined = { error: null, data: { lines: [], rest: [], heals: rows } };
+  return d;
+};
 
 test('Test history must display Tokyo time and save local edits as UTC seconds', async () => {
   const w = v2({ query: '?tab=tests&view=settings' }), d = snap();
@@ -299,10 +312,10 @@ function twoProjects() {
 // project that sent it before the data showed the scan: Run scan showed again with no Started box.
 test('Commit patterns: Run scan\'s Started box stays after a switch to another project and back', async () => {
   const d = twoProjects();
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
   await settle();
-  const box = () => tp(w).querySelector('.tests-patterns-live');
-  tp(w).querySelector('[data-act="pattern-run"]').click();
+  const box = () => pp(w).querySelector('.tests-patterns-live');
+  pp(w).querySelector('[data-act="pattern-run"]').click();
   await settle(); await settle(); await settle();
   assert.match(box() ? box().textContent : '', /Started/, 'no Started box after the build machine took the scan');
   showAt(w, 'widgetshop');
@@ -388,8 +401,8 @@ test('Test settings: a Measure saved as flaky shows the count help of Limit befo
   assert.equal(help('runs'), 'This rule does not use this setting.', `${input}: the Runs in a row help`);
 });
 
-const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.firstChild.textContent === name).click();
-const patternAct = (w, act) => tp(w).querySelector(`[data-act="pattern-${act}"]`);
+const workspace = (w, name) => Array.from(pp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.firstChild.textContent === name).click();
+const patternAct = (w, act) => pp(w).querySelector(`[data-act="pattern-${act}"]`);
 
 test('Commit patterns: all projects repeated the project and filed chips and styled paths and proofs as prose', () => {
   const d = snap(), data = d.panels.tests.data;
@@ -397,11 +410,11 @@ test('Commit patterns: all projects repeated the project and filed chips and sty
   data.tests.patternScan = { patterns: [{ id: 'p1', status: 'filed', filedIssue: 12 }],
     latest: { id: 'scan', filed: { 1: '#12' }, cards: [{ ...filingCards(1)[0], proof: ['1234567'] }],
       patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', target: 'a.js', summary: 'Repeat' }] } };
-  const w = v2({ query: '?tab=tests&view=patterns' });
-  deliver(w, d);
-  const meta = tp(w).querySelector('.vfy-meta');
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w, toHeals(d));
+  const meta = pp(w).querySelector('.vfy-meta');
   assert.equal(meta.querySelector('.why-code').textContent, 'a.js');
-  assert.ok(tp(w).querySelector('.vfy-proofs a.tests-patterns-proof[href$="/commit/1234567"]'));
+  assert.ok(pp(w).querySelector('.vfy-proofs a.tests-patterns-proof[href$="/commit/1234567"]'));
   const chips = Array.from(meta.querySelectorAll('.chip'), (c) => c.textContent);
   assert.ok(!chips.includes('sample'));
   assert.deepEqual(chips.filter((s) => s.startsWith('Filed')), ['Filed as #12']);
@@ -416,23 +429,22 @@ test('Commit patterns: all projects repeated the project and filed chips and sty
 
 test('Commit patterns: shared parts lost counts, card order and the selected or running state', async () => {
   const d = snap(), t = d.panels.tests.data.tests;
-  t.releaseTier = { files: 4, lastWhole: new Date(T0).toISOString() };
   t.patternScan = { watermarkSha: '123456789', commitsSinceWatermark: 3, latest: {
     id: 'scan', start: new Date(T0).toISOString(),
     patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', target: 'a.js', summary: 'Broken check',
       alsoFits: { hits: 2, commits: 500, days: 19 } }],
     cards: [{ ...filingCards(1)[0], proof: ['1234567'], rule: 'Keep the check.', note: 'See `a.js`.' }],
   } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
-  deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w, toHeals(d));
   w.DASH_APP.update.setMe({ role: 'admin' });
-  const get = (s) => tp(w).querySelector(s);
-  assert.equal(w.document.getElementById('page-title').textContent, 'Commit Patterns');
+  const get = (s) => pp(w).querySelector(s);
+  assert.equal(w.document.getElementById('page-title').textContent, 'Code Audits');
   assert.doesNotMatch(get('.vfy-head').textContent, /Commit Patterns/);
-  assert.match(get('.vfy-head').textContent, /Release Tier.*3 commits.*1234567/);
+  assert.match(get('.vfy-head').textContent, /3 commits.*1234567/);
   assert.match(get('.vfy-kpi.active').textContent, /Pending Review.*1 P1.*1 card.*1 active tier/);
   assert.ok(get('.vfy-scan-row + .vfy-scan-note .tests-patterns-mark'));
-  assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-tabs .vfy-count'), (x) => x.textContent), ['1', '0', '0', '0']);
+  assert.deepEqual(Array.from(pp(w).querySelectorAll('.vfy-tabs .vfy-count'), (x) => x.textContent), ['1', '0', '0', '0']);
   assert.equal(get('.vfy-filters .active .vfy-count').textContent, '1');
   assert.ok(get('.vfy-tools select + input'));
   // Reset used to show even with no filter. A search or tier choice must bring it back.
@@ -470,7 +482,7 @@ test('Commit patterns: shared parts lost counts, card order and the selected or 
   assert.ok(get('.vfy-table thead th[scope="col"]'));
   assert.equal(get('.vfy-table tbody td').colSpan, 5);
   t.patternScan.running = { id: 'run', action: 'pattern-scan', state: 'running', start: T0 };
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   assert.ok(get('.vfy-scanlive .tests-box-head progress'));
   assert.ok(get('.vfy-scanlive [data-act="pattern-stop"].btn-armed'), 'Stop scan looked quiet');
   assert.ok(get('.vfy-scanlive .tests-out'));
@@ -480,13 +492,13 @@ test('Commit patterns: a second scan must not inherit an open spec or draft for 
   const d = snap(), at = (n) => ({ id: `scan-${n}`, start: new Date(T0 - 3600000 * (3 - n)).toISOString(), end: new Date(T0 - 3500000 * (3 - n)).toISOString(), patterns: [], cards: [] });
   const scan = (n) => ({ ...at(n), cards: filingCards(1), patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', summary: 'Repeat', target: 'a' }] });
   d.panels.tests.data.tests.patternScan = { latest: scan(1) };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
   patternAct(w, 'preview').click();
   type(patternAct(w, 'card-title'), 'Changed');
-  assert.ok(tp(w).querySelector('.tests-md'));
+  assert.ok(pp(w).querySelector('.tests-md'));
   d.panels.tests.data.tests.patternScan = { latest: scan(2) };
-  next(w, d); await settle();
-  assert.equal(tp(w).querySelector('.tests-md'), null);
+  next(w, toHeals(d)); await settle();
+  assert.equal(pp(w).querySelector('.tests-md'), null);
   assert.equal(patternAct(w, 'card-title').value, 'Check');
 });
 
@@ -497,7 +509,7 @@ const closedScan = (xs, cards = [], clusterBatches = [], clusters = []) => {
   const d = twoProjects(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
     patterns: [pat('p1'), pat('c1')], cards, clusterBatches, selfHeals: { clusters } }, patterns: xs };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
   return w;
 };
 async function startFiling(cards, families) {
@@ -505,16 +517,16 @@ async function startFiling(cards, families) {
   await settle();
   if (families) {
     workspace(w, 'Self-Heal Triage');
-    assert.equal(tp(w).querySelectorAll('.tests-patterns-family').length, families.length, 'families outside the model sample disappeared');
+    assert.equal(pp(w).querySelectorAll('.tests-patterns-family').length, families.length, 'families outside the model sample disappeared');
     workspace(w, 'Proposals');
   }
   w.DASH_APP.update.setMe({ role: 'admin' });
   let answer;
   w.replies = { control: new Promise((r) => { answer = r; }) };
-  tp(w).querySelector('[data-act="pattern-file"]').click();
+  pp(w).querySelector('[data-act="pattern-file"]').click();
   await settle();
   const requests = () => w.posts.filter((p) => p.body.action === 'pattern-scan-file').map((p) => p.body);
-  assert.equal(requests().length, 1, said(w));
+  assert.equal(requests().length, 1, pSaid(w));
   return { w, answer, requests };
 }
 
@@ -531,16 +543,16 @@ test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the s
   for (const act of ['search', 'sort', 'reset', 'expand-specs', 'spec-copy', 'card', 'clear']) {
     assert.equal(patternAct(w, act).disabled, false, act);
   }
-  assert.equal(tp(w).querySelectorAll('.vfy-kpi:enabled').length, 4);
+  assert.equal(pp(w).querySelectorAll('.vfy-kpi:enabled').length, 4);
   patternAct(w, 'preview').click();
-  assert.ok(tp(w).querySelector('.tests-md'));
+  assert.ok(pp(w).querySelector('.tests-md'));
   // Switching projects before the first reply stopped filing and left an empty result.
   showAt(w, 'widgetshop');
   w.replies.control = reply('Card 22: #122');
   answer(reply('Card 16: #116'));
   await settle();
   assert.deepEqual(requests().map((p) => p.repo), ['sample', 'sample']);
-  assert.match(said(w), /Filed: Card 16: #116 Card 22: #122/);
+  assert.match(pSaid(w), /Filed: Card 16: #116 Card 22: #122/);
   assert.deepEqual(requests().map((p) => p.args), [
     ['scan-1', '--cards', '2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'],
     ['scan-1', '--cards', '1,17,18,19,20,21,22'],
@@ -558,7 +570,7 @@ test('Commit patterns: a second request timeout hid 15 confirmed filings out of 
   assert.equal(requests().length, 2);
   advance(w, 110000);
   await settle();
-  assert.ok(said(w).startsWith(`Filed: ${filed.join(' ')} Request 2: No answer from the Board. The change may not have been made.`), said(w));
+  assert.ok(pSaid(w).startsWith(`Filed: ${filed.join(' ')} Request 2: No answer from the Board. The change may not have been made.`), pSaid(w));
 });
 
 test('Commit patterns: a later refusal hid the cards already filed', async () => {
@@ -566,7 +578,7 @@ test('Commit patterns: a later refusal hid the cards already filed', async () =>
   w.replies.control = { ...reply('card 16 refused; nothing filed'), ok: false, status: 409 };
   answer(reply('Card 15: #115'));
   await settle();
-  assert.match(said(w), /Filed: Card 15: #115.*Request 2: Not done: .*card 16 refused; nothing filed/);
+  assert.match(pSaid(w), /Filed: Card 15: #115.*Request 2: Not done: .*card 16 refused; nothing filed/);
   assert.equal(requests().length, 2);
 });
 
@@ -576,15 +588,15 @@ test('Commit patterns: Drop sent departed ids and hid refusals away from the but
   data.tests.patternScan = { latest: { id: 'scan-1', patterns: [], cards: [],
     dropStale: [{ id: 'h1' }, { id: 'h2' }], selfHeals: { dropStale: [{ id: 'h3' }] },
     promoteHarm: [{ id: 'h1' }, { id: 'h2' }] } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
-  deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w, toHeals(d));
   data.healsOpen = ['h2', 'h3'];
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   workspace(w, 'Self-Heal Triage');
-  const row = (kind) => tp(w).querySelector(`.tests-patterns-${kind} .tests-act-row`);
+  const row = (kind) => pp(w).querySelector(`.tests-patterns-${kind} .tests-act-row`);
   const press = (kind) => row(kind).querySelector('button').click();
   assert.match(row('drop').textContent, /Drop 2 stale\/duplicate/);
-  assert.equal(tp(w).querySelectorAll('.tests-patterns-drop input').length, 2);
+  assert.equal(pp(w).querySelectorAll('.tests-patterns-drop input').length, 2);
   w.replies = { control: { ...reply('list locked'), ok: false, status: 409 } };
   const arm = (kind) => {
     const before = w.posts.length;
@@ -619,10 +631,10 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
     selfHeals: { clusters: [{ id: 'race', sampleIds: ['first', 'sample'], count: 2, areaCount: 1 }],
       escalationRadar: { count: 28, files: [{ file: 'a.js', count: 28 }], families: [{ family: 'race', count: 28 }],
         areas: Array.from({ length: 7 }, (_, i) => ({ area: 'dir' + i, count: i + 1 })) } } } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
-  deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w, toHeals(d));
   workspace(w, 'Self-Heal Triage');
-  const bars = () => tp(w).querySelectorAll('[data-item="radar:areas"] progress');
+  const bars = () => pp(w).querySelectorAll('[data-item="radar:areas"] progress');
   // The loose red lists lost the column boxes, total row counts and distinct colors.
   const box = cssRule('.tests-patterns-radar-row');
   assert.equal(box.background, 'var(--surface-2)');
@@ -631,30 +643,30 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
   assert.match(box.border, /solid/);
   for (const [kind, count, tone] of [['areas', 7, 'accent'], ['files', 1, 'bad'], ['families', 1, 'warn']]) {
     const sel = `[data-item="radar:${kind}"]`;
-    const col = tp(w).querySelector(sel);
+    const col = pp(w).querySelector(sel);
     assert.equal(col.querySelector('.board-label span').textContent, String(count));
     assert.ok(col.querySelector('progress'));
     assert.equal(cssRule(sel + ' progress')['accent-color'], `var(--${tone})`);
   }
   // The radar called past moves generic hits.
-  assert.match(tp(w).querySelector('.tests-patterns-radar .chip').textContent, /28 moved to harm/);
+  assert.match(pp(w).querySelector('.tests-patterns-radar .chip').textContent, /28 moved to harm/);
   assert.equal(bars().length, 6);
   assert.equal(bars()[0].value, 7);
   patternAct(w, 'radar').click();
   assert.equal(bars().length, 7);
-  tp(w).querySelector('.tests-patterns-family').click();
-  assert.equal(tp(w).querySelectorAll('.tests-patterns-cluster').length, 1);
+  pp(w).querySelector('.tests-patterns-family').click();
+  assert.equal(pp(w).querySelectorAll('.tests-patterns-cluster').length, 1);
   const batch = () => patternAct(w, 'cluster-batch');
   batch().click();
   data.tests.patternScan.commitsSinceWatermark = 3;
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   assert.match(batch().textContent, /Click again/);
   assert.equal(w.posts.some((p) => p.body.action === 'heals'), false);
   w.replies = { control: reply('Batch filed') };
   batch().click();
   await settle();
   assert.deepEqual(w.posts.at(-1).body.args, ['batch', 'lib', 'first']);
-  assert.match(tp(w).querySelector('.tests-patterns-cluster').textContent, /Batch cards filed/);
+  assert.match(pp(w).querySelector('.tests-patterns-cluster').textContent, /Batch cards filed/);
 });
 
 test('Commit patterns: File prevention card was active for members despite requiring an admin', async () => {
@@ -664,8 +676,8 @@ test('Commit patterns: File prevention card was active for members despite requi
   await settle();
   workspace(w, 'Self-Heal Triage');
   patternAct(w, 'entries').click();
-  assert.match(tp(w).querySelector('.vfy-drawer').textContent, /entry1.*Copy IDs/);
-  const file = () => tp(w).querySelector('[data-act="pattern-cluster-file"]');
+  assert.match(pp(w).querySelector('.vfy-drawer').textContent, /entry1.*Copy IDs/);
+  const file = () => pp(w).querySelector('[data-act="pattern-cluster-file"]');
   assert.ok(file().classList.contains('btn-primary'), 'File prevention card looked quiet');
   w.DASH_APP.update.setMe({ role: 'member' });
   assert.equal(file().disabled, true);
@@ -678,16 +690,16 @@ test('Commit patterns: File prevention card was active for members despite requi
 test('Commit patterns: a closed pattern leaves Proposals but keeps its reason in History and counts use the scan start date', () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' },
     { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'its target lib/a.sh is no longer in the project', closedAt: new Date(T0).toISOString() }]);
-  const dr = tp(w).querySelector('.tests-patterns-drawer'), input = 'store p1 proposed and c1 closed, both of the newest scan';
+  const dr = pp(w).querySelector('.tests-patterns-drawer'), input = 'store p1 proposed and c1 closed, both of the newest scan';
   const tier = Array.from(dr.querySelectorAll('.tests-patterns-pattern')).map((x) => x.dataset.item);
   assert.deepEqual(tier, ['pattern:p1'], `${input}: the Lint tier`);
-  const sum = tp(w).querySelector('.tests-patterns-mark').textContent;
+  const sum = pp(w).querySelector('.tests-patterns-mark').textContent;
   assert.match(sum, /· 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
   const day = (t) => w.DASH_APP.stamp(t, { date: true, time: false });
   assert.notEqual(day(T0 - 90000000), day(T0 - 3500000), `${input}: the fixture's scan starts and ends on one day`);
-  assert.equal(tp(w).querySelector('.vfy-tabs .vfy-utility').textContent, `Counts as of ${day(T0 - 90000000)}`, input);
+  assert.equal(pp(w).querySelector('.vfy-tabs .vfy-utility').textContent, `Counts as of ${day(T0 - 90000000)}`, input);
   workspace(w, 'History');
-  const row = tp(w).querySelector('[data-item="closed:c1"]');
+  const row = pp(w).querySelector('[data-item="closed:c1"]');
   assert.match(row.textContent, /Closed.*its target lib\/a\.sh is no longer in the project/);
   assert.equal(row.lastElementChild.textContent, day(T0));
   assert.equal(row.querySelectorAll('input, button').length, 0, 'closed pattern has an action');
@@ -702,16 +714,16 @@ test('Commit patterns: a refresh that lands a pattern drops its checked card fro
   const at = new Date(T0).toISOString(), input = 'scan of p1 and c1 with p1\'s card 1 checked, then a store of p1 landed and c1 closed';
   const scan = { id: 'scan-2', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
     patterns: [pt('p1'), pt('c1')], cards: [{ n: 1, title: 'A check for p1', body: 'Add the check.', pattern: 'p1' }] };
-  const fileBtn = () => Array.from(tp(w).querySelectorAll('.tests-patterns-drawer button')).find((b) => /^File \d+ selected/.test(b.textContent));
+  const fileBtn = () => Array.from(pp(w).querySelectorAll('.tests-patterns-drawer button')).find((b) => /^File \d+ selected/.test(b.textContent));
   d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'proposed' }] };
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   assert.equal(fileBtn().textContent, 'File 1 selected card', `${input}: card 1 is not checked at first`);
   d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'landed', summary: 'p1 comes back' },
     { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'gone', closedAt: at }] };
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   assert.equal(fileBtn(), undefined, input);
-  assert.equal(tp(w).querySelector('.vfy-dock'), null, input);
-  const dr = tp(w).querySelector('.tests-patterns-drawer');
+  assert.equal(pp(w).querySelector('.vfy-dock'), null, input);
+  const dr = pp(w).querySelector('.tests-patterns-drawer');
   assert.doesNotMatch(dr.textContent, /found no pattern that comes back/, `${input}: the drawer says the scan found no pattern`);
   assert.match(dr.textContent, /Each pattern the scan found is closed or landed/, `${input}: the drawer does not say its patterns are closed or landed`);
 });
@@ -719,10 +731,10 @@ test('Commit patterns: a refresh that lands a pattern drops its checked card fro
 test('Commit patterns: a dismissed pattern stays in Proposals and does not count as closed', () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'dismissed', dismissReason: 'an accepted limit' }]);
   const input = 'store p1 proposed, c1 dismissed';
-  assert.match(tp(w).querySelector('[data-item="pattern:c1"]').textContent, /Dismissed.*an accepted limit/, input);
+  assert.match(pp(w).querySelector('[data-item="pattern:c1"]').textContent, /Dismissed.*an accepted limit/, input);
   workspace(w, 'History');
-  assert.match(tp(w).textContent, /Closed \(0\)/, input);
-  assert.equal(tp(w).querySelectorAll('.tests-patterns-history tbody [data-item]').length, 0);
+  assert.match(pp(w).textContent, /Closed \(0\)/, input);
+  assert.equal(pp(w).querySelectorAll('.tests-patterns-history tbody [data-item]').length, 0);
 });
 
 // Bug it catches (review of 3255, F1): a legacy proposal that the newest scan does not give, still proposed in the
@@ -732,8 +744,8 @@ test('Commit patterns: History lists a proposed pattern that the newest scan omi
     { id: 'p1', status: 'proposed' }]);
   const input = 'store legacy-x proposed 7 days ago (not of the newest scan) and p1 proposed (of the newest scan)';
   workspace(w, 'History');
-  assert.match(tp(w).textContent, /Earlier \(1\)/, input);
-  const row = tp(w).querySelector('[data-item="earlier:legacy-x"]');
+  assert.match(pp(w).textContent, /Earlier \(1\)/, input);
+  const row = pp(w).querySelector('[data-item="earlier:legacy-x"]');
   assert.match(row.textContent, /legacy-x comes back.*Proposed/, input);
   assert.equal(row.lastElementChild.textContent, w.DASH_APP.stamp(T0 - 7 * 86400000, { date: true, time: false }));
 });
@@ -1078,19 +1090,19 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   data.patternScan = { latest: { id: 'scan-1', start: new Date(T0).toISOString(),
     patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', summary: 'Repeat', target: 'a' }],
     cards: [{ ...filingCards(1)[0], body: '**Check** this', rule: 'Guard this.' }] } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
   w.DASH_APP.update.setMe({ role: 'admin' });
-  const act = (name) => patternAct(w, name), editor = () => tp(w).querySelector('.tests-patterns-edit');
-  assert.equal(tp(w).querySelectorAll('.vfy-kpi').length, 4);
-  assert.equal(tp(w).querySelectorAll('.vfy-tabs button').length, 4);
-  assert.ok(tp(w).querySelector('.vfy-scanbar [data-act="pattern-run"]'));
-  assert.ok(tp(w).querySelector('.vfy-selbar'));
-  assert.ok(tp(w).querySelector('.vfy-dock'));
+  const act = (name) => patternAct(w, name), editor = () => pp(w).querySelector('.tests-patterns-edit');
+  assert.equal(pp(w).querySelectorAll('.vfy-kpi').length, 4);
+  assert.equal(pp(w).querySelectorAll('.vfy-tabs button').length, 4);
+  assert.ok(pp(w).querySelector('.vfy-scanbar [data-act="pattern-run"]'));
+  assert.ok(pp(w).querySelector('.vfy-selbar'));
+  assert.ok(pp(w).querySelector('.vfy-dock'));
   assert.equal(act('why'), null);
-  assert.equal(tp(w).querySelector('.tests-md'), null);
+  assert.equal(pp(w).querySelector('.tests-md'), null);
   act('clear').click();
   assert.equal(act('file'), null);
-  tp(w).querySelector('.vfy-selbar button').click();
+  pp(w).querySelector('.vfy-selbar button').click();
   assert.equal(act('file').textContent, 'File 1 selected card');
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: '/', bubbles: true }));
   assert.equal(w.document.activeElement, act('search'));
@@ -1098,16 +1110,16 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   assert.equal(act('preview'), null);
   type(act('search'), 'Repeat');
   act('preview').click();
-  assert.equal(tp(w).querySelector('.tests-md strong').textContent, 'Check');
+  assert.equal(pp(w).querySelector('.tests-md strong').textContent, 'Check');
   act('expand-specs').click();
-  assert.equal(tp(w).querySelector('.tests-md'), null);
+  assert.equal(pp(w).querySelector('.tests-md'), null);
   act('expand-specs').click();
   editor().open = true;
   // The title and Edited chip lagged behind typing, and reverting both fields left a false Edited chip.
-  const edited = () => tp(w).querySelector('.vfy-meta').textContent.includes('Edited');
+  const edited = () => pp(w).querySelector('.vfy-meta').textContent.includes('Edited');
   act('card-title').focus();
   type(act('card-title'), 'Draft');
-  assert.match(tp(w).querySelector('.tests-patterns-title').textContent, /Draft/);
+  assert.match(pp(w).querySelector('.tests-patterns-title').textContent, /Draft/);
   assert.equal(edited(), true);
   // Removing the only search match used to drop the editor and send the next keystroke elsewhere.
   act('search').focus();
@@ -1117,7 +1129,7 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   type(title, 'Draf');
   assert.equal(w.document.activeElement, title);
   data.patternScan.commitsSinceWatermark = 8;
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   assert.equal(w.document.activeElement, title);
   assert.equal(title.value, 'Draf');
   act('search').focus();
@@ -1132,13 +1144,13 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   const reason = act('why');
   type(reason, 'Accepted');
   data.patternScan.commitsSinceWatermark = 9;
-  next(w, d); await settle();
+  next(w, toHeals(d)); await settle();
   assert.equal(w.document.activeElement, reason);
   assert.equal(act('why').value, 'Accepted');
   assert.equal(act('search').value, 'Repeat');
   assert.equal(editor().open, true);
   assert.equal(act('card-title').value, 'Local title');
-  assert.ok(tp(w).querySelector('.tests-md'));
+  assert.ok(pp(w).querySelector('.tests-md'));
   assert.equal(act('dismiss').textContent, 'Confirm dismiss');
   assert.equal(w.posts.some((p) => p.body.action === 'pattern-scan-dismiss'), false);
   w.replies = { control: reply('Dismissed') };
@@ -1409,14 +1421,14 @@ test('File Explorer: builds per-draw spine and hollow-judge indexes once per dra
     'MERGE cleared by hollow: [] does not offer Fix hollow cases');
 });
 
-// Bug it catches: non-table Tests views (map, patterns, reset, history) ran countsOf(files) and marks() across all active
+// Bug it catches: non-table Tests views (map, reset, history) ran countsOf(files) and marks() across all active
 // test files on every draw even though only File Explorer displays counts or uses S.filter.
-test('Non-table Tests views: skip countsOf(files) on map, patterns, reset and history, and normalize filter on Explorer', () => {
+test('Non-table Tests views: skip countsOf(files) on map, reset and history, and normalize filter on Explorer', () => {
   const d = snap(), { files, reads, reset } = trackMarks(d);
   const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
   files.forEach((f) => assert.equal(reads.get(f.file), 0, `map view computed marks() ${reads.get(f.file)} times for ${f.file}`));
 
-  for (const sub of ['patterns', 'reset', 'history']) {
+  for (const sub of ['reset', 'history']) {
     reset();
     w.document.querySelector(`#subribbon [data-sub="${sub}"]`).click();
     files.forEach((f) => assert.equal(reads.get(f.file), 0, `${sub} view computed marks() ${reads.get(f.file)} times for ${f.file}`));
@@ -2400,13 +2412,13 @@ test('ACT_FEEDBACK E5: healsSend wave 2 refusal keeps wave 1 entries recorded as
   const hIds = Array.from({ length: 21 }, (_, i) => `h${i + 1}`);
   d5h.panels.tests.data.healsOpen = hIds;
   d5h.panels.tests.data.tests.patternScan = { latest: { id: 'scan-w', patterns: [], cards: [], dropStale: hIds.map((id) => ({ id })) } };
-  const w5h = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  const w5h = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   w5h.DASH_APP.healsMax = { harm: 20, drop: 20 };
-  deliver(w5h, d5h);
+  deliver(w5h, toHeals(d5h));
   workspace(w5h, 'Self-Heal Triage');
   let resolveWave1;
   w5h.replies = { control: new Promise((r) => { resolveWave1 = r; }) };
-  const dropBtn = () => tp(w5h).querySelector('.tests-patterns-drop .tests-act-row button');
+  const dropBtn = () => pp(w5h).querySelector('.tests-patterns-drop .tests-act-row button');
   dropBtn().click();
   dropBtn().click();
   w5h.replies.control = { ...reply('wave 2 locked'), ok: false, status: 409 };
@@ -2414,7 +2426,7 @@ test('ACT_FEEDBACK E5: healsSend wave 2 refusal keeps wave 1 entries recorded as
   await settle(); await settle();
   const hState = w5h.ACT_FEEDBACK.stateOf('tests:sample:heals:drop:scan-w');
   assert.equal(hState.refs.has('h1'), true, 'wave 1 entry h1 stays recorded as done');
-  assert.equal(tp(w5h).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'wave 2 locked');
+  assert.equal(pp(w5h).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'wave 2 locked');
 });
 
 // Bug it catches (#4642 E5 F1, E1): single-wave Promote to Harm and Drop Stale / Duplicate refusals cleared failure
@@ -2425,25 +2437,25 @@ test('ACT_FEEDBACK E5: single-wave harm and drop refusals keep Try again and ale
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1w', patterns: [], cards: [],
     promoteHarm: [{ id: 'h1', own: true }, { id: 'h2', own: true }],
     dropStale: [{ id: 'd1' }, { id: 'd2' }] } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   w.DASH_APP.healsMax = { harm: 20, drop: 20 };
-  deliver(w, d);
+  deliver(w, toHeals(d));
   workspace(w, 'Self-Heal Triage');
   w.replies = { control: { ...reply('heals locked'), ok: false, status: 409 } };
 
-  const harmBtn = () => tp(w).querySelector('.tests-patterns-harm .tests-act-row button');
+  const harmBtn = () => pp(w).querySelector('.tests-patterns-harm .tests-act-row button');
   harmBtn().click();
   harmBtn().click();
   await settle(); await settle();
   assert.equal(harmBtn().textContent, 'Try again');
-  assert.equal(tp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]').textContent, 'heals locked');
+  assert.equal(pp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]').textContent, 'heals locked');
 
-  const dropBtn = () => tp(w).querySelector('.tests-patterns-drop .tests-act-row button');
+  const dropBtn = () => pp(w).querySelector('.tests-patterns-drop .tests-act-row button');
   dropBtn().click();
   dropBtn().click();
   await settle(); await settle();
   assert.equal(dropBtn().textContent, 'Try again');
-  assert.equal(tp(w).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'heals locked');
+  assert.equal(pp(w).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'heals locked');
 
   // Switching to another project resets S.psPick; returning to sample must keep both refusals and their alerts.
   showAt(w, 'widgetshop');
@@ -2453,13 +2465,13 @@ test('ACT_FEEDBACK E5: single-wave harm and drop refusals keep Try again and ale
   await settle();
   workspace(w, 'Self-Heal Triage');
   assert.equal(harmBtn().textContent, 'Try again');
-  assert.equal(tp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]').textContent, 'heals locked');
+  assert.equal(pp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]').textContent, 'heals locked');
   assert.equal(dropBtn().textContent, 'Try again');
-  assert.equal(tp(w).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'heals locked');
+  assert.equal(pp(w).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'heals locked');
 
   // Changing selection clears the stale failure state for the previous selection.
-  tp(w).querySelector('[data-item="harm:h2"] input[type="checkbox"]').click();
-  assert.equal(tp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]'), null);
+  pp(w).querySelector('[data-item="harm:h2"] input[type="checkbox"]').click();
+  assert.equal(pp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]'), null);
   assert.notEqual(harmBtn().textContent, 'Try again');
 });
 
@@ -2471,12 +2483,12 @@ test('ACT_FEEDBACK E6: File prevention card binds to pattern-cluster-file focus'
     cards: [{ n: 1, title: 'Prevent c1', body: 'Check', pattern: 'p1', wave: 1, proof: ['e1'] }],
     clusterBatches: [{ id: 'c1', area: 'lib', ids: ['e1'] }],
     selfHeals: { clusters: [{ id: 'c1', sampleIds: ['e1'], count: 1, areaCount: 1 }] } } };
-  const w6 = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  const w6 = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   w6.DASH_APP.update.setMe({ role: 'admin' });
-  deliver(w6, d6);
+  deliver(w6, toHeals(d6));
   workspace(w6, 'Self-Heal Triage');
   w6.replies = { control: new Promise(() => {}) };
-  const cf = () => act(tp(w6), 'pattern-cluster-file');
+  const cf = () => act(pp(w6), 'pattern-cluster-file');
   assert.equal(cf().dataset.focus, 'pattern-cluster-file:sample:c1');
   cf().click();
   assert.equal(cf().classList.contains('is-run'), true);
@@ -2501,12 +2513,12 @@ test('ACT_FEEDBACK F2: switching shared fbKey to cluster c2 does not repaint clu
       { id: 'c1', sampleIds: ['e1'], count: 1, areaCount: 1 },
       { id: 'c2', sampleIds: ['e2'], count: 1, areaCount: 1 },
     ] } } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   w.DASH_APP.update.setMe({ role: 'admin' });
-  deliver(w, d);
+  deliver(w, toHeals(d));
   workspace(w, 'Self-Heal Triage');
-  const c1Btn = () => tp(w).querySelector('[data-item="cluster:c1"] [data-act="pattern-cluster-file"]');
-  const c2Btn = () => tp(w).querySelector('[data-item="cluster:c2"] [data-act="pattern-cluster-file"]');
+  const c1Btn = () => pp(w).querySelector('[data-item="cluster:c1"] [data-act="pattern-cluster-file"]');
+  const c2Btn = () => pp(w).querySelector('[data-item="cluster:c2"] [data-act="pattern-cluster-file"]');
 
   w.replies = { control: { ...reply('cluster 1 refused'), ok: false, status: 409 } };
   c1Btn().click();
@@ -2516,7 +2528,7 @@ test('ACT_FEEDBACK F2: switching shared fbKey to cluster c2 does not repaint clu
 
   w.replies = { control: new Promise(() => {}) };
   c2Btn().click();
-  w.ACT_FEEDBACK.sync(tp(w));
+  w.ACT_FEEDBACK.sync(pp(w));
   assert.equal(c1Btn().dataset.focus, 'pattern-cluster-file:sample:c1');
   assert.equal(c1Btn().classList.contains('is-run'), false);
   assert.equal(c1Btn().textContent, 'File prevention card');
@@ -2584,7 +2596,8 @@ test('ACT_FEEDBACK E9: settings Save refusal shows one alert and Cancel clears T
 test('ACT_FEEDBACK E10: ct-shell.css mobile rule wraps feedback siblings without stacking .rules-ctl', () => {
   const shellMobile = cssAt(760, read('ct-shell.css'));
   assert.doesNotMatch(shellMobile, /(?:^|[\s,}])\.rules-ctl\s*\{/);
-  assert.match(shellMobile, /\.rules-ctl\s+\.af-why\s*,\s*\.rules-ctl\s+\.af-sum\s*\{[^}]*flex-basis:\s*100%/);
+  assert.match(shellMobile, /(?:^|[\s,}])\.rules-ctl\s+\.af-why\s*(?:,[^{]*)?\{[^}]*flex-basis:\s*100%/);
+  assert.match(shellMobile, /(?:^|[\s,}])\.rules-ctl\s+\.af-sum\s*(?:,[^{]*)?\{[^}]*flex-basis:\s*100%/);
 });
 
 // Bug it catches (#4642 reload & settings): a reload during filing lacked Waiting/Filed rows with no bar, and Save

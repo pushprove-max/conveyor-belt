@@ -19,6 +19,13 @@ class SeatRecord(Shape):
     cli: Literal["claude", "codex", "opencode", "antigravity"] | None = ABSENT
 
 
+class AuditChain(Shape):
+    """Saved primary, fallback and optional Skeptic model chain for one code audit scanner or default."""
+    model: SeatRecord
+    fallbacks: list[SeatRecord] = ABSENT
+    skeptic: SeatRecord | None = ABSENT
+
+
 class Rules(Shape):
     """The rules: a rule left out reads the seed's (ctlcheck() merges the two); one a newer engine added is kept."""
     OPEN = True
@@ -187,6 +194,7 @@ class ControlRecord(Shape):
     tests: SeatRecord | None = ABSENT
     relnotes: SeatRecord | None = ABSENT
     cards: dict[str, CardSeats] = ABSENT
+    audits: dict[str, AuditChain] = ABSENT
     judgeOn: bool = ABSENT
     judgeSkipP01: bool = ABSENT
     judgeAlways: list[str] = ABSENT

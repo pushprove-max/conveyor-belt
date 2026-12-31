@@ -100,7 +100,7 @@ Some pack settings that this site names:
   **Health** shows the reason from the first check that failed. If a tracker update times out, the Board reports
   the error. It keeps the issue list only if the update saved it before the timeout. Keep only non-secret
   provider fields in this block:
-  - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
+  - `type`: `github` (default), `gitlab`, `azure-devops`, `linear`, `jira` or `local`.
   - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
     `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
     subgroups for GitLab such as `group/sub/repo`. `project` is the provider project name or ID. `org` is the
@@ -115,7 +115,12 @@ Some pack settings that this site names:
     `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. For `linear`, `stateMap` accepts only `done`
     and `canceled` (defaulting to the team's first `completed` and `canceled` issue states). `markdownFields` lists
     provider field names that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
-    `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
+    `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments). For `jira`, `stateMap`
+    accepts `done` and `canceled` and picks matching transition IDs when closing issues.
+  - `queueFilter`: optional scope for `jira` open-issue listing. Set it to a saved numeric filter ID or a JQL clause
+    without `ORDER BY` or unbalanced parentheses. Conveyor wraps the clause as
+    `project = "<project>" AND (<jql>) AND statusCategory != Done` and keeps open-issue reconciliation independent of
+    it.
   - GitHub credentials: without `authRef`, Conveyor uses the signed-in `gh` CLI for `tracker.host` (default
     `github.com`). With an `authRef`, Conveyor uses that profile for `tracker test` and the project's GitHub calls,
     passing `GH_TOKEN` (`GH_ENTERPRISE_TOKEN` for another host than `github.com`) only to each `gh` call and never
@@ -134,6 +139,11 @@ Some pack settings that this site names:
     another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
     --host <base_url>` and set `tracker.authRef`. Conveyor never forwards Linear's `tracker.authRef` to a paired Git
     forge driver.
+  - Jira credentials: for Jira Cloud (`*.atlassian.net`), save an `authRef` with `--type jira --host <base_url>
+    --user <email> --method <env|token>` (or pass `--token-stdin` with `JIRA_EMAIL` during `tracker test`).
+    For Jira Server or Data Center, omit `--user` and pass a Bearer personal access token. Jira uses REST v3 with ADF
+    on Cloud and REST v2 with text bodies on Server and Data Center. It reports `create_label`, `edit_history`,
+    `close_on_push`, and `forge` as `no` in `conveyor.sh tracker capabilities`.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. For `linear`, `syncPriority` (default `true`) syncs
     Linear `priority` values (`1` Urgent to `P0`, `2` High to `P1`, `3` Medium to `P2`, `4` Low to `P3`, `0` No
     priority) with `P0`-`P3` labels in both directions. For other tracker types, Conveyor checks `syncPriority` in the
@@ -3072,7 +3082,7 @@ tab, Other… in the model list gives a field for the name, and the model in for
 CLI cannot run fails in the card, and the card shows the error.
 
 `conveyor.sh control model|reviewer|judge <cli> <model> [effort]`, or the Rules tab, sets a seat. `default` clears it.
-`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. `conveyor.sh control fix|test-fix <cli> <model> [effort]`
+`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. `conveyor.sh control audits <scanner|default> --model <cli>:<model>:<effort> [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` saves a default primary, up to two fallback models and an optional Skeptic cross-check model for one Code Audit scanner (or `default` for all scanners). Pass `--skeptic <cli>:<model>:<effort>|off` alone to update or clear the Skeptic on a saved entry, or pass `conveyor.sh control audits <scanner|default> --reset` to clear the entry. When a Code Audit runs, Conveyor resolves explicit `--model`, `--fallback` and `--skeptic` flags first, then `control.audits.<scanner>`, then `control.audits.default`, and finally the Tests seat. `conveyor.sh control fix|test-fix <cli> <model> [effort]`
 sets the fix and test fix seats (`default`: the card's builder). The effort is one that the CLI takes; an OpenCode
 builder, fix or test-fix seat's effort is checked by one OpenCode run before it is saved ([OpenCode builder](../conveyor/README.md#opencode-builder)). The judge can run on the reviewer's CLI, and the Rules tab then says it is of
 the same family. Left at default, the judge runs on another CLI than the reviewer's.
@@ -3203,6 +3213,29 @@ link to a file outside the worktree and `<worktree>.rv` is refused.
 For an Antigravity, Claude or OpenCode review, Conveyor also checks `AGENTS.md` in the worktree first. If `AGENTS.md`
 is a symbolic link to a file outside the worktree, cannot be read, or changes while Conveyor reads it, Conveyor stops
 the review before it starts.
+
+## Schedules & Automations
+
+Conveyor stores scheduled automations per project under the project's state folder (`automations/<id>/definition.json`, `state.json`, and `runs/`). Manage them from the **Rules** tab (**Schedules** view, `?tab=rules&view=automations`) or with `conveyor.sh automation` ([Commands](commands.md#scheduled-automations)).
+
+Each schedule accepts these fields:
+
+- `id`: lowercase identifier using letters, digits, `-`, or `_` (1 to 64 characters).
+- `name`: display name for the schedule.
+- `cadence`: `daily` or `weekly`.
+- `day`: weekday (`mon` to `sun` or `1` to `7`) when `cadence` is `weekly`. Omit it for `daily`.
+- `time`: run time in 24-hour `HH:MM` format.
+- `timezone`: IANA timezone name. Defaults to `UTC`.
+- `cli`: `claude`, `codex`, `opencode`, or `antigravity`.
+- `model` and `effort`: optional overrides for the selected CLI.
+- `gateCmd`: shell command run in a detached worktree of `HEAD` before any model call. Exit `0` runs the read-only investigation and passes stdout as evidence. Exit `1` skips the run at `$0`. Any other exit code marks the run as `gate-failed` at `$0`.
+- `gateTimeoutSec`: positive integer timeout in seconds for the gate command.
+- `budgetUsd`: optional daily dollar limit for the automation. Set a number of `0` or greater.
+- `action`: `plan` (saves a findings report and offers **Open findings in Plan**) or `held-issue` (files one held issue when findings exist).
+- `prompt`: instructions sent to the investigation run when the gate exits `0`.
+- `enabled`: boolean controlling scheduled runs.
+
+Admins manage schedules through `/api/automations`, `/api/automations/<id>/run`, `/api/automations/<id>/toggle`, and `DELETE /api/automations/<id>`. Any signed-in viewer can read definitions and run history. `GET /api/automations/<id>/runs` includes each run's status badge, cost, gate outcome, and bounded Markdown report contents when the report exists inside the automation's `runs/` folder. Symlinks and paths outside `runs/` are refused, and missing or unreadable reports return an explicit `findingsError`.
 
 ## Privacy
 

@@ -23,9 +23,12 @@ def oneline(text):
     return re.sub(r"[\0-\x1f\x7f]", "", re.sub(r"[ \t\n\v\f\r]+", " ", text)).removeprefix(" ").removesuffix(" ")
 
 
+SOURCES = ("fast", "research", "connector")
+
+
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("fast", "research"):
-        print("usage: tell.sh fast|research <message>", file=sys.stderr)
+    if len(argv) != 2 or argv[0] not in SOURCES:
+        print("usage: tell.sh fast|research|connector <message>", file=sys.stderr)
         return 2
     msg = oneline(argv[1])
     if not msg:
@@ -40,7 +43,8 @@ def main(argv):
         print("tell: the project's main checkout cannot be found: run it in a lane's checkout", file=sys.stderr)
         return 1
     common.init()
-    if not common.pending_put(f"Message from the {argv[0]} lane: {msg}\n"):
+    label = "a connector" if argv[0] == "connector" else f"the {argv[0]} lane"
+    if not common.pending_put(f"Message from {label}: {msg}\n"):
         print(f"tell: the message could not be written in {common.PENDING}", file=sys.stderr)
         return 1
     print(f"tell: sent to the {common.NAME} ({common.FD}); it reaches the session at its next wake, or at its next start when none is live")

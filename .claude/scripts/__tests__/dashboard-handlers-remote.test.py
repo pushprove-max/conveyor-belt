@@ -754,7 +754,8 @@ class RemoteServeAndPairing(unittest.TestCase):
     def test_line_limits(self):
         # Bug: dashboard_server_pages.py or dashboard_server_handler.py grows past the 1000-line lint limit.
         for name in ('dashboard_server_pages.py', 'dashboard_server_handler.py', 'dashboard_server_auth.py',
-                     'dashboard_server_remote.py', 'dashboard_server_remote_install.py', 'dashboard_server_remote_peer.py'):
+                     'dashboard_server_remote.py', 'dashboard_server_remote_install.py',
+                     'dashboard_server_remote_signin.py', 'dashboard_server_remote_peer.py', 'dashboard_server_remote_probe.py'):
             path = os.path.join(ROOT, '.claude', 'scripts', name)
             with open(path, encoding='utf-8') as f:
                 count = sum(1 for _ in f)
@@ -787,8 +788,16 @@ class RemoteServeAndPairing(unittest.TestCase):
         fake_brew = os.path.join(fake_bin, 'brew')
         fake_ts = os.path.join(fake_bin, 'tailscale')
         fake_tsd = os.path.join(fake_bin, 'tailscaled')
-        for p in (fake_brew, fake_ts, fake_tsd):
+        fake_ts_log = os.path.join(M, 'fake-ts-up.log')
+        for p in (fake_brew, fake_tsd):
             dh.write(p, '#!/bin/sh\nexit 0\n', 0o755)
+        bad_url = 'https://evil.example.com/a/phish'
+        dh.write(
+            fake_ts,
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> {json.dumps(fake_ts_log)}\n'
+            f'printf \'{{"AuthURL":"{bad_url}"}}\\n\'\nexit 0\n',
+            0o755,
+        )
         fake_home = os.path.join(M, 'fake-home')
         os.makedirs(fake_home, exist_ok=True)
         # Non-admin refused; missing own_page refused.
@@ -797,7 +806,6 @@ class RemoteServeAndPairing(unittest.TestCase):
         signed_in = threading.Event()
         calls = []
         good_url = 'https://login.tailscale.com/a/valid12345'
-        bad_url = 'https://evil.example.com/a/phish'
 
         def fake_run_cancel(argv, timeout, env=None):
             calls.append(list(argv))
@@ -881,6 +889,7 @@ class RemoteServeAndPairing(unittest.TestCase):
             sock_flag = f'--socket={inst.ts_socket_path()}'
             ts_calls = [c for c in calls if c[0] == fake_ts]
             self.assertTrue(ts_calls and all(sock_flag in c for c in ts_calls), repr(ts_calls))
+            self.assertTrue(os.path.exists(fake_ts_log) and sock_flag in dh.read(fake_ts_log), dh.read(fake_ts_log))
             # AuthURL never written to audit log.
             self.assertNotIn(good_url, dh.read(AU) if os.path.exists(AU) else '')
             # Mode 0700 on state dir.

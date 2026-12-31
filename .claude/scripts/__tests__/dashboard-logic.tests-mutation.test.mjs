@@ -67,14 +67,14 @@ test('Stop sends code audits to their dedicated control instead of testaction st
     sent.push([body.action, ...body.args]);
     return { ok: true, text: async () => 'stopping' };
   };
-  for (const action of ['ssot-audit', 'fallback-audit', 'guard-audit', 'pattern-scan', 'suite-plan', 'run']) {
+  for (const action of ['ssot-audit', 'fallback-audit', 'guard-audit', 'deadcode-audit', 'contract-audit', 'pattern-scan', 'suite-plan', 'run']) {
     const out = said();
     api.stopButton({ action, id }, 'Stop').click();
     await out;
   }
   assert.deepEqual(sent, [
-    ['ssot-audit-stop', id], ['fallback-audit-stop', id], ['guard-audit-stop', id],
-    ['pattern-scan', 'stop', id], ['suite-plan', 'stop', id], ['testaction', 'stop', id],
+    ['ssot-audit-stop', id], ['fallback-audit-stop', id], ['guard-audit-stop', id], ['deadcode-audit-stop', id],
+    ['contract-audit-stop', id], ['pattern-scan', 'stop', id], ['suite-plan', 'stop', id], ['testaction', 'stop', id],
   ]);
 });
 

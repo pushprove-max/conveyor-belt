@@ -177,7 +177,7 @@
       const beforeUpdatedAt = session.agentUpdatedAt;
       const beforeDoneAt = session.agentDoneAt;
       const row = rows.get(session.id);
-      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'mode', 'model', 'effort']) {
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'mode', 'model', 'effort', 'browserUrl']) {
         session[key] = row[key];
       }
       if (!sameProgramStatus(before, resolve(session, entry, status))) changed.push([session, entry]);
@@ -721,7 +721,7 @@
   }
 
   function focusEntry(ctx, entry) {
-    if (!entry || entry.viewMode === 'chat' || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
+    if (!entry || entry.viewMode === 'chat' || window.DASH_TERM_UI?.isBrowserTarget?.(document.activeElement) || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
     if (!ctx.actions.shouldFocusTerminal()) return;
     entry.adapter.focusQuiet();
   }

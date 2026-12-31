@@ -256,6 +256,7 @@ class TerminalRecord:
     server: asyncio.AbstractServer | None = field(default=None, repr=False, compare=False)
     launch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     fresh_tmpdir: str | None = field(default=None, repr=False, compare=False)
+    viewer_listeners: set[Any] = field(default_factory=set, repr=False, compare=False)
 
     def profile_label(self) -> str:
         if self.fresh:
@@ -306,6 +307,7 @@ class TerminalRecord:
             'profileIndex': None if self.fresh else self.slot_index,
             'profileLabel': self.profile_label(),
             'profileDir': self.profile_dir,
+            'downloadDir': self.download_dir,
             'fresh': self.fresh,
             'activeTargetId': self.cdp.active_target_id if running and self.cdp else None,
             'tabCount': len(pages),

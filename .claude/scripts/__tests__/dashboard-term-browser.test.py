@@ -979,6 +979,18 @@ class ActionsCLIScreencastTest(unittest.TestCase):
         tb, _ = load_term_browser_module(ROOT)
         assert_shadowed_python39_discovery(self, tb, sock_name='browserd.sock')
 
+    def test_viewer_cdp_hooks_auth_clear_copy_install_and_notify(self):
+        # Bugs (E1, E2, E3, E5, E6, E9, E16): auth requestPaused deadlock, late CDP hook attach,
+        # missing agent click event, install stub trapping running browser, clear swallowing CDP error,
+        # missing copy bridge, and leaked CDP event hooks on detach.
+        from term_browser_fake_cdp import verify_viewer_cdp_hooks
+
+        from conveyor.browser import cdp as cb_cdp
+        from conveyor.browser import slots as cb_slots
+        from conveyor.browser import viewer as cb_viewer
+
+        verify_viewer_cdp_hooks(self, cb_cdp, cb_slots, cb_viewer)
+
 
 if __name__ == '__main__':
     unittest.main()

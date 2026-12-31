@@ -485,11 +485,14 @@ test('pushManager subscribes on enable, syncs prefs, suppresses local duplicates
   assert.equal(stub.created.length, 0, 'skips local Notification when push subscription is active');
   assert.match($(w, '#toast-stack').textContent, /Card blocked/);
 
-  // Test alert calls /api/push/test and shows the push service's reply.
+  // Test alert calls /api/push/test and shows the push service's reply in the shared feedback message.
   $(w, '#notify-test').click();
   await settle();
   assert.ok(push.calls.some(([k]) => k === '/api/push/test'));
-  assert.match($(w, '#notify-hint').textContent, /201.*Created/);
+  assert.match($(w, '#notify-test').textContent, /Sent/);
+  assert.match($(w, '.af-sum[data-for-focus="prefs:notify-test"]').textContent, /201.*Created/);
+  assert.equal($(w, '#notify-hint'), null, 'no duplicate push status in #notify-hint while shared feedback shows it');
+  assert.equal([...$(w, '#toast-stack').querySelectorAll('.toast.ok')].some((el) => /201.*Created/.test(el.textContent)), false, 'no duplicate floating toast while Preferences is open');
 
   // Turning off unsubscribes in the browser and removes on the server.
   enabled.checked = false;
@@ -498,12 +501,13 @@ test('pushManager subscribes on enable, syncs prefs, suppresses local duplicates
   assert.ok(push.calls.some(([k]) => k === 'unsubscribe'));
   assert.ok(push.calls.some(([k]) => k === '/api/push/unsubscribe'));
 
-  // Failure names the step that failed.
+  // Failure names the step that failed in the shared feedback message.
   installPushStub(w, { failSubscribe: 'push blocked' });
   enabled.checked = true;
   enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
   await settle();
-  assert.match($(w, '#notify-hint').textContent, /Could not subscribe to push notifications/i);
+  assert.match($(w, '.af-why[data-for-focus="prefs:notify-enabled"]').textContent, /Could not subscribe to push notifications/i);
+  assert.equal($(w, '#notify-hint'), null, 'no duplicate failure in #notify-hint');
 });
 
 // Bug it catches (#4577, E2): ct-notify.js wrote localStorage before pushManager.subscribe() or sub.unsubscribe()
@@ -599,15 +603,17 @@ test('sendTest unsubscribes browser on service 410 and labels Board 404 separate
   // Board plain-text 404 must not say "Push service answered 404".
   $(w, '#notify-test').click();
   await settle();
-  const boardHint = $(w, '#notify-hint').textContent;
-  assert.doesNotMatch(boardHint, /Push service answered/i);
-  assert.match(boardHint, /Could not send test push \(404\): no push subscription for this device/);
+  const boardWhy = $(w, '.af-why[data-for-focus="prefs:notify-test"]').textContent;
+  assert.equal($(w, '#notify-test').textContent, 'Try again');
+  assert.doesNotMatch(boardWhy, /Push service answered/i);
+  assert.match(boardWhy, /Could not send test push \(404\): no push subscription for this device/);
+  assert.equal($(w, '#notify-hint'), null, 'no duplicate error in #notify-hint');
 
   // Service 410 must call sub.unsubscribe() so reopening Preferences stays unsubscribed and local alerts fire.
   mode = 'apple-410';
   $(w, '#notify-test').click();
   await settle();
-  assert.match($(w, '#notify-hint').textContent, /Push service answered 410: Gone\. Subscription removed\./);
+  assert.match($(w, '.af-why[data-for-focus="prefs:notify-test"]').textContent, /Push service answered 410: Gone\. Subscription removed\./);
   assert.equal(push.getSub(), null, 'browser subscription must be unsubscribed after service 410');
   assert.ok(push.calls.some(([k]) => k === 'unsubscribe'));
 
@@ -667,7 +673,7 @@ test('Board delegates push key, POST, reason, and viewing calls to CT_PUSH and k
   enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
   await settle();
   assert.ok(seen.loadPushKey >= 1, 'Board must load push key via CT_PUSH.loadPushKey');
-  assert.equal($(w, '#notify-hint').textContent, 'Could not read push key from the Board: key unavailable');
+  assert.equal($(w, '.af-why[data-for-focus="prefs:notify-enabled"]').textContent, 'Could not read push key from the Board: key unavailable');
 
   keyFail = false;
   $(w, '#notify-enabled').checked = false;
@@ -678,7 +684,7 @@ test('Board delegates push key, POST, reason, and viewing calls to CT_PUSH and k
   await settle();
   assert.ok(seen.post.includes('/api/push/subscribe'), 'Board must POST subscribe via CT_PUSH.post');
   assert.ok(seen.replyReason >= 1, 'Board must format error reason via CT_PUSH.replyReason');
-  assert.match($(w, '#notify-hint').textContent, /save exploded/);
+  assert.match($(w, '.af-why[data-for-focus="prefs:notify-enabled"]').textContent, /save exploded/);
 
   saveFail = false;
   $(w, '#notify-enabled').checked = false;
@@ -689,6 +695,68 @@ test('Board delegates push key, POST, reason, and viewing calls to CT_PUSH and k
   await settle();
   w.CT_NOTIFY.onTerminalSessions([{ id: 'sess-1' }], 'sess-1');
   assert.deepEqual(seen.reportViewing.at(-1), ['sess-1', false], 'Board must report viewed session via CT_PUSH.reportViewing');
+});
+
+// Bug it catches: toggling a notification category with PushManager present and no active subscription spinning forever,
+// and retrying a failed Test alert that then succeeds resetting its button label to "Try again" instead of "Test alert".
+test('notification category toggle finishes without a push sub and retried Test alert restores its original label', async () => {
+  const w = v2();
+  installNotifyStub(w, 'denied');
+  const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+  let activeSub = null;
+  let testFail = true;
+  const sub = {
+    endpoint: 'https://push.example/retry-test',
+    toJSON: () => ({ endpoint: 'https://push.example/retry-test', keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+    unsubscribe: async () => { activeSub = null; return true; },
+  };
+  w.pushManager = { getSubscription: async () => activeSub, subscribe: async () => { activeSub = sub; return sub; } };
+  w.fetch = async (u) => {
+    if (String(u) === '/api/push/key') return { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+    if (String(u) === '/api/push/test') {
+      return testFail
+        ? { ok: true, status: 200, text: async () => JSON.stringify({ ok: false, status: 502, message: 'Bad Gateway' }) }
+        : { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, status: 201, message: 'Created' }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+
+  // E1: enable with denied permission (prefs.enabled becomes true, pushSub stays null), then toggle #notify-idle.
+  $(w, '#customize-open').click();
+  await settle();
+  const enabled = $(w, '#notify-enabled');
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  const idle = $(w, '#notify-idle');
+  idle.checked = true;
+  idle.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.isRunning('prefs:notify-idle'), false, 'category toggle must not spin forever without a push subscription');
+  assert.equal(w.ACT_FEEDBACK.stateOf('prefs:notify-idle')?.phase, 'ok', 'category toggle finishes ok without a push subscription');
+
+  // E4: fail Test alert once, retry and succeed, run the 2500ms OK_MS timer directly (no real sleep), confirm origLabel.
+  activeSub = sub;
+  const origSetTimeout = w.setTimeout;
+  const okTimers = [];
+  w.setTimeout = (fn, ms, ...args) => {
+    if (ms === 2500) { okTimers.push(fn); return 999999; }
+    return origSetTimeout(fn, ms, ...args);
+  };
+  try {
+    $(w, '#notify-test').click();
+    await settle();
+    assert.equal($(w, '#notify-test').textContent, 'Try again');
+    testFail = false;
+    $(w, '#notify-test').click();
+    await settle();
+    assert.match($(w, '#notify-test').textContent, /Sent/);
+    assert.ok(okTimers.length > 0, 'OK_MS timer scheduled');
+    okTimers.at(-1)();
+    assert.equal($(w, '#notify-test').textContent, 'Test alert', 'Test alert restores its original label after retry succeeds');
+  } finally {
+    w.setTimeout = origSetTimeout;
+  }
 });
 
 // Bug it catches (#4620): opening a Needs You Web Push URL with conveyor-board-tab=terminal and terminals on redirected

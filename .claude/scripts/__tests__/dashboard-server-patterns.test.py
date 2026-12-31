@@ -395,6 +395,172 @@ printf '%s\0' "$@" > "$OUT/argv"
                                  input=dh.ds.file_stdin('ssot-file', args)[:-1], text=True, capture_output=True, env=env, check=False)
             self.assertNotEqual(bad.returncode, 0, 'truncated stdin should fail')
 
+    def test_deadcode_audit_actions(self):
+        # Bug it catches: deadcode-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        pid = 'test-only-symbol:' + 'a' * 16
+        cases = (
+            (act('deadcode-audit'), ['testaction', 'deadcode-audit']),
+            (act('deadcode-audit', '--area', 'src'), ['testaction', 'deadcode-audit', '--area', 'src']),
+            (act('deadcode-audit-stop', ID), ['testaction', 'deadcode-audit', 'stop', ID]),
+            (act('deadcode-file', ID, '--cards', '1', '--prio', 'P2', '--held'), ['deadcode-audit', 'file', ID, '--cards', '1', '--prio', 'P2', '--held']),
+            (act('deadcode-file', ID, '--cards', '2', '--prio', 'P3', '--queue'), ['deadcode-audit', 'file', ID, '--cards', '2', '--prio', 'P3', '--queue']),
+            (act('deadcode-dismiss', pid, '--why', WHY), ['deadcode-audit', 'dismiss', pid, '--why', WHY]),
+            (act('deadcode-restore', pid), ['deadcode-audit', 'restore', pid]),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'deadcode_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('deadcode-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('deadcode-restore', 'orphan-module:short'),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'deadcode_refused: {bad} -> {self.out!r}')
+
+    def test_contract_audit_actions(self):
+        # Bug it catches: contract-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        pid = 'route-drift:' + 'a' * 16
+        cases = (
+            (act('contract-audit'), ['testaction', 'contract-audit']),
+            (act('contract-audit', '--area', 'src'), ['testaction', 'contract-audit', '--area', 'src']),
+            (act('contract-audit-stop', ID), ['testaction', 'contract-audit', 'stop', ID]),
+            (act('contract-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['contract-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('contract-file', ID, '--cards', '2', '--prio', 'P2', '--queue'), ['contract-audit', 'file', ID, '--cards', '2', '--prio', 'P2', '--queue']),
+            (act('contract-dismiss', pid, '--why', WHY), ['contract-audit', 'dismiss', pid, '--why', WHY]),
+            (act('contract-restore', pid), ['contract-audit', 'restore', pid]),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'contract_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('contract-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('contract-restore', 'env-name-drift:short'),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'contract_refused: {bad} -> {self.out!r}')
+
+    def test_security_audit_actions(self):
+        # Bug it catches: security-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        pid = 'authz-parity:' + 'a' * 16
+        sec_pid = 'exposed-secret:' + 'b' * 16
+        cases = (
+            (act('security-audit'), ['testaction', 'security-audit']),
+            (act('security-audit', '--area', 'app'), ['testaction', 'security-audit', '--area', 'app']),
+            (act('security-audit-stop', ID), ['testaction', 'security-audit', 'stop', ID]),
+            (act('security-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['security-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('security-file', ID, '--cards', '2', '--prio', 'P1', '--queue'), ['security-audit', 'file', ID, '--cards', '2', '--prio', 'P1', '--queue']),
+            (act('security-dismiss', pid, '--why', WHY), ['security-audit', 'dismiss', pid, '--why', WHY]),
+            (act('security-restore', sec_pid), ['security-audit', 'restore', sec_pid]),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'security_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('security-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('security-restore', 'exposed-secret:short'),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'security_refused: {bad} -> {self.out!r}')
+
+    def test_leak_audit_actions(self):
+        # Bug it catches: leak-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        prefixes = ('undisposed-listener', 'unreleased-handle', 'unreaped-child-temp', 'unbounded-growth')
+        pid = f'{prefixes[0]}:' + 'a' * 16
+        cases = [
+            (act('leak-audit'), ['testaction', 'leak-audit']),
+            (act('leak-audit', '--area', 'app'), ['testaction', 'leak-audit', '--area', 'app']),
+            (act('leak-audit-stop', ID), ['testaction', 'leak-audit', 'stop', ID]),
+            (act('leak-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['leak-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('leak-file', ID, '--cards', '2', '--prio', 'P2', '--queue'), ['leak-audit', 'file', ID, '--cards', '2', '--prio', 'P2', '--queue']),
+        ]
+        for idx, prefix in enumerate(prefixes):
+            det_pid = f'{prefix}:' + f'{idx + 1:x}' * 16
+            cases.append((act('leak-dismiss', det_pid, '--why', WHY), ['leak-audit', 'dismiss', det_pid, '--why', WHY]))
+            cases.append((act('leak-restore', det_pid), ['leak-audit', 'restore', det_pid]))
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'leak_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('leak-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('leak-restore', pid[:len('undisposed-listener:') + 5]),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'leak_refused: {bad} -> {self.out!r}')
+
+    def test_concurrency_audit_actions(self):
+        # Bug it catches: concurrency-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        prefixes = ('missing-timeout', 'unsafe-write', 'blocking-lock', 'stale-async')
+        pid = f'{prefixes[0]}:' + 'a' * 16
+        cases = [
+            (act('concurrency-audit'), ['testaction', 'concurrency-audit']),
+            (act('concurrency-audit', '--area', 'app'), ['testaction', 'concurrency-audit', '--area', 'app']),
+            (act('concurrency-audit-stop', ID), ['testaction', 'concurrency-audit', 'stop', ID]),
+            (act('concurrency-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['concurrency-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('concurrency-file', ID, '--cards', '2', '--prio', 'P2', '--queue'), ['concurrency-audit', 'file', ID, '--cards', '2', '--prio', 'P2', '--queue']),
+        ]
+        for idx, prefix in enumerate(prefixes):
+            det_pid = f'{prefix}:' + f'{idx + 1:x}' * 16
+            cases.append((act('concurrency-dismiss', det_pid, '--why', WHY), ['concurrency-audit', 'dismiss', det_pid, '--why', WHY]))
+            cases.append((act('concurrency-restore', det_pid), ['concurrency-audit', 'restore', det_pid]))
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'concurrency_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('concurrency-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('concurrency-restore', pid[:len('missing-timeout:') + 5]),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'concurrency_refused: {bad} -> {self.out!r}')
+
+    def test_code_audit_fallbacks_and_control_audits_validation(self):
+        # Bug it catches (#4680): AUDIT_FLAGS rejected 1-2 --fallback flags or colon-containing OpenCode default specs,
+        # accepted >2 --fallback flags, or control-audits allowed malformed flags/scanners or non-admin writes.
+        import dashboard_server_patterns as pat
+        for action in ('ssot-audit', 'fallback-audit', 'guard-audit'):
+            self.assertTrue(pat.pattern_scan_ok(action, ['--model', 'claude:claude-opus-5-6:medium',
+                                                         '--fallback', 'codex:gpt-6.1-sol:medium',
+                                                         '--fallback', 'opencode:ollama/deepseek-r1:32b:default']))
+            self.assertFalse(pat.pattern_scan_ok(action, ['--model', 'claude:claude-opus-5-6:medium',
+                                                          '--fallback', 'codex:gpt-6.1-sol:low',
+                                                          '--fallback', 'codex:gpt-6.1-sol:medium',
+                                                          '--fallback', 'codex:gpt-6.1-sol:high']))
+            self.assertIn('at most 2', pat.pattern_scan_why(action, ['--fallback', 'codex:gpt-6.1-sol:low',
+                                                                     '--fallback', 'codex:gpt-6.1-sol:medium',
+                                                                     '--fallback', 'codex:gpt-6.1-sol:high']))
+            self.assertFalse(pat.pattern_scan_ok(action, ['--fallback', 'claude:noeffort']))
+        # control-audits accepts save (0..2 fallbacks) and --reset, rejects malformed/excess flags.
+        self.assertTrue(pat.pattern_scan_ok('control-audits', ['ssot', '--model', 'opencode:ollama/deepseek-r1:32b:default',
+                                                               '--fallback', 'codex:gpt-6.1-sol:medium']))
+        self.assertTrue(pat.pattern_scan_ok('control-audits', ['default', '--reset']))
+        for bad in (
+            ['BAD', '--reset'],
+            ['ssot'],
+            ['ssot', '--reset', '--model', 'claude:claude-opus-5-6:medium'],
+            ['ssot', '--fallback', 'codex:gpt-6.1-sol:medium'],
+            ['ssot', '--model', 'claude:claude-opus-5-6:medium', '--model', 'codex:gpt-6.1-sol:medium'],
+            ['ssot', '--model', 'claude:claude-opus-5-6:medium',
+             '--fallback', 'codex:gpt-6.1-sol:low', '--fallback', 'codex:gpt-6.1-sol:medium', '--fallback', 'codex:gpt-6.1-sol:high'],
+        ):
+            self.assertFalse(pat.pattern_scan_ok('control-audits', bad), f'expected refusal for {bad!r}')
+        self.assertEqual(pat.pattern_scan_script('control-audits', ['ssot', '--reset'], 'conveyor.sh', '/h', '/m'),
+                         'conveyor.sh control audits ssot --reset')
+        # pattern-scan itself must still reject duplicate flags.
+        self.assertFalse(pat.pattern_scan_ok('pattern-scan', ['--fallback', 'codex:gpt-6.1-sol:medium']))
+        # Member role is refused by _admin_required().
+        self.assertIsNone(dh.cli_add('auditmem', PW), 'auditmem could not be added')
+        member = dh.login(trust=True, label='member', user='auditmem')[1]
+        self.assertEqual(self.ctl(act('control-audits', 'ssot', '--reset'), member), 403)
+
 
 if __name__ == '__main__':
     unittest.main()

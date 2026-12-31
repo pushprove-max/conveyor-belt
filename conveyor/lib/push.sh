@@ -608,7 +608,7 @@ prtext() { # <text>
 # title, D<n> lines and unmet items a closing word's issue is named without its # (DWNOCLOSE, lib/dwopen.sh), so the merge closes only the Closes lines' issues. Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
-  local n out text url car all forge=0 linear=0 team='' rows keymap='{}' cid cnum ckey ctr entries=()
+  local n out text url car all forge=0 keyed=0 keyprefix='' keyfield='' rows keymap='{}' cid cnum ckey ctr entries=()
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "the open pull request from $LANDING could not be read: ${out:0:600}"; return 1; }
   url=$(jq -r '.[0].url // "" | strings' <<<"$out" 2>/dev/null)
@@ -616,10 +616,10 @@ landpr() { # <"card issue sha" of each card this push carries>...
   all=$(stdb ask lines cards 2>/dev/null) || all=''
   if _push_use_forge; then
     forge=1
-    if [ "$(_tracker_type)" = linear ]; then
-      linear=1
-      packget tracker.team team 2>/dev/null || team=''
-    fi
+    case $(_tracker_type) in
+      linear) keyed=1; keyfield=tracker.team; packget tracker.team keyprefix 2>/dev/null || keyprefix='' ;;
+      jira) keyed=1; keyfield=tracker.project; packget tracker.project keyprefix 2>/dev/null || keyprefix='' ;;
+    esac
   fi
   rows=$(jq -rs --argjson n "$n" --argjson car "$car" '. as $all | $ARGS.positional as $new
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
@@ -629,9 +629,9 @@ landpr() { # <"card issue sha" of each card this push carries>...
     || { echo "the pull request's body could not be made from the card records"; return 1; }
   while IFS=$'\t' read -r cid cnum ckey; do
     [ -n "$cid" ] && [ "$cnum" != 0 ] || continue
-    if [ "$linear" = 1 ] && [ -z "$ckey" ]; then
-      [ -n "$team" ] && ckey="${team}-${cnum}" \
-        || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and tracker.team is not set"; return 1; }
+    if [ "$keyed" = 1 ] && [ -z "$ckey" ]; then
+      [ -n "$keyprefix" ] && ckey="${keyprefix}-${cnum}" \
+        || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and $keyfield is not set"; return 1; }
     fi
     ctr=$(closetrailer "$cnum" "$ckey" 2>&1) || { echo "the pull request's body could not be made for card $cid: $ctr"; return 1; }
     entries+=("$cid"$'\t'"${ctr#* }"$'\t'"$ctr")
@@ -1937,7 +1937,7 @@ beforedrop() { # <shots folder> [<kept>]
     [[ $old =~ ^[0-9a-f]{40,64}\.(png|jpg|gif|webp)$ ]] && [[ " ${2-} " != *" $old "* ]] && rm -f "$1/$old" || :
   done < <(jq -r '[.shots[]?.beforeFile // empty] - [.shots[]?.file] | .[]' 2>/dev/null)
 }
-clean() { tidy "$1"; leftkeep "$1"; rm -f "$1".out "$1".out.first "$1".out.first-* "$1".outerr.first "$1".outerr.first-* "$1".out.unpriced "$1".reply.kept "$1".reply.kept-* "$1".err "$1".review "$1".test "$1".withdrawn "$1".fucards "$1".fulow "$1".outside "$1".effects "$1".outfiled "$1".commitonly "$1".approvals "$1".spent "$1".trailers "$1".waits "$1".waits.cap "$1".waits.cap.* "$1".hiddenseen "$1".refusals "$1".notes.json; rm -rf "$1".testlog "$1".rounds; }
+clean() { tidy "$1"; leftkeep "$1"; rm -f "$1".out "$1".out.first "$1".out.first-* "$1".outerr.first "$1".outerr.first-* "$1".out.unpriced "$1".reply.kept "$1".reply.kept-* "$1".err "$1".review "$1".test "$1".withdrawn "$1".fucards "$1".fulow "$1".outside "$1".effects "$1".outfiled "$1".commitonly "$1".approvals "$1".spent "$1".trailers "$1".waits "$1".waits.cap "$1".waits.cap.* "$1".hiddenseen "$1".refusals "$1".notes.json; rm -rf "$1".testlog "$1".rounds "$1".feedback; }
 # The class of a failed build session (session()'s reason), for its blocked line (block()'s BLOCKCLASS) and the
 # metrics: api error (refused, or no output, at each try, apitries()), stall (stalled twice, session1()), timeout (the time limit's
 # exit 124, exitsaid()), else nothing: the metrics then read the class from the reason (blockclass, jq/metrics.jq:
@@ -2213,10 +2213,24 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # try's stderr, which the last try's output (out) wrote over: a build that stalled twice is blocked with no line for outkeep() to keep them by.
   # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()). The conversation id of an agy build shut before session1() kept it is kept first (agyidkeep()): once its .out is moved, tidy() (agypurge(), lib/claudelast.sh) cannot read it.
   # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; linted: its lint pass (lintpassed(), lib/lint.sh), which a retry that lands from the kept patch keeps while lintstands() holds, kept only when this process wrote it (lintedown(): one a session wrote is removed); dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
-  lintedown "$3" || rm -f "$3.linted"; agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,linted,bugproved,covered,outside,effects,stabilised,assumed,docskept,docsadvice,notes.json,mockup.html,out.first,outerr.first,events.first,err.first} "$3".out.first-* "$3".outerr.first-* "$3".events.first-* "$3".err.first-*; do
+  lintedown "$3" || rm -f "$3.linted"; agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,linted,bugproved,covered,outside,effects,stabilised,assumed,docskept,docsadvice,mockup.html,out.first,outerr.first,events.first,err.first} "$3".out.first-* "$3".outerr.first-* "$3".events.first-* "$3".err.first-*; do
     [ -e "$f" ] || continue
     if mkdir -p "$k" 2>/dev/null && mv -f "$f" "$k/" 2>/dev/null; then kept=$k; else left=1; fi
   done
+  if [ -e "$3.notes.json" ]; then
+    if mkdir -p "$k/feedback" 2>/dev/null && mv -f "$3.notes.json" "$k/feedback/$1.notes.json" 2>/dev/null; then kept=$k; else left=1; fi
+  fi
+  if [ -d "$3.feedback" ] && [ ! -L "$3.feedback" ]; then
+    if mkdir -p "$k/feedback" 2>/dev/null; then
+      local fb fbok=1 fbmoved=''
+      for fb in "$3.feedback"/*; do
+        [ -e "$fb" ] || [ -L "$fb" ] || continue
+        if mv -f "$fb" "$k/feedback/" 2>/dev/null; then fbmoved=1; else fbok=0; left=1; fi
+      done
+      [ "$fbok" = 1 ] && rmdir "$3.feedback" 2>/dev/null || left=1
+      [ -z "$fbmoved" ] || kept=$k
+    else left=1; fi
+  fi
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .bugproved, .covered, .outside, .effects, .stabilised, .assumed, .docskept, .docsadvice]"; }
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced; its .out.unpriced goes here, once for each branch below.
   sp=$(blockspent "$3") || sp=null; rm -f "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step and the last hidden record did not already have seen true (lib/hidden.sh)

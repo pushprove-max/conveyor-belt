@@ -97,6 +97,21 @@ test('search respects the condition and finds caller code even when other findin
   assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', ' SAVE ')), [rows[0]]);
 });
 
+// Bug it catches (#4673): filterOpen ignored checked/mismatch/effect callouts and coverageNote lacked quota text.
+test('filterOpen searches checked, mismatch, and effect fields and coverageNote formats quota truncation', () => {
+  const audit = parts['heals-fallbacks']();
+  const rows = [
+    { pairId: P1, condition: 'Hides failure', checked: 'Verified token expiry' },
+    { pairId: P2, condition: 'Hides failure', mismatch: 'Schema omits timeout' },
+    { pairId: P3, condition: 'Hides failure', effect: 'Silent retry loop' },
+  ];
+  assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', 'token expiry')), [rows[0]]);
+  assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', 'omits timeout')), [rows[1]]);
+  assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', 'retry loop')), [rows[2]]);
+  const note = audit.coverageNote({ truncated: true, truncationReason: 'quota', includedGroups: 2, candidateGroupsTotal: 5, scannedFiles: 10 });
+  assert.match(note, /quota limit reached/);
+});
+
 // Bug it catches: side-by-side quote diffing falsely highlighted identical lines on Exact copy or missed shifted
 // differing lines on Diverged quotes.
 test('diffQuotes highlights differing lines with real line numbers and leaves exact copies unmarked', () => {

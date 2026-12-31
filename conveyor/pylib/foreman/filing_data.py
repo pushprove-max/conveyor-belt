@@ -7,10 +7,10 @@ the filing hook (filing.py _data) in the main checkout of the record the command
 common_filing._bodies for an ask's bodies in the record's main checkout (the engine on the build host, here).
 
 It applies to a body that, with its fenced code out, has a line that starts `Mockup lines:` or a `## Controls` section.
-Such a body must have one `## Data` section with at least one bullet, each in one of these forms:
-`- <data name>: written by <path>:<function>`, `- <data name>: written by #<issue number>`, in a `parts` or
-`planissues` filing `- <data name>: written by part <k>` (k another part of the same filing, from 1 to the number of
-parts), or, alone in its section, `- none: this part draws no data`. A <path> is a regular file that git tracks in the
+Such a body must have one `## Data` section with at least one bullet, each in one of these forms: `- <data name>: written by <writer>` (where `<writer>` is `<path>:<function>`, `#<issue number>`,
+or in a `parts` or `planissues` filing `part <k>`, k another part of the same filing from 1 to the number of parts; a
+writer may be in backticks, and a bullet may name more than one writer separated by commas or `and`; a data name may
+hold a colon inside single-backtick inline code), or, alone in its section, `- none: this part draws no data`. A <path> is a regular file that git tracks in the
 main checkout (the path from its top folder, read by one rule, _kind, on the machine the checkout is on; a path with a
 symlink in it, an empty, `.` or `..` part or a leading `/` is none, nor is a file of `.git`, an ignored or a new one, nor
 a folder git tracks files below), not a test (a name with `.test.` in it, or under a folder named `tests` or `__tests__`), and holds <function> as a fixed string. A bullet in
@@ -83,11 +83,13 @@ NO_LABEL = ('Not run: the `## Data` bullet "<bullet>" names the click of "<label
 NO_DW = ('Not run: the `## Data` bullet of <name> reads it again on a timer or at the end of an event, and no '
          '`## Done when` bullet holds "<name>" and the word again: add one whose test sees the page show <name> again. '
          'Then file it again.')
-_BULLET = re.compile(r"-[ \t]+([^ \t:][^:]*?):[ \t]+written by[ \t]+(.*[^ \t])[ \t]*")  # - <name>: written by <ref>
+_NAME = r"(?:`[^`]+`|[^ \t:`])(?:`[^`]+`|[^:`])*?"  # a data name; colons inside inline code stay in it
+_BULLET = re.compile(rf"-[ \t]+({_NAME}):[ \t]+written by[ \t]+(.*[^ \t])[ \t]*")  # - <name>: written by <ref>
 _NONE = re.compile(r"-[ \t]+none:[ \t]+this part draws no data[ \t]*")
 _ISSUE = re.compile(r"#[1-9][0-9]*")
 _PART = re.compile(r"part[ \t]+([1-9][0-9]{0,5})")
-_FILE = re.compile(r"([^\s:]+):([^\s:]+)")
+_FILE = re.compile(r"([^\s:`]+):([^\s:`]+)")
+_WRITER_SEP = re.compile(r"[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+")
 _RANGED = re.compile(r"(.*[^ \t])[ \t]+\(M([0-9]{1,9})(?:-|–)M([0-9]{1,9})\)")  # <data name> (M<a>-M<b>)
 _AGAIN = re.compile(r"(.*?[^ \t])[ \t]*;[ \t]*read again:[ \t]*(.*)")  # <writer>; read again: <trigger>
 _TRIGGER = re.compile(r'timer ([1-9][0-9]?) s|end of [^ \t].*|click "([^"]+)"|page load only')
@@ -309,15 +311,30 @@ def issue_no_data(text, main, part=0, parts=0, project=""):
             why, ref = _refresh(text, b, m.group(1), ref, again)
             if why:
                 return why
-        why = None if m and _ISSUE.fullmatch(ref) else _ref(b, ref, main, part, parts, mock, project)
-        if why:
-            return why
+        if not m:
+            return _why(_form(FORM, mock), bullet=b)
+        for one in _refs(ref):
+            why = _ref(b, one, main, part, parts, mock, project)
+            if why:
+                return why
     return _no_again(text, again)
 
 
+def _uncode(w):
+    """w without one balanced pair of outer backticks when the text inside holds no backtick."""
+    return w[1:-1] if len(w) >= 2 and w[0] == "`" and w[-1] == "`" and "`" not in w[1:-1] else w
+
+
+def _refs(ref):
+    """The individual writer refs of ref, split on commas or `and` (Oxford `, and` too), each passed through _uncode."""
+    return [_uncode(w) for w in _WRITER_SEP.split(ref)]
+
+
 def _ref(b, ref, main, part, parts, mock=False, project=""):
-    """The refusal of the bullet b's writer ref, a part or a <path>:<function> (an issue is checked before); FORM when
-    it is neither; None when it is one. Its forms are those of a mockup issue when mock (_form)."""
+    """The refusal of one writer ref of the bullet b: an issue, a part or a <path>:<function>; FORM when it is none;
+    None when it is one. Its forms are those of a mockup issue when mock (_form)."""
+    if _ISSUE.fullmatch(ref):
+        return None
     k, f = _PART.fullmatch(ref), _FILE.fullmatch(ref)
     if k:
         return _part(b, int(k.group(1)), part, parts, mock)

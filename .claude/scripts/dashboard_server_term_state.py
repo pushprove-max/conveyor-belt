@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Activity from tmux session options and, when supplied, a visible pane."""
 import os
+import re
 import subprocess
 import threading
 import time
+import urllib.parse
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
@@ -12,6 +14,7 @@ import dashboard_server_term as _term
 import dashboard_server_term_file as _file
 import dashboard_server_term_grants as _grants
 import dashboard_server_term_host as _host
+import dashboard_server_term_policy as _policy
 import dashboard_server_term_ws_attach as _ws_attach
 import dashboard_term_state as _core
 from dashboard_term_state import (
@@ -250,11 +253,221 @@ def term_status_read():
             # A missing host list cannot end a wait. Only remote keys include (target, socket, created).
             panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
                          if isinstance(key[1], tuple))
+        all_rows = sessions + remote
+        import dashboard_server_term_history as _term_history
+        _term_history.record_observed_sessions(all_rows)
         response = {'sessions': [{k: v for k, v in row.items()
-                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort')
+                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort', 'browserUrl')
                                  or (k.startswith('agent') and k != 'agentSessionId')}
-                                 for row in ordered_sessions(sessions + remote)]}
+                                 for row in ordered_sessions(all_rows)]}
         if error:
             response['hostError'] = error
         _STATE_CACHE.update(expires=time.monotonic() + 4, response=response, panes=panes)
         return response
+
+
+_COMMANDS_LOCK = threading.Lock()
+_COMMANDS_BODY_MAX = 65536
+_COMMANDS_MAX_PER_SCOPE = 50
+_COMMANDS_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
+_COMMANDS_LABEL_MAX = 80
+_COMMANDS_TEXT_MAX = 4096
+_COMMANDS_TEXT_CTRL_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_COMMANDS_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
+
+
+def _commands_path():
+    return os.path.join(os.path.dirname(_base.AUTH), 'dashboard-term-commands.json')
+
+
+def _read_commands_store():
+    try:
+        data = _grants._term_read_json_strict(_commands_path(), None)
+    except FileNotFoundError:
+        return {'users': {}}
+    except OSError as exc:
+        raise _grants._term_refuse(f'Cannot read quick commands: {exc.strerror}', 500, 'commands-read') from exc
+    if not isinstance(data, dict) or not isinstance(data.get('users'), dict):
+        raise _grants._term_refuse('Invalid quick commands file.', 500, 'commands-read')
+    return data
+
+
+def _validate_command_items(items):
+    """Validate a quick-commands list strictly (id, label, text, optional cli)."""
+    if not isinstance(items, list) or len(items) > _COMMANDS_MAX_PER_SCOPE:
+        return None
+    out = []
+    seen_ids = set()
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        keys = set(item)
+        if not ({'id', 'label', 'text'} <= keys <= {'id', 'label', 'text', 'cli'}):
+            return None
+        cid, label, text = item.get('id'), item.get('label'), item.get('text')
+        if not (isinstance(cid, str) and _COMMANDS_ID_RE.fullmatch(cid)) or cid in seen_ids:
+            return None
+        if not (isinstance(label, str) and 1 <= len(label.strip()) <= _COMMANDS_LABEL_MAX
+                and not _base.CONTROL_CHAR.search(label)):
+            return None
+        if not (isinstance(text, str) and 1 <= len(text) <= _COMMANDS_TEXT_MAX
+                and not _COMMANDS_TEXT_CTRL_RE.search(text)):
+            return None
+        entry = {'id': cid, 'label': label.strip(), 'text': text}
+        if 'cli' in item and item['cli'] is not None:
+            if not (isinstance(item['cli'], str) and item['cli'] in _COMMANDS_CLIS):
+                return None
+            entry['cli'] = item['cli']
+        seen_ids.add(cid)
+        out.append(entry)
+    return out
+
+
+def _parse_commands_repo_query(query):
+    """Strict allowlist parser for optional ?repo=<repo> on /api/terms/commands."""
+    if not query:
+        return True, None
+    try:
+        q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return False, None
+    if set(q) != {'repo'} or len(q['repo']) != 1:
+        return False, None
+    val = q['repo'][0]
+    if val == '':
+        return True, None
+    if not _base.REPO.fullmatch(val):
+        return False, None
+    return True, val
+
+
+def _commands_response(owner, user_data, repo):
+    glob_items = list(user_data.get('global') or [])
+    repos_map = user_data.get('repos') if isinstance(user_data.get('repos'), dict) else {}
+    if repo is not None:
+        return {
+            'user': owner,
+            'repo': repo,
+            'global': glob_items,
+            'repoCommands': list(repos_map.get(repo) or []),
+        }
+    return {
+        'user': owner,
+        'global': glob_items,
+        'repos': {k: list(v) for k, v in repos_map.items() if isinstance(k, str) and isinstance(v, list)},
+    }
+
+
+def get_quick_commands(handler):
+    """GET /api/terms/commands[?repo=<repo>]: return per-user global and project-scoped quick commands."""
+    action = 'term-commands-get'
+    store = _auth.read_store()
+    user = handler.authed(store)
+    if not user:
+        handler._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
+        return handler.reply(401, 'log in to use terminals', {'Cache-Control': 'no-store'})
+    grant = _grants.term_check_grant(
+        handler.headers.get('Cookie', ''), peer_ip=handler.client_address[0],
+        host=handler.headers.get('Host', ''), server_port=handler.server.server_address[1],
+        origin=handler.headers.get('Origin'), require_origin=False, store=store,
+    )
+    if grant is None:
+        state = _policy.term_policy_state(store, _policy.read_term_policy())
+        if state['enabled'] and state['mode'] == 'local' and _auth.role_of(store, user) != 'admin':
+            handler._term_audit(action, user, result='refused', status=403, reason='admin-required')
+            return handler.reply(403, 'admin access is required to use terminals', {'Cache-Control': 'no-store'})
+        handler._term_audit(action, user, result='refused', status=403, reason='grant-required')
+        return handler.reply(403, 'terminal access is locked: unlock terminals first', {'Cache-Control': 'no-store'})
+    ok, repo = _parse_commands_repo_query(urllib.parse.urlsplit(handler.path).query)
+    if not ok:
+        handler._term_audit(action, user, grant['user'], result='refused', status=400, reason='bad-body')
+        return handler.reply(400, 'invalid repo query parameter', {'Cache-Control': 'no-store'})
+    owner = grant['user']
+    try:
+        with _COMMANDS_LOCK:
+            data = _read_commands_store()
+    except _auth.Refused as exc:
+        handler._term_audit(action, user, owner, result='error', status=exc.code, reason=_term._term_refusal_reason(exc))
+        return handler.reply(exc.code, str(exc), {'Cache-Control': 'no-store'})
+    user_data = data['users'].get(owner) if isinstance(data['users'].get(owner), dict) else {}
+    resp = _commands_response(owner, user_data, repo)
+    handler._term_audit(action, user, owner, result='ok', mode=grant['mode'], repo=repo or '-')
+    return handler.json_reply(200, resp, {'Cache-Control': 'no-store'})
+
+
+def put_quick_commands(handler):
+    """PUT /api/terms/commands[?repo=<repo>]: save per-user global and/or project-scoped quick commands."""
+    action = 'term-commands-put'
+    if not handler.own_page():
+        handler._term_audit(action, '-', result='refused', status=403, reason='own-page')
+        return handler.send_error(403)
+    store = _auth.read_store()
+    user = handler.authed(store)
+    if not user:
+        handler._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
+        return handler.reply(401, 'log in to use terminals', {'Cache-Control': 'no-store'})
+    body = handler._term_read_json(_COMMANDS_BODY_MAX, action, user)
+    if body is None:
+        return None
+    ok, q_repo = _parse_commands_repo_query(urllib.parse.urlsplit(handler.path).query)
+    if not ok:
+        handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+        return handler.reply(400, 'invalid repo query parameter', {'Cache-Control': 'no-store'})
+    keys = set(body)
+    if not keys <= {'repo', 'global', 'repoCommands'} or not (keys & {'global', 'repoCommands'}):
+        handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+        return handler.reply(400, 'provide global and/or repoCommands lists', {'Cache-Control': 'no-store'})
+    b_repo = body.get('repo')
+    if 'repo' in body and not (isinstance(b_repo, str) and _base.REPO.fullmatch(b_repo)):
+        handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+        return handler.reply(400, 'invalid repo name', {'Cache-Control': 'no-store'})
+    if q_repo and b_repo and q_repo != b_repo:
+        handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+        return handler.reply(400, 'repo query and body do not match', {'Cache-Control': 'no-store'})
+    repo = q_repo or b_repo
+    if 'repoCommands' in body and not repo:
+        handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+        return handler.reply(400, 'repoCommands requires a repo', {'Cache-Control': 'no-store'})
+    new_global = None
+    if 'global' in body:
+        new_global = _validate_command_items(body['global'])
+        if new_global is None:
+            handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+            return handler.reply(400, 'invalid global quick commands', {'Cache-Control': 'no-store'})
+    new_repo_cmds = None
+    if 'repoCommands' in body:
+        new_repo_cmds = _validate_command_items(body['repoCommands'])
+        if new_repo_cmds is None:
+            handler._term_audit(action, user, result='refused', status=400, reason='bad-body')
+            return handler.reply(400, 'invalid repo quick commands', {'Cache-Control': 'no-store'})
+    try:
+        _, grant = handler._term_post_grant(store)
+        owner = grant['user']
+        with _COMMANDS_LOCK:
+            data = _read_commands_store()
+            users = data['users']
+            entry = users.get(owner)
+            if not isinstance(entry, dict):
+                entry = {'global': [], 'repos': {}}
+            else:
+                entry = {
+                    'global': list(entry.get('global') or []),
+                    'repos': dict(entry.get('repos') or {}) if isinstance(entry.get('repos'), dict) else {},
+                }
+            if new_global is not None:
+                entry['global'] = new_global
+            if new_repo_cmds is not None and repo:
+                entry['repos'][repo] = new_repo_cmds
+            users[owner] = entry
+            _grants._term_write_json_atomic(_commands_path(), {'users': users})
+    except _auth.Refused as exc:
+        handler._term_audit(action, user, '-', result='refused', status=exc.code, reason=_term._term_refusal_reason(exc))
+        return handler.reply(exc.code, str(exc), {'Cache-Control': 'no-store'})
+    except OSError as exc:
+        handler._term_audit(action, user, '-', result='error', status=500, reason=exc.strerror)
+        return handler.reply(500, f'Cannot save quick commands: {exc.strerror}', {'Cache-Control': 'no-store'})
+    resp = _commands_response(owner, entry, repo)
+    handler._term_audit(action, user, owner, result='ok', mode=grant['mode'], repo=repo or '-',
+                        globalCount=len(entry['global']),
+                        repoCount=len(entry['repos'].get(repo) or []) if repo else 0)
+    return handler.json_reply(200, resp, {'Cache-Control': 'no-store'})

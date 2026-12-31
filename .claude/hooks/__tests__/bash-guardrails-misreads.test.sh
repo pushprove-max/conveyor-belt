@@ -469,4 +469,134 @@ for cmd in 'rg -n foo' 'rg -n foo .'; do
     echo "ok   #4687 standalone $cmd rewritten"
   else echo "FAIL #4687 standalone $cmd (exit $rc_rg, out: $(cat "$T/out"), err: $(cat "$T/err"))"; FAIL=1; fi
 done
+# Bug (#4687, D2): quoted heredocs written to files or non-shell programs were read as commands by search_text(),
+# causing priv_check_guard() and search.sh to refuse prose naming conveyor/privacy/check.sh or grep -rn.
+check_priv 0 "cat > $T/issue.md <<'EOF'
+# Notes
+bash conveyor/privacy/check.sh
+EOF
+echo done" 'quoted heredoc written to a file followed by another command is data'
+check_priv 0 "cat > $T/issue.md <<-'EOF'
+	conveyor/privacy/check.sh
+EOF" 'tab-stripped quoted heredoc written to a file is data'
+check_priv 0 "cat > $T/msg.py <<'EOF'
+msg = \"\"\"
+conveyor/privacy/check.sh
+\"\"\"
+print(msg)
+EOF
+python3 $T/msg.py" 'Python file with conveyor/privacy/check.sh in a string is data'
+check_priv 0 "python3 - <<'EOF'
+msg = 'bash conveyor/privacy/check.sh'
+print(msg)
+EOF" 'Python stdin heredoc mentioning conveyor/privacy/check.sh is data'
+check_priv 0 "cat > $T/dead.sh <<'EOF'
+bash conveyor/privacy/check.sh
+EOF
+echo done" 'quoted heredoc script written but not run is data'
+check_priv 0 "cat > $T/ok.sh <<'EOF'
+printf ok | bash conveyor/privacy/check.sh
+EOF
+bash $T/ok.sh" 'generated script piping stdin into privacy/check.sh passes'
+check_priv 0 "cat > $T/note.md <<'EOF'
+grep -rn x ~
+EOF
+echo done" 'quoted heredoc naming recursive grep followed by echo is data'
+check_priv 0 "cat <<'EOF'
+\$(grep -rn x ~)
+EOF
+echo done" 'substitution inside quoted heredoc is data'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "cat <<EOF
+\$(grep -rn x ~)
+EOF
+echo done" 'substitution inside unquoted heredoc still executes' 'unbounded path:'
+check_priv 0 "cat <<'A' <<'B'
+bash conveyor/privacy/check.sh
+A
+grep -rn x ~
+B
+echo done" 'multiple quoted heredocs on one line are skipped in order'
+check_priv 2 "bash <<'EOF'
+bash conveyor/privacy/check.sh
+EOF" 'direct Bash heredoc running bare privacy/check.sh must be refused'
+check_priv 2 "ssh devhost 'bash -s' <<'EOF'
+bash conveyor/privacy/check.sh
+EOF" 'SSH shell heredoc running bare privacy/check.sh must be refused'
+check_priv 2 "cat <<'EOF' | bash
+bash conveyor/privacy/check.sh
+EOF" 'heredoc piped to bash running bare privacy/check.sh must be refused'
+check_priv 2 "cat > $T/run.sh <<'EOF'
+bash conveyor/privacy/check.sh
+EOF
+bash $T/run.sh" 'generated script run in same command with bare privacy/check.sh must be refused'
+check_priv 2 "cat > $T/rel.sh <<'EOF'
+bash ../privacy/check.sh
+EOF
+cd conveyor/lib && bash $T/rel.sh" 'generated script respects cwd when resolving privacy/check.sh'
+check_priv 2 "eval \"\$(cat <<'EOF'
+bash conveyor/privacy/check.sh
+EOF
+)\"" 'eval running a heredoc with bare privacy/check.sh must be refused'
+check_priv 0 "cat > $T/cdin.sh <<'EOF'
+cd ../privacy
+EOF
+cd conveyor/lib && bash $T/cdin.sh && bash check.sh" 'cd inside executed script body does not leak to outer privacy check'
+# Bug (E1, E2): variable paths with trailing syntax errors or reassignment must not bypass priv_check_guard.
+check_priv 2 "cat > $T/e1.sh <<'EOF'
+bash conveyor/privacy/check.sh
+exit 0
+'
+EOF
+F=$T/e1.sh; bash \"\$F\"" 'E1 bare privacy/check.sh before unclosed quote via var must be refused'
+check_priv 2 "S=$T/a.sh; cat > \"\$S\" <<'EOF'
+echo safe
+EOF
+cat > $T/b.sh <<'EOF'
+bash conveyor/privacy/check.sh
+EOF
+S=$T/b.sh; bash \"\$S\"" 'E2 reassigned variable path running bare privacy/check.sh must be refused'
+# Bug (E3): closing an unquoted heredoc that held a command substitution must emit a newline before the next command.
+check_priv 2 "cat <<EOF
+\$(echo hi)
+EOF
+bash conveyor/privacy/check.sh" 'E3 bare privacy/check.sh after unquoted heredoc with substitution must be refused'
+check_priv 2 "cat <<A; cat <<'B'
+\$(echo hi)
+A
+body
+B
+bash conveyor/privacy/check.sh" 'E3 bare privacy/check.sh after unquoted then quoted heredoc must be refused'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "cat <<EOF
+\$(echo hi)
+EOF
+grep -rn x ~" 'E3 unbounded grep after unquoted heredoc with substitution must be refused' 'unbounded path:'
+# Bug (E4): outer heredoc queue must be saved across command substitutions so commands inside or after them are not swallowed.
+HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "cat <<'EOF' \"\$(echo hi
+grep -rn x ~)\"
+body
+EOF" 'E4 unbounded grep inside header command substitution must be refused' 'unbounded path:'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "cat <<'OUTER' \"\$(cat <<'INNER'
+inner
+INNER
+)\"
+outer
+OUTER
+grep -rn x ~" 'E4 unbounded grep after nested heredoc in header substitution must be refused' 'unbounded path:'
+# Bug (E5): appended shell bodies must reset to the initial cwd so a later outer cd cannot corrupt their directory.
+HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "bash <<'EOF'
+grep -rn x .
+EOF
+cd conveyor/tests" 'E5 later outer cd must not make grep -rn x . inside bash heredoc appear bounded' 'unbounded path:'
+check_priv 2 "cat > $T/e5.sh <<'EOF'
+bash check.sh
+EOF
+cd conveyor/privacy && bash $T/e5.sh && cd $T" 'E5 later outer cd /tmp must not hide bare privacy/check.sh inside script'
+# Bug (E6): cd inside a child script must not leak into a later child script in the same command.
+check_priv 2 "cat > $T/c1.sh <<'EOF'
+cd $T
+EOF
+cat > $T/c2.sh <<'EOF'
+bash check.sh
+EOF
+cd conveyor/privacy && bash $T/c1.sh && bash $T/c2.sh" 'E6 cd in first child script must not hide bare privacy/check.sh in second child script'
 exit $FAIL

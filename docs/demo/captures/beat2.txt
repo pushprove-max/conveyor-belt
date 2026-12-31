@@ -20,7 +20,6 @@ ok: bash 5.2.21(1)-release
 ok: jq
 ok: git
 ok: gh, signed in
-ok: the plugin mattpocock-skills@claude-plugins-official, for /conveyor-belt:plan
 ok: the host file ~/.config/conveyor/host.json
 ok: pyotp, in the Board's virtualenv ~/.local/share/conveyor/board-venv
 ok: segno, in the Board's virtualenv ~/.local/share/conveyor/board-venv

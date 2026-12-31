@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: Claude-only integrations (install()/lean.sh settings writes, marketplace auto-update, Matt Pocock
-# skills, and doctor notes) are gated by feature use and skipped cleanly when Claude Code or the plugin is absent,
+# Engine cases: Claude-only integrations (install()/lean.sh settings writes, marketplace auto-update,
+# and doctor notes) are gated by feature use and skipped cleanly when Claude Code or the plugin is absent,
 # without breaking standalone Claude seats.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
@@ -48,25 +48,21 @@ t_leanclaudeabsent() {
     || fail "audoctor without marketplace mismatch: $out"
 }
 
-# Bug caught: setup() prompted for --matt-skills and ran autoupdate when Claude or the plugin was absent, and
-# doctor() failed non-Claude hosts or standalone Claude seats (no plugin active/installed) instead of emitting clear
-# skipped status lines.
+# Bug caught: setup() ran autoupdate when Claude or the plugin was absent, and
+# doctor() emitted a missing-plugin check or failed non-Claude hosts / standalone Claude seats instead of skipping.
 t_doctorgatedclaude() {
   local X noclaude b=$T/$CASE/bin out rc
   sample
   X=$D/conveyor/conveyor.sh
   noclaude=$(without claude) || fail "without claude failed"
   rm -rf "$CLAUDE_CONFIG_DIR"
-  # 1. setup() without claude or plugin does not ask --matt-skills and skips autoupdate cleanly.
+  # 1. setup() without claude skips autoupdate cleanly.
   out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$noclaude bash "$X" setup --board-only --owner Dana --product src/ --test t --pin 2>&1); rc=$?
   [ "$rc" = 0 ] \
     && grep -qF 'Auto-update for the conveyor-belt marketplace: skipped: Claude Code is not installed' <<<"$out" \
     && ! grep -qF 'skipped (Board-only setup)' <<<"$out" \
     && [ ! -e "$CLAUDE_CONFIG_DIR" ] \
     || fail "board-only setup without claude failed or touched Claude dir (rc=$rc): $out"
-  out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$noclaude bash "$X" setup --owner Dana --product src/ --test t --pin 2>&1); rc=$?
-  [ "$rc" = 2 ] && ! grep -qF -- '--matt-skills ' <<<"$out" \
-    || fail "setup without claude asked for --matt-skills (rc=$rc): $out"
   # 2. Full non-Claude project doctor emits skipped status lines for all Claude-only integrations and passes,
   # even when OpenCode 1.x is on PATH with no seat using OpenCode (#3917 E2).
   local oc1=$T/$CASE/oc1
@@ -80,7 +76,6 @@ t_doctorgatedclaude() {
     "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json"
   out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$oc1:$noclaude bash "$X" doctor 2>&1); rc=$?
   [ "$rc" = 0 ] \
-    && grep -qxF 'not checked: the plugin mattpocock-skills@claude-plugins-official, for /conveyor-belt:plan (skipped: Claude Code is not installed)' <<<"$out" \
     && grep -qxF 'note: lean settings (setup --lean-settings): skipped (Claude Code is not installed); Serena config: none' <<<"$out" \
     && grep -qxF 'note: auto-update for the conveyor-belt marketplace (extraKnownMarketplaces.conveyor-belt.autoUpdate): skipped (Claude Code is not installed)' <<<"$out" \
     && ! grep -qF 'note: research lane (claude): skipped' <<<"$out" \
@@ -96,7 +91,7 @@ t_doctorgatedclaude() {
   [ "$rc" = 0 ] \
     && grep -qxF 'note: research lane (claude): skipped (Claude Code is not installed)' <<<"$out" \
     || fail "doctor without claude missed research lane skip line when lane exists (rc=$rc): $out"
-  # 3. Standalone Claude seat (claude present, no plugin active/installed, no mattpocock-skills) passes doctor.
+  # 3. Standalone Claude seat (claude present, no plugin active/installed) passes doctor without the retired plugin check.
   mkdir -p "$b" "$CLAUDE_CONFIG_DIR/plugins"
   echo '{"version":2,"plugins":{}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
   # stub: minimal claude binary supporting --version and headless askcheck() JSON response without plugin activation.
@@ -116,20 +111,19 @@ EOF
     "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json"
   out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$b:$noclaude bash "$X" doctor 2>&1); rc=$?
   [ "$rc" = 0 ] \
-    && grep -qxF 'not checked: the plugin mattpocock-skills@claude-plugins-official, for /conveyor-belt:plan (skipped: the conveyor-belt plugin is not active or installed)' <<<"$out" \
     && grep -qxF 'note: auto-update for the conveyor-belt marketplace (extraKnownMarketplaces.conveyor-belt.autoUpdate): skipped (the conveyor-belt plugin marketplace is not installed)' <<<"$out" \
     && grep -qxF 'ok: the judge (claude-opus-5-5, claude) answers a call with no tools' <<<"$out" \
     && grep -qxF 'ok: the reviewer (claude-opus-5-5, claude) answers a call with no tools' <<<"$out" \
     && grep -qxF 'board readiness: ready' <<<"$out" \
     && grep -qxF 'build readiness: ready' <<<"$out" \
     || fail "doctor for standalone Claude seat without plugin failed (rc=$rc): $out"
-  # 4. When plugin IS active (CLAUDE_PLUGIN_ROOT set) and mattpocock-skills is missing, doctor reports build not ready.
+  # 4. With plugin active (CLAUDE_PLUGIN_ROOT set) and empty installed_plugins.json, doctor emits no missing-plugin check.
   out=$(cd "$S" && env CLAUDE_PLUGIN_ROOT="$D" PATH=$b:$noclaude bash "$X" doctor 2>&1); rc=$?
-  [ "$rc" = 1 ] \
-    && grep -qF 'missing: the plugin mattpocock-skills@claude-plugins-official, for /conveyor-belt:plan;' <<<"$out" \
+  [ "$rc" = 0 ] \
+    && ! grep -qF 'missing: the plugin' <<<"$out" \
     && grep -qxF 'board readiness: ready' <<<"$out" \
-    && grep -qxF 'build readiness: not ready' <<<"$out" \
-    || fail "doctor with active plugin and missing mattpocock-skills did not report build not ready (rc=$rc): $out"
+    && grep -qxF 'build readiness: ready' <<<"$out" \
+    || fail "doctor with active plugin failed or emitted missing-plugin check (rc=$rc): $out"
 }
 
 # Bug caught (#4597): after retiring Serena writes from lean.sh, setup --lean-settings no failed to undo a legacy v2

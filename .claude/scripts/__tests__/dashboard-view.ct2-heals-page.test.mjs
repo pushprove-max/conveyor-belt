@@ -802,7 +802,8 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const doc = w.document;
 
   // Ribbon badge reflects open SSOT findings count; pinned SHA badge separates SHA from hash (#3691) and truncated-coverage banner reads cleanly.
-  assert.equal(doc.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, '3');
+  assert.equal(doc.querySelector('#subribbon [data-sub="audits"] .sub-count').textContent, '3');
+  assert.equal(doc.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, '3');
   const shaBadge = doc.querySelector('.sh-ssot-sha-badge');
   assert.ok(shaBadge.classList.contains('chip'));
   assert.equal(shaBadge.querySelector('.sh-ssot-sha-label')?.textContent, 'SHA');
@@ -906,10 +907,14 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
     repo: 'sample',
   }]);
   assert.deepEqual(rowPairs(), [fEx.pairId], 'partial failure removes filed card 2 and keeps unfiled card 3');
-  const noteText = doc.querySelector('.sh-ssot-note').textContent;
-  assert.match(noteText, /Partial failure: filed 1 card \(Card 2, wave 2:/);
-  assert.match(noteText, /Error:.*card 3 failed/);
-  assert.equal(doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-check"]`).checked, true);
+  assert.equal(doc.querySelector('.sh-ssot-note'), null, 'legacy .sh-ssot-note is removed');
+  assert.equal(doc.querySelector('[data-act="ssot-file-batch"]').textContent, 'Try the 1 again');
+  assert.match(doc.querySelector('[data-act="ssot-file-batch"]').nextElementSibling?.textContent || '', /1 filed, 1 not filed/);
+  const failedRow = doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"]`);
+  assert.equal(failedRow.classList.contains('is-bad'), true);
+  assert.match(failedRow.querySelector('.af-state')?.textContent || '', /Not filed.*card 3 failed/);
+  assert.equal(failedRow.querySelector('[data-act="ssot-check"]').checked, true);
+  w.ACT_FEEDBACK.clear('ssot-file-batch:sample');
 
   // Dismiss as intentional with reason moves finding into the Dismissed tab; Restore returns it to open.
   const dismiss = card(fEx).querySelector('details');
@@ -969,32 +974,38 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   runBtn.click(); runBtn.click();
   await settle();
   assert.equal(wZero.posts.length, 0, 'invalid area path does not post ssot-audit');
-  assert.match(wZero.document.querySelector('.sh-ssot-note').textContent, /Not started:/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-note'), null, 'legacy .sh-ssot-note is removed');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').textContent, 'Try again');
+  assert.match(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', /Not started:/);
 
   // Blank area path posts backward-compatible args: []; bare 12-hex reply renders human start note.
   const origReplyZero = wZero.reply;
   wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(SSOT_RUN) };
   areaIn.value = ''; areaIn.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
-  runBtn.click();
-  assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
-  runBtn.click();
+  // First click on Try again retries validation/start directly (re-reads blank area input).
+  wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
-  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit started.');
-  assert.doesNotMatch(wZero.document.querySelector('.sh-ssot-note').textContent, new RegExp(SSOT_RUN));
+  assert.match(wZero.document.querySelector('[data-act="ssot-run"]').textContent, /Audit started/);
+  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
+  assert.doesNotMatch(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', new RegExp(SSOT_RUN));
 
-  // Stale snapshot (run still null) preserves the transient start note until the started run appears.
+  // Stale snapshot (run still null) preserves the transient start feedback until the started run appears.
   snap(wZero, dZero);
-  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit started.');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
 
+  // Clear finished start feedback so a second run can be started with two-click spend confirmation.
+  wZero.ACT_FEEDBACK.clear('ssot-audit:sample:start');
   // Populated valid area path posts ['--area', area].
   areaIn.value = 'src/api'; areaIn.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
-  runBtn.click(); runBtn.click();
+  wZero.document.querySelector('[data-act="ssot-run"]').click();
+  assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
+  wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: ['--area', 'src/api'], repo: 'sample' }]);
-  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit started.');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
 
   // 2. Queued audit clears the transient start note, disables area input, shows Queued chips (E5), and ignores previous coverage.
   const prevF = SSOT_FINDING('diverged-contract:8888888888888888', 'Diverged');
@@ -1008,9 +1019,11 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
     },
   }];
   snap(wZero, dQueued);
-  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, '', 'transient start note clears once run appears');
+  assert.equal(wZero.ACT_FEEDBACK.stateOf('ssot-audit:sample:start'), null, 'transient start feedback clears once run appears');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, 'Stop audit', 'start ok feedback does not overwrite Stop audit');
   assert.equal(wZero.document.querySelector('[data-act="ssot-area"]').disabled, true, 'area input disabled while audit is queued');
-  assert.equal(wZero.document.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, 'LIVE');
+  assert.equal(wZero.document.querySelector('#subribbon [data-sub="audits"] .sub-count').textContent, 'LIVE');
+  assert.equal(wZero.document.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, 'LIVE');
   assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
@@ -1076,7 +1089,8 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   await settle(); await settle();
   wZero.reply = origReplyZero;
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit-stop', args: [SSOT_RUN], repo: 'sample' }]);
-  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit stop requested.');
+  assert.match(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, /Audit stopped/);
+  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').nextElementSibling?.textContent, 'SSOT audit stop requested.');
 
   // 4. All projects renders a read-only grouped view (including Queued chip) with disabled area input and Run button.
   const dAll = two();
@@ -1324,4 +1338,300 @@ test('SSOT Drift: multi-select files with --batch and marks bundled findings fil
   } finally {
     w.reply = origReply;
   }
+});
+
+// Bug it catches (D3, D4): single-request code audit batch showed no unnumbered ring or ignored run.filed[cardN] /
+// data.filed marks, or Retry re-sent already-filed items.
+test('Code audit batch uses snapshot marks for single request, retries only failed items, and keeps toast results', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:1010101010101010', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('diverged-contract:2020202020202020', 'Diverged', { cardN: 2, scanId: SSOT_RUN });
+  const f3 = SSOT_FINDING('diverged-contract:3030303030303030', 'Diverged', { cardN: 3, scanId: SSOT_RUN });
+  const makeSnap = (open, filed = [], runFiled = {}) => {
+    const d = two();
+    d.panels.declined.data.heals = [{
+      ...LIST('sample', 30, []),
+      ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: runFiled, cards: [] }, coverage: null, open, dismissed: [], filed },
+    }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, makeSnap([f1, f2, f3]));
+  const doc = w.document;
+  for (const f of [f1, f2, f3]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+  batchBtn().click(); await settle(); batchBtn().click(); await settle();
+  assert.equal(batchBtn().textContent, 'Filing', 'unnumbered ring when snapshot marks confirm 0 items');
+  assert.equal(batchBtn().querySelector('.af-fill'), null, 'no fill bar before marks arrive');
+  assert.equal(doc.querySelector('.sh-ssot-note'), null, 'no legacy .sh-ssot-note');
+
+  // Snapshot mark on run.filed[cardN] (1) and data.filed[] (2) advances the count to 2 of 3.
+  snap(w, makeSnap([f1, f2, f3], [{ pairId: f2.pairId, status: 'Filed', filedIssue: 201 }], { 1: '#201' }));
+  await settle();
+  assert.equal(batchBtn().textContent, 'Filing 2 of 3');
+  assert.ok(batchBtn().querySelector('.af-fill'), 'fill bar appears once snapshot marks confirm items');
+
+  // Partial failure: cards 1 and 2 filed, card 3 failed; Retry sends only card 3.
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve('Batch 1 (cards 1,2): #201\nconveyor: card 3 failed') });
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try the 1 again');
+  assert.equal(batchBtn().nextElementSibling?.textContent, '2 filed, 1 not filed');
+  assert.match(doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] .af-state`)?.textContent || '', /Not filed.*card 3 failed/);
+
+  w.posts.splice(0);
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 3, wave 1: #202') }) };
+  batchBtn().click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{
+    action: 'ssot-file', args: [SSOT_RUN, '--cards', '3', '--prio', 'P1', '--held'], repo: 'sample',
+  }]);
+  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /1 card filed.*#202/);
+});
+
+// Bug it catches (D3, D4): multi-group code audit batch counted requests instead of items and retried already-filed groups;
+// queueWarn lost its warn toast after the editor closed; Dismiss/Restore showed no toast after moving rows.
+test('Code audit multi-group batch counts items as replies arrive, retries failed/unsent items, and keeps queueWarn/Dismiss/Restore toasts', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:4040404040404040', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('wrapper-bypass:5050505050505050', 'Bypass', { cardN: 2, scanId: SSOT_RUN });
+  const f3 = SSOT_FINDING('duplicate-helper:6060606060606060', 'Exact copy', { cardN: 3, scanId: SSOT_RUN });
+  const f4 = SSOT_FINDING('duplicate-helper:7070707070707070', 'Exact copy', { cardN: 4, scanId: SSOT_RUN });
+  const f5 = SSOT_FINDING('diverged-contract:8080808080808080', 'Diverged', { cardN: 5, scanId: SSOT_RUN });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [f1, f2, f3, f4, f5], dismissed: [], filed: [] },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  for (const f of [f1, f2, f3]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  let g1, g2;
+  w.replies = { control: new Promise((r) => { g1 = r; }) };
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+  batchBtn().click(); await settle(); batchBtn().click(); await settle();
+  assert.equal(batchBtn().textContent, 'Filing 1 of 3');
+  w.replies = { control: new Promise((r) => { g2 = r; }) };
+  g1({ ok: true, status: 200, text: () => Promise.resolve('Card 1, wave 1: #301') });
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Filing 2 of 3');
+  g2({ ok: false, status: 500, text: () => Promise.resolve('rate limit') });
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try the 2 again');
+  assert.equal(batchBtn().nextElementSibling?.textContent, '1 filed, 1 not filed, 1 not sent');
+  assert.match(doc.querySelector(`.sh-ssot-row[data-pair="${f2.pairId}"] .af-state`)?.textContent || '', /Not filed.*rate limit/);
+  assert.match(doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] .af-state`)?.textContent || '', /Not sent/);
+
+  w.posts.splice(0);
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 2, wave 1: #302') }) };
+  batchBtn().click(); await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.args), [
+    [SSOT_RUN, '--cards', '2', '--prio', 'P2', '--held'],
+    [SSOT_RUN, '--cards', '3', '--prio', 'P3', '--held'],
+  ]);
+
+  // Single-card File & queue with queueWarn shows warn toast after editor closes.
+  doc.querySelector(`.sh-ssot-row[data-pair="${f4.pairId}"] [data-act="ssot-open"]`).click();
+  w.replies = { control: Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Card 4, wave 1: #304\nconveyor: #304 is filed, but could not be queued') }) };
+  const qBtn = doc.querySelector('[data-act="ssot-file-queue"]');
+  qBtn.click(); qBtn.click();
+  await settle(); await settle();
+  assert.match(doc.querySelector('#toast-stack .toast.warn')?.textContent || '', /Filed, not queued.*could not be queued/);
+
+  // Dismiss and Restore show ok toasts with the host response after the row moves between tabs.
+  const row5 = doc.querySelector(`.sh-ssot-row[data-pair="${f5.pairId}"]`);
+  const dismissBox = row5.querySelector('details.vfy-drawer');
+  dismissBox.querySelector('summary').click();
+  const whyIn = dismissBox.querySelector('[data-act="ssot-dismiss-why"]');
+  whyIn.value = 'Intentional copy'; whyIn.dispatchEvent(new w.Event('input'));
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('dismissed pair saved') }) };
+  dismissBox.querySelector('[data-act="ssot-dismiss"]').click();
+  await settle(); await settle();
+  assert.ok(Array.from(doc.querySelectorAll('#toast-stack .toast.ok')).some((el) => /Dismissed.*dismissed pair saved/.test(el.textContent || '')), 'Dismiss shows ok toast with host text');
+
+  doc.querySelector('.vfy-tabs button:last-child').click();
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('restored pair saved') }) };
+  doc.querySelector(`.sh-ssot-fold-row[data-pair="${f5.pairId}"] [data-act="ssot-restore"]`).click();
+  await settle(); await settle();
+  assert.ok(Array.from(doc.querySelectorAll('#toast-stack .toast.ok')).some((el) => /Restored.*restored pair saved/.test(el.textContent || '')), 'Restore shows ok toast with host text');
+});
+
+// Bug it catches (E1): code audit actions set multiRepo: true with repo-less data-focus values, so switching Show to
+// another project or All projects painted the first project's Try again state onto another project's buttons.
+test('Code audit feedback stays scoped to its project across project switches and All projects', async () => {
+  const fA = SSOT_FINDING('diverged-contract:a1a1a1a1a1a1a1a1', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const fB = SSOT_FINDING('diverged-contract:b2b2b2b2b2b2b2b2', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const d = two();
+  d.panels.declined.data.heals = [
+    { ...LIST('sample', 30, []), ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [fA], dismissed: [], filed: [] } },
+    { ...LIST('widgetshop', 30, []), ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [fB], dismissed: [], filed: [] } },
+  ];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  const runBtn = () => doc.querySelector('.sh-ssot-run-btn');
+  w.replies = { control: Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('sample busy') }) };
+  runBtn().click(); runBtn().click();
+  await settle(); await settle();
+  assert.equal(runBtn().textContent, 'Try again');
+
+  const cbA = doc.querySelector(`.sh-ssot-row[data-pair="${fA.pairId}"] [data-act="ssot-check"]`);
+  cbA.checked = true; cbA.dispatchEvent(new w.Event('change'));
+  w.replies = { control: Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('sample batch fail') }) };
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try again');
+
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=widgetshop');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  assert.equal(runBtn().textContent, 'Run SSOT Drift audit', 'widgetshop Run button is not overwritten by sample refusal');
+  assert.equal(runBtn().dataset.focus, 'ssot-run:widgetshop');
+  const cbB = doc.querySelector(`.sh-ssot-row[data-pair="${fB.pairId}"] [data-act="ssot-check"]`);
+  cbB.checked = true; cbB.dispatchEvent(new w.Event('change'));
+  assert.equal(batchBtn().textContent, 'File 1 selected card', 'widgetshop batch button is not overwritten by sample refusal');
+  assert.equal(batchBtn().dataset.focus, 'ssot-file-batch:widgetshop');
+
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  assert.equal(runBtn().textContent, 'Run SSOT Drift audit', 'All projects read-only Run button is not overwritten');
+  assert.equal(runBtn().disabled, true);
+  assert.equal(runBtn().dataset.focus, 'ssot-run:all');
+});
+
+// Bug it catches (E2): Stop audit shared data-focus with Run audit, so a refused Stop left Try again on Run audit
+// after the run finished and re-posted ssot-audit-stop instead of starting a new audit.
+test('Code audit Stop refusal does not overwrite Run button when the run ends', async () => {
+  const makeSnap = (state) => {
+    const d = two();
+    d.panels.declined.data.heals = [{
+      ...LIST('sample', 30, []),
+      ssot: { run: { id: SSOT_RUN, state, start: new Date(T0 - MIN).toISOString(), end: state === 'done' ? new Date(T0).toISOString() : undefined, commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [], dismissed: [], filed: [] },
+    }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, makeSnap('running'));
+  const doc = w.document;
+  const runBtn = () => doc.querySelector('.sh-ssot-run-btn');
+  assert.equal(runBtn().dataset.focus, `ssot-stop:sample:${SSOT_RUN}`);
+  w.replies = { control: Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('already finished') }) };
+  runBtn().click(); runBtn().click();
+  await settle(); await settle();
+  assert.equal(runBtn().textContent, 'Try again');
+  assert.match(runBtn().nextElementSibling?.textContent || '', /Not stopped.*already finished/);
+
+  snap(w, makeSnap('done'));
+  await settle();
+  assert.equal(runBtn().dataset.focus, 'ssot-run:sample');
+  assert.equal(runBtn().textContent, 'Run SSOT Drift audit');
+  w.posts.splice(0);
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('ab1234567890') }) };
+  runBtn().click(); runBtn().click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
+});
+
+// Bug it catches (E4): batchBarEl() cleared idle batch state after cardEl() ran and skipped clearing when 0 items
+// remained selected, leaving stale .is-bad / Not filed row badges and emitting an error toast.
+test('Code audit batch selection change or clear removes row failure badges and avoids error toast', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:c1c1c1c1c1c1c1c1', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('diverged-contract:c2c2c2c2c2c2c2c2', 'Diverged', { cardN: 2, scanId: SSOT_RUN });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [f1, f2], dismissed: [], filed: [] },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  for (const f of [f1, f2]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  w.replies = { control: Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('batch boom') }) };
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.ok(doc.querySelector(`.sh-ssot-row[data-pair="${f1.pairId}"].is-bad`), 'f1 marked bad after failure');
+
+  // Unchecking f1 clears stale .is-bad and Not filed on both rows on the very same redraw.
+  const cb1 = doc.querySelector(`.sh-ssot-row[data-pair="${f1.pairId}"] [data-act="ssot-check"]`);
+  cb1.checked = false; cb1.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.equal(doc.querySelector('.sh-ssot-row.is-bad'), null, 'no stale .is-bad badge after unchecking one row');
+  assert.equal(doc.querySelector('.sh-ssot-row .af-state'), null, 'no stale row state after unchecking one row');
+  assert.equal(batchBtn().textContent, 'File 1 selected card');
+
+  // Fail again on f2, then uncheck f2 to reach 0 selected: no stale badge and no error toast.
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.ok(doc.querySelector(`.sh-ssot-row[data-pair="${f2.pairId}"].is-bad`), 'f2 marked bad after failure');
+  const cb2 = doc.querySelector(`.sh-ssot-row[data-pair="${f2.pairId}"] [data-act="ssot-check"]`);
+  cb2.checked = false; cb2.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.equal(doc.querySelector('.sh-ssot-row.is-bad'), null, 'no stale .is-bad badge after clearing selection');
+  assert.equal(doc.querySelector('#toast-stack .toast.bad'), null, 'no error toast spawned when selection cleared');
+});
+
+// Bug it catches (E6): fileBatch() cleared inst.ui.batchTarget on success, so clearIdleBatchIfChanged() wiped ok
+// feedback and the skipped-finding note whenever an unfileable finding remained checked.
+test('Code audit batch keeps ok confirmation and skipped note when an unfileable finding stays checked', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:d1d1d1d1d1d1d1d1', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('diverged-contract:d2d2d2d2d2d2d2d2', 'Diverged', { cardN: null, scanId: null });
+  const f3 = SSOT_FINDING('diverged-contract:d3d3d3d3d3d3d3d3', 'Diverged', { cardN: 3, scanId: SSOT_RUN });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [f1, f2, f3], dismissed: [], filed: [] },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  for (const f of [f1, f2]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 1, wave 1: #401') }) };
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, '✓ 1 card filed', 'ok feedback stays visible when unfileable finding remains checked');
+  assert.match(batchBtn().nextElementSibling?.textContent || '', /#401.*1 finding skipped: no card number/, 'skipped-finding note stays visible');
+
+  // Checking another finding clears the previous ok feedback so the new selection can be filed.
+  const cb3 = doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] [data-act="ssot-check"]`);
+  cb3.checked = true; cb3.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.equal(batchBtn().textContent, 'File 2 selected as batch');
+  assert.equal(batchBtn().nextElementSibling?.className, 'btn btn-quiet', 'stale ok note cleared on selection change');
+});
+
+// Bug it catches (D2): heals-fix.js Land the saved work omitted ACT_FEEDBACK.apply(), dropping progress state on direct redraws.
+test('Fix comments Land the saved work keeps ACT_FEEDBACK running state across redraw', async () => {
+  const fixId = 'ab1234567890';
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    fix: {
+      id: fixId, state: 'done', ended: new Date(T0).toISOString(), counts: { open: 1 }, models: {},
+      landing: [{ step: 'judge', landed: false, kept: true }],
+      entries: [{ result: 'open', judge: { grade: 'correct' }, proof: { pass: true } }],
+    },
+  }];
+  const w = live({ query: '?tab=selfheals&view=tools&project=sample' }, d);
+  let resolveLand;
+  w.replies = { control: new Promise((r) => { resolveLand = r; }) };
+  const landBtn = () => w.document.querySelector('[data-act="heals-fix-land"]');
+  landBtn().click(); await settle(); landBtn().click(); await settle();
+  assert.equal(landBtn().textContent, 'Landing');
+  assert.equal(landBtn().disabled, true);
+  snap(w, d);
+  await settle();
+  assert.equal(landBtn().textContent, 'Landing', 'running state survives redraw');
+  resolveLand({ ok: false, status: 409, text: () => Promise.resolve('main moved') });
+  await settle(); await settle();
+  assert.equal(landBtn().textContent, 'Try again');
+  assert.match(landBtn().nextElementSibling?.textContent || '', /main moved/);
 });

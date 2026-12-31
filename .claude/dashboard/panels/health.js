@@ -339,7 +339,7 @@ window.DASH_APP.panel({
         const pxRow = route('API proxy', px, { works: 'ok', fails: 'bad' });
         if (pxRow) pxRow.next = `Start the proxy on ${ctx.machine}, or set the host file's claudeProxy to a proxy that runs. The blocked card shows its error.`;
       }
-      const tNames = { github: 'GitHub', gitlab: 'GitLab', 'azure-devops': 'Azure DevOps', linear: 'Linear', local: 'Local Markdown' };
+      const tNames = { github: 'GitHub', gitlab: 'GitLab', 'azure-devops': 'Azure DevOps', linear: 'Linear', jira: 'Jira', local: 'Local Markdown' };
       const tType = typeof r.trackerType === 'string' && r.trackerType ? r.trackerType : (r.trackerHealth && typeof r.trackerHealth.type === 'string' ? r.trackerHealth.type : 'github');
       const tName = tNames[tType] || tType;
       const th = r.trackerHealth && typeof r.trackerHealth === 'object' ? r.trackerHealth : null;
@@ -531,9 +531,10 @@ window.DASH_APP.panel({
           const btn = h('button', `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-quiet'}`, a.label);
           btn.type = 'button';
           btn.dataset.act = `update-${a.id}`;
+          btn.dataset.focus = `update:health:${a.id}`;
           if (a.disabled) btn.disabled = true;
           if (a.title) btn.title = a.title;
-          btn.addEventListener('click', () => { if (updApi && typeof updApi.act === 'function') updApi.act(a.id, cu, null); });
+          btn.addEventListener('click', () => { if (updApi && typeof updApi.act === 'function') updApi.act(a.id, cu, null, btn); });
           if (a.id === 'check') checkNow = btn;
           else detail.push(btn);
         });
@@ -628,6 +629,7 @@ window.DASH_APP.panel({
     out.push(work);
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, here, d.cliVersions, d.records));
     el.dataset.faults = String(totals.badge);
+    window.ACT_FEEDBACK?.sync?.(el);
     el.dataset.faultCount = String(totals.faults);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);

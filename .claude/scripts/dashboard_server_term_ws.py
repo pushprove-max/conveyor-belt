@@ -789,14 +789,14 @@ def _term_ws_pump(sock, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx
     return _TermWsPump(sock, master_fd, ws, ws_events, ws_utils, **ctx).run(initial_bytes)
 
 
-def _term_ws_acquire_slot(handler, user, target, session_id):
+def _term_ws_acquire_slot(handler, user, target, session_id, audit_event='term-ws'):
     """Track a new attachment. There is no limit on how many are open; None only while the server shuts down."""
     with _term_ws_attach.TERM_ATTACH_LOCK:
         if not _term_ws_attach.TERM_WS_SHUTTING_DOWN:
             slot = _term_ws_attach._TermAttachment(session_id, target)
             _term_ws_attach.TERM_ATTACHMENTS.add(slot)
             return slot
-    handler._term_audit('term-ws', user, target, result='refused', status=503,
+    handler._term_audit(audit_event, user, target, result='refused', status=503,
                         reason='server-restart', sessionId=session_id)
     handler.reply(503, 'server is restarting', {'Cache-Control': 'no-store'})
     return None

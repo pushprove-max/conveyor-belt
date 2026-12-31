@@ -144,6 +144,7 @@
       status: '',
       paneId: null,
       lastQueuedCount: 0,
+      pickers: null,
       dom: null,
     };
   }
@@ -166,6 +167,18 @@
     function isEffectivelyWorking(entry) {
       return isWorkingState(agentStateOf(entry)) || Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
     }
+
+    const pickers = window.DASH_TERM_PICKERS
+      ? window.DASH_TERM_PICKERS.createTermPickers({
+        state,
+        actions,
+        sessionOf,
+        isSessionWritable,
+        isEffectivelyWorking,
+        isSendingQueued: (entry) => Boolean(entry && entry.chat && entry.chat.composer && entry.chat.composer.sendingQueued),
+        submitTextNow: (entry, text) => submitTextNow(entry, text),
+      })
+      : null;
 
     function syncTextareaHeight(entry, input) {
       if (!input) return;
@@ -283,8 +296,10 @@
         c.draftText = input.value;
         if (c.error) { c.error = ''; }
         render(entry);
+        if (pickers) pickers.handleInput(entry, c.dom);
       });
       input.addEventListener('keydown', (ev) => {
+        if (pickers && pickers.handleKeydown(entry, ev)) return;
         if (composerKeyAction(ev, { coarse: isCoarsePointerNow() }) === 'submit') {
           ev.preventDefault();
           ev.stopPropagation();
@@ -314,6 +329,7 @@
         queueRows: new Map(),
         queueSig: '',
       };
+      if (pickers) pickers.attach(entry, c.dom);
       return c.dom;
     }
 
@@ -595,6 +611,7 @@
 
       renderPills(entry, dom);
       renderQueue(entry, dom);
+      if (pickers) pickers.render(entry, dom);
       if (c.lastQueuedCount !== c.queued.length) {
         c.lastQueuedCount = c.queued.length;
         if (typeof onQueueChange === 'function') onQueueChange(entry);
@@ -725,6 +742,27 @@
       }
     }
 
+    async function submitTextNow(entry, text) {
+      const c = entry.chat.composer;
+      if (!isSessionWritable(entry) || isEffectivelyWorking(entry) || c.sendingQueued) return;
+      const clean = typeof text === 'string' ? text : '';
+      if (!clean.trim()) return;
+      const item = { text: clean, attachments: [] };
+      c.error = '';
+      const pendingId = typeof onSendStart === 'function' ? onSendStart(entry, item) : null;
+      render(entry);
+      const outcome = await enqueueSend(entry, item, 'command');
+      if (entry.disposed) return;
+      if (!outcome.ok) {
+        if (typeof onSendFailed === 'function') onSendFailed(entry, pendingId);
+        c.error = outcome.error;
+        render(entry);
+        return;
+      }
+      if (typeof onSendAccepted === 'function') onSendAccepted(entry, pendingId);
+      render(entry);
+    }
+
     async function submitDraft(entry) {
       const c = entry.chat.composer;
       if (!isSessionWritable(entry)) return;
@@ -838,6 +876,7 @@
     function cancelUploads(entry, clearDraft) {
       const c = entry && entry.chat && entry.chat.composer;
       if (!c) return;
+      if (pickers) pickers.dispose(entry);
       c.uploadSeq += 1;
       if (c.uploadAbort) {
         c.uploadAbort.abort();
@@ -852,6 +891,7 @@
     function handleEscape(entry) {
       const c = entry && entry.chat && entry.chat.composer;
       if (!c || !isChatOpen(entry)) return false;
+      if (pickers && pickers.handleEscape(entry)) return true;
       const dom = c.dom;
       const editingItem = c.queued.find((q) => q.editing && dom && dom.queueRows && dom.queueRows.get(q.id)?.editInput === document.activeElement)
         || c.queued.find((q) => q.editing);

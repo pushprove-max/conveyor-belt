@@ -14,12 +14,22 @@
     return null;
   }
 
-  function summaryText(filed, notFiled, notSent, skipped = 0, words = null) {
+  const DEFAULT_ITEM_WORDS = ['filed', 'not filed', 'not sent'];
+
+  function itemWordsOf(words) {
+    const [done, notDone, notSent] = DEFAULT_ITEM_WORDS;
+    if (Array.isArray(words)) return [words[0] || done, words[1] || notDone, words[2] || notSent, 'skipped'];
+    return [words?.done || done, words?.notDone || notDone, words?.notSent || notSent, words?.skipped || 'skipped'];
+  }
+
+  function summaryText(filed, notFiled, notSent, skipped = 0, words = DEFAULT_ITEM_WORDS) {
+    if (typeof skipped !== 'number') { words = skipped; skipped = 0; }
+    const [doneW, failW, unsentW, skipW] = itemWordsOf(words);
     const parts = [];
-    if (filed > 0) parts.push(`${filed} ${words?.done || 'filed'}`);
-    if (skipped > 0) parts.push(`${skipped} ${words?.skipped || 'skipped'}`);
-    if (notFiled > 0) parts.push(`${notFiled} ${words?.notDone || 'not filed'}`);
-    if (notSent > 0) parts.push(`${notSent} ${words?.notSent || 'not sent'}`);
+    if (filed > 0) parts.push(`${filed} ${doneW}`);
+    if (skipped > 0) parts.push(`${skipped} ${skipW}`);
+    if (notFiled > 0) parts.push(`${notFiled} ${failW}`);
+    if (notSent > 0) parts.push(`${notSent} ${unsentW}`);
     return parts.join(', ');
   }
 
@@ -43,7 +53,7 @@
     return { total, filed, skipped, done, notFiled, notSent, retryKeys, currentKey, showNum, fillPct };
   }
 
-  function classifyPartial(items, readRef, reason, explicitKey) {
+  function classifyPartial(items, readRef, reason, explicitKey, explicitKeys, words = DEFAULT_ITEM_WORDS) {
     const itemStates = new Map();
     const unfiled = [];
     let filedCount = 0;
@@ -57,15 +67,22 @@
         unfiled.push(k);
       }
     }
-    let failedKey = explicitKey != null ? String(explicitKey) : parseFailedKey(unfiled, reason);
-    if (!failedKey || !unfiled.includes(failedKey)) failedKey = unfiled[0] || null;
+    const failSet = Array.isArray(explicitKeys) && explicitKeys.length
+      ? new Set(explicitKeys.map(String).filter((k) => unfiled.includes(k)))
+      : null;
+    let failedKey = null;
+    if (!failSet || !failSet.size) {
+      failedKey = explicitKey != null ? String(explicitKey) : parseFailedKey(unfiled, reason);
+      if (!failedKey || !unfiled.includes(failedKey)) failedKey = unfiled[0] || null;
+    }
     let sawFail = false;
     const retryKeys = [];
     let notFiledCount = 0, notSentCount = 0;
+    const fallbackReason = reason || `Could not be ${itemWordsOf(words)[0]}.`;
     for (const k of unfiled) {
-      if (k === failedKey && !sawFail) {
+      if (failSet && failSet.size ? failSet.has(k) : (k === failedKey && !sawFail)) {
         sawFail = true;
-        itemStates.set(k, { state: 'not-filed', reason: reason || 'Could not be filed.' });
+        itemStates.set(k, { state: 'not-filed', reason: fallbackReason });
         notFiledCount += 1;
       } else {
         itemStates.set(k, { state: 'not-sent' });
@@ -79,7 +96,7 @@
       notFiledCount,
       notSentCount,
       retryKeys,
-      summary: summaryText(filedCount, notFiledCount, notSentCount),
+      summary: summaryText(filedCount, notFiledCount, notSentCount, 0, words),
     };
   }
 
@@ -92,19 +109,25 @@
 
   function runningLabel(st, c) {
     const verb = st.running || 'Working';
-    return c.total > 0 ? `${verb} ${c.showNum} of ${c.total}` : verb;
+    if (c.total <= 0) return verb;
+    if (st.realCountOnly) return c.done > 0 ? `${verb} ${c.done} of ${c.total}` : verb;
+    return `${verb} ${c.showNum} of ${c.total}`;
   }
 
   function toastTitle(st, c) {
     if (st.phase === 'run') {
+      const verb = st.running || 'Working';
       const noun = st.itemNoun ? st.itemNoun[1] : 'items';
-      return c.total > 0 ? `${st.running || 'Working'} ${noun}: ${c.showNum} of ${c.total}` : (st.running || 'Working');
+      if (c.total <= 0) return verb;
+      if (st.realCountOnly) return c.done > 0 ? `${verb} ${noun}: ${c.done} of ${c.total}` : `${verb} ${noun}`;
+      return `${verb} ${noun}: ${c.showNum} of ${c.total}`;
     }
     if (st.phase === 'ok') return st.doneText || doneLabel(st, c.total);
     if (st.phase === 'lost') return 'No answer from the build machine';
     if (st.phase === 'bad' && st.taken) return st.takenTitle || 'Recorded with warning';
     if (st.hasRows && c.total > 0 && (c.notFiled > 0 || c.notSent > 0)) {
-      return `${c.filed} ${st.itemWords?.done || 'filed'}, ${c.notFiled + c.notSent} ${st.itemWords?.notDone || 'not filed'}`;
+      const [doneW, failW] = itemWordsOf(st.itemWords);
+      return `${c.filed} ${doneW}, ${c.notFiled + c.notSent} ${failW}`;
     }
     return `${st.running || 'Action'} failed`;
   }
@@ -175,9 +198,9 @@
 
   function lostText(st, c) {
     if (st.lostMsg) return st.lostMsg;
-    const doneWord = st.itemWords?.done || 'filed';
+    const [doneW] = itemWordsOf(st.itemWords);
     if (c && c.total > 0 && st.hasRows) {
-      return `No answer came back. ${c.filed} of ${c.total} are ${doneWord}. The Board checks the next snapshot.`;
+      return `No answer came back. ${c.filed} of ${c.total} are ${doneW}. The Board checks the next snapshot.`;
     }
     if (c && c.total > 0 && c.filed > 0) {
       return `No answer came back. ${c.filed} of ${c.total} done so far. The Board checks the next snapshot.`;
@@ -187,6 +210,7 @@
 
   window.ACT_FEEDBACK_RULES = {
     parseFailedKey,
+    itemWordsOf,
     summaryText,
     countsOf,
     classifyPartial,

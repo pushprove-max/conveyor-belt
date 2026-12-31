@@ -59,7 +59,6 @@ echo "Successfully installed plugin: $3 (scope: user)"
 CL
 # conveyor.sh on PATH by its own name, so the screen's command lines are short.
 printf '#!/bin/sh\n' > ~/bin/codex; chmod +x ~/bin/*; export PATH=~/bin:~/conveyor-belt/conveyor:$PATH
-claude plugin install mattpocock-skills@claude-plugins-official >/dev/null
 printf '%s\n' 'Example Client Ltd' > ~/.config/conveyor/terms
 printf '{"terms": "~/.config/conveyor/terms", "host": "acme", "ssh": "localhost", "main": "%s/conveyor-belt", "records": [{"repo": "acme-api", "main": "%s/acme-api"}]}\n' "$HOME" "$HOME" > ~/.config/conveyor/host.json
 cd ~/acme-api

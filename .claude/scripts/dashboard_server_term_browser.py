@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: per-terminal browser endpoint reservation and release for local and
 # remote conveyor-term sessions (never discovers or launches Chromium).
+import base64
 import http.client
 import json
 import os
@@ -182,6 +183,22 @@ def reserve_local_browser(session_id, repo, tmux_socket='', *, sock_path=None):
     return url
 
 
+def resolve_local_browser(session_id, *, sock_path=None):
+    """Resolve the local browser reservation status dict for session_id, or None when absent."""
+    sock = sock_path or browser_control_socket()
+    try:
+        if not _cb_slots.check_private_socket(Path(sock)):
+            return None
+        from urllib.parse import quote
+        status, data = _unix_request(sock, 'GET', f'/resolve?sessionId={quote(session_id, safe="")}')
+        if status == 200 and isinstance(data, dict) and data.get('port'):
+            return data
+        return None
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        print(f'dashboard: browser resolve failed for {session_id}: {exc}', file=sys.stderr, flush=True)
+        return None
+
+
 def release_local_browser(session_id, *, sock_path=None):
     """Release a local terminal browser reservation (best-effort; ignores absent daemon)."""
     sock = sock_path or browser_control_socket()
@@ -196,6 +213,7 @@ def release_local_browser(session_id, *, sock_path=None):
 
 
 _REMOTE_BROWSER_PY = """
+import base64
 import http.client, json, os, socket, stat, subprocess, sys, time
 from pathlib import Path
 op, script, sid, repo, tmux_sock = sys.argv[1:6]
@@ -318,17 +336,25 @@ print(url)
 """.strip()
 
 
-def _remote_browser_script(op, cwd, engine, sid, repo, remote_sock):
+def remote_browser_resolve_sh(cwd, engine, *, release_fallback=False, missing_engine_msg='', missing_python_msg=''):
+    """POSIX snippet resolving pinned engine root -> `$bd` (browserd.py) and Python 3.9+ -> `$py`."""
     q_cwd = shlex.quote(cwd) if isinstance(cwd, str) else "''"
     q_eng = shlex.quote(engine) if (
         isinstance(engine, str) and engine.startswith('/') and not _base.CONTROL_CHAR.search(engine)
     ) else "''"
-    rel_fallback = (
-        '[ -z "$bd" ] && [ -n "$eng" ] && [ -f "$eng/conveyor/browser/browserd.py" ] '
-        '&& bd="$eng/conveyor/browser/browserd.py"; '
-        if op == 'release' else
-        '[ -n "$bd" ] || exit 0; '
-    )
+    if release_fallback:
+        miss_bd = (
+            '[ -z "$bd" ] && [ -n "$eng" ] && [ -f "$eng/conveyor/browser/browserd.py" ] '
+            '&& bd="$eng/conveyor/browser/browserd.py"; '
+        )
+    elif missing_engine_msg:
+        miss_bd = f'[ -n "$bd" ] || {{ echo {shlex.quote(missing_engine_msg)} >&2; exit 65; }}; '
+    else:
+        miss_bd = '[ -n "$bd" ] || exit 0; '
+    if missing_python_msg:
+        miss_py = f'[ -n "$py" ] || {{ echo {shlex.quote(missing_python_msg)} >&2; exit 66; }}; '
+    else:
+        miss_py = '[ -n "$py" ] || { echo "browserd: Python 3.9+ not found on remote host" >&2; exit 0; }; '
     return (
         f'cwd={q_cwd}; eng={q_eng}; '
         'PATH="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin"; '
@@ -346,14 +372,57 @@ def _remote_browser_script(op, cwd, engine, sid, repo, remote_sock):
         '[ -n "$c" ] && root="${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$c" ;; '
         'esac; '
         'fi; '
+        'else '
+        '[ -n "$eng" ] && [ -f "$eng/conveyor/browser/browserd.py" ] && root="$eng"; '
         'fi; '
         'bd=""; [ -n "$root" ] && [ -f "$root/conveyor/browser/browserd.py" ] && bd="$root/conveyor/browser/browserd.py"; '
-        f'{rel_fallback}'
+        f'{miss_bd}'
         'py=""; for c in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do '
         'command -v "$c" >/dev/null 2>&1 || continue; '
         '"$c" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" </dev/null >/dev/null 2>&1 || continue; '
         'py=$c; break; done; '
-        '[ -n "$py" ] || { echo "browserd: Python 3.9+ not found on remote host" >&2; exit 0; }; '
+        f'{miss_py}'
+    )
+
+
+_REMOTE_BROWSER_PY_B64 = base64.b64encode(_REMOTE_BROWSER_PY.encode('utf-8')).decode('ascii')
+
+
+def remote_browser_shell_reserve_sh(session_id, repo, remote_sock):
+    """Best-effort single-line POSIX snippet reserving a remote browser port inside _term_host_shell_cmd."""
+    q_sid = shlex.quote(session_id or '')
+    q_repo = shlex.quote(repo or 'default')
+    q_sock = shlex.quote(remote_sock or '')
+    # Base64 avoids embedded newlines and nested single-quote expansion inside tmux new-session commands.
+    py_boot = f'import base64;exec(base64.b64decode("{_REMOTE_BROWSER_PY_B64}").decode())'
+    return (
+        'if [ -z "${CB_BROWSER_URL:-}" ] && [ -n "$b" ]; then '
+        'cb_root=${b%/bin}; cb_bd="$cb_root/conveyor/browser/browserd.py"; '
+        'if [ -f "$cb_bd" ]; then '
+        'cb_url=$(PATH="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin"; '
+        'cb_py=""; for c in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do '
+        'command -v "$c" >/dev/null 2>&1 || continue; '
+        '"$c" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" </dev/null >/dev/null 2>&1 || continue; '
+        'cb_py=$c; break; done; '
+        f'[ -n "$cb_py" ] && exec "$cb_py" -B -c {shlex.quote(py_boot)} '
+        f'reserve "$cb_bd" {q_sid} {q_repo} {q_sock} 2>/dev/null || true); '
+        'case "$cb_url" in http://127.0.0.1:[1-9]*) '
+        'cb_port=${cb_url#http://127.0.0.1:}; '
+        'case "$cb_port" in *[!0-9]*) ;; *) '
+        'if [ "$cb_port" -le 65535 ] 2>/dev/null; then '
+        'export CB_BROWSER_URL="$cb_url" PLAYWRIGHT_MCP_CDP_ENDPOINT="$cb_url"; '
+        f'if [ -n {q_sock} ]; then '
+        'cb_t=${CONVEYOR_TERM_TMUX_BIN:-$(PATH="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin" command -v tmux 2>/dev/null || true)}; '
+        f'[ -n "$cb_t" ] && [ -x "$cb_t" ] && "$cb_t" -N -S {q_sock} set-option -t ={q_sid}: @conveyor_browser "$cb_url" >/dev/null 2>&1 || true; '
+        'fi; fi ;; esac ;; esac; '
+        'fi; fi'
+    )
+
+
+def _remote_browser_script(op, cwd, engine, sid, repo, remote_sock):
+    resolve = remote_browser_resolve_sh(cwd, engine, release_fallback=(op == 'release'))
+    return (
+        f'{resolve}'
         f'exec "$py" -B -c {shlex.quote(_REMOTE_BROWSER_PY)} '
         f'{shlex.quote(op)} "$bd" {shlex.quote(sid)} {shlex.quote(repo or "default")} {shlex.quote(remote_sock or "")}'
     )

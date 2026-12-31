@@ -157,11 +157,13 @@
         return row.firstChild;
       };
     }
+    const { appendProvenance } = window.DASH_APP.use('needs-ask', {});
     const handled = section(`Handled Today Without Asking (${log.count})`,
       ...(log.count === 0 && !log.today.length ? [h('p', 'row-meta', 'Nothing handled autonomously today.')] : []));
     for (const r of log.today) {
       const at = ctx.parse(r.utc) ?? ctx.parse(r.time);
       const text = handled(r.answer, ...undo(ctx, repo, r));
+      appendProvenance(ctx, text, r);
       if (at !== null) text.append(' ', h('time', 'row-meta', ctx.stamp(at)));
     }
     const rule = section('Standing-Yes Rules');
@@ -172,7 +174,10 @@
     section('Always Ask Me Keywords', keywords(ctx, repo, log.reserved, rules, draft));
     if (typing && draft.isConnected) ctx.focusQuiet(draft);
     const recent = section('Recent Rulings Memory (rulings.jsonl)');
-    for (const r of log.recent) recent([r.question, r.answer].filter(Boolean).join(' · '));
+    for (const r of log.recent) {
+      const text = recent([r.question, r.answer].filter(Boolean).join(' · '));
+      appendProvenance(ctx, text, r);
+    }
     af()?.sync(body);
   });
 })();

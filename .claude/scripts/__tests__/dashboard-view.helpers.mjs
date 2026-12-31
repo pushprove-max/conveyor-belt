@@ -661,6 +661,8 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   }
   w.DASH_PANELS = list.slice();
   w.DASH_BENCH_PAGES = PAGE_LISTS.DASH_BENCH_PAGES;  // panels/index.js's list of the Benchmarks pages
+  w.DASH_CODE_AUDITS = PAGE_LISTS.DASH_CODE_AUDITS.map((e) => ({ ...e }));  // panels/index.js's list of Self-heals code audit scanners
+  if (w.DASH_APP) w.DASH_APP.codeAudits = w.DASH_CODE_AUDITS;
   for (const id of list) if (fs.existsSync(path.join(VIEW, 'panels', `${id}.js`))) w.eval(read(`panels/${id}.js`));
   if (!doc && !page) for (const f of V2_FILES) w.eval(read(f));
   if (extra) w.eval(extra);

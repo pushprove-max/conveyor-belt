@@ -250,7 +250,6 @@
       answered(m, `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`),
       { ctrl });
     w.ctx.redraw();
-    if (typeof document !== 'undefined') af?.sync(document);
   }
   // The scan the page drew, as Dismiss and Keep send it: its commit and its tag (a warning's line is read at one of them).
   const drawn = (pw) => ['--sha', String(pw.sha), '--base', String(pw.baseTag)];
@@ -288,7 +287,6 @@
       answered(m, `Kept ${what(w.p)}: the next diff scan gives it again.`),
       { ctrl });
     w.ctx.redraw();
-    if (typeof document !== 'undefined') af?.sync(document);
   }
   function keepEl(ctx, repo, pw, p) {
     const k = keyOf(repo, pw, p.x), w = { ctx, repo, pw, p };
@@ -390,7 +388,6 @@
       (t) => `${line(t.replace(/^conveyor: release-scan: f/, 'F'))}: the next diff scan shows each warning filed "in card <card>".`,
       { ctrl, showInSaid: true });
     ctx.redraw();
-    if (typeof document !== 'undefined') af?.sync(document);
   }
   function warnTable(ctx, items, repoUrl, pw, repo, keys) {
     const h = ctx.h, t = h('table', 'tests-table release-scan-table'), head = h('tr'), body = h('tbody'), thead = h('thead');

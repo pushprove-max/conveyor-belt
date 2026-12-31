@@ -733,6 +733,19 @@
     return head;
   }
 
+  function wrapMsgEl(doc, cls, bubble, ev, opts) {
+    const wrap = h(doc, 'div', cls);
+    if (bubble.dataset && bubble.dataset.evId) {
+      wrap.dataset.evId = bubble.dataset.evId;
+      delete bubble.dataset.evId;
+    }
+    wrap.append(bubble);
+    const rawTs = ev && ev.pending && Number.isFinite(ev.sentAtMs) ? ev.sentAtMs : (ev && ev.ts);
+    const tEl = RUN.createChatTimeEl(doc, rawTs, { nowMs: opts.nowMs });
+    if (tEl) wrap.append(tEl);
+    return wrap;
+  }
+
   function renderEventGroups(doc, events, opts = {}) {
     const frag = doc.createDocumentFragment();
     const rawList = attachImageRefs(Array.isArray(events) ? events : []);
@@ -803,7 +816,8 @@
         const hasImgs = Array.isArray(ev.images) && ev.images.length > 0;
         if (!String(ev.text || '').trim() && !hasImgs) continue;
         flushRun();
-        frag.append(tagGroup(renderAssistantBubble(doc, ev, opts), `a:${ev.id || idx}`, sigOf(ev)));
+        const wrapped = wrapMsgEl(doc, 'ct-a', renderAssistantBubble(doc, ev, opts), ev, opts);
+        frag.append(tagGroup(wrapped, `a:${ev.id || idx}`, sigOf(ev)));
         continue;
       }
       flushRun();
@@ -816,18 +830,20 @@
             el.dataset.pendingKind = 'command';
             el.prepend(renderPendingCommandHead(doc));
           }
-          el.dataset.pendingId = ev.id;
           el.setAttribute('aria-busy', 'true');
-          frag.append(tagGroup(el, `up:${ev.id}`, `p:${ev.id}:${ev.sig}`));
+          const wrapped = wrapMsgEl(doc, 'ct-u', el, ev, opts);
+          wrapped.dataset.pendingId = ev.id;
+          frag.append(tagGroup(wrapped, `up:${ev.id}`, `p:${ev.id}:${ev.sig}`));
         } else {
-          frag.append(tagGroup(renderUserBubble(doc, ev, opts), `u:${ev.id || idx}`, sigOf(ev)));
+          const wrapped = wrapMsgEl(doc, 'ct-u', renderUserBubble(doc, ev, opts), ev, opts);
+          frag.append(tagGroup(wrapped, `u:${ev.id || idx}`, sigOf(ev)));
         }
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
         if (ev.id) fold.dataset.evId = ev.id;
         fold.open = true;
         const heading = 'Question';
-        fold.append(h(doc, 'summary', 'chat-fold-sum', heading));
+        fold.append(RUN.renderFoldSummary(doc, heading, ev, opts));
         const body = h(doc, 'div', 'chat-fold-body');
         body.append(renderMarkdown(doc, String(ev.text || ''), opts));
         const ans = ev.promptId

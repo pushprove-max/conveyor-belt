@@ -2,7 +2,7 @@
 // jsdom tests for the 2-tab Conveyor Update modal (parts/update-modal.js) and machine-wide
 // Conveyor updates / version pin rows in Rules -> All projects (panels/machine.js).
 import assert from 'node:assert/strict';
-import { full, clone, cases, deliver, next, panel, settle, iso, advance, T0 } from './dashboard-view.helpers.mjs';
+import { full, clone, cases, deliver, next, panel, settle, iso, advance, T0, cssAt } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -467,4 +467,344 @@ test('Update buttons omit cached latest.commit target on api/update/apply', asyn
   drainNow.click();
   await settle();
   assert.deepEqual(posts[3], { url: 'api/update/apply', body: { mode: 'now' } });
+});
+
+// Bug it catches (#4645 slice 1): update actions lacked ACT_FEEDBACK progress/done/failure states, hid queued server replies
+// after closing the modal, showed duplicate Checking… / Checking GitHub releases… lines, or closed the modal on refusal.
+test('Update actions use ACT_FEEDBACK, keep modal open with reason on failure, and surface queued reply in toast on close', async () => {
+  const upToDateCu = baseCu({
+    latest: {
+      version: '1.61.0',
+      commit: SHA_OLD,
+      publishedAt: iso(T0 - 3600000),
+      url: 'https://github.com/example/conveyor/releases/tag/v1.61.0',
+      notes: '',
+    },
+  });
+  const { w } = mountPage('?tab=overview&view=active', upToDateCu, 'admin');
+  await settle();
+  let resolvePost;
+  const calls = [];
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versionsFixture()) });
+    }
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u.startsWith('api/update/')) {
+      calls.push({ url: u, body: JSON.parse(init.body || '{}') });
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+
+  // Check now in Update modal shows ring + Checking (no duplicate Checking… or Checking GitHub releases…), then ✓ Checked.
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  const checkBtn = modal.querySelector('button[data-act="update-check"]');
+  checkBtn.click();
+  assert.ok(checkBtn.classList.contains('is-run'), 'Check now shows active ACT_FEEDBACK ring');
+  assert.equal(checkBtn.textContent, 'Checking');
+  assert.doesNotMatch(modal.textContent, /Checking…/);
+  resolvePost({ ok: true, status: 200, text: () => Promise.resolve('{"message":"GitHub check complete."}') });
+  await settle();
+  const checkAfter = modal.querySelector('button[data-act="update-check"]');
+  assert.ok(checkAfter.classList.contains('is-ok'), 'Check now turns green on success');
+  assert.equal(checkAfter.textContent, '✓ Checked');
+  assert.equal(modal.hidden, false, 'Check now keeps modal open');
+
+  // Refused rollback keeps modal open with entered reason and shows Try again + reason beside button.
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  modal.querySelector(`button[data-act="update-ver-rollback"][data-commit="${SHA_PREV}"]`).click();
+  const reasonIn = modal.querySelector('#upd-reason');
+  reasonIn.value = 'rollback for regression';
+  reasonIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const rbIdle = modal.querySelector('button[data-act="update-confirm-idle"]');
+  rbIdle.click();
+  assert.ok(rbIdle.classList.contains('is-run'));
+  assert.equal(rbIdle.textContent, 'Rolling back');
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"release lock held"}') });
+  await settle();
+  assert.equal(modal.hidden, false, 'modal stays open on rollback refusal');
+  assert.equal(modal.querySelector('#upd-reason').value, 'rollback for regression', 'entered reason is retained');
+  const rbRetry = modal.querySelector('button[data-act="update-confirm-idle"]');
+  assert.equal(rbRetry.textContent, 'Try again');
+  assert.match(modal.querySelector('[role="alert"]').textContent, /release lock held/);
+
+  // Retry succeeds, closes modal, and surfaces queued reply in the shared toast (no double-fire).
+  const beforeRetry = calls.length;
+  rbRetry.click();
+  assert.equal(calls.length, beforeRetry + 1, 'Try again sends exactly one request');
+  resolvePost({ ok: true, status: 202, text: () => Promise.resolve('{"message":"Queued for 03:00 UTC."}') });
+  await settle();
+  assert.equal(modal.hidden, true, 'modal closes on success');
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast.ok'));
+  const toast = toasts.at(-1);
+  assert.ok(toast, 'shared success toast shown when modal closes');
+  assert.match(toast.textContent, /Rollback queued/);
+  assert.match(toast.textContent, /Queued for 03:00 UTC\./);
+});
+
+// Bug it catches (#4645 slice 1): Pulse popover kept duplicate Checking… and Checking GitHub releases… lines while checking.
+test('Pulse popover Check now uses shared feedback without duplicate checking line', async () => {
+  const { w } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  let resolveCheck;
+  w.fetch = (url, init) => {
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && String(url) === 'api/update/check') {
+      return new Promise((res) => { resolveCheck = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.document.getElementById('pill-pulse').click();
+  await settle();
+  const pop = w.document.getElementById('pulse-pop');
+  const btn = pop.querySelector('button[data-act="update-check"]');
+  btn.click();
+  await settle();
+  const afterBtn = pop.querySelector('button[data-act="update-check"]');
+  assert.ok(afterBtn.classList.contains('is-run'), 'Pulse Check now stays in shared running state across redraw');
+  assert.equal(afterBtn.textContent, 'Checking');
+  assert.doesNotMatch(pop.textContent, /Checking GitHub releases…/);
+  resolveCheck({ ok: true, status: 200, text: () => Promise.resolve('{"status":"ok"}') });
+  await settle();
+  assert.ok(pop.querySelector('button[data-act="update-check"]').classList.contains('is-ok'));
+});
+
+// Bug it catches (E2): version row Unpin reused update:modal:unpin from the pin banner, leaving the row button stuck
+// in .is-run while painting Try again and .af-why on the banner button.
+test('Version row Unpin uses a distinct data-focus from the pin banner Unpin & resume button', async () => {
+  const pinnedCu = baseCu({
+    pin: { version: 'v1.61.0', commit: SHA_OLD, at: iso(T0 - 60000), by: 'tester', reason: 'hold' },
+  });
+  const versions = versionsFixture();
+  versions.versions = versions.versions.map((v) => (v.commit === SHA_OLD ? { ...v, pinned: true } : v));
+  const { w } = mountPage('?tab=overview&view=active', pinnedCu, 'admin', versions);
+  await settle();
+  let resolvePost;
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versions) });
+    }
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u === 'api/update/unpin') {
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  const bannerBtn = modal.querySelector('button[data-act="update-unpin"]');
+  const rowBtn = modal.querySelector('button[data-act="update-ver-unpin"]');
+  assert.ok(bannerBtn && rowBtn, 'both banner and row Unpin buttons render');
+  assert.notEqual(bannerBtn.dataset.focus, rowBtn.dataset.focus, 'row Unpin has distinct data-focus');
+  rowBtn.click();
+  assert.ok(rowBtn.classList.contains('is-run'));
+  assert.equal(bannerBtn.classList.contains('is-run'), false);
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"pin lock held"}') });
+  await settle();
+  assert.equal(rowBtn.classList.contains('is-run'), false, 'row button exits running state on failure');
+  assert.equal(rowBtn.textContent, 'Try again');
+  assert.match(rowBtn.parentElement.querySelector('[role="alert"]').textContent, /pin lock held/);
+  assert.equal(bannerBtn.textContent, 'Unpin & resume', 'banner button stays untouched');
+  assert.equal(bannerBtn.parentElement.querySelector('[role="alert"]'), null);
+});
+
+// Bug it catches (E3, E5): Update modal allowed Escape/Close/tab-switch while a request ran and kept stale bad/lost
+// feedback after Cancel, tab switch, or modal close.
+test('Update modal locks close/Escape/tabs while running, unlocks on failure, and clears bad feedback on dismiss', async () => {
+  const { w } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  let resolvePost;
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versionsFixture()) });
+    }
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u.startsWith('api/update/')) {
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  modal.querySelector(`button[data-act="update-ver-rollback"][data-commit="${SHA_PREV}"]`).click();
+  const reasonIn = modal.querySelector('#upd-reason');
+  reasonIn.value = 'keep me';
+  reasonIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const rbIdle = modal.querySelector('button[data-act="update-confirm-idle"]');
+  const rbKey = rbIdle.dataset.focus;
+  rbIdle.click();
+  assert.equal(modal.getAttribute('aria-busy'), 'true', 'modal marks aria-busy while running');
+  assert.ok(Array.from(modal.querySelectorAll('[data-close-overlay]')).every((b) => b.disabled), 'Close buttons disabled while running');
+  assert.ok(modal.querySelector('button[data-act="update-pick-cancel"]').disabled, 'Cancel disabled while running');
+  assert.ok(Array.from(modal.querySelectorAll('[role="tab"]')).every((b) => b.disabled), 'tabs disabled while running');
+  assert.equal(modal.querySelector('#upd-reason').disabled, true, 'reason input disabled while running');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(modal.hidden, false, 'Escape does not close modal while running');
+
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"release lock held"}') });
+  await settle();
+  assert.equal(modal.getAttribute('aria-busy'), null, 'aria-busy cleared after failure');
+  assert.ok(Array.from(modal.querySelectorAll('[data-close-overlay]')).every((b) => !b.disabled), 'Close buttons re-enabled after failure');
+  assert.equal(modal.querySelector('#upd-reason').value, 'keep me', 'entered reason retained on failure');
+  modal.querySelector('button[data-act="update-pick-cancel"]').click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(rbKey), null, 'confirm Cancel clears failed feedback state');
+
+  // Closing the modal after a failed Overview Skip clears its failed feedback state too.
+  modal.querySelectorAll('[role="tab"]')[0].click();
+  await settle();
+  const skipBtn = modal.querySelector('button[data-act="update-skip"]');
+  const skipKey = skipBtn.dataset.focus;
+  skipBtn.click();
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"cannot skip"}') });
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf(skipKey)?.phase, 'bad');
+  modal.querySelector('.sheet-head [data-close-overlay]').click();
+  await settle();
+  assert.equal(modal.hidden, true);
+  assert.equal(w.ACT_FEEDBACK.stateOf(skipKey), null, 'closing modal clears failed feedback state');
+});
+
+// Bug it catches (E6): Command Palette update actions had no button, bypassed ACT_FEEDBACK, allowed duplicate posts,
+// and dropped res.msg from the completion toast.
+test('Command Palette update action runs through ACT_FEEDBACK without a button and shows server message in toast', async () => {
+  const drainingCu = baseCu({
+    worker: { state: 'draining', kind: 'update', step: 1, target: { version: '1.62.0', commit: SHA_NEW }, error: '' },
+  });
+  const { w } = mountPage('?tab=overview&view=active', drainingCu, 'admin');
+  await settle();
+  let resolvePost;
+  const posts = [];
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u === 'api/update/cancel') {
+      posts.push(u);
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.DASH_APP.update.act('cancel', drainingCu, null);
+  w.DASH_APP.update.act('cancel', drainingCu, null);
+  assert.equal(posts.length, 1, 'duplicate palette action blocked while running');
+  assert.equal(w.ACT_FEEDBACK.isRunning('update:cancel'), true, 'running state tracked in ACT_FEEDBACK');
+  assert.match(w.document.querySelector('#toast-stack .toast.run')?.textContent || '', /Canceling/);
+  resolvePost({ ok: true, status: 200, text: () => Promise.resolve('{"status":"cancelled","message":"Canceled drain for v1.62.0"}') });
+  await settle();
+  const okToast = Array.from(w.document.querySelectorAll('#toast-stack .toast.ok')).at(-1);
+  assert.ok(okToast, 'completion toast rendered');
+  assert.match(okToast.textContent, /Canceled/);
+  assert.match(okToast.textContent, /Canceled drain for v1\.62\.0/);
+});
+
+// Bug it catches (E4): alertNode called ACT_FEEDBACK.sync(row) on a detached node before renderAlerts checked keyed(),
+// moving IntersectionObserver to a discarded node and spawning a duplicate toast while #alert-strip stayed visible.
+test('alertNode does not move IntersectionObserver to a detached row on unchanged redraws', async () => {
+  const { w, d } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  const observed = [];
+  w.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; }
+    observe(target) {
+      observed.push(target);
+      this.cb([{ isIntersecting: target.isConnected }]);
+    }
+    disconnect() {}
+  };
+  let resolvePost;
+  w.fetch = (url, init) => {
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && String(url) === 'api/update/apply') {
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  const liveBtn = w.document.querySelector('#ct-alerts button[data-act="update-apply-idle"]');
+  assert.ok(liveBtn, 'alert strip button mounted');
+  liveBtn.click();
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"busy"}') });
+  await settle();
+  const countBefore = observed.length;
+  next(w, clone(d));
+  await settle();
+  assert.equal(observed.length, countBefore, 'unchanged redraw did not re-observe a detached alert node');
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no duplicate toast while alert strip is visible');
+});
+
+// Bug it catches (E8): narrow-screen flex-basis rule did not allow .ct-row inside .upd-modal or .pulse-update to wrap.
+// jsdom has no layout, so assert the @media rule directly through cssAt().
+test('narrow-screen CSS wraps .af-why and .af-sum inside update modal and pulse .ct-row containers', () => {
+  for (const width of [390, 660]) {
+    const active = cssAt(width);
+    assert.match(active, /\.upd-modal\s+\.ct-row,\s*\.pulse-update\s+\.ct-row\s*\{[^}]*flex-wrap:\s*wrap/, `${width}px wraps .ct-row`);
+    assert.match(active, /\.upd-modal\s+\.af-why/, `${width}px sets flex-basis for .upd-modal .af-why`);
+    assert.match(active, /\.pulse-update\s+\.af-why/, `${width}px sets flex-basis for .pulse-update .af-why`);
+  }
+  assert.doesNotMatch(cssAt(1280), /\.upd-modal\s+\.ct-row,\s*\.pulse-update\s+\.ct-row\s*\{[^}]*flex-wrap:\s*wrap/, '1280px keeps nowrap .ct-row');
+});
+
+// Bug it catches (E12): startUpdateFb passed onRetry: null, so Try again did nothing on 2-click (armTwice/app.twice)
+// Update now and Rollback now buttons after HTTP 409 because twice() ignores clicks while dataset.afRetry is set.
+test('Try again retries 2-click Update now and Rollback now after HTTP 409 without double-fire', async () => {
+  const { w } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  let resolvePost;
+  const calls = [];
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versionsFixture()) });
+    }
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u.startsWith('api/update/')) {
+      calls.push({ url: u, body: JSON.parse(init.body || '{}') });
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+
+  // Overview 2-click Update now.
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  const updNow = modal.querySelector('button[data-act="update-apply-now"]');
+  updNow.click();
+  updNow.click();
+  assert.equal(calls.length, 1);
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"busy"}') });
+  await settle();
+  const updRetry = modal.querySelector('button[data-act="update-apply-now"]');
+  assert.equal(updRetry.textContent, 'Try again');
+  updRetry.click();
+  assert.equal(calls.length, 2, 'Try again on Update now sends exactly one retry');
+  assert.deepEqual(calls[1], { url: 'api/update/apply', body: { mode: 'now' } });
+  resolvePost({ ok: true, status: 200, text: () => Promise.resolve('{"message":"Restarting"}') });
+  await settle();
+  assert.equal(modal.hidden, true, 'modal closes when Update now retry succeeds');
+
+  // Versions tab 2-click Rollback now with edited reason before retry.
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  modal.querySelector(`button[data-act="update-ver-rollback"][data-commit="${SHA_PREV}"]`).click();
+  const reasonIn = modal.querySelector('#upd-reason');
+  reasonIn.value = 'first reason';
+  reasonIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const rbNow = modal.querySelector('button[data-act="update-confirm-now"]');
+  rbNow.click();
+  rbNow.click();
+  assert.equal(calls.length, 3);
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"lock held"}') });
+  await settle();
+  const rbReasonAfter = modal.querySelector('#upd-reason');
+  rbReasonAfter.value = 'edited reason';
+  rbReasonAfter.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const rbRetry = modal.querySelector('button[data-act="update-confirm-now"]');
+  assert.equal(rbRetry.textContent, 'Try again');
+  rbRetry.click();
+  assert.equal(calls.length, 4, 'Try again on Rollback now sends exactly one retry');
+  assert.deepEqual(calls[3], { url: 'api/update/rollback', body: { target: SHA_PREV, mode: 'now', reason: 'edited reason' } });
+  resolvePost({ ok: true, status: 200, text: () => Promise.resolve('{"message":"Rolling back"}') });
+  await settle();
+  assert.equal(modal.hidden, true, 'modal closes when Rollback now retry succeeds');
 });

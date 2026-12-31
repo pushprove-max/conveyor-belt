@@ -119,10 +119,13 @@ def revisions(f, k, c, common):
     running = [x for x in markdead(active) if x.get("state") in ("queued", "running")]
     runners = [readjson(os.path.join(f.st, name)) for name in ("healscheck.json", "healsfix.json")]
     states = [heals.ranout(x).get("state") for x in runners if isinstance(x, dict)]
-    hs = digest(common, states, [x.get("id") for x in running if str(x.get("action")).endswith("-audit")],
+    live_ids = [x.get("id") for x in running if str(x.get("action")).endswith("-audit") or x.get("action") == "pattern-scan"]
+    live_logs = [os.path.join(acts, f"{i}.txt") for i in live_ids if isinstance(i, str)]
+    hs = digest(common, states, live_ids,
                 (c or {}).get("heals"), ((c or {}).get("rules") or {}).get("healsdays"),
+                (c or {}).get("audits"), (c or {}).get("tests"),
                 stats([*files(f.st, "heals*json*"), *files(f.st, "selfheals.jsonl"),
-                       *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json")]))
+                       *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json"), *live_logs]))
     return records, hs, running
 
 

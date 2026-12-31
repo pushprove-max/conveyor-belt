@@ -383,7 +383,11 @@
     if (reason) box.append(reason);
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
     const preflightRunning = Boolean(plan && dr.file?.[plan.id]?.running);
-    if (dr.busy && !(dr.wait && !plan) && !preflightRunning) box.append(ctx.chip('Working…', 'info'));
+    const budgetSaving = Boolean(dr.budgetDialog?.saving);
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    const fbRunning = Boolean(plan && af && ['archive', 'unarchive', 'rename', 'copy', 'move', 'delete', 'restore', 'purge', 'budget', 'draft-save', 'draft-load']
+      .some((a) => af.isRunning(`plan:${repo}:${plan.id}:${a}`)));
+    if (dr.busy && !(dr.wait && !plan) && !preflightRunning && !budgetSaving && !fbRunning) box.append(ctx.chip('Working…', 'info'));
     if (CT().planAtCap(plan)) {
       box.append(...atCapBar(h, ctx, dr, plan, api));
     } else if (showRetry(plan)) {
@@ -569,9 +573,14 @@
     paint();
     host.ctx.focusQuiet(document.getElementById('plan-budget-input'));
   }
+  const budgetFbKey = (repo, planId) => `plan:${repo}:${planId}:budget`;
   function closeBudget(host) {
-    const { dr, paint, ctx } = host;
-    const from = dr.budgetDialog?.from;
+    const { repo, dr, paint, ctx } = host;
+    const from = dr.budgetDialog?.from, id = dr.budgetDialog?.id;
+    const phase = id && window.ACT_FEEDBACK?.stateOf?.(budgetFbKey(repo, id))?.phase;
+    if (phase === 'bad' || phase === 'lost') {
+      window.ACT_FEEDBACK.clear(budgetFbKey(repo, id));
+    }
     dr.budgetDialog = null;
     paint();
     ctx.focusQuiet(document.getElementById(from) || document.getElementById('plan-budget-edit'));
@@ -619,9 +628,28 @@
     state.value = String(raw ?? '');
     const parsed = parseBudgetUsd(raw, spendAmount(plan), isContinue, ctx.money);
     if (parsed.error) {
+      window.ACT_FEEDBACK?.clear?.(budgetFbKey(repo, plan.id));
       state.error = parsed.error; paint();
       return ctx.focusQuiet(document.getElementById('plan-budget-input'));
     }
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    const key = budgetFbKey(repo, plan.id);
+    const saveBtn = document.getElementById('plan-budget-save');
+    if (saveBtn) saveBtn.dataset.focus = key;
+    const fb = af && saveBtn ? af.start({
+      key,
+      focus: key,
+      btn: saveBtn,
+      inline: false,
+      repo,
+      page: 'Plan',
+      dest: (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'plan',
+      sub: '',
+      running: isContinue ? 'Raising' : 'Saving',
+      done: isContinue ? 'Limit raised' : 'Limit saved',
+      onRetry: null,
+      onDraw: () => redraw(repo),
+    }) : null;
     state.saving = true; state.error = ''; dr.busy = true;
     paint();
     let handedOff = false;
@@ -630,13 +658,30 @@
       await reread(repo);
       if (dr.budgetDialog !== state) return;
       handedOff = finishBudget(host, plan, state, parsed.usd, isContinue);
+      if (!handedOff) {
+        dr.busy = false;
+        redraw(repo);
+      }
+      fb?.ok({
+        doneText: isContinue ? 'Limit raised' : 'Limit saved',
+        detail: handedOff ? `Cost limit updated to ${ctx.money(parsed.usd)}. Resuming plan.` : (dr.note?.text || `Plan cost limit updated to ${ctx.money(parsed.usd)}.`),
+      });
     } catch (err) {
-      if (window.PLAN_LIST.isLostReply(err)) await reread(repo);
-      if (dr.budgetDialog === state) { state.saving = false; state.error = err?.message || 'The Board lost the reply.'; }
+      const lost = window.PLAN_LIST.isLostReply(err);
+      if (lost) await reread(repo);
+      const msg = err?.message || 'The Board lost the reply.';
+      if (dr.budgetDialog === state) {
+        state.saving = false;
+        state.error = fb ? '' : msg;
+      }
+      if (lost) fb?.lost({ msg });
+      else fb?.fail({ reason: msg });
     } finally {
       if (!handedOff) {
         dr.busy = false; redraw(repo);
-        if (dr.budgetDialog === state && state.error) ctx.focusQuiet(document.getElementById('plan-budget-input'));
+        if (dr.budgetDialog === state && (state.error || af?.stateOf?.(key)?.phase === 'bad' || af?.stateOf?.(key)?.phase === 'lost')) {
+          ctx.focusQuiet(document.getElementById('plan-budget-input'));
+        }
       }
     }
   }
@@ -689,8 +734,10 @@
     const submit = () => api.submitBudget(plan, input.value);
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); if (!off) submit(); } });
     const actions = h('div', 'plan-name-actions');
-    actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', saving, close),
-      api.button(h, isContinue ? 'Raise limit & continue' : 'Save limit', 'btn btn-primary', 'plan-budget-save', off, submit));
+    const saveBtn = api.button(h, isContinue ? 'Raise limit & continue' : 'Save limit', 'btn btn-primary', 'plan-budget-save', off, submit);
+    const fbKey = budgetFbKey(repo, plan.id);
+    saveBtn.dataset.focus = fbKey;
+    actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', saving, close), saveBtn);
     head.append(heading, api.button(h, 'Close', 'btn btn-quiet', 'plan-close', saving, close));
     dialog.append(head, ctx.text.fill(h('small', null), `${repo} · ${titleOf(plan)}`, '', new Set(), 'title'),
       budgetInfoBox(h, ctx, api, plan, dr, spent, hasCap, isContinue), label,

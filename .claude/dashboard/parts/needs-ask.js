@@ -109,6 +109,17 @@
     });
     return { toggle, wrap, show, submit, syncCustom: () => af()?.apply(run, customKey) };
   }
+  function appendProvenance(ctx, target, r, repoUrl = null) {
+    const prov = window.CT_SHELL.rulingProvenance(r);
+    if (!prov) return;
+    const { h } = ctx;
+    const meta = h('span', 'ruling-provenance');
+    if (prov.label) meta.append(ctx.text.fill(h('span', 'row-meta'), prov.label, repoUrl, new Set(), 'why'), ' ');
+    const badge = ctx.chip(prov.badge, 'info');
+    badge.classList.add('ruling-via');
+    meta.append(badge);
+    target.append(' ', meta);
+  }
   function triageRow(x, kind, ctx, sent, open = false) {
     if (!x.triage) return null;
     const { h } = ctx, { diag, ruling } = x.triage;
@@ -117,7 +128,11 @@
     if (diag) box.append(fill(h('div', 'diag-strip why-block'), diag));
     if (ruling) {
       const citation = [ruling.utc, ruling.question, ruling.answer].filter(Boolean).join(' · ');
-      if (citation) box.append(fill(h('p', 'hint precedent'), `Precedent: ${citation}`));
+      if (citation) {
+        const p = fill(h('p', 'hint precedent'), `Precedent: ${citation}`);
+        appendProvenance(ctx, p, ruling, x.repoUrl || null);
+        box.append(p);
+      }
     }
     const { toggle, wrap, show, submit, syncCustom } = triageControls(x, kind, ctx, sent, box);
     show(open);
@@ -515,13 +530,17 @@
         const retryable = (cur.retryKeys || []).filter((k) => bar.controls.has(k) && !bar.sent.has(k));
         run.dataset.focus = BATCH_FOCUS;
         run.disabled = cur.phase === 'bad' ? retryable.length === 0 : true;
+        delete run.dataset.afOwn;
         af.apply(run, BATCH_KEY);
         if (cur.phase === 'bad' && !retryable.length) {
+          delete run.dataset.afRetry;
+          run.dataset.afOwn = '1';
           run.disabled = remaining === 0 || bar.running;
           run.textContent = `Run ${remaining} Safe Recommended`;
           run.onclick = remaining > 0 ? () => runBatch(null) : null;
         }
       } else {
+        delete run.dataset.afOwn;
         run.textContent = `Run ${remaining} Safe Recommended`;
         run.disabled = remaining === 0 || bar.running;
         run.onclick = () => runBatch(null);
@@ -653,5 +672,5 @@
     paint();
     return bar;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls, drawBatch }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls, drawBatch, appendProvenance }));
 })();

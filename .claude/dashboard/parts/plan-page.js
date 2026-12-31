@@ -797,6 +797,7 @@
     const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
     return { last: dr.last || null, missing: dr.missing || null, listNotice: dr.listNotice || null, source: dr.source || 'prompt',
       record: dr.record || '', startRepo: dr.startRepo || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
+      prefillSeq: dr.prefillSeq || 0,
       listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
@@ -891,6 +892,7 @@
     }
     restoreDrawer(); restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
+    window.ACT_FEEDBACK?.sync?.(el);
     patch.centerDecision(el);
     patch.restoreFocus(ctx, el, savedFocus);
     window.DASH_APP.putScroll?.(savedScroll);

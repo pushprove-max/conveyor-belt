@@ -398,7 +398,8 @@
     // carry() (parts/app-parts.js) can move this listener onto a kept button o whose copy is b, so check
     // e.currentTarget.isConnected (the button on the page) rather than b.isConnected.
     b.addEventListener('click', (e) => {
-      if (b.disabled || b.dataset.afPhase || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
+      const phase = e.currentTarget.dataset?.afPhase;
+      if (b.disabled || (phase && phase !== 'lost') || e.currentTarget.dataset?.afRetry || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
       if (timer === null) {
         const now = Date.now(), set = Number(b.dataset.armEnd), end = set > now && set <= now + ARM_MS ? set : now + ARM_MS;
         if (typeof ask === 'string') b.textContent = ask; else b.replaceChildren(ask.cloneNode(true)); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
@@ -718,7 +719,7 @@
       if (e.key.length === 1 && n >= 0) setTab(TABS[n][0], true);
       else if (e.key === 'n') goTo('needs');
       else if (e.key === '/') {
-        const proposals = tab === 'tests' && doc.querySelector('.tests-patterns [aria-keyshortcuts="/"]');
+        const proposals = tab === 'selfheals' && doc.querySelector('.sh-pane-audits:not([hidden]) .sh-pane-patterns:not([hidden]) [aria-keyshortcuts="/"]');
         if (proposals) {
           e.preventDefault();
           DASH_FOCUS.focusInto(proposals);

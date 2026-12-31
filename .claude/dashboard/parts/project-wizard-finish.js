@@ -75,8 +75,31 @@
     done.append(row);
   }
 
+  const STEP_LABELS = {
+    check: 'Check repository and tools',
+    mkdir: 'Create project folder',
+    copy: 'Prepare project files',
+    'first-commit': 'Create first commit',
+    repository: 'Create repository',
+    push: 'Push first commit',
+    clone: 'Clone repository',
+    credential: 'Save tracker credential',
+    setup: 'Configure project',
+    preset: 'Apply preset',
+    commit: 'Commit Conveyor pack',
+    doctor: 'Verify project',
+  };
+
   function create(d) {
-    const { ps, hEl, mkBtn, fillText, trackerForm, resetWizard, runRetry, machineData, W } = d;
+    const { ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, machineData, W } = d;
+    function jobStepItem(s) {
+      const li = hEl('li', `pw-job-step pw-job-${s.state || 'waiting'}`);
+      const tone = s.state === 'done' ? 'ok' : s.state === 'failed' ? 'bad' : s.state === 'running' ? 'info' : 'quiet';
+      li.append(chipEl(s.state || 'waiting', tone), ' ', hEl('strong', null, STEP_LABELS[s.name] || s.name));
+      if (s.lastLine) li.append(hEl('div', 'tracker-hint ct-mono', s.lastLine));
+      if (s.reason) li.append(hEl('div', 'tracker-banner tracker-banner-bad', s.reason));
+      return li;
+    }
     function renderFinish(job) {
       const info = ps.finishSummary(job, trackerForm());
       const canOpen = ps.canOpenFinishLinks(job, info.name, machineData());
@@ -113,13 +136,37 @@
         if (planLink) next.append(planLink);
       }
       if (job.state === 'failed') {
-        next.append(mkBtn(W.retrying ? 'Retrying…' : 'Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', runRetry, W.retrying));
+        const rb = mkBtn('Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', () => runRetry(rb), W.retrying);
+        rb.dataset.focus = 'pw:retry';
+        window.ACT_FEEDBACK?.apply?.(rb, 'pw:retry');
+        next.append(rb);
       }
       next.append(mkBtn('Add another project', 'btn-quiet', 'pw-another', 'Start the wizard again', () => resetWizard()));
       done.append(next);
       return done;
     }
-    return { renderFinish };
+    function bodySetup() {
+      const job = W.job, out = [hEl('h3', 'board-head', job && job.state === 'done' ? 'Project added' : 'Set up')];
+      if (W.jobError) { const er = hEl('div', 'tracker-banner tracker-banner-bad', W.jobError); er.setAttribute('role', 'alert'); out.push(er); }
+      if (!job) { out.push(hEl('p', 'tracker-hint', `Loading job ${W.jobId || ''}…`)); return out; }
+      out.push(hEl('p', 'board-from', `Job ${job.id}: ${job.state}`));
+      const steps = Array.isArray(job.steps) ? job.steps : [];
+      if (steps.length) { const ol = hEl('ol', 'pw-job-steps'); steps.forEach((s) => ol.append(jobStepItem(s))); out.push(ol); }
+      if (ps.showFinishPage(job)) {
+        out.push(renderFinish(job));
+      } else if (job.state === 'failed') {
+        const credStep = steps.find((s) => s.name === 'credential');
+        if (credStep && credStep.state !== 'done') {
+          out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
+        }
+        const rb = mkBtn('Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', () => runRetry(rb), W.retrying);
+        rb.dataset.focus = 'pw:retry';
+        window.ACT_FEEDBACK?.apply?.(rb, 'pw:retry');
+        out.push(rb);
+      }
+      return out;
+    }
+    return { renderFinish, bodySetup };
   }
 
   window.DASH_APP.part('project-wizard-finish', () => ({ create }));

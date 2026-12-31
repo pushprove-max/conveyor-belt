@@ -102,13 +102,33 @@
   }
   // The ask of a start of n entries at usd (estimate's).
   const askOf = (n, usd) => `Click again to check ${plural(n, 'entry', 'entries')} (${usd === null ? 'no estimate for this model' : `about ${S.ctx.money(usd)}`})`;
-  // POST control {action, args} for repo; the host's answer, or why not with fail before it, in the page's note.
-  function post(action, args, repo, fail) {
-    const ctx = S.ctx;
-    S.busy = true; S.note = 'Sending…'; ctx.redraw();
+  // POST control {action, args} for repo through ACT_FEEDBACK; host facts show in .af-sum or toast.
+  function post(action, args, repo, fail, fb = null) {
+    const ctx = S.ctx, af = window.ACT_FEEDBACK;
+    const fbKey = fb?.key || `heals-post:${repo}:${action}:${args.join(':')}`;
+    const focus = fb?.focus || action;
+    const verb = fb?.running || (action.endsWith('-stop') ? 'Stopping' : action.endsWith('-land') ? 'Landing' : action === 'heals' && args[0] === 'keep' ? 'Keeping' : 'Starting');
+    const done = fb?.done || (action.endsWith('-stop') ? 'Stopped' : action.endsWith('-land') ? 'Landed' : action === 'heals' && args[0] === 'keep' ? 'Kept open' : 'Started');
+    const ctrl = af ? af.start({
+      key: fbKey, focus, btn: fb?.btn, repo, multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub: fb?.sub || 'tools',
+      running: verb, done, onDraw: () => ctx.redraw(), onRetry: () => post(action, args, repo, fail, fb),
+    }) : null;
+    if (af && !ctrl) return Promise.resolve();
+    S.busy = true; S.note = ''; ctx.redraw();
     return ctx.post('control', { action, args, repo })
       .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })), (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
-      .then((a) => { S.note = a.ok ? a.said : a.localError || `${fail}: ${ctx.refusal(a.said)}`; S.busy = false; ctx.redraw(); });
+      .then((a) => {
+        S.busy = false;
+        if (a.ok) {
+          if (ctrl) ctrl.ok({ note: a.said });
+          else S.note = a.said;
+        } else {
+          const reason = a.localError || `${fail}: ${ctx.refusal(a.said)}`;
+          if (ctrl) ctrl.fail({ reason });
+          else S.note = reason;
+        }
+        ctx.redraw();
+      });
   }
 
   // ---- the title line ----
@@ -117,12 +137,14 @@
   // run the first click confirmed (repo; run, the id a stop names: `heals check stop <run id>` stops no other check,
   // such as one started from the CLI since the Board last drew), never on another one shown since.
   function make(sig, stop, ask, repo, run) {
+    const focus = stop ? 'heals-check-stop' : 'heals-check';
     const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-check-btn'), stop ? 'Stop check' : 'Run check now', null, new Set(), 'notes');
-    b.type = 'button'; b.dataset.act = stop ? 'heals-check-stop' : 'heals-check'; b.dataset.focus = 'heals-check'; b.dataset.sig = sig;
+    b.type = 'button'; b.dataset.act = stop ? 'heals-check-stop' : 'heals-check'; b.dataset.focus = focus; b.dataset.sig = sig;
     if (!sig) return b;
     const words = S.ctx.text.fill(document.createDocumentFragment(), stop ? 'Click again to stop the check' : ask, null, new Set(), 'notes');
     return S.ctx.twice(b, stop ? 'final' : 'spend', words, () => {
-      if (repo) post(stop ? 'heals-check-stop' : 'heals-check', stop ? [run] : [], repo, stop ? 'Not stopped' : 'Not started');
+      if (repo) post(stop ? 'heals-check-stop' : 'heals-check', stop ? [run] : [], repo, stop ? 'Not stopped' : 'Not started',
+        { key: `heals-check:${repo}:${stop ? `stop:${run}` : 'start'}`, focus, btn: b, running: stop ? 'Stopping' : 'Starting', done: stop ? 'Check stopped' : 'Check started' });
     });
   }
   const button = () => make('', false, '', null);
@@ -136,8 +158,9 @@
     let b = head.querySelector('.sh-check-btn');
     if (b.dataset.sig !== sig) { const f = make(sig, stop, ask, repo, stop ? rec.id : null); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy;
-    if (x) S.ctx.setAttr(b, 'title', 'Checks each open entry of the Self-heals and Docs lists against main. Drops the fixed entries whose file changed, and marks the others for you');
-    else audit.choose(b);
+    if (x) { b.dataset.focus = stop ? 'heals-check-stop' : 'heals-check'; S.ctx.setAttr(b, 'title', 'Checks each open entry of the Self-heals and Docs lists against main. Drops the fixed entries whose file changed, and marks the others for you'); }
+    else { delete b.dataset.focus; audit.choose(b); }
+    if (x) window.ACT_FEEDBACK?.apply?.(b, `heals-check:${repo}:${stop ? `stop:${rec.id}` : 'start'}`);
     const line = head.querySelector('.sh-check-read'), done = rec && rec.state === 'done';
     line.hidden = !done;
     if (done) S.ctx.setText(line, `last check ${day(rec.ended, true)}, ${fixedOf(rec)}${docsOf(rec)}`);
@@ -249,11 +272,13 @@
     if (c.verdict === 'fixed-unchanged') {
       const acts = h('div', 'sh-acts'), drop = h('button', 'btn btn-primary', 'Drop as fixed'), keep = h('button', 'btn btn-quiet', 'Keep (clear the mark)');
       const now = () => S.m.es.concat(S.m.docs).find((x) => x.key === r.key && marked(x.e));  // a Docs row's too (parts/heals-docs.js)
-      drop.type = 'button'; drop.dataset.act = 'heals-fixed'; drop.disabled = S.busy;
-      keep.type = 'button'; keep.dataset.act = 'heals-keep'; keep.disabled = S.busy;
-      ctx.twice(drop, 'final', 'Click again to drop it as fixed', () => { const x = now(); if (x) send([x], 'fixed'); });
-      keep.addEventListener('click', () => { const x = now(); if (x) post('heals', ['keep', x.e.id], x.e.repo, 'Not kept'); });
+      drop.type = 'button'; drop.dataset.act = 'heals-fixed'; drop.dataset.focus = `heals-fixed:${r.key}`; drop.disabled = S.busy;
+      keep.type = 'button'; keep.dataset.act = 'heals-keep'; keep.dataset.focus = `heals-keep:${r.key}`; keep.disabled = S.busy;
+      ctx.twice(drop, 'final', 'Click again to drop it as fixed', () => { const x = now(); if (x) send([x], 'fixed', { focus: drop.dataset.focus, btn: drop }); });
+      keep.addEventListener('click', (ev) => { if (keep.disabled || ev.currentTarget?.dataset?.afRetry) return; const x = now(); if (x) post('heals', ['keep', x.e.id], x.e.repo, 'Not kept', { key: `heals-keep:${r.key}`, focus: keep.dataset.focus, btn: keep, sub: document.documentElement.dataset.ctSub || 'entries', running: 'Keeping', done: 'Kept open' }); });
       acts.append(drop, keep);
+      window.ACT_FEEDBACK?.apply?.(drop, `heals:fixed:${drop.dataset.focus}`);
+      window.ACT_FEEDBACK?.apply?.(keep, `heals-keep:${r.key}`);
       box.append(acts);
     }
     return [box];

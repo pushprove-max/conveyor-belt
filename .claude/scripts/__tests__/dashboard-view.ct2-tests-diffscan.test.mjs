@@ -649,3 +649,63 @@ test('Diff Scan: other-repo actions paint refusals under All projects and changi
   await settle();
   assert.equal(w.posts.length, 0, 'first click after selection change only arms spend guard');
 });
+
+// Bug it catches (F1): Diff Scan dismiss/keep/fileCard called ACT_FEEDBACK.sync(document) instead of syncing only
+// the Diff Scan panel, repainting Needs you's disabled Run 0 Safe Recommended (taken 5xx failure) as enabled Try again.
+test('Diff Scan Dismiss, Keep, and File a fix card do not sync ACT_FEEDBACK across the whole document', async () => {
+  const d = scan([SLEEP, REAL], [{ ...REAL, line: 9, why: 'portable' }]);
+  const cards = d.panels.needs.data.cards.blocked;
+  cards.length = 0;
+  cards.push({
+    repo: 'sample', since: d.updatedAt, issue: 31, card: 'c4-31', title: 'Card 31',
+    triage: { safe: true, recommended: { action: 'shut', args: ['c4-31'] } },
+  });
+  const w = v2({ query: '?tab=tests&view=diffscan', open: ['needs'] });
+  deliver(w, d);
+  await settle();
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    if (body.action === 'shut') {
+      return { ok: false, status: 500, text: async () => 'done, but ruling NOT logged' };
+    }
+    return { ok: true, status: 200, text: async () => 'ok' };
+  };
+  const runSafe = () => w.document.querySelector('#btn-run-safe');
+  runSafe().click();
+  await settle(); await settle();
+  assert.equal(runSafe().disabled, true, 'taken 5xx leaves Run 0 Safe Recommended disabled');
+  assert.equal(runSafe().textContent, 'Run 0 Safe Recommended');
+  const docSyncs = [];
+  const origSync = w.ACT_FEEDBACK.sync;
+  w.ACT_FEEDBACK.sync = function (root) {
+    if (root === w.document) docSyncs.push(root);
+    return origSync.call(this, root);
+  };
+  try {
+    // Dismiss
+    act(rows(w)[0], 'release-scan-dismiss-open').click();
+    const f = rows(w)[0].querySelector('input.release-scan-why');
+    f.value = 'false hit'; f.dispatchEvent(new w.Event('input'));
+    act(rows(w)[0], 'release-scan-dismiss').click();
+    await settle(); await settle();
+    assert.equal(runSafe().disabled, true, 'Dismiss must not re-enable #btn-run-safe');
+    assert.equal(runSafe().textContent, 'Run 0 Safe Recommended', 'Dismiss must not relabel #btn-run-safe');
+    // Keep
+    act(fold(w), 'release-scan-keep').click();
+    await settle(); await settle();
+    assert.equal(runSafe().disabled, true, 'Keep must not re-enable #btn-run-safe');
+    assert.equal(runSafe().textContent, 'Run 0 Safe Recommended', 'Keep must not relabel #btn-run-safe');
+    // File a fix card
+    const pick = view(w).querySelector('input[data-act="release-scan-pick"]');
+    pick.checked = true; pick.dispatchEvent(new w.Event('change')); await settle();
+    act(view(w), 'release-scan-file').click();
+    act(view(w), 'release-scan-file').click();
+    await settle(); await settle();
+    assert.equal(runSafe().disabled, true, 'File a fix card must not re-enable #btn-run-safe');
+    assert.equal(runSafe().textContent, 'Run 0 Safe Recommended', 'File a fix card must not relabel #btn-run-safe');
+    assert.equal(docSyncs.length, 0, 'Diff Scan actions must not call ACT_FEEDBACK.sync(document)');
+  } finally {
+    w.ACT_FEEDBACK.sync = origSync;
+  }
+});

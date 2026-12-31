@@ -170,7 +170,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
     assert.equal(field.maxLength, 500);
     field.value = text;
     field.dispatchEvent(new w.Event('input', { bubbles: true }));
-    const run = wrap.querySelector('button');
+    const run = wrap.querySelector('.btn-primary');
     assert.equal(run.textContent, 'Run');
     run.click();
     await settle();
@@ -786,7 +786,7 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   const customToggle = [...fmRow().querySelectorAll('.triage button')].find((b) => b.textContent === 'Custom…');
   customToggle.click();
   const customInput = fmRow().querySelector('.custom-wrap input');
-  const customRun = fmRow().querySelector('.custom-wrap button');
+  const customRun = fmRow().querySelector('.custom-wrap .btn-primary');
   customInput.value = 'Retry with narrower scope';
   const holdBtn = [...fmRow().querySelectorAll('.answer button')].find((b) => b.textContent === 'Hold');
   w.reply = new Response('Hold refused', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -829,7 +829,7 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   assert.ok(pendingRow.querySelector('.triage'), 'E1: triage bar drawn after note clears without retried');
   assert.ok([...pendingRow.querySelectorAll('.triage button:not(.save-rule), .triage input')].every((el) => el.disabled), 'E1: pending Hold disables all triage controls after note clears');
   assert.ok([...w.document.querySelectorAll('#toast-stack button')].some((b) => b.textContent === 'Undo'), 'E1: pending Hold keeps Undo in the shared message after note clears');
-  const pendingRun = pendingRow.querySelector('.custom-wrap button');
+  const pendingRun = pendingRow.querySelector('.custom-wrap .btn-primary');
   pendingRun.click();
   await settle();
   assert.deepEqual(w.posts, [], 'E1: clicking Run while pending sends no comment-retry');
@@ -1145,4 +1145,78 @@ test('Run Safe Recommended keeps taken 5xx ruling NOT logged failure visible and
   run.click();
   await settle();
   assert.equal(w.posts.length, 1, 'clicking disabled bar button does not resend taken action');
+});
+
+// Bug it catches (F3, F1): ACT_FEEDBACK.sync(document) overwrote needs-ask's non-retryable taken #btn-run-safe
+// back to an enabled Try again button wired to c.retryKeys when st.retryKeys was empty, both when remaining === 0
+// and when a new unattempted safe recommendation arrived.
+test('ACT_FEEDBACK.sync preserves Run Safe Recommended button after a taken 5xx failure and never falls back to c.retryKeys', async () => {
+  const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
+  cards.length = 0;
+  cards.push({
+    repo: 'sample', since: d.updatedAt, issue: 31, card: 'c4-31', title: 'Card 31',
+    triage: { safe: true, recommended: { action: 'shut', args: ['c4-31'] } },
+  });
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    if (body.args[0] === 'c4-31') {
+      return { ok: false, status: 500, text: async () => 'done, but ruling NOT logged' };
+    }
+    return { ok: true, status: 200, text: async () => 'ok' };
+  };
+  const run = $(w, '#btn-run-safe');
+  run.click();
+  await settle(); await settle();
+  assert.equal(run.disabled, true);
+  assert.equal(run.textContent, 'Run 0 Safe Recommended');
+  w.ACT_FEEDBACK.sync(w.document);
+  assert.equal(run.disabled, true, 'sync(document) must not re-enable taken Run 0 Safe Recommended');
+  assert.equal(run.textContent, 'Run 0 Safe Recommended', 'sync(document) must not relabel button as Try again');
+  assert.equal(run.dataset.afRetry, undefined, 'taken failure must not leave data-af-retry');
+  run.click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'clicking after sync(document) must not resend taken action');
+
+  // When a new unattempted safe item arrives, sync(document) must keep Run 1 Safe Recommended enabled and clickable.
+  cards.push({
+    repo: 'sample', since: d.updatedAt, issue: 32, card: 'c4-32', title: 'Card 32',
+    triage: { safe: true, recommended: { action: 'shut', args: ['c4-32'] } },
+  });
+  w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  await settle();
+  assert.equal(run.disabled, false);
+  assert.equal(run.textContent, 'Run 1 Safe Recommended');
+  w.ACT_FEEDBACK.sync(w.document);
+  assert.equal(run.disabled, false, 'sync(document) keeps Run 1 Safe Recommended enabled');
+  assert.equal(run.textContent, 'Run 1 Safe Recommended', 'sync(document) must not replace Run 1 Safe Recommended with Try again');
+  run.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.args[0]), ['c4-31', 'c4-32'], 'Run 1 Safe Recommended sends only the new item');
+
+  // Direct paintButton guard: customOutcomes with explicit retryKeys: [] must not invoke onRetry with c.retryKeys.
+  const customBtn = w.document.createElement('button');
+  customBtn.type = 'button';
+  customBtn.textContent = 'Run';
+  customBtn.dataset.focus = 'custom-empty-retry';
+  w.document.body.append(customBtn);
+  const retriedWith = [];
+  const ctrl = w.ACT_FEEDBACK.start({
+    key: 'custom-empty-retry', focus: 'custom-empty-retry', btn: customBtn,
+    items: ['a'], hasRows: true, customOutcomes: true,
+    onRetry: (keys) => retriedWith.push(keys),
+  });
+  ctrl.fail({
+    outcomes: new Map([['a', { state: 'not-filed', reason: 'taken' }]]),
+    retryKeys: [],
+    summary: '1 failed',
+    reason: 'taken',
+  });
+  customBtn.click();
+  assert.equal(retriedWith.length, 0, 'customOutcomes with empty retryKeys must not fall back to c.retryKeys');
+  assert.equal(customBtn.disabled, true, 'customOutcomes with empty retryKeys stays disabled');
+  assert.notEqual(customBtn.textContent, 'Try again');
+  w.ACT_FEEDBACK.clear('custom-empty-retry');
+  customBtn.remove();
 });

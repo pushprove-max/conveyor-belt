@@ -122,7 +122,7 @@ class TrackerAndForgeContractsTests(unittest.TestCase):
         local_caps["forge"] = True
         self.assertFalse(capabilities_for("local")["forge"])
         with self.assertRaises(ValueError):
-            capabilities_for("jira")
+            capabilities_for("bogus")
 
     def test_positive_int_parses_strict_positive_values(self):
         # Bug caught: positive_int accepting booleans, zero, negatives, non-ASCII digits, or malformed values.

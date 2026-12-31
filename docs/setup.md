@@ -36,7 +36,8 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   setup starts `gh auth login` if `gh` is not signed in. For a `token` or `env` `tracker.authRef`, setup keeps `gh`
   installed, skips `gh auth login`, and checks the profile instead (a missing or refused profile fails naming it, with
   no fallback to `gh auth login`). For tracker calls, other providers
-  use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear), or no tracker
+  use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear),
+  `JIRA_API_TOKEN` or `JIRA_PAT` (Jira), or no tracker
   credentials (Local Markdown). See [Choosing an issue tracker](#choosing-an-issue-tracker).
 - The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded
   Claude sessions need Claude Code 2.1.329 or newer: on those versions, a guard that fails to run (it crashes, times
@@ -53,12 +54,6 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
 - For the Board, an `openssl` whose `req` takes `-addext`: OpenSSL 1.1.1 or newer, or the LibreSSL in macOS's `/usr/bin/openssl`. It makes the Board's certificate.
 - On macOS, Homebrew's coreutils, findutils, gnu-sed and grep. To install the Homebrew requirements by hand:
   `brew install bash jq coreutils findutils gnu-sed grep flock tmux`.
-- Matt Pocock's skills, the plugin `mattpocock-skills` of the official marketplace. `/conveyor-belt:plan` reads it.
-  Setup asks to install it only when Claude Code and the `conveyor-belt` plugin are present and the skills are missing
-  (`claude plugin install mattpocock-skills@claude-plugins-official`).
-  Not now skips the install, and setup still finishes. If the install fails, setup shows the command and continues.
-  `conveyor.sh doctor` names the plugin and its install command when Claude Code and the `conveyor-belt` plugin are
-  present and the skills are missing; otherwise `doctor` reports the check as skipped.
 - ast-grep, a code search that matches syntax, not text. Setup installs it in the Board's virtualenv. While the plugin
   is on, a Claude Code session runs it as `ast-grep`. When the project tracks a file in a language that ast-grep
   reads, the session starts with a line that tells how to call it. Without ast-grep, the session gets no such
@@ -656,7 +651,7 @@ the issue asks for that change.
 - `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md). On a project that already has
   `.conveyor/project.json`, `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions.
 - `--board-only` sets up the project for the Board with zero AI CLIs authenticated. It skips AI CLI probes, route
-  checks, `mattpocock-skills`, and build-only setup questions. It keeps an existing control record unchanged. For a new
+  checks, and build-only setup questions. It keeps an existing control record unchanged. For a new
   project with no control record, it pauses the project with a reason, leaves the seats unset, holds the open issues,
   and starts new issues held before registering the project in the host file, so no card starts until you configure
   seats and run `conveyor.sh control resume`. When the project has no pack yet, `--board-only` still requires
@@ -668,11 +663,11 @@ the issue asks for that change.
 - `board readiness: ready` or `board readiness: not ready`
 - `build readiness: ready`, `build readiness: not ready`, `build readiness: not ready (Board-only hold; seats are not configured yet)`, or `build readiness: not checked (jq and git are required)`
 
-When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, route, `mattpocock-skills`, and live
+When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, route, and live
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`).
 When a key is missing, setup asks for `--claude-key`, `--codex-key` or both and leaves out all other route questions.
 Run `conveyor.sh setup --questions --json` again with the key answers to see the other route questions.
@@ -809,9 +804,10 @@ Default capability flags reported by `conveyor.sh tracker capabilities` for each
 | GitLab (`gitlab`) | Yes (`close_on_push: yes`) | Comment and label. Body edit history is unavailable on Free/CE (`edit_history: no`) | Work Item Tasks (`useWorkItems: true`) with `Follow-up of #N` fallback (`subissues: yes`) | Integrated MRs (`forge: yes`) | `GITLAB_TOKEN`, `glab` CLI, or `authRef` |
 | Azure DevOps (`azure-devops`) | No today (`close_on_push: no`) | Comment and tags (`edit_history: no`) | Parent/child hierarchy links (`subissues: yes`) | Integrated Azure Repos PRs (`forge: yes`) | `AZDO_PAT` or `az` CLI on `dev.azure.com`, or host-scoped `authRef` |
 | Linear (`linear`) | No. Moves issue to `done` and comments after push or merge (`close_on_push: no`) | Comment and label (`edit_history: no`) | Native GraphQL parent/child and `blocks` links (`subissues: yes`) | Pair `forge: "auto"` or `"same"` with GitHub, GitLab, or Azure Repos, or `"none"` for plain git push | `LINEAR_API_KEY` on `api.linear.app`, or host-scoped `authRef` |
+| Jira (`jira`) | No. Moves issue through the `done` transition and comments after push (`close_on_push: no`) | Comment and label (`edit_history: no`) | Parent/subtask and link metadata (`subissues: yes`) | Pair `forge: "auto"` or `"same"` with GitHub, GitLab, or Azure Repos, or `"none"` for plain git push | `JIRA_API_TOKEN` + `JIRA_EMAIL` (Cloud v3) or `JIRA_PAT` (Server/DC v2), or host-scoped `authRef` |
 | Local Markdown (`local`) | No remote push close. Updates local frontmatter state (`close_on_push: no`) | Owner local trust (`edit_history: no`) | No (`subissues: no`) | `forge: "none"` (plain git push only) | None (`auth_required: no`) |
 
-Azure DevOps also reports `create_label: no`. Local Markdown reports `rate_limit: no` and `issue_url: no`.
+Azure DevOps reports `create_label: no`. Jira reports `create_label: no`, `edit_history: no`, `close_on_push: no`, and `forge: no`. Local Markdown reports `rate_limit: no` and `issue_url: no`.
 
 #### Provider setup notes
 
@@ -827,6 +823,13 @@ Azure DevOps also reports `create_label: no`. Local Markdown reports `rate_limit
   `P0` to `P3` labels with Linear priorities by default (`syncPriority: true`). On `https://api.linear.app`, set
   `LINEAR_API_KEY`. For another host, save an `authRef` with `--host <base_url>`. Conveyor never forwards Linear's
   `tracker.authRef` to a paired Git forge.
+- **Jira**: supports Jira Cloud (REST v3 with ADF and Basic email + API token auth) and Jira Server or Data Center
+  (REST v2 with text bodies and Bearer PAT auth). Set `tracker.host`, `tracker.project` (uppercase key such as `CHK`),
+  optional `tracker.queueFilter` (a saved numeric filter ID or JQL clause without `ORDER BY`, scoped to
+  `project = "<KEY>"`), optional `stateMap.done` / `stateMap.canceled` transition names, and `forge` (`auto` or
+  `none`). In **Rules → Issue tracker**, pick **Jira Cloud (v3)** to enter your email or **Server / Data Center (v2)**
+  to hide it and send a PAT. Pack labels may not contain spaces in Jira; **Test connection** warns when any do and
+  shows how many open issues match.
 - **Local Markdown**: works offline with zero credentials and zero API rate limits. Default `storage` is `"state"`
   (under Conveyor's state folder as `local-issues`). Set `storage: "repo"` to store files inside the checkout
   (`.conveyor/issues` by default). Create and edit issues from the Board's **+ New issue** composer and issue drawer.

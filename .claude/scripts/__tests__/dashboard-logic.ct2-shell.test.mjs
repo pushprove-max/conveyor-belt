@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const ctx = { window: { DASH_BENCH_PAGES: [] }, URL };  // the Benchmarks views come from panels/index.js, loaded before it
+const ctx = { window: {}, URL };  // the Benchmarks and Code Audits registries come from panels/index.js, loaded before it
+vm.runInNewContext(readFileSync(new URL('../../dashboard/panels/index.js', import.meta.url), 'utf8'), ctx);
+ctx.window.DASH_BENCH_PAGES = [];
 for (const file of ['ct-shell-heals.js', 'ct-shell-figures.js', 'ct-shell-rules.js']) {
   vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx);
 }
@@ -73,6 +75,27 @@ test('autopilotOf selects per-repo data and never leaks steered autopilot when b
   assert.equal(CT.autopilotOf(needs, null), null);
   assert.deepEqual(plain(CT.autopilotOf({ autopilot: alpha }, 'sample')), alpha);
   assert.equal(CT.autopilotOf(null, 'sample'), null);
+});
+// Bug it catches (#4653): missing or blank connector provenance would render an empty provider badge,
+// or drop the answering user when `via` is present.
+test('rulingProvenance formats connector user and provider badge and omits empty or missing via', () => {
+  for (const via of ['Telegram', 'Slack', 'Discord', 'iMessage']) {
+    assert.deepEqual(plain(CT.rulingProvenance({ user: 'owner', via })), {
+      user: 'owner', via, label: 'Answered by owner', badge: `via ${via}`,
+    });
+  }
+  assert.deepEqual(plain(CT.rulingProvenance({ user: '  @dev_owner  ', via: '  Telegram  ' })), {
+    user: '@dev_owner', via: 'Telegram', label: 'Answered by @dev_owner', badge: 'via Telegram',
+  });
+  assert.deepEqual(plain(CT.rulingProvenance({ via: 'Slack' })), {
+    user: '', via: 'Slack', label: '', badge: 'via Slack',
+  });
+  assert.deepEqual(plain(CT.rulingProvenance({ user: 42, via: 'iMessage' })), {
+    user: '', via: 'iMessage', label: '', badge: 'via iMessage',
+  });
+  for (const bad of [null, undefined, {}, { user: 'owner' }, { user: 'owner', via: '' }, { user: 'owner', via: '   ' }, { user: 'owner', via: 123 }]) {
+    assert.equal(CT.rulingProvenance(bad), null);
+  }
 });
 const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
 
@@ -331,32 +354,44 @@ test('subFigures rejects invalid input and surfaces reader failures instead of h
   assert.throws(() => CT.subFigures('selfheals', { read() { throw failure; }, count: () => null }), failure);
 });
 
-test('the audit ribbon counts findings beyond the snapshot cap across projects', () => {
-  const read = () => ({ heals: [{ ssot: { open: [{}], openTotal: 350 } }, { ssot: { open: [{}] } }] });
-  assert.equal(CT.subFigures('selfheals', { read, count: () => null }).ssot, '351');
+test('the Code Audits ribbon sums findings beyond the snapshot cap across scanners and projects', () => {
+  const read = () => ({ heals: [
+    { ssot: { open: [{}], openTotal: 350 }, guards: { open: [{}, {}] } },
+    { ssot: { open: [{}] }, fallbacks: { open: [{}], openTotal: 12 } },
+  ] });
+  assert.equal(CT.subFigures('selfheals', { read, count: () => null }).audits, '365');
 });
 
-test('a queued audit overrides the open count before it starts running', () => {
-  const read = () => ({ heals: [{ ssot: { run: { state: 'queued' }, open: [] } }] });
-  assert.equal(CT.subFigures('selfheals', { read, count: () => null }).ssot, 'LIVE');
+test('a queued audit in any scanner overrides the summed Code Audits count with LIVE', () => {
+  const read = () => ({ heals: [{ ssot: { open: [{}, {}] }, guards: { run: { state: 'queued' }, open: [] } }] });
+  assert.equal(CT.subFigures('selfheals', { read, count: () => null }).audits, 'LIVE');
 });
 
-// Bug it catches (#3667): Self-heals lacked SUBS.selfheals, dropped ?list=docs compatibility, or miscounted ribbon
-// badges across projects and running check/fix tools.
-test('SUBS.selfheals: eight views, ?list=docs -> ?view=docs routing, and scoped live ribbon figures', () => {
+// Bug it catches (#3667, #4673): Self-heals had 8 tabs or dropped legacy ?list=docs and ?view=ssot|fallbacks|guards
+// routing, or miscounted the consolidated Code Audits ribbon badge across scanners and projects.
+test('SUBS.selfheals: six views, legacy ?list=docs and ?view=<scanner> routing, and scoped live ribbon figures', () => {
   assert.deepEqual(plain(CT.subsOf('selfheals')).map(([k, label]) => [k, label]), [
     ['areas', 'Overview & Areas'],
     ['entries', 'Entries'],
     ['docs', 'Docs'],
-    ['ssot', 'SSOT Drift'],
-    ['fallbacks', 'Silent Fallbacks'],
-    ['guards', 'Guard Conflicts'],
+    ['audits', 'Code Audits'],
     ['tools', 'Checks & Auto-Fix'],
     ['dropped', 'Dropped & Harm'],
   ]);
   assert.deepEqual(plain(CT.route('selfheals', null, '', { list: 'docs', ids: ['selfheals'] })), { dest: 'selfheals', sub: 'docs' });
   assert.deepEqual(plain(CT.route('selfheals', 'entries', '', { list: 'docs', ids: ['selfheals'] })), { dest: 'selfheals', sub: 'entries' });
   assert.deepEqual(plain(CT.route('selfheals', null, '', { ids: ['selfheals'] })), { dest: 'selfheals', sub: 'areas' });
+  for (const key of ['patterns', 'ssot', 'fallbacks', 'guards']) {
+    assert.deepEqual(plain(CT.route('selfheals', key, '', { ids: ['selfheals'] })), { dest: 'selfheals', sub: 'audits', audit: key });
+    assert.equal(CT.addressOf(`https://dash.test/index.html?tab=selfheals&view=${key}&project=sample`, 'selfheals', 'audits'),
+      `https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=${key}`);
+  }
+  assert.deepEqual(plain(CT.subsOf('tests')).map(([k]) => k), ['explorer', 'diffscan', 'map', 'history', 'reset', 'settings']);
+  assert.deepEqual(plain(CT.route('tests', 'patterns', '', { ids: ['tests'] })), { dest: 'selfheals', sub: 'audits', audit: 'patterns' });
+  assert.equal(CT.destAddress('https://dash.test/index.html?tab=tests&view=patterns&project=sample'),
+    'https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=patterns');
+  assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&view=audits&audit=guards', 'selfheals', 'entries'),
+    'https://dash.test/index.html?tab=selfheals&view=entries');
   assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&list=docs&project=sample', 'selfheals', 'docs'),
     'https://dash.test/index.html?tab=selfheals&project=sample&view=docs');
   assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&list=docs', 'live', 'active'),
@@ -383,21 +418,21 @@ test('SUBS.selfheals: eight views, ?list=docs -> ?view=docs routing, and scoped 
     ],
   };
   const allFigs = CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: null });
-  assert.deepEqual(plain(allFigs), { areas: '3', entries: '4', docs: '2', fallbacks: 'LIVE', tools: 'LIVE', dropped: '3' });
+  assert.deepEqual(plain(allFigs), { areas: '3', entries: '4', docs: '2', audits: 'LIVE', tools: 'LIVE', dropped: '3' });
   const oneFigs = CT.subFigures('selfheals', { count: () => '1', read: (id) => (id === 'declined' ? declined : null), one: 'other' });
-  assert.deepEqual(plain(oneFigs), { areas: '1', entries: '1', docs: '0', fallbacks: '12', dropped: '2' });
+  assert.deepEqual(plain(oneFigs), { areas: '1', entries: '1', docs: '0', audits: '12', dropped: '2' });
   assert.deepEqual(plain(CT.subFigures('selfheals', { count: () => null, read: () => ({}), one: null })), {});
 
-  // SSOT Drift ribbon badge: open count across scoped projects, or LIVE when an ssot-audit run is running/queued.
+  // Code Audits ribbon badge: summed open count across scoped projects and scanners, or LIVE when any runs/queues.
   const withSsot = {
     heals: [
-      { ...declined.heals[0], ssot: { run: { state: 'done' }, open: [{ pairId: 'a' }, { pairId: 'b' }], dismissed: [], filed: [] } },
-      { ...declined.heals[1], ssot: { run: { state: 'running' }, open: [{ pairId: 'c' }], dismissed: [], filed: [] } },
+      { ...declined.heals[0], fallbacks: null, ssot: { run: { state: 'done' }, open: [{ pairId: 'a' }, { pairId: 'b' }], dismissed: [], filed: [] } },
+      { ...declined.heals[1], fallbacks: null, ssot: { run: { state: 'running' }, open: [{ pairId: 'c' }], dismissed: [], filed: [] } },
     ],
   };
-  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: null }).ssot, 'LIVE');
-  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'sample' }).ssot, '2');
-  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'other' }).ssot, 'LIVE');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: null }).audits, 'LIVE');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'sample' }).audits, '2');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'other' }).audits, 'LIVE');
 });
 
 test('Queue links must open the named subview instead of landing on the live floor', () => {

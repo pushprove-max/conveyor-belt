@@ -310,3 +310,70 @@ test('Autopilot Retry after Remove failure and Undo failure across refresh runs 
   await settle();
   assert.equal(liveUndo.textContent, '✓ Undone');
 });
+
+// Bug it catches (#4653): connector-answered rulings dropped the answering user and `via <Provider>` badge
+// in Needs You precedent lines and Autopilot ruling rows, or showed a badge when `via` was missing.
+test('Needs You and Autopilot show connector user and via provider badge only when via is present', () => {
+  const d = full(), part = d.panels.needs;
+  const ask = {
+    repo: 'sample', issue: 42, card: 'c3-42', question: 'Approve #42?', options: ['Yes', 'No'], since: d.updatedAt,
+    triage: {
+      diag: 'Choose a channel.',
+      ruling: { utc: d.updatedAt, question: 'Approve #42?', answer: 'Yes', user: 'owner', via: 'Telegram' },
+      recommended: { label: 'Approve', action: 'decide', args: ['c3-42', 1] },
+    },
+  };
+  part.data.cards.asks = [ask];
+  const blocked = part.data.cards.blocked[0];
+  blocked.triage = {
+    diag: 'Retry?',
+    ruling: { utc: d.updatedAt, question: 'Retry #9?', answer: 'No', user: 'owner' },
+    recommended: { label: 'Retry', action: 'retry', args: [blocked.issue] },
+  };
+  const recentRulings = [
+    { id: 'r-20261231-090001-1-aaa111', source: 'standing', utc: d.updatedAt, question: 'Hold #11?', answer: 'hold 11', user: 'alice', via: 'Telegram' },
+    { id: 'r-20261231-090002-1-bbb222', source: 'dashboard', utc: d.updatedAt, question: 'Which route?', answer: 'Use `/new`', user: 'bob', via: 'Slack' },
+    { id: 'r-20261231-090003-1-ccc333', source: 'dashboard', utc: d.updatedAt, question: 'Keep patch?', answer: 'Rebuild', user: '@dev_owner', via: 'Discord' },
+    { id: 'r-20261231-090004-1-ddd444', source: 'dashboard', utc: d.updatedAt, question: 'Deploy now?', answer: 'Wait', user: 'carol', via: 'iMessage' },
+    { id: 'r-20261231-090005-1-eee555', source: 'dashboard', utc: d.updatedAt, question: 'No user?', answer: 'OK', via: 'Slack' },
+    { id: 'r-20261231-090006-1-fff666', source: 'dashboard', utc: d.updatedAt, question: 'Plain click?', answer: 'Yes', user: 'owner' },
+  ];
+  part.data.autopilot = { on: true, handledToday: 1, standing: [], reserved: [], recentRulings };
+  const w = live({ open: ['needs'], query: '?dock=open' }, d);
+
+  // Needs You precedent rows: Telegram ruling shows user + badge; ruling without via shows neither.
+  const askPrec = $(w, '[data-group="asks"] .precedent');
+  assert.match(askPrec.textContent, /Answered by owner/);
+  assert.equal(askPrec.querySelector('.chip.chip-info.ruling-via')?.textContent, 'via Telegram');
+  const blockedPrec = $(w, '[data-group="blocked"] .precedent');
+  assert.equal(blockedPrec.querySelector('.ruling-via'), null);
+  assert.doesNotMatch(blockedPrec.textContent, /Answered by|via /);
+
+  // Autopilot drawer: Handled Today + Recent Rulings rows show user + matching provider badge.
+  $(w, '#btn-autopilot-drawer').click();
+  const [handled, , , memory] = [...w.document.querySelectorAll('#needs-autopilot section')];
+  const handledRow = handled.querySelector('.drow');
+  assert.match(handledRow.textContent, /Answered by alice/);
+  assert.equal(handledRow.querySelector('.chip.chip-info.ruling-via')?.textContent, 'via Telegram');
+  assert.equal(handledRow.querySelector('time').textContent, w.DASH_APP.stamp(Date.parse(d.updatedAt)));
+
+  const rows = [...memory.querySelectorAll('.drow')];
+  assert.equal(rows.length, 6);
+  for (const [i, who, badge] of [
+    [0, 'Answered by alice', 'via Telegram'],
+    [1, 'Answered by bob', 'via Slack'],
+    [2, 'Answered by @dev_owner', 'via Discord'],
+    [3, 'Answered by carol', 'via iMessage'],
+  ]) {
+    assert.ok(rows[i].textContent.includes(who), rows[i].textContent);
+    assert.equal(rows[i].querySelector('.chip.chip-info.ruling-via')?.textContent, badge);
+  }
+  // Code spans stay rendered as <code>, not raw backticks.
+  assert.equal(rows[1].querySelector('code')?.textContent, '/new');
+  // Connector ruling without user shows provider badge without empty "Answered by".
+  assert.doesNotMatch(rows[4].textContent, /Answered by/);
+  assert.equal(rows[4].querySelector('.chip.chip-info.ruling-via')?.textContent, 'via Slack');
+  // Ruling without via renders no provider badge and no "Answered by".
+  assert.equal(rows[5].querySelector('.ruling-via'), null);
+  assert.doesNotMatch(rows[5].textContent, /Answered by|via /);
+});

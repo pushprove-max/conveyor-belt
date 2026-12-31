@@ -147,12 +147,14 @@
   const fixerOf = (x) => { const m = x ? chk.modelOf(x, 'fix.fixer').model : null; return m ? short(m) : null; };
   function make(sig, mode, ask, repo, run, fixer) {
     const label = mode === 'land' ? 'Land the saved work' : mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : `Run comment fix${fixer ? ` with ${fixer}` : ''}`;
+    const focus = mode === 'land' ? 'heals-fix-land' : mode === 'stop' ? 'heals-fix-stop' : 'heals-fix';
     const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-fixrun-btn'), label, null, new Set(), 'notes');
-    b.type = 'button'; b.dataset.act = run ? `heals-fix-${mode}` : 'heals-fix'; b.dataset.focus = mode === 'land' ? b.dataset.act : 'heals-fix'; b.dataset.sig = sig;
+    b.type = 'button'; b.dataset.act = run ? `heals-fix-${mode}` : 'heals-fix'; b.dataset.focus = focus; b.dataset.sig = sig;
     if (!sig || mode === 'none') return b;
     const words = S.ctx.text.fill(document.createDocumentFragment(), mode === 'stop' ? 'Click again to stop the fix run' : ask, null, new Set(), 'notes');
     return S.ctx.twice(b, mode === 'stop' ? 'final' : 'spend', words, () => {
-      if (repo) chk.post(b.dataset.act, run ? [run] : [], repo, mode === 'land' ? 'Not landed' : mode === 'stop' ? 'Not stopped' : 'Not started');
+      if (repo) chk.post(b.dataset.act, run ? [run] : [], repo, mode === 'land' ? 'Not landed' : mode === 'stop' ? 'Not stopped' : 'Not started',
+        { key: `heals-fix:${repo}:${mode}:${run || 'start'}`, focus: b.dataset.focus, btn: b, running: mode === 'land' ? 'Landing' : mode === 'stop' ? 'Stopping' : 'Starting', done: mode === 'land' ? 'Landed' : mode === 'stop' ? 'Fix stopped' : 'Fix started' });
     });
   }
   const button = () => make('', 'start', '', null);
@@ -178,8 +180,9 @@
     let b = head.querySelector('.sh-fixrun-btn');
     if (b.dataset.sig !== sig) { const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null, fixer); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy || mode === 'none' || unknown;
-    if (x) S.ctx.setAttr(b, 'title', titleOf(fixer, unknown, estimate(part, 1, at, rec, now), at));
-    else audit.choose(b);
+    if (x) { b.dataset.focus = mode === 'stop' ? 'heals-fix-stop' : 'heals-fix'; S.ctx.setAttr(b, 'title', titleOf(fixer, unknown, estimate(part, 1, at, rec, now), at)); }
+    else { delete b.dataset.focus; audit.choose(b); }
+    if (x) window.ACT_FEEDBACK?.apply?.(b, `heals-fix:${repo}:${mode}:${mode === 'stop' ? rec.id : 'start'}`);
     const count = savedCount(rec), key = JSON.stringify([repo, rec && rec.id, count]);
     let land = head.querySelector('[data-act="heals-fix-land"]');
     if (land && land.dataset.sig !== key) { land.remove(); land = null; }
@@ -187,7 +190,7 @@
       land = make(key, 'land', `Click again to land up to ${plural(count, 'entry', 'entries')}`, repo, rec.id);
       b.after(land);
     }
-    if (land) land.disabled = S.busy;
+    if (land) { land.disabled = S.busy; if (x) window.ACT_FEEDBACK?.apply?.(land, `heals-fix:${repo}:land:${rec.id}`); }
     const line = head.querySelector('.sh-fixrun-read'), said1 = readSaid(rec, mode === 'start' ? n || 0 : 0);
     line.hidden = !said1;
     S.ctx.setText(line, said1);

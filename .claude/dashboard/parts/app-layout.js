@@ -95,13 +95,44 @@
   // The Time goes to the server (time.json) for the plugin's Build pane on its machine; a send that fails leaves the pane on
   // its own `time` option or the Time sent before. Until the server saves it, this browser keeps the change as not sent
   // (TIME_SENT_KEY 'change'), and the next visit sends it again (app.js sendKeptTime); once saved, as sent ('1').
+  let timeSeq = 0;
+  function replyText(r) {
+    if (!r || typeof r.text !== 'function') return Promise.resolve('');
+    return Promise.resolve(r.text()).then((t) => String(t || '').trim(), () => '');
+  }
   function sendTime() {
     const mark = (v) => { try { window.localStorage.setItem(TIME_SENT_KEY, v); } catch { /* no store: nothing to send again */ } };
-    const time = app.prefs.time;
+    const time = app.prefs.time, seq = ++timeSeq;
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (af?.isRunning?.('prefs:time')) af.clear('prefs:time');
+    const anchor = doc.querySelector('[data-focus="prefs:time"]');
+    const ctrl = af ? af.start({
+      key: 'prefs:time', focus: 'prefs:time', btn: anchor, inline: true,
+      repo: '', page: 'Preferences', dest: '', sub: '', running: 'Saving', done: 'Saved',
+      onShow: () => { const s = byId('customize'), o = byId('customize-open'); if (s?.hidden && o) o.click(); },
+      onDraw: drawCustomize,
+    }) : null;
     mark('change');
+    const fail = (why) => {
+      if (seq !== timeSeq) return;
+      const msg = `Time was not saved: ${why}`;
+      ctrl?.fail({ reason: msg });
+      say(msg);
+    };
     // An answer to an older send, after the Time changed again in this tab or another (its kept preferences, save()),
     // leaves the newer change not sent.
-    post('time', { time }).then((r) => { if (r && r.ok && app.prefs.time === time && stored().time === time) mark('1'); }).catch(() => {});
+    post('time', { time }).then(async (r) => {
+      if (r && r.ok) {
+        if (app.prefs.time === time && stored().time === time) {
+          mark('1');
+          if (seq === timeSeq) ctrl?.ok();
+        } else if (seq === timeSeq) {
+          af?.clear('prefs:time');
+        }
+        return;
+      }
+      fail(await replyText(r) || (r && r.status ? `HTTP ${r.status}` : 'the server did not answer'));
+    }).catch((err) => fail(err?.message || 'the server did not answer'));
   }
   // A page with a fixed layout (index.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
   // layout kept in the same store (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.

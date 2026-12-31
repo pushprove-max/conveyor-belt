@@ -155,11 +155,13 @@ class _WsBridgeClient:
 class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
-        for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js',
+        for name in ('terminal.html', 'terminal.css', 'terminal-browser.css', 'terminal-mobility.css', 'voice-mic.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js',
                      'terminal-find.js', 'terminal-touchbar.js', 'terminal-history.js', 'terminal-ui.js', 'terminal-rail.js', 'terminal-status.js', 'terminal-chrome.js',
                      'terminal-display.js', 'terminal-context.js',
                      'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-page.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
-                     'terminal-chat-run.js', 'terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-pending.js', 'terminal-chat-input.js', 'terminal-chat-composer.js', 'terminal-chat-lightbox.js', 'terminal-chat-status.js', 'terminal-chat-mode.js', 'terminal-chat.js',
+                     'terminal-pickers.js', 'terminal-history-search.js', 'terminal-handoff.js',
+                     'terminal-chat-time.js', 'terminal-chat-run.js', 'terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-pending.js', 'terminal-chat-input.js', 'terminal-chat-composer.js', 'terminal-chat-lightbox.js', 'terminal-chat-status.js', 'terminal-chat-mode.js', 'terminal-chat.js',
+                     'terminal-browser-input.js', 'terminal-browser-annot.js', 'terminal-browser-touch.js', 'terminal-browser.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)
@@ -176,6 +178,8 @@ class TerminalChainTests(unittest.TestCase):
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-webgl.js'), os.path.join(dh.OUT, 'parts', 'ct-term-webgl.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-queue.js'), os.path.join(dh.OUT, 'parts', 'ct-term-queue.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'voice-mic-rules.js'), os.path.join(dh.OUT, 'parts', 'voice-mic-rules.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'voice-mic.js'), os.path.join(dh.OUT, 'parts', 'voice-mic.js'))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 
     def setUp(self):

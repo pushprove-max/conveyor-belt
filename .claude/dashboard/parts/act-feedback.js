@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared inline action feedback and real multi-item filing progress (index.html loads this right after
-// parts/act-feedback-rules.js). Keeps action state by key across redraws, snapshots, project switches and tab switches.
+// parts/act-feedback-rules.js and parts/act-feedback-dom.js). Keeps action state by key across redraws, snapshots, project switches and tab switches.
 // Buttons lock width on press, show a ring (and "Filing M of N" + fill bar when items have real counts), turn green
 // with "✓ <done>" for 2.5 s on success, or show "Try again" / "Try the K again" with the failure reason beside them
 // (below on phones). A lost answer never says "Not done" or "Not filed": later snapshots complete the count.
@@ -9,6 +9,7 @@
   'use strict';
   const {
     parseFailedKey,
+    itemWordsOf,
     summaryText,
     countsOf,
     classifyPartial,
@@ -20,6 +21,13 @@
     buttonRetryLabel,
     lostText,
   } = window.ACT_FEEDBACK_RULES;
+  const {
+    DEFAULT_ROW_WORDS,
+    h,
+    ringEl,
+    fillText,
+    rowState: renderRowState,
+  } = window.ACT_FEEDBACK_DOM;
   const OK_MS = 2500;
   const TOAST_OK_MS = 6000;
   const POLL_MS = 2000;
@@ -28,25 +36,6 @@
   const byFocus = new Map();      // data-focus -> key
   const origOnclicks = new WeakMap(); // button element -> { orig, ours }
   let viewObs = null, inSync = false, toastHandler = null;
-
-  // ---- DOM helpers ----
-  const h = (tag, cls, text) => {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text !== undefined && text !== null) el.textContent = text;
-    return el;
-  };
-
-  function ringEl() {
-    const r = h('i', 'af-ring');
-    r.setAttribute('aria-hidden', 'true');
-    return r;
-  }
-
-  function fillText(el, text) {
-    window.DASH_APP.text.fill(el, String(text ?? ''), null, new Set(), 'notes');
-    return el;
-  }
 
   function findByFocus(focus) {
     if (!focus || typeof document === 'undefined') return null;
@@ -116,13 +105,15 @@
   }
 
   function observeBtn(st, btn) {
-    if (!btn || st.obsEl === btn) return;
-    unobserve(st);
-    st.obsEl = btn;
+    if (!btn) return;
     if (typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function') {
-      st.inView = isShown(btn) && onSameView(st);
+      st.obsEl = btn;
+      st.inView = isShown(btn) && !btn.closest?.('[hidden]') && onSameView(st);
       return;
     }
+    if (st.obsEl === btn) return;
+    unobserve(st);
+    st.obsEl = btn;
     st.obs = new window.IntersectionObserver((entries) => {
       if (!entries || !entries.length) return;
       const entry = entries[entries.length - 1];
@@ -161,9 +152,13 @@
     btn.classList.remove('is-run', 'is-ok');
     btn.removeAttribute('aria-busy');
     delete btn.dataset.afPhase;
+    delete btn.dataset.afRetry;
+    delete btn.dataset.afOwn;
     btn.style.minWidth = '';
     clearSibling(btn, 'af-ring');
     clearSibling(btn, 'af-check');
+    if (btn.dataset.afDisabled === '1') btn.disabled = false;
+    delete btn.dataset.afDisabled;
     clearSibling(btn, 'af-why');
     clearSibling(btn, 'af-sum');
     clearSibling(btn, 'af-ctl-state');
@@ -231,7 +226,7 @@
         }
       }
       if (newlyFiled) {
-        const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey);
+        const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey, st.failedKeys, st.itemWords);
         st.itemStates = res.itemStates;
         st.retryKeys = res.retryKeys;
         st.summary = res.summary;
@@ -285,7 +280,13 @@
         btn = findByFocus(st.focus);
       }
     }
+    if (typeof st.onShow === 'function') {
+      st.onShow();
+      if (!btn?.isConnected) btn = findByFocus(st.focus);
+    }
     if (!btn) return;
+    if (!st.obs || st.obsEl !== btn) st.inView = isShown(btn) && onSameView(st);
+    updateToast(st);
     const motion = document.documentElement.dataset.motion !== 'off';
     if (typeof btn.scrollIntoView === 'function') btn.scrollIntoView({ block: 'center', behavior: motion ? 'smooth' : 'auto' });
     window.DASH_FOCUS?.focusQuiet(btn);
@@ -307,6 +308,7 @@
     if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     if (st.phase === 'bad') return st.reason || place;
     if (st.phase === 'lost') return lostText(st, c);
+    if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     return place;
   }
 
@@ -316,7 +318,8 @@
     const same = onSameView(st);
     const btn = same ? findByFocus(st.focus) : null;
     const isHidden = Boolean(btn && (btn.hidden || btn.closest?.('[hidden], [data-ct-off], [data-dock-off], .is-pending')));
-    const visible = Boolean(same && isShown(btn) && !isHidden && st.inView !== false);
+    const shown = isShown(btn) && !isHidden;
+    const visible = Boolean(same && shown && st.inView !== false);
     if (st.phase === 'run') {
       if (visible) {
         if (st.toastEl && st.toastEl.isConnected) st.toastEl.remove();
@@ -329,7 +332,7 @@
         tone: 'run',
         title: toastTitle(st, c),
         detail: st.okMsg || metaDetail(st, c),
-        pct: c.total > 0 ? c.fillPct : null,
+        pct: c.total > 0 && (!st.realCountOnly || c.done > 0) ? c.fillPct : null,
         show: () => showTarget(st),
         closeable: false,
         duration: null,
@@ -357,7 +360,7 @@
         detail: st.doneDetail || st.okMsg || metaDetail(st, c),
         action,
         closeable: Boolean(st.doneAction),
-        duration,
+        duration: st.doneDuration || duration,
       });
       return;
     }
@@ -447,6 +450,8 @@
       toastDuration: typeof opts.toastDuration === 'number' ? opts.toastDuration : null,
       itemNoun: opts.itemNoun || ['item', 'items'],
       itemWords: opts.itemWords || null,
+      rowWords: opts.rowWords ? { ...DEFAULT_ROW_WORDS, ...opts.rowWords } : DEFAULT_ROW_WORDS,
+      realCountOnly: Boolean(opts.realCountOnly),
       customOutcomes: Boolean(opts.customOutcomes),
       doneAction: opts.doneAction || null,
       doneDetail: opts.doneDetail ? String(opts.doneDetail) : '',
@@ -465,6 +470,7 @@
       completed: 0,
       reason: '',
       failedKey: null,
+      failedKeys: null,
       lostMsg: '',
       summary: '',
       retryKeys: [],
@@ -525,7 +531,7 @@
         if (b) paintButton(b, st);
         updateToast(st);
       },
-      ok({ count, refs, doneText, note, detail, action, doneAction, duration, toastDuration, forceToast, showToast, keepDisabled } = {}) {
+      ok({ count, refs, doneText, doneDetail, note, detail, action, doneAction, duration, doneDuration, toastDuration, forceToast, showToast, keepDisabled } = {}) {
         if (states.get(st.key) !== st) return;
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
         for (const k of st.items) {
@@ -537,17 +543,19 @@
         }
         if (doneText) st.done = doneText;
         st.okMsg = note ? String(note) : '';
-        if (detail !== undefined) st.doneDetail = String(detail || '');
+        if (detail !== undefined) st.doneDetail = detail ? String(detail) : '';
+        else st.doneDetail = doneDetail ? String(doneDetail) : '';
         if (action !== undefined) st.doneAction = action || null;
         if (doneAction !== undefined) st.doneAction = doneAction || null;
         if (duration !== undefined) st.doneDuration = duration;
+        if (typeof doneDuration === 'number' && doneDuration > 0) st.doneDuration = doneDuration;
         if (typeof toastDuration === 'number') st.toastDuration = toastDuration;
         if (forceToast !== undefined) st.forceToast = Boolean(forceToast);
         if (showToast !== undefined) st.showToast = Boolean(showToast);
         if (keepDisabled !== undefined) st.keepDisabled = Boolean(keepDisabled);
         finishOk(st, typeof count === 'number' ? count : (st.total || 1));
       },
-      fail({ reason, failedKey, refs, outcomes, retryKeys, summary, taken, takenTitle, forceToast } = {}) {
+      fail({ reason, failedKey, failedKeys, refs, outcomes, retryKeys, summary, taken, takenTitle, forceToast } = {}) {
         if (states.get(st.key) !== st) return;
         stopPoll(st);
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
@@ -555,6 +563,7 @@
         st.endedAt = Date.now();
         st.reason = String(reason || 'The request failed.');
         st.failedKey = failedKey != null ? String(failedKey) : null;
+        st.failedKeys = Array.isArray(failedKeys) ? failedKeys.map(String) : null;
         st.taken = Boolean(taken);
         if (takenTitle) st.takenTitle = String(takenTitle);
         if (forceToast !== undefined) st.forceToast = Boolean(forceToast);
@@ -568,10 +577,12 @@
             ? summary
             : summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords);
         } else if (st.total > 0 && st.hasRows) {
-          const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey);
+          const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey, st.failedKeys, st.itemWords);
           st.itemStates = res.itemStates;
           st.retryKeys = res.retryKeys;
           st.summary = res.summary;
+        } else {
+          st.summary = summary ? String(summary) : '';
         }
         st.toastDismissed = false;
         const b = findByFocus(st.focus);
@@ -641,8 +652,13 @@
       putCtlState(anchor, false);
     } else if (st.phase === 'ok') {
       clearSibling(anchor, 'af-why');
-      clearSibling(anchor, 'af-sum');
-      putCtlState(anchor, true);
+      if (st.okMsg) {
+        clearSibling(anchor, 'af-ctl-state');
+        putSibling(anchor, 'af-sum', st.okMsg, 'status');
+      } else {
+        clearSibling(anchor, 'af-sum');
+        putCtlState(anchor, true);
+      }
     } else if (st.phase === 'bad') {
       clearSibling(anchor, 'af-ctl-state');
       clearSibling(anchor, 'af-sum');
@@ -728,12 +744,15 @@
     btn.removeAttribute('aria-busy');
     clearSibling(btn, 'af-ring');
     clearSibling(btn, 'af-check');
+    delete btn.dataset.afRetry;
     if (st.phase === 'run') {
+      if (!btn.disabled) btn.dataset.afDisabled = '1';
       btn.disabled = true;
+      delete btn.dataset.afRetry;
       btn.classList.add('is-run');
       btn.setAttribute('aria-busy', 'true');
       const parts = [];
-      if (c.total > 0) {
+      if (c.total > 0 && (!st.realCountOnly || c.done > 0)) {
         const fill = h('i', 'af-fill');
         fill.style.width = `${c.fillPct}%`;
         fill.setAttribute('aria-hidden', 'true');
@@ -747,7 +766,9 @@
       clearSibling(btn, 'af-sum');
       saveAndSetOnclick(btn, noopClick);
     } else if (st.phase === 'ok') {
+      if (!btn.disabled) btn.dataset.afDisabled = '1';
       btn.disabled = true;
+      delete btn.dataset.afRetry;
       btn.classList.add('is-ok');
       const txt = h('span', null, `✓ ${st.doneText || doneLabel(st, c.total || 1)}`);
       txt.setAttribute('role', 'status');
@@ -757,11 +778,30 @@
       else clearSibling(btn, 'af-sum');
       saveAndSetOnclick(btn, noopClick);
     } else if (st.phase === 'bad') {
+      if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
+      if (!st.taken) {
+        if (btn.disabled) {
+          delete btn.dataset.afRetry;
+          restoreClick(btn);
+          clearSibling(btn, 'af-why');
+          clearSibling(btn, 'af-sum');
+          return;
+        }
+        btn.dataset.afRetry = '1';
+      }
       if (st.taken) {
+        delete btn.dataset.afRetry;
         btn.disabled = true;
         btn.textContent = st.origLabel || btn.textContent;
         clearSibling(btn, 'af-sum');
         putSibling(btn, 'af-why', st.reason, 'alert');
+        saveAndSetOnclick(btn, noopClick);
+      } else if (st.customOutcomes && st.hasRows && c.total > 0 && Array.isArray(st.retryKeys) && st.retryKeys.length === 0) {
+        delete btn.dataset.afRetry;
+        btn.disabled = true;
+        btn.textContent = st.origLabel || btn.textContent;
+        clearSibling(btn, 'af-why');
+        putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
         saveAndSetOnclick(btn, noopClick);
       } else {
         btn.disabled = false;
@@ -769,13 +809,18 @@
         if (st.hasRows && c.total > 0) {
           clearSibling(btn, 'af-why');
           putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
+        } else if (st.summary) {
+          putSibling(btn, 'af-sum', st.summary, 'status');
+          putSibling(btn, 'af-why', st.reason, 'alert');
         } else {
           clearSibling(btn, 'af-sum');
           putSibling(btn, 'af-why', st.reason, 'alert');
         }
         if (typeof st.onRetry === 'function') {
           saveAndSetOnclick(btn, () => {
-            const keys = st.hasRows && c.total > 0 ? (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()) : [];
+            const keys = st.hasRows && c.total > 0
+              ? (st.customOutcomes && Array.isArray(st.retryKeys) ? st.retryKeys.slice() : (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()))
+              : [];
             st.onRetry(keys);
           });
         } else {
@@ -783,8 +828,16 @@
         }
       }
     } else if (st.phase === 'lost') {
-      btn.disabled = false;
-      btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} ${st.itemWords?.done || 'filed'}` : (st.origLabel || btn.textContent);
+      if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
+      delete btn.dataset.afRetry;
+      if (btn.disabled) {
+        restoreClick(btn);
+        clearSibling(btn, 'af-why');
+        putSibling(btn, 'af-sum', lostText(st, c), 'status');
+        return;
+      }
+      const [doneW] = itemWordsOf(st.itemWords);
+      btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} ${doneW}` : (st.origLabel || btn.textContent);
       clearSibling(btn, 'af-why');
       putSibling(btn, 'af-sum', lostText(st, c), 'status');
       restoreClick(btn);
@@ -797,9 +850,9 @@
     if (!st) return null;
     if (btn.dataset?.focus && st.focus && btn.dataset.focus !== st.focus) return null;
     if (!onSameView(st)) return null;
-    observeBtn(st, btn);
+    if (btn.isConnected) observeBtn(st, btn);
     paintButton(btn, st);
-    updateToast(st);
+    if (btn.isConnected) updateToast(st);
     return st;
   }
 
@@ -829,7 +882,7 @@
         const st = key && states.get(key);
         if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) continue;
         observeBtn(st, btn);
-        paintButton(btn, st);
+        if (btn.dataset.afOwn !== '1') paintButton(btn, st);
         updateToast(st);
       }
       for (const st of Array.from(states.values())) {
@@ -841,75 +894,11 @@
     }
   }
 
-  function linkForRef(ref, repoUrl) {
-    const text = String(ref || '');
-    const m = /^#([1-9][0-9]*)$/.exec(text);
-    const linkFn = window.CT_OVERLAYS?.issueLink;
-    if (m && typeof linkFn === 'function') {
-      const el = linkFn({ issue: Number(m[1]) }, repoUrl);
-      el.classList.add('issue-link');
-      return el;
-    }
-    const a = h('a', 'issue-link', text || 'Open card');
-    a.href = 'index.html?tab=overview&view=board';
-    a.addEventListener('click', (e) => {
-      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.go === 'function') {
-        e.preventDefault();
-        window.CT_OVERLAYS.go('queue', 'board');
-      }
-    });
-    return a;
-  }
-
   // Decorates a card row <li> using either an active action state (key) or reload recovery from filedRef.
   function rowState(li, key, itemKey, filedRef, repoUrl, reloading) {
-    const k = String(itemKey);
     const st = key ? states.get(key) : null;
-    let info = null;
-    if (st) {
-      syncItems(st);
-      info = st.itemStates.get(k) || null;
-      if (!info && filedRef) info = { state: 'filed', ref: filedRef };
-    } else if (filedRef) {
-      info = { state: 'filed', ref: filedRef };
-    } else if (reloading) {
-      info = { state: 'waiting' };
-    }
-    li.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
-    if (!info) return null;
-    const slot = h('span', 'af-state');
-    const w = st?.itemWords || null;
-    if (info.state === 'waiting') {
-      li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip(w?.waitChip || 'Waiting', 'quiet'));
-    } else if (info.state === 'filing') {
-      li.classList.add('is-now');
-      slot.append(ringEl(), h('span', null, w?.activeChip || 'Filing'));
-      slot.setAttribute('role', 'status');
-    } else if (info.state === 'filed') {
-      li.classList.add('is-done');
-      slot.append(window.DASH_APP.chip(w?.doneChip || 'Filed', 'ok'));
-      if (!w?.noRefLink || info.ref || filedRef) slot.append(linkForRef(info.ref || filedRef, repoUrl));
-    } else if (info.state === 'skipped') {
-      li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip(w?.skipChip || 'Skipped', 'quiet'));
-      if (info.reason) {
-        const why = h('span', 'af-sum');
-        fillText(why, info.reason);
-        slot.append(why);
-      }
-    } else if (info.state === 'not-filed') {
-      li.classList.add('is-bad');
-      const why = h('span', 'af-why');
-      fillText(why, info.reason || (w ? 'Not done.' : 'Not filed.'));
-      why.setAttribute('role', 'alert');
-      slot.append(window.DASH_APP.chip(w?.badChip || 'Not filed', 'bad'), why);
-    } else if (info.state === 'not-sent') {
-      li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip(w?.notSentChip || 'Not sent', 'quiet'));
-    }
-    return slot;
+    if (st) syncItems(st);
+    return renderRowState(li, st, itemKey, filedRef, repoUrl, reloading);
   }
 
   function stateOf(key) { return states.get(key) || null; }

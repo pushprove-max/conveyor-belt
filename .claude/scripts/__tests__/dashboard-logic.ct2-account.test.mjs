@@ -22,15 +22,19 @@ test('linkOf: the link shows while the server lists it; used, replaced, missing 
   assert.equal(R.linkOf([{ user: '__proto__', setupExpires: 100 }], links, '__proto__'), null, 'a user named __proto__');
 });
 
-// Bug it catches: Remote access tab missing for admins/LOCAL, leaked to members, or displacing the default first tab.
-test('tabsOf: includes remote last for admins and LOCAL, omits it for members and unknown roles, preserves defaults', () => {
+// Bug it catches: Remote access, Voice, or Connectors tab missing for admins/LOCAL, admin tabs leaked to members, or displacing the default first tab.
+test('tabsOf: includes remote and connectors for admins/LOCAL and voice for signed-in users, preserves defaults', () => {
   const adminTabs = plain(R.tabsOf({ role: 'admin', local: false }));
-  assert.deepEqual(adminTabs.map(([id]) => id), ['me', 'users', 'nologin', 'remote']);
+  assert.deepEqual(adminTabs.map(([id]) => id), ['me', 'users', 'nologin', 'remote', 'voice', 'connectors']);
   assert.deepEqual(adminTabs[3], ['remote', 'Remote access']);
+  assert.deepEqual(adminTabs[4], ['voice', 'Voice']);
+  assert.deepEqual(adminTabs[5], ['connectors', 'Connectors']);
   const localTabs = plain(R.tabsOf({ role: 'admin', local: true }));
-  assert.deepEqual(localTabs.map(([id]) => id), ['users', 'nologin', 'me', 'remote']);
+  assert.deepEqual(localTabs.map(([id]) => id), ['users', 'nologin', 'me', 'remote', 'voice', 'connectors']);
   assert.deepEqual(localTabs[3], ['remote', 'Remote access']);
-  assert.deepEqual(plain(R.tabsOf({ role: 'member' })), [['me', 'Your account']]);
+  assert.deepEqual(localTabs[4], ['voice', 'Voice']);
+  assert.deepEqual(localTabs[5], ['connectors', 'Connectors']);
+  assert.deepEqual(plain(R.tabsOf({ role: 'member' })), [['me', 'Your account'], ['voice', 'Voice']]);
   assert.deepEqual(plain(R.tabsOf(null)), [['me', 'Your account']]);
 });
 
@@ -97,4 +101,11 @@ test('remoteStateOf and installAuthUrl: handles managed install flow and allows 
   assert.equal(R.installAuthUrl('https://login.tailscale.com.evil.example/a/abc'), null);
   assert.equal(R.installAuthUrl('http://login.tailscale.com/a/abc'), null);
   assert.equal(R.installAuthUrl('https://evil.example/a/abc'), null);
+  // Failed chip label: "Not installed" only when Tailscale is absent.
+  assert.equal(R.installFailedLabel({ installed: false, install: { status: 'failed', failedStep: 1 } }), 'Not installed');
+  assert.equal(R.installFailedLabel({ installed: false, install: { status: 'failed', failedStep: 2 } }), 'Not installed');
+  assert.equal(R.installFailedLabel({ installed: true, install: { status: 'failed', failedStep: 2 } }), 'Not connected');
+  assert.equal(R.installFailedLabel({ installed: true, install: { status: 'failed', failedStep: 3 } }), 'Not connected');
+  assert.equal(R.installFailedLabel({ installed: false, install: { status: 'failed', failedStep: 3 } }), 'Not connected');
+  assert.equal(R.installFailedLabel({ installed: true, install: { status: 'failed', failedStep: 4 } }), 'Not connected');
 });

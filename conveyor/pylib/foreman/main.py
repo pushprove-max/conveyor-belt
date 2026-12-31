@@ -81,8 +81,10 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   unfenced `Plan:` line in the body is refused next (PLAN_LINE); a fix
   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section holding at least 20 real
   characters is refused next (issue_no_cause); an issue with a `## What to build` section and no `## Design` section
-  holding at least 20 real characters is refused next (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never,
-  only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section
+  holding at least 20 real characters is refused next (issue_no_design), then an issue whose `## Done when` section names
+  a doc or the brief outside quoted example text with a statement verb (say, state, tell, describe, explain, document,
+  give the rule) and a flat word (no, never, only, every, all, nothing, none, always) with no `Exceptions:` line in its
+  `## Design` section
   (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>`
   (issue_no_benefit), then an issue with no `## Done when` section that holds a `- <text>` bullet
   (issue_no_donewhen), and last an issue whose mockup `## Controls` or `## Data` checks fail (issue_no_actions).

@@ -251,6 +251,75 @@ def heals(c, a, args, o):
         c.pop("heals", None)
 
 
+AUDIT_KEY = re.compile(r"default|[a-z][a-z0-9-]{0,31}")
+
+
+def _parse_audit_spec(spec, names, efforts, clis, what):
+    """Parse and validate <cli>:<model>:<effort> (colon-safe: split first and last ':') for control audits."""
+    cli, sep1, rest = spec.partition(":")
+    model, sep2, effort = rest.rpartition(":")
+    if not (sep1 and sep2 and cli in names and effort):
+        raise Refused(f'conveyor: "{spec}" is no {what}: give it as <cli>:<model>:<effort>; nothing changed', 2)
+    why = seatok({}, efforts, what, model, effort, cli=cli, clis=clis)
+    if why:
+        raise Refused(f"conveyor: {why}; nothing changed", 2)
+    return {"cli": cli, "model": model, "effort": effort}
+
+
+def audits(c, a, args, o):
+    """audits <scanner|default> [--model <spec>] [--fallback <spec>]... [--skeptic <spec>|off] [--reset]: save or clear one audit's model chain."""
+    if not args or not AUDIT_KEY.fullmatch(args[0]):
+        bad(a, args)
+    key = args[0]
+    rest = args[1:]
+    saved = dict(c.get("audits") or {})
+    if rest == ["--reset"]:
+        saved.pop(key, None)
+        c["audits"] = saved
+        return
+    if not rest or len(rest) % 2 != 0:
+        bad(a, args)
+    names, efforts = need(o, a, "clinames", "efforts")
+    clis = o.get("clis")
+    primary = None
+    fallbacks = []
+    skeptic = None
+    skeptic_set = False
+    for i in range(0, len(rest), 2):
+        flag, val = rest[i], rest[i + 1]
+        if flag == "--model":
+            if primary is not None:
+                raise Refused("conveyor: --model is given twice; nothing changed", 2)
+            primary = _parse_audit_spec(val, names, efforts, clis, "audit model")
+        elif flag == "--fallback":
+            if len(fallbacks) >= 2:
+                raise Refused("conveyor: at most 2 --fallback models may be given; nothing changed", 2)
+            fallbacks.append(_parse_audit_spec(val, names, efforts, clis, "audit fallback"))
+        elif flag == "--skeptic":
+            if skeptic_set:
+                raise Refused("conveyor: --skeptic is given twice; nothing changed", 2)
+            skeptic_set = True
+            skeptic = None if val == "off" else _parse_audit_spec(val, names, efforts, clis, "audit skeptic")
+        else:
+            bad(a, args)
+    if primary is None:
+        if skeptic_set and isinstance(saved.get(key), dict) and isinstance(saved[key].get("model"), dict) and not fallbacks:
+            entry = dict(saved[key])
+            if skeptic is None:
+                entry.pop("skeptic", None)
+            else:
+                entry["skeptic"] = skeptic
+            saved[key] = entry
+            c["audits"] = saved
+            return
+        raise Refused("conveyor: control audits needs --model <cli>:<model>:<effort> or --reset; nothing changed", 2)
+    entry = {"model": primary, "fallbacks": fallbacks}
+    if skeptic_set and skeptic is not None:
+        entry["skeptic"] = skeptic
+    saved[key] = entry
+    c["audits"] = saved
+
+
 def card(c, a, args, o):
     """card <issue> clear, card <issue> <builder|reviewer|judge> clear, card <issue> <seat> [<cli>] <model> [effort]:
     one issue's own seats, keeping cli alongside model; clear takes one seat off, or all of them."""

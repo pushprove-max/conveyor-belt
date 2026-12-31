@@ -18,7 +18,6 @@ SETUP_QUESTIONS=(
   '{"id":"size-files","flag":"--size-files","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"need_size_files","prompt":"Size limit files (git pathspec, comma-separated)","need":"--size-files <a git pathspec of the files that the size limit reads> (one for each)"}'
   '{"id":"fast-lane","flag":"--fast-lane","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":true,"when":"always","prompt":"Make a fast lane (your own worktree for changes made by hand)?","need":"--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>"}'
   '{"id":"research-lane","flag":"--research-lane","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":true,"when":"always","prompt":"Make a research lane (a read-only sandboxed worktree)?","need":"--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>"}'
-  '{"id":"matt-skills","flag":"--matt-skills","kind":"choice","choices":["yes","no"],"default":"yes","required":true,"safeDefault":true,"when":"matt_skills","prompt":"Install Matt Pocock'\''s skills (mattpocock-skills)? /conveyor-belt:plan needs them.","need":"--matt-skills <yes or no: install Matt Pocock'\''s skills (mattpocock-skills)? /conveyor-belt:plan needs them>"}'
   '{"id":"claude-key","flag":"--claude-key","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"route_key","prompt":"Where is your Anthropic API key kept? (none, settings, or a key file path)"}'
   '{"id":"codex-key","flag":"--codex-key","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"route_key","prompt":"Where is your OpenAI API key kept? (none, settings, or a key file path)"}'
   '{"id":"builder-route","flag":"--builder-route","kind":"choice","choices":["subscription","fallback","proxy","api"],"default":"","required":true,"safeDefault":false,"when":"route_role","prompt":"Which route does the builder use?"}'
@@ -41,7 +40,7 @@ SETUP_QUESTIONS=(
   '{"id":"product","flag":"--product","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Product path prefixes (comma-separated, e.g. src/)","need":"--product <a path prefix of product code> (one for each)"}'
   '{"id":"test","flag":"--test","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Test command (runs a change'\''s tests)","need":"--test <the command that runs a change'\''s tests>"}'
 )
-SETUP_Q_WHENS='["always","no_pack","need_lint_files","need_size_files","matt_skills","route_key","route_role","route_fallback","route_proxy","route_proxy_key","link","test_patterns","file_command","spine","spine_files","test_map","lint_ready","lint_shared","lint_workflows"]'
+SETUP_Q_WHENS='["always","no_pack","need_lint_files","need_size_files","route_key","route_role","route_fallback","route_proxy","route_proxy_key","link","test_patterns","file_command","spine","spine_files","test_map","lint_ready","lint_shared","lint_workflows"]'
 
 # Strict allowlist validator for SETUP_QUESTIONS. Rejects malformed JSON, unknown keys, unknown `when`,
 # invalid flag/kind/choices/default, or missing prompt, naming the 1-based row number.
@@ -304,7 +303,6 @@ setup_q_eval() {
     no_pack) [ ! -e "$PACK" ] && _sq_show=1 || : ;;
     need_lint_files) [ -n "$lc" ] && _sq_show=1 || : ;;
     need_size_files) [ -n "$sz" ] && [ "$sz" != no ] && _sq_show=1 || : ;;
-    matt_skills) claudepresent && conveyorplugin && ! mpsinstalled && _sq_show=1 || : ;;
     route_key|route_role|route_fallback|route_proxy|route_proxy_key)
       [[ -n "${_sq_route_need[$_sq_flag]+x}" ]] || return 0
       _sq_need=${_sq_route_need[$_sq_flag]}
@@ -331,7 +329,6 @@ setup_q_cli_detected() { # <flag>
     --size-files) [ ${#szf[@]} = 0 ] || _sq_detected=$(jq -cn '$ARGS.positional' --args "${szf[@]}") ;;
     --fast-lane) [ -z "$fl" ] || _sq_detected=$(jq -cn --arg v "$fl" '$v') ;;
     --research-lane) [ -z "$rl" ] || _sq_detected=$(jq -cn --arg v "$rl" '$v') ;;
-    --matt-skills) [ -z "$mts" ] || _sq_detected=$(jq -cn --arg v "$mts" '$v') ;;
     --claude-key) [ -z "${keyarg[claude]:-}" ] || _sq_detected=$(jq -cn --arg v "${keyarg[claude]}" '$v') ;;
     --codex-key) [ -z "${keyarg[codex]:-}" ] || _sq_detected=$(jq -cn --arg v "${keyarg[codex]}" '$v') ;;
     --builder-route) [ -z "$br" ] || _sq_detected=$(jq -cn --arg v "$br" '$v') ;;
@@ -367,7 +364,6 @@ setup_q_answered() { # <flag>
     --size-files) [ ${#szf[@]} -gt 0 ] ;;
     --fast-lane) [ -n "$fl" ] ;;
     --research-lane) [ -n "$rl" ] ;;
-    --matt-skills) [ -n "$mts" ] ;;
     --claude-key) [ -n "${keyarg[claude]:-}" ] ;;
     --codex-key) [ -n "${keyarg[codex]:-}" ] ;;
     --builder-route) [ -n "$br" ] ;;
@@ -418,7 +414,6 @@ setup_q_prompt_one() {
     --size-files) _sqp_var=szf ;;
     --fast-lane) _sqp_var=fl ;;
     --research-lane) _sqp_var=rl ;;
-    --matt-skills) _sqp_var=mts ;;
     --test-patterns) _sqp_var=tpa ;;
     --file-command) _sqp_var=tla ;;
     --spine) _sqp_var=sp ;;
@@ -444,7 +439,7 @@ setup_q_prompt_one() {
 setup_q_in_phase() { # <phase> <when>
   case $1 in
     project) [ "$2" = no_pack ] ;;
-    early) case $2 in always|need_lint_files|need_size_files|matt_skills) return 0 ;; *) return 1 ;; esac ;;
+    early) case $2 in always|need_lint_files|need_size_files) return 0 ;; *) return 1 ;; esac ;;
     route) case $2 in route_key|route_role|route_fallback|route_proxy|route_proxy_key) return 0 ;; *) return 1 ;; esac ;;
     late) case $2 in link|test_patterns|file_command|spine|spine_files|test_map|lint_ready|lint_shared|lint_workflows) return 0 ;; *) return 1 ;; esac ;;
     *) return 1 ;;

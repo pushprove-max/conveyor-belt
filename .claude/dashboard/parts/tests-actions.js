@@ -84,12 +84,15 @@
     return was;
   }
   // A menu of the Tests model (seatCtl): opts [value, text], value picked; fn(value) on a change.
-  function seatSelect(act, label, opts, value, fn) {
-    const h = S.ctx.h, s = h('select', 'field board-select');
+  function makeSeatSelect(h, act, label, opts, value, fn) {
+    const s = h('select', 'field board-select');
     opts.forEach(([x, t]) => { const o = h('option', null, t); o.value = x; o.selected = x === value; s.append(o); });
     s.dataset.act = act; s.setAttribute('aria-label', label);
     s.addEventListener('change', () => fn(s.value));
     return s;
+  }
+  function seatSelect(act, label, opts, value, fn) {
+    return makeSeatSelect(S.ctx.h, act, label, opts, value, fn);
   }
   // Save of the Tests model (seatCtl): sends the model picked for project repo, or says what is missing.
   function seatSave(repo) {
@@ -750,6 +753,7 @@
     const was = inForce(key);
     send('testrules', args, () => said, (t, at) => { S.pending.set(dk(key), { key, v, was, at, read: S.read }); });
   }
+  window.DASH_APP.seatSelect = makeSeatSelect;
   window.DASH_APP.part('tests-actions', function (shared) {
     ({ ROWS, PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
       section, setting, ACTS, bulk, RUNNER_WHY, MODEL, OTHER, ID, NO_SEAT, SENDING, CAME, LOST, printableLine,

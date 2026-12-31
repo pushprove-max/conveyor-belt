@@ -11,6 +11,19 @@
   const SNOOZE_KEY = 'conveyor-update-snooze';
   const FULL_SHA_RE = /^[0-9a-f]{40}$/;
   const VIEW_ACTS = new Set(['whats-new', 'details', 'progress', 'versions']);
+  const UPDATE_VERBS = {
+    'apply-idle': ['Applying', 'Update queued'],
+    retry: ['Retrying', 'Update queued'],
+    'apply-now': ['Applying', 'Restarting'],
+    'sync-board': ['Syncing', 'Synced'],
+    cancel: ['Canceling', 'Canceled'],
+    unpin: ['Unpinning', 'Unpinned'],
+    'pin-current': ['Pinning', 'Pinned'],
+    pin: ['Pinning', 'Pinned'],
+    rollback: ['Rolling back', 'Rolled back'],
+    skip: ['Skipping', 'Skipped'],
+    check: ['Checking', 'Checked'],
+  };
   const DA = window.DASH_APP;
 
   function readStore(key) {
@@ -108,6 +121,73 @@
     });
   }
 
+  function replyDetail(okMsg, msg) {
+    const clean = String(msg || '').trim();
+    const useful = clean && !clean.startsWith('{') && !clean.startsWith('[');
+    if (!useful) return okMsg || '';
+    if (!okMsg || clean === okMsg || clean.includes(okMsg)) return clean;
+    if (okMsg.includes(clean)) return okMsg;
+    return `${okMsg} ${clean}`;
+  }
+
+  function updateKeyOf(spec) {
+    const btn = spec.btn && spec.btn.isConnected ? spec.btn : null;
+    return spec.key || (btn && btn.dataset && btn.dataset.focus) || `update:${spec.act || 'action'}`;
+  }
+
+  function startUpdateFb(ctx, spec) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af) return null;
+    const btn = spec.btn && spec.btn.isConnected ? spec.btn : null;
+    const key = updateKeyOf(spec);
+    const [defRun, defDone] = UPDATE_VERBS[spec.act] || ['Updating', 'Updated'];
+    if (btn) btn.dataset.focus = key;
+    const fb = af.start({
+      key,
+      focus: key,
+      btn,
+      inline: false,
+      repo: '',
+      page: 'Conveyor update',
+      dest: (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'overview',
+      sub: '',
+      running: spec.running || defRun,
+      done: spec.done || defDone,
+      onRetry: typeof spec.onRetry === 'function' ? spec.onRetry : null,
+      onDraw: () => { ctx.redraw(); if (ctx.modal) ctx.modal.renderIfOpen(); },
+    });
+    if (fb && btn && ctx.modal && typeof ctx.modal.syncBusy === 'function') ctx.modal.syncBusy();
+    return fb;
+  }
+
+  function runWithFeedback(ctx, spec, path, body, okMsg, opts = {}) {
+    const key = updateKeyOf(spec);
+    const retrySpec = { ...spec, key };
+    const onRetry = typeof spec.onRetry === 'function'
+      ? spec.onRetry
+      : () => runWithFeedback(ctx, retrySpec, path, body, okMsg, opts);
+    const fb = startUpdateFb(ctx, { ...retrySpec, onRetry });
+    if (typeof window !== 'undefined' && window.ACT_FEEDBACK?.isRunning?.(key) && !fb) {
+      return Promise.resolve(false);
+    }
+    return postUpdate(ctx, path, body, okMsg, {
+      ...opts,
+      closeModal: false,
+      quietToast: Boolean(fb) || Boolean(opts.quietToast),
+      onResult: (res) => {
+        if (res.ok) {
+          if (opts.closeModal && ctx.modal) ctx.modal.close(false);
+          fb?.ok({ doneText: spec.done || UPDATE_VERBS[spec.act]?.[1], detail: replyDetail(okMsg, res.msg) });
+        } else if (res.lost) {
+          fb?.lost({ msg: res.error });
+        } else {
+          fb?.fail({ reason: res.error });
+        }
+        if (typeof opts.onResult === 'function') opts.onResult(res);
+      },
+    });
+  }
+
   function runHide(ctx, _cu, dismissKey) {
     if (dismissKey) {
       ctx.snoozedVer = dismissKey;
@@ -117,38 +197,41 @@
     ctx.redraw();
   }
 
-  function runSyncBoard(ctx, cu) {
+  function runSyncBoard(ctx, cu, from) {
     const hostSha = (cu && cu.host && typeof cu.host.commit === 'string' && cu.host.commit)
       || (cu && cu.current && typeof cu.current.machineCommit === 'string' && cu.current.machineCommit) || '';
     if (!FULL_SHA_RE.test(hostSha)) {
-      toast(ctx, 'Not done: build host commit is missing.', 'bad');
+      const fb = startUpdateFb(ctx, { act: 'sync-board', btn: from });
+      if (fb) fb.fail({ reason: 'Not done: build host commit is missing.' });
+      else toast(ctx, 'Not done: build host commit is missing.', 'bad');
       return;
     }
-    postUpdate(ctx, 'api/update/apply', { scope: 'board-only', target: hostSha, mode: 'now' }, 'Syncing Board to match build host.', { closeModal: true });
+    runWithFeedback(ctx, { act: 'sync-board', btn: from }, 'api/update/apply', { scope: 'board-only', target: hostSha, mode: 'now' }, 'Syncing Board to match build host.', { closeModal: true });
   }
 
-  function runCheck(ctx) {
+  function runCheck(ctx, from, key) {
     if (ctx.checking) return;
     ctx.checking = true;
+    const fbKey = key || updateKeyOf({ act: 'check', btn: from });
+    const req = runWithFeedback(ctx, { act: 'check', btn: from, key: fbKey, onRetry: () => runCheck(ctx, from, fbKey) }, 'api/update/check', { force: true }, 'Checked for Conveyor updates.');
     ctx.redraw();
     if (ctx.modal) ctx.modal.renderIfOpen();
-    postUpdate(ctx, 'api/update/check', { force: true }, 'Checked for Conveyor updates.')
-      .finally(() => {
-        ctx.checking = false;
-        ctx.redraw();
-        if (ctx.modal) ctx.modal.renderIfOpen();
-      });
+    req.finally(() => {
+      ctx.checking = false;
+      ctx.redraw();
+      if (ctx.modal) ctx.modal.renderIfOpen();
+    });
   }
 
   const ADMIN_HANDLERS = {
     hide: runHide,
-    check: (ctx) => runCheck(ctx),
-    'apply-idle': (ctx) => postUpdate(ctx, 'api/update/apply', { mode: 'idle' }, 'Update queued for when the belt is idle.', { closeModal: true }),
-    retry: (ctx) => postUpdate(ctx, 'api/update/apply', { mode: 'idle' }, 'Update queued for when the belt is idle.', { closeModal: true }),
-    'apply-now': (ctx) => postUpdate(ctx, 'api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }),
-    'sync-board': runSyncBoard,
-    cancel: (ctx) => postUpdate(ctx, 'api/update/cancel', {}, 'Canceled pending update.', { closeModal: true }),
-    unpin: (ctx) => postUpdate(ctx, 'api/update/unpin', {}, 'Removed machine-wide pin.', { closeModal: true }),
+    check: (ctx, _cu, _dk, from) => runCheck(ctx, from),
+    'apply-idle': (ctx, _cu, _dk, from) => runWithFeedback(ctx, { act: 'apply-idle', btn: from }, 'api/update/apply', { mode: 'idle' }, 'Update queued for when the belt is idle.', { closeModal: true }),
+    retry: (ctx, _cu, _dk, from) => runWithFeedback(ctx, { act: 'retry', btn: from }, 'api/update/apply', { mode: 'idle' }, 'Update queued for when the belt is idle.', { closeModal: true }),
+    'apply-now': (ctx, _cu, _dk, from) => runWithFeedback(ctx, { act: 'apply-now', btn: from }, 'api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }),
+    'sync-board': (ctx, cu, _dk, from) => runSyncBoard(ctx, cu, from),
+    cancel: (ctx, _cu, _dk, from) => runWithFeedback(ctx, { act: 'cancel', btn: from }, 'api/update/cancel', {}, 'Canceled pending update.', { closeModal: true }),
+    unpin: (ctx, _cu, _dk, from) => runWithFeedback(ctx, { act: 'unpin', btn: from }, 'api/update/unpin', {}, 'Removed machine-wide pin.', { closeModal: true }),
   };
 
   function handleAction(ctx, id, cu, dismissKey, from) {
@@ -158,7 +241,7 @@
     }
     if (!ctx.R.isAdmin(ctx.me)) return;
     const fn = ADMIN_HANDLERS[id];
-    if (fn) { fn(ctx, cu, dismissKey); return; }
+    if (fn) { fn(ctx, cu, dismissKey, from); return; }
     const app = ctx.app();
     if (typeof app.say === 'function') app.say(`Unknown update action: ${id}`);
   }
@@ -197,6 +280,7 @@
       const btn = h('button', `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-quiet'}`, a.label);
       btn.type = 'button';
       btn.dataset.act = `update-${a.id}`;
+      btn.dataset.focus = `update:alert:${a.id}`;
       if (a.disabled) btn.disabled = true;
       if (a.title) btn.title = a.title;
       btn.addEventListener('click', () => handleAction(ctx, a.id, cu, b.dismissKey, btn));
@@ -240,6 +324,7 @@
       const btn = h('button', `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-quiet'}`, a.label);
       btn.type = 'button';
       btn.dataset.act = `update-${a.id}`;
+      btn.dataset.focus = `update:pulse:${a.id}`;
       if (a.disabled) btn.disabled = true;
       btn.addEventListener('click', () => handleAction(ctx, a.id, cu, null, btn));
       acts.append(btn);
@@ -283,6 +368,7 @@
       pinAgo: () => pinAgoOf(ctx.app(), ctx.R, getCu(ctx.app())),
       act: (id, cu, dismissKey, from) => handleAction(ctx, id, cu, dismissKey, from),
       postUpdate: (path, body, okMsg, opts) => postUpdate(ctx, path, body, okMsg, opts),
+      runUpdate: (spec, path, body, okMsg, opts) => runWithFeedback(ctx, spec, path, body, okMsg, opts),
       chipEl: (label, tone, spinner) => chipEl(ctx.app(), label, tone, spinner),
       fillText,
     });

@@ -362,7 +362,8 @@ function served(file, data, opts, at, api = {}, requireData = true) {
     win.fetch = (url, opt) => {
       let u = null;
       try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
-      const k = u && u.origin === new URL(HOST).origin ? (u.pathname === '/part' ? partKey(u) : u.pathname.slice(1)) : '';
+      const raw = u && u.origin === new URL(HOST).origin ? (u.pathname === '/part' ? partKey(u) : u.pathname.slice(1)) : '';
+      const k = (raw === 'me' || raw === 'users') && Object.hasOwn(api, `api/${raw}`) ? `api/${raw}` : raw;
       const get = !opt || !opt.method || String(opt.method).toUpperCase() === 'GET';
       const plain = k === MOCKUP_KEY, one = plain && typeof api[k] === 'string', sha = plain ? u.searchParams.get('sha256') || '' : '';
       // A snapshot answers a read only with the reply the host gives it: it holds the source, which the host gives
@@ -568,13 +569,15 @@ export function ran(arg, wait = DATA_WAIT_MS, clicks = []) {
 // the mockup in the browser. The first is the view once loaded (no clicks). With clicks, the others are the view after
 // each label; with none, they are the views the child's walk opens (mockup-run.mjs's walk(): each stage and tab).
 // Throws as ran() does, and when the run gave no such list (with clicks, not one view more than the clicks).
-export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
-  const list = runChild(arg, wait, 'html', clicks);
+function checkDrawn(list, clicks) {
   const ok = Array.isArray(list) && list.length >= 1 && (!clicks.length || list.length === clicks.length + 1)
     && list.every((x) => x && typeof x.html === 'string' && Array.isArray(x.clicks) && x.clicks.every((c) => typeof c === 'string'))
     && list[0].clicks.length === 0;
   if (!ok) throw new Error('its run gave no drawn page for each view');
   return list;
+}
+export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
+  return checkDrawn(runChild(arg, wait, 'html', clicks), clicks);
 }
 
 // Lane filing needs all navigation paths, including pages past the picture limit.
@@ -595,15 +598,22 @@ function staticWithoutJsdom(arg) {
 // Without jsdom only a static mockup can use the file as read.
 export function shotViews(arg) {
   const html = staticWithoutJsdom(arg);
-  if (html === undefined) return { views: drawn(arg, DATA_WAIT_MS), note: '' };
-  return {
-    views: [{ clicks: [], html }],
-    note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',
-  };
+  if (html !== undefined) {
+    return {
+      views: [{ clicks: [], html }],
+      note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',
+    };
+  }
+  const { data, stderr } = runChildRaw(arg, DATA_WAIT_MS, 'html', []);
+  const views = checkDrawn(data, []);
+  const loadErr = /^mockup-run-script-error: (.+)$/m.exec(stderr);
+  const walkErr = /^mockup-run-walk-error: (.+)$/m.exec(stderr);
+  const note = loadErr ? `the mockup had a script error (${loadErr[1]}), so its static page is pictured`
+    : walkErr ? `the mockup had a script error while changing views (${walkErr[1]}), so the drawn views before it are pictured` : '';
+  return { views, note };
 }
-// runChild(arg, wait, mode, clicks): the parsed JSON that RUN prints in mode (items or html) for mockup argument arg,
-// run as ran() says; null when its output is not JSON.
-function runChild(arg, wait, mode, clicks) {
+// runChildRaw(arg, wait, mode, clicks): { data, stderr } from RUN in mode (items, html or views) for mockup argument arg.
+function runChildRaw(arg, wait, mode, clicks) {
   const html = readCapped(address(arg).file);
   const mods = [...pkgs('jsdom', path.dirname(RUN))].flat();
   const reads = [...RUN_READS.flatMap((f) => [f, fs.realpathSync(f)]), ...mods];
@@ -613,7 +623,14 @@ function runChild(arg, wait, mode, clicks) {
   if (r.error) throw r.error;
   if (r.status === CLICK_EXIT) throw Object.assign(new Error((r.stderr || '').trim().split('\n').slice(-1)[0]), { click: true });
   if (r.status !== 0) throw new Error(`its scripts failed: ${(r.stderr || '').trim().split('\n').slice(-1)[0] || `exit ${r.status ?? r.signal}`}`);
-  try { return JSON.parse(r.stdout); } catch { return null; }
+  let data = null;
+  try { data = JSON.parse(r.stdout); } catch { data = null; }
+  return { data, stderr: r.stderr || '' };
+}
+// runChild(arg, wait, mode, clicks): the parsed JSON that RUN prints in mode (items or html) for mockup argument arg,
+// run as ran() says; null when its output is not JSON.
+function runChild(arg, wait, mode, clicks) {
+  return runChildRaw(arg, wait, mode, clicks).data;
 }
 
 // noBoard(arg, html): throws, with board set on the error, when html (of page argument arg) is the Board's page

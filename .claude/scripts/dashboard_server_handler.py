@@ -18,9 +18,11 @@ import time
 import urllib.parse
 from typing import ClassVar
 
+import dashboard_connectors as _connectors
 import dashboard_server_accounts as _accounts
 import dashboard_server_answer as _answer
 import dashboard_server_auth as _auth
+import dashboard_server_automations as _automations
 import dashboard_server_base as _base
 import dashboard_server_clis as _clis
 import dashboard_server_control as _control
@@ -36,6 +38,10 @@ import dashboard_server_remote as _remote
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
+import dashboard_server_term_handoff as _term_handoff
+import dashboard_server_term_history as _term_history
+import dashboard_server_term_state as _term_state
+import dashboard_server_term_suggest as _term_suggest
 import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
@@ -164,7 +170,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return 'only an admin builds the test map'
         # The suite plan, pattern scan and code audit start a Tests seat session, set the pack, host file, control record or findings store, or file cards, and the
         # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
-        if (action.startswith(('suite-plan', 'pattern-scan')) or _patterns.is_audit_action(action) or action == 'tests-reset' and args != ['report']) and not _auth.is_admin(user):
+        if (action.startswith(('suite-plan', 'pattern-scan')) or _patterns.is_audit_action(action) or _patterns.is_control_audits(action) or action == 'tests-reset' and args != ['report']) and not _auth.is_admin(user):
             return ('only an admin saves or applies a suite reset plan' if action == 'tests-reset'
                               else 'only an admin stops a suite plan, a pattern scan or a code audit' if args[:1] == ['stop'] or _patterns.is_audit_stop_action(action)
                               else 'only an admin plans the suite, scans commit patterns or runs code audits, applies or dismisses their results or files their cards')
@@ -188,7 +194,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if action == 'replay' and args[-1] != '--estimate' and role_of(read_store(), user) != 'admin':
             return 'only an admin runs a judge replay'
 
-    def _dispatch_control(self, body, machine, user, files):
+    def _dispatch_control(self, body, machine, user, files, *, via=None):
         try:
             host, target, main, records = conveyor_host()
         except ValueError as e:
@@ -226,7 +232,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
                 script = _base.undoes_script(body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
         on_host = functools.partial(self._on_host, host, target, action, args, 'undoes' in body)
-        return self._execute_control(body, action, args, user, files, script, on_host, build)
+        return self._execute_control(body, action, args, user, files, script, on_host, build, via=via)
 
     @staticmethod
     def _merged_after(action, run):
@@ -279,7 +285,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         _pages.drop_reads()
         return None, run
 
-    def _execute_control(self, body, action, args, user, files, script, on_host, build):
+    def _execute_control(self, body, action, args, user, files, script, on_host, build, *, via=None):
         run = None
         results = None
         if files:
@@ -304,9 +310,9 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
-        return self._control_reply(action, args, user, said, run, results, body.get('repo'))
+        return self._control_reply(action, args, user, said, run, results, body.get('repo'), via=via)
 
-    def _control_reply(self, action, args, user, said, run, results, repo):
+    def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
@@ -332,7 +338,10 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         # the change; the Board keeps the answer until such a snapshot comes.
         answered = {'X-Answered-At': str(math.ceil(time.time()))}
         try:  # the ruling row names the Board user who did it, as /answer's does
-            _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo)
+            if via is not None:
+                _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo, via=via)
+            else:
+                _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo)
         except OSError:
             return self.reply(500, f'{said}; ruling NOT logged', answered)
         if results is not None:
@@ -358,14 +367,24 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.update_get(path)
         if path == '/api/clis':
             return self.clis_get()
+        if path == '/api/automations' or path.startswith('/api/automations/'):
+            return _automations.handle_get(self, path)
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_get(self, path)
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
         if path.startswith('/api/push/'):
             return _webpush.handle_get(self, path)
+        if path == '/api/connectors' or path.startswith('/api/connectors/'):
+            return _connectors.handle_get(self, path)
         if path == '/api/voice/config':
             return _voice.handle_get_config(self)
+        if path == '/api/terms/commands':
+            return _term_state.get_quick_commands(self)
+        if path == '/api/terms/history/search':
+            return _term_history.handle_history_search(self)
+        if path.startswith('/api/terms/') and path.endswith('/suggest'):
+            return _term_suggest.handle_get_suggest(self, path)
         return super().do_GET()
 
     def json_reply(self, code, data, headers=None):
@@ -738,6 +757,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
                 send('updated')
             parts = {k: texts[k] if texts[k] == read.get(k) else parts.get(k) for k in texts}
 
+    def do_PUT(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/terms/commands':
+            return _term_state.put_quick_commands(self)
+        return super().do_PUT()
+
     def do_PATCH(self):
         path = urllib.parse.urlsplit(self.path).path
         if path.startswith('/api/tracker/'):
@@ -746,6 +771,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/automations' or path.startswith('/api/automations/'):
+            return _automations.handle_delete(self, path)
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_delete(self, path)
         return super().do_DELETE()
@@ -764,6 +791,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return routes[path]()
         if path == '/machine':
             return self.control(machine=True)
+        if path == '/api/automations' or path.startswith('/api/automations/'):
+            return _automations.handle_post(self, path)
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_post(self, path)
         if path in ('/me', '/users'):
@@ -778,8 +807,52 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _feedback.handle_post(self, path)
         if path.startswith('/api/push/'):
             return _webpush.handle_post(self, path)
+        if path == '/api/connectors' or path.startswith('/api/connectors/'):
+            return _connectors.handle_post(self, path)
         if path == '/api/voice/config':
             return _voice.handle_post_config(self)
         if path == '/api/voice/transcribe':
             return _voice.handle_post_transcribe(self)
+        if path.startswith('/api/terms/history/') and path.endswith('/resume'):
+            return _term_history.handle_history_resume(self, path)
+        if path.startswith('/api/terms/') and path.endswith('/handoff'):
+            return _term_handoff.handle_handoff(self, path)
         return super().do_POST()  # Terms, then Plans
+
+
+class _ConnectorControlSink:
+    """Minimal Handler adapter so outbound connectors reuse Handler._dispatch_control without an HTTP socket."""
+
+    def __init__(self, directory, via):
+        self.directory = directory
+        self.client_address = (f'connector:{via}', 0)
+        self.result = (500, 'no response')
+
+    def reply(self, code, text, _headers=None):
+        self.result = (code, str(text))
+
+    def json_reply(self, code, data, _headers=None):
+        self.result = (code, json.dumps(data, separators=(',', ':')))
+
+    def _on_host(self, host, target, action, args, undo, script):
+        return Handler._on_host(self, host, target, action, args, undo, script)
+
+    def _merged_after(self, action, run):
+        return Handler._merged_after(action, run)
+
+    def _execute_control(self, body, action, args, user, files, script, on_host, build, *, via=None):
+        return Handler._execute_control(self, body, action, args, user, files, script, on_host, build, via=via)
+
+    def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
+        return Handler._control_reply(self, action, args, user, said, run, results, repo, via=via)
+
+
+def run_control(directory, body, user, *, machine=False, via=None):
+    """Run one validated control body through Handler._dispatch_control and return (status, message)."""
+    if not (machine_ok(body) if machine else control_ok(body)):
+        return 400, 'Check the action and its arguments.'
+    if not machine and (reason := Handler._admin_required(body['action'], body['args'], user)):
+        return 403, reason
+    sink = _ConnectorControlSink(directory, via or 'connector')
+    Handler._dispatch_control(sink, body, machine, user, None, via=via)
+    return sink.result

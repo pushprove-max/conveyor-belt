@@ -51,7 +51,8 @@ for (const refuse of [false, true]) {
       const [verb, ...files] = requests()[i];
       assert.equal(verb, 'harm');
       assert.equal(files.length, size);
-      assert.ok(status().includes(`Wave ${i + 1} of 3…`), status());
+      assert.equal(barUp(w).textContent, `Moving up ${i * 10 + 1} of 25`);
+      assert.equal(status(), '', 'no second progress display in page note');
       const ok = !refuse || i !== 1;
       reply({ ok, status: ok ? 200 : 409, text: async () => ok ? 'filed' : 'queue full' });
       w.reply = new Promise((resolve) => { reply = resolve; });
@@ -60,7 +61,17 @@ for (const refuse of [false, true]) {
     const sent = requests().flatMap((args) => args.slice(1));
     if (refuse) {
       assert.equal(requests().length, 2);
-      assert.match(status(), /10 of 25.*queue full/);
+      assert.equal(barUp(w).textContent, 'Try the 15 again');
+      assert.match(barUp(w).nextElementSibling?.textContent || '', /10 moved up, 10 not moved up, 5 not sent/);
+      // E2: per-entry refusal reason renders on failed entry rows via ACT_FEEDBACK.rowState().
+      const failedRow = [...rows(w)].filter(([, li]) => li.classList.contains('is-bad'));
+      assert.equal(failedRow.length, 10, 'all 10 entries in refused wave are marked bad');
+      assert.match(failedRow[0][1].querySelector('.af-state .af-why')?.textContent || '', /queue full/, 'failed entry row shows refusal reason');
+      // F8: removing .af-state before updating main.lastChild prevents duplicating p.sh-row-meta across run -> bad redraws.
+      for (const [, li] of rows(w)) {
+        assert.equal(li.querySelectorAll('p.sh-row-meta').length, 1, 'row keeps a single p.sh-row-meta line');
+        assert.ok(li.querySelectorAll('.af-state').length <= 1, 'row keeps at most one .af-state');
+      }
       const selected = [...rows(w)].filter(([, li]) => li.querySelector('.sh-check').checked).map(([id]) => id);
       assert.deepEqual(selected.sort(), ids.filter((id) => !sent.slice(0, 10).includes(id)).sort());
     } else assert.deepEqual(sent.sort(), ids.sort());
@@ -71,16 +82,17 @@ test('Drop keeps the completed wave and identifies the unanswered wave on timeou
   const w = show();
   w.DASH_APP.healsMax.drop = 1;
   check(w, 'bug1'); check(w, 'bug2');
-  const drop = w.document.querySelector('.sh-bar button[data-act="drop"]');
+  const drop = () => w.document.querySelector('.sh-bar button[data-act="drop"]');
   // A lost body must not strand Drop after the first wave's 200.
   w.replies = { control: lostBody() };
-  drop.click(); drop.click();
+  drop().click(); drop().click();
   w.replies = { control: new Promise(() => {}) };
   await settle();
-  assert.equal(pageNote(w), 'Wave 2 of 2…');
+  assert.equal(drop().textContent, 'Dropping 2 of 2');
+  assert.equal(pageNote(w), '', 'no second progress display in page note');
   advance(w, 110000);
   await settle();
-  assert.match(pageNote(w), /^Dropped \(1 of 2 waves\): the build machine answered 200, but the reply text was lost\. Wave 2: No answer from the Board\./);
+  assert.match(drop().nextElementSibling?.textContent || '', /1 of 2 dropped\. Wave 2: No answer from the Board\./);
 });
 
 // Bug it catches: a Real bug row with no button of its own, or one drawn on a row of another kind.
@@ -105,7 +117,8 @@ test('Real bug row: Queue harm card sends heals harm <id> on its second click on
   queue(rows(w).get('bug1')).click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['harm', 'bug1'], repo: 'sample' }]]);
-  assert.equal(w.document.querySelector('#panel-selfheals .sh-note').textContent, 'Moved up to harm: sent to main');
+  assert.match(w.document.querySelector('#toast-stack .toast.ok')?.textContent || '', /1 harm card queued.*sent to main/);
+  assert.equal(pageNote(w), '', 'no duplicate note line');
 });
 
 // Bug it catches (review E1): a refresh between the two clicks that puts a check chip before the button (Check which
@@ -223,7 +236,8 @@ test('Batch sheet: a failed refresh cannot confirm that kept entries survived an
     page.partBody = () => ({ ...kept(), refreshError: 'sample offline' });
     c.no(new Error('network error'));
   } });
-  assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /not known whether the entries were filed/);
+  assert.match(w.document.querySelector('.sh-sheet .af-sum').textContent, /not known whether the entries were filed/);
+  assert.equal(w.document.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate progress in sh-note');
 });
 
 test('Batch sheet: a timed-out filing checks the list instead of claiming nothing was filed', async () => {
@@ -252,7 +266,8 @@ test('Batch sheet: no answer, and the list read again has none of the kept entri
 // sheet said "Nothing was filed" from it. It waits for a list whose snapshot (readAt) began after the Board's answer.
 test('Batch sheet: no answer, and the list read again is from before the answer: the sheet waits, then judges the new one', async () => {
   const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN - 60);
-  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  const t = w.document.querySelector('.sh-sheet .af-sum').textContent;
+  assert.equal(w.document.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate progress in sh-note');
   assert.ok(!t.includes('Nothing was filed'), t);
   assert.match(t, /Waiting for the next read of the list/, t);
   listAgain(w, [], { bug1: 101, bug2: 101, cln: 101 }, SEEN);
@@ -266,7 +281,8 @@ test('Batch sheet: no answer, and the list read again is from before the answer:
 // and to look for the issue before filing again.
 test('Batch sheet: no answer, and the list read again still has all kept entries: the note says to look for an issue first', async () => {
   const w = await fileUnanswered(['bug1', 'bug2', 'cln']);
-  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  const t = w.document.querySelector('.sh-sheet .af-sum').textContent;
+  assert.equal(w.document.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate progress in sh-note');
   assert.ok(!t.includes('Nothing was filed'), t);
   assert.match(t, /3 kept entries are still on the list/, t);
   assert.match(t, /look for that issue on GitHub before you file again/, t);
@@ -276,7 +292,8 @@ test('Batch sheet: no answer, and the list read again still has all kept entries
 // keep only the entries that stayed, so a second filing does not send the filed ones again.
 test('Batch sheet: no answer, and the list read again has one kept entry: the note gives 2 of 3 and the sheet keeps that entry', async () => {
   const w = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
-  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  const t = w.document.querySelector('.sh-sheet .af-sum').textContent;
+  assert.equal(w.document.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate progress in sh-note');
   assert.match(t, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
   // Bug it catches too: the build machine can have made the GitHub issue of the entry still on the list and stopped
   // before it marked it (healsbatchone(), conveyor/lib/heals.sh); with no warning, a second filing made a second issue.
@@ -468,11 +485,13 @@ test('Batch sheet > 400: quick-keep buttons, sequential wave progress, and parti
   const qBtn = () => doc.querySelector('.sh-sheet [data-act="sheet-queue"]');
   qBtn().click(); await settle();
   qBtn().click(); await settle();
-  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, 'Wave 1 of 2…');
+  assert.equal(qBtn().textContent, 'Filing 1 of 420');
+  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate wave progress in sheet note');
   w.replies.control = new Promise((r) => { wave2 = r; });
   wave1({ ok: true, status: 200, text: () => Promise.resolve('filed #301') });
   await settle(); await settle();
-  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, 'Wave 2 of 2…');
+  assert.equal(qBtn().textContent, 'Filing 251 of 420');
+  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate wave progress in sheet note');
   w.replies = {};
   wave2({ ok: false, status: 500, text: () => Promise.resolve('gh rate limit') });
   await settle(); await settle(); await settle();
@@ -485,9 +504,89 @@ test('Batch sheet > 400: quick-keep buttons, sequential wave progress, and parti
     'Self-heals batch: board (wave 1 of 2, 250 entries)',
     'Self-heals batch: board (wave 2 of 2, 170 entries)',
   ], 'each wave carries its own wave number and entry count in --title');
-  assert.match(doc.querySelector('.sh-sheet .sh-note').textContent, /Filed 250 entries in 1 of 2 waves: filed #301\. Wave 2 failed: gh rate limit\. 170 unfiled entries remain kept\./);
+  assert.equal(qBtn().textContent, 'Try the 170 again');
+  assert.match(qBtn().nextElementSibling?.textContent || '', /250 filed, 170 not filed/);
+  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, 'Filed 250 entries in 1 of 2 waves: filed #301.', 'sheet note keeps earlier wave card lines');
   assert.equal(pageNote(w), 'Filed 250 entries in 1 of 2 waves: filed #301.', 'page note keeps earlier wave card lines after partial failure');
   assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 170 of 170/, 'only unfiled wave 2 entries remain in sheet');
+});
+
+// Bug it catches (D1): filing in 3 waves must count entries (not waves), show each entry outcome, and retry only failed/unsent entries.
+test('Batch sheet 3 waves: counts items across waves, shows per-entry outcomes, and Retry sends only failed entries', async () => {
+  const w = v2({ query: '?tab=selfheals&view=areas' }), doc = w.document, d = full(T0);
+  w.DASH_APP.healsMax.batch = 2;
+  const entries = Array.from({ length: 5 }, (_, i) => ({ ...ENTRY(`w${i}`, 'cleanup'), finding: `[P2] src/f${i}.js:${i + 1} row ${i} lags` }));
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries, docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d); await settle();
+  doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click(); await settle();
+  let wave1, wave2, wave3;
+  const qBtn = () => doc.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  w.posts.splice(0);
+  w.replies = { control: new Promise((r) => { wave1 = r; }) };
+  qBtn().click(); await settle(); qBtn().click(); await settle();
+  assert.equal(qBtn().textContent, 'Filing 1 of 5');
+  w.replies.control = new Promise((r) => { wave2 = r; });
+  wave1({ ok: true, status: 200, text: () => Promise.resolve('filed #501') });
+  await settle(); await settle();
+  assert.equal(qBtn().textContent, 'Filing 3 of 5');
+  w.replies.control = new Promise((r) => { wave3 = r; });
+  wave2({ ok: false, status: 500, text: () => Promise.resolve('rate limit') });
+  await settle(); await settle(); await settle();
+  assert.equal(qBtn().textContent, 'Try the 3 again');
+  assert.equal(qBtn().nextElementSibling?.textContent, '2 filed, 2 not filed, 1 not sent');
+  assert.equal(doc.querySelectorAll('.sh-sheet .sh-sheet-row.is-done').length, 2, 'wave 1 entries show Filed');
+  assert.equal(doc.querySelectorAll('.sh-sheet .sh-sheet-row.is-bad').length, 2, 'wave 2 entries show Not filed');
+  assert.equal(doc.querySelectorAll('.sh-sheet .sh-sheet-row.is-wait').length, 1, 'wave 3 entry shows Not sent');
+  w.posts.splice(0);
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('filed #502') }) };
+  qBtn().click(); await settle(); await settle(); await settle();
+  const retried = w.posts.filter((p) => p.url === 'control' && p.body.args.includes('--queue')).flatMap((p) => p.body.args.slice(7));
+  assert.deepEqual(retried.sort(), ['w2', 'w3', 'w4'], 'Retry sends only failed and unsent entries');
+  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /5 entries filed/);
+});
+
+// Bug it catches (D2): single multi-item sheet request must show an unnumbered ring without marks, count confirmed marks when present, and keep result toast after close.
+test('Batch sheet single multi-item request: unnumbered ring without marks, counts confirmed marks, and shows toast after close', async () => {
+  const w = v2({ query: '?tab=selfheals&view=areas' }), doc = w.document, d = full(T0);
+  const entries = ['s0', 's1', 's2'].map((id) => ENTRY(id, 'cleanup'));
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries, batched: {}, docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d); await settle();
+  doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click(); await settle();
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const hBtn = () => doc.querySelector('.sh-sheet [data-act="sheet-held"]');
+  hBtn().click(); await settle(); hBtn().click(); await settle();
+  assert.equal(hBtn().textContent, 'Filing', 'unnumbered ring when no snapshot marks confirm yet');
+  assert.equal(hBtn().querySelector('.af-fill'), null, 'no fill bar when 0 confirmed');
+  d.panels.declined.data.heals[0].batched = { s0: 700, s1: 700 };
+  next(w, d); await settle();
+  assert.equal(hBtn().textContent, 'Filing 2 of 3', 'counts confirmed entries from snapshot marks');
+  resolveReq({ ok: true, status: 200, text: () => Promise.resolve('filed #700') });
+  await settle(); await settle(); await settle();
+  const drawer = doc.querySelector('.sh-drawer');
+  assert.ok(!drawer || drawer.hidden, 'sheet closes after filing');
+  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /3 entries filed.*filed #700/);
+});
+
+// Bug it catches (D3): Audit patterns showed nothing while running and put refusals in S.note instead of beside the button.
+test('Audit patterns shows running state at button and refusal beside the button', async () => {
+  const w = v2({ query: '?tab=selfheals&view=tools' }), doc = w.document, d = full(T0);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [ENTRY('a1', 'cleanup')], docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d); await settle();
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const btn = () => doc.querySelector('[data-act="heals-audit"]');
+  btn().click(); await settle(); btn().click(); await settle();
+  assert.equal(btn().textContent, 'Starting');
+  assert.equal(btn().disabled, true);
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve('scan already running') });
+  await settle(); await settle();
+  assert.equal(btn().textContent, 'Try again');
+  assert.match(btn().nextElementSibling?.textContent || '', /scan already running/);
+  assert.equal(pageNote(w), '', 'no duplicate refusal in page note');
 });
 
 // Bug it catches (#3668, review E3): when wave 1 of a multi-wave filing succeeded and wave 2 got no answer (504),
@@ -525,12 +624,249 @@ test('Batch sheet > 400: wave 2 no-answer keeps wave 1 filed cards in both sheet
   wave2({ ok: false, status: 504, text: () => Promise.resolve('devbox did not finish in time') });
   await settle(); await settle(); await settle();
 
-  assert.match(doc.querySelector('.sh-sheet .sh-note').textContent,
+  assert.match(doc.querySelector('.sh-sheet .af-sum').textContent,
     /^Filed 250 entries in 1 of 2 waves: filed #301\. Wave 2 of 2: the build machine did not answer\. Waiting for the next read of the list/);
+  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, '', 'no duplicate progress in sh-note');
   w.partBody = partAt(SEEN, [], betaHeld);
   later(w); await settle(); await settle(); await settle();
 
   const drawer = doc.querySelector('.sh-drawer');
   assert.ok(!drawer || drawer.hidden, 'sheet closes once wave 2 is verified filed');
   assert.match(pageNote(w), /^Filed 250 entries in 1 of 2 waves: filed #301\. Wave 2 of 2: the build machine did not answer, but the list was read again: the 170 kept entries left it, filed in 1 card\.$/);
+  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /420 entries filed/, 'recovery ok count covers both waves');
+});
+
+// Bug it catches (E3): fileSheet() hardcoded sub='areas', so a batch sheet opened from Entries failed onSameView()
+// and spawned a toast over the open drawer instead of painting progress on the sheet button.
+test('Batch sheet opened from Entries uses ctSub=entries and keeps progress on the button with no toast over the drawer', async () => {
+  const w = show();
+  check(w, 'bug1'); check(w, 'bug2');
+  w.document.querySelector('.sh-bar [data-act="heals-batch"]').click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'entries');
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const qBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  qBtn().click(); await settle();
+  qBtn().click(); await settle();
+  assert.equal(qBtn().textContent, 'Filing', 'progress paints on sheet button in Entries view');
+  assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'no toast spawned over open drawer');
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve('queue paused') });
+  await settle(); await settle();
+  assert.equal(qBtn().textContent, 'Try again', 'Retry paints on sheet button in Entries view');
+  assert.match(w.document.querySelector('.sh-sheet-row .af-why')?.textContent || '', /queue paused/);
+});
+
+// Bug it catches (E5): detailEl() called ACT_FEEDBACK.apply() before appending buttons to acts, and drawDetail()
+// never synced detailDrawerEl(), dropping refusal reasons in the narrow-viewport detail drawer.
+test('Detail drawer at narrow viewport renders refusal reason beside Move up to harm', async () => {
+  const w = v2({ query: '?tab=selfheals&view=entries' }), d = full();
+  w.matchMedia = (q) => ({ matches: /max-width:\s*900px/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [ENTRY('bug1', 'bug')], docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  await settle();
+  w.document.querySelector('.sh-row[data-key="sample:bug1"] .sh-open').click();
+  await settle();
+  const drawer = w.document.querySelector('#overlay-bg .sh-detail-drawer');
+  assert.ok(drawer && !drawer.hidden, 'narrow-viewport detail drawer opens');
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('cannot queue now') } };
+  const up = () => drawer.querySelector('button[data-act="harm"]');
+  up().click(); up().click();
+  await settle(); await settle();
+  assert.equal(up().textContent, 'Try again');
+  assert.match(up().nextElementSibling?.textContent || '', /cannot queue now/, 'refusal reason renders in detail drawer');
+});
+
+// Bug it catches (E7): Start and Stop buttons shared data-focus ('heals-check', 'heals-fix'), so Start feedback
+// overwrote the Stop button once a running check/fix snapshot arrived.
+test('Self-heals check Start and Stop keep distinct data-focus so Start ok does not overwrite Stop check', async () => {
+  const w = v2({ query: '?tab=selfheals&view=tools' }), d = full(T0);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [ENTRY('bug1', 'bug')], docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  await settle();
+  w.replies = { control: { ok: true, status: 200, text: () => Promise.resolve('started') } };
+  const btn = () => w.document.querySelector('.sh-check-btn');
+  assert.equal(btn().dataset.focus, 'heals-check');
+  btn().click(); btn().click();
+  await settle(); await settle();
+  assert.match(btn().textContent, /Check started/);
+  const running = full(T0 + 1000);
+  running.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [ENTRY('bug1', 'bug')], docs: { areas: [], entries: [] }, dropped: [],
+    check: { id: 'chk1', state: 'running', started: new Date(T0).toISOString(), counts: {} } }];
+  next(w, running);
+  await settle();
+  assert.equal(btn().dataset.act, 'heals-check-stop');
+  assert.equal(btn().dataset.focus, 'heals-check-stop', 'Stop button has distinct data-focus');
+  assert.equal(btn().textContent, 'Stop check', 'Start ok feedback does not overwrite Stop check');
+  assert.equal(btn().disabled, false, 'Stop check remains enabled');
+});
+
+// Bug it catches (E10): ctrl.ok({ detail }) populated st.detail and rendered a duplicate .af-sum beside visible
+// buttons even though detail is toast-only on main.
+test('ACT_FEEDBACK ok({ detail }) keeps message in toast only without adding .af-sum beside a visible button', async () => {
+  const w = show();
+  const btn = queue(rows(w).get('bug1'));
+  btn.dataset.focus = 'e10-detail-btn';
+  const ctrl = w.ACT_FEEDBACK.start({ key: 'e10-detail', focus: 'e10-detail-btn', btn, repo: 'sample', page: 'Self-heals', dest: 'selfheals', sub: 'entries', running: 'Pausing', done: 'Started' });
+  ctrl.ok({ detail: 'Paused until 18:00' });
+  await settle();
+  assert.equal(Boolean(btn.nextElementSibling?.classList.contains('af-sum')), false, 'toast-only detail does not inject .af-sum beside visible button');
+  assert.match(w.document.querySelector('#toast-stack .toast.ok')?.textContent || '', /Paused until 18:00/, 'detail renders in ok toast');
+});
+
+// Bug it catches (E11): twice() checked b.dataset.afPhase unconditionally, leaving guarded buttons permanently
+// unclickable after ctrl.lost() re-enabled them and restored onclick.
+test('twice() button remains re-armable after ctrl.lost() on Move up to harm', async () => {
+  const w = show();
+  w.replies = { control: Promise.reject(new Error('network down')) };
+  const up = () => queue(rows(w).get('bug1'));
+  up().click(); up().click();
+  await settle(); await settle();
+  assert.equal(up().dataset.afPhase, 'lost');
+  assert.equal(up().disabled, false, 'button re-enabled after lost answer');
+  w.posts.splice(0);
+  w.replies = { control: { ok: true, status: 200, text: () => Promise.resolve('queued #401') } };
+  up().click();
+  assert.equal(w.posts.length, 0, 'first click after lost re-arms twice()');
+  assert.equal(up().dataset.armed, '', 'twice() arms after lost');
+  up().click();
+  await settle(); await settle();
+  assert.equal(w.posts.length, 1, 'second click after lost sends request');
+  assert.equal(w.posts[0].body.args[0], 'harm');
+});
+
+// Bug it catches (E12): Self-heals ACT_FEEDBACK.start() omitted multiRepo: true, so acting on a non-first project
+// while Show: All projects was active failed onSameView() and spawned a toast instead of painting inline feedback.
+test('Batch sheet on non-first project under All projects keeps inline progress, refusal, and Retry on the button', async () => {
+  const w = v2({ query: '?tab=selfheals&view=entries' }), d = full(T0);
+  d.panels.declined.data.heals = [
+    { repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      entries: [ENTRY('s1', 'harm')], docs: { areas: [], entries: [] }, dropped: [] },
+    { repo: 'other', repoUrl: 'https://github.com/example/other', sorted: null, days: 30, areas: [],
+      entries: [{ ...ENTRY('o1', 'harm'), repo: 'other' }], docs: { areas: [], entries: [] }, dropped: [] },
+  ];
+  deliver(w, d);
+  await settle();
+  const box = rows(w).get('o1').querySelector('.sh-check');
+  box.checked = true; box.dispatchEvent(new w.Event('change'));
+  w.document.querySelector('.sh-bar [data-act="heals-batch"]').click();
+  await settle();
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const qBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  qBtn().click(); await settle();
+  qBtn().click(); await settle();
+  assert.equal(qBtn().textContent, 'Filing', 'progress paints on sheet button for non-first project');
+  assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'no toast spawned over open drawer for non-first project');
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve('other paused') });
+  await settle(); await settle();
+  assert.equal(qBtn().textContent, 'Try again', 'Retry paints on sheet button for non-first project');
+  assert.match(w.document.querySelector('.sh-sheet-row .af-why')?.textContent || '', /other paused/);
+});
+
+// Bug it catches (F1): fillRow() updated main.lastChild before removing an existing .af-state sibling, so a harm row
+// in a batch action duplicated .sh-row-meta and its Queue harm card button on every run -> bad redraw.
+test('Harm rows in a batch action keep one .sh-row-meta and one Queue harm card button across state changes', async () => {
+  const w = show();
+  check(w, 'bug1'); check(w, 'bug2');
+  let resolveReq;
+  w.replies = { control: new Promise((r) => { resolveReq = r; }) };
+  const drop = () => w.document.querySelector('.sh-bar button[data-act="drop"]');
+  drop().click(); drop().click();
+  await settle();
+  const bug1 = () => rows(w).get('bug1');
+  assert.equal(bug1().querySelectorAll('p.sh-row-meta').length, 1, 'one p.sh-row-meta while running');
+  assert.equal(bug1().querySelectorAll('button[data-act="harm"]').length, 1, 'one Queue harm card button while running');
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve('cannot drop') });
+  await settle(); await settle();
+  assert.equal(bug1().querySelectorAll('p.sh-row-meta').length, 1, 'one p.sh-row-meta after failure');
+  assert.equal(bug1().querySelectorAll('button[data-act="harm"]').length, 1, 'one Queue harm card button after failure');
+  assert.equal(bug1().querySelectorAll('.af-state').length, 1, 'one .af-state after failure');
+});
+
+// Bug it catches (F2, F7): Self-heals cleared BAR_FB_KEYS only inside barEl() when rs.length > 0 and after fillRow()
+// ran, leaving stale .is-bad/.af-state badges, an error toast, and afRetry=1 (bypassing twice()) on clear or uncheck.
+test('Self-heals Entries: pick-clear, unchecking all rows, and unchecking one row clear failed Drop feedback before row redraw', async () => {
+  const failTwo = async () => {
+    const w = show();
+    check(w, 'bug1'); check(w, 'bug2');
+    w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('drop blocked') } };
+    const drop = () => w.document.querySelector('.sh-bar button[data-act="drop"]');
+    drop().click(); drop().click();
+    await settle(); await settle();
+    assert.equal(drop().textContent, 'Try again');
+    assert.ok(rows(w).get('bug1').classList.contains('is-bad'));
+    assert.ok(rows(w).get('bug2').classList.contains('is-bad'));
+    return w;
+  };
+  const assertCleared = (w, reselect = false) => {
+    assert.equal(w.ACT_FEEDBACK.stateOf('heals:drop:bar-drop'), null, 'bar-drop feedback cleared');
+    assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no stale error toast');
+    for (const id of ['bug1', 'bug2']) {
+      const li = rows(w).get(id);
+      assert.equal(li.classList.contains('is-bad'), false, `${id} drops .is-bad`);
+      assert.equal(li.querySelector('.af-state'), null, `${id} drops .af-state`);
+    }
+    if (reselect) {
+      check(w, 'bug1'); check(w, 'bug2');
+      const drop = w.document.querySelector('.sh-bar button[data-act="drop"]');
+      assert.equal(drop.textContent, 'Drop selected');
+      assert.equal(drop.dataset.afRetry, undefined, 're-selection does not restore afRetry');
+      w.posts.splice(0);
+      drop.click();
+      assert.equal(w.posts.length, 0, 'first click re-arms twice() instead of dropping immediately');
+      assert.match(drop.textContent, /Click again to drop 2 entries/);
+    }
+  };
+  // 1. Top pick bar Clear (2)
+  const w1 = await failTwo();
+  w1.document.querySelector('.sh-entries [data-act="pick-clear"]').click();
+  await settle();
+  assertCleared(w1, true);
+  // 2. Uncheck both rows manually
+  const w2 = await failTwo();
+  for (const id of ['bug1', 'bug2']) {
+    const b = rows(w2).get(id).querySelector('.sh-check');
+    b.checked = false; b.dispatchEvent(new w2.Event('change'));
+  }
+  await settle();
+  assertCleared(w2, true);
+  // 3. Uncheck 1 of 2 rows: clears before fillRow() so neither row keeps stale badges on that draw
+  const w3 = await failTwo();
+  const b1 = rows(w3).get('bug1').querySelector('.sh-check');
+  b1.checked = false; b1.dispatchEvent(new w3.Event('change'));
+  assertCleared(w3, false);
+});
+
+// Bug it catches (F3): leave() and sheetEl() cleared only phase === 'bad', leaving phase === 'lost' active after
+// afterNoAnswer/judgeList finished, which spawned a stale toast on close and kept stale lost state on reopen or toggle.
+test('Batch sheet: closing or changing kept entries after judgeList ends in lost clears the lost feedback state', async () => {
+  // 1. Close via Cancel, verify no stale toast, and reopen the same area sheet cleanly.
+  const w1 = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
+  const q1 = () => w1.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  assert.equal(q1().dataset.afPhase, 'lost');
+  w1.document.querySelector('.sh-sheet [data-act="sheet-cancel"]').click();
+  await settle(); await settle();
+  assert.equal(w1.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:queue'), null, 'lost feedback cleared on close');
+  assert.equal(w1.document.querySelector('#toast-stack .toast.warn, #toast-stack .toast.bad'), null, 'no stale lost toast after close');
+  // Reopen the same area sheet (cln is still on the list)
+  w1.document.querySelector('.sh-area[data-area="area:board"] .sh-area-batch')?.click();
+  await settle();
+  if (w1.document.querySelector('.sh-sheet')) {
+    assert.equal(q1().dataset.afPhase, undefined, 'reopened sheet has no stale lost button phase');
+    assert.equal(w1.document.querySelector('.sh-sheet .af-sum'), null, 'reopened sheet has no stale lost summary');
+  }
+  // 2. Toggle kept entry on an open sheet in lost state
+  const w2 = await fileUnanswered(['bug1', 'bug2', 'cln']);
+  const q2 = () => w2.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  assert.equal(q2().dataset.afPhase, 'lost');
+  const toggle = w2.document.querySelector('.sh-sheet-row .sh-check');
+  toggle.checked = false; toggle.dispatchEvent(new w2.Event('change'));
+  await settle();
+  assert.equal(w2.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:queue'), null, 'lost feedback cleared when kept entries change');
+  assert.equal(q2().dataset.afPhase, undefined, 'button drops stale lost phase after kept change');
+  assert.equal(w2.document.querySelector('.sh-sheet .af-sum'), null, 'summary drops stale lost message after kept change');
 });

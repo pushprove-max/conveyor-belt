@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals tab (issue 1562, issue 3667): the self-heals workspace drawn from the Declined part's heals
-// (panels/declined.js registers it), split into eight Board v2 subribbon panes (SUBS.selfheals, parts/ct-shell-rules.js):
+// (panels/declined.js registers it), split into six Board v2 subribbon panes (SUBS.selfheals, parts/ct-shell-rules.js):
 //   shared header: view title, "What is a self-heal?" (aboutEl, issue 1622), expiry pill, Rules › Self-heals link,
 //     when the list was read, and the shared page note (S.note);
 //   areas (Overview & Areas): compact 6-tile KPI strip (clickable tiles jump to filtered entries, or dropped for Harm)
@@ -8,15 +8,13 @@
 //   entries (Entries): dedicated full-height search, area and kind filters, sort, selection bar, paginated rows, and
 //     master-detail triage split (an overlay drawer on narrow viewports or columns, ct-floor.css);
 //   docs (Docs): existing area-grouped docs sweep queue in its own section pane (parts/heals-docs.js);
-//   ssot (SSOT Drift): bounded SSOT drift audit, side-by-side verified quotes, inline card editor, dismiss/restore,
-//     and landed verification folds (parts/heals-ssot.js);
-//   fallbacks (Silent Fallbacks): the same controls for verified fallback sites and optional callers;
-//   guards (Guard Conflicts): verified guards and conflicts with held filing for guard relaxations;
+//   audits (Code Audits): registry-driven scanner hub (parts/heals-audits-hub.js) mounting each scanner's pane
+//     (Commit Patterns, SSOT Drift, Silent Fallbacks, Guard Conflicts, Dead Code, and future scanners);
 //   tools (Checks & Auto-Fix): Check which are fixed (parts/heals-check.js), Fix comments (parts/heals-fix.js),
 //     Audit self-heal patterns (parts/heals-audit.js), their run boxes, and the queued follow-up sort log;
 //   dropped (Dropped & Harm): promoted Moved up to harm (30d) with stuck harm cards (Queue again) first, above a
 //     filterable, paginated dropped history list (parts/heals-dropped.js).
-// Active-list empty states render inside areas and entries only so docs, ssot, fallbacks, guards, tools and dropped stay usable at 0
+// Active-list empty states render inside areas and entries only so docs, audits, tools and dropped stay usable at 0
 // active entries. A refresh updates each active pane in place: each row, area card, tile and chip stays the node it was.
 // What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
 // of healing is its heal (healof, conveyor/lib/heals.sh, gives it in the snapshot), "not read" when it is none of the
@@ -24,7 +22,7 @@
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, LATELY = 7, HARMED = 30;
   const ROWS = 50;  // the entry rows drawn at first, and added by each Show more (drawEntries)
-  const VIEWS = new Set(['areas', 'entries', 'docs', 'ssot', 'fallbacks', 'guards', 'tools', 'dropped']);
+  const VIEWS = new Set(['areas', 'entries', 'docs', 'audits', 'tools', 'dropped']);
   // Each kind in the order of its chip and its pills: [kind, name, chip label when it differs from the name].
   const KINDS = [['harm', 'Real bug', 'Real bugs'], ['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
@@ -44,6 +42,7 @@
     if (root.ctDest === 'selfheals' && VIEWS.has(root.ctSub)) return root.ctSub;
     const v = ctx.param('view');
     if (VIEWS.has(v)) return v;
+    if (auditsHub && auditsHub.hasKey(v)) return 'audits';
     return ctx.param('list') === 'docs' ? 'docs' : 'areas';
   }
   function openView(view) {
@@ -482,10 +481,17 @@
   }
   // Content signature for an active row: every input that fillRow renders besides selection and checkbox state, so
   // clicking a row or toggling a checkbox skips rebuilding unchanged titles, metadata, chips and days left.
+  const BAR_FB_KEYS = ['heals:harm:bar-harm', 'heals:drop:bar-drop'], barTargets = new Map();
+  const activeBarFb = (key) => BAR_FB_KEYS.find((fk) => { const st = window.ACT_FEEDBACK?.stateOf?.(fk); return Boolean(st && st.hasRows && st.items.includes(key)); }) || null;
+  const barFbSig = (key) => { const fk = activeBarFb(key), st = fk && window.ACT_FEEDBACK?.stateOf?.(fk), info = st?.itemStates?.get?.(key); return fk ? [fk, st.phase, info?.state || '', info?.reason || '', info?.ref || ''] : null; };
+  function clearStaleBarFb(rs) {
+    const af = window.ACT_FEEDBACK, sel = rs.map((r) => r.key).join(',');
+    BAR_FB_KEYS.forEach((fk) => { const st = af?.stateOf?.(fk); if (st && st.phase !== 'run' && !(st.phase === 'ok' && !rs.length) && (!rs.length || (barTargets.has(fk) && barTargets.get(fk) !== sel))) { af.clear(fk); barTargets.delete(fk); } });
+  }
   function rowSig(r, many) {
     const e = r.e, c = e.check && typeof e.check === 'object' ? [e.check.verdict ?? null, e.check.time ?? null, window.DASH_APP.form()] : null;
     const f = e.fix && typeof e.fix === 'object' && e.fix.result === 'open' ? fix.chipsOf(e.fix, fix.lineOf(e)) : null;
-    return JSON.stringify([text(e), r.kind, e.area || '', fromOf(e), many ? e.repo ?? '' : false, r.seen, r.left, r.days, r.kind === 'harm' ? S.busy : false, c, f]);
+    return JSON.stringify([text(e), r.kind, e.area || '', fromOf(e), many ? e.repo ?? '' : false, r.seen, r.left, r.days, r.kind === 'harm' ? S.busy : false, c, f, barFbSig(r.key)]);
   }
   function fillRow(li, r, many) {
     const ctx = S.ctx, [box, main, left] = li.children, open = main.firstChild, on = S.sel === r.key;
@@ -504,15 +510,19 @@
     const meta = h('p', 'sh-row-meta');
     meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
-    if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm'); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
+    if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.dataset.focus = `harm:${r.key}`; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm', { focus: b.dataset.focus, btn: b }); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
+    const fk = activeBarFb(r.key), prevSlot = main.querySelector(':scope > .af-state'); if (prevSlot) prevSlot.remove();
     if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
+    const slot = fk ? window.ACT_FEEDBACK?.rowState(li, fk, r.key, '', r.e.repoUrl, false) : null;
+    if (slot) main.append(slot); else li.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
     swap(left, remaining(r));
     li.dataset.rowSig = sig;
+    window.ACT_FEEDBACK?.apply?.(li.querySelector(`[data-focus="harm:${r.key}"]`), `heals:harm:harm:${r.key}`);
   }
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
   // a chip, a tool action, or the summary or guide link of "What is a self-heal?" that the owner works from the
   // keyboard keeps the focus when the list or the page is drawn again.
-  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-head-side, .sh-tiles, .sh-areas, .sh-pane-ssot, .sh-pane-fallbacks, .sh-pane-guards, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
+  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-head-side, .sh-tiles, .sh-areas, .sh-pane-audits, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
   const refocus = (k) => {
     const el = k && Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k && liveCtl(x));
     if (el && document.activeElement !== el) S.ctx.focusQuiet(el);
@@ -520,6 +530,7 @@
   function drawEntries() {
     const m = S.m, p = S.parts, k = focusOf(), ctx = S.ctx;
     noteTo(p.note);
+    clearStaleBarFb(checkedNow());
     const empty = m.es.length === 0;
     p.entriesEmpty.hidden = !empty;
     p.entriesWork.hidden = empty;
@@ -614,6 +625,7 @@
     bar.hidden = !rs.length;
     S.ctx.toggle(S.parts.panes.entries, 'tests-has-selbar', !bar.hidden);
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
+    window.ACT_FEEDBACK?.sync?.(bar);
   }
   function barEl(rs) {
     const bar = [], batch = h('button', 'btn btn-primary', 'Batch fix'), up = h('button', 'btn', cards.upLabel(rs.map((r) => r.kind), plural));
@@ -632,10 +644,10 @@
     up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
     S.ctx.twice(up, 'spend', `Click again to move ${rs.length} up to harm (${plural(rs.length, 'card', 'cards')})`, () => {
       const now = checkedNow();
-      if (now.length) send(now, 'harm');
+      if (now.length) send(now, 'harm', { focus: 'bar-harm', btn: up });
     });
     drop.type = 'button'; drop.dataset.act = 'drop'; drop.dataset.key = `drop:${rs.length}`; drop.dataset.focus = 'bar-drop'; drop.disabled = S.busy;
-    S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop'); });
+    S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop', { focus: 'bar-drop', btn: drop }); });
     clear.type = 'button'; clear.dataset.act = 'clear';
     clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
     bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up);
@@ -646,51 +658,50 @@
   // POST /control heals <harm | drop | fixed> <ids> (fixed: the Last check's Drop as fixed, parts/heals-check.js), a project at a time, at most healsMax (parts/heals-audit.js) ids a
   // request, one after another; the first refusal stops the rest. An entry the host took is gone from the page at once.
   // again: heals harm --again, an id a request (a harm row's Queue again, goneEl), whose row stays.
-  function send(rs, act) {
-    const ctx = S.ctx, again = act === 'again', WORDS = { harm: ['Not moved up', 'Moved up to harm'], again: ['Not queued', 'Queued again'] }[act] || ['Not dropped', 'Dropped'];
+  function send(rs, act, opts = {}) {
+    const ctx = S.ctx, again = act === 'again', af = window.ACT_FEEDBACK, meta = cards.actionMeta(act, rs);
     const steps = cards.actionWaves(rs, again ? 1 : window.DASH_APP.healsMax[act]);
-    S.busy = true; S.note = steps.length > 1 ? `Wave 1 of ${steps.length}…` : 'Sending…';
-    noteTo(S.parts.note);
+    const focus = opts.focus || (again ? `harm-again:${rs[0]?.key || ''}` : `bar-${act}`), fbKey = `heals:${act}:${focus}`;
+    const ctrl = af ? af.start({
+      key: fbKey, focus, btn: opts.btn, repo: rs[0]?.e?.repo || '', multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub: viewNow(ctx),
+      retry: Boolean(opts.retry), running: meta.running, done: meta.done, itemNoun: meta.noun, itemWords: meta.itemWords, rowWords: meta.rowWords,
+      items: rs.length > 1 ? rs.map((r) => r.key) : [], hasRows: rs.length > 1, realCountOnly: steps.length === 1,
+      onDraw: () => ctx.redraw(), onRetry: (keys) => { const next = keys.length ? rs.filter((r) => keys.includes(r.key)) : rs; if (next.length) send(next, act, { ...opts, retry: true }); },
+    }) : null;
+    if (af && !ctrl) return;
+    if (BAR_FB_KEYS.includes(fbKey)) barTargets.set(fbKey, rs.map((r) => r.key).join(','));
+    S.busy = true; S.note = ''; noteTo(S.parts.note);
     if (!S.parts.panes.entries.hidden) drawEntries();
     S.parts.panes.dropped.querySelectorAll('button[data-act="harm-again"]').forEach((b) => { b.disabled = true; });
-    const said = [];
-    let moved = 0;
+    const said = [], refs = {}; let moved = 0;
     const go = (i) => {
       if (i >= steps.length) return Promise.resolve(true);
-      if (steps.length > 1) { S.note = `Wave ${i + 1} of ${steps.length}…`; noteTo(S.parts.note); }
       const [repo, xs] = steps[i];
       return ctx.post('control', { action: 'heals', args: (again ? ['harm', '--again'] : [act]).concat(xs.map((r) => r.e.id)), repo })
-        .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-          (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
+        .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, lost: /^the build machine answered \d+, but the reply text was lost/.test(String(t)), said: String(t).trim() || `the build machine answered ${res.status}` })),
+          (e) => ({ ok: false, lost: true, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
         .then((a) => {
           if (!a.ok) {
             const reason = a.localError || a.said;
-            if (act === 'harm') {
-              S.note = `Moved ${moved} of ${rs.length} up to harm. Wave ${i + 1} failed: ${reason}`;
-              return false;
-            }
-            S.note = i > 0
-              ? `${WORDS[1]} (${i} of ${steps.length} waves): ${said.join('; ')}. Wave ${i + 1}${a.localError ? '' : ' failed'}: ${reason}`
-              : a.localError || `${WORDS[0]}: ${reason}`;
+            if (a.lost) ctrl?.lost({ refs, msg: i > 0 ? `${moved} of ${rs.length} ${meta.itemWords[0]}. Wave ${i + 1}: ${reason}` : reason });
+            else ctrl?.fail({ reason, failedKeys: xs.map((r) => r.key), refs });
             return false;
           }
-          said.push(a.said);
-          moved += xs.length;
-          if (!again) xs.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; });
+          said.push(a.said); moved += xs.length;
+          const ref = cards.parseCardRef(a.said);
+          xs.forEach((r) => { refs[r.key] = { ref }; if (!again) { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; } });
+          if (BAR_FB_KEYS.includes(fbKey)) barTargets.set(fbKey, rs.filter((r) => !S.gone.has(r.key)).map((r) => r.key).join(','));
+          if (steps.length > 1) ctrl?.progress({ completed: moved, refs });
           return go(i + 1);
         });
     };
-    go(0).then((ok) => {
-      if (ok) S.note = `${WORDS[1]}: ${said.join('; ')}`;
-      S.busy = false;
-      ctx.redraw();
-    });
+    go(0).then((ok) => { S.busy = false; ctx.redraw(); if (ok) ctrl?.ok({ count: rs.length, refs, note: said.join('; ') }); });
   }
 
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => { S.detailOpen = false; detail.putBackScroll(); sheet.open(list, repo, area, keys); };
-  let cards = null, sheet = null, audit = null, chk = null, fix = null, header = null, docs = null, ssot = null, fallbacks = null, guards = null, dropped = null, detail = null;
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, header = null, docs = null, auditsHub = null, dropped = null, detail = null;
   function drawAreas(m) {
     const p = S.parts, ctx = S.ctx;
     drawTiles(m);
@@ -747,6 +758,7 @@
     const view = viewNow(ctx), scope = scopeOf(ctx);
     S.drawnView = view;
     el.dataset.healsView = view;
+    el.dataset.healsAudit = view === 'audits' ? (ctx.param('audit') || '') : '';
     if (S.dropScope !== null && S.dropScope !== scope) S.dropLimit = null;
     S.dropScope = scope;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
@@ -762,19 +774,18 @@
     const k = focusOf();
     if (!S.parts || !el.contains(S.parts.root)) frame(el);
     const p = S.parts;
-    Object.entries(p.panes).forEach(([v, pane]) => { if (pane.hidden !== (v !== view)) pane.hidden = v !== view; });
+    Object.entries(p.viewPanes).forEach(([v, pane]) => { if (pane.hidden !== (v !== view)) pane.hidden = v !== view; });
     if (view !== 'entries' && (S.detailOpen || detail.detailShown())) detail.closeDetail(true);
     header.drawHead(m);
     noteTo(p.note);
     if (view === 'areas') drawAreas(m);
     if (view === 'entries') drawEntries();
     docs.draw(m, view === 'docs');
-    ssot.draw(m, view === 'ssot');
-    fallbacks.draw(m, view === 'fallbacks');
-    guards.draw(m, view === 'guards');
+    auditsHub.draw(m, view === 'audits');
     if (view === 'tools') drawTools(m);
     dropped.draw(m, view === 'dropped');
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
+    window.ACT_FEEDBACK?.sync?.(el);
     if (!S.sheet && !detail.detailShown()) refocus(k);
   }
   const emptyBox = (ctx) => ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next check. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.');
@@ -834,7 +845,7 @@
         ['Pick comment entries', 'Fixer edits worktree', 'Judge verifies diffs', 'Ready to land'], fixBox),
       actGroup('Audit Self-Heal Patterns', 'Scan the Self-heals list for repeated findings.', audit.button(), S.ctx.chip('Cross-view', 'info')));
     const results = h('button', 'btn btn-quiet', 'Open results');
-    results.onclick = () => S.ctx.goTo('tests', { view: 'patterns' });
+    results.onclick = () => S.ctx.goTo('selfheals', { view: 'audits', audit: 'patterns' });
     toolsBar.lastChild.firstChild.append(results);
     const sortSec = h('section', 'sh-sort-log'), sortLog = h('div', 'sh-sort-log-lines');
     const filters = filterTools(log, { all: 'All', harm: 'Harm', heals: 'Self-heals', docs: 'Docs' }, 'Search sort log', drawLog);
@@ -873,31 +884,23 @@
     const paneDocs = h('div', 'sh-pane sh-pane-docs');
     paneDocs.dataset.view = 'docs';
 
-    // 4. SSOT Drift pane (parts/heals-ssot.js).
-    const paneSsot = h('div', 'sh-pane sh-pane-ssot');
-    paneSsot.dataset.view = 'ssot';
+    // 4. Code Audits hub pane (parts/heals-audits-hub.js).
+    const ap = auditsHub.build();
 
-    // 5. Silent Fallbacks pane (parts/heals-fallbacks.js).
-    const paneFallbacks = h('div', 'sh-pane sh-pane-fallbacks');
-    paneFallbacks.dataset.view = 'fallbacks';
-
-    // 6. Guard Conflicts pane (parts/heals-guards.js).
-    const paneGuards = h('div', 'sh-pane sh-pane-guards');
-    paneGuards.dataset.view = 'guards';
-
-    // 7. Checks & Auto-Fix pane: Check which are fixed, Fix comments, Audit self-heal patterns, run boxes, sort log.
+    // 5. Checks & Auto-Fix pane: Check which are fixed, Fix comments, Audit self-heal patterns, run boxes, sort log.
     const tp = toolsPane();
 
-    // 8. Dropped & Harm pane (parts/heals-dropped.js).
+    // 6. Dropped & Harm pane (parts/heals-dropped.js).
     const paneDropped = h('div', 'sh-pane sh-pane-dropped');
     paneDropped.dataset.view = 'dropped';
 
-    const panes = { areas: paneAreas, entries: ep.pane, docs: paneDocs, ssot: paneSsot, fallbacks: paneFallbacks, guards: paneGuards, tools: tp.pane, dropped: paneDropped };
-    S.parts = { root: head, head, note, panes, tiles, areaSearch, areaSort, noAreas, areasEmpty, areasGroups, readySec: ready.sec, readyCount: ready.count, readyGrid: ready.grid,
+    const viewPanes = { areas: paneAreas, entries: ep.pane, docs: paneDocs, audits: ap.pane, tools: tp.pane, dropped: paneDropped };
+    const panes = { ...viewPanes, ...ap.scannerPanes };
+    S.parts = { root: head, head, note, viewPanes, panes, tiles, areaSearch, areaSort, noAreas, areasEmpty, areasGroups, readySec: ready.sec, readyCount: ready.count, readyGrid: ready.grid,
       belowSec: below.sec, belowCount: below.count, belowGrid: below.grid, ...ep.parts, ...tp.parts, droppedUi: null };
     detail.wireResize();
     detail.watchSplit(ep.parts.split);
-    el.replaceChildren(head, note, ...Object.values(panes));
+    el.replaceChildren(head, note, ...Object.values(viewPanes));
   }
   // A part of a kept row or box shown as fresh shows it: put in its place only when it is drawn otherwise, so a part
   // that shows the same is the node it was. sig: what it is drawn from, when its markup holds a time that counts on.
@@ -962,9 +965,7 @@
     sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled: (list, keys) => { if (list === 'docs' && docs) docs.clearFiled(keys); } }),
     audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), header = window.DASH_APP.use('heals-head', { S, h, swap, daysSaid, NOT_READ }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar, matches, filterTools }),
-    ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
-    fallbacks = window.DASH_APP.use('heals-fallbacks', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
-    guards = window.DASH_APP.use('heals-guards', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
+    auditsHub = window.DASH_APP.use('heals-audits-hub', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
     dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, levelOf, copyRef, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
     detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, fixOf, copyRef, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
     id: 'selfheals',
@@ -978,10 +979,10 @@
     rowSelector: '.sh-row',
     count: healsCount,
     attention: healsCount,
-    // Per-view empty states live inside the areas and entries panes so docs, ssot, fallbacks, guards, tools and dropped stay usable at 0 active entries.
+    // Per-view empty states live inside the areas and entries panes so docs, audits, tools and dropped stay usable at 0 active entries.
     isEmpty: () => false,
     empty(el, ctx, d) { render(el, d, ctx); },
-    error(el, message, ctx) { delete el.dataset.healsView; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
+    error(el, message, ctx) { delete el.dataset.healsView; delete el.dataset.healsAudit; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,
   }));
 })();

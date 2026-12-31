@@ -553,6 +553,33 @@ class Parity(Base):
         rec, _ = core.read(os.path.join(self.dir, "missing.json"), core.defaults(DEFAULTS), FACTS)
         self.assertEqual((rec["model"]["model"], rec["judge"]["model"]), ("claude-opus-5-6", "claude-opus-5-6"))
 
+    def test_audits_saves_chain_supports_colon_opencode_default_and_resets(self):
+        """Bug caught (#4680): control audits dropped fallbacks, failed on colon-containing OpenCode default specs, accepted >2 fallbacks, or left entries after --reset."""
+        with open(os.path.join(CONVEYOR, "lib", "efforts.json"), encoding="utf-8") as f:
+            efforts = json.dumps(json.load(f))
+        clis = json.dumps({"claude": {"models": ["claude-opus-5-6"]}, "codex": {"models": ["gpt-6.1-sol"]}, "opencode": {"models": ["ollama/qwen3-coder"]}})
+        keys = ["clinames=claude codex opencode antigravity", f"efforts={efforts}", f"clis={clis}"]
+        rc, out, err = self.act("audits", "ssot", "--model", "claude:claude-opus-5-6:medium",
+                                "--fallback", "codex:gpt-6.1-sol:medium",
+                                "--fallback", "opencode:ollama/deepseek-r1:32b:default", keys=keys)
+        self.assertEqual(rc, 0, err)
+        saved = json.loads(out)["audits"]["ssot"]
+        self.assertEqual(saved["model"], {"cli": "claude", "model": "claude-opus-5-6", "effort": "medium"})
+        self.assertEqual(saved["fallbacks"][1], {"cli": "opencode", "model": "ollama/deepseek-r1:32b", "effort": "default"})
+        # Reject 3 fallbacks, missing --model, and invalid effort.
+        for bad_args in (
+            ("audits", "ssot", "--model", "claude:claude-opus-5-6:medium",
+             "--fallback", "codex:gpt-6.1-sol:low", "--fallback", "codex:gpt-6.1-sol:medium", "--fallback", "codex:gpt-6.1-sol:high"),
+            ("audits", "ssot", "--fallback", "codex:gpt-6.1-sol:low"),
+            ("audits", "ssot", "--model", "claude:claude-opus-5-6:bogus"),
+            ("audits", "BADKEY", "--reset"),
+        ):
+            rc, _, _ = self.act(*bad_args, keys=keys)
+            self.assertEqual(rc, 2, f"expected refusal for {bad_args!r}")
+        rc, out, err = self.act("audits", "ssot", "--reset", keys=keys)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("ssot", json.loads(out)["audits"])
+
 
 if __name__ == "__main__":
     unittest.main()

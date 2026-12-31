@@ -437,6 +437,9 @@ html.b3-filling .action-dock { display: none; }
 .needs-autopilot-drawer h3 { margin: 0 0 8px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
 .needs-autopilot-drawer .drow { padding: 8px 0; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; gap: 10px; overflow-wrap: anywhere; }
 .needs-autopilot-drawer .drow + .drow { border-top: 1px solid var(--border); }
+.ruling-provenance { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; vertical-align: middle; }
+.ruling-provenance .chip.ruling-via { cursor: default; border-color: transparent; flex: none; white-space: nowrap; }
+.needs-autopilot-drawer .chip.ruling-via { padding: 2px 8px; font-size: 11px; font-weight: 600; border-color: transparent; white-space: nowrap; cursor: default; }
 .modal-card > .sheet-head, .drawer > .sheet-head { flex-shrink: 0; gap: 10px; margin: 0; padding: 12px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .modal-card > .sheet-head h2, .drawer > .sheet-head h2 { margin: 0; font-size: var(--fs-md); }
 .modal-card > .sheet-body, .drawer > .sheet-body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px; overflow-y: auto; }
@@ -512,8 +515,16 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
   .toast-stack { left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); width: auto; max-width: none; bottom: calc(12px + env(safe-area-inset-bottom)); }
   .af-foot { flex-direction: column; align-items: stretch; }
   .btn.af-go { width: 100%; min-width: 0; }
-  .rules-ctl .af-why, .rules-ctl .af-sum { flex-basis: 100%; }
+  .upd-modal .ct-row, .pulse-update .ct-row { flex-wrap: wrap; }
+  .rules-ctl .af-why, .rules-ctl .af-sum, .plan-name-actions .af-why, .plan-name-actions .af-sum, .sheet-foot .af-why, .sheet-foot .af-sum, .upd-modal .af-why, .upd-modal .af-sum, .pulse-update .af-why, .pulse-update .af-sum { flex-basis: 100%; }
 }
+.bench-runs tr.is-bad td { background: var(--bad-bg); }
+.bench-runs tr.is-done td { color: var(--muted); }
+.bench-runs tr.is-wait td { color: var(--muted); }
+.bench-selbar, .sh-acts, .sh-bar, .sh-row-meta, .vfy-dismiss-bar, .vfy-scan-row { flex-wrap: wrap; }
+.sh-acts .af-why, .sh-acts .af-sum, .bench-selbar .af-why, .bench-selbar .af-sum, .sh-bar .af-why, .sh-bar .af-sum,
+.vfy-dismiss-bar .af-why, .vfy-dismiss-bar .af-sum, .vfy-scan-row .af-why, .vfy-scan-row .af-sum,
+.sh-ssot-fold-row .af-why, .sh-ssot-fold-row .af-sum { flex-basis: 100%; }
 
 /* ---- On the Belt: the List | Stages toggle, the Stages board, the Card Inspector and Live Activity (parts/belt-inspect.js) ---- */
 .seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
@@ -595,7 +606,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 .insp-loop-end { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 /* ---- the Account & Security dialog (parts/ct-account.js) ---- */
-.acc-tabs { width: fit-content; }
+.acc-tabs { width: fit-content; flex-wrap: wrap; max-width: 100%; }
 .acc-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
 .acc-pane { display: flex; flex-direction: column; gap: 8px; }
 .acc-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
@@ -605,7 +616,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 .acc-facts { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin: 0; font-size: var(--fs-sm); }
 .acc-facts dt { color: var(--muted); }
 .acc-facts dd { margin: 0; overflow-wrap: anywhere; }
-.acc-foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border); }
+.acc-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .acc-dev-row { padding: 7px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); }
 .acc-dev-name { font-size: var(--fs-sm); font-weight: 600; }
 .acc-when, .acc-dev { font-size: var(--fs-xs); }
@@ -666,6 +677,20 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 .btn-bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
 @media (max-width: 560px) {
   .acc-qr-grid { grid-template-columns: 1fr; justify-items: start; }
+}
+/* Two-Way Connectors tab inside Account & Security. */
+.conn-card { padding: 0; overflow: hidden; }
+.conn-hd { padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.conn-bd { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.conn-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; align-items: start; }
+.conn-item { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
+.conn-bubble { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--surface-2); font-size: var(--fs-xs); }
+.conn-bubble-row { margin-top: 6px; }
+.conn-en-wrap { gap: 6px; cursor: pointer; }
+.conn-tier-title { font-size: var(--fs-sm); font-weight: 700; cursor: pointer; }
+.conn-pair-box { padding: 8px 10px; }
+@media (max-width: 700px) {
+  .conn-grid { grid-template-columns: 1fr; }
 }
 
 /* Compact desktop widths (<=1400px): tighten nav and pill spacing before collapsing utilities. */

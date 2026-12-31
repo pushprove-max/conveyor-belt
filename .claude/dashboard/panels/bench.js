@@ -163,7 +163,7 @@
   function button(text, cls, act, label, fn) {
     const b = h('button', `btn ${cls || ''}`.trim(), text);
     b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
-    b.addEventListener('click', fn);
+    b.addEventListener('click', (e) => { if (b.disabled || e.currentTarget?.dataset?.afRetry) return; fn(e); });
     return b;
   }
   const add = (el, x) => { [].concat(x).forEach((v) => { if (v !== null && v !== undefined && v !== '') el.append(v); }); return el; };
@@ -518,17 +518,69 @@
   }
 
   // ---- actions (POST control, action bench) ----
-  // While the answer is out, the action's message is `sending` (else "Sending…") and has out: true.
-  function send(key, args, done, then, no, more, sending) {
+  const RUNS_META = {
+    archive: { running: 'Archiving', done: (n) => `${plural(n, 'run')} archived`, itemWords: ['archived', 'not archived', 'not sent'],
+      rowWords: { waiting: 'Waiting', filing: 'Archiving', filed: 'Archived', notFiled: 'Not archived', notSent: 'Not sent' } },
+    restore: { running: 'Restoring', done: (n) => `${plural(n, 'run')} restored`, itemWords: ['restored', 'not restored', 'not sent'],
+      rowWords: { waiting: 'Waiting', filing: 'Restoring', filed: 'Restored', notFiled: 'Not restored', notSent: 'Not sent' } },
+    delete: { running: 'Deleting', done: (n) => `${plural(n, 'run')} deleted`, itemWords: ['deleted', 'not deleted', 'not sent'],
+      rowWords: { waiting: 'Waiting', filing: 'Deleting', filed: 'Deleted', notFiled: 'Not deleted', notSent: 'Not sent' } },
+  };
+  const runsFbKey = (verb) => `bench:${B.repo}:runs:${verb}`;
+  const activeRunsFb = () => ['archive', 'restore', 'delete'].map((v) => runsFbKey(v)).find((k) => window.ACT_FEEDBACK?.isActive?.(k)) || null;
+  const runsTargets = new Map();
+  // Clears stale runs feedback when the selection clears or changes; preserves the original selection signature across
+  // partial retries so a failed retry of a subset keeps its error state, row outcome and Retry button while B.sel stays intact.
+  function clearStaleRunsFb(runs) {
+    const af = window.ACT_FEEDBACK, selSig = runs.map((r) => r.id).join(',');
+    const verb = runs.length ? (runs.every((r) => typeof r.archived === 'string') ? 'restore' : 'archive') : null;
+    for (const v of ['archive', 'restore', 'delete']) {
+      const k = runsFbKey(v), st = af?.stateOf?.(k);
+      if (!st || st.phase === 'run' || (st.phase === 'ok' && !runs.length)) continue;
+      if (!runs.length || (v !== verb && v !== 'delete') || runsTargets.get(k) !== selSig) {
+        af.clear(k);
+        runsTargets.delete(k);
+      }
+    }
+  }
+  function parseFailedRun(ids, text) {
+    const s = String(text || '');
+    return ids.find((id) => s.includes(id)) || null;
+  }
+  // Sends POST control {action: bench, args} through ACT_FEEDBACK so progress, errors and host results appear at the button (or toast when the view changes).
+  function send(key, args, done, then, no, more, fb) {
     if (B.busy) { say(key, 'Wait for the answer to the last action.', 'warn'); return; }
-    const repo = B.repo;
-    B.busy = true; say(key, sending || 'Sending…', 'quiet', repo, { ...more, out: true });
-    B.ctx.post('control', { action: 'bench', args, repo }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`]),
-      (e) => [false, 'the build machine did not answer', e?.localError]).then(([ok, text, error]) => {
+    const repo = B.repo, af = window.ACT_FEEDBACK, opt = obj(fb) || {};
+    const fbKey = opt.key || `bench:${repo}:${key}`;
+    const ctrl = af ? af.start({
+      key: fbKey, focus: opt.focus || key, btn: opt.btn, repo, page: 'Benchmarks', dest: 'benchmarks', sub: '',
+      retry: Boolean(opt.retry), running: opt.running || 'Working', done: opt.done || 'Done',
+      items: opt.items, itemNoun: opt.itemNoun || ['run', 'runs'], itemWords: opt.itemWords, rowWords: opt.rowWords,
+      hasRows: Boolean(opt.hasRows), realCountOnly: Boolean(opt.realCountOnly), readItem: opt.readItem,
+      onDraw: () => draw(), onRetry: opt.onRetry || (() => send(key, args, done, then, no, more, { ...opt, retry: true })),
+    }) : null;
+    if (af && !ctrl) return;
+    B.busy = true; B.said.delete(saidKey(key, repo));
+    if (!ctrl) say(key, typeof fb === 'string' ? fb : 'Sending…', 'quiet', repo, { ...more, out: true });
+    else draw();
+    B.ctx.post('control', { action: 'bench', args, repo }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`, false]),
+      (e) => [false, 'the build machine did not answer', true, e?.localError]).then(([ok, text, lost, error]) => {
       B.busy = false;
-      if (ok && then && repo === B.repo) then(text);
-      if (!ok && no) no();
-      say(key, ok ? done(text) : error || `Not done: ${B.ctx.refusal(text)}`, ok ? 'ok' : 'bad', repo, more);
+      if (ok) {
+        const detail = done(text);
+        if (then && repo === B.repo) then(text);
+        if (ctrl) ctrl.ok({ count: opt.items?.length, note: detail });
+        else say(key, detail, 'ok', repo, more);
+        draw();
+      } else {
+        if (no) no();
+        const reason = error || B.ctx.refusal(text);
+        if (ctrl) {
+          if (lost) ctrl.lost({ msg: error || undefined });
+          else ctrl.fail({ reason, failedKey: typeof opt.failedKey === 'function' ? opt.failedKey(text) : opt.failedKey });
+        } else say(key, error || `Not done: ${reason}`, 'bad', repo, more);
+        draw();
+      }
     });
   }
   // A diff takes no part in B.busy. The pair keeps its own answer or refusal across project changes.
@@ -543,14 +595,15 @@
     if (!r.ok) throw new Error(B.ctx.refusal(text.trim() || `the build machine answered ${r.status}`));
     return text;
   }
-  // Stop the run: it names the run (`bench swe stop <id>`: a Stop that comes late never stops the run after it) and stays
-  // off until the build machine answers, once the run and its containers ended (swe_stop). The mockup's page has the
-  // button and no answer line, so the label stays; only a refusal is shown (refusedAt), by the page that has the button.
+  // Stop the run: it names the run (`bench swe stop <id>`: a Stop that comes late never stops the run after it) and uses ACT_FEEDBACK for progress, errors and host results.
   function stopRun(id, stopping) {
-    const key = `stop-${id}`, m = B.said.get(saidKey(key)), out = Boolean(m && m.out) || Boolean(stopping);
+    const key = `stop-${id}`, fbKey = `bench:${B.repo}:${key}`, focus = `bench-stop:${B.repo}:${id}`;
     const b = button('Stop the run', '', 'stop-run', `Stop the run ${id}`, () => send(key, ['stop', id], (t) => t.replace(/^conveyor: /, ''),
-      () => { readHist(true); const o = B.runs.get(`${B.repo}|${id}`); if (o) o.stamp = null; }, null, null, `Stopping run ${id}. Finished results are kept.`));
-    b.disabled = out;
+      () => { readHist(true); const o = B.runs.get(`${B.repo}|${id}`); if (o) o.stamp = null; }, null, null,
+      { key: fbKey, focus, btn: b, running: 'Stopping', done: 'Run stopped' }));
+    b.dataset.focus = focus;
+    b.disabled = Boolean(stopping) || Boolean(window.ACT_FEEDBACK?.isRunning?.(fbKey));
+    window.ACT_FEEDBACK?.apply?.(b, fbKey);
     return window.DASH_APP.update.adminOnly(b);
   }
   // Archive (Restore, for runs archived) and Delete of the runs given: `bench swe runs archive | restore | delete
@@ -569,9 +622,15 @@
     const stays = new Set(runs.flatMap((r) => Object.entries(obj(r.shared) || {}).filter(([, by]) => list(by).some((x) => !ids.includes(x))).map(([k]) => k)));
     const shared = stays.size, going = runs.filter(unended);
     const verb = back ? 'restore' : 'archive', word = back ? 'Restore' : 'Archive';
-    const arch = button(word, 'btn-quiet btn-sm', `${verb}-runs`, `${word} ${names}`, () => changeRuns(verb, ids));
+    const archFocus = `bench-runs-${verb}:${B.repo}`, delFocus = `bench-runs-delete:${B.repo}`;
+    const arch = button(word, 'btn-quiet btn-sm', `${verb}-runs`, `${word} ${names}`, () => changeRuns(verb, ids, { btn: arch, focus: archFocus }));
     const del = button('Delete', 'btn-quiet btn-sm', 'delete-runs', `Delete ${names}`, () => {});
-    B.ctx.twice(del, 'final', `Click again: delete ${names}${shared ? ` (${plural(shared, 'result')} another run shows ${shared === 1 ? 'stays' : 'stay'}; the rest goes)` : ''}`, () => changeRuns('delete', ids));
+    arch.dataset.focus = archFocus; del.dataset.focus = delFocus;
+    B.ctx.twice(del, 'final', `Click again: delete ${names}${shared ? ` (${plural(shared, 'result')} another run shows ${shared === 1 ? 'stays' : 'stay'}; the rest goes)` : ''}`, () => changeRuns('delete', ids, { btn: del, focus: delFocus }));
+    const af = window.ACT_FEEDBACK;
+    clearStaleRunsFb(runs);
+    af?.apply?.(arch, runsFbKey(verb));
+    af?.apply?.(del, runsFbKey('delete'));
     window.DASH_APP.update.adminOnly(arch);
     window.DASH_APP.update.adminOnly(del);
     if (!going.length) return [arch, del];
@@ -580,7 +639,16 @@
   }
   // A run's shared with the runs ids taken out of each result's list, and a result no run left shows too taken out.
   const unshared = (s, ids) => Object.fromEntries(Object.entries(obj(s) || {}).map(([k, by]) => [k, list(by).filter((x) => !ids.includes(x))]).filter(([, by]) => by.length));
-  function changeRuns(verb, ids) {
+  function changeRuns(verb, ids, opts = {}) {
+    const meta = RUNS_META[verb] || RUNS_META.archive, fbKey = runsFbKey(verb);
+    const readRunState = (id) => {
+      const r = allRuns().find((x) => x.id === id);
+      if (verb === 'delete') return !r && hist() ? { state: 'filed', ref: '' } : null;
+      if (!r) return null;
+      const ok = verb === 'archive' ? typeof r.archived === 'string' : typeof r.archived !== 'string';
+      return ok ? { state: 'filed', ref: '' } : null;
+    };
+    if (!B.busy && !window.ACT_FEEDBACK?.isRunning?.(fbKey) && !opts.retry) runsTargets.set(fbKey, ids.join(','));
     send(RUNS_SAID, ['runs', verb, ...ids], (t) => t.replace(/^conveyor: /, '').replace(/^./, (c) => c.toUpperCase()), () => {
       ids.forEach((id) => { const o = B.runs.get(`${B.repo}|${id}`); if (o) o.stamp = null; });
       B.sel = B.sel.filter((x) => !ids.includes(x));
@@ -594,6 +662,12 @@
         P.forget(B.diffs, P.goneKeys(gone, ids));
       }
       readHist(true);
+    }, null, null, {
+      key: fbKey, focus: opts.focus || `bench-runs-${verb}:${B.repo}`, btn: opts.btn, retry: Boolean(opts.retry),
+      running: meta.running, done: meta.done, itemNoun: ['run', 'runs'], itemWords: meta.itemWords, rowWords: meta.rowWords,
+      items: ids.slice(), hasRows: true, realCountOnly: true, readItem: readRunState,
+      failedKey: (text) => parseFailedRun(ids, text),
+      onRetry: (retryKeys) => { const next = retryKeys.length ? retryKeys : ids; changeRuns(verb, next, { ...opts, retry: true }); },
     });
   }
 
@@ -625,7 +699,7 @@
     said, graded, costOf, costSaid, costSum, apart, lossOf, testsOf, testsSaid, linesOf, isTest, isConveyor, colName, verOf, paint, h, chip, button, add,
     answers, verdict, box, grid, stat, note, sub, callout, dot, armSaid, table, fold, kv, bar, ciBar, svg, say, saidAt, refusedAt, go, openTask, live, readHist,
     readRun, hist, allRuns, runsOf, noRuns, armsOf, colsOf, keysOf, benchOf, setSize, reading, studyOf, armOf, figsOf, versionsOf, moved, send, ask,
-    stopRun, runActs, RUNS_SAID, stateOf, elapsed, weekPool, weekFrom, draw: () => draw() };
+    stopRun, runActs, RUNS_SAID, runsFbKey, activeRunsFb, clearStaleRunsFb, stateOf, elapsed, weekPool, weekFrom, draw: () => draw() };
   const P = {};
   ['bench-score', 'bench-versions', 'bench-run', 'bench-plan'].forEach((name) => Object.assign(P, window.DASH_APP.use(name, K)));
   function draw() {
@@ -648,6 +722,7 @@
     page.append(...contents);
     root.append(pages(), page);
     B.ctx.patch(el, [root]);
+    window.ACT_FEEDBACK?.sync?.(el);
     // A control that is off while an answer is out (Start, Check the arms first: K.B.busy) cannot take the focus: its key
     // is kept until the answer's draw turns it on again.
     const keep = B.keep || a;

@@ -96,7 +96,7 @@
 
   function handlePasteEvent(ctx, ev) {
     const ui = window.DASH_TERM_UI;
-    if (ui.isInputBlocked(ctx) || isFindBarTarget(ctx, ev.target) || ui.isChatTarget(ev.target)) return;
+    if (ui.isInputBlocked(ctx) || isFindBarTarget(ctx, ev.target) || ui.isChatTarget(ev.target) || (ui.isBrowserTarget && ui.isBrowserTarget(ev.target))) return;
     const entry = ui.activeEntryOf(ctx.state);
     const session = ui.activeSessionOf(ctx.state);
     if (!session || !ui.isEntryConnected(entry) || !entry.adapter) return;
@@ -265,7 +265,7 @@
     const ui = window.DASH_TERM_UI;
     const action = pasteShortcutAction(ev, window.DASH_TERM_FIND.isMacPlatform(window));
     if (!action) return true;
-    if (ui.isEditableOutsidePanes(ctx, ev.target) || isFindBarTarget(ctx, ev.target)) return false;
+    if (ui.isEditableOutsidePanes(ctx, ev.target) || isFindBarTarget(ctx, ev.target) || (ui.isBrowserTarget && ui.isBrowserTarget(ev.target))) return false;
     if (ui.isInputBlocked(ctx)) {
       if (typeof ev.preventDefault === 'function') ev.preventDefault();
       return false;

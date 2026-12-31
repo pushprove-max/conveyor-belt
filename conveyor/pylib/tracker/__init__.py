@@ -148,6 +148,68 @@ def _build_linear_tracker(
         raise TrackerError(str(err)) from None
 
 
+def _resolve_jira_config(out: dict[str, Any]) -> None:
+    from .base import TrackerError
+    from .jira import (
+        parse_jira_endpoint,
+        resolve_state_map,
+        validate_forge_mode,
+        validate_opt_text,
+        validate_project_key,
+        validate_queue_filter,
+    )
+
+    raw_host = out.get("host")
+    if raw_host is not None and not isinstance(raw_host, str):
+        raise TrackerError(f"invalid tracker.host {raw_host!r}: expected a hostname or URL string")
+    try:
+        display_host, base_url, _is_cloud = parse_jira_endpoint(raw_host)
+        out["host"] = base_url if base_url.startswith("http://") else display_host
+        out["project"] = validate_project_key(out.get("project"))
+        if "queueFilter" in out:
+            _kind, clean_qf = validate_queue_filter(out.get("queueFilter"))
+            if clean_qf is None:
+                out.pop("queueFilter", None)
+            else:
+                out["queueFilter"] = clean_qf
+        if "authRef" in out:
+            out["authRef"] = validate_opt_text(out.get("authRef"), "tracker.authRef")
+        if "stateMap" in out:
+            out["stateMap"] = resolve_state_map(out.get("stateMap"))
+        if "forge" in out:
+            out["forge"] = validate_forge_mode(out.get("forge"))
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+
+
+def _build_jira_tracker(
+    cfg: Mapping[str, Any],
+    pack: Mapping[str, Any],
+    config: Mapping[str, Any] | None,
+    env: Mapping[str, str] | None,
+) -> TrackerBase:
+    from .base import TrackerError
+    from .jira import JiraTracker
+
+    raw_owners = pack.get("owners") if config is None else config.get("owners")
+    owners = [x for x in raw_owners if isinstance(x, str)] if isinstance(raw_owners, list) else None
+    try:
+        return JiraTracker(
+            host=cfg.get("host"),
+            project=cfg.get("project"),
+            queue_filter=cfg.get("queueFilter"),
+            remote=cfg.get("remote", "origin"),
+            state_map=cfg.get("stateMap"),
+            forge_mode=cfg.get("forge"),
+            auth_ref=cfg.get("authRef"),
+            owners=owners,
+            repo_root=cfg.get("repoRoot"),
+            env=env,
+        )
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+
+
 def _resolve_with_pack(
     config: Mapping[str, Any] | None = None,
     *,
@@ -181,6 +243,8 @@ def _resolve_with_pack(
         _resolve_azdo_config(out)
     elif tracker_type == "linear":
         _resolve_linear_config(out)
+    elif tracker_type == "jira":
+        _resolve_jira_config(out)
     elif tracker_type == "local":
         from .local import (
             DEFAULT_REPO_PATH,
@@ -283,6 +347,8 @@ def get_tracker(
             raise TrackerError(str(err)) from None
     if tracker_type == "linear":
         return _build_linear_tracker(cfg, pack, config, env)
+    if tracker_type == "jira":
+        return _build_jira_tracker(cfg, pack, config, env)
     if tracker_type == "local":
         from .local import LocalTracker
 

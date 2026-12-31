@@ -106,8 +106,8 @@ if remote_url:
     cfg = apply_remote_defaults(cfg, parsed_remote)
 
 orig_forge = cfg.get("forge", "auto")
-linear_remote_url = remote_url if (ttype == "linear" and remote_url and orig_forge != "none") else None
-if linear_remote_url is not None:
+paired_remote_url = remote_url if (ttype in ("linear", "jira") and remote_url and orig_forge != "none") else None
+if paired_remote_url is not None:
     cfg["forge"] = "none"
 
 secret = None
@@ -147,6 +147,12 @@ if isinstance(draft_auth, dict):
         secret = tok
     elif method != "cli":
         fail_auth("no credentials configured")
+    if ttype == "jira" and secret is not None:
+        jira_user = draft_auth.get("user")
+        if jira_user:
+            env["JIRA_EMAIL"] = jira_user
+        else:
+            env.pop("JIRA_EMAIL", None)
 
 tmpdir = tempfile.mkdtemp(prefix="conveyor-proj-test-")
 try:
@@ -200,9 +206,9 @@ if run.returncode != 2 and stdout.strip():
             parsed.setdefault("type", ttype)
             parsed.setdefault("host", cfg.get("host") or "github.com")
             parsed.setdefault("repo", cfg.get("repo"))
-        if linear_remote_url is not None:
+        if paired_remote_url is not None:
             from pylib.tracker.linear_config import forge_pairing_check
-            forge_check = forge_pairing_check(orig_forge, "origin", remote_url=linear_remote_url)
+            forge_check = forge_pairing_check(orig_forge, "origin", remote_url=paired_remote_url)
             checks = [forge_check if isinstance(item, dict) and item.get("name") == "forge" else item for item in checks]
         checks = augment_tracker_checks(ttype, cfg, parsed.get("visibility"), checks)
         parsed["checks"] = checks
@@ -391,6 +397,8 @@ def _validate_auth_ref_fields(raw, tauth):
     for field in ('host', 'org'):
         if field in raw and raw[field] not in (None, ''):
             clean[field] = tauth._validate_opt_coord(raw[field], f'answers.authRef.{field}')
+    if 'user' in raw and raw['user'] not in (None, ''):
+        clean['user'] = tauth._validate_user_email(raw['user'], 'answers.authRef.user')
     if method == 'env':
         if 'envVar' not in raw:
             return None, "answers.authRef.method 'env' requires envVar"

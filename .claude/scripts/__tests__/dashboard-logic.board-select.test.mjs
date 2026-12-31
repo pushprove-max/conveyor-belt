@@ -163,6 +163,7 @@ test('run with ACT_FEEDBACK tracks live outcomes, decorates rows, keeps skip rea
   const ctx = { window: win, document: { documentElement: { dataset: {} }, addEventListener() {}, createElement: mkEl, querySelectorAll: () => [] } };
   win.DASH_APP.use = (n, c) => parts[n](c);
   vm.runInNewContext(read('act-feedback-rules.js'), ctx);
+  vm.runInNewContext(read('act-feedback-dom.js'), ctx);
   vm.runInNewContext(read('act-feedback.js'), ctx);
   vm.runInNewContext(read('verify-ui.js'), ctx);
   vm.runInNewContext(read('board-followups.js'), ctx);

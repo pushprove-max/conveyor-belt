@@ -815,12 +815,14 @@ record) and its key, each limit as a number with its unit, the one place that re
 text says "for example" or "A or B". A fix issue with neither `## Cause` nor `## Design` is refused for `## Cause`
 first.
 
-A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
-`docs/`, `README`, `.md`, `brief`, `guide` or `help text`, and has a word such as `no`, `never`, `only`, `every`,
+A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc outside quoted
+example text, such as `docs/`, `README`, `.md`, `brief`, `guide` or `help text`, has a verb such as `say`, `state`,
+`tell`, `describe`, `explain`, `document` or `give the rule`, and has a word such as `no`, `never`, `only`, `every`,
 `all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
 the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, `check-issue` and the
-filing hook name the `## Done when` line that needs it. The filing command does not run. A line with such a word and no doc, such as "no
-card starts while paused", is a test of behavior and needs no `Exceptions:` line.
+filing hook name the `## Done when` line that needs it. The filing command does not run. A path in single backticks (such as `docs/board.md`) still counts as a doc, while
+double-quoted text, single-quoted text and multi-word backtick spans do not. A line with such a word and no doc, such as
+"no card starts while paused", is a test of behavior and needs no `Exceptions:` line.
 
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
@@ -867,6 +869,10 @@ these forms:
 - `- <data name>: written by part <k>`, only in `parts <parent> --new` and `planissues`. The number is that of another
   part of the same command.
 - `- none: this part draws no data`, as the only bullet.
+
+A data name may hold a colon inside single backticks (for example `DECLINED:`). A writer may be in backticks,
+and a bullet may name more than one writer separated by commas or `and` (including `, and`); each writer is checked
+with the rules above.
 
 If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
 form, or a file or function that the checkout does not have, is refused, and the reason names the bullet; for a

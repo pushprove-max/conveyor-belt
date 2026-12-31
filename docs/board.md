@@ -342,8 +342,9 @@ shows the host name, **remote** or **local**.
 - A plain click on an `https:` link opens it in the panel when the site allows framing, inside a frame that blocks it
   from replacing the Board page. As a link comes into view in Chat or in the terminal, the Board
   server checks that site once with no cookies or login, a 4 s limit, and public addresses only (also after redirects).
-  Your browser keeps the answer for that site for 7 days. An `http:` link, a site that refuses framing, or a site with
-  no answer yet opens in a new tab with `noopener noreferrer` on the first tap, with no panel and no message.
+  Your browser keeps the answer for that site for 7 days. On a local session, an `http:` or `localhost` link opens in
+  the Virtual Browser. On a remote `host-` session, or for an `https:` site that refuses framing or has no answer yet,
+  the link opens in a new tab with `noopener noreferrer` on the first tap, with no panel and no message.
   `Ctrl`-click, `Cmd`-click, middle-click and long press keep the browser's normal link actions. Both OSC 8 and
   plain-text `file://` links open the file from that session's machine in the panel through the Board when the host is
   empty, `localhost`, or the session's host name. Click any letter of a link, even in older messages
@@ -352,6 +353,56 @@ shows the host name, **remote** or **local**.
   while the program redraws it. Drag off the link to select text in tmux. To select
   text in the browser, hold `Shift` on Linux or Windows, or `Option` on macOS. The terminal ignores links with
   `javascript:`, `data:` or other schemes.
+
+### Virtual Browser and Snap & Annotate
+
+Each terminal session can open a live **Virtual Browser** dock next to Terminal or Chat (or full-pane in **Split**
+mode and narrow windows). On a remote `host-` build-host session, Chromium runs on that build host over an isolated
+`ssh -T` relay that never shares the terminal poll connection and never falls back to a local browser. If the relay
+drops or the Board restarts, the relay reconnects without closing remote Chromium.
+
+- **Browser / Hide / Maximize / ← Terminal:** Toggle the per-terminal browser dock without stealing focus from your
+  terminal or chat input. On wide desktop windows, drag the divider to resize the dock. In **Split** mode or narrow
+  windows, select **← Terminal** to return to the terminal pane. Hiding the browser or switching to another terminal tab
+  pauses the live JPEG screencast.
+- **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
+  address, including `localhost` and private network addresses. Loopback addresses show a **LOCAL** pill on local
+  sessions and an **SSH · LOCAL** pill on remote build-host sessions. The tab strip follows `window.open()` popup
+  windows (such as OAuth sign-in) and returns to the opener tab when the popup closes. Select **+** to open a tab or
+  **×** to close one.
+- **Links and polite auto-open:** On a local session, `http:` and `localhost` links clicked in Terminal or Chat open in
+  the Virtual Browser. Board pages and session files continue to open in the page panel. On a wide single-pane desktop
+  window, the dock opens once automatically when the agent navigates for the first time and you have been idle, without
+  stealing focus. When auto-open is off or the window is narrow or split, the **Browser** button shows a dot badge
+  instead.
+- **Remote errors:** If the remote Conveyor engine lacks `browserd.py` relay support, Python 3.9+ is missing, or
+  Chromium is not installed on the build host, the dock shows one inline banner explaining what is missing instead of
+  starting a local browser. The remote terminal continues to open normally when browser reservation fails.
+- **Input and native controls:** Click, scroll, type, copy, or paste directly inside the live view at any time with no
+  takeover lock. On macOS, `Cmd` maps to `Ctrl` for shortcuts inside the page. `Escape` goes to the page; press `F6`
+  or `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show
+  an inline bar with **Cancel** and **OK**. Main-frame HTTP 401 sign-in challenges show an inline bar with **Cancel**
+  and **Sign in**. Native `<select>`, date, time, and color inputs open a native picker overlay at the clicked field.
+- **Menu (`⋯`):** Shows the session's `Profile` slot, the **Open automatically** toggle, **Clear browsing data**,
+  **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
+- **Snap & Annotate:** Select **Snap** to capture the current page as a PNG and upload it with
+  `POST /api/terms/<id>/upload`. Select **Annotate** to freeze the frame and draw with **Box**, **Arrow**, **Pen**, or
+  numbered **Pin** markers with editable notes. Pick a color swatch, or use **Undo**, **Clear**, and **Cancel**. Select
+  **Attach to Chat** to add the screenshot thumbnail, page URL, and pin notes to the Chat draft without sending it, or
+  **Insert in Terminal** to insert the saved file path.
+- **Mobile and tablet controls:** On phones and narrow windows, the mobile header switcher shows **Term | Chat | Browser**
+  (**Term | Browser** on plain shells) without closing the terminal connection. Touch tap, swipe scroll with momentum,
+  and local two-finger pinch zoom work on the canvas without resizing the desktop page. Use the **Fit** / **Responsive**
+  pill (also in **⋯**) to switch between scaled view and mobile reflow; phones and slow connections automatically request
+  lower JPEG quality and smaller frames. The bottom bar offers **Keyboard** (opens the soft keyboard and IME input without
+  resizing the remote page), **Snap**, **Annotate**, **Paste**, and **Downloads**. When an agent opens a page while the
+  browser is hidden on a phone, narrow window, or split pane, a chip shows **Agent opened** with **Open Browser**.
+- **Downloads and file uploads:** Completed downloads appear in the **Downloads** drawer with **Save to device**
+  (streams binary files as attachments through `GET /api/terms/<id>/browser/download/<dlId>` on local and remote SSH
+  sessions) and **Copy host path**. When a page opens an `<input type="file">` chooser, an inline bar shows
+  **Upload file to page** to pick local files, upload them with `POST /api/terms/<id>/upload`, and pass them to the
+  page.
+
 - Standard editing chords work inside the terminal: `Shift+Enter` (legacy, `modifyOtherKeys`, or Kitty encoding),
   `Ctrl+Enter` (`CSI 13;5u`), `Ctrl+Shift+C` (copy selection), and `Shift+Insert` (paste). On macOS, `Cmd+Backspace`
   deletes to the start of the line, `Cmd+Delete` deletes to the end, `Cmd+Left` and `Cmd+Right` jump to the line
@@ -445,14 +496,20 @@ shows the host name, **remote** or **local**.
   and wide formulas scroll sideways inside their own box. While the agent still writes a message, unclosed fences and
   formulas stay as text. Tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
-  count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
-  and any pictures returned by a tool call (marked with a small picture icon on the step line). Every CLI uses the same
+  count, start time, and elapsed time at the right. Select it to open slim step lines with descriptions, diffs, failures,
+  outputs, time (with no date inside an open run), and any pictures returned by a tool call (marked with a small picture
+  icon on the step line). Each user message and each answer shows its date and time below it in muted text on its side.
+  Hover over any time to see the full date and time with seconds. Times use the device's time zone and 12 or 24 hour
+  format, and dates from another year include the year. Hook lines, question folds, and other machine lines show their
+  time at the right end. Events without a timestamp show no time. Waiting messages show the time you sent them until
+  the transcript replaces them. Every CLI uses the same
   step kinds (`run`, `read`, `edit`, `search`, `agent`, `other`) and labels (`Read <file>`, `Wrote <file>`,
   `Edited <file>`, `Searched <text>`, `Started agent <name>`, `Updated the steps`, or a command's description or first
   line). A Codex `exec` call counts as a command: a single plain-text `tools.exec_command` uses that command as its
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
-  result folds in; once its turn ends, it never keeps turning. A step with no output (or only `OK` in Antigravity)
+  result folds in; once its turn ends, it never keeps turning. While a run goes on, the run line shows its start time
+  and the time so far. A step with no output (or only `OK` in Antigravity)
   shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
   records show no row. A finished background command updates the step that started it with its output, time, and exit
   code and adds no line of its own; exit code 143 or 137 after a stop shows as `stopped`. When the starting step is not
@@ -702,6 +759,36 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 `termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
 `termaid` or `uvx`.
 
+### Composer pickers, Quick Commands, Session History and CLI handoff
+
+In `/terminal`, the Chat composer, session rail, and pane menus add cross-CLI authoring and recovery tools for local
+sessions. Remote `host-` sessions do not support `@`/`/` suggestions or **Continue in…** handoff; when selected, the
+UI disables handoff or displays the refusal text inline.
+
+- **@ Files and / Skills:** Type `@` or select **@ Files** to search tracked workspace files through
+  `GET /api/terms/<id>/suggest?kind=file&q=`. Selecting a match inserts a backticked repo-relative path without
+  sending the message. Type `/` or select **/ Skills** to search discovered commands and skills through
+  `GET /api/terms/<id>/suggest?kind=command&q=`. Verified native entries insert their `/cmd` or `$skill` trigger;
+  unverified entries insert plain prose text instead, without sending synthetic `Escape` keys. Use `ArrowUp`,
+  `ArrowDown`, `Enter`, `Tab`, and `Escape` to move through and close the picker.
+- **Quick Commands:** Select **Quick Commands** to open a popover on desktop or a bottom sheet above the keyboard on
+  narrow phones (390 px). Commands sync per user through `GET` and `PUT /api/terms/commands`, split into **Global**
+  and **Project** lists. Select **Insert** to add the text to the composer without sending. Select **Run** to send
+  it immediately without overwriting your unsent draft. **Run** is disabled while a turn is active or the terminal is
+  locked. Select **Manage** to add, edit, or delete commands inline.
+- **Session History:** Select **Session History** in the rail footer to search past Claude, Codex, OpenCode, and
+  Antigravity sessions through `GET /api/terms/history/search`. Admins and single-owner local users can switch between
+  **Managed** and **All repo**; non-admin multi-user members see only **Managed**. Each result shows a CLI and lane
+  chip, timestamp, title, matching snippet, and the actions valid for that session: **Open live**, **Resume**
+  (`POST /api/terms/history/<ref>/resume`), **Start fresh with context**, or **Copy prompt**. When a recorded folder
+  no longer exists, **Resume** is omitted and the missing path is shown.
+- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾** to hand
+  off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
+  editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
+  file count, and warnings (for example, when Research startup moves to a newer `main`). **Open in …** refuses while
+  the source turn is running or when the Fast lane already has an active writer. After launch, the brief is staged in
+  the target composer without pressing Enter; if staging fails, a notice explains why.
+
 ### Terminal browser
 
 Each `/terminal` session (local shells, Foremen, Fast lanes, Research lanes, and remote SSH shells) reserves its own
@@ -763,8 +850,9 @@ conveyor.sh board
 
 It installs the Board from the release of Conveyor that setup installed, with the virtualenv that setup filled. It
 asks for no password, because **No login on this device** (below) lets you in from this machine. To log in from other
-devices, click **Account** in the top strip and add an admin with **Add user** in **Account & Security**. The new user
-sets their password from a one-time link. **Account & Security** lists your trusted devices. Each device shows its
+devices, click **Account** in the top strip and add an admin with **Add user** in **Account & Security**. The new user sets their password from a one-time link. Each action button in **Account & Security** shows its progress
+and result in place. On a failure, the dialog stays open, keeps your typed text, and shows the reason beside the
+button. **Account & Security** lists your trusted devices. Each device shows its
 name and its id, so two devices with the same name do not look the same. A device with no name shows only its id. The
 device you use now has the **This device** mark, so you do not revoke it by mistake. Text in backticks in a device
 name shows as code, as on the Board. If another user logs in in a different tab, Account refuses any change for
@@ -1221,8 +1309,9 @@ controls to read about the steps, the count and the pause buttons.
   example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
   inspector shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
   step**.
-- **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
-  at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
+- **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**, **Model prices** and
+  **Schedules**, one at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects),
+  [Rules presets](#rules-presets), [Schedules & Automations](#schedules--automations)).
   **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
   The model chip takes the color of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
@@ -1287,6 +1376,9 @@ Keys on the page:
     disabled.
   - Members can open both tabs, filter versions, and read scope, drift, and release notes. Mutating buttons are
     hidden, and the modal shows an **Admin only** chip.
+  - Each update button shows a ring and its action word while the request runs, and turns green with the result on
+    success. When the modal closes after an action succeeds, the result and any queued or server reply show in a toast.
+    On failure, the modal stays open with your entered text and shows the reason beside the button so you can retry.
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys, including the Plan shortcuts. `Esc` closes it, and the focus goes back to where it was.
 - On **Plan** (**2. Decisions**), `Alt+1` to `Alt+8` pick an option, and `ArrowLeft` and `ArrowRight` step to the previous or next decision.
@@ -1423,13 +1515,15 @@ The Board converts update windows, quiet hours and batch push times to UTC when 
 These schedules keep the same UTC times when daylight saving time starts or ends. Their local times can change.
 
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
-once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
-**Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
-open, a change in one tab does not undo a choice that you made in the other.
+once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. **Time** shows a ring while it saves
+to the Board's host and a check once saved. When the Board cannot send a **Time** change to its machine, it shows the
+reason and sends it again the next time you open the Board in this browser. With two Board tabs open, a change in one tab
+does not undo a choice that you made in the other.
 
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
-If the save fails, the Board shows the error and selects the previous choice again.
+It shows a ring while it saves and a check once saved. If the save fails, the Board shows the reason beside the control
+and selects the previous choice again.
 
 Preferences also has **Notifications**. It is off by default and saved in this browser. Turn on **Browser notifications**
 to get alerts across all tabs, including when the Board tab is in the background:
@@ -1443,7 +1537,9 @@ to get alerts across all tabs, including when the Board tab is in the background
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
   browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
-- **Test alert**: sends one sample alert so you can check your browser settings and sound. On a device with a push subscription, it also sends a push through Apple's push service and shows the service's answer.
+- **Test alert**: sends one sample alert so you can check your browser settings and sound. The button shows **Sending**
+  and then **Sent**, or **Try again** with the reason if it fails. On a device with a push subscription, it also sends
+  a push through Apple's push service and shows the service's answer.
 
 If more than five alerts arrive in one Board update, the fifth says how many more there are.
 
@@ -1653,15 +1749,14 @@ Board shortcuts. A badge on a destination counts what to look at there:
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
 Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
-**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has six views: **All
-projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model Prices**. Its **Lanes** view
+**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has seven views: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**,
+**Model Prices** and **Schedules**. Its **Lanes** view
 says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
 panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
 panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
-own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
-[Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
+own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
 view of the edits shows Test edits by cards, Removed by Optimize, Historical Deleted and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
@@ -1706,7 +1801,7 @@ On the right of the strip:
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
   authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)**, **No login on this
-  device**, and **Remote access**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
+  device**, **Remote access**, and **Connectors**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
   **Add user** and under its user until the user sets a password with it, a newer link for that user replaces it, or
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
@@ -1729,7 +1824,35 @@ On the right of the strip:
   **New code**, and **Cancel**), Home Screen steps for iPhone and iPad, and a security note that states whether the
   paired device gets terminal access. On this device with no users yet, pairing creates the first admin account inline;
   with multiple users, **Pair as** picks the account; accounts with MFA ask for an authenticator or recovery code before
-  showing the QR. The trusted devices list lets an admin revoke paired devices.
+  showing the QR. The trusted devices list lets an admin revoke paired devices. **Voice** configures voice dictation
+  for Plan briefs, GitHub issue notes, plan revisions, mockup notes, `/terminal` Chat, Needs You `Custom…` answers, and
+  diff or screenshot notes. Any signed-in user can open **Voice** and test the microphone; only an admin can change
+  host settings and click **Save settings**. Choose one of three explicit modes: **Browser (Instant)** uses the
+  browser's `SpeechRecognition` API directly with no host install; **Local Host Whisper** captures audio in the browser,
+  encodes a 16 kHz mono WAV clip in memory (no `ffmpeg` needed), and posts it to this Board host's configured
+  `whisper-cli`, `mlx_whisper`, or `faster-whisper` command; **OpenAI Endpoint** encodes the same WAV clip in memory
+  and sends it through this Board host to the configured HTTPS endpoint (loopback HTTP is allowed). Conveyor never
+  falls back silently from one mode to another. A saved API key stays masked; leave the key box blank to keep it, or
+  click **Clear saved key** and save to remove it. On every supported text field, tap the microphone button to start
+  and tap **Stop** to finish, or hold for at least 350 ms to talk after permission is granted. The recording bar shows
+  live audio levels, the elapsed time against the 2-minute limit, **Insert text**, **Cancel**, and **Retry** (which
+  resends the same in-memory clip after a transient error). **Insert text** places editable text at the saved cursor
+  position, dispatches an `input` event so drafts stay in sync, and never sends the message for you. **Connectors**
+  manages outbound-only two-way chat links for **Telegram**, **Slack**, **Discord**, and macOS **iMessage**. Only an
+  admin or this device sees the tab. The Board fetches `GET /api/connectors` when the tab opens. Each provider opens no
+  inbound ports. Select a provider button in the header to view its transport health, status chip (`Off`, `Connecting`,
+  `Pairing`, `Connected`, `Needs wsproto`, `Needs FDA`, `Needs Automation`, `Unavailable`, or `Needs attention`),
+  credentials, paired account, and four permission switches. Saved secrets stay masked and never fill the input box.
+  Leave a secret box blank to keep the saved value, or click **Clear** and **Save settings** to remove it. Click
+  **Generate pairing code** for a 10-minute `/pair` code with a copy button and countdown. Click **Test** to check
+  credentials and send a test message when paired. Click **Revoke** twice to unpair an account and clear pending
+  tokens. Turn each of the four capability switches on or off by itself: **Rich notifications & screenshots** (off
+  sends a minimized link only), **Answer Needs You decisions** (single-use expiring tokens bound to `askedAt` and the
+  paired owner ID), **Belt & Foreman commands** (`status`, `pause`, `resume`, `push`, `file`, `tell foreman`), and
+  **Direct 2-tap approvals** (patch-hash bound approval with a second confirm tap). If `wsproto` is missing for
+  **Slack** or **Discord**, the card tells you to run `/conveyor-belt:setup`. If macOS **Full Disk Access** or
+  Messages **Automation** is missing for **iMessage**, the card lists the System Settings path to grant it. On Linux,
+  the **iMessage** card notes that macOS is required.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
@@ -1929,6 +2052,7 @@ After you archive a plan, or delete a plan from its card, you have 5 seconds to 
 In **Trash**, click **Restore** to return the plan to its previous list.
 **Delete forever** opens a dialog that shows the plan name. If you confirm, the Board permanently deletes the plan, its saved drafts and its screenshots.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
+Saved-plan buttons (**Rename**, **Duplicate**, **Move to…**, **Archive**, **Unarchive**, **Delete**, **Restore**, **Delete forever**, **Empty Trash**, **Edit limit**, and **Save draft**) show a ring and their action word while the request runs. When a dialog closes or a row leaves on success, the result, **Undo** (for **Archive** and **Delete**), and any server reply stay in the toast. On failure, the dialog stays open with your entered values and shows the reason beside the button.
 
 Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
 When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
@@ -2554,13 +2678,26 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   `before/` and `after/` with the same name. The Board shows each pair as one item with its name, Before first.
   When the two images are the same, the item shows "No visible change". On the
   [Control Tower v2 page](#control-tower-v2), click **Compare** or one of the two images to open the pair in
-  a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
-  change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
+  a large view. Switch between **Side by side**, **Curtain**, and **Opacity**. **Curtain** places the After image over
+  the Before image and uses the slider to control how much of each shows. **Opacity** blends the After image over the
+  Before image from 0% to 100%. When the two images have different dimensions, the Board disables **Opacity** and
+  shows both sizes in a note. Use **Pan**, **Pin**, or **Box** to view or mark screenshots. **Pan** is the default and
+  keeps native scrolling and pinch zoom active. **Pin** disables touch panning on the image so you can tap to place a
+  numbered pin. **Box** disables touch panning so you can drag with a mouse or pen, or tap two opposite corners on
+  touch screens. A dashed preview shows the box while you draw, and **Cancel** drops the first corner. Drag any 44px
+  corner handle to resize a box. Focus a pin or box and press the arrow keys to move it (hold **Shift** for larger
+  steps), or press **Delete** to remove it. Press **Escape** to cancel an unfinished mark, then to clear selection,
+  and again to close the dialog. Coordinates save on a 0 to 10000 scale inside the drawn image, excluding letterbox
+  space. Screenshot notes share **Review Notes** with diff notes for the same project, card, and patch, and stay in
+  place across refreshes. Remove marks from the tray or send diff and screenshot notes together with
+  **Request changes · Retry**. Marked images stay private on the build host and are copied to
+  `.shots.d/feedback/` for the next build session. Click **Done** to close the view. The view closes
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
-  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The
-  images stay on the machines of the Board and Conveyor. When `review.screenshots` sets a `command`, Conveyor runs it to
-  take screenshots (and with `before: true`, runs it on the base commit for Before images); without a `command`,
-  Conveyor only keeps screenshots written by the project's own run, so a project without them shows none.
+  it to open it in a large view with the issue, the project, the annotation tools, and the file name. Click **Done**
+  to close the view. The images stay on the machines of the Board and Conveyor. When `review.screenshots` sets a
+  `command`, Conveyor runs it to take screenshots (and with `before: true`, runs it on the base commit for Before
+  images); without a `command`, Conveyor only keeps screenshots written by the project's own run, so a project
+  without them shows none.
 - **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
   where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
   For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
@@ -3158,8 +3295,8 @@ and closes the form. Check the issue list before you file it again.
 Until you set up the project, the Rules tab opens on **Setup Wizard**
 ([Set up a new repository](#set-up-a-new-repository)).
 
-The tabs at the top open **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**
-and **Model Prices**. Admins can open **+ Add project** to start the project wizard.
+The tabs at the top open **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**,
+**Model Prices** and **Schedules**. Admins can open **+ Add project** to start the project wizard.
 The tabs show the daily dollar limit, the rules that differ from the preset, the cards at once, the presets,
 the rules to review and the models with no price. The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
@@ -3951,6 +4088,30 @@ no row in the editor. A line names them, and a save keeps them as they are.
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets. When you have no saved presets yet, a line above
 the list says "No saved presets yet."
+
+### Schedules & Automations
+
+Open **Schedules** in the **Rules** tab (`?tab=rules&view=automations`) to manage gate-checked scheduled automations
+for the active project. Each schedule runs a shell **Gate command** in a detached worktree of `HEAD` before any model
+call. Exit `0` runs the read-only investigation and passes the gate output as evidence. Exit `1` skips the run at `$0`. Any
+other exit code marks the run as **Gate failed · $0**.
+
+The list on the left shows each schedule's name, cadence, CLI and model, output action (**Findings → Plan** or **File
+1 held issue**), and last status chip (**Findings**, **Skipped · $0.00**, or **Gate failed · $0.00**). On narrow
+screens (`700px` and below), the list and detail pane stack in one column.
+
+Select a schedule to inspect its settings and run history:
+
+- Admins can click **New schedule** to create one, edit cadence (`daily` or `weekly`), time, timezone, CLI, model,
+  effort, daily budget, gate preset or custom **Gate command**, prompt, and **Output action** (**Findings report
+  (Open in Plan)** or **File 1 held issue**), then click **Save**.
+- Admins can click **Run now** to run the gate and schedule immediately, **Pause** or **Resume** to toggle scheduled
+  runs, and **Delete** twice to confirm deletion of the schedule and its history.
+- Run history shows each run's status chip, cost, duration, trigger, short commit SHA, and findings summary or error.
+  Completed findings runs show **Open findings in Plan**, which opens the Plan tab with the report prefilled in the
+  brief composer and files no issue.
+- Non-admin viewers see read-only schedules, gate commands, and run findings. The Board hides **New schedule**,
+  **Save**, **Run now**, **Pause**, **Resume**, and **Delete**.
 
 ## Queued cards with no GitHub issue
 
@@ -4755,10 +4916,9 @@ When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **
 Conveyor records the Test step as skipped and gives the reason. It skips the push checks at landing and
 the release suite. Git still runs the project's pre-push hook at the push.
 
-The Tests tab splits into seven views in its ribbon:
+The Tests tab splits into six views in its ribbon:
 
 - **File Explorer**: the figures and the table of active tracked test files.
-- **Commit Patterns**: the Commit patterns box.
 - **Diff Scan**: the [Diff Scan](#diff-scan) panel.
 - **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
 - The view of the edits: Test edits by cards, Removed by Optimize, Historical Deleted, and Recent actions.
@@ -4864,9 +5024,8 @@ with all the cards in it, and compares the CPU seconds saved with the sum of `SA
 The times after show once a full-suite run tests a commit that contains all the landed cards. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
-**Commit Patterns** finds bugs that come back in your git history and proposes cards to stop them.
-The heading shows the saved commit and how many commits came after it. If your project has a Release Tier,
-its chip shows the file count and the date of the last whole run.
+**Commit Patterns** sits inside **Self-heals › Code Audits** (`audit=patterns`, and legacy `?tab=tests&view=patterns` redirects there). It finds bugs that come back in your git history and proposes cards to stop them.
+The heading shows the saved commit and how many commits came after it.
 Four tiles sit above the scan controls. **Pending Review** opens **Proposals** and shows how many cards you can file,
 how many are P0 or P1 and how many tiers have cards. **Self-Heal Triage** shows how many entries you can promote
 or drop, or the number of clusters. **Landed Impact** shows how many measured patterns recur less often. Click
@@ -5640,9 +5799,11 @@ place of that row. The **This page answers** banner gives the question for each 
 answer and the reason. On a phone, the four figures fill two rows and the task facts stack in one column. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or
 deleted, or a button of the Board changes something, it shows them again at once. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
-a member. The answer to **Archive**, **Restore** and **Delete** shows in the run history, and stays there until you
-click again. A refusal of **Start the run** or **Check the arms first** shows under the two buttons. **Stop the run**
-shows no answer when it works, and shows a refusal beside the button.
+a member. Each action button (**Archive**, **Restore**, **Delete**, **Start the run**, **Check the arms first**,
+**Stop the run** and **Run this task again**) shows its progress, result and refusal at the button. A toast carries
+the result when the button leaves the screen or the view changes. **Archive**, **Restore** and **Delete** send one
+request and show an unnumbered ring until the run list confirms any run. If the request fails, each run shows its
+state and retry sends only the failed runs.
 
 The Board waits up to 60 seconds for the history or a run. If the read fails, the Board says why and keeps
 the last figures it read. Select **Try again** to repeat the read. If Conveyor cannot read the control
@@ -5886,7 +6047,7 @@ whose failure heals by itself. A card waits longer, a step runs again, or text i
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
-With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
 - Each view starts with its name, the project and the active count. The line below gives the expiry
   and when the Board read the list. Real bugs never expire. **What is a self-heal?** opens the guide.
@@ -5899,12 +6060,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Check Which Are Fixed** shows how many entries the check dropped, how many are still open and how many it marked fixed with no file change.
   **Fix Comments & Docs Pass** counts fixes that landed from either model. **Escalated larger** counts entries sent to the second model.
   **Judge rejected** counts entries the judge graded other than correct. The second model can fix an entry the judge rejected.
-  **Open results** takes you to **Tests** › **Commit Patterns** without starting a scan.
+  **Open results** takes you to **Self-heals** › **Code Audits** › **Commit Patterns** without starting a scan.
   **Audit patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
-  click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit
-  Patterns**), and its Commit patterns box shows the scan
+  click it, then click it again. **Self-heals** › **Code Audits** › **Commit Patterns** then opens for that project, and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
-  **Show**. When the build machine refuses the scan, the note under the header says why.
+  **Show**. When the build machine refuses the scan, the reason shows beside **Audit patterns**.
   **Run check now** checks each open entry of the Self-heals list and of the Docs list against main as it is
   now, and drops the fixed entries whose file main changed (`conveyor.sh heals check`,
   [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose file did not change stays on its list,
@@ -5916,13 +6076,13 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   or at medium, counts as the default. Click
   again to start the check. While a check runs, the button is **Stop check**: click it,
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
-  and the note says why. A stopped check drops nothing and marks nothing. A model call of the check that fails is
+  and the reason shows beside **Stop check**. A stopped check drops nothing and marks nothing. A model call of the check that fails is
   tried one more time, 20 seconds later, while the other calls go on. A call on Claude is not tried again when its
   output says a usage limit or a refused login. When a call fails for good, the check is **Failed**, and its reason gives the call's
   own words, with what looks like a credential left out. That call's prompt, output and error output are kept, readable
   by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
-  button is off, as **Audit patterns** is. When the build machine refuses, the note under the header says why.
+  button is off, as **Audit patterns** is. When the build machine refuses, the reason shows beside the button.
   After a check, the line "last check <date> <time>, N fixed of M, K of them docs" shows under the button. N and M
   count the two lists, and K is the part of N from the Docs list. A check that did not read the Docs list shows no
   "of them docs".
@@ -5950,11 +6110,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. Beside the guide, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
-- **Sub-views**: the view ribbon splits **Self-heals** into eight views with live counts: **Overview &
-  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Silent Fallbacks** (`view=fallbacks`), **Guard Conflicts** (`view=guards`), **Checks &
+- **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
+  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
-  message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security`, `view=leaks` or `view=concurrency` maps to `view=audits` with
+  `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
+  message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
   with at least 10 entries and shows the total entries in those areas.
   **Seen Again** counts entries seen again in the last 7 days. **Leave in 7d** counts those with 7 days or less
@@ -5969,6 +6130,10 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   note line under the header shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.
   A move that a later review listed again keeps its badge but has no **Queue again**: that review took its finding out
   of the dropped record, so `heals harm --again` has nothing to queue.
+- **Checks & Auto-Fix** (`view=tools`): **Run check now**, **Stop check**, **Run comment fix with <fixer>**,
+  **Stop the fix run**, **Land the saved work**, and **Audit patterns** show their running state on the button and
+  any refusal beside it. A successful **Audit patterns** start opens **Commit Patterns** in **Self-heals** › **Code Audits** and
+  shows the host answer in a toast.
 - **Check which are fixed** box: on **Checks & Auto-Fix**, after a check started. It shows the state (**Running** and its
   minutes, **Done** with its date, time and duration, **Stopped** or **Failed**), main's commit and the cost (so far,
   while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
@@ -6071,7 +6236,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
   the comment before and after. A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
   it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and
-  clears the mark (`conveyor.sh heals check keep`).
+  clears the mark (`conveyor.sh heals check keep`). Both buttons show their running state, result or refusal beside
+  the button, and a toast shows the result when the row leaves the list.
 - **Move up to harm**: use it when the finding shows up in real logs or records. Click it, then click it again. The
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. A Real bug entry is already a harm finding, so on its row and in its
@@ -6103,11 +6269,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **SSOT Drift**, **Silent Fallbacks** and **Guard Conflicts** keep the scan bar, count tiles and tabs even with
-  no findings. Use the tiles or tabs to see open, filed or dismissed findings. Filter open findings by condition
-  or search their text. **Show 50 more** adds 50 rows. With all projects in **Show**, you can read findings across
-  projects. Pick one project to run an audit or change a finding.
-- **SSOT Drift** (`view=ssot`) compares copies with their source at one commit
+- **Code Audits** (`view=audits`) groups **Commit Patterns** (`audit=patterns`, or legacy `?tab=tests&view=patterns`), **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code**, **Contract Drift**, **Security** and any
+  added scanner under one permanent sub-tab. The ribbon badge shows **LIVE** while any scanner runs or waits in
+  the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
+  Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.
+  Each scanner keeps the scan bar, count tiles and tabs even with no findings. Use the tiles or tabs to see open,
+  filed or dismissed findings. Filter open findings by condition or search their text. **Show 50 more** adds 50 rows.
+  With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
+- **SSOT Drift** (`audit=ssot`, or legacy `view=ssot`) compares copies with their source at one commit
   ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
   Click **Run SSOT Drift audit** twice. Step cards show progress above earlier results.
   You can also stop the audit with **Stop** on the Tests tab.
@@ -6117,16 +6286,16 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
   For one finding, open **Preview card spec** and select **File held** or **File & queue** twice.
 
-- **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
+- **Silent Fallbacks** (`audit=fallbacks`, or legacy `view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
   Choose one project and enter an optional area path. Select **Run Silent Fallbacks audit** twice to start a bounded scan.
-  The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
   Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
   Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for verification results.
 
-- **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
+- **Guard Conflicts** (`audit=guards`, or legacy `view=guards`) shows where a guard blocks a feature or conflicts with another guard.
   Choose a project and select **Run Guard Conflicts audit** twice.
   Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
   Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
@@ -6135,20 +6304,89 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   For a deliberate restriction, give a reason and select **Dismiss as intentional**.
   Use **Restore** under **Dismissed** to reopen it. Check **Filed & Landed** for verification results.
 
+- **Dead Code** (`audit=deadcode`, or legacy `view=deadcode`) finds test-only helpers, unreferenced production symbols and orphan modules at a pinned commit.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Dead Code audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Test-only** or **Unreferenced**.
+  Read **Checked** above the verified quotes. The test caller appears beside the dead site when one exists.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for deletion verification results.
+
+- **Contract Drift** (`audit=contracts`, or legacy `view=contracts`) finds route, JSON payload, CLI flag and environment-name mismatches between producers and consumers at a pinned commit.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Contract Drift audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Breaks call**, **Missing requirement** or **Incompatible response**.
+  Read **Mismatch** and **Impact** above the verified **Producer** and **Consumer** quotes.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for witness verification results.
+
+- **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
+  Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.
+  Hardcoded secrets and privileged CI configs report directly as **Direct · 0 LLM** findings with redacted quote spans.
+  The count tiles and tabs show **Open**, **Filed & Landed**, **Dismissed** and **Unjudged** counts.
+  Filter verified findings by **Anyone**, **Exposed secret**, **Signed-in user** or **Local or CI input**.
+  Each finding shows its **CWE**, **Trust boundary**, **Dataflow**, **Checked** and verified quotes (**Site (Redacted)** for secrets and **Context (Protected sibling)** for route parity).
+  On a public repository, a badge notes that filing creates local cards instead of public GitHub issues.
+  Open **Edit card** to edit the title, priority and body, then select **File held** or **File & queue** twice.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for verification results.
+
+- **Resource Leaks** (`audit=leaks`, or legacy `view=leaks`) checks a pinned commit for undisposed listeners, unreleased handles, unreaped subprocesses, orphaned temp files and unbounded collections.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Resource Leaks audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Never released**, **Error path leaks** or **Grows forever**.
+  Read **Trigger** and **Impact** above the verified **Acquire / growth site** quote. The **Lifecycle / teardown** quote appears when that evidence is present.
+  Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for witness verification results.
+
+- **Concurrency** (`audit=concurrency`, or legacy `view=concurrency`) checks a pinned commit for missing timeouts, torn writes, lost updates, blocking calls inside locks or event loops and stale async writes.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Concurrency audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Corrupts state**, **Hangs forever**, **Stale response** or **Stalls work**.
+  Read **Trigger** and **Impact** above the verified **Risky site** quote. The **Contender** quote appears when that evidence is present.
+  Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for witness verification results.
+
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
 as you type. **Reset** clears the search and the priority or condition filter.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
-If **SSOT Drift** warns that a quote may be cut, open the source file to copy the full code.
+If an audit view warns that a quote may be cut, open the source file to copy the full code.
 Open **Preview card spec** to edit one card, or select **Expand all specs** to review all visible cards.
 To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as intentional**.
 
 **Select all visible** checks the matching findings. **Invert** switches the checks on those findings.
 Both keep selections outside the filter. The filing bar counts all selected findings. **Clear** removes all checks.
 
-On all three audit tabs, enter an area path to limit the scan or leave it blank for the whole repository.
+In each scanner under **Code Audits**, enter an area path to limit the scan or leave it blank for the whole repository.
+Click **Models** to open the inline **Audit models** drawer without starting a run. By default, every scanner runs with the
+**Tests model**. Inside the drawer, pick a **Primary** CLI, model (including custom or local `provider/model` names), and effort
+(including OpenCode `default`), and add up to two fallback models with **+ Add fallback** and **Remove**.
+Select **Save as default** to save the chain for that scanner (`control audits`), or **Use Tests model** to clear it.
+When you edit rows without saving, the next **Run ... audit** sends those `--model` and `--fallback` flags for that run.
+Check **Skeptic** inside the **Audit models** drawer to turn on an optional findings-only cross-check pass (`~1.2x` cost,
+one read-only session in the same worktree). When **Skeptic** is on, the collapsed **Models** pill shows `Skeptic: <model>`,
+and saving sends `--skeptic <cli>:<model>:<effort>` (or `--skeptic off` when you turn it off).
+Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the verified counter-evidence quote), or
+**Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
+**Show Disputed (N)** in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
+**File held** or **File & queue** them.
+If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
+`path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun
+it, or select **Dismiss** to hide it locally. While unjudged candidates remain, the view never reports a clean empty state alone.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
+Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
+with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a
+toast shows the result and any message from the build machine. When a single request files multiple findings, the
+button shows an unnumbered ring until snapshot marks confirm items, then counts the confirmed items. When filing
+sends multiple requests in sequence, the count advances as each reply arrives. Each row in a batch shows its state
+(**Waiting**, **Filing**, **Filed**, **Not filed** with its reason, or **Not sent**). After a partial failure,
+**Try the N again** sends only the findings that failed or were not sent.
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
@@ -6221,9 +6459,12 @@ the finding lines, not the entries.
 keep. An entry whose card has not ended (landed, closed or finished a whole-feature review) is not in that number. The sheet asks the build machine for this
 number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
 the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue** (or **File docs sweep cards and queue**). Each card gets the title with
-"(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
-entry whose card has not ended waits for a later batch card, and the answer says so. When the build
-machine refuses, the sheet stays open with its answer.
+"(1 of 2)" and the next number at its end. Multi-wave filing counts entries across waves in the button and marks
+each entry with its outcome. A single multi-item request counts confirmed entries from snapshot marks and shows an
+unnumbered ring otherwise. When the build machine refuses, the sheet stays open with the item counts beside the
+button and the failure reason on each failed entry row, and retry sends only the failed or unsent entries. When filing finishes, the sheet closes and a toast keeps
+the result. Filed entries leave the list with the next read. An
+entry whose card has not ended waits for a later batch card, and the answer says so.
 
 When the filing gets no answer, the cards can still be filed. This is also true when the Board says that the build
 machine did not answer or did not finish in time, or when the answer cannot be read. The sheet does not say "Not

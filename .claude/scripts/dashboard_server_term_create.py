@@ -302,6 +302,8 @@ def handle_create(handler, user, store, max_bytes, create_local_shell):
         handler._term_audit('term-create', user, '-', result='refused', status=e.code,
                             reason=reason, kind=kind, repo=repo, **more)
         return handler.reply(e.code, str(e))
+    import dashboard_server_term_history as _term_history
+    _term_history.record_session(session, owner=grant['user'], status='live')
     handler._term_audit('term-create', user, grant['user'], result='ok', mode=grant['mode'],
                         kind=kind, repo=session['repo'], sessionId=session['id'], **more)
     return handler.json_reply(201, session, {'Cache-Control': 'no-store'})

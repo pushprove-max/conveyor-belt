@@ -1,0 +1,307 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Shared styles for voice dictation mic buttons, recording bars, and Account & Security → Voice settings. */
+/* Loaded by both index.html and terminal.html using their shared CSS custom properties. */
+
+.vm-mic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, var(--chrome-border));
+  background: var(--surface-2, var(--chrome-3));
+  color: var(--text, var(--chrome-text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.vm-mic-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.vm-mic-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.vm-mic-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vm-mic-btn.is-rec {
+  background: var(--bad-bg);
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
+.vm-mic-btn.is-busy {
+  background: var(--info-bg);
+  color: var(--info);
+  border-color: var(--info);
+}
+
+.vm-mic-btn.is-err {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.vm-mic-ico {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.vm-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, var(--chrome-border));
+  background: var(--surface-2, var(--chrome-3));
+  color: var(--text, var(--chrome-text));
+  font-size: 12px;
+}
+
+.vm-bar[hidden] {
+  display: none;
+}
+
+.vm-bar.is-rec {
+  background: var(--bad-bg);
+  border-color: var(--bad);
+}
+
+.vm-bar.is-busy {
+  background: var(--info-bg);
+  border-color: var(--info);
+}
+
+.vm-bar.is-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+}
+
+.vm-bar.is-err {
+  background: var(--bad-bg);
+  border-color: var(--bad);
+}
+
+.vm-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vm-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vm-timer {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vm-levels {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+
+.vm-levels span {
+  display: block;
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.75;
+}
+
+.vm-bar-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vm-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, var(--chrome-border));
+  background: var(--surface, var(--chrome-2));
+  color: var(--text, var(--chrome-text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vm-act-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.vm-act-btn.is-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.vm-act-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vm-preview {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, var(--chrome-border));
+  background: var(--bg, var(--chrome-bg));
+  color: var(--text, var(--chrome-text));
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.vm-err-text {
+  color: var(--bad);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vm-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.vm-inline-row > input,
+.vm-inline-row > textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Inline placement beside Plan Brief / GH refine / Revise / Picker / Needs You / Diff notes */
+.vm-anchor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.vm-anchor-hint {
+  color: var(--muted, var(--chrome-muted));
+  font-size: 11px;
+}
+
+/* /terminal Chat composer bar sits directly above .chat-cbox */
+.chat-comp > .vm-bar {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+
+/* Account & Security → Voice settings panel (parts/ct-voice.js) */
+.vm-voice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.vm-engine-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vm-engine-row > button {
+  min-height: 44px;
+}
+
+.vm-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vm-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vm-key-row > input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.vm-test-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vm-test-field {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 44px;
+}
+
+@media (max-width: 760px) {
+  .vm-voice-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .vm-act-btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  .vm-bar-top {
+    align-items: flex-start;
+  }
+
+  .vm-bar-acts {
+    width: 100%;
+  }
+
+  .vm-bar-acts > button {
+    flex: 1 1 auto;
+  }
+}

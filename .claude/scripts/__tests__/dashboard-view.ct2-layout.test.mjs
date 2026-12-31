@@ -269,6 +269,46 @@ test('Open at start in Preferences shows the value the server keeps and posts a 
   assert.equal(w.document.activeElement, picked(), 'focus stays on the saved choice');
 });
 
+// Bug it catches: a failed Open at start save showing a custom chip instead of shared inline feedback or losing focus.
+test('Open at start shows shared inline feedback on save failure and keeps the previous choice', async () => {
+  const w = v2({ serverOpen: { openAtStart: true } }), real = w.fetch;
+  w.fetch = (url, opt) => (url === 'open-at-start'
+    ? Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('disk full') })
+    : real(url, opt));
+  await settle();
+  const sheet = prefs(w);
+  const off = sheet.querySelector('input[name="choice-open at start"][value="off"]');
+  off.focus();
+  off.click();
+  await settle();
+  assert.deepEqual(openRadios(sheet), [['on', true], ['off', false]], 'reverts to previous choice on failure');
+  assert.equal(sheet.querySelector('.chip.chip-bad'), null, 'legacy custom error chip removed');
+  assert.match(sheet.querySelector('.af-why[data-for-focus="prefs:open-at-start"]').textContent, /Open at start was not saved: disk full/);
+  assert.equal(w.document.activeElement, sheet.querySelector('input[name="choice-open at start"][value="off"]'), 'focus stays on the clicked choice after failure');
+});
+
+// Bug it catches: clicking Show on a floating Preferences toast after closing Preferences did nothing because dest is empty.
+test('Show on a Preferences failure toast reopens Preferences', async () => {
+  const w = v2(), real = w.fetch;
+  w.fetch = (url, opt) => (url === 'time'
+    ? Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('disk full') })
+    : real(url, opt));
+  const sheet = prefs(w);
+  const t = sheet.querySelector('input[name="choice-time"][value="24-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  w.document.getElementById('customize-close').click();
+  assert.equal(sheet.hidden, true);
+  w.ACT_FEEDBACK.onSnapshot();
+  const toast = w.document.querySelector('#toast-stack .toast.bad');
+  assert.ok(toast, 'closing Preferences after failed Time save shows a bad toast');
+  const showBtn = Array.from(toast.querySelectorAll('button')).find((b) => b.textContent === 'Show');
+  assert.ok(showBtn, 'toast has a Show button');
+  showBtn.click();
+  assert.equal(sheet.hidden, false, 'clicking Show reopens Preferences');
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'toast dismisses once Preferences is open');
+});
+
 // Bug it catches: a server with no open.json (none set yet) read as Off, so the default would stop the Board opening.
 test('Open at start in Preferences is On when the server keeps no choice', async () => {
   const w = v2();
@@ -282,10 +322,13 @@ test('Open at start in Preferences is On when the server keeps no choice', async
 test('a Time change whose send fails is sent again on the next visit', async () => {
   const w = v2(), real = w.fetch, sent = [];
   w.fetch = (url, opt) => (url === 'time' ? (sent.push(JSON.parse(opt.body)), Promise.reject(new TypeError('offline'))) : real(url, opt));
-  const t = prefs(w).querySelector('input[name="choice-time"][value="24-hour"]');
+  const sheet = prefs(w);
+  const t = sheet.querySelector('input[name="choice-time"][value="24-hour"]');
   t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
   await settle();
   assert.deepEqual(sent, [{ time: '24-hour' }], 'the change is sent once, and the send fails');
+  assert.match(sheet.querySelector('.af-why[data-for-focus="prefs:time"]').textContent, /Time was not saved: offline/, 'failed Time save shows the reason in shared feedback');
+  assert.equal(w.localStorage.getItem('conveyor-board-time-sent'), 'change', 'failed Time save remains eligible for next-visit retry');
   const kept = Object.fromEntries(Array.from({ length: w.localStorage.length }, (_, i) => w.localStorage.key(i)).map((k) => [k, w.localStorage.getItem(k)]));
   // Sent as a change (no first): the server keeps it over a Time it holds, as it would have kept the failed send.
   const again = v2({ store: kept, serverTime: { time: '12-hour' } });

@@ -22,7 +22,8 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   const w = live({ query: '?tab=selfheals&view=fallbacks&project=sample' }, snapshot({ open: [] }));
   const get = (selector) => w.document.querySelector(selector);
   const act = (name) => get(`[data-act="fallback-${name}"]`);
-  const badge = () => get('#subribbon [data-sub="fallbacks"] .sub-count').textContent;
+  const badge = () => get('#subribbon [data-sub="audits"] .sub-count').textContent;
+  const pillBadge = () => get('.sh-audits-hub [data-audit="fallbacks"] .chip').textContent;
   const input = (name, value, event = 'input') => {
     const el = act(name);
     el.value = value;
@@ -43,19 +44,24 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   assert.equal(get('.sh-pane-fallbacks').hidden, false);
   input('area', 'src');
   await post('run', 'fallback-audit', ['--area', 'src'], id);
+  // ACT_FEEDBACK disables the button during its 2.5s ✓ Audit started confirmation; clear it before checking Run->Stop focus transfer.
+  w.ACT_FEEDBACK.clear('fallback-audit:sample:start');
   act('run').focus();
   snap(w, snapshot({ run: { id, state: 'running' } }));
   assert.equal(badge(), 'LIVE');
+  assert.equal(pillBadge(), 'LIVE');
   assert.equal(w.document.activeElement, act('stop'));
   await post('stop', 'fallback-audit-stop', [id], id);
 
   const a = finding('swallowed-error', 'Hides failure', 1);
-  a.caller = { path: 'src/app.js', startLine: 7, endLine: 7, quote: 'write(read());' };
+  a.site.quote = 'x'.repeat(1024);
+  a.caller = { path: 'src/app.js', startLine: 7, endLine: 7, quote: '😀' + 'x'.repeat(1022) + '…' };
   const b = finding('default-fallback', 'Masks missing', 2);
   const c = finding('silent-degrade', 'Silent degrade', 3);
   const verified = { ...finding('error-coerced', 'Hides failure', 4), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot({ run: { id, state: 'done' }, open: [a, b, c], filed: [verified] }));
   assert.equal(badge(), '3');
+  assert.equal(pillBadge(), '3');
   get('.sh-pane-fallbacks .vfy-kpi:nth-child(2)').click();
   assert.match(get('[data-fold="filed"]').textContent, /Verified/);
   get('.vfy-tabs button').click();
@@ -63,6 +69,12 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   assert.match(detail(), /Trigger: Reading config fails.*Hidden effect: The caller overwrites settings.*Fallback site.*Caller \/ impact/s);
   const quotes = () => Array.from(get('.vfy-card').querySelectorAll('.sh-ssot-src'), el => el.textContent);
   assert.deepEqual(quotes(), [a.site.quote, a.caller.quote]);
+  // Bug caught: quotePaneEl() limited cut-quote warnings to SSOT Drift, marking clipped fallback quotes Verified.
+  const cutCaller = get('.vfy-card [data-side="caller / impact"]');
+  assert.match(cutCaller.textContent, /Quote may be cut/);
+  assert.doesNotMatch(cutCaller.textContent, /Verified/);
+  assert.equal(cutCaller.querySelector('button'), null);
+  assert.ok(get('.vfy-card [data-side="fallback site"] button'), 'an unclipped quote at the limit stays copyable');
   get('[data-cond="Masks missing"]').click();
   assert.deepEqual(quotes(), [b.site.quote]);
   assert.doesNotMatch(detail(), /Caller \/ impact|Quote not read/);

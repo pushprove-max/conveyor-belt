@@ -364,6 +364,7 @@ class ScreencastViewer:
     unacked: int = 0
     pending_latest: bytes | None = None
     max_unacked: int = MAX_VIEWER_UNACKED
+    with_meta: bool = False
     closed: bool = False
     sent_count: int = 0
     dropped_count: int = 0
@@ -404,13 +405,14 @@ class ScreencastHub:
     def active(self) -> bool:
         return self._active
 
-    async def subscribe(self, send_fn: Callable[[bytes], Awaitable[None]]) -> ScreencastViewer:
+    async def subscribe(self, send_fn: Callable[[bytes], Awaitable[None]], *, with_meta: bool = False) -> ScreencastViewer:
         async with self._lock:
             self._next_id += 1
             viewer = ScreencastViewer(
                 viewer_id=self._next_id,
                 send_fn=send_fn,
                 max_unacked=self._max_unacked,
+                with_meta=with_meta,
             )
             was_empty = not self._viewers
             self._viewers[viewer.viewer_id] = viewer
@@ -476,7 +478,7 @@ class ScreencastHub:
             viewer.pending_latest = None
             self._schedule_deliver(viewer, pending)
 
-    async def on_screencast_frame(self, params: dict[str, Any]) -> None:
+    async def on_screencast_frame(self, params: dict[str, Any], *, target_id: str = '') -> None:
         """Decode base64 JPEG once, ACK Chromium promptly, and fan out with latest-frame-wins."""
         session_id = params.get('sessionId')
         data_b64 = params.get('data', '')
@@ -489,15 +491,34 @@ class ScreencastHub:
             jpeg_bytes = base64.b64decode(data_b64)
         except (ValueError, TypeError):
             return
+        meta_packet: bytes | None = None
         for viewer in list(self._viewers.values()):
             if viewer.closed:
                 continue
+            payload = jpeg_bytes
+            if viewer.with_meta:
+                if meta_packet is None:
+                    raw_meta = params.get('metadata') or {}
+                    meta = {
+                        'deviceWidth': raw_meta.get('deviceWidth', 1280),
+                        'deviceHeight': raw_meta.get('deviceHeight', 800),
+                        'offsetTop': raw_meta.get('offsetTop', 0),
+                        'pageScaleFactor': raw_meta.get('pageScaleFactor', 1),
+                        'scrollOffsetX': raw_meta.get('scrollOffsetX', 0),
+                        'scrollOffsetY': raw_meta.get('scrollOffsetY', 0),
+                        'timestamp': raw_meta.get('timestamp', time.time()),
+                        'targetId': target_id,
+                        'seq': session_id,
+                    }
+                    meta_bytes = json.dumps(meta, separators=(',', ':')).encode('utf-8')
+                    meta_packet = struct.pack('!I', len(meta_bytes)) + meta_bytes + jpeg_bytes
+                payload = meta_packet
             if viewer.unacked < viewer.max_unacked:
-                self._schedule_deliver(viewer, jpeg_bytes)
+                self._schedule_deliver(viewer, payload)
             else:
                 if viewer.pending_latest is not None:
                     viewer.dropped_count += 1
-                viewer.pending_latest = jpeg_bytes
+                viewer.pending_latest = payload
 
     async def _safe_ack(self, frame_session_id: int) -> None:
         try:
@@ -545,6 +566,7 @@ class CDPClient:
         self.active_target_id: str | None = None
         self._screencast_target_id: str | None = None
         self._screencast_session_id: str | None = None
+        self._screencast_opts: dict[str, Any] = {}
         self.console_buf = RingBuffer(max_items=console_limit)
         self.network_buf = RingBuffer(max_items=network_limit)
         self.download_buf = RingBuffer(max_items=download_limit)
@@ -563,6 +585,21 @@ class CDPClient:
         cb: Callable[[str, dict[str, Any], str | None], Awaitable[None] | None],
     ) -> None:
         self._event_hooks.setdefault(method, []).append(cb)
+
+    def off_event(
+        self,
+        method: str,
+        cb: Callable[[str, dict[str, Any], str | None], Awaitable[None] | None],
+    ) -> None:
+        hooks = self._event_hooks.get(method)
+        if not hooks:
+            return
+        try:
+            hooks.remove(cb)
+        except ValueError:
+            pass
+        if not hooks:
+            self._event_hooks.pop(method, None)
 
     async def connect(self, timeout: float = 10.0) -> None:
         self._ws = await AsyncWebSocket.connect(self.ws_url, timeout=timeout)
@@ -705,7 +742,7 @@ class CDPClient:
         try:
             await self.send(
                 'Page.startScreencast',
-                {'format': 'jpeg', 'quality': 75, 'everyNthFrame': 1},
+                {'format': 'jpeg', 'quality': 75, 'everyNthFrame': 1, **self._screencast_opts},
                 session_id=sid,
             )
         except Exception:
@@ -845,7 +882,7 @@ class CDPClient:
                 if frame_sid is not None:
                     self.screencast._spawn_bg(self._ack_screencast_on_session(int(frame_sid), session_id))
                 return
-            await self.screencast.on_screencast_frame(params)
+            await self.screencast.on_screencast_frame(params, target_id=target_id)
         elif method == 'Runtime.consoleAPICalled':
             args = params.get('args') or []
             parts = [str(a.get('value', a.get('description', a.get('type', '')))) for a in args]
@@ -942,6 +979,8 @@ class CDPClient:
                 entry['state'] = params.get('state', entry['state'])
                 entry['receivedBytes'] = params.get('receivedBytes', entry['receivedBytes'])
                 entry['totalBytes'] = params.get('totalBytes', entry['totalBytes'])
+                if params.get('filePath'):
+                    entry['filePath'] = params['filePath']
 
         for cb in list(self._event_hooks.get(method, ())):
             res = cb(method, params, target_id or None)

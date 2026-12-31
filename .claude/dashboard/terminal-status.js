@@ -607,7 +607,7 @@
     return acked;
   }
 
-  function activityPoll(state, fetchJson, loadTerms, updateActivity, pollError, onAcked) {
+  function activityPoll(state, fetchJson, loadTerms, updateActivity, pollError, onAcked, onBrowserUrl) {
     let polling = false;
 
     return async function poll() {
@@ -629,7 +629,13 @@
         if (!data.hostError && !state.railSave && data.sessions.some((s, i) => s.id !== state.sessions[i]?.id)) return loadTerms();
         if (rows.size !== state.sessions.length || state.sessions.some(s =>
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
+        const prevBrowser = onBrowserUrl ? new Map(state.sessions.map(s => [s.id, s.browserUrl || ''])) : null;
         updateActivity(rows);
+        if (onBrowserUrl && prevBrowser) {
+          for (const s of state.sessions) {
+            if (s.browserUrl && s.browserUrl !== prevBrowser.get(s.id)) onBrowserUrl(s);
+          }
+        }
         const acked = syncActivity(state);
         if (onAcked) {
           for (const id of acked) onAcked(id);
@@ -643,12 +649,12 @@
     };
   }
 
-  function watchTerms(state, fetchJson, readTerms, updateActivity, syncNotice, onAcked) {
+  function watchTerms(state, fetchJson, readTerms, updateActivity, syncNotice, onAcked, onBrowserUrl) {
     state.loadTermsSeq = 0;
     let loading = false;
     let lastReturn = -Infinity;
     let timer;
-    const poll = activityPoll(state, fetchJson, loadTerms, updateActivity, pollError, onAcked);
+    const poll = activityPoll(state, fetchJson, loadTerms, updateActivity, pollError, onAcked, onBrowserUrl);
 
     function pollError(message) {
       if (message === state.pollError) return;

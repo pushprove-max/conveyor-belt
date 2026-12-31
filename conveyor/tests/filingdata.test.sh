@@ -60,6 +60,27 @@ t_filingdata() {
   two=$'## Cause\nThe panel shows no readings.\nBenefit: the owner decides.\n## Controls\n- "Plan": no action\n## Data\n- readings (M3-M9): written by part 1\n## Done when\n- The panel shows the readings.\n## Chain\n- readings (M3-M9): conveyor.sh plan show -> the panel shows the readings'
   out=$(loop parts 41 --new Store "$one" Panel "$two" 2>&1) && [ "$(grep -c . "$STUB/filed" 2>/dev/null)" = 2 ] \
     || fail "parts --new with no Mockup lines and a Chain bullet of the whole data name \"readings (M3-M9)\" did not file both parts: $out"
+  # Bug it catches (#4688): inline-code colons in data names, backticked writers, and multi-writer bullets were refused
+  # through gh-write; a missing writer among two must still be refused and named.
+  mkdir -p "$R/.claude/scripts" && printf 'def term_parse_session_fields(line):\n    pass\n' > "$R/.claude/scripts/dashboard_term_state.py" \
+    && git -C "$R" add .claude/scripts/dashboard_term_state.py || fail "the term fixture could not be made"
+  local multi_base=$'## Cause\nThe panel shows stale state.\nBenefit: the owner decides.\n## Controls\n- "Plan": no action\n## Data\n'
+  local multi_dw=$'\n## Done when\n- The panel shows current state.'
+  printf '%s%s%s\n%s\n%s%s' "$multi_base" \
+    '- `DECLINED:`, and `mask_tokens()`: written by #4679' \
+    $'\n- (`usage: { tokens, limit, pct }` ...): written by #4629' \
+    '- Session fields: written by `.claude/scripts/dashboard_term_state.py:term_parse_session_fields`' \
+    '- Two writers: written by `lib/store.sh:store_put` and `.claude/scripts/dashboard_term_state.py:term_parse_session_fields`' \
+    "$multi_dw" > "$T/$CASE/multi_good" || fail "the multi_good fixture could not be made"
+  rm -f "$STUB/filed"
+  out=$(loop gh-write issue create --title Panel --body-file "$T/$CASE/multi_good" 2>&1) && [ -s "$STUB/filed" ] \
+    || fail "gh-write refused valid inline-code and two-writer Data bullets: $out"
+  printf '%s- Two writers: written by lib/store.sh:store_put, lib/no-such.sh:fn%s' "$multi_base" "$multi_dw" > "$T/$CASE/multi_bad" \
+    || fail "the multi_bad fixture could not be made"
+  rm -f "$STUB/filed"
+  out=$(loop gh-write issue create --title Panel --body-file "$T/$CASE/multi_bad" 2>&1) && fail "gh-write filed a missing second writer: $out"
+  grep -qF 'names `lib/no-such.sh`, which is not a file' <<<"$out" && [ ! -e "$STUB/filed" ] \
+    || fail "gh-write did not name the missing second writer: $out"
 }
 
 # Bug it catches: the refusal of a Data bullet showed the bullet as written, and cardnew() (`conveyor.sh card`) takes

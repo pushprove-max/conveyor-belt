@@ -59,7 +59,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [pitfalls]='Show recorded pitfalls for this project'
     [tuning]='Print tuning recommendations as JSON'
     [tests]='Record, run, manage the Card Spine, or reset tests'
-    [testaction]='Judge, explain, run, plan, or scan test files'
+    [testaction]='Judge, explain, run, plan, or audit test files and code (with --fallback)'
     [testissue]='File an issue for a test file'
     [test-settings]='Read or change per-file test settings'
     [testmap]='Build, update, or stop the test map'
@@ -72,6 +72,11 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [ssot-audit]='File, dismiss, restore, or verify SSOT audit findings'
     [fallback-audit]='File, dismiss, restore, or verify silent fallback findings'
     [guard-audit]='File, dismiss, restore, or verify guard conflicts'
+    [deadcode-audit]='File, dismiss, restore, or verify dead code findings'
+    [contract-audit]='File, dismiss, restore, or verify contract drift findings'
+    [security-audit]='File, dismiss, restore, or verify security audit findings'
+    [leak-audit]='File, dismiss, restore, or verify resource leak findings'
+    [concurrency-audit]='File, dismiss, restore, or verify concurrency, atomicity, or timeout findings'
     [full-test]='Run, override, or stop the full test suite'
     [release-prep]='Prepare release notes and run the release suite'
     [release]='Cut a release commit and tag'
@@ -82,6 +87,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [size]='List files exceeding configured size limits'
     [wording]='Print adversarial or review wording rules'
     [lane]='Manage research and fast lanes'
+    [automation]='Manage and run gate-checked scheduled automations'
     [foreman]='Launch, sign in to, check, or manage the Foreman'
     [gh-write]='Run a gh write command through Conveyor'\''s privacy gate'
     [board]='Start, configure, or open the local Board'
@@ -146,10 +152,10 @@ help_summary() {
   help_print_group 'Rules & control' \
     control preset auto pick split-limits prices pitfalls tuning
   help_print_group 'Tests & releases' \
-    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit \
+    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit deadcode-audit contract-audit security-audit leak-audit concurrency-audit \
     full-test release-prep release release-run release-scan lint precheck size wording
   help_print_group 'Lanes & Foreman' \
-    lane foreman gh-write
+    lane automation foreman gh-write
   help_print_group 'Board & diagnostics' \
     board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots term
   help_print_group 'Setup & login' \

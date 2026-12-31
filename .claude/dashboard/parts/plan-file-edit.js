@@ -85,14 +85,19 @@
     return !dirty || window.confirm('Discard your unsaved edits?');
   }
   function editActions(h, ctx, api, deps, box, error, close, dismiss, show, edit) {
-    const { dr, button } = api;
+    const { dr, button, repo, plan } = api;
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    const saveKey = `plan:${repo}:${plan.id}:draft-save`;
+    const loadKey = `plan:${repo}:${plan.id}:draft-load`;
     const save = button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => submit(false));
+    save.dataset.focus = saveKey;
     save.title = 'Save draft (Cmd+Enter or Ctrl+Enter)';
     const hint = window.PLAN_STATE.submitHint(h, 'to save', 'board-from plan-edit-hint');
     const foot = h('div', 'plan-edit-foot'), actions = h('div', 'plan-name-actions');
     const recovery = h('div', 'plan-name-actions');
     const copy = () => JSON.stringify({ markdown: edit.markdown, issues: edit.issues }, null, 2);
     const latest = button(h, 'Load latest', 'btn', 'plan-load-latest', false, () => submit(true));
+    latest.dataset.focus = loadKey;
     const copyBtn = ctx.text.rawButton(copy, 'Copy my edits', 'plan-copy-edits');
     recovery.append(copyBtn, latest);
     actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, dismiss), save, hint);
@@ -104,32 +109,58 @@
     };
     async function submit(reload) {
       if (reload && !allowDiscard(box)) return;
+      const active = reload ? latest : save;
+      const key = reload ? loadKey : saveKey;
+      const otherKey = reload ? saveKey : loadKey;
       const controls = box.querySelectorAll('input, textarea, button');
       controls.forEach((el) => { el.disabled = true; });
       dr.busy = true;
-      const active = reload ? latest : save, label = active.textContent;
-      active.textContent = reload ? 'Loading…' : 'Saving…';
-      active.setAttribute('aria-busy', 'true');
+      af?.clear?.(otherKey);
+      const fb = af ? af.start({
+        key,
+        focus: key,
+        btn: active,
+        inline: false,
+        repo,
+        page: 'Plan',
+        dest: (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'plan',
+        sub: '',
+        running: reload ? 'Loading' : 'Saving',
+        done: reload ? 'Loaded' : 'Saved',
+        onRetry: null,
+      }) : null;
+      error.removeAttribute('role');
       error.replaceChildren();
-      let saved = false;
+      let saved = false, failed = false;
       try {
-        if (reload) show(await latestDraft(api, deps));
-        else {
-          await saveDraft(ctx, api, edit);
-          saved = true;
+        if (reload) {
+          const loaded = await latestDraft(api, deps);
+          controls.forEach((el) => { el.disabled = false; });
+          dr.busy = false;
+          show(loaded);
+          fb?.ok({ doneText: 'Loaded' });
+          af?.clear?.(loadKey);
+          return;
         }
+        await saveDraft(ctx, api, edit);
+        saved = true;
       } catch (e) {
-        deps.fill(ctx, error, e.message);
+        failed = true;
+        controls.forEach((el) => { el.disabled = false; });
+        if (fb) fb.fail({ reason: e.message });
+        else { error.setAttribute('role', 'alert'); deps.fill(ctx, error, e.message); }
         actions.before(recovery);
       } finally {
-        active.textContent = label;
-        active.removeAttribute('aria-busy');
-        controls.forEach((el) => { el.disabled = false; });
+        if (saved) controls.forEach((el) => { el.disabled = false; });
         dr.busy = false;
         api.paint();
       }
-      if (saved) close(true);
-      else if (copyBtn.isConnected) ctx.focusQuiet(copyBtn);
+      if (saved) {
+        close(true);
+        fb?.ok({ doneText: 'Saved', detail: dr.note?.text || 'Draft saved.' });
+      } else if (failed && copyBtn.isConnected) {
+        ctx.focusQuiet(copyBtn);
+      }
     }
     return foot;
   }
@@ -164,8 +195,9 @@
     const tools = h('div', 'plan-edit-tools');
     heading.id = 'plan-edit-heading';
     box.setAttribute('aria-labelledby', heading.id);
-    error.setAttribute('role', 'alert');
     function close(saved = false) {
+      if (!saved) window.ACT_FEEDBACK?.clear?.(`plan:${api.repo}:${p.id}:draft-save`);
+      window.ACT_FEEDBACK?.clear?.(`plan:${api.repo}:${p.id}:draft-load`);
       document.removeEventListener('keydown', dismiss, true);
       box.remove();
       restoreEditorFocus(ctx, issue && !deps.point && (saved ? 'plan-preflight' : opener));
@@ -201,6 +233,7 @@
       if (issue) ctx.focusInto(box.querySelector(`#plan-edit-body-${issue - 1}`));
     } catch (e) {
       loading.remove();
+      error.setAttribute('role', 'alert');
       fill(ctx, error, e.message);
     }
   }

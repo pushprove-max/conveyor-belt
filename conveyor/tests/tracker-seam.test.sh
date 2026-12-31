@@ -44,6 +44,11 @@ if [ -n "\$TS_DIR" ] && [ "\${1:-}" = -S ] && [ "\${2:-}" = -c ] && [ "\${4:-}" 
       case "\$op" in
         auth_status) cat "\$TS_DIR/auth.json"; exit 0 ;;
         rate_limit) cat "\$TS_DIR/ratelimit.json"; exit 0 ;;
+        forge.pr_list)
+          [ -f "\$TS_DIR/prs.json" ] && cat "\$TS_DIR/prs.json" || echo '[]'
+          exit 0 ;;
+        forge.pr_create)
+          printf '{"number":17,"url":"https://forge.example/pr/17"}\n'; exit 0 ;;
         forge.repo_visibility)
           [ ! -e "\$TS_DIR/forge-vis-fail" ] || { echo "forge visibility unreadable" >&2; exit 1; }
           [ -f "\$TS_DIR/forge-vis.json" ] && cat "\$TS_DIR/forge-vis.json" || printf '"public"\n'
@@ -463,4 +468,51 @@ t_trackerconflict() {
   echo v4 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'chore: card\n\nConveyor card c1-1' || fail "card commit failed"
   got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
   [ "$got" = '{"reason":"Conflict in a.txt with card c1-1"}' ] || fail "conflictof missed Conveyor card trailer: $got"
+  echo v5 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'feat: jira server\n\nCloses DEV_OPS-12' || fail "DEV_OPS-12 commit failed"
+  got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
+  [ "$got" = '{"reason":"Conflict in a.txt with DEV_OPS-12"}' ] || fail "conflictof missed underscore Server key DEV_OPS-12: $got"
+}
+
+# Bug caught (E4): landpr() Jira prefix lookup (tracker.project) had no test through the real caller.
+t_jiralandpr() {
+  local TS_BIN TS_DIR sha out rc
+  setup '[]'
+  ts_install_tracker_stub
+  ts_install_gh_spy
+  printf '{"ok":true,"type":"jira","visibility":"private","checks":[]}\n' > "$TS_DIR/reach.json"
+  printf '"private"\n' > "$TS_DIR/forge-vis.json"
+  tune '.push.landAs = "pr" | .tracker = {"type":"jira","project":"DEV_OPS"}'
+  la_land 42
+  sha=$(git -C "$R" rev-parse HEAD)
+  out=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" la_eng eval 'prfetch() { git rev-parse refs/heads/main; }; landpr "c42 42 '"$sha"'"' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = 17 ] && [ ! -e "$TS_DIR/gh.log" ] \
+    || fail "landpr() with Jira failed or called gh: rc=$rc out=$out"
+  grep -q '^forge\.pr_create	' "$TS_DIR/calls.log" \
+    && grep -q '## DEV_OPS-42 T42' "$TS_DIR/calls.log" \
+    && grep -q 'Closes DEV_OPS-42' "$TS_DIR/calls.log" \
+    && ! grep -q 'Closes #42' "$TS_DIR/calls.log" \
+    || fail "landpr() did not write DEV_OPS-42 key and trailer: $(cat "$TS_DIR/calls.log")"
+
+  # Missing tracker.project with no stored key must refuse cleanly naming tracker.project.
+  tune '.tracker = {"type":"jira"}'
+  out=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" la_eng eval 'prfetch() { git rev-parse refs/heads/main; }; landpr "c42 42 '"$sha"'"' 2>&1); rc=$?
+  [ "$rc" != 0 ] && grep -qF 'tracker.project is not set' <<<"$out" \
+    || fail "landpr() did not fail naming tracker.project when unset: rc=$rc out=$out"
+}
+
+# Bug caught (E4): req_need_gh() Jira arm had no test checking forge=none vs GitHub vs GitLab remotes.
+t_jirareqneedgh() {
+  local repo=$T/$CASE/repo
+  mkdir -p "$repo/.conveyor"
+  git init -q "$repo"
+  git -C "$repo" remote add origin https://github.com/acme/widget.git
+  printf '{"tracker":{"type":"jira","project":"OPS","forge":"none"}}\n' > "$repo/.conveyor/project.json"
+  ! env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_need_gh' _ "$SRC/lib/requires.sh" \
+    || fail "req_need_gh required gh for jira with forge=none"
+  printf '{"tracker":{"type":"jira","project":"OPS","forge":"auto"}}\n' > "$repo/.conveyor/project.json"
+  env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_need_gh' _ "$SRC/lib/requires.sh" \
+    || fail "req_need_gh dropped gh for jira paired with GitHub remote"
+  git -C "$repo" remote set-url origin https://gitlab.example.com/acme/widget.git
+  ! env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_need_gh' _ "$SRC/lib/requires.sh" \
+    || fail "req_need_gh required gh for jira paired with GitLab remote"
 }

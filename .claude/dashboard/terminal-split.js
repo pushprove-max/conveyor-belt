@@ -304,6 +304,17 @@
       closeMenu(ctx, false);
       if (typeof actions.openRename === 'function') actions.openRename(targetId, opener);
     });
+    const handoffBtn = buildMenuItem('Continue in…');
+    handoffBtn.id = 'pane-menu-handoff';
+    const targetSession = state.sessions.find((s) => s.id === targetId);
+    const isRemote = Boolean(targetSession && (targetSession.kind === 'shell-host' || (typeof targetSession.id === 'string' && targetSession.id.startsWith('host-'))));
+    handoffBtn.disabled = !targetSession || Boolean(targetSession.dead) || isRemote;
+    handoffBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const opener = split.menuOpener;
+      closeMenu(ctx, false);
+      if (typeof actions.openHandoff === 'function') actions.openHandoff(targetId, opener);
+    });
     const replaceBtn = buildMenuItem('Replace session…');
     replaceBtn.id = 'pane-menu-replace';
     replaceBtn.addEventListener('click', (ev) => {
@@ -320,7 +331,7 @@
       closeMenu(ctx, false);
       removeFromSplit(ctx, targetId);
     });
-    menu.append(renameBtn, replaceBtn, removeBtn);
+    menu.append(renameBtn, handoffBtn, replaceBtn, removeBtn);
   }
 
   function closeMenu(ctx, restoreFocus) {

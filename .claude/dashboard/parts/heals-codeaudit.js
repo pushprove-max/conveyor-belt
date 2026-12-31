@@ -30,6 +30,7 @@
     max_groups_and_max_bytes: 'candidate group and dossier byte limits reached',
     max_batches: 'wave limit reached',
     max_batches_and_max_bytes: 'wave and dossier byte limits reached',
+    quota: 'quota limit reached',
   };
 
   // ---- pure data helpers (exported for dashboard-logic.heals-ssot.test.mjs) ----
@@ -37,6 +38,7 @@
   const arr = (v) => (Array.isArray(v) ? v : []);
   const fin = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const str = (v) => (typeof v === 'string' ? v : '');
+  const findingTitle = (f) => str(f.summary) || str(f.card?.title) || str(f.pairId);
 
   function normalizeSsot(raw) {
     if (!isObj(raw)) return { present: false, run: null, coverage: null, open: [], dismissed: [], filed: [] };
@@ -49,6 +51,11 @@
       const total = raw[key + 'Total'];
       if (Number.isInteger(total) && total > data[key].length) data.hidden[key] = total - data[key].length;
     }
+    data.unjudged = rows('unjudged');
+    data.watermarkHeld = typeof raw.watermarkHeld === 'boolean' ? raw.watermarkHeld : data.unjudged.length > 0;
+    data.expectedPairs = fin(raw.expectedPairs);
+    data.decidedPairs = fin(raw.decidedPairs);
+    if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
     return data;
   }
 
@@ -71,10 +78,10 @@
     });
   }
 
-  function filterOpen(inst, items, cond = 'all', query = '') {
+  function filterOpen(inst, items, cond = 'all', query = '', showDisputed = false) {
     const q = query.trim().toLowerCase();
-    return sortOpen(inst, items).filter((f) => (!cond || cond === 'all' || f.condition === cond) &&
-      (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.fix,
+    return sortOpen(inst, items).filter((f) => (showDisputed || !inst.isDisputed?.(f)) && (!cond || cond === 'all' || f.condition === cond) &&
+      (!q || [f.summary, f.card?.title, f.pairId, f.condition, f.kind, f.cwe, f.trustBoundary, f.dataflow, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix,
         ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
         .some((s) => str(s).toLowerCase().includes(q))));
   }
@@ -82,6 +89,7 @@
   function resetFilters(inst) {
     inst.ui.cond = 'all';
     inst.ui.query = '';
+    inst.ui.showDisputed = false;
   }
 
   function validateCardEdit(title, body) {
@@ -286,11 +294,18 @@
       if (local.restored.has(f.pairId)) open.push({ ...f, status: 'Open', dismissReason: null, dismissedAt: null });
       else dismissed.push(f);
     }
-    return { ...data, open, dismissed, filed };
+    const runId = data.run?.id || '';
+    if (local.unjudgedRunId !== runId) {
+      local.unjudgedRunId = runId;
+      local.unjudgedDismissed = new Set();
+    }
+    const disU = local.unjudgedDismissed || new Set();
+    const unjudged = arr(data.unjudged).filter((u) => !disU.has(u.pairId));
+    return { ...data, open, dismissed, filed, unjudged };
   }
 
   function localFor(inst, repo) {
-    if (!inst.ui.local.has(repo)) inst.ui.local.set(repo, { dismissed: new Map(), restored: new Set(), filed: new Map() });
+    if (!inst.ui.local.has(repo)) inst.ui.local.set(repo, { dismissed: new Map(), restored: new Set(), filed: new Map(), unjudgedDismissed: new Set(), unjudgedRunId: '' });
     return inst.ui.local.get(repo);
   }
   const draftKey = (repo, pairId) => `${repo}|${pairId}`;
@@ -309,188 +324,32 @@
     draft.bodyCut = info.bodyCut;
     return draft;
   }
-  function noteTo(inst, el, text) {
-    const { said } = inst.deps;
-    if (el.dataset.said !== text) { el.dataset.said = text; el.replaceChildren(); if (text) said(el, text, {}, true); }
-  }
   const redrawNow = (inst) => {
     const { S } = inst.deps;
-    if (S.m && S.parts && !S.parts.panes[inst.cfg.key].hidden) draw(inst, S.m, true);
+    const pane = S.parts?.panes?.[inst.cfg.key];
+    if (S.m && pane && !pane.hidden && !S.parts.panes.audits?.hidden) draw(inst, S.m, true);
   };
 
-  function postControl(inst, action, args, repo) {
-    const { S } = inst.deps;
-    return S.ctx.post('control', { action, args, repo })
-      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => {
-        const raw = String(t).trim();
-        return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
-      }), (e) => ({ ok: false, status: 0, raw: '', localError: e?.localError, text: e?.localError || window.DASH_APP.NO_ANSWER }));
-  }
-
-  function parseRef(raw) {
-    const s = str(raw).trim();
-    const issueUrl = /\/issues\/([0-9]+)$/.exec(s);
-    if (issueUrl) return Number(issueUrl[1]);
-    const hash = /^#([0-9]+)$/.exec(s);
-    if (hash) return Number(hash[1]);
-    const card = /card ([A-Za-z0-9._-]+) queued/.exec(s);
-    return card ? card[1] : (s || null);
-  }
-
-  function markFiled(inst, repo, pairId, ref) {
-    const { S } = inst.deps;
-    localFor(inst, repo).filed.set(pairId, { ref: parseRef(ref), at: new Date(S.ctx.now()).toISOString() });
-    inst.ui.checked.delete(pairId);
-    inst.ui.drafts.delete(draftKey(repo, pairId));
-  }
-
-  const setNote = (inst, repo, msg) => { if (inst.ui.repo === repo) { inst.ui.note = msg; inst.ui.started = null; } };
-
-  // ---- mutations ----
-  function runOrStop(inst, repo, runId) {
-    const { S } = inst.deps;
-    const stop = Boolean(runId && RUN_ID.test(runId));
-    let args = stop ? [runId] : [];
-    if (!stop) {
-      const area = validateArea(inst, inst.ui.areas.get(repo) || '');
-      if (!area.ok) { setNote(inst, repo, `Not started: ${area.error}`); redrawNow(inst); return; }
-      if (area.area) args = ['--area', area.area];
-    }
-    const prevId = inst.ui.cur && inst.ui.cur.repo === repo && inst.ui.cur.data.run ? inst.ui.cur.data.run.id : null;
-    inst.ui.busy = true;
-    setNote(inst, repo, stop ? 'Stopping audit…' : `Starting ${inst.cfg.name} audit…`);
-    redrawNow(inst);
-    postControl(inst, stop ? `${inst.cfg.prefix}-audit-stop` : `${inst.cfg.prefix}-audit`, args, repo).then((res) => {
-      if (res.ok) {
-        const msg = formatRunNote(inst, res.raw, stop);
-        setNote(inst, repo, msg);
-        if (!stop && msg === inst.START_NOTE && inst.ui.repo === repo) {
-          inst.ui.started = { repo, runId: RUN_ID.test(res.raw) ? res.raw : null, prevId };
-        }
-      } else {
-        setNote(inst, repo, res.localError || `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`);
-      }
-      inst.ui.busy = false;
-      S.ctx.redraw();
-    });
-  }
-
-  function fileOne(inst, repo, pairId, mode) {
-    const { S } = inst.deps;
-    const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
-    const item = cur && cur.data.open.find((x) => x.pairId === pairId);
-    if (!item || (mode === 'queue' && item.forceHeld)) return;
-    const info = cardFileInfo(item, cur.data.run);
-    if (!info.canFile) { setNote(inst, repo, 'Not filed: this finding has no audit run card number.'); redrawNow(inst); return; }
-    const d = draftOf(inst, repo, item, info);
-    const built = buildFileArgs(inst, info.scanId, [{ ...info, title: d.title, body: d.body }], { prio: d.prio, mode });
-    if (!built.ok) { setNote(inst, repo, `Not filed: ${built.error}`); redrawNow(inst); return; }
-    inst.ui.busy = true;
-    setNote(inst, repo, mode === 'held' ? 'Filing held card…' : 'Filing and queueing card…');
-    redrawNow(inst);
-    postControl(inst, `${inst.cfg.prefix}-file`, built.args, repo).then((res) => {
-      const parsed = parseFileResult(res.text, res.ok, [info.cardN]);
-      if (parsed.filedNs.includes(info.cardN)) markFiled(inst, repo, item.pairId, parsed.refs.get(info.cardN));
-      setNote(inst, repo, res.ok ? `Filed: ${parsed.filedSummary || parsed.summary || res.text}`
-        : parsed.queueWarn ? `Partial failure (filed, not queued): ${parsed.filedSummary ? `${parsed.filedSummary}. ` : ''}${parsed.errorText}`
-          : res.localError || `Not filed: ${S.ctx.refusal(parsed.errorText)}`);
-      inst.ui.busy = false;
-      S.ctx.redraw();
-    });
-  }
-
-  function runBatchGroups(inst, repo, prepared) {
-    const filedAll = [], saidAll = [];
-    const step = (idx) => {
-      if (idx >= prepared.length) return Promise.resolve({ ok: true });
-      const g = prepared[idx];
-      setNote(inst, repo, prepared.length > 1 ? `Filing batch ${idx + 1} of ${prepared.length}…` : 'Filing selected cards…');
-      redrawNow(inst);
-      return postControl(inst, `${inst.cfg.prefix}-file`, g.args, repo).then((res) => {
-        const parsed = parseFileResult(res.text, res.ok, g.entries.map((e) => e.cardN));
-        const byN = new Map(g.entries.map((e) => [e.cardN, e]));
-        parsed.filedNs.forEach((n) => {
-          const e = byN.get(n);
-          if (!e) return;
-          filedAll.push(e.item.pairId);
-          markFiled(inst, repo, e.item.pairId, parsed.refs.get(n));
-        });
-        if (parsed.filedSummary) saidAll.push(parsed.filedSummary);
-        else if (res.ok && parsed.summary) saidAll.push(parsed.summary);
-        if (!res.ok) {
-          const rest = parsed.remainingNs.length + prepared.slice(idx + 1).reduce((n, x) => n + x.entries.length, 0);
-          return { ok: false, err: res.localError || parsed.errorText, localError: res.localError, remaining: rest };
-        }
-        return step(idx + 1);
+  function modelsOf(inst) {
+    if (!inst.models) {
+      inst.models = window.DASH_APP.use('heals-audit-models', {
+        inst, isObj, redrawNow, actionsOf,
       });
-    };
-    return step(0).then((out) => ({ ...out, filedAll, saidAll }));
-  }
-
-  function fileBatch(inst, repo) {
-    const { S, plural } = inst.deps;
-    const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
-    if (!cur) return;
-    const chosen = cur.data.open.filter((x) => inst.ui.checked.has(x.pairId));
-    const { groups, unfileable } = groupBatchByScan(inst, chosen, cur.data.run, (item, info) => draftOf(inst, repo, item, info));
-    if (!groups.length) {
-      setNote(inst, repo, unfileable.length ? 'Not filed: selected findings have no audit run card numbers.' : 'No findings selected.');
-      redrawNow(inst);
-      return;
     }
-    const prepared = [];
-    for (const g of groups) {
-      const built = buildFileArgs(inst, g.scanId, g.entries, { prio: g.prio, mode: 'held', batch: g.entries.length >= 2 });
-      if (!built.ok) { setNote(inst, repo, `Not filed: ${built.error}`); redrawNow(inst); return; }
-      prepared.push({ ...g, args: built.args });
+    return inst.models;
+  }
+
+  function actionsOf(inst) {
+    if (!inst.actions) {
+      const mm = modelsOf(inst);
+      inst.actions = window.DASH_APP.use('heals-audit-actions', {
+        inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
+        groupBatchByScan, parseFileResult, formatRunNote, validateArea,
+        validateDismissReason, localFor, draftKey, draftOf, redrawNow,
+        snapAuditsSig: mm.snapAuditsSig, savedChainOf: mm.savedChainOf, savedSkepticOf: mm.savedSkepticOf,
+      });
     }
-    const skip = unfileable.length ? ` (${plural(unfileable.length, 'finding', 'findings')} skipped: no card number)` : '';
-    inst.ui.busy = true;
-    runBatchGroups(inst, repo, prepared).then((out) => {
-      if (out.ok) setNote(inst, repo, `Filed ${plural(out.filedAll.length, 'card', 'cards')}: ${out.saidAll.join('; ')}${skip}`);
-      else if (out.filedAll.length) setNote(inst, repo, `Partial failure: filed ${plural(out.filedAll.length, 'card', 'cards')} (${out.saidAll.join('; ')}); ${plural(out.remaining, 'card remains', 'cards remain')} selected${skip}. Error: ${S.ctx.refusal(out.err)}`);
-      else setNote(inst, repo, out.localError || `Not filed: ${S.ctx.refusal(out.err)}${skip}`);
-      inst.ui.busy = false;
-      S.ctx.redraw();
-    });
-  }
-
-  function dismissFinding(inst, repo, pairId) {
-    const { S } = inst.deps;
-    if (!inst.cfg.pairId.test(pairId)) { setNote(inst, repo, 'Not dismissed: invalid finding ID.'); redrawNow(inst); return; }
-    const k = draftKey(repo, pairId), v = validateDismissReason(inst, inst.ui.reasons.get(k) || '');
-    if (!v.ok) { setNote(inst, repo, `Not dismissed: ${v.error}`); redrawNow(inst); return; }
-    inst.ui.busy = true;
-    setNote(inst, repo, 'Dismissing finding…');
-    redrawNow(inst);
-    postControl(inst, `${inst.cfg.prefix}-dismiss`, [pairId, '--why', v.why], repo).then((res) => {
-      if (res.ok) {
-        localFor(inst, repo).dismissed.set(pairId, { why: v.why, at: new Date(S.ctx.now()).toISOString() });
-        localFor(inst, repo).restored.delete(pairId);
-        inst.ui.checked.delete(pairId);
-        inst.ui.reasons.delete(k);
-        setNote(inst, repo, res.text);
-      } else setNote(inst, repo, res.localError || `Not dismissed: ${S.ctx.refusal(res.text)}`);
-      inst.ui.busy = false;
-      S.ctx.redraw();
-    });
-  }
-
-  function restoreFinding(inst, repo, pairId) {
-    const { S } = inst.deps;
-    if (!inst.cfg.pairId.test(pairId)) { setNote(inst, repo, 'Not restored: invalid finding ID.'); redrawNow(inst); return; }
-    inst.ui.busy = true;
-    setNote(inst, repo, 'Restoring finding…');
-    redrawNow(inst);
-    postControl(inst, `${inst.cfg.prefix}-restore`, [pairId], repo).then((res) => {
-      if (res.ok) {
-        localFor(inst, repo).dismissed.delete(pairId);
-        localFor(inst, repo).restored.add(pairId);
-        setNote(inst, repo, res.text);
-      } else setNote(inst, repo, res.localError || `Not restored: ${S.ctx.refusal(res.text)}`);
-      inst.ui.busy = false;
-      S.ctx.redraw();
-    });
+    return inst.actions;
   }
 
   // ---- UI builders ----
@@ -531,13 +390,15 @@
     const b = h('button', `btn ${running ? 'btn-quiet' : 'btn-primary'} sh-ssot-run-btn`, label);
     b.type = 'button';
     b.dataset.act = running ? `${inst.cfg.prefix}-stop` : `${inst.cfg.prefix}-run`;
-    b.dataset.focus = `${inst.cfg.prefix}-run`;
+    b.dataset.focus = repo ? actionsOf(inst).runFocus(repo, running ? run.id : null) : `${inst.cfg.prefix}-run:all`;
     b.dataset.key = running ? `stop:${repo}:${run.id}` : `run:${repo || 'all'}`;
     b.disabled = !repo || inst.ui.busy;
     if (!repo) { b.title = audit.ONE; return b; }
     const ask = running ? `Click again to stop the ${inst.cfg.name} audit` : `Click again to run a bounded ${inst.cfg.subject} audit`;
-    return S.ctx.twice(b, running ? 'final' : 'spend', ask, () => runOrStop(inst, repo, running ? run.id : null));
+    return S.ctx.twice(b, running ? 'final' : 'spend', ask, () => actionsOf(inst).runOrStop(repo, running ? run.id : null, b));
   }
+
+  const mp = () => window.DASH_APP.use('model-picker');
 
   function topBarEl(inst, x, data, now) {
     const { S, h, chk } = inst.deps;
@@ -557,7 +418,16 @@
     const row = h('div', 'vfy-scan-row');
     const scope = h('label', 'sh-ssot-scope', 'Area path (optional)');
     scope.append(makeAreaInput(inst, x.repo, run));
-    row.append(scope, makeRunButton(inst, x.repo, run));
+    const mm = modelsOf(inst);
+    const toggle = mp().renderAuditToggle({
+      h, prefix: inst.cfg.prefix, open: inst.ui.modelsOpen.has(x.repo),
+      rows: mm.activeModelRows(x), skeptic: mm.activeSkeptic(x), disabled: !x.repo || inst.ui.busy,
+      onToggle: () => {
+        if (!inst.ui.modelsOpen.delete(x.repo)) inst.ui.modelsOpen.add(x.repo);
+        redrawNow(inst);
+      },
+    });
+    row.append(scope, toggle, makeRunButton(inst, x.repo, run));
     if (!isRunning(run)) {
       const scan = inst.verify.scanBarEl(row, h('span', '', inst.cfg.lede), left);
       scan.dataset.key = 'top';
@@ -566,6 +436,67 @@
     bar.append(left, row);
     if (isRunning(run)) bar.append(runningBoxEl(inst, run, x, now));
     return bar;
+  }
+
+  function unjudgedBannerEl(inst, x, data) {
+    const items = arr(data.unjudged);
+    if (!items.length) return null;
+    const { S, h } = inst.deps, picker = mp(), clis = x.clis, catalog = modelsOf(inst).catalogOf(x);
+    const box = h('section', 'sh-unjudged');
+    box.dataset.key = 'unjudged';
+    box.setAttribute('role', 'status');
+    const head = h('div', 'sh-unjudged-head'), titleBox = h('div', 'sh-unjudged-title');
+    const n = items.length;
+    titleBox.append(h('strong', 'sh-unjudged-warn', `Review incomplete · ${n} unjudged (model refused)`));
+    const rev = fin(data.decidedPairs) !== null && fin(data.expectedPairs) !== null
+      ? `${data.decidedPairs} of ${data.expectedPairs} reviewed. ` : '';
+    titleBox.append(h('div', 'sh-unjudged-sub', `${rev}Unjudged candidates are not ledgered as safe and the scan watermark is held.`));
+    head.append(titleBox);
+    if (data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
+    box.append(head);
+    for (const u of items) {
+      const row = h('div', 'sh-unjudged-item'), info = h('div', 'sh-unjudged-info');
+      row.dataset.pair = u.pairId;
+      const top = h('div', 'sh-unjudged-loc');
+      top.append(h('strong', 'mp-mono', str(u.location) || u.pairId));
+      if (u.detector) top.append(' ', S.ctx.chip(u.detector, 'quiet'));
+      const tried = arr(u.tried).filter((s) => typeof s === 'string' && s);
+      const who = tried.length ? tried.join(' and ') : str(u.refusedBy);
+      const causeText = str(u.cause) ? str(u.cause).replace(/_/g, ' ') : 'refused';
+      info.append(top, h('div', 'sh-unjudged-sub', who ? `Refused by ${who} (${causeText}).` : `Unjudged (${causeText}).`));
+      const rk = draftKey(x.repo, u.pairId);
+      if (!inst.ui.retryModels.has(rk)) inst.ui.retryModels.set(rk, picker.alternateRow(tried.length ? tried : (who ? [who] : []), clis, catalog));
+      const rRow = inst.ui.retryModels.get(rk);
+      const ctl = h('div', 'sh-unjudged-ctl');
+      const cliList = picker.installedClis(clis);
+      const cliSel = h('select', 'field board-select');
+      cliSel.dataset.act = `${inst.cfg.prefix}-retry-cli`; cliSel.setAttribute('aria-label', `Retry CLI for ${u.pairId}`);
+      (cliList.length ? cliList : [rRow.cli || '']).forEach((c) => { const o = h('option', null, picker.cliLabel(c) || 'CLI'); o.value = c; o.selected = c === rRow.cli; cliSel.append(o); });
+      cliSel.addEventListener('change', () => {
+        const ms = picker.modelsOf(catalog, cliSel.value, clis);
+        const eff = cliSel.value === 'opencode' && picker.effortsOf(cliSel.value, clis).includes('default') ? 'default' : picker.effortFor(cliSel.value, '', clis);
+        inst.ui.retryModels.set(rk, { cli: cliSel.value, model: ms[0] || '', effort: eff });
+        redrawNow(inst);
+      });
+      const mCtl = picker.renderModelField({ h, act: `${inst.cfg.prefix}-retry-model`, label: `Retry model for ${u.pairId}`,
+        cli: rRow.cli, model: rRow.model, catalog, clis,
+        onSelect: (v) => { rRow.model = v; }, onInput: (v) => { rRow.model = v; }, cls: 'field board-select mp-mono' });
+      const es = picker.effortsOf(rRow.cli, clis);
+      const eSel = h('select', 'field board-select');
+      eSel.dataset.act = `${inst.cfg.prefix}-retry-effort`; eSel.setAttribute('aria-label', `Retry effort for ${u.pairId}`);
+      (es.length ? es : [rRow.effort || 'default']).forEach((e) => { const o = h('option', null, e); o.value = e; o.selected = e === rRow.effort; eSel.append(o); });
+      eSel.addEventListener('change', () => { rRow.effort = eSel.value; });
+      const retryBtn = h('button', 'btn sh-unjudged-retry', 'Retry with model');
+      retryBtn.type = 'button'; retryBtn.dataset.act = `${inst.cfg.prefix}-unjudged-retry`; retryBtn.disabled = inst.ui.busy;
+      retryBtn.addEventListener('click', () => actionsOf(inst).retryUnjudged(x.repo, rRow, retryBtn));
+      const disBtn = h('button', 'btn btn-quiet', 'Dismiss');
+      disBtn.type = 'button'; disBtn.dataset.act = `${inst.cfg.prefix}-unjudged-dismiss`; disBtn.disabled = inst.ui.busy;
+      disBtn.addEventListener('click', () => actionsOf(inst).dismissUnjudged(x.repo, u.pairId));
+      ctl.append(cliSel, mCtl, eSel, retryBtn, disBtn);
+      row.append(info, ctl);
+      box.append(row);
+    }
+    return box;
   }
 
   function truncBannerEl(inst, cov) {
@@ -619,13 +550,14 @@
     const multi = sel.length >= 2;
     const label = multi ? `File ${sel.length} selected as batch` : 'File 1 selected card';
     const ask = multi ? `Click again to file ${sel.length} selected findings as batch card(s) held` : 'Click again to file 1 selected card held';
+    const acts = actionsOf(inst);
     const btn = h('button', 'btn btn-primary', label);
     btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-file-batch`; btn.dataset.key = `batch:${sel.map((f) => f.pairId).join(',')}`;
-    btn.dataset.focus = `${inst.cfg.prefix}-file-batch`; btn.disabled = inst.ui.busy;
-    S.ctx.twice(btn, 'spend', ask, () => fileBatch(inst, repo));
+    btn.dataset.focus = acts.batchFocus(repo); btn.disabled = inst.ui.busy;
+    S.ctx.twice(btn, 'spend', ask, () => acts.fileBatch(repo, btn));
     const clear = h('button', 'btn btn-quiet', 'Clear');
     clear.type = 'button'; clear.dataset.act = `${inst.cfg.prefix}-clear`; clear.disabled = inst.ui.busy;
-    clear.addEventListener('click', () => { inst.ui.checked.clear(); redrawNow(inst); });
+    clear.addEventListener('click', () => { acts.clearIdleBatch(repo); inst.ui.checked.clear(); redrawNow(inst); });
     bar.append(h('strong', 'sh-bar-n', `${sel.length} selected`), btn, clear);
     return bar;
   }
@@ -698,8 +630,8 @@
       if (mode === 'queue' && inst.cfg.forceHeld) return;
       acts.append(b);
       b.type = 'button'; b.dataset.act = `${inst.cfg.prefix}-file-${mode}`; b.dataset.key = `file:${mode}:${f.pairId}`;
-      b.dataset.focus = `${inst.cfg.prefix}-file-${mode}:${f.pairId}`; b.disabled = inst.ui.busy || !info.canFile;
-      S.ctx.twice(b, 'spend', ask, () => fileOne(inst, x.repo, f.pairId, mode));
+      b.dataset.focus = actionsOf(inst).fileFocus(x.repo, f.pairId, mode); b.disabled = inst.ui.busy || !info.canFile;
+      S.ctx.twice(b, 'spend', ask, () => actionsOf(inst).fileOne(x.repo, f.pairId, mode, b));
     });
     sec.append(lt, lp, lb, acts);
     if (f.forceHeld) {
@@ -720,8 +652,8 @@
     inp.setAttribute('aria-label', `Reason this ${inst.cfg.finding} is intentional`);
     inp.addEventListener('input', () => { inst.ui.reasons.set(k, inp.value); });
     const btn = h('button', 'btn btn-quiet', 'Dismiss as intentional');
-    btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-dismiss`; btn.dataset.focus = `${inst.cfg.prefix}-dismiss:${f.pairId}`; btn.disabled = inst.ui.busy;
-    btn.addEventListener('click', () => dismissFinding(inst, x.repo, f.pairId));
+    btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-dismiss`; btn.dataset.focus = actionsOf(inst).dismissFocus(x.repo, f.pairId); btn.disabled = inst.ui.busy;
+    btn.addEventListener('click', (ev) => { if (btn.disabled || ev.currentTarget?.dataset?.afRetry) return; actionsOf(inst).dismissFinding(x.repo, f.pairId, btn); });
     const cancel = h('button', 'btn btn-quiet', 'Cancel');
     cancel.type = 'button';
     cancel.addEventListener('click', () => { box.open = false; });
@@ -741,26 +673,41 @@
       const box = h('input', 'sh-check');
       box.type = 'checkbox'; box.checked = inst.ui.checked.has(f.pairId); box.disabled = inst.ui.busy;
       box.dataset.act = `${inst.cfg.prefix}-check`; box.dataset.focus = `${inst.cfg.prefix}-check:${f.pairId}`;
-      box.setAttribute('aria-label', `Select: ${f.summary || f.pairId}`);
+      box.setAttribute('aria-label', `Select: ${findingTitle(f)}`);
       box.addEventListener('change', () => { if (box.checked) inst.ui.checked.add(f.pairId); else inst.ui.checked.delete(f.pairId); redrawNow(inst); });
       top.append(box);
       if (box.checked) det.classList.add('selected');
     }
     top.append(S.ctx.chip(severity, severity === 'P1' ? 'bad' : severity === 'P2' ? 'warn' : 'quiet'),
-      S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'));
+      S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
+    if (f.cwe) top.append(S.ctx.chip(f.cwe, 'quiet'));
+    if (f.direct) top.append(S.ctx.chip('Direct · 0 LLM', 'info'));
+    top.append(S.ctx.chip(f.kind || NOT_READ, 'quiet'));
     if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
     if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
+    const cBadge = inst.corrBadge?.(inst, f), corr = inst.corrOf?.(f);
+    if (cBadge) top.append(cBadge);
+    if (corr?.verdict === 'confirmed' || corr?.verdict === 'disputed') det.classList.add(`sh-corr-${corr.verdict}`);
     top.append(h('code', 'sh-key', f.pairId));
-    det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
-    if (inst.cfg.callouts) {
+    det.append(top, said(h('h4', 'sh-detail-title'), findingTitle(f), x));
+    const cStrip = inst.corrStrip?.(inst, f, x);
+    if (cStrip) det.append(cStrip);
+    const customCallouts = inst.cfg.calloutsEl?.(inst, f, x);
+    if (customCallouts) det.append(customCallouts);
+    else if (inst.cfg.callouts) {
+      const impactLabel = inst.cfg.impactLabel || 'Impact:';
       if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
-      if (f.impact) det.append(said(h('p', 'why-block'), `Broken functionality: ${f.impact}`, x));
+      if (f.impact) det.append(said(h('p', 'why-block'), `${impactLabel} ${f.impact}`, x));
       if (f.hiddenEffect) det.append(said(h('p', 'why-block'), `Hidden effect: ${f.hiddenEffect}`, x));
       if (f.effect) det.append(said(h('p', 'why-block'), `Effect: ${f.effect}`, x));
+      if (f.checked) det.append(said(h('p', 'why-block'), `Checked: ${f.checked}`, x));
+      if (f.mismatch) det.append(said(h('p', 'why-block'), `Mismatch: ${f.mismatch}`, x));
     }
     det.append(inst.quotesEl(inst, f, x, sha));
+    const slot = inst.ui.cur ? actionsOf(inst).rowFbState(det, x.repo, id, x.repoUrl) : null;
+    if (slot) det.append(slot);
     if (!inst.ui.cur) return det;
-    const toggle = h('button', 'btn btn-quiet', 'Preview card spec');
+    const toggle = h('button', 'btn btn-quiet', inst.cfg.editLabel || 'Preview card spec');
     toggle.type = 'button';
     toggle.dataset.act = `${inst.cfg.prefix}-open`;
     toggle.dataset.focus = `${inst.cfg.prefix}-open:${id}`;
@@ -788,11 +735,11 @@
     if (f.dismissedAt) meta.append(S.ctx.since(f.dismissedAt, ' ago'));
     if (inst.ui.cur) {
       const btn = h('button', 'btn btn-quiet', 'Restore');
-      btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-restore`; btn.dataset.focus = `${inst.cfg.prefix}-restore:${f.pairId}`; btn.disabled = inst.ui.busy;
-      btn.addEventListener('click', () => restoreFinding(inst, x.repo, f.pairId));
+      btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-restore`; btn.dataset.focus = actionsOf(inst).restoreFocus(x.repo, f.pairId); btn.disabled = inst.ui.busy;
+      btn.addEventListener('click', (ev) => { if (btn.disabled || ev.currentTarget?.dataset?.afRetry) return; actionsOf(inst).restoreFinding(x.repo, f.pairId, btn); });
       meta.append(btn);
     }
-    li.append(said(h('span', 'sh-row-title'), f.summary || f.pairId, x), meta);
+    li.append(said(h('span', 'sh-row-title'), findingTitle(f), x), meta);
     if (f.dismissReason) li.append(said(h('p', 'sh-fix'), `Reason: ${f.dismissReason}`, x));
     return li;
   }
@@ -811,7 +758,7 @@
     const pair = h('td'), card = h('td'), issue = h('td'), when = f.verifiedAt || f.landedAt || f.filedAt;
     if (many) pair.append(S.ctx.tag(x.repo));
     pair.append(h('code', 'sh-key', f.pairId));
-    card.append(said(h('span', 'sh-row-title'), f.summary || f.pairId, x), h('code', 'sh-at', locations(inst, f)));
+    card.append(said(h('span', 'sh-row-title'), findingTitle(f), x), h('code', 'sh-at', locations(inst, f)));
     meta.append(S.ctx.chip(f.status || 'Filed', filedTone(f.status)), S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
     if (f.filedIssue !== null && f.filedIssue !== undefined) {
       issue.append(typeof f.filedIssue === 'number'
@@ -827,18 +774,21 @@
   }
 
   function firstAuditEl(inst, data) {
-    const { S } = inst.deps;
-    const box = S.ctx.h('p', 'sh-none state-empty', data.run
-      ? `No open ${inst.cfg.subject} findings.${fin(data.coverage?.scannedFiles) !== null ? ` Scanned ${data.coverage.scannedFiles} files.` : ''}${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`
-      : `Run your first ${inst.cfg.title} audit.`);
-    if (!data.run) box.title = inst.cfg.first;
+    const { S } = inst.deps, uCount = arr(data.unjudged).length;
+    const text = uCount > 0
+      ? `Review incomplete: ${uCount} unjudged (model refused). No open ${inst.cfg.subject} findings confirmed yet.`
+      : data.run
+        ? `No open ${inst.cfg.subject} findings.${fin(data.coverage?.scannedFiles) !== null ? ` Scanned ${data.coverage.scannedFiles} files.` : ''}${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`
+        : `Run your first ${inst.cfg.title} audit.`;
+    const box = S.ctx.h('p', 'sh-none state-empty', text);
+    if (!data.run && !uCount) box.title = inst.cfg.first;
     box.dataset.key = 'empty';
     return box;
   }
 
   function workEl(inst, x, data) {
     const { h } = inst.deps;
-    const { shown, more } = inst.nav.page(filterOpen(inst, data.open, inst.ui.cond, inst.ui.query));
+    const { shown, more } = inst.nav.page(filterOpen(inst, data.open, inst.ui.cond, inst.ui.query, inst.ui.showDisputed));
     const work = h('div', 'sh-ssot-work'), ul = h('ul', 'sh-rows sh-ssot-rows');
     work.dataset.key = 'work';
     work.append(inst.nav.filters(data));
@@ -869,8 +819,9 @@
     const out = [tiles, scan, tabs], key = inst.ui.tab;
     if (key === 'open') out.push(inst.nav.filters(combined));
     const rows = projects.flatMap(({ x, data }) => (key === 'open'
-      ? filterOpen(inst, data.open, inst.ui.cond, inst.ui.query) : data[key]).map(f => ({ x, f })));
+      ? filterOpen(inst, data.open, inst.ui.cond, inst.ui.query, inst.ui.showDisputed) : data[key]).map(f => ({ x, f })));
     const { shown, more } = inst.nav.page(rows);
+    const totalUnjudged = projects.reduce((sum, p) => sum + arr(p.data.unjudged).length, 0);
     projects.forEach(({ x, data }) => {
       const grp = h('section', 'sh-ssot-group'), head = h('div', 'sh-section-head');
       grp.dataset.repo = x.repo; grp.dataset.key = `grp:${x.repo}`;
@@ -880,6 +831,9 @@
       const badge = shaBadge(inst, data.run && data.run.commit, x.repoUrl);
       if (badge) head.append(badge);
       if (data.coverage && data.coverage.truncated) head.append(S.ctx.chip('Truncated coverage', 'warn'));
+      const uLen = arr(data.unjudged).length;
+      if (uLen > 0) head.append(S.ctx.chip(`${uLen} unjudged`, 'warn'));
+      if (uLen > 0 && data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
       grp.append(head);
       const items = shown.filter(item => item.x === x);
       if (items.length && key === 'filed') grp.append(filedTable(inst, x, items.map(item => item.f), true));
@@ -895,26 +849,33 @@
       if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${auditLabel(data, 'dismissed')} dismissed · ${auditLabel(data, 'filed')} filed or landed`));
       out.push(grp);
     });
-    if (!rows.length) out.push(h('p', 'sh-none', `No ${key} findings.`));
+    if (!rows.length) {
+      out.push(h('p', 'sh-none', key === 'open' && totalUnjudged > 0
+        ? `Review incomplete: ${totalUnjudged} unjudged (model refused). No open ${inst.cfg.subject} findings confirmed yet.`
+        : `No ${key} findings.`));
+    }
     patch(sec, [...out, ...more]);
   }
 
   function renderSingle(inst, sec, x, m) {
     const { h, patch, said } = inst.deps;
+    const acts = actionsOf(inst);
     const data = applyLocal(normalizeSsot(x[inst.cfg.key]), localFor(inst, x.repo));
     inst.ui.cur = { repo: x.repo, data };
-    if (inst.ui.repo !== x.repo) { inst.ui.repo = x.repo; resetFilters(inst); inst.ui.tab = 'open'; inst.ui.expanded.clear(); inst.ui.checked.clear(); inst.ui.note = ''; inst.ui.started = null; }
-    if (inst.ui.started && inst.ui.started.repo === x.repo && shouldClearStartNote(inst.ui.started, data.run)) {
-      if (inst.ui.note === inst.START_NOTE) inst.ui.note = '';
-      inst.ui.started = null;
+    if (inst.ui.repo !== x.repo) { inst.ui.repo = x.repo; resetFilters(inst); inst.ui.tab = 'open'; inst.ui.expanded.clear(); inst.ui.checked.clear(); inst.ui.started = null; inst.ui.batchTarget = null; }
+    if ((inst.ui.started && inst.ui.started.repo === x.repo && shouldClearStartNote(inst.ui.started, data.run)) || isRunning(data.run)) {
+      acts.clearFinishedStart(x.repo);
+      if (inst.ui.started && inst.ui.started.repo === x.repo && shouldClearStartNote(inst.ui.started, data.run)) inst.ui.started = null;
     }
     const openIds = new Set(data.open.map((f) => f.pairId));
     inst.ui.checked.forEach((id) => { if (!openIds.has(id)) inst.ui.checked.delete(id); });
+    acts.clearIdleBatchIfChanged(x.repo, Array.from(inst.ui.checked));
     const { tiles, tabs } = inst.nav.controls([data]);
-    const out = [tiles, topBarEl(inst, x, data, m.now)], note = h('p', 'sh-note sh-ssot-note');
-    note.dataset.key = 'note'; note.setAttribute('aria-live', 'polite');
-    noteTo(inst, note, inst.ui.note);
-    out.push(note);
+    const out = [tiles, topBarEl(inst, x, data, m.now)];
+    const drawer = modelsOf(inst).modelsDrawerEl(x);
+    if (drawer) out.push(drawer);
+    const unjudged = unjudgedBannerEl(inst, x, data);
+    if (unjudged) out.push(unjudged);
     if (data.run && data.run.state === 'failed' && data.run.reason) {
       const err = said(h('p', 'sh-hint sh-ssot-err'), `Last audit failed: ${data.run.reason}`, x);
       err.dataset.key = 'err';
@@ -922,7 +883,14 @@
     }
     const trunc = truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
-    out.push(tabs);
+    const repoBadge = inst.cfg.repoBadgeEl?.(inst, data);
+    if (repoBadge) {
+      const tabsRow = h('div', 'sh-audit-tabs-row');
+      tabsRow.append(tabs, repoBadge);
+      out.push(tabsRow);
+    } else {
+      out.push(tabs);
+    }
     const key = inst.ui.tab;
     if (key !== 'open') {
       const { shown, more } = inst.nav.page(data[key]);
@@ -939,7 +907,16 @@
       out.push(inst.nav.filters(data));
       if (!isRunning(data.run)) out.push(firstAuditEl(inst, data));
     }
+    const activeRunBtn = document.activeElement?.closest?.('.sh-ssot-run-btn');
+    const hadRunFocus = Boolean(activeRunBtn && sec.contains(activeRunBtn));
     patch(sec, out);
+    window.ACT_FEEDBACK?.sync?.(sec);
+    if (hadRunFocus) {
+      const nextRunBtn = sec.querySelector('.sh-ssot-run-btn');
+      if (nextRunBtn && !nextRunBtn.disabled && document.activeElement !== nextRunBtn) {
+        inst.deps.S.ctx.focusQuiet(nextRunBtn);
+      }
+    }
   }
 
   function draw(inst, m, active) {
@@ -959,14 +936,15 @@
   }
 
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
-    const { diffQuotes, quotesEl } = window.DASH_APP.use('heals-quotes');
+    const { diffQuotes, quotesEl, corroborationOf, isDisputed, corroborationBadgeEl, corroborationStripEl } = window.DASH_APP.use('heals-quotes');
     const ui = {
-      repo: null, cond: 'all', query: '', tab: 'open', checked: new Set(), busy: false, note: '', started: null,
+      repo: null, cond: 'all', query: '', showDisputed: false, tab: 'open', checked: new Set(), busy: false, started: null, batchTarget: null,
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
+      modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retryModels: new Map(),
     };
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {
-      cfg, ui, deps, quotesEl, locText,
+      cfg, ui, deps, quotesEl, corrOf: corroborationOf, isDisputed, corrBadge: corroborationBadgeEl, corrStrip: corroborationStripEl, locText,
       leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],

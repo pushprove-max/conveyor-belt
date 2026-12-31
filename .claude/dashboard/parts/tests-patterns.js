@@ -38,7 +38,7 @@
 (function () {
   'use strict';
   let S, pct, ROWS, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-    modelsOf, effortsOf, effortFor, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME, NAME;
+    modelsOf, effortsOf, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME, NAME;
   const WHY_MAX = 300;  // a reason to dismiss, as dashboard_server.py's said_ok (MAX_SAID) takes it
   const MODES = [['incremental', 'Incremental'], ['30d', 'Last 30d'], ['all', 'All commits'], ['area', 'Area / file'], ['diff', 'Diff scan']];
   const SOURCES = [['both', 'Commits + Self-heals'], ['commits', 'Commits only'], ['selfheals', 'Self-heals only']];
@@ -197,7 +197,8 @@
     if (f.mode === 'diff') mode.append(field('pattern-diff', 'Diff scan: base..head or a commit SHA', f.diff, (v) => { f.diff = v; }, { placeholder: 'base..head', max: 120 }));
     const src = h('div', 'tests-act-row tests-patterns-source');
     src.append(filled('span', 'board-label', 'Source', null), seatSelect('pattern-source', 'Source of this scan', SOURCES, sourceOf(f), (x) => { f.source = x; }));
-    const clis = Object.keys(obj(S.d.clis) || {}), seat = tmodel();
+    const mp = window.DASH_APP.use('model-picker');
+    const clisMap = obj(S.d.clis) || {}, clis = mp.installedClis(clisMap), seat = tmodel();
     const cli = f.cli || seat?.cli, model = f.cli ? f.model : seat?.model, effort = f.cli ? f.effort : seat?.effort;
     const group = (label, input) => {
       const el = h('label', 'tests-scan-field');
@@ -206,20 +207,17 @@
     };
     const choose = (values) => {
       // A scan override requires a concrete effort even when the Tests seat leaves it to the CLI.
-      if (!f.cli) Object.assign(f, { cli, model, effort: effort ?? effortFor(cli, '') });
+      if (!f.cli) Object.assign(f, { cli, model, effort: effort ?? mp.effortFor(cli, '', clisMap) });
       Object.assign(f, values);
     };
     const pick = seatSelect('pattern-cli', 'CLI of this scan', [['', seat ? `Tests model (${seat.cli})` : 'Choose CLI']].concat(clis.map((c) => [c, c])), f.cli,
-      (x) => { Object.assign(f, { cli: x, model: x ? modelsOf(x)[0] || '' : '', effort: x ? effortFor(x, effort) : '' }); draw(); });
+      (x) => { Object.assign(f, { cli: x, model: x ? mp.modelsOf(obj(S.d.testActions), x, clisMap)[0] || '' : '', effort: x ? mp.effortFor(x, effort, clisMap) : '' }); draw(); });
     const models = cli ? modelsOf(cli) : [], efforts = cli ? effortsOf(cli) : [];
     const options = (xs, v) => (v && !xs.includes(v) ? [v, ...xs] : xs).map((x) => [x, x]);
-    const modelInput = cli && !models.length
-      ? field('pattern-model', 'Model of this scan, not listed', model || '', (v) => {
-        const inherited = !f.cli;
-        choose({ model: v });
-        if (inherited) draw();
-      }, { placeholder: `a ${cli} model`, max: 192 })
-      : seatSelect('pattern-model', 'Model of this scan', options(models, model), model, (x) => { choose({ model: x }); draw(); });
+    const modelInput = mp.renderModelField({ h, act: 'pattern-model', label: models.length ? 'Model of this scan' : 'Model of this scan, not listed',
+      cli, model: model || '', catalog: obj(S.d.testActions), clis: clisMap, keepSelect: true,
+      onSelect: (x) => { choose({ model: x }); draw(); },
+      onInput: (v) => { const inherited = !f.cli; choose({ model: v }); if (inherited) draw(); } });
     const effortOptions = options(efforts, effort);
     if (seat && !f.cli && effort === null) effortOptions.unshift(['', 'Default effort']);
     const effortInput = seatSelect('pattern-effort', 'Effort of this scan', effortOptions, effort ?? '', (x) => { choose({ effort: x }); draw(); });
@@ -235,8 +233,9 @@
     if (f.mode === 'diff') { if (!diff) return 'type the range (base..head) or the commit SHA to scan.'; out.push('--diff', diff); }
     out.push('--source', sourceOf(f));
     if (f.cli) {
-      if (!MODEL.test(m) || !f.effort) return `pick a model and an effort of ${f.cli} for this scan.`;
-      out.push('--model', `${f.cli}:${m}:${f.effort}`);
+      const mp = window.DASH_APP.use('model-picker');
+      if (!mp.validRow({ cli: f.cli, model: m, effort: f.effort }, MODEL)) return `pick a model and an effort of ${f.cli} for this scan.`;
+      out.push('--model', mp.formatSpec({ cli: f.cli, model: m, effort: f.effort }));
     }
     return out;
   }
@@ -504,7 +503,8 @@
     const max = window.DASH_APP.healsMax[kind], said = [], repo = S.d.repo, af = window.ACT_FEEDBACK;
     const fbKey = `tests:${repo}:heals:${kind}:${lId}`;
     const ctrl = af ? af.start({
-      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub: 'patterns',
+      key: fbKey, focus, repo, page: 'Code Audits', dest: 'selfheals', sub: 'audits',
+      onShow: S.openPatterns ? () => S.openPatterns(repo) : undefined,
       running: kind === 'harm' ? 'Moving' : 'Dropping', done: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} ${kind === 'harm' ? 'moved' : 'dropped'}`,
       items: ids.length > max ? ids : [], itemNoun: ['entry', 'entries'], hasRows: false,
       onDraw: () => draw(),
@@ -962,7 +962,7 @@
   }
   window.DASH_APP.part('tests-patterns', function (shared) {
     ({ S, pct, ROWS, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-      modelsOf, effortsOf, effortFor, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
+      modelsOf, effortsOf, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psHealsSent: new Map(), psTab: TABS[0], psFilters: {} });
     return { patternsPart, proposalRows, impactRow, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState, openRows };

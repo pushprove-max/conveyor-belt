@@ -11,12 +11,48 @@ window.CT_SHELL_HEALS = (obj) => {
   const droppedCount = (r) => (obj(r) && Number.isInteger(r.droppedTotal) && r.droppedTotal >= 0
     ? r.droppedTotal
     : (obj(r) && Array.isArray(r.dropped) ? r.dropped.filter((e) => obj(e) && e.dropped).length : 0));
-  const auditCount = (key) => (x) => {
+  const auditRegistry = () => {
+    const raw = Array.isArray(window.DASH_APP?.codeAudits)
+      ? window.DASH_APP.codeAudits
+      : Array.isArray(window.DASH_CODE_AUDITS) ? window.DASH_CODE_AUDITS : [];
+    return raw.filter((e) => obj(e) && typeof e.key === 'string' && e.key);
+  };
+  const auditKeys = () => auditRegistry().map((e) => e.key);
+  const auditOpen = (s) => (Number.isInteger(s.openTotal) && s.openTotal >= 0
+    ? s.openTotal : Array.isArray(s.open) ? s.open.filter(obj).length : 0);
+  const auditLive = (s) => Boolean(obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'));
+  const patternLive = (s) => Boolean(obj(s.running) && (s.running.state === 'running' || s.running.state === 'queued'));
+  const patternOpen = (s) => {
+    const l = obj(s.latest);
+    if (!l || !Array.isArray(l.patterns)) return 0;
+    const shut = new Set((Array.isArray(s.patterns) ? s.patterns : [])
+      .filter((x) => obj(x) && ['closed', 'landed', 'dismissed', 'filed'].includes(x.status))
+      .map((x) => x.id));
+    return l.patterns.filter((p) => obj(p) && typeof p.id === 'string' && !shut.has(p.id)).length;
+  };
+  const auditSummary = (x, key) => {
+    if (key === 'patterns') {
+      const scans = healsLists(x)?.map((r) => obj(r.patternScan)).filter(Boolean);
+      if (!scans?.length) return null;
+      return { live: scans.some(patternLive), open: scans.reduce((n, s) => n + patternOpen(s), 0) };
+    }
     const audits = healsLists(x)?.map((r) => obj(r[key])).filter(Boolean);
     if (!audits?.length) return null;
-    if (audits.some((s) => obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'))) return 'LIVE';
-    return audits.reduce((n, s) => n + (Number.isInteger(s.openTotal) && s.openTotal >= 0
-      ? s.openTotal : Array.isArray(s.open) ? s.open.filter(obj).length : 0), 0);
+    return { live: audits.some(auditLive), open: audits.reduce((n, s) => n + auditOpen(s), 0) };
+  };
+  const auditsTotal = (x) => {
+    const ls = healsLists(x);
+    if (!ls?.length) return null;
+    let seen = false, live = false, open = 0;
+    for (const key of auditKeys()) {
+      const sum = auditSummary(x, key);
+      if (!sum) continue;
+      seen = true;
+      if (sum.live) live = true;
+      open += sum.open;
+    }
+    if (!seen) return null;
+    return live ? 'LIVE' : open;
   };
   const figures = {
     areas: (x) => {
@@ -36,9 +72,7 @@ window.CT_SHELL_HEALS = (obj) => {
       const ls = healsLists(x);
       return ls ? ls.reduce((n, r) => n + (obj(r.docs) && Array.isArray(r.docs.entries) ? r.docs.entries.filter(obj).length : 0), 0) : null;
     },
-    ssot: auditCount('ssot'),
-    fallbacks: auditCount('fallbacks'),
-    guards: auditCount('guards'),
+    audits: auditsTotal,
     tools: (x) => {
       const ls = healsLists(x);
       return ls && ls.some((r) => (obj(r.check) && r.check.state === 'running') || (obj(r.fix) && r.fix.state === 'running')) ? 'LIVE' : null;
@@ -48,5 +82,5 @@ window.CT_SHELL_HEALS = (obj) => {
       return ls ? ls.reduce((n, r) => n + droppedCount(r), 0) : null;
     },
   };
-  return { figures, droppedCount };
+  return { figures, droppedCount, auditRegistry, auditKeys, auditSummary };
 };

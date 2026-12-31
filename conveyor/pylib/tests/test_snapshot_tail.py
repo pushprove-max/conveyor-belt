@@ -318,8 +318,14 @@ class Heals(unittest.TestCase):
             "droppedByReason": {"harm": 4},
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
-            **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}
-               for key in ("ssot", "fallbacks", "guards")}})
+            "patternScan": {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
+                            "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []},
+            **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
+                     "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None}
+               for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts", "leaks", "concurrency")},
+            "security": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
+                         "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
+                         "repoVisibility": "public"}})
 
     def test_dropped_bound(self):
         """Bug caught (#3820): healssnap() returned all of healsdropped.jsonl unbounded, bloating live snapshots
@@ -389,10 +395,17 @@ class Heals(unittest.TestCase):
         """Catch repeated action reads, cross-audit card joins and unbounded findings or run previews."""
         with tempfile.TemporaryDirectory() as st:
             acts = os.path.join(st, "testactions")
-            audits = (("ssot", "ssot-audit"), ("fallbacks", "fallback-audit"), ("guards", "guard-audit"))
+            audits = (("ssot", "ssot-audit", "canonical", "copy"),
+                      ("fallbacks", "fallback-audit", "site", "caller"),
+                      ("guards", "guard-audit", "guard", "conflict"),
+                      ("deadcode", "deadcode-audit", "site", "caller"),
+                      ("contracts", "contract-audit", "producer", "consumer"),
+                      ("security", "security-audit", "site", "context"),
+                      ("leaks", "leak-audit", "acquire", "lifecycle"),
+                      ("concurrency", "concurrency-audit", "site", "contender"))
             body = "b" * 3001
             quote = "q" * 1024
-            for n, (folder, action) in enumerate(audits, 1):
+            for n, (folder, action, left, right) in enumerate(audits, 1):
                 root = os.path.join(acts, folder)
                 os.makedirs(root)
                 rid = f"{n:012x}"
@@ -404,7 +417,7 @@ class Heals(unittest.TestCase):
                     "skipped": [{"line": i} for i in range(201)], "filed": {str(i): "ref" for i in range(201)}}))
                 write(os.path.join(root, rid + ".facts"), json.dumps({"scannedFiles": n}))
                 findings = [{"pairId": "opaque", "scanId": rid, "status": "Open", "writtenAt": T,
-                             "canonical": {"quote": quote}, "copy": {"quote": quote + "x"}, "card": {"body": body}}]
+                             left: {"quote": quote}, right: {"quote": quote + "x"}, "card": {"body": body}}]
                 # Filing an old finding must move it ahead of the filed cap.
                 findings.append({"pairId": "just-filed", "status": "Filed", "writtenAt": "2026-09-01T00:00:00Z",
                                  "filedAt": T})
@@ -415,7 +428,7 @@ class Heals(unittest.TestCase):
             with mock.patch.object(heals, "actrecords", wraps=heals.actrecords) as scan:
                 snap = heals.healssnap(F(st))
             scan.assert_called_once_with(acts)
-            for n, (folder, _) in enumerate(audits, 1):
+            for n, (folder, _, left, right) in enumerate(audits, 1):
                 part = snap[folder]
                 run = part["run"]
                 self.assertEqual(run["coverage"]["scannedFiles"], n)
@@ -428,10 +441,45 @@ class Heals(unittest.TestCase):
                     self.assertEqual((len(part[key]), part[key + "Total"]), (cap, cap + 1))
                 first = part["open"][0]
                 self.assertEqual((first["pairId"], first["cardN"]), ("opaque", 201))
-                self.assertEqual(first["canonical"]["quote"], quote)
-                self.assertEqual(first["copy"]["quote"], quote[:-1] + "…")
+                self.assertEqual(first[left]["quote"], quote)
+                self.assertEqual(first[right]["quote"], quote[:-1] + "…")
                 self.assertEqual(first["card"]["body"], body[:2999] + "…")
                 self.assertTrue(first["card"]["bodyCut"])
+
+    def test_audit_preview_caps_every_span_quote(self):
+        """Bug caught: _audit_preview() left non-SSOT span quotes (site/caller, guard/conflict, arbitrary spans) uncapped."""
+        exact = "q" * 1024
+        long = "x" * 1025
+        capped = long[:1023] + "…"
+        item = {
+            "pairId": "p1",
+            "status": "Open",
+            "quote": long,
+            "tags": ["a"],
+            "empty": None,
+            "canonical": {"path": "a.py", "symbol": "f", "quote": exact},
+            "copy": {"path": "b.py", "quote": long},
+            "site": {"path": "c.py", "quote": long},
+            "caller": {"path": "d.py", "quote": "short"},
+            "guard": {"path": "e.py", "quote": long},
+            "conflict": {"path": "f.py", "quote": long},
+            "extraSpan": {"path": "g.py", "line": 7, "quote": long},
+            "nonStrQuote": {"quote": 42},
+            "meta": {"note": "keep"},
+        }
+        got = heals._audit_preview(item)
+        self.assertEqual(got["quote"], capped)
+        self.assertEqual(got["canonical"], {"path": "a.py", "symbol": "f", "quote": exact})
+        self.assertEqual(got["copy"], {"path": "b.py", "quote": capped})
+        self.assertEqual(got["site"], {"path": "c.py", "quote": capped})
+        self.assertEqual(got["caller"], {"path": "d.py", "quote": "short"})
+        self.assertEqual(got["guard"], {"path": "e.py", "quote": capped})
+        self.assertEqual(got["conflict"], {"path": "f.py", "quote": capped})
+        self.assertEqual(got["extraSpan"], {"path": "g.py", "line": 7, "quote": capped})
+        self.assertEqual(got["nonStrQuote"], {"quote": 42})
+        self.assertEqual((got["pairId"], got["status"], got["tags"], got["empty"], got["meta"]),
+                         ("p1", "Open", ["a"], None, {"note": "keep"}))
+        self.assertNotIn("bodyCut", got)
 
     def test_ssot_wave_progress(self):
         """Bug caught (#3690): selfheals.ssot.run dropped multi-wave batch/batches integers or leaked non-integer

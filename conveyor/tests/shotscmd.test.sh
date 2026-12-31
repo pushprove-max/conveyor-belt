@@ -524,56 +524,68 @@ t_shotscmdmultipage() {
     and (.[15:18] | all(.url | test("view=landed&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
     and (.[18:21] | all(.url | test("/page\\.html$")) and all(.off != null and .fetch != null and .evals == 0))' <<<"$tabs" >/dev/null \
     || fail "multi-page trust or URLs wrong: $tabs"
-  node --max-old-space-size=4096 --input-type=module - "$d/cdp.log" "$d/snap.json" "$SRC/../.claude/scripts/__tests__" "$SRC/tests/helpers/shots-failure-snap.mjs" "$fixed_now" <<'EOF' || fail "served data.js did not render approved failure states"
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import { pathToFileURL } from 'node:url';
-const [logPath, snapPath, testDir, helperPath, fixedNow] = process.argv.slice(2);
-const { deliver, full } = await import(pathToFileURL(`${testDir}/dashboard-view.helpers.mjs`).href);
-const { v2, shown } = await import(pathToFileURL(`${testDir}/dashboard-view.ct2-helpers.mjs`).href);
-const { REL_FAILED, REL_FLAKY, PUSH_FAILED, PUSH_FLAKY } = await import(pathToFileURL(helperPath).href);
-const served = fs.readFileSync(logPath, 'utf8').trim().split('\n').map(JSON.parse).filter((e) => typeof e.data === 'string');
-assert.equal(served.length, 9, `expected 9 served data.js reads (3 views x 3 widths), got ${served.length}`);
-for (const e of served) assert.equal(e.data, served[0].data, 'all Board views must serve the same snapshot');
-const sandbox = { window: {} };
-vm.runInNewContext(served[0].data, sandbox);
-const snap = JSON.parse(JSON.stringify(sandbox.window.DASH));
-assert.deepEqual(snap, JSON.parse(fs.readFileSync(snapPath, 'utf8')), 'served data.js must match snap.json');
-assert.equal(snap.updatedAt, full(Number(fixedNow)).updatedAt, 'snapshot must use the injected Date.now() clock');
-const rowsOf = (el) => [...el.querySelectorAll('.failed-file > summary')].map((s) => s.textContent);
-for (const [q, id, check] of [
-  ['?tab=overview&view=release', 'release', (el, w) => {
-    assert.doesNotMatch(w.document.body.textContent, /Stale:/);
-    assert.match(el.textContent, /Ended 5 min ago/);
-    assert.match(el.textContent, /Release anyway/);
-    assert.match(el.textContent, /Waits for 2 fixes/);
-    assert.equal(el.querySelectorAll('.failed-fix').length, 2);
-    assert.equal(el.querySelectorAll('.failed-actions .output').length, REL_FAILED.length + REL_FLAKY.length);
-    const rows = rowsOf(el);
-    assert.equal(rows.length, REL_FAILED.length + REL_FLAKY.length);
-    for (const [file, , cases] of REL_FAILED) assert.ok(rows.some((t) => t.includes(file) && t.includes(`${cases.length} ${cases.length === 1 ? 'test fails' : 'tests fail'}`)), file);
-    for (const [file, , cases] of REL_FLAKY) assert.ok(rows.some((t) => t.includes(file) && t.includes(`${cases.length} ${cases.length === 1 ? 'test' : 'tests'} flaky`)), file);
-  }],
-  ['?tab=overview&view=push', 'board-push', (el) => {
-    assert.match(el.textContent, /6 tests failed in the last full run, and no card fixes them\./);
-    assert.match(el.textContent, /Every commit in that run was already on GitHub, so Conveyor could not tell which card broke them\./);
-    assert.match(el.textContent, /Main is 59 commits ahead of this run\./);
-    assert.match(el.textContent, /Oldest landed 7 min ago/);
-    assert.match(el.textContent, /1 d 17 h ago, 59 commits behind main/);
-    assert.doesNotMatch(el.textContent, /No open fix card covers them|Fix card #/);
-    assert.match(el.textContent, /Run full test suite/);
-    assert.equal(el.querySelectorAll('.failed-actions .output').length, PUSH_FAILED.length + PUSH_FLAKY.length);
-    const rows = rowsOf(el);
-    assert.equal(rows.length, PUSH_FAILED.length + PUSH_FLAKY.length);
-    for (const [file] of PUSH_FAILED) assert.ok(rows.some((t) => t.includes(file) && t.includes('1 test fails')), file);
-    for (const [file, names] of PUSH_FLAKY) assert.ok(rows.some((t) => t.includes(file) && t.includes(`${names.length} ${names.length === 1 ? 'test' : 'tests'} flaky`)), file);
-  }],
-  ['?tab=overview&view=landed', 'landed', (el) => {
-    assert.match(el.textContent, /Make the webhook test faster/);
-    assert.match(el.querySelector('.landed-built')?.textContent || '', /What it built[\s\S]*The webhook test now reads only the files it checks\./);
-    assert.match(el.textContent, /Save a record on GitHub/);
-  }],
-]) { const w = v2({ query: q }); w.clock = Number(fixedNow); deliver(w, snap); check(shown(w, id), w); }
-EOF
+  node --max-old-space-size=4096 --import="data:text/javascript,Date.now=()=>${fixed_now};" \
+    "$SRC/tests/helpers/shots-multipage-check.mjs" "$d/cdp.log" "$d/snap.json" "$SRC/../.claude/scripts/__tests__" \
+    "$SRC/tests/helpers/shots-failure-snap.mjs" "$fixed_now" || fail "served data.js did not render approved failure states"
+}
+
+# Bug it catches (#4678): shots' loopback server answered 404 for GET bench?repo=..., so the Benchmarks pages drew no
+# run table and no Start, Stop or Run again button.
+t_shotscmdbench() {
+  local d=$T/$CASE out
+  if shotsnojsdom; then return 0; fi
+  out=$(shotsstubrun "$d" bench) || fail "bench stub run failed: $out"
+  node --max-old-space-size=4096 "$SRC/tests/helpers/shots-bench-check.mjs" "$d/cdp.log" "$SRC/../.claude/scripts/__tests__" \
+    || fail "shots GET /bench replies did not render Benchmarks pages"
+}
+
+# Bug it catches (#4678): with a 120-character TMPDIR (such as a card worktree's .tmp/), Chromium's profile path
+# exceeded the SingletonSocket path limit and exited before listening.
+t_shotscmdshortprof() {
+  local d=$T/$CASE base=$T/$CASE/p long pad out rc=0 seen
+  setup '[]'
+  pad=$((120 - ${#base} - 1))
+  [ "$pad" -gt 0 ] || fail "case path already exceeds 120 chars: ${#base}"
+  long="$base/$(printf 'x%.0s' $(seq 1 "$pad"))"
+  [ "${#long}" -eq 120 ] || fail "expected 120-char TMPDIR, got ${#long}"
+  mkdir -p "$long" "$d" && : > "$d/m.html" && : > "$d/p.html" || fail "fixtures"
+  ( . "$SRC/commands/shots.sh" || exit 1
+    export HERE=$SRC CALLED=$R HOST=$d/host TMPDIR=$long SLOT_HOME=1 SHOTS_WIDTHS=660
+    slot_pool() { return 0; }
+    shotsbin() { echo stub; }
+    shotstrusted() { return 1; }
+    shotsbrowse() { printf '%s\n' "$3" > "$d/prof"; [ -d "$3" ] && echo mockup > "$2.views" && echo m > "$2/mockup-660.png" && echo p > "$2/page-660.png"; }
+    shots "$d/m.html" "$d/p.html" > "$d/out" 2>&1 ) || rc=$?
+  seen=$(cat "$d/prof" 2>/dev/null || true)
+  [ "$rc" = 0 ] && [[ $seen == /tmp/cs.?????? ]] && [ "${#seen}" -lt 30 ] && [ ! -e "$seen" ] \
+    || fail "short profile check failed (exit $rc, prof='$seen'): $(cat "$d/out" 2>/dev/null)"
+}
+
+# Bug it catches (#4678): runs failing before the first picture consumed the card's SHOTS_MAX=3 quota.
+# Two such failures leave three full runs; a third pre-picture failure counts, and malformed line 2+ is rejected.
+t_shotscmdfreeruns() {
+  local d=$T/$CASE
+  setup '[]'
+  ( . "$SRC/commands/shots.sh" || exit 1
+    export HERE=$SRC CALLED=$R HOST=$d/host SLOT_HOME=1 SHOTS_WIDTHS=660
+    slot_pool() { return 0; }
+    mkdir -p "$d/machine" && : > "$d/m.html" && : > "$d/p.html" || exit 1
+    shotsbin() { echo stub; }
+    shotstrusted() { return 1; }
+    MODE=ok
+    shotsbrowse() {
+      case $MODE in
+        fail9) return 9 ;;
+        fail1) return 1 ;;
+        ok) echo mockup > "$2.views" && echo m > "$2/mockup-660.png" && echo p > "$2/page-660.png" ;;
+      esac
+    }
+    run_expect() { local want=$1 rc=0; shift; MODE=$1; shots "$d/m.html" "$d/p.html" > "$d/out" 2>&1 || rc=$?; [ "$rc" = "$want" ]; }
+    run_expect 1 fail9 && run_expect 1 fail1 && [ "$(head -n 1 "$R.shots.d/count")" = 0 ] && [ "$(sed -n 2p "$R.shots.d/count")" = 2 ] || exit 2
+    run_expect 0 ok && run_expect 0 ok && run_expect 0 ok && run_expect 5 ok || exit 3
+    rm -f "$R.shots.d/count"
+    run_expect 1 fail9 && run_expect 1 fail1 && run_expect 1 fail1 && [ "$(head -n 1 "$R.shots.d/count")" = 1 ] && grep -q '2 free runs were already used' "$d/out" || exit 4
+    printf '0\nbad\n' > "$R.shots.d/count"; run_expect 5 ok && grep -q 'line 2' "$d/out" || exit 5
+    printf '0\n1\n2\n' > "$R.shots.d/count"; run_expect 5 ok && grep -q 'line 3' "$d/out" || exit 6
+  ) || fail "free tool-fault runs check failed (exit $?): $(cat "$d/out" 2>/dev/null)"
 }

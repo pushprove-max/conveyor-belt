@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 window.CT_HEALS_KEY = (e) => {
   'use strict';
-  const pane = document.querySelector('#panel-selfheals .sh-pane:not([hidden])');
+  const pane = document.querySelector('#panel-selfheals-body > .sh-pane:not([hidden])');
   if (e.key === '/') {
     e.preventDefault();
-    const field = pane?.querySelector('input[type="search"]');
-    if (field && !field.closest('[hidden]')) DASH_FOCUS.focusInto(field);
+    const field = Array.from(pane?.querySelectorAll('input[type="search"], [aria-keyshortcuts="/"]') || []).find((el) => !el.closest('[hidden]'));
+    if (field) DASH_FOCUS.focusInto(field);
     return;
   }
   if (pane?.dataset.view !== 'entries') return;

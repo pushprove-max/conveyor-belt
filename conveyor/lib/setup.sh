@@ -77,10 +77,6 @@ researchdefault() {
 # Its last line says that landed cards wait for the Board's Push landed: the control record's push rule is off by
 # default (lib/control-defaults.json). A pack with no test.full (one setup did not write) has no Push landed: the line
 # says to add one.
-# Matt Pocock's skills, the plugin /conveyor-belt:plan reads (MPS, from the official marketplace): while Claude Code's
-# record of installed plugins (in CLAUDE_CONFIG_DIR, default ~/.claude) has none, setup asks for --matt-skills yes|no
-# before it changes anything (commands/setup.md asks the user). Yes installs them; an install that fails prints its line
-# and setup goes on. No skips the install. Doctor names them missing until the record has them.
 # The question "Turn off Claude Code's prompt suggestions and away summaries, ...?" (commands/setup.md): answered by
 # --lean-settings yes|no, for this machine, not the project; the answer is saved and the settings written or taken
 # away (leanset(), lib/lean.sh). With no answer, nothing changes.
@@ -95,15 +91,13 @@ researchdefault() {
 # own login, and the second route when that login fails), proxy or api (always that route) or subscription (the CLI's
 # own login only). Once the project is in the host file, each such CLI's route is written there (routewrite()):
 # Claude's as claudeProxy, Codex's as codexProxy, which a Codex session is given as its own provider settings.
-MPS=mattpocock-skills@claude-plugins-official
-mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length > 0' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" >/dev/null 2>&1; }
 # The question "Link the dependency folders?" (docs/setup.md): asked (exit 2, nothing written) on every run while the
 # main checkout has dependency folders (depdirs(), lib/push.sh) and the pack has neither a linkFromMain nor a
 # worktree.setup, naming the folders and the project's tracked lockfiles. --link yes writes the folders as
 # linkFromMain; --worktree-setup <command> writes worktree.setup, the install run in each card worktree, which a
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
-SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -224,7 +218,7 @@ setup() { # as SETUP_USAGE
   local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
@@ -264,7 +258,6 @@ setup() { # as SETUP_USAGE
       --link) lk=${2-}; [[ $lk == yes || $lk == no ]] || { set -- x; break; } ;;
       --lean-settings) lns=${2-}; [[ $lns == yes || $lns == no ]] || { set -- x; break; } ;;
       --auto-allow) aa=${2-}; [[ $aa == yes || $aa == no ]] || { set -- x; break; } ;;
-      --matt-skills) mts=${2-}; [[ $mts == yes || $mts == no ]] || { set -- x; break; } ;;
       --worktree-setup) ws=${2-}; [ -n "$ws" ] || { set -- x; break; } ;;
       --lint) lc=${2-}; [ -n "$lc" ] || { set -- x; break; } ;;
       --lint-files) lfs+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
@@ -321,7 +314,7 @@ setup() { # as SETUP_USAGE
       || { echo "conveyor: --tracker-file $tf must hold a JSON object" >&2; return 1; }
   fi
   if [ -n "$bo" ]; then
-    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no} mts=${mts:-no}
+    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no}
   fi
   if [ -n "$qmode" ]; then
     if [ -z "$bo" ]; then routeask nomodel || return; fi
@@ -494,17 +487,6 @@ setup() { # as SETUP_USAGE
   fi
   # After test.fileCommand is written (above): the reporters go into the command a card runs its test files with.
   [ -n "$bo" ] || progresswire "$p" "$tpg" || return 1
-  # A failed install is not a failed setup: doctor names the plugin missing, with its install command, until it is there.
-  if [ -z "$bo" ] && [ "$mts" = yes ] && ! mpsinstalled; then
-    if ! claudepresent; then
-      echo "conveyor: the plugin $MPS was skipped: Claude Code is not installed"
-    else
-      { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
-        || echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2
-    fi
-  elif [ -z "$bo" ] && [ "$mts" = no ] && ! mpsinstalled && claudepresent && conveyorplugin; then
-    echo "conveyor: the plugin $MPS was not installed; /conveyor-belt:plan needs it (claude plugin install $MPS)"
-  fi
   boardvenv_sync "$BOARD_REQ" force || return 1
   packget labels l && l=$(jq -r '[.built, .followup, .type] + .priorities + .nonProductAreas | unique[]' <<<"$l") || return 1
   if [ "$(_tracker_type)" = github ]; then
@@ -2183,11 +2165,6 @@ doctor() {
     elif _gh_auth_read && [ "$_GH_AUTH_HAS" = 1 ]; then if TRACKER_TIMEOUT=20 tracker_auth_ok >/dev/null 2>&1; then ok "gh, signed in (authRef $_GH_AUTH_REF)"; else no "gh signed in" "check tracker.authRef '$_GH_AUTH_REF' with conveyor.sh tracker test"; fi
     elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
   fi
-  if [ -n "$build_held" ]; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (Board-only hold; seats are not configured yet)"
-  elif ! claudepresent; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: Claude Code is not installed)"
-  elif ! conveyorplugin; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: the $AUNAME plugin is not active or installed)"
-  elif mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
-  else no_build "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
   spindoctor # each childless fork of the loop over SPINCPU processor seconds (lib/views.sh): a warning, the loop runs on
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
   ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor && autoallowdoctor; }

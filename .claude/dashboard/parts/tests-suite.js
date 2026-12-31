@@ -174,8 +174,9 @@
   // A card's editor (a fold): its title and its text, as typed here, else the plan's. o: the box's class (its cards are
   // .<cls>-card), the act of its fields and the most its text may be; the Commit patterns box's cards use it too
   // (parts/tests-patterns.js).
-  function editor(c, pk, o = { cls: 'tests-speed', act: 'suite-card', max: FILE_MAX }) {
-    const h = S.ctx.h, d = h('details', `${o.cls}-edit`), was = S.el && S.el.querySelector(`.${o.cls}-card[data-item="card:${c.n}"] .${o.cls}-edit`);
+  function editor(c, pk, o = { cls: 'tests-speed', act: 'suite-card', max: FILE_MAX }, host = null) {
+    const st = host?.S || S, fld = host?.field || field, tMax = host?.TITLE_MAX || TITLE_MAX;
+    const h = st.ctx.h, d = h('details', `${o.cls}-edit`), was = st.el && st.el.querySelector(`.${o.cls}-card[data-item="card:${c.n}"] .${o.cls}-edit`);
     d.open = !!(was && was.open);
     const change = (key, value) => {
       const edit = pk.edits.get(c.n) || { title: c.title, body: c.body };
@@ -185,8 +186,8 @@
     };
     const cur = pk.edits.get(c.n) || c;
     d.append(h('summary', null, o.label || 'Edit the title and text'),
-      field(`${o.act}-title`, `Title of card ${c.n}`, cur.title, (v) => change('title', v), { max: TITLE_MAX }),
-      field(`${o.act}-body`, `Text of card ${c.n}`, cur.body, (v) => change('body', v), { area: true, max: o.max }));
+      fld(`${o.act}-title`, `Title of card ${c.n}`, cur.title, (v) => change('title', v), { max: tMax }),
+      fld(`${o.act}-body`, `Text of card ${c.n}`, cur.body, (v) => change('body', v), { area: true, max: o.max }));
     return d;
   }
   // Read repo's Tests part from the live snapshot (works off-tab and after project switches), matching rules-spine.js.
@@ -197,9 +198,8 @@
     const v = t.repo === repo ? t : Object.prototype.hasOwnProperty.call(o, repo) ? o[repo] : null;
     return v && v.tests && typeof v.tests === 'object' ? v.tests : null;
   }
-  const liveFiled = (repo, action, id, n) => {
-    const t = testsOfRepo(repo);
-    const rec = action === 'pattern-scan-file' ? obj(t?.patternScan?.latest) : obj(t?.suitePlan);
+  const liveFiled = (repo, id, n) => {
+    const rec = obj(testsOfRepo(repo)?.suitePlan);
     return rec && rec.id === id ? filedOf(rec, n) : null;
   };
   const parseRefs = (text) => {
@@ -265,48 +265,47 @@
     return el;
   }
   // File the cards selected: each one edited here goes with its title and text; one with a title of more than one line
-  // or none, or with no text, is said and nothing is sent. action: suite-plan-file, or the Commit patterns box's
-  // pattern-scan-file, which takes the same arguments.
+  // or none, or with no text, is said and nothing is sent. Callers in other tabs pass opts.host, opts.readItem, opts.poll,
+  // opts.onShow and opts.waves (parts/heals-patterns.js).
   function fileCards(p, pk, sel, action = 'suite-plan-file', opts = {}) {
+    const host = opts.host || { S, say, send, draw, WAIT };
     const edits = new Map();
     for (const c of sel) {
       const e = editOf(c, pk);
       if (!e) continue;
       const t = e.title.trim(), b = e.body.trim();
-      if (!t || /[\r\n]/.test(t)) { say(`Not filed: the title of card ${c.n} is one line, not empty.`); return; }
-      if (!b) { say(`Not filed: the text of card ${c.n} is empty.`); return; }
+      if (!t || /[\r\n]/.test(t)) { host.say(`Not filed: the title of card ${c.n} is one line, not empty.`); return; }
+      if (!b) { host.say(`Not filed: the text of card ${c.n} is empty.`); return; }
       edits.set(c.n, ['--edit', String(c.n), t, b]);
     }
-    const repo = S.d.repo, af = window.ACT_FEEDBACK, allCards = opts.allCards || sel;
-    if (S.busy) { say(WAIT); return; }
+    const repo = host.S.d.repo, af = window.ACT_FEEDBACK, allCards = opts.allCards || sel;
+    if (host.S.busy) { host.say(host.WAIT); return; }
     const fbKey = `tests:${repo}:${action}:${p.id}`;
-    const focus = opts.focus || (action === 'pattern-scan-file' ? `pattern-file:${repo}:${p.id}` : `suite-file:${repo}:${p.id}`);
-    const sub = action === 'pattern-scan-file' ? 'patterns' : 'map';
+    const focus = opts.focus || `suite-file:${repo}:${p.id}`;
     const itemKeys = sel.map((c) => String(c.n));
+    const readItem = opts.readItem || ((k) => { const ref = liveFiled(repo, p.id, k); return ref ? { state: 'filed', ref } : null; });
+    const poll = opts.poll || (() => window.CT_OVERLAYS?.refreshTests?.(repo));
     const ctrl = af ? af.start({
-      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub, retry: Boolean(opts.retry),
+      key: fbKey, focus, repo, page: opts.page || 'Tests', dest: opts.dest || 'tests', sub: opts.sub || 'map',
+      onShow: opts.onShow, retry: Boolean(opts.retry),
       running: 'Filing', done: (n) => `${n} ${n === 1 ? 'card' : 'cards'} filed`,
       items: itemKeys, itemNoun: ['card', 'cards'], hasRows: true,
-      readItem: (k) => { const ref = liveFiled(repo, action, p.id, k); return ref ? { state: 'filed', ref } : null; },
-      poll: () => window.CT_OVERLAYS?.refreshTests?.(repo),
-      onDraw: () => draw(),
+      readItem, poll,
+      onDraw: () => host.draw(),
       onRetry: (retryKeys) => {
         const nextSel = allCards.filter((c) => retryKeys.includes(String(c.n)));
-        if (nextSel.length) fileCards(p, pk, nextSel, action, { allCards, retry: true, focus });
+        if (nextSel.length) fileCards(p, pk, nextSel, action, { ...opts, allCards, retry: true, focus });
       },
     }) : null;
     if (af && !ctrl) return;  // already running: ignore second press
-    // Keep the scan's tier order and card numbers across requests (PSFILEMAX).
-    const waves = action === 'pattern-scan-file'
-      ? window.DASH_APP.use('heals-cards').wavesOf(sel.slice().sort((a, b) => a.wave - b.wave || a.n - b.n), 15)
-      : [sel];
+    const waves = opts.waves ? opts.waves(sel) : [sel];
     const replies = [];
     let allRefs = {}, filedSoFar = 0;
     const filed = () => `Filed: ${replies.join(' ')}`;
     function file(i) {
       const cards = waves[i];
       const args = [p.id, '--cards', cards.map((c) => c.n).join(','), ...cards.flatMap((c) => edits.get(c.n) || [])];
-      send(action, args, filed, (t) => {
+      host.send(action, args, filed, (t) => {
         const refs = parseRefs(t);
         allRefs = { ...allRefs, ...refs };
         filedSoFar += cards.length;
@@ -633,6 +632,7 @@
     return headChips(obj(p.tests), ctx, typeof p.repo === 'string' ? p.repo : null);
   });
 
+  window.DASH_APP.cardFile = { filedOf, editOf, parseRefs, editor, fileCards };
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
       clockTook, field, plural, NO_SEAT, TITLE_MAX, WAIT, draw, goto, fileEl } = shared);

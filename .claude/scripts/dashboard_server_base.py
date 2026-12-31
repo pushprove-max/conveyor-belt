@@ -341,7 +341,7 @@ CLIS = frozenset({'claude', 'codex', 'opencode'})
 SEAT_CLIS = CLIS | {'antigravity'}  # antigravity (agy) runs every seat, as conveyor.sh's control takes it; CLIS: the bench's
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,191}')
 ACCOUNT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an account name, as conveyor.sh's control takes it
-EFFORTS = frozenset({'minimal', 'low', 'medium', 'high', 'xhigh', 'max'})  # claude's, codex's and opencode's, as conveyor.sh's EFFORTS
+EFFORTS = frozenset({'default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'})  # claude's, codex's and opencode's, as conveyor.sh's EFFORTS
 REPLAY_LAST = re.compile(r'[1-9][0-9]{0,3}')  # the reviews a judge replay takes, as conveyor.sh's pick replay --last takes them
 KIND = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}')  # a finding kind the judge always accepts, as conveyor.sh's control takes it
 CARD_SEATS = frozenset({'builder', 'reviewer', 'judge'})  # the seats one issue keeps of its own (`conveyor.sh control card`)
@@ -559,7 +559,7 @@ def control_timeout(action):
     import dashboard_server_patterns as _patterns
     if _patterns.is_audit_file_action(action):
         return 600 + LOCK_WAIT
-    if _patterns.is_audit_action(action) and action.endswith(('-audit', '-audit-stop')):
+    if _patterns.is_control_audits(action) or _patterns.is_audit_action(action) and action.endswith(('-audit', '-audit-stop')):
         return 60 + LOCK_WAIT
     return CONTROL_TIMEOUT.get(action, 30) + LOCK_WAIT
 

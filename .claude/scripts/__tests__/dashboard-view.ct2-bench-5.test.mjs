@@ -504,3 +504,144 @@ test('Task: overTime looks up the shown task directly without scanning unrelated
   assert.deepEqual(dots, ['1.4.0', '1.5.0', '1.8.0', '1.9.0'], 'graded runs keep their dots while ungraded and missing-task runs are skipped');
   assert.equal(otherCellReads, 0, 'overTime does not read cells of unrelated tasks to build a per-run Map');
 });
+
+// Bug it catches (D4, E1, E4): Archive for selected runs showed a fake count on a single request, hid per-run failure outcomes,
+// double-fired button()'s addEventListener alongside ACT_FEEDBACK's Retry onclick, or kept stale failed state on selection change.
+test('Archive selected runs: single request shows unnumbered ring, failure shows per-run outcome, and Retry sends unfinished runs', async () => {
+  const set = BH.study(), [r1, r2, r3] = [BH.OLDS[3][1], BH.OLDS[4][1], BH.OLDS[2][1]];
+  const w = await opened(set);
+  go(w, 'score');
+  await settle();
+  const box1 = act(bp(w), `pick-${r1}`), box2 = act(bp(w), `pick-${r2}`);
+  box1.checked = true; box1.dispatchEvent(new w.Event('change'));
+  box2.checked = true; box2.dispatchEvent(new w.Event('change'));
+  await settle();
+  let resolveReq;
+  w.reply = new Promise((r) => { resolveReq = r; });
+  w.posts.splice(0);
+  act(bp(w), 'archive-runs').click();
+  await settle();
+  const archBtn = () => act(bp(w), 'archive-runs');
+  assert.equal(archBtn().textContent, 'Archiving', 'unnumbered ring for single request with no confirmed items');
+  assert.equal(archBtn().querySelector('.af-fill'), null, 'no fill bar with 0 confirmed runs');
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body.args), [['runs', 'archive', r1, r2]]);
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve(`conveyor: run ${r2} has not ended: stop it first`) });
+  await settle(); await settle();
+  assert.equal(archBtn().textContent, 'Try again');
+  assert.match(archBtn().nextElementSibling?.textContent || '', /1 not archived, 1 not sent/);
+  const row2 = page(w).querySelector(`tr[data-run="${r2}"]`);
+  assert.ok(row2.classList.contains('is-bad'), 'failed run row is marked bad');
+  assert.match(row2.textContent, /Not archived.*has not ended/);
+  // E1: clicking Retry must send exactly one request (no double-fire from button()'s addEventListener).
+  w.posts.splice(0);
+  let resolveRetry;
+  w.reply = new Promise((r) => { resolveRetry = r; });
+  archBtn().click();
+  await settle();
+  assert.equal(w.posts.filter((p) => p.url === 'control').length, 1, 'Retry sends exactly one control request');
+  assert.equal(page(w).querySelector('[data-said="runs"]'), null, 'no Wait for the answer to the last action message');
+  resolveRetry({ ok: false, status: 409, text: () => Promise.resolve(`conveyor: run ${r2} still busy`) });
+  await settle(); await settle();
+  // E4: changing selection to r3 clears the stale failed state from [r1, r2].
+  const b1 = act(bp(w), `pick-${r1}`), b2 = act(bp(w), `pick-${r2}`), b3 = act(bp(w), `pick-${r3}`);
+  b1.checked = false; b1.dispatchEvent(new w.Event('change'));
+  b2.checked = false; b2.dispatchEvent(new w.Event('change'));
+  b3.checked = true; b3.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.equal(archBtn().textContent, 'Archive', 'changing selection clears stale Try again state');
+  assert.equal(archBtn().dataset.afRetry, undefined, 'afRetry cleared after selection change');
+});
+
+// Bug it catches (F6): runActs() compared st.items.join(',') to ids.join(','), so retrying only the unarchived run
+// after a partial failure wiped the retry's own failure state, row error, and Retry button while B.sel still held both.
+test('Archive selected runs: partial retry failure keeps failure state, row error, and Retry button while both stay selected', async () => {
+  const set = BH.study(), [r1, r2] = [BH.OLDS[3][1], BH.OLDS[4][1]];
+  const w = bench(), d = BH.open(w, set);
+  await settle(); await settle();
+  go(w, 'score');
+  await settle();
+  for (const id of [r1, r2]) {
+    const b = act(bp(w), `pick-${id}`);
+    b.checked = true; b.dispatchEvent(new w.Event('change'));
+  }
+  await settle();
+  // Hold the first Archive request while a new snapshot + history read confirms r1 archived, then fail with 409 on r2.
+  let resolveReq;
+  w.reply = new Promise((r) => { resolveReq = r; });
+  act(bp(w), 'archive-runs').click();
+  await settle();
+  set.hist = { ...set.hist, runs: set.hist.runs.map((r) => (r.id === r1 ? { ...r, archived: '2026-12-30T00:00:00Z' } : r)) };
+  const snap = JSON.parse(JSON.stringify(d));
+  snap.panels.bench.data.bench.runsKey = 'partial-r1';
+  next(w, snap);
+  await settle(); await settle();
+  resolveReq({ ok: false, status: 409, text: () => Promise.resolve(`conveyor: run ${r2} has not ended: stop it first`) });
+  await settle(); await settle();
+  const archBtn = () => act(bp(w), 'archive-runs');
+  assert.equal(archBtn().textContent, 'Try the 1 again', 'only unarchived r2 is queued for retry');
+  w.posts.splice(0);
+  w.reply = Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(`conveyor: run ${r2} still locked`) });
+  archBtn().click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body.args), [['runs', 'archive', r2]]);
+  assert.equal(archBtn().textContent, 'Try again', 'retry failure keeps Retry button while both runs remain selected');
+  assert.equal(archBtn().dataset.afRetry, '1', 'afRetry stays set after partial retry failure');
+  const row2 = page(w).querySelector(`tr[data-run="${r2}"]`);
+  assert.ok(row2.classList.contains('is-bad'), 'r2 row stays marked bad after partial retry failure');
+  assert.match(row2.textContent, /Not archived.*still locked/, 'r2 keeps refusal reason after partial retry failure');
+});
+
+// Bug it catches (F2, F7): Bench cleared stale runs feedback only inside runActs(picked) when picked.length > 0, so
+// Clear, unchecking the last row, or unchecking pick-all left stale row states, error toasts, and afRetry=1 (bypassing twice()).
+test('Scoreboard: Clear, unchecking the last row, and unchecking pick-all clear stale Archive and Delete feedback', async () => {
+  const selectAndFail = async (verb, mode) => {
+    const set = BH.study(), [r1, r2] = [BH.OLDS[3][1], BH.OLDS[4][1]];
+    const w = await opened(set);
+    go(w, 'score');
+    await settle();
+    for (const id of [r1, r2]) {
+      const b = act(bp(w), `pick-${id}`);
+      b.checked = true; b.dispatchEvent(new w.Event('change'));
+    }
+    await settle();
+    w.reply = Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(`conveyor: run ${r2} busy`) });
+    const btn = act(bp(w), `${verb}-runs`);
+    btn.click();
+    if (verb === 'delete') btn.click();
+    await settle(); await settle();
+    assert.equal(act(bp(w), `${verb}-runs`).dataset.afRetry, '1');
+    if (mode === 'clear') act(bp(w), 'sel-clear').click();
+    else if (mode === 'pick-all') { const all = act(bp(w), 'pick-all'); all.checked = false; all.dispatchEvent(new w.Event('change')); }
+    else {
+      for (const id of [r1, r2]) {
+        const b = act(bp(w), `pick-${id}`);
+        b.checked = false; b.dispatchEvent(new w.Event('change'));
+      }
+    }
+    await settle();
+    assert.equal(w.ACT_FEEDBACK.stateOf(`bench:sample:runs:${verb}`), null, `${verb}/${mode}: runs feedback cleared`);
+    assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, `${verb}/${mode}: no stale error toast`);
+    for (const id of [r1, r2]) {
+      const tr = page(w).querySelector(`tr[data-run="${id}"]`);
+      assert.equal(tr.classList.contains('is-bad'), false, `${verb}/${mode}: ${id} drops .is-bad`);
+      assert.equal(tr.querySelector('.af-state'), null, `${verb}/${mode}: ${id} drops .af-state`);
+    }
+    if (verb === 'delete') {
+      for (const id of [r1, r2]) {
+        const b = act(bp(w), `pick-${id}`);
+        b.checked = true; b.dispatchEvent(new w.Event('change'));
+      }
+      await settle();
+      const del = act(bp(w), 'delete-runs');
+      assert.equal(del.textContent, 'Delete', `${mode}: re-selected Delete does not keep Try again`);
+      assert.equal(del.dataset.afRetry, undefined, `${mode}: re-selected Delete drops afRetry`);
+      w.posts.splice(0);
+      del.click();
+      assert.equal(w.posts.filter((p) => p.url === 'control').length, 0, `${mode}: Delete re-arms twice()`);
+    }
+  };
+  await selectAndFail('archive', 'clear');
+  await selectAndFail('archive', 'uncheck');
+  await selectAndFail('delete', 'clear');
+  await selectAndFail('delete', 'pick-all');
+});

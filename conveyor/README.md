@@ -1182,8 +1182,6 @@ date.
 | `claude --help` | `lib/control.sh`: `claudedyn()` | 2.1.334 | 2026-12-02 |
 | `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()`; `lib/cliupdate.sh` (via `req_state()`) | 2.1.334 | 2026-12-02 |
 | `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only); `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
-| `claude plugin install <plugin>` | `lib/setup.sh`: `setup()` | none | not run, as it changes the installed plugins; `claude plugin --help` of 2.1.334 lists `install` |
-| `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
 | the transcript `projects/<the worktree's real path, each character but a letter or digit made ->/<session id>.jsonl` in the account folder, its `assistant` events with `message.id`, `message.model` and `message.usage` | `lib/claudelast.sh`: `claudeprojdir()`; `lib/session.sh`: `transcribed()`, read with `jq/sessionread.jq` | 2.1.334 | 2026-12-02: `builder()`'s call in `/tmp/cli1985/v5/wt-cl2` wrote `projects/-tmp-cli1985-v5-wt-cl2/<session id>.jsonl` |
 | `type: "result"` with `is_error`, `subtype`, `stop_reason` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`, `subtype`, `stop_reason`, and no trailing model turns after the result), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
@@ -2817,8 +2815,10 @@ string `tool_name`, an object `tool_input`, a string `command` and `file_path` (
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
 
 `dependency-addition-guard.sh` refuses a package new to the project until the owner approves it.
-Global tools and their updates, paths in the checkout, packages in the project manifest and updates to
-`pip` itself pass without approval. The guard blocks a local `npm install` if `node_modules` links to a
+Outside a Research lane session, global tools and their updates, paths in the checkout, packages in the project manifest and updates to
+`pip` itself pass without approval. In a Research lane session (when `CONVEYOR_CARD` is unset and either
+`CONVEYOR_LANE=research` or `CONVEYOR_RESEARCH_REPORTS` resolves inside the project root), installs into
+`CONVEYOR_RESEARCH_REPORTS` or `TMPDIR` pass without approval after symlinks are followed. Global installs, checkout paths and any other installs are refused there. The guard blocks a local `npm install` if `node_modules` links to a
 shared copy, even for a package in the manifest. The same rule applies over SSH. In a card session, only the
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only

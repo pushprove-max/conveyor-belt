@@ -392,8 +392,9 @@
         check.addEventListener('change', () => {
           if (check.checked) selected.add(item.targetKey);
           else selected.delete(item.targetKey);
-          clearDoneSelection();
+          const cleared = clearDoneSelection();
           picks.refreshSelection();
+          if (cleared) ctx.redraw();
         });
         const card = h('div', 'declined-summary'), body = h('div', 'declined-body');
         body.append(h('div', 'row-meta'), button, h('div', 'declined-location'));
@@ -625,8 +626,10 @@
       clear.addEventListener('click', () => {
         selected.clear();
         const af = window.ACT_FEEDBACK, bk = bulkKeyOf('dismiss-selected');
+        const cleared = Boolean(af && !af.isRunning(bk) && af.isActive(bk));
         if (af && !af.isRunning(bk)) { af.clear(bk); bulkTargets.delete(bk); }
         picks.refreshSelection();
+        if (cleared) ctx.redraw();
       });
       const selected = picks.selected ||= new Set();
       const available = new Set(all.filter((x) => open(x, ctx.now())).map(key));
@@ -635,7 +638,8 @@
       const clearDoneSelection = () => {
         const af = window.ACT_FEEDBACK, bk = bulkKeyOf('dismiss-selected');
         const ph = af?.stateOf(bk)?.phase;
-        if (ph === 'ok' || ph === 'bad') { af.clear(bk); bulkTargets.delete(bk); }
+        if (ph === 'ok' || ph === 'bad') { af.clear(bk); bulkTargets.delete(bk); return true; }
+        return false;
       };
       picks.refreshSelection = () => {
         for (const item of picks.children) item.firstChild.firstChild.checked = selected.has(item.targetKey);
@@ -643,8 +647,9 @@
         ctx.patch(tools, [ui.selToolbarEl(visible, selected, (next) => {
           selected.clear();
           for (const id of next) selected.add(id);
-          clearDoneSelection();
+          const cleared = clearDoneSelection();
           picks.refreshSelection();
+          if (cleared) ctx.redraw();
         })]);
         drawAll();
       };

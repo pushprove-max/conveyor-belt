@@ -31,6 +31,160 @@ tarecords_prep() { # <worktree>
   chmod -R a-w "$rv" || { echo "conveyor: cannot make records folder $rv read-only" >&2; tarecords_drop "$1"; return 1; }
 }
 
+# Classify a tasess() invocation's structured JSONL events and stderr across claude, codex, opencode, and antigravity.
+# Prints one cause (refused, filtered, quota_exceeded, rate_limited, login_failed, cut_off, cli_error, timed_out)
+# or empty string on a clean exit-0 run with no adverse event. Reuses APISTATUS/SUBLIMIT/LOGINSAID/CODEXREFRESH.
+ta_classify_events() { # <cli> <ev file> <err file> <rc> [<timed out: 1|0>]
+  local cli=$1 ev=$2 err=$3 rc=$4 tout=${5:-0} cause='' tail_err=''
+  if [ "$tout" = 1 ] || [ "$rc" = 124 ]; then
+    echo timed_out
+    return 0
+  fi
+  if [ -s "$ev" ]; then
+    cause=$(jq -rRn --arg cli "$cli" --argjson rc "$rc" --arg login_rx "$LOGINSAID" --arg refresh_rx "$CODEXREFRESH" "$APISTATUS"'
+      [inputs | select(test("\\S")) | fromjson? // empty | objects] as $evs
+      | def is_login($t; $codex):
+          ($t | test($login_rx; "i")) or ($codex and ($t | test($refresh_rx; "i")));
+        def textof($x):
+          if ($x | type) == "string" then $x
+          elif ($x | type) == "object" then
+            ([$x.code?, $x.type?, $x.reason?, $x.status?, $x.statusCode?, $x.message?, $x.error?]
+              | map(if type == "string" then select(. != "") elif type == "number" then tostring else empty end)
+              | join(" "))
+          else "" end;
+        def join_nl($arr):
+          $arr | map(select(. != "")) | join("\n");
+        def field($obj; $k):
+          if ($obj | type) == "object" then $obj[$k] else null end;
+        def objof($a; $b):
+          if ($a | type) == "object" then $a else $b end;
+        def apitext($t; $obj):
+          (if ($obj | type) == "object" then [$obj.status?, $obj.code?, $obj.statusCode?] | map(numbers | tostring) | first else null end) as $num
+          | if $num != null and ($num | test("^(429|5[0-9][0-9])$")) then "API Error: \($num) \($t)" else $t end;
+        def err_cause($t; $obj; $codex):
+          apitext($t; $obj) as $at
+          | if is_login($t; $codex) then "login_failed"
+            elif ($t | sublimit($codex) // null) != null or ($t | test("usage_limit_reached|usage_limit|quota|resource_exhausted"; "i")) then "quota_exceeded"
+            elif ($at | apistatus($codex) // "") == "429" or ($t | test("rate[_ ]limit|\\b429\\b"; "i")) then "rate_limited"
+            elif ($t | test("content[_ -]?filter|PROHIBITED_CONTENT|BLOCKLIST|\\bSPII\\b|\\bsafety\\b"; "i")) then "filtered"
+            elif ($t | test("connection refused|econnrefused"; "i") | not) and ($t | test("usage_policy|content[_ -]?policy|refus"; "i")) then "refused"
+            else "cli_error" end;
+        def after_prev_end($arr; pred):
+          ([range(0; $arr | length) as $i | select($arr[$i] | pred) | $i]) as $ends
+          | if ($ends | length) >= 2 then $arr[($ends[-2] + 1):] else $arr end;
+        def from_last_start($arr; pred):
+          ([range(0; $arr | length) as $i | select($arr[$i] | pred) | $i] | last) as $st
+          | if $st != null then $arr[$st:] else $arr end;
+        def claude_c:
+          after_prev_end($evs; .type == "result") as $try0
+          | from_last_start($try0; .type == "system" and .subtype == "init") as $try
+          | ([$try[] | select(.type == "result")] | last // null) as $res
+          | ([$try[] | select(.type == "assistant")] | last // null) as $asst
+          | if $res != null then
+              ($res.stop_reason // field($res.message; "stop_reason") // field($res.result; "stop_reason") // "") as $sr
+              | if $sr == "refusal" then "refused"
+                elif $sr == "max_tokens" then "cut_off"
+                elif $res.is_error == true then
+                  err_cause(join_nl([textof($res.error), textof($res.result)]); objof($res.error; $res); false)
+                elif $asst != null then
+                  ($asst.stop_reason // field($asst.message; "stop_reason") // "") as $asr
+                  | if $asr == "refusal" then "refused"
+                    elif $asr == "max_tokens" then "cut_off"
+                    else "" end
+                else "" end
+            elif $asst != null then
+              ($asst.stop_reason // field($asst.message; "stop_reason") // "") as $asr
+              | if $asr == "refusal" then "refused"
+                elif $asr == "max_tokens" then "cut_off"
+                else "" end
+            else "" end;
+        def codex_c:
+          from_last_start($evs; .type == "thread.started") as $try
+          | ([range(0; $try | length) as $i | select($try[$i].type == "turn.completed") | $i] | last // -1) as $lastDone
+          | (first(
+              range(0; $try | length) | ($try | length) - 1 - . | . as $i | $try[$i]
+              | if (.type == "error" or .type == "turn.failed") then
+                  if $rc == 0 and $i < $lastDone then empty
+                  else
+                    join_nl([textof(.error), textof(.message)]) as $t
+                    | err_cause($t; objof(.error; .); true)
+                  end
+                else
+                  ((if (.type == "item.completed" and field(.item; "type") == "agent_message") then "" else textof(.item) end)
+                    + " " + textof(.reason) + " " + textof(.stop_reason) + " " + textof(.finish_reason) + " " + textof(.status)) as $t
+                  | if ($t | test("content_filter"; "i")) then "filtered"
+                    elif ($t | test("usage_policy"; "i")) then "refused"
+                    elif ($t | test("max_output_tokens|max_tokens"; "i")) then "cut_off"
+                    else empty end
+                end
+            ) // "");
+        def opencode_c:
+          ([range(0; $evs | length) as $i | select($evs[$i].type == "step_finish" or $evs[$i].type == "result") | $i] | last // -1) as $lastDone
+          | (first(
+              range(0; $evs | length) | ($evs | length) - 1 - . | . as $i | $evs[$i]
+              | if .type == "error" then
+                  if $rc == 0 and $i < $lastDone then empty
+                  else
+                    join_nl([textof(.error), textof(.message)]) as $t
+                    | err_cause($t; objof(.error; .); false)
+                  end
+                else
+                  (textof(.part) + " " + textof(.error) + " " + textof(.finish_reason) + " " + textof(.stop_reason) + " " + textof(.reason) + " " + textof(field(.part; "reason"))) as $t
+                  | if ($rc == 0 and $i < $lastDone) then empty
+                    elif ($t | test("content-filter|PROHIBITED_CONTENT|\\bsafety\\b"; "i")) then "filtered"
+                    elif ($t | test("RESOURCE_EXHAUSTED|quota|usage_limit"; "i")) then "quota_exceeded"
+                    elif ($t | test("rate[_ ]limit|\\b429\\b"; "i")) then "rate_limited"
+                    elif ($t | test("max_tokens|length"; "i")) and (.type == "step_finish" or .type == "result" or .finish_reason != null or .stop_reason != null) then "cut_off"
+                    else empty end
+                end
+            ) // "");
+        def agy_c:
+          after_prev_end($evs; .event == "result") as $try0
+          | from_last_start($try0; .event == "init") as $try
+          | ([range(0; $try | length) as $i | select($try[$i].event == "result") | $i] | last // -1) as $lastRes
+          | (first(
+              range(0; $try | length) | ($try | length) - 1 - . | . as $i | $try[$i]
+              | if .event == "result" and field(.result; "status") == "ERROR" then
+                  join_nl([textof(.result), textof(field(.result; "error")), textof(.error)]) as $t
+                  | err_cause($t; objof(field(.result; "error"); objof(.result; .)); false)
+                elif .type == "error" then
+                  if $rc == 0 and $i < $lastRes then empty
+                  else
+                    join_nl([textof(.error), textof(.message)]) as $t
+                    | err_cause($t; objof(.error; .); false)
+                  end
+                else
+                  (textof(.result) + " " + textof(field(.result; "error")) + " " + textof(.error) + " "
+                    + ((.finish_reason // .stop_reason // field(.result; "finishReason") // field(.result; "stopReason") // "") | tostring)) as $t
+                  | if ($rc == 0 and $i < $lastRes) then empty
+                    elif ($t | test("SAFETY|PROHIBITED_CONTENT|BLOCKLIST|SPII"; "i")) then "filtered"
+                    elif ($t | test("RESOURCE_EXHAUSTED"; "i")) then "quota_exceeded"
+                    elif ($t | test("rate[_ ]limit|\\b429\\b"; "i")) then "rate_limited"
+                    elif ($t | test("MAX_TOKENS"; "i")) then "cut_off"
+                    else empty end
+                end
+            ) // "");
+        if $cli == "claude" then claude_c
+        elif $cli == "codex" then codex_c
+        elif $cli == "opencode" then opencode_c
+        elif $cli == "antigravity" then agy_c
+        else "" end
+    ' "$ev" 2>/dev/null) || cause=''
+    [ -z "$cause" ] || { echo "$cause"; return 0; }
+  fi
+  if [ "$rc" != 0 ]; then
+    tail_err=$(tail -n 20 "$err" 2>/dev/null | tr -d '\000')
+    printf '%s' "$tail_err" | jq -Rrn --arg cli "$cli" --arg login_rx "$LOGINSAID" --arg refresh_rx "$CODEXREFRESH" --arg t "$tail_err" "$APISTATUS"'
+      ($cli == "codex") as $codex
+      | if ($t | test($login_rx; "i")) or ($codex and ($t | test($refresh_rx; "i"))) then "login_failed"
+        elif ($t | test("content[_ -]?filter|PROHIBITED_CONTENT|BLOCKLIST|\\bSPII\\b|\\bSAFETY\\b"; "i")) then "filtered"
+        elif ($t | sublimit($codex) // null) != null or ($t | test("RESOURCE_EXHAUSTED|usage_limit_reached|quota"; "i")) then "quota_exceeded"
+        elif ($t | apistatus($codex) // "") == "429" or ($t | test("rate[_ ]limit|\\b429\\b"; "i")) then "rate_limited"
+        elif ($t | test("usage_policy"; "i")) then "refused"
+        else "cli_error" end'
+  fi
+}
+
 # Remove the read-only records folder (<worktree>.rv), without following a symlink.
 tarecords_drop() { # <worktree>
   [ ! -L "$1.rv" ] && [ -d "$1.rv" ] && chmod -R u+w "$1.rv" 2>/dev/null
@@ -107,7 +261,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
         claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
           cd "$wt" && proxyenv && cacheenv && acctrun "$d" && { [ "$_how" = debug ] || { REVIEW_BIN=$_rbin; reviewpath; }; } && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
             --tools "$_tools" "${_allow[@]}" "${_adddir[@]}" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
-        codex) cd "$wt" && cxcardargs "" "$cx" && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
+        codex) cd "$wt" && cxcardargs "" "$cx" </dev/null && codexsb "$_sb" sandbox </dev/null && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
           -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
         opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ro-shell ;;
         antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" "${_adddir[@]}" ;; # its read-only hooks file written before the worktree was made read-only (tastart())

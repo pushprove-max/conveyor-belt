@@ -108,7 +108,7 @@ def cmd_check_tracker(
     test_tracker, env, scoped_cm, secrets = _prepare_check_tracker(tracker, data.get("authRef"), token, usage_error)
     remote_url = (
         raw_remote_url
-        if (tracker["type"] == "linear" and has_remote_url and tracker.get("forge", "auto") != "none")
+        if (tracker["type"] in ("linear", "jira") and has_remote_url and tracker.get("forge", "auto") != "none")
         else None
     )
     if remote_url is not None:

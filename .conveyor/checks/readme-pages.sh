@@ -31,8 +31,6 @@ cat > "$W/names" <<'EOF'
 /conveyor-belt:away
 /conveyor-belt:review
 /conveyor-belt:review [base] [focus]
-/conveyor-belt:plan
-/conveyor-belt:plan <what you want to do>
 /conveyor-belt:auto
 /conveyor-belt:auto on | narrow | off
 /plugin
@@ -43,7 +41,6 @@ gh issue view --repo
 npm install -g @anthropic-ai/claude-code
 npm install -g @openai/codex
 npm install -g @opencode/cli
-claude plugin install mattpocock-skills@claude-plugins-official
 brew install bash jq coreutils findutils gnu-sed grep flock
 opencode auth login
 opencode models
@@ -199,7 +196,6 @@ opencode:<provider>/<model>
 claude
 codex
 opencode
-mattpocock-skills
 flock
 gh
 openssl

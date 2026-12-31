@@ -18,9 +18,9 @@ TERM_WS_MIN_COLS, TERM_WS_MAX_COLS = 1, 500
 TERM_WS_MIN_ROWS, TERM_WS_MAX_ROWS = 1, 200
 
 
-def _term_ws_subprotocols(headers):
+def _term_ws_subprotocols(headers, proto=TERM_WS_PROTO):
     """Strict allowlist parser for Sec-WebSocket-Protocol headers.
-    Requires exactly two distinct tokens: TERM_WS_PROTO and one conveyor-ticket-<tok>."""
+    Requires exactly two distinct tokens: `proto` and one conveyor-ticket-<tok>."""
     tokens = []
     for raw in headers.get_all('Sec-WebSocket-Protocol') or []:
         for part in raw.split(','):
@@ -28,9 +28,9 @@ def _term_ws_subprotocols(headers):
             if not tok:
                 return None
             tokens.append(tok)
-    if len(tokens) != 2 or len(set(tokens)) != 2 or TERM_WS_PROTO not in tokens:
+    if len(tokens) != 2 or len(set(tokens)) != 2 or proto not in tokens:
         return None
-    other = next(t for t in tokens if t != TERM_WS_PROTO)
+    other = next(t for t in tokens if t != proto)
     if not other.startswith(TERM_WS_TICKET_PREFIX):
         return None
     ticket = other[len(TERM_WS_TICKET_PREFIX):]
@@ -46,8 +46,8 @@ def _term_ws_upgrade_ok(headers):
     return 'websocket' in upgrade and 'upgrade' in conn and ver == '13' and bool(key)
 
 
-def _term_ws_accept(wsproto_mod, path, headers):
-    """Run wsproto's server handshake accepting ONLY TERM_WS_PROTO (no extensions, never echoing the ticket)."""
+def _term_ws_accept(wsproto_mod, path, headers, proto=TERM_WS_PROTO):
+    """Run wsproto's server handshake accepting ONLY `proto` (no extensions, never echoing the ticket)."""
     ws_events = importlib.import_module('wsproto.events')
     ws_utils = importlib.import_module('wsproto.utilities')
     ws = wsproto_mod.WSConnection(wsproto_mod.ConnectionType.SERVER)
@@ -61,7 +61,7 @@ def _term_ws_accept(wsproto_mod, path, headers):
         if not any(isinstance(ev, ws_events.Request) for ev in ws.events()):
             return None, None, None, None
         resp = ws.send(ws_events.AcceptConnection(
-            subprotocol=TERM_WS_PROTO,
+            subprotocol=proto,
             extensions=[],
             extra_headers=[(b'Cache-Control', b'no-store')],
         ))

@@ -357,7 +357,7 @@ class PackCheckTests(unittest.TestCase):
 
             for bad_tracker, expected in (
                 (None, ".tracker: null, not object"),
-                ({"type": "jira"}, '.tracker.type: "jira" is not one of'),
+                ({"type": "bogus"}, '.tracker.type: "bogus" is not one of'),
                 ({"type": "local", "storage": "cloud"}, '.tracker.storage: "cloud" is not one of'),
                 ({"visibility": "internal"}, '.tracker.visibility: "internal" is not one of'),
                 ({"forge": "custom"}, '.tracker.forge: "custom" is not one of'),

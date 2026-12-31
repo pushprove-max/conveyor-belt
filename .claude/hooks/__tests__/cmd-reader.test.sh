@@ -218,4 +218,57 @@ check_has "non-plain heredoc delimiter emits raw with line number" \
   "raw:non-plain heredoc delimiter at line 1|" \
   $'cat <<$(id)\nEOF'
 
+# shells mode (#4687, D2): emits only heredoc and written-script bodies actually run by a shell.
+read_shells() {
+  local cwd body out=''
+  while IFS= read -r -d '' cwd && IFS= read -r -d '' body; do
+    [ -z "$out" ] && out="$cwd:$body" || out+=" ;; $cwd:$body"
+  done < <(cmd_read "$1" shells)
+  printf '%s' "$out"
+}
+check_shells() {
+  local label=$1 want=$2 cmd=$3 got
+  got=$(read_shells "$cmd")
+  if [ "$got" = "$want" ]; then PASS=$((PASS + 1)); echo "ok   $label"
+  else FAIL=$((FAIL + 1)); echo "FAIL $label (expected [$want], got [$got])$(said)"; fi
+}
+check_shells "shells mode ignores quoted heredoc written to a file" \
+  "" \
+  $'cat > n.md <<\x27EOF\x27\nconveyor/privacy/check.sh\nEOF\necho done'
+check_shells "shells mode ignores Python heredoc" \
+  "" \
+  $'python3 - <<\x27EOF\x27\nprint("conveyor/privacy/check.sh")\nEOF'
+check_shells "shells mode emits direct bash heredoc body" \
+  ":conveyor/privacy/check.sh" \
+  $'bash <<\x27EOF\x27\nconveyor/privacy/check.sh\nEOF'
+check_shells "shells mode emits ssh shell heredoc body" \
+  ":conveyor/privacy/check.sh" \
+  $'ssh devhost \x27bash -s\x27 <<\x27EOF\x27\nconveyor/privacy/check.sh\nEOF'
+check_shells "shells mode emits written script body with cwd" \
+  "d:conveyor/privacy/check.sh" \
+  $'cat > d/s.sh <<\x27EOF\x27\nconveyor/privacy/check.sh\nEOF\ncd d && bash s.sh'
+
+# Bug (#4687, D3, E1): dynamic fallback suppresses prose-only unclosed/trailing-backslash raw errors
+# while still emitting every parsed command; direct execution keeps raw errors.
+check_has "dynamic fallback suppresses unclosed quote diagnostic and reads valid script" \
+  $'cmd:echo|ok' \
+  $'cat > notes.md <<\x27EOF\x27\ndon\x27t parse\nEOF\ncat > s.sh <<\x27EOF\x27\necho ok\nEOF\nbash "$REL"'
+got_dyn=$(set -o pipefail; cmd_read $'cat > notes.md <<\x27EOF\x27\ndon\x27t parse\nEOF\ncat > s.sh <<\x27EOF\x27\necho ok\nEOF\nbash "$REL"' | format_records)
+if [[ $got_dyn != *raw:* ]]; then PASS=$((PASS + 1)); echo "ok   dynamic fallback emits no raw diagnostic for prose apostrophe"
+else FAIL=$((FAIL + 1)); echo "FAIL dynamic fallback emits no raw diagnostic for prose apostrophe (got [$got_dyn])"; fi
+check_has "dynamic fallback keeps commands before unclosed quote in same script" \
+  $'cmd:systemctl|restart|conveyor-machine.service' \
+  $'cat > /tmp/run.sh <<\x27EOF\x27\nsystemctl restart conveyor-machine.service\nexit 0\n\x27\nEOF\nF=/tmp/run.sh; bash "$F"'
+check_has "direct execution keeps unclosed quote diagnostic even after dynamic read of same text" \
+  $'raw:unclosed double quote at line 2|' \
+  $'cat > /tmp/b.sh <<\x27EOF\x27\necho "unclosed\nEOF\nF=/tmp/b.sh; bash "$F"; bash /tmp/b.sh'
+# Bug (E2): reassigned variable path must scan all written files instead of only the first write under $S.
+check_has "reassigned variable path scans all written files" \
+  $'cmd:systemctl|restart|conveyor-machine.service' \
+  $'S=/tmp/a.sh; cat > "$S" <<\x27EOF\x27\necho safe\nEOF\ncat > /tmp/b.sh <<\x27EOF\x27\nsystemctl restart conveyor-machine.service\nEOF\nS=/tmp/b.sh; bash "$S"'
+# Bug (E6): cd inside a child script must not leak into the next script's cwd in shells mode.
+check_shells "shells mode does not leak cd from a child script into the next script" \
+  $'conveyor/privacy:cd /tmp\n ;; conveyor/privacy:bash check.sh' \
+  $'cat > /tmp/c1.sh <<\x27EOF\x27\ncd /tmp\nEOF\ncat > /tmp/c2.sh <<\x27EOF\x27\nbash check.sh\nEOF\ncd conveyor/privacy && bash /tmp/c1.sh && bash /tmp/c2.sh'
+
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

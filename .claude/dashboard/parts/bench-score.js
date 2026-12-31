@@ -295,13 +295,20 @@
     const runs = K.allRuns(), arch = runs.filter((r) => typeof r.archived === 'string').length;
     const d = K.fold('history', `Run history (${K.plural(runs.length, 'run')}, ${arch} archived)`, 'bench-box bench-history'), picked = runs.filter((r) => K.B.sel.includes(r.id));
     K.B.sel = picked.map((r) => r.id);
-    d.append(K.saidAt(K.RUNS_SAID));
+    K.clearStaleRunsFb(picked);
+    if (!K.activeRunsFb()) d.append(K.saidAt(K.RUNS_SAID));
     if (picked.length) {
       const bar = h('div', 'bench-row bench-selbar');
       bar.append(h('strong', null, `${K.plural(picked.length, 'run')} selected`), ...K.runActs(picked), K.button('Clear', 'btn-quiet btn-sm', 'sel-clear', 'Clear the selection', () => { K.B.sel = []; K.draw(); }));
       d.append(bar);
     }
-    const t = K.table(['', 'Run', 'What ran', ['Tasks', 'r'], 'State', 'Started', ['Cost', 'r']], runs.map(historyRow), 'bench-runs', (tr, i) => { tr.dataset.run = runs[i].id; }), all = h('input');
+    const fbKey = K.activeRunsFb(), af = window.ACT_FEEDBACK;
+    const t = K.table(['', 'Run', 'What ran', ['Tasks', 'r'], 'State', 'Started', ['Cost', 'r']], runs.map(historyRow), 'bench-runs', (tr, i) => {
+      const id = runs[i].id;
+      tr.dataset.run = id;
+      const slot = fbKey ? af?.rowState(tr, fbKey, id, '', '', false) : null;
+      if (slot && tr.children[4]) tr.children[4].append(' ', slot);
+    }), all = h('input');
     all.type = 'checkbox'; all.checked = runs.length > 0 && picked.length === runs.length; all.dataset.act = 'pick-all'; all.setAttribute('aria-label', 'Select all');
     all.addEventListener('change', () => { K.B.sel = all.checked ? runs.map((r) => r.id) : []; K.draw(); });
     t.querySelector('th').append(all);

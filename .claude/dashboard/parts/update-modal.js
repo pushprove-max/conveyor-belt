@@ -61,7 +61,7 @@
     return b;
   }
 
-  function submitPending(ctx, cu, mode) {
+  function submitPending(ctx, cu, mode, btn) {
     const p = ctx.pending;
     if (!p || !ctx.R.isAdmin(ctx.getMe())) return;
     const reason = String(p.reason || '').trim().slice(0, 240);
@@ -69,7 +69,9 @@
       const msg = mode === 'now'
         ? `Rolling back to ${p.version || p.shortCommit}.`
         : `Rollback to ${p.version || p.shortCommit} queued for when idle.`;
-      ctx.postUpdate('api/update/rollback', { target: p.commit, mode, reason }, msg, { closeModal: true });
+      const done = mode === 'now' ? 'Rolled back' : 'Rollback queued';
+      const key = (btn && btn.dataset && btn.dataset.focus) || 'update:rollback';
+      ctx.runUpdate({ act: 'rollback', btn, key, done, onRetry: () => submitPending(ctx, cu, mode, btn) }, 'api/update/rollback', { target: p.commit, mode, reason }, msg, { closeModal: true });
       return;
     }
     const body = { target: p.commit, mode: p.kind === 'pin-current' ? 'idle' : mode, reason };
@@ -79,7 +81,31 @@
       : (mode === 'now'
         ? `Switching and pinning to ${p.version || p.shortCommit}.`
         : `Switch & pin to ${p.version || p.shortCommit} queued for when idle.`);
-    ctx.postUpdate('api/update/pin', body, msg, { closeModal: true });
+    const act = p.kind === 'pin-current' ? 'pin-current' : 'pin';
+    const done = p.kind === 'pin-current' ? 'Pinned' : (mode === 'now' ? 'Switching & pinning' : 'Pin queued');
+    const key = (btn && btn.dataset && btn.dataset.focus) || `update:${act}`;
+    ctx.runUpdate({ act, btn, key, done, onRetry: () => submitPending(ctx, cu, mode, btn) }, 'api/update/pin', body, msg, { closeModal: true });
+  }
+
+  function clearModalFeedback(ctx, root = ctx.el) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af || !root || typeof root.querySelectorAll !== 'function') return;
+    for (const node of root.querySelectorAll('[data-focus]')) {
+      const key = node.dataset?.focus;
+      const phase = key && af.stateOf?.(key)?.phase;
+      if (phase === 'bad' || phase === 'lost') af.clear?.(key);
+    }
+  }
+
+  function syncBusy(ctx) {
+    const el = ctx.el;
+    if (!el) return;
+    const busy = Boolean(el.querySelector('button.is-run'));
+    if (busy) el.setAttribute('aria-busy', 'true');
+    else el.removeAttribute('aria-busy');
+    el.querySelectorAll('[data-close-overlay], [data-act="update-pick-cancel"], [role="tab"], #upd-reason').forEach((node) => {
+      node.disabled = busy;
+    });
   }
 
   function ensureEl(ctx) {
@@ -94,16 +120,27 @@
     if (bg) {
       // Close on direct backdrop click, matching parts/heals-detail.js without changing other overlays.
       bg.addEventListener('click', (e) => {
-        if (e.target === e.currentTarget && !el.hidden && ctx.OV && ctx.OV.shows(el) && el.getAttribute('aria-busy') !== 'true') {
+        if (e.target === e.currentTarget && !el.hidden && ctx.OV && ctx.OV.shows(el) && el.getAttribute('aria-busy') !== 'true' && !el.querySelector('button.is-run')) {
+          clearModalFeedback(ctx);
           ctx.OV.close(true);
         }
       });
+    }
+    if (typeof window !== 'undefined' && typeof window.MutationObserver === 'function') {
+      new window.MutationObserver(() => {
+        if (el.hidden) {
+          el.removeAttribute('aria-busy');
+          clearModalFeedback(ctx);
+        }
+      }).observe(el, { attributes: true, attributeFilter: ['hidden'] });
     }
     ctx.el = el;
     return el;
   }
 
   function close(ctx, back) {
+    clearModalFeedback(ctx);
+    ctx.el?.removeAttribute('aria-busy');
     ctx.pending = null;
     if (ctx.el && ctx.OV && typeof ctx.OV.shows === 'function' && ctx.OV.shows(ctx.el)) {
       ctx.OV.close(Boolean(back));
@@ -154,7 +191,8 @@
       const btn = h('button', 'btn btn-primary btn-sm', 'Unpin & resume');
       btn.type = 'button';
       btn.dataset.act = 'update-unpin';
-      btn.addEventListener('click', () => ctx.act('unpin', cu, null));
+      btn.dataset.focus = 'update:modal:unpin';
+      btn.addEventListener('click', () => ctx.act('unpin', cu, null, btn));
       banner.append(btn);
     } else {
       banner.append(app.chip('Admin only', 'quiet'));
@@ -168,25 +206,32 @@
     const cancel = h('button', 'btn btn-quiet btn-sm', 'Cancel');
     cancel.type = 'button';
     cancel.dataset.act = 'update-pick-cancel';
-    cancel.addEventListener('click', () => { ctx.pending = null; render(ctx); });
+    cancel.addEventListener('click', () => {
+      clearModalFeedback(ctx, cancel.closest('.upd-confirm'));
+      ctx.pending = null;
+      render(ctx);
+    });
     const right = h('div', 'ct-row');
     if (isCurrent) {
       const go = h('button', 'btn btn-primary btn-sm', 'Pin at current');
       go.type = 'button';
       go.dataset.act = 'update-confirm-pin';
-      go.addEventListener('click', () => submitPending(ctx, cu, 'idle'));
+      go.dataset.focus = `update:modal:pin-current:${ctx.pending?.commit || ''}`;
+      go.addEventListener('click', () => submitPending(ctx, cu, 'idle', go));
       right.append(go);
     } else {
       const nowBtn = h('button', 'btn btn-quiet btn-sm', isRb ? 'Rollback now' : 'Switch now');
       nowBtn.type = 'button';
       nowBtn.dataset.act = 'update-confirm-now';
+      nowBtn.dataset.focus = `update:modal:${isRb ? 'rollback' : 'pin'}:now:${ctx.pending?.commit || ''}`;
       const ask = activeN > 0 ? `Click again to restart now (${activeN} active)` : 'Click again to restart now';
-      armTwice(ctx, nowBtn, 'spend', ask, () => submitPending(ctx, cu, 'now'), releaseRunning(cu), 'Blocked while a release run is active.');
+      armTwice(ctx, nowBtn, 'spend', ask, () => submitPending(ctx, cu, 'now', nowBtn), releaseRunning(cu), 'Blocked while a release run is active.');
       const idleLabel = activeN > 0 ? (isRb ? 'Rollback when idle' : 'Switch & pin when idle') : (isRb ? 'Rollback & pin' : 'Switch & pin');
       const idleBtn = h('button', 'btn btn-primary btn-sm', idleLabel);
       idleBtn.type = 'button';
       idleBtn.dataset.act = 'update-confirm-idle';
-      idleBtn.addEventListener('click', () => submitPending(ctx, cu, 'idle'));
+      idleBtn.dataset.focus = `update:modal:${isRb ? 'rollback' : 'pin'}:idle:${ctx.pending?.commit || ''}`;
+      idleBtn.addEventListener('click', () => submitPending(ctx, cu, 'idle', idleBtn));
       right.append(nowBtn, idleBtn);
     }
     foot.append(cancel, right);
@@ -241,8 +286,9 @@
       b.type = 'button';
       b.dataset.act = `update-ver-${r.action.kind}`;
       b.dataset.commit = r.commit;
+      if (r.action.kind === 'unpin') b.dataset.focus = `update:modal:ver-unpin:${r.commit || r.version}`;
       b.addEventListener('click', () => {
-        if (r.action.kind === 'unpin') { ctx.act('unpin', cu, null); return; }
+        if (r.action.kind === 'unpin') { ctx.act('unpin', cu, null, b); return; }
         ctx.pending = { kind: r.action.kind, version: r.version, rawVersion: r.rawVersion, commit: r.commit, shortCommit: r.shortCommit, reason: '' };
         render(ctx);
       });
@@ -460,7 +506,8 @@
       const sync = h('button', 'btn btn-quiet btn-sm', run.version ? `Sync Board to ${run.version}` : 'Sync Board');
       sync.type = 'button';
       sync.dataset.act = 'update-sync-board';
-      sync.addEventListener('click', () => ctx.act('sync-board', cu, null));
+      sync.dataset.focus = 'update:modal:sync-board';
+      sync.addEventListener('click', () => ctx.act('sync-board', cu, null, sync));
       head.append(sync);
     }
     box.append(head);
@@ -478,8 +525,9 @@
       const skipBtn = h('button', 'btn btn-quiet btn-sm', `Skip ${skipTag}`);
       skipBtn.type = 'button';
       skipBtn.dataset.act = 'update-skip';
+      skipBtn.dataset.focus = `update:modal:skip:${skipTag}`;
       skipBtn.addEventListener('click', () => {
-        ctx.postUpdate('api/update/skip', { version: skipTag }, `Skipped ${skipTag}.`, { closeModal: true });
+        ctx.runUpdate({ act: 'skip', btn: skipBtn }, 'api/update/skip', { version: skipTag }, `Skipped ${skipTag}.`, { closeModal: true });
       });
       left.append(skipBtn);
     }
@@ -510,7 +558,8 @@
         b.type = 'button';
         b.disabled = disabled;
         b.dataset.act = `update-${actId}`;
-        b.addEventListener('click', () => ctx.act(actId, cu, null));
+        b.dataset.focus = `update:modal:${actId}`;
+        b.addEventListener('click', () => ctx.act(actId, cu, null, b));
         return b;
       };
       if (state === 'blocked') right.append(mk('Retry update', 'retry', true));
@@ -519,17 +568,19 @@
         const nowB = h('button', 'btn btn-quiet btn-sm', 'Update now');
         nowB.type = 'button';
         nowB.dataset.act = 'update-apply-now';
+        nowB.dataset.focus = 'update:modal:apply-now';
         const ask = activeN > 0 ? `Click again to restart now (${activeN} active)` : 'Click again to restart now';
-        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.postUpdate('api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
+        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.runUpdate({ act: 'apply-now', btn: nowB }, 'api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
       } else if (ctx.R.hasUpdate(cu) && !pin && state !== 'applying' && state !== 'off') {
         const nowB = h('button', 'btn btn-quiet btn-sm', 'Update now');
         nowB.type = 'button';
         nowB.dataset.act = 'update-apply-now';
+        nowB.dataset.focus = 'update:modal:apply-now';
         const ask = activeN > 0 ? `Click again to restart now (${activeN} active)` : 'Click again to restart now';
-        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.postUpdate('api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
+        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.runUpdate({ act: 'apply-now', btn: nowB }, 'api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
         right.append(mk('Update when idle', 'apply-idle', true));
       } else if (state !== 'applying') {
-        right.append(mk(ctx.isChecking() ? 'Checking…' : 'Check now', 'check', false, ctx.isChecking()));
+        right.append(mk('Check now', 'check', false, false));
       }
     }
     const closeBtn = h('button', 'btn btn-quiet', 'Close');
@@ -559,7 +610,8 @@
         const sync = h('button', 'btn btn-quiet btn-sm', 'Sync Board');
         sync.type = 'button';
         sync.dataset.act = 'update-sync-board';
-        sync.addEventListener('click', () => ctx.act('sync-board', cu, null));
+        sync.dataset.focus = 'update:modal:sync-board';
+        sync.addEventListener('click', () => ctx.act('sync-board', cu, null, sync));
         dBox.append(sync);
       }
       body.append(dBox);
@@ -647,6 +699,7 @@
       tb.setAttribute('aria-selected', ctx.tab === key ? 'true' : 'false');
       tb.addEventListener('click', () => {
         if (ctx.tab === key) return;
+        clearModalFeedback(ctx);
         ctx.tab = key;
         ctx.pending = null;
         render(ctx);
@@ -661,6 +714,8 @@
     if (ctx.tab === 'versions') renderVersionsTab(ctx, body, foot, cu, admin);
     else renderOverviewTab(ctx, body, foot, cu, admin, notesOpen);
     el.replaceChildren(head, tabs, body, foot);
+    if (el.isConnected && !el.hidden) window.ACT_FEEDBACK?.sync?.(el);
+    syncBusy(ctx);
     if (preserve) {
       body.scrollTop = scrollTop;
       restoreFocus(el, held);
@@ -670,8 +725,9 @@
 
   function renderIfOpen(ctx) {
     if (!ctx.el || !ctx.OV || typeof ctx.OV.shows !== 'function' || !ctx.OV.shows(ctx.el)) return;
+    syncBusy(ctx);
     ensureVersionsForOverview(ctx);
-    if (ctx.el.querySelector('[data-armed]')) return;
+    if (ctx.el.querySelector('[data-armed], button.is-run')) return;
     const active = document.activeElement;
     if (active && ctx.el.contains(active) && (active.id === 'upd-filter' || active.id === 'upd-custom-sha' || active.id === 'upd-reason')) return;
     if (modalKey(ctx) === ctx.lastKey) return;
@@ -680,12 +736,15 @@
 
   function open(ctx, tab, from) {
     if (!ctx.OV || typeof ctx.OV.dialog !== 'function') return;
+    clearModalFeedback(ctx);
     ctx.tab = tab === 'versions' ? 'versions' : 'overview';
     ctx.pending = null;
     ctx.shaErr = '';
     const el = ensureEl(ctx);
     render(ctx);
     ctx.OV.dialog(el, 'modal', null, from || null);
+    window.ACT_FEEDBACK?.sync?.(el);
+    syncBusy(ctx);
     if (ctx.tab === 'versions') loadVersions(ctx);
     else ensureVersionsForOverview(ctx);
   }
@@ -707,6 +766,7 @@
     return {
       open: (tab, from) => open(ctx, tab, from),
       renderIfOpen: () => renderIfOpen(ctx),
+      syncBusy: () => syncBusy(ctx),
       close: (back) => close(ctx, back),
       element: () => ctx.el,
     };

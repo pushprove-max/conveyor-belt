@@ -92,22 +92,25 @@ test('Docs multi-select: 412 entries auto-chunk into 2 sequential waves and offe
   assert.match($(w, '.sh-sheet-over').textContent, /files in 2 waves of up to 400/);
   assert.equal($(w, '.sh-sheet [data-act="sheet-keep-wave"]').textContent, 'Keep first 400');
 
-  // Filing all 412 sends 2 sequential waves (400 + 12) and shows Wave progress.
+  // Filing all 412 sends 2 sequential waves (400 + 12) and counts entries in the button, not waves.
   w.posts.splice(0);
   let wave1, wave2;
   w.replies = { control: new Promise((r) => { wave1 = r; }) };
   await click(sheetBtn('queue'));
   await click(sheetBtn('queue'));
-  assert.equal($(w, '.sh-sheet .sh-note').textContent, 'Wave 1 of 2…');
+  assert.equal(sheetBtn('queue').textContent, 'Filing 1 of 412');
+  assert.equal($(w, '.sh-sheet .sh-note').textContent, '');
   w.replies.control = new Promise((r) => { wave2 = r; });
   wave1({ ok: true, status: 200, text: () => Promise.resolve('filed #201') });
   await settle(); await settle();
-  assert.equal($(w, '.sh-sheet .sh-note').textContent, 'Wave 2 of 2…');
+  assert.equal(sheetBtn('queue').textContent, 'Filing 401 of 412');
+  assert.equal($(w, '.sh-sheet .sh-note').textContent, '');
   w.replies = {};
   wave2({ ok: true, status: 200, text: () => Promise.resolve('filed #202') });
   await settle(); await settle(); await settle();
   const sent = w.posts.filter((p) => p.url === 'control' && p.body.args[0] === 'docs' && !p.body.args.includes('--count'));
   assert.deepEqual(sent.map((p) => p.body.args.slice(7).length), [400, 12], '412 docs entries file in waves of 400 and 12');
+  assert.match($(w, '#toast-stack .toast.ok')?.textContent || '', /412 entries filed.*filed #201; filed #202/);
 
   // Re-open with 412 and click one-click Keep first 400 -> trims to 400 (1 wave) and removes over-400 hint.
   await click($(w, '.sh-docs .sh-pick-bar [data-act="pick-matching"]'));

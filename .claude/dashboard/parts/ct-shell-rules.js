@@ -27,18 +27,18 @@
       ['landed', 'Landed Today', ['landed']], ['declined', 'Declined Findings', ['declined']], ['lanes', 'Lanes', ['lanes']]],
     queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
       ['forecast', 'Queue Forecast', ['rules-produce']]],
-    tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
+    tests: [['explorer', 'File Explorer', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
       ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['reset', 'Suite Reset', ['tests']],
       ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
     selfheals: [['areas', 'Overview & Areas', ['selfheals']], ['entries', 'Entries', ['selfheals']], ['docs', 'Docs', ['selfheals']],
-      ['ssot', 'SSOT Drift', ['selfheals']], ['fallbacks', 'Silent Fallbacks', ['selfheals']],
-      ['guards', 'Guard Conflicts', ['selfheals']],
+      ['audits', 'Code Audits', ['selfheals']],
       ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
-      ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']], ['add-project', 'Add project', []]],
+      ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']],
+      ['automations', 'Schedules', []], ['add-project', 'Add project', []]],
   };
   // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules; Benchmarks:
   // the Live Run while a run goes, else the Scoreboard).
@@ -71,14 +71,16 @@
     if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
     if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
     if (tab === 'selfheals' && has.list === 'docs') return { dest: 'selfheals', sub: 'docs' };
+    if ((tab === 'selfheals' || (tab === 'tests' && view === 'patterns')) && auditKeys().includes(view)) return { dest: 'selfheals', sub: 'audits', audit: view };
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
   // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays, but Rules' ?rule= and ?group= on
-  // another tab, ?job= outside Rules' add-project view, and Self-heals' legacy ?list=docs once mapped to ?view=. The hash
+  // another tab, ?job= outside Rules' add-project view, Self-heals' legacy ?list=docs once mapped to ?view=, and
+  // ?audit= outside Self-heals' audits view (legacy ?view=<scannerKey> maps to ?view=audits&audit=<scannerKey>). The hash
   // goes, but #release-notes on Release. A destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
-    const u = new URL(href), d = destOf(dest);
+    const u = new URL(href), d = destOf(dest), prevView = u.searchParams.get('view');
     if (!d) return u.toString();
     const stays = u.searchParams.get('tab') === d[2];
     u.searchParams.set('tab', d[2]);
@@ -88,6 +90,9 @@
     if (d[2] !== 'rules') ['rule', 'group'].forEach((k) => u.searchParams.delete(k));
     if (!(d[2] === 'rules' && u.searchParams.get('view') === 'add-project')) u.searchParams.delete('job');
     if (d[2] === 'selfheals' || u.searchParams.get('list') === 'docs') u.searchParams.delete('list');
+    if (dest === 'selfheals' && sub === 'audits') {
+      if (auditKeys().includes(prevView) && !u.searchParams.get('audit')) u.searchParams.set('audit', prevView);
+    } else u.searchParams.delete('audit');
     if (d[2] !== 'terminal') ['session', 'open'].forEach((k) => u.searchParams.delete(k));
     u.searchParams.delete('dockFilter');
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
@@ -100,6 +105,7 @@
     const u = new URL(href), d = destOf(u.searchParams.get('tab'));
     const [, dest, sub] = /^#(queue|plan)\/([^/]+)$/.exec(u.hash) || [];
     if (dest && subOf(dest, sub)) return addressOf(href, dest, sub);
+    if (u.searchParams.get('tab') === 'tests' && u.searchParams.get('view') === 'patterns') return addressOf(href, 'selfheals', 'audits');
     if (!d || d[0] === d[2]) return null;
     const view = u.searchParams.get('view');
     return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
@@ -188,7 +194,7 @@
   // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize, Deleted from main
   // and Recent actions) and reset (Suite reset, parts/tests-reset.js: drawn on its own view alone, never where each part shows).
   // null: each part (index.html, or a view that does not show the panel).
-  const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'], reset: ['reset'] };
+  const TESTS_PARTS = { explorer: ['table'], map: ['map'], history: ['history'], reset: ['reset'] };
   const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
   // Where a jump to panel id (of tab, whose panels are ids) lands: view, the view the jump asks for (Needs you's View in
   // Lanes asks Rules › Lanes), when a destination of tab has it and it shows the panel; else the first view that shows
@@ -245,6 +251,7 @@
   }
   // The demo's address rules and tests for Plan, Rules presets, the project wizard and safeControls omit ct-shell-heals.js and ct-shell-figures.js.
   const heals = window.CT_SHELL_HEALS?.(obj);
+  const auditKeys = () => heals?.auditKeys?.() || [];
   const subFigures = window.CT_SHELL_FIGURES?.({ obj, num, activeTestFile, heals });
   // Health and Machine Pulse show the configured weekly guard even during a five-hour hold.
   function weeklyGuard(repo, projects) {
@@ -281,6 +288,7 @@
   const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).filter(([s]) => !(k === 'rules' && s === 'add-project')).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    { label: 'Self-heals › Code Audits › Commit Patterns', group: GROUPS.selfheals, dest: 'selfheals', sub: 'audits', audit: 'patterns' },
     { label: 'Open Pulse', group: 'Observe', act: 'pulse' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },
@@ -405,6 +413,12 @@
     const today = recent.filter((r) => day && r.source === 'standing' && r.kind !== 'asked-fix'
       && (r.time ?? r.utc)?.startsWith(day));
     return { count: handledCount(a), today, standing, reserved: Array.isArray(a?.reserved) ? a.reserved : [], recent };
+  }
+  function rulingProvenance(r) {
+    const via = typeof r?.via === 'string' ? r.via.trim() : '';
+    if (!via) return null;
+    const user = typeof r?.user === 'string' ? r.user.trim() : '';
+    return { user, via, label: user ? `Answered by ${user}` : '', badge: `via ${via}` };
   }
   // Each filter's count of counts ({group: n}, panels/needs.js
   // counts()). A count that is not a whole number above 0 counts nothing; counts not read (null) give null.
@@ -951,7 +965,7 @@
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
   window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, healthCounts, healthSaid, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
-    needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, rulingProvenance, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections, auditRegistry: heals?.auditRegistry, auditSummary: heals?.auditSummary, auditKeys,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

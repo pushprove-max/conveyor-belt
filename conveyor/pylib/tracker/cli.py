@@ -26,10 +26,10 @@ from .base import TrackerError, capabilities_for
 
 _USAGE = (
     "usage: conveyor.sh tracker detect [--json] [--remote <name>]\n"
-    "       conveyor.sh tracker capabilities [--type <github|gitlab|azure-devops|linear|local>] [--json]\n"
+    "       conveyor.sh tracker capabilities [--type <github|gitlab|azure-devops|linear|jira|local>] [--json]\n"
     "       conveyor.sh tracker test [--config <file>] [--token-stdin] [--json]\n"
-    "       conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local>"
-    " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin] [--new]\n"
+    "       conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|jira|local>"
+    " --method <cli|env|token> [--host <host>] [--org <org>] [--user <email>] [--env-var <NAME>] [--token-stdin] [--new]\n"
     "       conveyor.sh tracker auth list [--json]\n"
     "       conveyor.sh tracker auth remove <ref>"
 )
@@ -151,6 +151,10 @@ def _token_env(
         env["LINEAR_API_KEY"] = token
         if clean_host:
             env[TOKEN_HOST_ENV] = clean_host
+    elif tracker_type == "jira":
+        env["JIRA_API_TOKEN"] = token
+        if clean_host:
+            env[TOKEN_HOST_ENV] = clean_host
     return env
 
 
@@ -248,7 +252,7 @@ def _cmd_capabilities(args: list[str]) -> int:
         pack = _read_pack(_git_toplevel())
         tracker = _tracker_block(pack)
         tracker_type = tracker["type"]
-        if tracker_type in ("github", "gitlab", "azure-devops", "linear"):
+        if tracker_type in ("github", "gitlab", "azure-devops", "linear", "jira"):
             from . import get_tracker
 
             caps = get_tracker(tracker).capabilities()
@@ -420,7 +424,7 @@ def _run_auth_ref_driver_checks(
             }
             return tracker.get("host"), tracker.get("repo"), None
         driver_env = forge_github.gh_env(target_host, environ, token=gh_secret)
-    include_auth = tracker_type in ("github", "gitlab", "linear")
+    include_auth = tracker_type in ("github", "gitlab", "linear", "jira")
     try:
         if auth_only:
             resolved_host, resolved_repo, visibility, extra = _driver_reach(
@@ -468,7 +472,7 @@ def _run_test_checks(
             raise TrackerError("invalid tracker.authRef: expected a non-empty string")
         auth_check = _check_auth_ref(tracker_type, auth_ref, env=env)
         checks.append(auth_check)
-        use_driver = auth_check["ok"] and tracker_type in ("github", "gitlab", "azure-devops", "linear")
+        use_driver = auth_check["ok"] and tracker_type in ("github", "gitlab", "azure-devops", "linear", "jira")
         if use_driver:
             if auth_only:
                 resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
@@ -478,7 +482,7 @@ def _run_test_checks(
                 resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
                     tracker, root, auth_ref, auth_check, checks, remote=remote, env=env
                 )
-    elif tracker_type in ("github", "gitlab", "azure-devops", "linear"):
+    elif tracker_type in ("github", "gitlab", "azure-devops", "linear", "jira"):
         if auth_only:
             resolved_host, resolved_repo, visibility, extra = _driver_reach(
                 tracker, root, include_auth=True, remote=remote, env=env, auth_only=True

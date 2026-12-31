@@ -85,6 +85,7 @@
     healsView();
     if (cur.dest === 'plan') syncPlan(true);
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
+    if (DA.rulesAutomations && typeof DA.rulesAutomations.redraw === 'function') DA.rulesAutomations.redraw();
     // Panels of the active tab deferred while hidden under data-ct-off draw immediately once shown again (unless collapsed).
     if (tab === app.tab) {
       ids.forEach((id) => {
@@ -118,10 +119,13 @@
     testsBody = now; testsDraws = p.draws;
   }
   // The Self-heals panel draws one of its subribbon panes (parts/heals-page.js reads the view from the page's root
-  // and records it on p.body.dataset.healsView): draw it again when the view changes, including after a failed read.
+  // and records it on p.body.dataset.healsView / healsAudit): draw it again when the view or audit scanner changes,
+  // including after a failed read.
   function healsView() {
     const now = cur.dest === 'selfheals' ? cur.sub : null, p = app.panels.get('selfheals');
-    if (!now || !p || !p.ctx || p.body.dataset.healsView === now) return;
+    if (!now || !p || !p.ctx) return;
+    const audit = now === 'audits' ? (app.param('audit') || '') : '';
+    if (p.body.dataset.healsView === now && (now !== 'audits' || p.body.dataset.healsAudit === audit)) return;
     if (p.note) p.state = 'error';
     p.ctx.redraw();
   }
@@ -203,10 +207,14 @@
       // search) shows that view's panels. A view set before a panel's jump to another tab is left to that jump.
       params(set) {
         base.params(set);
-        if (!started || jumping || !set || !Object.prototype.hasOwnProperty.call(set, 'view')) return;
+        if (!started || jumping || !set) return;
+        const hasView = Object.prototype.hasOwnProperty.call(set, 'view');
+        const hasAudit = Object.prototype.hasOwnProperty.call(set, 'audit');
+        if (!hasView && !hasAudit) return;
         if (set.view) { userMoved = true; autoOpenTerm = false; }
         const at = fromAddress();
-        if (at.dest !== cur.dest || at.sub === cur.sub) { if (set.view && at.dest === cur.dest) term.syncTermView(); return; }
+        const sameSub = at.sub === cur.sub && !(hasAudit && cur.dest === 'selfheals' && cur.sub === 'audits');
+        if (at.dest !== cur.dest || sameSub) { if (set.view && at.dest === cur.dest) term.syncTermView(); return; }
         userMoved = true; autoOpenTerm = false;
         cur = at;
         apply();
@@ -453,8 +461,8 @@
   // here (?repo=) apart from Show's filter, which Filter whole Board sets to it.
   function steerFacts(at = cur) {
     const d = destOf(at.dest), repos = app.repoNames();
-    // Setup edits the Rules project without displaying the Rules panel.
-    const view = at.dest === 'rules' && at.sub === 'setup' ? 'rules' : at.sub;
+    // Setup and Schedules edit or view the Rules project without displaying the Rules panel.
+    const view = at.dest === 'rules' && (at.sub === 'setup' || at.sub === 'automations') ? 'rules' : at.sub;
     const ones = shownPanels(at.dest, view, idsOn(d[2])).filter((id) => app.modules.has(id) && app.holdsOne(app.modules.get(id)));
     if (app.projectOnly() || repos.length < 2 || !ones.length) return null;
     const held = app.partData(app.partOf(ones[0]));
@@ -667,7 +675,7 @@
   function drawPulseMore() {
     const m = app.machinePart() || {}, ver = upd.pulseBlock();
     byId('pulse-more').replaceChildren(limitBlock(m), ...(ver ? [ver] : []), weeklyBlock(m), projectsBlock(m), feedBlock());
-    window.ACT_FEEDBACK?.sync(byId('pulse-more'));
+    window.ACT_FEEDBACK?.sync?.(byId('pulse-more'));
   }
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
@@ -766,12 +774,13 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    for (const id of ['health', 'machine-all', 'machine', 'tests', 'bench', 'cost', 'rules']) {
+    for (const id of ['health', 'machine-all', 'machine', 'tests', 'selfheals', 'bench', 'cost', 'rules']) {
       const p = app.panels.get(id);
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
     }
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
+    if (DA.rulesAutomations && typeof DA.rulesAutomations.redraw === 'function') DA.rulesAutomations.redraw();
   } });
   DA.update = upd;
   DA.redrawSub = drawSub;
@@ -779,6 +788,7 @@
     const reset = DA.projectWizard && typeof DA.projectWizard.resetIfJob === 'function' ? DA.projectWizard.resetIfJob() : false;
     go('rules', 'add-project', true, false, null, reset ? { job: null } : null);
   };
+  DA.openPlanBrief = () => go('plan', 'brief');
   const term = CT_TERM.create({
     app: () => app,
     CT,
@@ -901,7 +911,7 @@
     // app.js reads the address first on Back and on a hash change. Expand a Plan
     // fragment before setTab writes the previous view over it.
     window.addEventListener('popstate', () => {
-      if (window.location.hash.startsWith('#plan/')) expandAddress();
+      if (window.location.hash.startsWith('#plan/') || (window.location.search.includes('tab=tests') && window.location.search.includes('view=patterns'))) expandAddress();
     }, true);
     window.addEventListener('popstate', () => {
       const was = app.tab;

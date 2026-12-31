@@ -544,8 +544,9 @@ class Feed:
 
     @staticmethod
     def _has_push():
+        import dashboard_connectors as _connectors
         import dashboard_server_webpush as _webpush
-        return _webpush.has_subscriptions()
+        return _webpush.has_subscriptions() or _connectors.has_enabled_connectors()
 
     def look(self):
         # The feed's thread, GET /part, bench_tag() and each new feed page look: under one lock, a second look at a
@@ -631,8 +632,10 @@ class Feed:
             self.seen, self.data, self.events, self.read, self.read_scopes = key, data, Events(data, revs, self.revs_run, part_revs), texts, scopes
             self.texts, self.version = self.publish(time.monotonic()), self.version + 1
             self.cond.notify_all()
+        import dashboard_connectors as _connectors
         import dashboard_server_webpush as _webpush
         _webpush.PUSH_SERVICE.on_snapshot(data['panels'])
+        _connectors.CONNECTOR_HUB.on_snapshot(data['panels'])
 
     def publish(self, now):
         """The texts a follower compares, from the last load's: a panel sent less than `gap` seconds ago keeps the text

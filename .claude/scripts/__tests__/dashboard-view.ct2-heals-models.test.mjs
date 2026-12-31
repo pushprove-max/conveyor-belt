@@ -350,3 +350,192 @@ test('Self-heals: Fix comments names the chosen fixer, and CLI-explicit unlisted
   await settle();
   assert.equal(fix().textContent, 'Click again to fix 1 comment entry (no estimate for this model)');
 });
+
+// Bug it catches (#4680): Code Audits lacked the inline Models picker defaulting to Tests model, dropped colon-containing
+// or OpenCode default effort specs, failed to save/reset via control-audits, omitted --model/--fallback args on run, or
+// rendered a clean "No open findings" state while unjudged candidates remained.
+test('Code Audits: Models drawer defaults to Tests model, supports OpenCode default + colon specs, saves/resets via control-audits, sends fallback args, and surfaces Unjudged honestly', async () => {
+  const mkAuditSnap = (unjudged = [], auditsCfg = {}) => {
+    const d = full();
+    d.panels.declined.data.heals = [{
+      repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      check: null, fix: null, fixable: null, stepModels: DEFAULTS, settings: null, docs: { areas: [], entries: [] }, dropped: [],
+      clis: {
+        claude: { models: ['claude-opus-5-6'], efforts: ['low', 'medium', 'high'] },
+        codex: { models: ['gpt-6.1-sol'], efforts: ['low', 'medium', 'high'] },
+        opencode: { models: ['ollama/qwen3-coder'], efforts: ['default', 'low', 'medium', 'high'] },
+      },
+      models: { claude: ['claude-opus-5-6'], codex: ['gpt-6.1-sol'], opencode: ['ollama/qwen3-coder'] },
+      testsSeat: { cli: 'claude', model: 'claude-opus-5-6', effort: 'medium' },
+      audits: auditsCfg,
+      ssot: {
+        run: { id: '123456abcdef', state: 'done', start: new Date(T0 - 60000).toISOString(), end: new Date(T0 - 1000).toISOString(), commit: 'a'.repeat(40), watermarkHeld: unjudged.length > 0 },
+        coverage: { scannedFiles: 15, skipped: {}, candidateGroupsTotal: 15, includedGroups: 15, expectedPairs: 15, truncated: false, truncationReason: null },
+        open: [], dismissed: [], filed: [],
+        unjudged, watermarkHeld: unjudged.length > 0, expectedPairs: 15, decidedPairs: 15 - unjudged.length,
+      },
+      fallbacks: { run: null, coverage: null, open: [], dismissed: [], filed: [], unjudged: [], watermarkHeld: false, expectedPairs: null, decidedPairs: null },
+      guards: { run: null, coverage: null, open: [], dismissed: [], filed: [], unjudged: [], watermarkHeld: false, expectedPairs: null, decidedPairs: null },
+      entries: [],
+    }];
+    return d;
+  };
+
+  // Every Code Audit pill renders the compact Models toggle defaulting to "Tests model".
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=ssot' });
+  deliver(w, mkAuditSnap());
+  w.posts.splice(0);
+  for (const [key, pfx] of [['ssot', 'ssot'], ['fallbacks', 'fallback'], ['guards', 'guard']]) {
+    w.document.querySelector(`.sh-audits-hub [data-audit="${key}"]`).click();
+    await settle();
+    const tgl = w.document.querySelector(`[data-act="${pfx}-models-toggle"]`);
+    assert.ok(tgl, `${key} renders Models toggle`);
+    assert.match(tgl.textContent, /Tests model/, `${key} defaults to Tests model`);
+    assert.equal(tgl.getAttribute('aria-expanded'), 'false');
+  }
+
+  // Open SSOT drawer without posting, add 2 fallbacks (including colon-containing OpenCode default effort), save default, run audit, then reset.
+  w.document.querySelector('.sh-audits-hub [data-audit="ssot"]').click();
+  await settle();
+  w.document.querySelector('[data-act="ssot-models-toggle"]').click();
+  await settle();
+  assert.equal(controlPosts(w).length, 0, 'opening Models drawer sends no POST');
+  w.document.querySelector('[data-act="ssot-models-add"]').click();
+  await settle();
+  w.document.querySelector('[data-act="ssot-models-add"]').click();
+  await settle();
+  const rows = [...w.document.querySelectorAll('.mp-drawer .mp-row')];
+  assert.equal(rows.length, 3, 'Primary + 2 fallbacks rendered');
+  assert.equal(w.document.querySelector('[data-act="ssot-models-add"]').disabled, true, 'add fallback disabled at 2 fallbacks');
+  // Set Fallback 2 to OpenCode custom colon-containing model with `default` effort.
+  TA.pick(rows[2].querySelector('[data-act="ssot-models-cli"]'), 'opencode');
+  await settle();
+  const r2 = w.document.querySelectorAll('.mp-drawer .mp-row')[2];
+  TA.pick(r2.querySelector('[data-act="ssot-models-model"]'), '*other');
+  await settle();
+  const r2b = w.document.querySelectorAll('.mp-drawer .mp-row')[2];
+  TA.type(r2b.querySelector('[data-act="ssot-models-model"]'), 'ollama/deepseek-r1:32b');
+  TA.pick(r2b.querySelector('[data-act="ssot-models-effort"]'), 'default');
+  assert.equal(r2b.querySelector('[data-act="ssot-models-effort"]').value, 'default');
+  // Save as default -> POST control-audits with primary + 2 fallbacks.
+  w.document.querySelector('[data-act="ssot-models-save"]').click();
+  await settle(); await settle();
+  const savePost = controlPosts(w).find((p) => p.action === 'control-audits');
+  assert.deepEqual(savePost, {
+    action: 'control-audits',
+    repo: 'sample',
+    args: [
+      'ssot',
+      '--model', 'claude:claude-opus-5-6:medium',
+      '--fallback', 'codex:gpt-6.1-sol:medium',
+      '--fallback', 'opencode:ollama/deepseek-r1:32b:default',
+    ],
+  });
+
+  // Reset via Use Tests model -> POST control-audits ssot --reset.
+  w.posts.splice(0);
+  w.document.querySelector('[data-act="ssot-models-reset"]').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w), [{ action: 'control-audits', repo: 'sample', args: ['ssot', '--reset'] }]);
+
+  // Re-add one OpenCode colon fallback (unsaved override) and confirm Run audit sends --model and --fallback.
+  w.posts.splice(0);
+  w.document.querySelector('[data-act="ssot-models-add"]').click();
+  await settle();
+  const fb = w.document.querySelectorAll('.mp-drawer .mp-row')[1];
+  TA.pick(fb.querySelector('[data-act="ssot-models-cli"]'), 'opencode');
+  await settle();
+  const runBtn = w.document.querySelector('[data-act="ssot-run"]');
+  runBtn.click();
+  await settle();
+  runBtn.click();
+  await settle(); await settle();
+  const runPost = controlPosts(w).find((p) => p.action === 'ssot-audit');
+  assert.deepEqual(runPost, {
+    action: 'ssot-audit',
+    repo: 'sample',
+    args: ['--model', 'claude:claude-opus-5-6:medium', '--fallback', 'opencode:ollama/qwen3-coder:default'],
+  });
+
+  // Unjudged banner with open == 0 never shows clean "No open findings" alone, displays Watermark held + Retry with model + Dismiss.
+  const uItems = [{
+    pairId: 'duplicate-helper:0123456789abcdef',
+    detector: 'duplicate-helper',
+    location: 'ops/remote_exec.py:74',
+    cause: 'refused',
+    refusedBy: 'claude:claude-opus-5-6:medium',
+    tried: ['claude:claude-opus-5-6:medium'],
+  }];
+  const w2 = v2({ query: '?tab=selfheals&view=audits&audit=ssot' });
+  deliver(w2, mkAuditSnap(uItems));
+  const banner = w2.document.querySelector('.sh-unjudged');
+  assert.ok(banner, 'renders amber Unjudged banner');
+  assert.match(banner.textContent, /Review incomplete · 1 unjudged \(model refused\)/);
+  assert.match(banner.textContent, /14 of 15 reviewed/);
+  assert.match(banner.textContent, /Watermark held/);
+  assert.match(banner.textContent, /ops\/remote_exec\.py:74/);
+  assert.match(banner.textContent, /duplicate-helper/);
+  const emptyMsg = w2.document.querySelector('.sh-ssot [data-key="empty"]');
+  assert.ok(emptyMsg, 'empty state box rendered');
+  assert.match(emptyMsg.textContent, /unjudged/i, 'never shows clean empty state without unjudged count');
+  assert.doesNotMatch(emptyMsg.textContent, /^No open .* findings\./, 'must not claim clean no open findings');
+  // Retry with model posts ssot-audit with explicit --model override.
+  w2.posts.splice(0);
+  w2.document.querySelector('[data-act="ssot-unjudged-retry"]').click();
+  await settle(); await settle();
+  const retryPost = controlPosts(w2).find((p) => p.action === 'ssot-audit');
+  assert.ok(retryPost && retryPost.args[0] === '--model', 'Retry with model sends explicit --model');
+  // Dismiss clears the unjudged row locally.
+  w2.document.querySelector('[data-act="ssot-unjudged-dismiss"]').click();
+  await settle();
+  assert.equal(w2.document.querySelector('.sh-unjudged'), null, 'Dismiss hides the dismissed unjudged item');
+
+  // E4: control.audits.default is displayed when scanner key is absent, and newer snapshots clear savedOverrides.
+  const dDef = mkAuditSnap();
+  dDef.panels.declined.data.heals[0].audits = {
+    default: { model: { cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }, fallbacks: [] },
+  };
+  const w3 = v2({ query: '?tab=selfheals&view=audits&audit=ssot' });
+  deliver(w3, dDef);
+  assert.match(w3.document.querySelector('[data-act="ssot-models-toggle"]').textContent, /gpt-6\.1-sol/,
+    'E4: falls back to control.audits.default when scanner key is absent');
+  w3.document.querySelector('[data-act="ssot-models-toggle"]').click();
+  await settle();
+  w3.document.querySelector('[data-act="ssot-models-save"]').click();
+  await settle(); await settle();
+  const dNew = mkAuditSnap();
+  dNew.panels.declined.data.heals[0].audits = {
+    ssot: { model: { cli: 'opencode', model: 'ollama/qwen3-coder', effort: 'default' }, fallbacks: [] },
+  };
+  next(w3, dNew);
+  assert.match(w3.document.querySelector('[data-act="ssot-models-toggle"]').textContent, /qwen3-coder/,
+    'E4: later snapshot with updated audits supersedes savedOverrides');
+
+  // E5: All-projects view with open == 0 and unjudged > 0 never shows a clean "No open findings." message.
+  const dAll = mkAuditSnap(uItems);
+  const proj2 = structuredClone(dAll.panels.declined.data.heals[0]);
+  proj2.repo = 'other';
+  proj2.ssot.unjudged = [];
+  dAll.panels.declined.data.heals.push(proj2);
+  const w4 = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=all' });
+  deliver(w4, dAll);
+  const allText = w4.document.querySelector('.sh-ssot').textContent;
+  assert.match(allText, /Review incomplete: 1 unjudged/, 'E5: All-projects warns about unjudged count when open == 0');
+  assert.doesNotMatch(allText, /No open findings\./, 'E5: All-projects must not claim clean no open findings');
+  assert.match(w4.document.querySelector('.sh-ssot-group[data-repo="sample"]').textContent, /1 unjudged/,
+    'E5: project header shows unjudged chip');
+  assert.match(w4.document.querySelector('.sh-ssot-group[data-repo="sample"]').textContent, /Watermark held/,
+    'E5: project header shows Watermark held chip');
+
+  // E6: Commit patterns keeps the model <select> dropdown when the Tests seat uses an unlisted model on a CLI with catalog models.
+  const dPat = mkAuditSnap([]);
+  dPat.panels.declined.data.heals[0].clis = { claude: { models: ['claude-opus-5-6'], efforts: ['low', 'medium', 'high'] } };
+  dPat.panels.declined.data.heals[0].models = { claude: ['claude-opus-5-6'] };
+  dPat.panels.declined.data.heals[0].testsSeat = { cli: 'claude', model: 'claude-custom', effort: 'medium' };
+  dPat.panels.declined.data.heals[0].patternScan = { running: null, latest: null, patterns: [], tracked: [] };
+  const w5 = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w5, dPat);
+  const patModel = w5.document.querySelector('[data-act="pattern-model"]');
+  assert.ok(patModel && patModel.tagName === 'SELECT', 'E6: Commit patterns keeps model dropdown for unlisted seat model');
+  assert.deepEqual([...patModel.options].map((o) => o.value), ['claude-custom', 'claude-opus-5-6']);
+});

@@ -46,8 +46,14 @@
   }
   // The sheet ends: its own Back takes its address away when the sheet opened it, else the address loses it in place.
   // With no sheet (the list is empty), an address that still names one loses it too: a later entry must not open it.
-  function leave() {
-    const at = S.sheet ? addrOf(S.sheet) : S.ctx.param('sheet');
+  function leave(keepFb = false) {
+    const at = S.sheet ? addrOf(S.sheet) : S.ctx.param('sheet'), af = window.ACT_FEEDBACK;
+    if (S.sheet && !keepFb) {
+      for (const held of [true, false]) {
+        const k = sheetFbKey(S.sheet, held), st = af?.stateOf?.(k);
+        if (st && (st.phase === 'bad' || (st.phase === 'lost' && !S.busy))) af.clear(k);
+      }
+    }
     S.sheet = null;
     if (!at || S.ctx.param('sheet') !== at || shut === at) return;
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
@@ -78,7 +84,16 @@
   };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
   // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
-  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P2', adding: false, note: '', count: null });
+  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P2', adding: false, note: '', count: null, filedRows: [], fbKey: null });
+  const sheetFbKey = (sh, held) => `heals-sheet:${sh.list}:${sh.repo}:${sh.area || '-'}:${held ? 'held' : 'queue'}`;
+  const liveSheetRef = (sh, id) => {
+    const part = window.DASH_APP?.partData?.('declined');
+    const now = part ? listNow({ panels: { declined: { data: part } } }, sh) : null;
+    if (!now || !now.held.has(id)) return null;
+    const raw = now.held.get(id);
+    const ref = typeof raw === 'number' || /^[1-9][0-9]*$/.test(String(raw)) ? `#${raw}` : String(raw);
+    return { state: 'filed', ref };
+  };
   function open(list, repo, area, keys) {
     shut = null;
     S.sheet = make(list, repo, area, keys);
@@ -160,6 +175,7 @@
       OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title'), () => (liveCtl(had) ? had : fall()));
     }
     armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
+    window.ACT_FEEDBACK?.sync?.(R);
     if (k) S.ctx.focusQuiet(Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k));
   }
   // The two filing buttons: off with no entry kept, no title or a filing on its way. Kept sets over healsMax.batch
@@ -172,6 +188,11 @@
   const countNow = (v) => cardsOf().countOf(v.sh, v.kept, () => S.busy || S.sheet !== v.sh, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
   function sheetEl(m) {
     const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), cards = cardsOf(), n = countNow(v);
+    const af = window.ACT_FEEDBACK, keptSig = keptOf(v);
+    for (const held of [true, false]) {
+      const k = sheetFbKey(sh, held), st = af?.stateOf?.(k);
+      if (st && (st.phase === 'bad' || (st.phase === 'lost' && !S.busy)) && sh.fbKept !== undefined && sh.fbKept !== keptSig) af.clear(k);
+    }
     const max = cards.most(), waves = cards.partitionWaves(v.kept);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
@@ -189,6 +210,7 @@
       b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.dataset.label = b.textContent; b.disabled = fileOff(v);
       S.ctx.twice(b, 'spend', ask, () => fileSheet(how === 'held'));
       b.addEventListener('click', () => { if (b.hasAttribute('data-armed')) b.dataset.armFor = keptOf(sheetModel(S.m)); });
+      window.ACT_FEEDBACK?.apply?.(b, sheetFbKey(sh, how === 'held'));
     });
     acts.append(cancel, held, queue);
     const close = h('button', 'btn btn-quiet', 'Close');
@@ -251,26 +273,30 @@
     more.type = 'button'; more.dataset.act = 'sheet-more'; more.dataset.focus = 'more'; more.setAttribute('aria-expanded', String(sh.adding));
     more.addEventListener('click', () => { sh.adding = !sh.adding; drawSheet(); });
     top.append(h('strong', 'sh-sheet-n', `Entries kept ${v.kept.length} of ${v.rs.length}`), keepGroupEl(v), more);
-    const ul = h('ul', 'sh-rows');
-    v.rs.forEach((r) => {
-      const on = sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
-      li.dataset.key = r.key;
-      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in ${what}: ${r.title}`);
-      box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); remember(sh); drawSheet(); });
+    const ul = h('ul', 'sh-rows'), af = window.ACT_FEEDBACK, fbKey = sh.fbKey;
+    const renderEntryRow = (r, isFiledCopy) => {
+      const on = !isFiledCopy && sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row af-card${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
+      li.dataset.key = isFiledCopy ? `filed:${r.key}` : r.key;
+      box.type = 'checkbox'; box.checked = on; box.disabled = isFiledCopy; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in ${what}: ${r.title}`);
+      if (!isFiledCopy) box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); remember(sh); drawSheet(); });
       const t = h('p', 'sh-open');
       t.append(h('code', 'sh-key', r.e.id), pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
+      const slot = fbKey ? af?.rowState(li, fbKey, r.e.id, liveSheetRef(sh, r.e.id)?.ref || '', r.e.repoUrl, false) : null;
       const meta = h('p', 'sh-row-meta');
       if (!docs) meta.append(kindPill(r.kind));
       meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'));
       if (!docs) meta.append(h('span', 'sh-left-n', daysLeft(r)));
       main.append(t, meta);
+      if (slot) main.append(slot);
       const fix = fixOf(r.e);
       if (fix) main.append(said(h('p', 'sh-fix'), `Fix: ${fix}`, r.e));
       main.append(...notesOf(r.e));
       li.append(box, main);
       ul.append(li);
-    });
-    if (!v.rs.length) ul.append(h('li', 'sh-none', 'No entry of this card is on the list now.'));
+    };
+    (sh.filedRows || []).filter((r) => !sh.keys.includes(r.key)).forEach((r) => renderEntryRow(r, true));
+    v.rs.forEach((r) => renderEntryRow(r, false));
+    if (!v.rs.length && !(sh.filedRows || []).length) ul.append(h('li', 'sh-none', 'No entry of this card is on the list now.'));
     side.append(top, ul);
     if (sh.adding) {
       const others = v.pool.filter((r) => (r.e.area || null) !== (sh.area || null) && !sh.keys.includes(r.key)), add = h('ul', 'sh-rows sh-sheet-more');
@@ -341,40 +367,67 @@
     return `Filed ${plural(filedCount, 'entry', 'entries')} in ${filedWaves} of ${totalWaves} waves${cards}.`;
   }
   // Apply the final result of runWaves() for sheet v: hand unanswered waves to afterNoAnswer, report partial or first-
-  // wave failures on the open sheet (keeping earlier waves' filed lines on both sh.note and S.note), or close the sheet
-  // and show the filed summary.
-  function finishFiling(v, out) {
+  // wave failures via ACT_FEEDBACK (keeping earlier waves' filed lines on both sh.note and S.note), or close the sheet
+  // before ctrl.ok() so the shared toast displays the result after the sheet closes.
+  function finishFiling(v, out, ctrl, allRefs) {
     const { sh } = v, ctx = S.ctx;
     const prior = priorLine(out.filedItems.length, out.filedWaves, out.total, out.said);
     if (out.status === 'no-answer') {
       if (prior) S.note = prior;
-      afterNoAnswer({ ...v, kept: out.pendingWave, prior, laterCount: out.laterItems.length, waveNum: out.waveIndex + 1, totalWaves: out.total });
+      afterNoAnswer({ ...v, kept: out.pendingWave, prior, laterCount: out.laterItems.length, waveNum: out.waveIndex + 1, totalWaves: out.total, ctrl, allRefs });
       return;
     }
     S.busy = false;
     if (out.status === 'failed') {
+      sh.fbKept = keptOf(sheetModel(S.m));
       const msg = prior
         ? `${prior} Wave ${out.waveIndex + 1} failed: ${out.error}. ${plural(out.remainingItems.length, 'unfiled entry remains', 'unfiled entries remain')} kept.`
         : out.total > 1 ? `Not filed (wave 1 of ${out.total}): ${out.error}` : `Not filed: ${out.error}`;
-      if (S.sheet === sh) { sh.note = msg; if (prior) S.note = prior; }
+      if (S.sheet === sh) { sh.note = prior || ''; if (prior) S.note = prior; }
       else if (prior) S.note = msg;
+      ctrl?.fail({ reason: out.error || msg, failedKeys: out.failedWave.map((r) => r.e.id), refs: allRefs });
       ctx.redraw();
       return;
     }
-    if (S.sheet === sh) leave();
-    S.note = out.total > 1 ? `Filed (${out.total} waves): ${out.said.join('; ')}` : `Filed: ${out.said.join('; ')}`;
+    const detail = out.said.join('; ');
+    const allCount = v.trackedCount || out.filedItems.length;
+    sh.filedRows = [];
+    if (S.sheet === sh) leave(true);
+    S.note = out.total > 1 ? `Filed (${out.total} waves): ${detail}` : `Filed: ${detail}`;
     ctx.redraw();
+    ctrl?.ok({ count: allCount, refs: allRefs, note: detail, doneText: `${plural(allCount, 'entry', 'entries')} filed` });
   }
   // POST /control heals <batch | docs> <area | -> <--held | --queue> --prio P<n> --title <title> <the ids kept>. Kept
   // sets above healsMax.batch (400) partition by primary file into sequential <= 400-ID waves (partitionWaves,
-  // runWaves, waveTitle, parts/heals-cards.js) with live progress ("Wave 1 of N…") and per-wave titles. Each succeeded
-  // wave leaves the sheet so a partial failure retains only unfiled entries. No answer (the call failed, its body could
-  // not be read, or 502/504) reads the list again (afterNoAnswer) for that wave while leaving later waves unsent.
-  function fileSheet(held) {
+  // runWaves, waveTitle, parts/heals-cards.js), advancing ACT_FEEDBACK by entry count across waves. Single multi-item
+  // requests pass realCountOnly so snapshot marks update the count when available and an unnumbered ring shows otherwise.
+  function fileSheet(held, retryIds = null) {
     const v = sheetModel(S.m), { sh } = v, ctx = S.ctx, cards = cardsOf();
-    if (fileOff(v)) return;
-    const waves = cards.partitionWaves(v.kept), customTitle = sh.title, mode = held ? '--held' : '--queue';
+    const af = window.ACT_FEEDBACK, retrySet = Array.isArray(retryIds) && retryIds.length ? new Set(retryIds.map(String)) : null;
+    const target = retrySet ? v.kept.filter((r) => retrySet.has(r.e.id)) : v.kept;
+    if (S.busy || !target.length || !titleSaid(v)) return;
+    const waves = cards.partitionWaves(target), customTitle = sh.title, mode = held ? '--held' : '--queue';
+    const fbKey = sheetFbKey(sh, held), focus = held ? 'sheet-held' : 'sheet-queue';
+    const multiWave = waves.length > 1;
+    if (!retrySet) sh.filedRows = [];
+    const trackedRows = retrySet ? sh.filedRows.concat(target.filter((r) => !sh.filedRows.some((x) => x.key === r.key))) : target.slice();
+    sh.fbKey = fbKey;
+    sh.fbKept = keptOf(v);
+    sh.note = '';
+    const sub = document.documentElement?.dataset?.ctSub || (sh.list === 'docs' ? 'docs' : 'areas');
+    const ctrl = af ? af.start({
+      key: fbKey, focus, repo: sh.repo, multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub,
+      retry: Boolean(retrySet), running: 'Filing', done: (n) => `${plural(n, 'entry', 'entries')} filed`,
+      items: trackedRows.map((r) => r.e.id), itemNoun: ['entry', 'entries'], hasRows: true, realCountOnly: !multiWave,
+      readItem: (id) => liveSheetRef(sh, id),
+      poll: !multiWave ? () => window.CT_OVERLAYS?.refreshHeals?.(sh.repo) : null,
+      onDraw: () => { if (S.sheet === sh) drawSheet(); },
+      onRetry: (keys) => fileSheet(held, keys),
+    }) : null;
+    if (af && !ctrl) return;
     S.busy = true;
+    const allRefs = {}, waveSaid = new Map();
+    let filedSoFar = retrySet ? Math.max(0, trackedRows.length - target.length) : 0;
     const sendWave = (waveRows, i, total) => {
       const title = cards.waveTitle({
         docs: v.docs, areaName: v.areaName, customTitle,
@@ -383,25 +436,34 @@
       const args = [sh.list, sh.area || '-', mode, '--prio', sh.prio, '--title', title, ...waveRows.map((r) => r.e.id)];
       return ctx.post('control', { action: 'heals', args, repo: sh.repo })
         .then((res) => (res.status === 502 || res.status === 504 ? { noAnswer: true }
-          : res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` }))))
+          : res.text().then((t) => {
+            const saidText = String(t).trim() || `the build machine answered ${res.status}`;
+            if (res.ok) waveSaid.set(i, saidText);
+            return { ok: res.ok, said: saidText };
+          })))
         .catch(() => ({ noAnswer: true }));
     };
     cards.runWaves(waves, sendWave, {
-      onProgress: (waveNum, total) => {
-        sh.note = total > 1 ? `Wave ${waveNum} of ${total}…` : 'Sending…';
-        if (S.sheet === sh) drawSheet();
-      },
+      onProgress: () => { if (S.sheet === sh) drawSheet(); },
       onWaveOk: (waveRows, i, total) => {
         const doneKeys = waveRows.map((r) => r.key);
         doneKeys.forEach((k) => S.checked.delete(k));
         if (typeof onFiled === 'function') onFiled(sh.list, doneKeys);
+        const ref = cards.parseCardRef(waveSaid.get(i) || '');
+        waveRows.forEach((r) => {
+          allRefs[r.e.id] = { ref };
+          if (!sh.filedRows.some((x) => x.key === r.key)) sh.filedRows.push(r);
+        });
+        filedSoFar += waveRows.length;
+        if (multiWave) ctrl?.progress({ completed: filedSoFar, refs: allRefs });
         if (i + 1 < total) {
           const next = cards.retainUnfiled(sh.keys, sh.keep, doneKeys);
           sh.keys = next.keys; sh.keep = next.keep; sh.count = null;
+          sh.fbKept = keptOf(sheetModel(S.m));
           remember(sh);
         }
       },
-    }).then((out) => finishFiling(v, out));
+    }).then((out) => finishFiling({ ...v, kept: target, trackedCount: trackedRows.length }, out, ctrl, allRefs));
   }
   // The sheet's list of its project in a GET part?tab=heals answer (the Self-heals list as the Board holds it now, the
   // read askOne in parts/app-tabs.js does): ids, the ids on it, held, each id a batch card holds with that card (its
@@ -443,7 +505,16 @@
   function afterNoAnswer(v) {
     const { sh } = v, ctx = S.ctx, prior = v.prior || '';
     const wavePrefix = v.totalWaves > 1 ? `Wave ${v.waveNum} of ${v.totalWaves}: ` : '';
-    const say = (t) => { const msg = prior ? `${prior} ${t}` : t; if (S.sheet === sh) sh.note = msg; else S.note = msg; };
+    const say = (t, refs = v.allRefs) => {
+      const msg = prior ? `${prior} ${t}` : t;
+      if (S.sheet === sh) {
+        if (v.ctrl) { sh.note = ''; v.ctrl.lost({ refs, msg }); }
+        else sh.note = msg;
+      } else {
+        S.note = msg;
+        if (v.ctrl) v.ctrl.lost({ refs, msg });
+      }
+    };
     say(wavePrefix ? `${wavePrefix}the build machine did not answer. Reading the list again to see what was filed…`
       : 'The build machine did not answer. Reading the list again to see what was filed…');
     ctx.redraw();
@@ -497,19 +568,28 @@
     sh.keys = sh.keys.filter((key) => !goneKeys.includes(key));
     if (filed.length < m) {
       sh.count = null;
-      say(partialJudgeNote(m, filed.length, k, gone.length - filed.length, cards, wavePrefix, unsent));
+      sh.fbKept = keptOf(sheetModel(S.m));
+      const mergedRefs = { ...(v.allRefs || {}) };
+      filed.forEach((id) => { const raw = now.held.get(id); mergedRefs[id] = { ref: typeof raw === 'number' || /^[1-9][0-9]*$/.test(String(raw)) ? `#${raw}` : String(raw) }; });
+      say(partialJudgeNote(m, filed.length, k, gone.length - filed.length, cards, wavePrefix, unsent), mergedRefs);
       remember(sh); ctx.redraw(); return;
     }
     const confirmed = `the build machine did not answer, but the list was read again: the ${plural(m, 'kept entry', 'kept entries')} left it, filed in ${cards}.`;
+    const mergedRefs = { ...(v.allRefs || {}) };
+    filed.forEach((id) => { const raw = now.held.get(id); mergedRefs[id] = { ref: typeof raw === 'number' || /^[1-9][0-9]*$/.test(String(raw)) ? `#${raw}` : String(raw) }; });
     if (v.laterCount > 0) {
       sh.count = null;
-      say(`${wavePrefix}${confirmed}${unsent}`);
+      sh.fbKept = keptOf(sheetModel(S.m));
+      say(`${wavePrefix}${confirmed}${unsent}`, mergedRefs);
       if (S.sheet === sh) S.note = `${prior ? `${prior} ` : ''}${wavePrefix}${plural(m, 'entry', 'entries')} filed in ${cards}.`;
       remember(sh); ctx.redraw(); return;
     }
-    if (S.sheet === sh) leave();
+    const allCount = v.trackedCount || filed.length;
+    sh.filedRows = [];
+    if (S.sheet === sh) leave(true);
     S.note = prior ? `${prior} ${wavePrefix}${confirmed}` : `Filed: ${confirmed}`;
     ctx.redraw();
+    v.ctrl?.ok({ count: allCount, refs: mergedRefs, note: S.note, doneText: `${plural(allCount, 'entry', 'entries')} filed` });
   }
   window.DASH_APP.part('heals-sheet', (shared) => {
     ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled } = shared);

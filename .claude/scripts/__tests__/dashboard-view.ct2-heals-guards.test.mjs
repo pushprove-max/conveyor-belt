@@ -23,7 +23,8 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   };
   const w = live({ query: '?tab=selfheals&view=guards&project=sample' }, snapshot('done'));
   const act = name => $(w, `[data-act="guard-${name}"]`);
-  const badge = () => $(w, '#subribbon [data-sub="guards"] .sub-count').textContent;
+  const badge = () => $(w, '#subribbon [data-sub="audits"] .sub-count').textContent;
+  const pillBadge = () => $(w, '.sh-audits-hub [data-audit="guards"] .chip').textContent;
   const send = async (name, action, args, reply) => {
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
@@ -37,19 +38,25 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   };
   assert.equal($(w, '.sh-pane-guards').hidden, false);
   await send('run', 'guard-audit', [], id);
+  // ACT_FEEDBACK disables the button during its 2.5s ✓ Audit started confirmation; clear it before checking Run->Stop focus transfer.
+  w.ACT_FEEDBACK.clear('guard-audit:sample:start');
   act('run').focus();
   snap(w, snapshot('running'));
   assert.equal(badge(), 'LIVE');
+  assert.equal(pillBadge(), 'LIVE');
   assert.equal(w.document.activeElement, act('stop'));
   await send('stop', 'guard-audit-stop', [id], id);
 
   const a = finding(1, 'guard-blocks-feature', 'Breaks feature', true);
+  a.guard.quote = 'x'.repeat(1024);
+  a.conflict.quote = '😀' + 'x'.repeat(1022) + '…';
   const b = finding(2, 'guard-contradiction', 'Contradicts guard');
   const c = finding(3, 'guard-false-positive', 'False positive');
   const d = finding(4, 'guard-breaks-recovery', 'Breaks feature', true);
   const verified = { ...finding(5, 'guard-blocks-feature', 'Breaks feature'), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot('done', [a, d, b, c], [verified]));
   assert.equal(badge(), '4');
+  assert.equal(pillBadge(), '4');
   $(w, '.sh-pane-guards .vfy-kpi:nth-child(2)').click();
   assert.match($(w, '[data-fold="filed"]').textContent, /Verified/);
   $(w, '.vfy-tabs button').click();
@@ -57,6 +64,12 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   $(w, '[data-cond="Breaks feature"]').click();
   assert.match($(w, '.sh-ssot-detail').textContent, /Trigger: Save a draft.*Broken functionality: The draft is lost.*Guard.*Conflicting feature \/ guard/s);
   assert.deepEqual(Array.from($(w, '.vfy-card').querySelectorAll('.sh-ssot-src'), el => el.textContent), [a.guard.quote, a.conflict.quote]);
+  // Bug caught: quotePaneEl() limited cut-quote warnings to SSOT Drift, marking clipped guard quotes Verified.
+  const cutConflict = $(w, '.vfy-card [data-side="conflicting feature / guard"]');
+  assert.match(cutConflict.textContent, /Quote may be cut/);
+  assert.doesNotMatch(cutConflict.textContent, /Verified/);
+  assert.equal(cutConflict.querySelector('button'), null);
+  assert.ok($(w, '.vfy-card [data-side="guard"] button'), 'an unclipped quote at the limit stays copyable');
   assert.match($(w, '.vfy-card.sev-P1').textContent, /Files held/);
   act('open').click();
   assert.equal(act('file-queue').disabled, true);

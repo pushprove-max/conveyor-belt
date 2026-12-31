@@ -171,26 +171,48 @@
   // Start costs money: the first click asks again with the plan's cost (ctx.twice), the second sends the run, and an
   // accepted run opens Live Run (the mockup's). data-arm is the plan it confirms: a redraw keeps an armed Start only while
   // the plan is the same, so a second click never sends a plan other than the one whose cost it showed.
+  const lastPlanSig = new Map();
+  function clearIfChanged(fbKey, sig) {
+    const af = window.ACT_FEEDBACK, st = af?.stateOf?.(fbKey);
+    if (st && st.phase !== 'run' && lastPlanSig.has(fbKey) && lastPlanSig.get(fbKey) !== sig) {
+      af.clear(fbKey);
+      lastPlanSig.delete(fbKey);
+    }
+  }
   function startButton(n, arms, usd) {
-    const args = ['run', ...argsOf(n, arms)];
+    const args = ['run', ...argsOf(n, arms)], fbKey = `bench:${K.B.repo}:start`, focus = `bench-start:${K.B.repo}`;
+    const armSig = `${args.join(' ')} ${usd}`;
+    clearIfChanged(fbKey, armSig);
     const b = K.button('Start the run', 'btn-primary', 'start', `Start the run: ${K.plural(arms.length, 'arm')} on ${K.plural(n, 'task')}`, () => {});
-    b.dataset.arm = `${args.join(' ')} ${usd}`;
-    K.B.ctx.twice(b, 'spend', `Click again to start (${K.usd(usd)})`, () => K.send('start', args, (t) => t.replace(/^conveyor: /, ''),
-      () => { K.readHist(true); if (K.B.page === 'plan') K.go('run'); }));
+    b.dataset.arm = armSig;
+    b.dataset.focus = focus;
+    K.B.ctx.twice(b, 'spend', `Click again to start (${K.usd(usd)})`, () => {
+      lastPlanSig.set(fbKey, armSig);
+      K.send('start', args, (t) => t.replace(/^conveyor: /, ''),
+        () => { K.readHist(true); if (K.B.page === 'plan') K.go('run'); }, null, null,
+        { key: fbKey, focus, btn: b, running: 'Starting', done: 'Run started' });
+    });
     b.disabled = Boolean(startWhy(arms)) || K.B.busy;
+    window.ACT_FEEDBACK?.apply?.(b, fbKey);
     return window.DASH_APP.update.adminOnly(b);
   }
   // Check the arms first: the arms it sends for are kept (plan.check, out until the build machine answers) for the Arm
-  // check report; a refused check keeps none (its refusal shows under the buttons).
+  // check report; a refused check keeps none (its refusal shows at the button).
   function checkButton(arms) {
-    const need = toCheck(arms);
+    const need = toCheck(arms), fbKey = `bench:${K.B.repo}:check`, focus = `bench-check:${K.B.repo}`;
+    const checkSig = need.map((a) => a.name).join(' ');
+    clearIfChanged(fbKey, checkSig);
     const b = K.button('Check the arms first', '', 'check-arms', `Check ${named(need) || 'the arms'}`, () => {
       const p = planOf(), c = { names: need.map((a) => a.name), out: true };
       p.check = c;
+      lastPlanSig.set(fbKey, checkSig);
       K.send('check', ['arms', 'check', ...c.names], (t) => `${t.replace(/^conveyor: /, '')}. The arms are read again while their checks run.`,
-        () => { c.out = false; K.B.checks = true; K.readHist(true); }, () => { if (p.check === c) p.check = null; });
+        () => { c.out = false; K.B.checks = true; K.readHist(true); }, () => { if (p.check === c) p.check = null; }, null,
+        { key: fbKey, focus, btn: b, running: 'Checking', done: 'Check started' });
     });
+    b.dataset.focus = focus;
     b.disabled = Boolean(checkWhy(arms)) || K.B.busy;
+    window.ACT_FEEDBACK?.apply?.(b, fbKey);
     return window.DASH_APP.update.adminOnly(b);
   }
   // The Arm check report (the mockup's), for the arms of the last check sent: while it runs (its answer is out, no read
@@ -230,8 +252,7 @@
     return row;
   }
   // The page says why a button is off, under the buttons, as one line; with both on, the mockup's page has none.
-  // While the answer to the last action is out, both buttons are off (K.B.busy) and the line says so.
-  const offWhy = (arms) => { const t = [startWhy(arms), checkWhy(arms), K.B.busy ? 'Both buttons are off: the last action has no answer yet.' : ''].filter(Boolean).join(' '); return t ? h('p', 'bench-note bench-why', t) : ''; };
+  const offWhy = (arms) => { const t = [startWhy(arms), checkWhy(arms)].filter(Boolean).join(' '); return t ? h('p', 'bench-note bench-why', t) : ''; };
   // The share of the week one trial has used on a guard ("conveyor" or "agent"): the runs that kept the guard's share of the
   // week left at their start and after their last trial, the share they used over the trials they ran on arms of that
   // guard (a col's ran). Where both guards read one login (K.weekPool), the share is the use of the trials of both. Null with
@@ -289,7 +310,7 @@
     actions.append(checkReport(),
       K.add(h('div', 'bench-row bench-space'), [K.add(h('div', 'bench-row'), [b, checkButton(arms)]),
       h('span', 'bench-note bench-belt', `Belt: ${K.num(lim.cpus) === null || !lim.memory ? K.NOT_KEPT : `Cards and the run share the machine. Each task's container gets ${lim.cpus} CPUs and ${lim.memory}.`}`)]),
-      offWhy(arms), K.refusedAt('start'), K.refusedAt('check'), cmdBox);
+      offWhy(arms), cmdBox);
     return [s, actions];
   }
   // The plan's verdict below the questions: the tasks and the arms, the difference the tasks can show, and

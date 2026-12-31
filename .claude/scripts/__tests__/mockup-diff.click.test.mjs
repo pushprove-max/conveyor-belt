@@ -216,6 +216,40 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Bug it catches (#4678): mockups using IntersectionObserver, ResizeObserver or matchMedia threw in jsdom and stopped
+// drawing, and a script error prevented shots from capturing the static page.
+test('shotViews provides browser observer/media stand-ins and falls back to the static page on script error', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-obs-'));
+  try {
+    const obs = path.join(dir, 'obs.html');
+    fs.writeFileSync(obs, `<!DOCTYPE html><html><body><h1>before</h1><script>
+const io = new IntersectionObserver(() => {}); io.observe(document.body); io.disconnect();
+const ro = new ResizeObserver(() => {}); ro.observe(document.body); ro.disconnect();
+const mq = window.matchMedia('(prefers-color-scheme: dark)');
+document.querySelector('h1').textContent = 'ok ' + mq.matches;
+</script></body></html>`);
+    const got = shotViews(obs);
+    assert.equal(got.note, '');
+    assert.equal(heading(got.views[0].html), 'ok false');
+
+    const bad = path.join(dir, 'bad.html');
+    fs.writeFileSync(bad, `<!DOCTYPE html><html><body onload="noop()"><h1>Static</h1><script>document.body.innerHTML = ''; throw new Error('boom');</script></body></html>`);
+    const fb = shotViews(bad);
+    assert.equal(fb.views.length, 1);
+    assert.equal(heading(fb.views[0].html), 'Static');
+    assert.doesNotMatch(fb.views[0].html, /<script|onload=/i);
+    assert.match(fb.note, /script error.*boom.*static page/i);
+
+    // Bug it catches (E1): css-parsing jsdomErrors (and other non-unhandled-exception types) were treated as script
+    // errors, discarding script-rendered markup and walked views.
+    const css = path.join(dir, 'css.html');
+    fs.writeFileSync(css, `<!DOCTYPE html><html><head><style>.a { color: red; } }</style></head><body><h1>init</h1><button role="tab" onclick="document.querySelector('h1').textContent='tab'">Tab</button><script>document.querySelector('h1').textContent='drawn';</script></body></html>`);
+    const cg = shotViews(css);
+    assert.equal(cg.note, '');
+    assert.deepEqual(cg.views.map((v) => heading(v.html)), ['drawn', 'tab']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Bug it catches: limitOf() accepted malformed, non-integer, or extra-key JSON or fell back silently instead of
 // enforcing conveyor/lib/mockup-max.json's strict {"bytes": <positive integer>} schema.
 test('limitOf reads valid mockup-max.json and rejects invalid shapes', () => {

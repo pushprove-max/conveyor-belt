@@ -608,25 +608,26 @@ _pa_step_clone() { # <spec_json>
 }
 
 _pa_saved_token_matches() { # <spec_json>
-  local ref type method host org
-  IFS=$'\037' read -r ref type method host org < <(
-    jq -r '.authRef | [.ref, .type, .method, (.host // ""), (.org // "")] | join("\u001f")' <<<"$1"
+  local ref type method host org user
+  IFS=$'\037' read -r ref type method host org user < <(
+    jq -r '.authRef | [.ref, .type, .method, (.host // ""), (.org // ""), (.user // "")] | join("\u001f")' <<<"$1"
   ) || return 1
   [ "$method" = token ] || return 1
   env -u CONVEYOR_MAIN "$BASH" "$HERE/conveyor.sh" tracker auth list --json 2>/dev/null | jq -e \
-    --arg ref "$ref" --arg t "$type" --arg h "$host" --arg o "$org" '
+    --arg ref "$ref" --arg t "$type" --arg h "$host" --arg o "$org" --arg u "$user" '
     any(.[]; .ref == $ref and .type == $t and .method == "token"
       and ($h == "" or (.host // "") == $h)
-      and ($o == "" or (.org // "") == $o))
+      and ($o == "" or (.org // "") == $o)
+      and ($u == "" or (.user // "") == $u))
   ' >/dev/null 2>&1
 }
 
 _pa_step_credential() { # <job_id> <spec_json>
-  local id=$1 spec=$2 ref type method host org envvar state owns next
+  local id=$1 spec=$2 ref type method host org user envvar state owns next
   local -a args=()
   [ "$(jq -r '.authRef != null' <<<"$spec")" = true ] || { echo "no credential to save"; return 0; }
-  IFS=$'\037' read -r ref type method host org envvar < <(
-    jq -r '.authRef | [.ref, .type, .method, (.host // ""), (.org // ""), (.envVar // "")] | join("\u001f")' <<<"$spec"
+  IFS=$'\037' read -r ref type method host org user envvar < <(
+    jq -r '.authRef | [.ref, .type, .method, (.host // ""), (.org // ""), (.user // ""), (.envVar // "")] | join("\u001f")' <<<"$spec"
   )
   args=(tracker auth set "$ref" --type "$type" --method "$method")
   state=$(_pa_state_path "$id")
@@ -634,6 +635,7 @@ _pa_step_credential() { # <job_id> <spec_json>
   [ "$owns" = true ] || args+=(--new)
   [ -z "$host" ] || args+=(--host "$host")
   [ -z "$org" ] || args+=(--org "$org")
+  [ -z "$user" ] || args+=(--user "$user")
   [ -z "$envvar" ] || args+=(--env-var "$envvar")
   if [ "$method" = token ]; then
     if [ -n "${PA_TOKEN:-}" ]; then
