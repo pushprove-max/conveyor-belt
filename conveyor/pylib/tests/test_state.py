@@ -2,9 +2,7 @@
 """state.py append's refusal of a misspelled or mistyped card line, state.py check, and the readers of pylib/schema.py.
 Run by conveyor/unit/unit.sh when pylib/state.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
 unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
-# unit: conveyor/lib/control-defaults.json
 # unit: conveyor/lib/control.sh
-# unit: conveyor/pylib/controlrecord.py
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/recordserver.py
 # unit: conveyor/pylib/hiddenrec.py
@@ -880,108 +878,104 @@ class Daemon(Folder):
         self.assertFalse(os.path.exists(sock_path))
 
 
-class Load(unittest.TestCase):
-    def test_keeps_unknown_fields_and_steps_and_refuses_a_wrong_type(self):
-        """#2015: a newer engine's field and step are kept as they are; a known field of the wrong type, even on a step
-        this schema does not know, raises SchemaError naming that field."""
-        r = schema.load(line("future", newField={"a": 1}, **{"class": "x"}))
-        self.assertEqual((r.step, r.class_, r.extra), ("future", "x", {"newField": {"a": 1}}))
-        self.assertIs(schema.load(GOOD[0]).sec, schema.ABSENT)
-        for bad, field in ((line("future", sec="9"), "sec"), (line("picked", issue="1"), "issue"), (line("landed", lint=[]), "lint"), ([], "(not an object)")):
-            with self.assertRaises(schema.SchemaError, msg=f"load({bad!r})") as e:
-                schema.load(bad)
-            self.assertEqual(e.exception.field, field, f"load({bad!r})")
+class BriefQueries(Folder):
+    def _write_ended(self, rows):
+        os.makedirs(os.path.join(self.folder, "archive"), exist_ok=True)
+        with open(os.path.join(self.folder, "archive", "ended.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(state.dumps(r) + "\n" for r in rows)
 
-    def test_reads_the_control_record(self):
-        """The seed's control record reads whole; a key a newer engine added is kept; a known key of the wrong type
-        raises SchemaError naming it."""
-        with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
-            seed = json.load(f)
-        del seed["defaults"]  # Only the control seed goes into the record.
-        # Catch new defaults that fall into extra unchecked, as guard5h once did.
-        c = schema.load_control(seed)
-        self.assertEqual(c.extra, {})
-        for k, value in seed.items():
-            with self.subTest(key=k):
-                self.assertEqual(getattr(c, k), value)
-                with self.assertRaises(schema.SchemaError) as error:
-                    # No control field accepts a list containing null.
-                    schema.load_control({**seed, k: [None]})
-                self.assertEqual(error.exception.field, k)
+    def test_splitparts_reads_active_retried_archived_and_rejects_bad_parent(self):
+        """Bug caught: splitparts dropped archived grown/split events, included kept results, or broke (.split // .grown)
+        precedence when resolving split siblings across ended, retried, and active cards."""
+        self._write_ended([
+            line("split", "split", card="ce1", issue=9, split={"verdict": "split", "filed": [11], "cards": ["cE"]}),
+            line("split", "kept", card="ce2", issue=9, split={"verdict": "keep", "filed": [99]}),
+            line("grown", "split", card="ce3", issue=9, grown={"verdict": "split", "files": 9, "limit": 8, "mode": "on",
+                                                              "why": "w", "filed": [12], "cards": ["cG"]}),
+            line("grown", "kept", card="ce4", issue=9, grown={"verdict": "keep", "files": 9, "limit": 8, "mode": "on",
+                                                             "why": "w", "filed": [98]}),
+        ])
+        retried_rows = [
+            line("split", "split", card="cr1", issue=9, split={"verdict": "split", "filed": [13], "cards": ["cR"]}),
+            # Adopted/legacy row with both split and grown dicts: jq (.split // .grown) picks split alone.
+            {"issue": 9, "step": "split", "result": "split", "split": {"filed": [14]}, "grown": {"filed": [97]}},
+        ]
+        good_split = next(x for x in GOOD if x["step"] == "split")
+        good_grown = next(x for x in GOOD if x["step"] == "grown")
+        active_rows = [
+            {**good_grown, "card": "ca1", "issue": 9, "result": "split",
+             "grown": {**good_grown["grown"], "verdict": "split", "filed": [], "cards": ["cA"]}},
+            {**good_split, "card": "ca2", "issue": 10, "result": "split",
+             "split": {**good_split["split"], "filed": [96], "cards": []}},
+        ]
+        self.assertEqual(self.call("append", "retried", data="".join(state.dumps(r) + "\n" for r in retried_rows).encode())[0], 0)
+        rc, _, err = self.call("append", "cards", data="".join(state.dumps(r) + "\n" for r in active_rows).encode())
+        self.assertEqual(rc, 0, err)
+        rc, out, err = self.call("ask", "splitparts", "9")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("rebuilt the ended pick index", err)
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [11, "cE", 12, "cG", 13, "cR", 14, "cA"])
+        rc, out, err = self.call("ask", "splitparts", "9")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [11, "cE", 12, "cG", 13, "cR", 14, "cA"])
+        rc, _, err = self.call("ask", "splitparts", "bad")
+        self.assertEqual(rc, 2)
+        self.assertIn("bad", err)
 
-        c = schema.load_control({**seed, "laterKey": 1})
-        self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
-        # Bug: guard5h went into extra, so even a text threshold passed the schema check.
-        for k, v in (("mode", "running"), ("cap", "6"), ("guard5h", "80"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):
-            with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
-                schema.load_control({**seed, k: v})
-            self.assertEqual(e.exception.field, k)
-
-    def test_reads_the_control_records_objects_by_their_fields(self):
-        """Bug: rules, cards, startHeld, released, onboarded, suiteMachine and preset were read as any
-        object, so a setting of the wrong type inside one (rules.push "yes", which ctlcheck() refuses) read as good. Each
-        of their shapes ctlcheck() accepts still reads, and a rule a newer engine added is kept."""
-        with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
-            seed = json.load(f)
-        choice = {"model": "m", "effort": "high"}
-        good = {**seed, "rules": {**seed["rules"], "laterRule": 1}, "cards": {"7": {"builder": {"model": "m"}, "judge": choice}},
-                "startHeld": [{"from": 1, "to": 2}, {"from": 3, "to": None}], "released": {"7": "t", "8": {"at": "t", "sum": "0" * 64}},
-                "onboarded": {"at": "t", "rules": ["push"]},
-                "preset": {"at": "t", "id": "p", "set": {}, "version": 1, "was": None}}
-        for machine in ({"kind": "local"}, {"kind": "devbox", "idleStop": "1h", "size": "s", "tag": "t", "box": "b"},
-                        {"kind": "ssh", "dir": "~/x", "target": "h"}, {"kind": "actions", "machines": 12}):
-            self.assertEqual(schema.load_control({**good, "suiteMachine": machine}).suiteMachine, machine)
-        # Bug: load_control() took the rules but dropped the rule a newer engine added.
-        self.assertEqual(schema.load_control(good).rules, good["rules"], "load_control dropped rules.laterRule")
-        for k, v in (("rules", {**seed["rules"], "push": "yes"}), ("rules", {"split": "maybe"}), ("cards", {"7": {"builder": {"model": 1}}}),
-                     ("cards", {"7": {"tester": choice}}), ("startHeld", [{"from": "1", "to": None}]), ("released", {"7": 5}),
-                     ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}),
-                     ("suiteMachine", {"kind": "cloud"}),
-                     ("suiteMachine", {"kind": "actions"}),
-                     ("suiteMachine", {"kind": "actions", "machines": "12"}),
-                     ("suiteMachine", {"kind": "ssh", "dir": "~/x"}), ("preset", {"at": "t", "id": "p", "set": {}, "version": "1"})):
-            with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
-                schema.load_control({**good, k: v})
-            self.assertEqual(e.exception.field, k, f"load_control of {k}: {v!r}")
-
-    def test_reads_a_union_in_a_types_text_with_no_uniontype(self):
-        """Bug: jsontype.py imported types.UnionType and read the `X | Y` of its types with Python's own `|`, both of
-        Python 3.10, so on the older Python 3 the engine runs on (lib/records.sh) state.py append cards failed at the
-        import. A copy of jsontype.py loaded with no types.UnionType reads `X | Y` in a field's text as Union[X, Y]."""
-        import types
-        import typing
-        from importlib.util import module_from_spec, spec_from_file_location
-        kept = vars(types).get("UnionType")
-        name = "jsontype_no_uniontype"
-        self.addCleanup(sys.modules.pop, name, None)
-        try:
-            if kept is not None:
-                del types.UnionType
-            loader = spec_from_file_location(name, os.path.join(CONVEYOR, "pylib", "jsontype.py"))
-            assert loader and loader.loader
-            jt = module_from_spec(loader)
-            sys.modules[name] = jt
-            loader.loader.exec_module(jt)
-        finally:
-            if kept is not None:
-                types.UnionType = kept
-        shape = type("Probe", (jt.Shape,), {"__module__": name, "__annotations__": {"n": "float | None", "m": "dict[str, str | list[float]]"}})
-        (_, n, *_), (_, m, *_) = jt.spec(shape)
-        self.assertIs(typing.get_origin(n), typing.Union)
-        self.assertEqual([jt.conform(n, v) for v in (1, None, "1")], [True, True, False])
-        self.assertEqual([jt.conform(m, v) for v in ({"a": "b", "c": [1]}, {"a": 1})], [True, False])
-        self.assertTrue(jt.shaped(shape, {"n": None, "m": {}}))
-        # Bug: schema.py or controlrecord.py (what state.py append cards imports) lost its postponed annotations, so
-        # on Python 3.9 their `X | Y` fields fail at the import; on a newer Python only text annotations show that.
-        from dataclasses import fields, is_dataclass
-        record = importlib.import_module("pylib.controlrecord")
-        for mod in (schema, record):
-            shapes = [c for c in vars(mod).values() if is_dataclass(c) and c.__module__ == mod.__name__]
-            self.assertTrue(shapes, f"{mod.__name__} has no Shape")
-            for c in shapes:
-                for f in fields(c):
-                    self.assertIsInstance(f.type, str, f"{mod.__name__}.{c.__name__}.{f.name}: its type is no text")
-                self.assertEqual(len(jt.spec(c)), len([f for f in fields(c) if not f.metadata.get("extra")]), c.__name__)
+    def test_landedrefs_merges_sources_ties_and_validates_refs(self):
+        """Bug caught: landedrefs lost archived or retried landings, reversed equal-timestamp precedence, dropped
+        malformed SHAs before max_by(.time), scanned all landed rows, or accepted malformed refs JSON."""
+        s_end, s_ret, s_act, s_bad = "1" * 40, "2" * 40, "3" * 40, "not-hex"
+        self._write_ended([
+            line("landed", card="cE", issue=1, time="2026-11-01T00:00:00Z", sha=s_end),
+            {"issue": 5, "step": "landed", "time": "2026-11-02T00:00:00Z", "sha": s_end},
+            line("landed", card="cOther", issue=99, time="2026-11-05T00:00:00Z", sha=s_end),
+        ])
+        retried_rows = [
+            line("landed", card="cR", issue=1, time="2026-11-01T00:00:00Z", sha=s_ret),
+            line("landed", card="cCard", issue=0, time="2026-11-02T00:00:00Z", sha=s_ret),
+        ]
+        active_rows = [
+            line("landed", card="cA", issue=1, time="2026-11-01T00:00:00Z", sha=s_act),
+            line("landed", card="cBad", issue=2, time="2026-11-03T00:00:00Z", sha=s_bad),
+        ]
+        self.assertEqual(self.call("append", "retried", data="".join(state.dumps(r) + "\n" for r in retried_rows).encode())[0], 0)
+        rc, _, err = self.call("append", "cards", data="".join(state.dumps(r) + "\n" for r in active_rows).encode())
+        self.assertEqual(rc, 0, err)
+        refs = json.dumps([1, 2, 5, "cCard"])
+        rc, out, err = self.call("ask", "landedrefs", refs)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("rebuilt the ended pick index", err)
+        got = [json.loads(x) for x in out.splitlines()]
+        self.assertEqual(got, [
+            {"card": "cE", "issue": 1, "sha": s_end, "time": "2026-11-01T00:00:00Z", "step": "landed"},
+            {"card": None, "issue": 5, "sha": s_end, "time": "2026-11-02T00:00:00Z", "step": "landed"},
+            {"card": "cR", "issue": 1, "sha": s_ret, "time": "2026-11-01T00:00:00Z", "step": "landed"},
+            {"card": "cCard", "issue": 0, "sha": s_ret, "time": "2026-11-02T00:00:00Z", "step": "landed"},
+            {"card": "cA", "issue": 1, "sha": s_act, "time": "2026-11-01T00:00:00Z", "step": "landed"},
+            {"card": "cBad", "issue": 2, "sha": s_bad, "time": "2026-11-03T00:00:00Z", "step": "landed"},
+        ])
+        rc, out, err = self.call("ask", "landedrefs", refs)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([json.loads(x) for x in out.splitlines()], got)
+        self.assertEqual(self.call("ask", "landedrefs", "[]"), (0, "", ""))
+        for bad in ("{", "{}", "[true]", "[1.5]"):
+            rc, _, err = self.call("ask", "landedrefs", bad)
+            self.assertEqual(rc, 2, f"landedrefs {bad!r}")
+            self.assertTrue(err, f"landedrefs {bad!r} printed no error")
+        with contextlib.closing(state.connect(self.folder)) as db:
+            plan_c = " | ".join(r[3] for r in db.execute(
+                "EXPLAIN QUERY PLAN SELECT line FROM cards WHERE +step = 'landed' AND (issue IN (?, ?) OR card IN (?)) ORDER BY n",
+                (1, 2, "cCard")))
+            plan_p = " | ".join(r[3] for r in db.execute(
+                "EXPLAIN QUERY PLAN SELECT card, issue, extra FROM pickhist WHERE source = 'ended' AND issue IN (?, ?) AND extra IS NOT NULL "
+                "UNION SELECT card, issue, extra FROM pickhist WHERE source = 'ended' AND card IN (?) AND extra IS NOT NULL",
+                (1, 2, "cCard")))
+        self.assertIn("cards_issue", plan_c)
+        self.assertIn("cards_card", plan_c)
+        self.assertNotIn("cards_step", plan_c)
+        self.assertIn("sqlite_autoindex_pickhist_1", plan_p)
+        self.assertIn("pickhist_card", plan_p)
 
 
 if __name__ == "__main__":

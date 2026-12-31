@@ -601,6 +601,87 @@ class PickHistTest(unittest.TestCase):
         self.assertNotIn("rebuilt the ended pick index", err)
         self.assertEqual([json.loads(l)["step"] for l in out.strip().splitlines()], ["picked", "landed"])
 
+    def _seed_legacy_pickmeta(self, source, path, lines, extra_rows):
+        # Recreate the pre-versioning 7-column pickmeta table and pre-fix grown rows (no result or cards).
+        con = self.db()
+        try:
+            con.execute("DROP TABLE IF EXISTS pickmeta")
+            con.execute(
+                "CREATE TABLE pickmeta ("
+                "source TEXT PRIMARY KEY, exists_flag INTEGER NOT NULL, "
+                "size INTEGER NOT NULL, ino INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, "
+                "lines INTEGER NOT NULL, next_seq INTEGER NOT NULL)"
+            )
+            con.execute("DELETE FROM pickhist WHERE source = ?", (source,))
+            st = os.stat(path)
+            con.execute(
+                "INSERT INTO pickmeta (source, exists_flag, size, ino, mtime_ns, lines, next_seq) VALUES (?, 1, ?, ?, ?, ?, ?)",
+                (source, st.st_size, st.st_ino, st.st_mtime_ns, lines, lines),
+            )
+            con.executemany(
+                "INSERT INTO pickhist (source, issue, card, first_n, last_n, step, result, time, picked_time, entry, main_red, extra) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                extra_rows,
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def test_legacy_pickmeta_without_version_rebuilds_for_grown_split(self):
+        # Bug caught (E1): existing pickhist rows lacked grown.result and grown.cards while pickmeta still matched
+        # os.stat(), so splitparts skipped archived grown splits and pickindex ended append left stale rows in place.
+        grown_both = jline(card="cG1", issue=9, step="grown", result="split",
+                           grown={"filed": [12], "cards": ["cCard12"]})
+        grown_cards = jline(card="cG2", issue=9, step="grown", result="split",
+                            grown={"cards": ["cCardOnly"]})
+        old_extra = json.dumps([[0, {"step": "grown", "grown": {"filed": [12]}, "card": "cG1", "issue": 9}]])
+        old_rows = [("ended", 9, "cG1", 0, 0, "grown", "split", "2026-01-01T00:00:00Z", None, None, None, old_extra)]
+        with open(self.ended, "w", encoding="utf-8") as f:
+            f.write(grown_both + grown_cards)
+        self.assertEqual(run_state(self.folder, ["pickindex", "ended", "rebuild"])[0], 0)
+        self._seed_legacy_pickmeta("ended", self.ended, 2, old_rows)
+
+        rc, out, err = run_state(self.folder, ["ask", "splitparts", "9"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("rebuilt the ended pick index", err)
+        self.assertIn("index version changed from 0 to 1", err)
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [12, "cCard12", "cCardOnly"])
+        rc, out, err = run_state(self.folder, ["ask", "splitparts", "9"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [12, "cCard12", "cCardOnly"])
+
+        # Same legacy state, but archwrite's pickindex ended append runs before any splitparts query.
+        self._seed_legacy_pickmeta("ended", self.ended, 2, old_rows)
+        tail = jline(card="cTail", issue=99, step="landed", time="2026-01-02T00:00:00Z", sha="a" * 40)
+        with open(self.ended, "a", encoding="utf-8") as f:
+            f.write(tail)
+        rc, _, err = run_state(self.folder, ["pickindex", "ended", "append"], tail.encode("utf-8"))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("rebuilt the ended pick index", err)
+        self.assertIn("index version changed from 0 to 1", err)
+        rc, out, err = run_state(self.folder, ["ask", "splitparts", "9"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [12, "cCard12", "cCardOnly"])
+
+        # Same legacy state for retried: append retried invalidates pickmeta instead of bumping version over stale rows.
+        with open(self.retried, "w", encoding="utf-8") as f:
+            f.write(grown_both)
+        self.assertEqual(run_state(self.folder, ["pickindex", "retried", "rebuild"])[0], 0)
+        self._seed_legacy_pickmeta(
+            "retried", self.retried, 1,
+            [("retried", 9, "cG1", 0, 0, "grown", "split", "2026-01-01T00:00:00Z", None, None, None, old_extra)],
+        )
+        rc, _, err = run_state(self.folder, ["append", "retried"], grown_cards.encode("utf-8"))
+        self.assertEqual(rc, 0, err)
+        rc, out, err = run_state(self.folder, ["ask", "pickhist", "retried"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("rebuilt the retried pick index", err)
+        rows = [json.loads(l) for l in out.splitlines()]
+        self.assertEqual(
+            [(r["card"], r.get("result"), r["grown"]) for r in rows],
+            [("cG1", "split", {"filed": [12], "cards": ["cCard12"]}), ("cG2", "split", {"cards": ["cCardOnly"]})],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

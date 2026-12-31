@@ -3,9 +3,9 @@
 
 One row per (source, issue, card) keeps the last step, result, time, latest picked time and entry, and a compact JSON
 list of pick-relevant events (split, followups, replaces, landed, pushed, closed, blocked, filed, whole, grown, start).
-When pickmeta matches os.stat() of the file (exists, size, inode, mtime_ns), picks read state.db without opening the
-history files; when the index is missing (deleted rows or dropped tables) or the file changed externally, ensure()
-rebuilds that source once from the file and logs to stderr.
+When pickmeta matches os.stat() of the file (exists, size, inode, mtime_ns) and INDEX_VERSION, picks read state.db
+without opening the history files; when the index is missing (deleted rows or dropped tables), its version changed, or
+the file changed externally, ensure() rebuilds that source once from the file and logs to stderr.
 """
 import json
 import os
@@ -17,6 +17,8 @@ SOURCES = {
     "ended": os.path.join("archive", "ended.jsonl"),
 }
 ENDED_EVENTS = ("landed", "pushed", "closed", "blocked", "filed", "whole")
+# Bump whenever the projected row shape changes so existing pickhist rows rebuild once.
+INDEX_VERSION = 1
 
 
 def dumps(o):
@@ -28,8 +30,12 @@ def create_schema(db):
         "CREATE TABLE IF NOT EXISTS pickmeta ("
         "source TEXT PRIMARY KEY, exists_flag INTEGER NOT NULL, "
         "size INTEGER NOT NULL, ino INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, "
-        "lines INTEGER NOT NULL, next_seq INTEGER NOT NULL)"
+        "lines INTEGER NOT NULL, next_seq INTEGER NOT NULL, "
+        "version INTEGER NOT NULL DEFAULT 0)"
     )
+    cols = {r[1] for r in db.execute("PRAGMA table_info(pickmeta)")}
+    if "version" not in cols:
+        db.execute("ALTER TABLE pickmeta ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
     db.execute(
         "CREATE TABLE IF NOT EXISTS pickhist ("
         "source TEXT NOT NULL, issue INTEGER NOT NULL, card TEXT NOT NULL, "
@@ -118,16 +124,28 @@ def _start_event(source, o):
 
 def _grown_event(o):
     g = o.get("grown")
-    if not (isinstance(g, dict) and isinstance(g.get("filed"), list)):
+    if not isinstance(g, dict):
         return None
-    grown = {"filed": g["filed"]}
+    has_filed = isinstance(g.get("filed"), list)
+    has_cards = isinstance(g.get("cards"), list)
+    if not (has_filed or has_cards):
+        return None
+    grown = {}
+    if has_filed:
+        grown["filed"] = g["filed"]
+    if has_cards:
+        grown["cards"] = g["cards"]
     slices = g.get("slices")
     if isinstance(slices, list):
         grown["slices"] = [
             {"files": sl["files"]} if isinstance(sl, dict) and isinstance(sl.get("files"), list) else {}
             for sl in slices
         ]
-    return {"step": "grown", "grown": grown}
+    ev = {"step": "grown", "grown": grown}
+    res = _str(o.get("result"))
+    if res is not None:
+        ev["result"] = res
+    return ev
 
 
 def _step_event(source, step, o):
@@ -261,16 +279,16 @@ def _flush_rows(db, source, rows, clear=False):
 
 def _write_meta(db, source, key, lines, next_seq):
     db.execute(
-        "INSERT OR REPLACE INTO pickmeta (source, exists_flag, size, ino, mtime_ns, lines, next_seq) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (source, key[0], key[1], key[2], key[3], lines, next_seq),
+        "INSERT OR REPLACE INTO pickmeta (source, exists_flag, size, ino, mtime_ns, lines, next_seq, version) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (source, key[0], key[1], key[2], key[3], lines, next_seq, INDEX_VERSION),
     )
 
 
 def _get_meta(db, source):
     try:
         return db.execute(
-            "SELECT exists_flag, size, ino, mtime_ns, lines, next_seq FROM pickmeta WHERE source = ?",
+            "SELECT exists_flag, size, ino, mtime_ns, lines, next_seq, version FROM pickmeta WHERE source = ?",
             (source,),
         ).fetchone()
     except sqlite3.OperationalError:
@@ -299,6 +317,7 @@ def rebuild(db, folder, source, reason=None, log=True):
     if log and (lines > 0 or prev is not None or reason is not None):
         detail = reason or (
             "index was missing" if prev is None
+            else f"index version changed from {prev[6]} to {INDEX_VERSION}" if prev[6] != INDEX_VERSION
             else f"indexed {prev[4]} lines" if prev[4] != lines
             else "file changed since indexed"
         )
@@ -311,7 +330,7 @@ def ensure(db, folder, source, *, check=False):
     meta = _get_meta(db, source)
     path = source_path(folder, source)
     key = stat_key(path)
-    if meta is not None and (meta[0], meta[1], meta[2], meta[3]) == key:
+    if meta is not None and meta[6] == INDEX_VERSION and (meta[0], meta[1], meta[2], meta[3]) == key:
         try:
             row = db.execute("SELECT 1 FROM pickhist WHERE source = ? LIMIT 1", (source,)).fetchone()
         except sqlite3.OperationalError:
@@ -340,7 +359,7 @@ def on_append(db, folder, source, pre_key, post_st, data):
         _flush_rows(db, source, rows, clear=True)
         _write_meta(db, source, post_key, added, next_seq)
         return
-    if meta is not None and (meta[0], meta[1], meta[2], meta[3]) == pre_key:
+    if meta is not None and meta[6] == INDEX_VERSION and (meta[0], meta[1], meta[2], meta[3]) == pre_key:
         rows = {}
         added, next_seq = _apply_lines(rows, source, data, meta[5])
         _flush_rows(db, source, rows, clear=False)
@@ -434,13 +453,18 @@ def _cmd_append(db, folder, src, data):
         added, next_seq = _apply_lines(rows, src, data, 0)
         _flush_rows(db, src, rows, clear=True)
         _write_meta(db, src, (1, st.st_size, st.st_ino, st.st_mtime_ns), added, next_seq)
-    elif meta is not None and meta[0] == 1 and meta[1] == pre_size and meta[2] == st.st_ino:
+    elif meta is not None and meta[6] == INDEX_VERSION and meta[0] == 1 and meta[1] == pre_size and meta[2] == st.st_ino:
         rows = {}
         added, next_seq = _apply_lines(rows, src, data, meta[5])
         _flush_rows(db, src, rows, clear=False)
         _write_meta(db, src, (1, st.st_size, st.st_ino, st.st_mtime_ns), meta[4] + added, next_seq)
     else:
-        rebuild(db, folder, src, reason="index was missing or out of sync", log=True)
+        reason = (
+            f"index version changed from {meta[6]} to {INDEX_VERSION}"
+            if meta is not None and meta[6] != INDEX_VERSION
+            else "index was missing or out of sync"
+        )
+        rebuild(db, folder, src, reason=reason, log=True)
 
 
 def cmd(folder, argv, tables_mod, read_stdin):

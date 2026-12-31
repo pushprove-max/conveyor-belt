@@ -759,25 +759,26 @@ briefsizes() { # <worktree> <named paths...>
 }
 
 briefprevious() { # <worktree> <issue json> [<verified parent issue json>]
-  local wt=$1 refs rows ref sha short files tests funcs out='' parent siblings
+  local wt=$1 refs rows ref sha short files tests funcs out='' parent siblings sp ta la lr
   refs=$(jq -c "$DEPS"'needs + carddeps' <<<"$2") || return 1
   if [ -n "${3:-}" ]; then
     parent=$(jq -er '.number | numbers | select(. > 0)' <<<"$3") || return 1
-    siblings=$({
-      endedrecs && stdb ask issue retried "$parent" -- issue cards "$parent"
-      if [ -f "$TACARDS" ]; then jq -c '.cards[]' "$TACARDS"; fi
-    } | jq -nc --argjson p "$parent" --arg c "${c:-}" --argjson current "$(jq '.number' <<<"$2")" '
-      [inputs | if .issue == $p and .result == "split" then
-          (.split // .grown) | (.filed[]?, .cards[]?)
-        elif .parent == $p and .label == "Split part of #\($p)" then .card
-        else empty end | select(. != null and . != $current and . != $c)] | unique') || return 1
+    sp=$(stdb ask splitparts "$parent") || return 1
+    ta=''
+    if [ -f "$TACARDS" ]; then
+      ta=$(jq -c --argjson p "$parent" '.cards[] | select(.parent == $p and .label == "Split part of #\($p)") | .card | select(. != null)' "$TACARDS") || return 1
+    fi
+    siblings=$(printf '%s\n%s\n' "$sp" "$ta" | jq -nc --arg c "${c:-}" --argjson current "$(jq '.number' <<<"$2")" '
+      [inputs | select(. != null and . != $current and . != $c)] | unique') || return 1
     refs=$(jq -c --argjson s "$siblings" '. + ($s - .)' <<<"$refs") || return 1
   fi
   [ "$refs" != '[]' ] || return 0
-  rows=$({
-    landedall | jq -Rc 'split("\t") | {card: .[0], issue: (.[1]|tonumber), sha: .[2], time: .[3], step: "landed"}' &&
-      olds && recs
-  } | jq -rn --argjson refs "$refs" '
+  la=$(landedall) || return 1
+  if [ -n "$la" ]; then
+    la=$(jq -Rc 'split("\t") | {card: .[0], issue: (.[1]|tonumber), sha: .[2], time: .[3], step: "landed"}' <<<"$la") || return 1
+  fi
+  lr=$(stdb ask landedrefs "$refs") || return 1
+  rows=$(printf '%s\n%s\n' "$la" "$lr" | jq -rn --argjson refs "$refs" '
     [inputs | select(.step == "landed" and ((.issue | IN($refs[])) or (.card | IN($refs[]))))] as $lines
     | $refs[] as $r | [$lines[] | select(.issue == $r or .card == $r)] | max_by(.time)
     | select(.sha | strings | test("^([a-f0-9]{40}|[a-f0-9]{64})$"))
