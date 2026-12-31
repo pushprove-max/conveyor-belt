@@ -551,8 +551,8 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
 test('Back keeps the source and brief while Discard clears them without sending a plan', async () => {
   const w = await page('?tab=plan');
   assert.ok($(w, 'section.new-plan #plan-brief'), 'the first brief needs no disclosure');
-  const counter = $(w, '#plan-brief').nextElementSibling;
-  assert.ok(!counter.hidden && counter.textContent.startsWith('0 / '), 'the blank brief must show its character limit');
+  const counter = $(w, '.plan-start .composer-foot > small');
+  assert.ok(counter && !counter.hidden && counter.textContent.startsWith('0 / '), 'the blank brief must show its character limit');
   w.issues = [{ number: 81, title: 'Keep the queue filter' }];
   $(w, '#plan-src-issue').click();
   await settle();
