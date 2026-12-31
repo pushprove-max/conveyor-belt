@@ -3,7 +3,7 @@
 // and CT_OVERLAYS.focusQueuedCard() (slice 2 of #3908). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cases, cssAt, cssBlock, cssVars, full, next, settle, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, cssBlock, cssVars, full, next, settle, advance, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1281,4 +1281,53 @@ test('Queue Studio: row Start now does not open Inspector drawer and stays in sy
   inspBtn().click();
   await settle(); await settle();
   assert.deepEqual(wide.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
+});
+
+// Bug it catches (F3): row .board-moves Start now and Issue Inspector Start now shared data-focus from guarded(),
+// so ACT_FEEDBACK Show and 2.5 s clearState() targeted the hidden desktop row button and left minWidth/onclick on the Inspector button.
+test('Queue Studio: desktop Inspector Start now keeps its own data-focus for ACT_FEEDBACK Show and success cleanup', async () => {
+  const wide = v2({ list: ['board'], query: '?tab=overview&view=board', width: 1280 });
+  next(wide, studioData());
+  const rowBtn = () => bcard(wide, 20).querySelector('.board-moves [data-act="now"]');
+  const inspBtn = () => insp(wide).querySelector('[data-act="now"]');
+  assert.notEqual(rowBtn().dataset.focus, inspBtn().dataset.focus, 'row and Inspector Start now must have distinct data-focus');
+
+  const toasts = [];
+  wide.ACT_FEEDBACK.setToastHandler((opts) => { toasts.push(opts); return { isConnected: true, remove: () => {} }; });
+  inspBtn().getBoundingClientRect = () => ({ width: 112 });
+  inspBtn().click();
+  let resolveNow;
+  wide.reply = new Promise((r) => { resolveNow = r; });
+  inspBtn().click();
+  await settle();
+
+  assert.equal(inspBtn().dataset.afPhase, 'run', 'Inspector Start now shows run phase');
+  assert.equal(inspBtn().style.minWidth, '112px', 'Inspector Start now locks minWidth');
+  assert.equal(rowBtn().dataset.afPhase, undefined, 'hidden row Start now is untouched');
+  const focusKey = inspBtn().dataset.focus;
+  assert.equal(wide.ACT_FEEDBACK.stateOf(focusKey)?.phase, 'run');
+
+  // Switch away, trigger Show on the toast, and confirm showTarget() targets the visible Inspector button.
+  wide.CT_OVERLAYS.go('live', 'active');
+  const toast = toasts.findLast((t) => typeof t?.show === 'function');
+  assert.equal(typeof toast?.show, 'function', 'switching tabs shows a toast with Show');
+  let inspScrolled = 0, rowScrolled = 0;
+  inspBtn().scrollIntoView = () => { inspScrolled += 1; };
+  rowBtn().scrollIntoView = () => { rowScrolled += 1; };
+  toast.show();
+  assert.equal(inspScrolled, 1, 'Show scrolls the Inspector Start now button into view');
+  assert.equal(rowScrolled, 0, 'Show must not target the hidden row Start now button');
+
+  resolveNow(record({ ...CONTROL, held: [77] }, T0 + 2000));
+  await settle(); await settle();
+  assert.equal(inspBtn().dataset.afPhase, 'ok', 'Inspector Start now shows ok phase');
+  assert.equal(rowBtn().dataset.afPhase, undefined, 'hidden row Start now stays untouched on ok');
+
+  // Advance past OK_MS (2500 ms) so clearState() resets the Inspector button itself.
+  advance(wide, 2600);
+  assert.equal(wide.ACT_FEEDBACK.stateOf(focusKey), null, 'success state cleared after 2.5 s');
+  assert.equal(inspBtn().dataset.afPhase, undefined, 'Inspector ok phase cleared');
+  assert.equal(inspBtn().style.minWidth, '', 'Inspector minWidth cleared');
+  assert.equal(inspBtn().onclick, null, 'Inspector noopClick cleared');
+  assert.equal(inspBtn().classList.contains('is-ok'), false, 'Inspector is-ok cleared');
 });

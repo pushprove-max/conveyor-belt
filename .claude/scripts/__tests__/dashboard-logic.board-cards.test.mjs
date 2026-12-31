@@ -321,6 +321,7 @@ test('moves: startable queued and held cards end with Start now (btn-primary, tw
   assert.deepEqual(q.btns.map((b) => b.text), ['Hold', 'Move up', 'Move down', 'Start now']);
   const qNow = q.btns[3];
   assert.equal(qNow.dataset.act, 'now');
+  assert.equal(qNow.dataset.focus, 'bcard:sample:queue:20:now', 'row Start now has its own data-focus distinct from Inspector');
   assert.equal(qNow.classList.has('btn-primary'), true, 'row Start now keeps btn-primary');
   qNow.click();
   assert.deepEqual(sent, [], 'first click arms Start now without sending');

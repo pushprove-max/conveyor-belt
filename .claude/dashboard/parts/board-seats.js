@@ -294,7 +294,9 @@
       if (!changed.length) { say('Nothing changed.'); return; }
       if (changed.some((k) => d[k].cli && !d[k].model)) { say('Pick the model first.'); return; }
       const changes = changed.map((k) => (d[k].model ? [String(n), k].concat(d[k].cli ? [d[k].cli] : [], [d[k].model], d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
-      sendAll(changes, S.seats.repo, { btn: saveBtn, focus: `seats-save:${S.seats.repo}#${n}`, running: 'Saving', done: 'Saved', showToast: true }).then((ok) => { if (ok) { S.seats = null; drawn(); } });
+      const repo = S.seats.repo;
+      sendAll(changes, repo, { btn: saveBtn, focus: `seats-save:${repo}#${n}`, running: 'Saving', done: 'Saved', showToast: true,
+        onOk: () => { if (S.seats && S.seats.issue === n && S.seats.repo === repo) S.seats = null; } });
     });
     saveBtn.dataset.focus = `seats-save:${S.seats.repo}#${n}`;
     f.append(saveBtn);
@@ -308,7 +310,12 @@
     const ctrl = fbSpec && af ? af.start({ key: fbSpec.focus, focus: fbSpec.focus, btn: fbSpec.btn, repo, page: place.page, dest: place.dest, sub: place.sub, multiRepo: Boolean(place.multiRepo), onShow: place.onShow, running: fbSpec.running, done: fbSpec.done, showToast: Boolean(fbSpec.showToast), onDraw: drawn, onRetry: () => sendAll(list, repo, { ...fbSpec, btn: null }, from) }) : null;
     let lastErr = '';
     return list.reduce((p, args) => p.then((ok) => ok && send('card', args, undefined, repo, undefined, undefined, from, ctrl ? { quiet: true, onRefuse: (m) => { lastErr = m; } } : undefined)), Promise.resolve(true)).then((ok) => {
-      if (!ctrl) return ok;
+      const hasOnOk = ok && typeof fbSpec?.onOk === 'function';
+      if (hasOnOk) fbSpec.onOk();
+      if (!ctrl) {
+        if (hasOnOk) drawn();
+        return ok;
+      }
       if (ok) {
         const msg = 'Done. The Board shows it in about a minute.';
         say(msg, null, from, repo);
@@ -366,7 +373,8 @@
     });
     const acts = h('div', 'board-acts');
     const applyBtn = button('Apply', 'btn-quiet', 'seats-apply', `Apply the picked settings to #${n}`, () => {
-      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo, { btn: applyBtn, focus: `seats-apply:${key}`, running: 'Applying', done: 'Applied', showToast: true }).then((ok) => { if (ok) { S.picks.delete(key); drawn(); } });
+      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo, { btn: applyBtn, focus: `seats-apply:${key}`, running: 'Applying', done: 'Applied', showToast: true,
+        onOk: () => { if (S.picks.get(key) === pk) S.picks.delete(key); } });
     });
     applyBtn.dataset.focus = `seats-apply:${key}`;
     acts.append(applyBtn, button('Discard', 'btn-quiet', 'seats-discard', 'Discard the picked settings', () => { S.picks.delete(key); drawn(); }));

@@ -384,3 +384,49 @@ test('Board E11: Try again keeps the original view after acting in another panel
   assert.equal(saveSt.sub, 'active', 'Save retry keeps active sub');
   assert.match(save().textContent, /Saving/, 'Save retry keeps Saving on button');
 });
+
+// Bug it catches (F1): sendAll()'s onRetry dropped each caller's post-success cleanup (S.seats = null and
+// S.picks.delete(key)), leaving the Settings form or judge-picked box open after Try again succeeded with 200 OK.
+test('Board seats: Save and Apply retry success clears the open Settings form and judge-picked box', async () => {
+  const w = v2({ query: '?tab=live&view=active' });
+  next(w, full());
+  shown(w, 'belt').querySelector('[data-act="inspect"]').click();
+  w.document.querySelector('#card-inspect .insp-tabs [data-tab="seats"]').click();
+
+  // 1) Pick for me -> Apply fails with 502 -> Try again succeeds with 200 OK -> picked box closes.
+  const seat = { model: 'example-model', why: 'Good fit.' };
+  w.reply = { ok: true, status: 200, text: async () => JSON.stringify({ builder: seat, reviewer: seat, judge: seat }) };
+  w.document.querySelector('#card-inspect .board-foot [data-act="seats-pick"]').click();
+  await settle(); await settle();
+  const apply = () => w.document.querySelector('#card-inspect .board-foot [data-act="seats-apply"]');
+  assert.ok(apply(), 'Apply button shown after Pick for me');
+  w.reply = { ok: false, status: 502, text: async () => 'apply failed' };
+  apply().click();
+  await settle(); await settle();
+  assert.equal(apply().textContent, 'Try again');
+  w.reply = record({ cards: {} }, T0 + 1000);
+  apply().click();
+  await settle(); await settle();
+  assert.equal(w.document.querySelector('#card-inspect .board-seats-picked'), null, 'Apply retry success closes picked-settings box');
+
+  // 2) Settings -> Save fails with 502 -> Try again succeeds with 200 OK -> Settings form closes.
+  w.document.querySelector('#card-inspect .board-foot [data-act="seats"]').click();
+  const cliSel = w.document.querySelector('#card-inspect .board-foot select[data-act="seat-cli-builder"]');
+  if (cliSel && cliSel.options.length > 1) {
+    cliSel.value = cliSel.options[1].value;
+    cliSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  }
+  const modelSel = w.document.querySelector('#card-inspect .board-foot select[data-act="seat-model-builder"]');
+  assert.ok(modelSel && modelSel.options.length > 1, 'builder model picker has a selectable option');
+  modelSel.value = modelSel.options[1].value;
+  modelSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const save = () => w.document.querySelector('#card-inspect .board-foot [data-act="seats-save"]');
+  w.reply = { ok: false, status: 502, text: async () => 'save failed' };
+  save().click();
+  await settle(); await settle();
+  assert.equal(save().textContent, 'Try again');
+  w.reply = record({ cards: {} }, T0 + 2000);
+  save().click();
+  await settle(); await settle();
+  assert.equal(w.document.querySelector('#card-inspect .board-seats-form'), null, 'Save retry success closes Settings form');
+});

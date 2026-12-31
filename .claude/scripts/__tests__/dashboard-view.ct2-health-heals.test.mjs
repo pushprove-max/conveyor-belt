@@ -400,6 +400,9 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 4 hits', hits })) };
   noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
   await settle(); await settle(); await settle();
+  // Bug it catches (F2): suppressing .warn-note whenever ACT_FEEDBACK.isActive(fbKey) hid the 422 refusal completely while File the issue was disabled.
+  assert.match(panel(w, 'health').querySelector('.warn-note')?.textContent || '', /privacy check found 4 hits/, '422 refusal reason visible while blocked');
+  assert.equal(panel(w, 'health').querySelector('.af-why'), null, 'disabled button does not duplicate refusal in .af-why');
 
   const rows = () => Array.from(panel(w, 'health').querySelectorAll('.plugin-hits .plugin-hit'));
   const toggleOf = (row) => row.querySelector('[data-act="plugin-hit-toggle"]');
@@ -431,6 +434,8 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   bodyEl.value = bodyWithNew;
   bodyEl.dispatchEvent(new w.Event('input'));
   assert.equal(fileButton().disabled, false, 'the server can check the edited text once the token is gone');
+  assert.equal(panel(w, 'health').querySelector('.warn-note'), null, 'clearing blocked hands refusal text to .af-why without duplication');
+  assert.match(panel(w, 'health').querySelector('.af-why')?.textContent || '', /privacy check found 4 hits/);
   const newHit = { field: 'body', line: 3, start: 0, end: email2.length, text: email2, kind: 'email' };
   w.replies['plugin-file'] = {
     ok: false, status: 422,

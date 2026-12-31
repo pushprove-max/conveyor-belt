@@ -840,7 +840,7 @@ function pluginPreview(n, k, b, ctx) {
   const acts = h('div', 'plugin-acts'); acts.append(send, stop);
   box.append(h('p', 'row-meta', `Read the title and the body, and change them as necessary. File the issue files them in ${p.repo} on GitHub.`),
     field('Title', p.title), field('Body', p.body));
-  if (p.error && !window.ACT_FEEDBACK?.isActive?.(fbKey)) box.append(h('p', 'warn-note', p.error));
+  if (p.error && (blocked || !window.ACT_FEEDBACK?.isActive?.(fbKey))) box.append(h('p', 'warn-note', p.error));
   if (remaining.length) box.append(h('strong', null, 'Privacy check before filing'), pluginHitList(p, remaining, ctx));
   if (blocked) acts.append(h('span', 'row-meta', 'Change each token. Change or accept each other hit before you file.'));
   box.append(acts);

@@ -178,6 +178,7 @@
     }
     if (startable(item)) {
       const sn = startNow(item);
+      sn.dataset.focus = fk('now');
       sn.classList.add('btn-primary');
       acts.append(sn);
     }
