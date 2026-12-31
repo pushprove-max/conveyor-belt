@@ -21,7 +21,7 @@
     if (!target || target.nodeType !== 1) return false;
     const tag = target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return true;
-    return Boolean(typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable="true"]'));
+    return Boolean(typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
   }
 
   function isUserUpKey(ev) {
@@ -272,7 +272,7 @@
     };
     const onFoldEv = (ev) => {
       if (!ev || !ev.target || typeof ev.target.closest !== 'function') return;
-      if (ev.target.closest('button, a, input, textarea, select')) return;
+      if (ev.target.closest('button, a, input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
       const sum = ev.target.closest('summary');
       const details = sum && sum.parentElement && sum.parentElement.tagName === 'DETAILS' ? sum.parentElement : null;
       if (details) hooks.onFoldIntent(details);

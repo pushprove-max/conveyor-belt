@@ -541,16 +541,19 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
 
     const shell = doc.getElementById('term-shell');
     const input = doc.querySelector('.chat-input');
-    assert.ok(input, 'composer textarea must render in Chat mode');
+    assert.ok(input, 'composer box must render in Chat mode');
+    assert.equal(input.tagName, 'DIV', 'composer must not be a textarea form field (#4662 D1)');
+    assert.equal(doc.querySelector('.pane-chat textarea'), null, 'Chat must hold no textarea (#4662 D1)');
     assert.equal(shell.classList.contains('active-chat-open'), true, 'mobile Chat hides terminal touch bar');
-    assert.equal(input.readOnly, false, 'mobile Chat uses native editable keyboard');
+    assert.equal(input.getAttribute('contenteditable'), 'plaintext-only', 'mobile Chat uses plaintext-only editable div');
+    assert.equal(input.getAttribute('role'), 'textbox');
+    assert.equal(input.getAttribute('aria-multiline'), 'true');
+    assert.equal(input.getAttribute('aria-label'), 'Chat message');
     assert.equal(input.getAttribute('inputmode'), null, 'mobile Chat must not suppress OS keyboard');
-    // AutoFill/password-manager opt-outs without disabling autocorrect, swipe typing, or dictation (#4546 D6).
-    for (const [k, v] of [['autocomplete', 'off'], ['data-1p-ignore', 'true'], ['data-lpignore', 'true'], ['data-bwignore', 'true'], ['data-form-type', 'other']]) {
-      assert.equal(input.getAttribute(k), v, `.chat-input ${k}`);
+    // Form-field opt-out attributes were removed with the textarea (#4662); spelling/autocorrect stay on.
+    for (const k of ['autocomplete', 'data-1p-ignore', 'data-lpignore', 'data-bwignore', 'data-form-type', 'name', 'id']) {
+      assert.equal(input.getAttribute(k), null, `.chat-input ${k}`);
     }
-    assert.equal(input.getAttribute('name'), null);
-    assert.equal(input.getAttribute('id'), null);
     assert.notEqual(input.getAttribute('autocorrect'), 'off');
     assert.notEqual(input.getAttribute('autocapitalize'), 'off');
     assert.notEqual(input.getAttribute('spellcheck'), 'false');
@@ -784,14 +787,15 @@ test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and au
     // Edit -> Save updates queued follow-up.
     doc.querySelector('.chat-queue-edit').click();
     const editInput = doc.querySelector('.chat-queue-input');
+    assert.equal(editInput.tagName, 'DIV', 'queue edit box must not be a textarea (#4662 D1)');
+    assert.equal(editInput.getAttribute('contenteditable'), 'plaintext-only');
+    assert.equal(editInput.getAttribute('role'), 'textbox');
+    assert.equal(editInput.getAttribute('aria-multiline'), 'true');
+    assert.equal(editInput.getAttribute('aria-label'), 'Edit queued follow-up');
     assert.equal(editInput.value, 'First follow-up');
-    assert.equal(editInput.getAttribute('autocomplete'), 'off');
-    assert.equal(editInput.getAttribute('data-1p-ignore'), 'true');
-    assert.equal(editInput.getAttribute('data-lpignore'), 'true');
-    assert.equal(editInput.getAttribute('data-bwignore'), 'true');
-    assert.equal(editInput.getAttribute('data-form-type'), 'other');
-    assert.equal(editInput.getAttribute('name'), null);
-    assert.equal(editInput.getAttribute('id'), null);
+    for (const k of ['autocomplete', 'data-1p-ignore', 'data-lpignore', 'data-bwignore', 'data-form-type', 'name', 'id']) {
+      assert.equal(editInput.getAttribute(k), null, `.chat-queue-input ${k}`);
+    }
     assert.notEqual(editInput.getAttribute('autocorrect'), 'off');
     editInput.value = 'Edited follow-up';
     doc.querySelector('.chat-queue-save').click();
@@ -1874,7 +1878,7 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     const baseIdx = css.indexOf('.chat-input {');
     const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*max\(16px,\s*calc\(12\.5px\s*\*\s*var\(--chat-font-scale,\s*1\)\)\)/);
     assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: max(16px, calc(12.5px * var(--chat-font-scale, 1))) under @media (pointer: coarse) after the base rule');
-    assert.match(css, /\.chat-input::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/);
+    assert.match(css, /\.chat-input\[data-empty="1"\]::before,\s*\.chat-queue-input\[data-empty="1"\]::before\s*\{[^}]*content:\s*attr\(data-placeholder\)[^}]*text-overflow:\s*ellipsis/s);
   } finally {
     page.close();
   }
@@ -2861,9 +2865,9 @@ test('queue Edit sizes a 6-line message to 6 lines, caps at 8, sets cursor at en
       }
       return origGetCS(el);
     };
-    const origScrollH = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'scrollHeight');
+    const origScrollH = Object.getOwnPropertyDescriptor(w.HTMLElement.prototype, 'scrollHeight');
     let mockedScrollH = 140; // 6 lines * 22px + 8px padding
-    Object.defineProperty(w.HTMLTextAreaElement.prototype, 'scrollHeight', {
+    Object.defineProperty(w.HTMLElement.prototype, 'scrollHeight', {
       configurable: true,
       get() {
         return this.classList && this.classList.contains('chat-queue-input') ? mockedScrollH : (origScrollH ? origScrollH.get.call(this) : 0);
@@ -2886,7 +2890,8 @@ test('queue Edit sizes a 6-line message to 6 lines, caps at 8, sets cursor at en
       assert.equal(editInput.style.height, '186px', 'edit box must cap at 8 lines');
       assert.equal(editInput.style.overflowY, 'auto');
     } finally {
-      if (origScrollH) Object.defineProperty(w.HTMLTextAreaElement.prototype, 'scrollHeight', origScrollH);
+      if (origScrollH) Object.defineProperty(w.HTMLElement.prototype, 'scrollHeight', origScrollH);
+      else delete w.HTMLElement.prototype.scrollHeight;
     }
 
     const css = readDash('terminal.css');
@@ -4996,6 +5001,225 @@ test('History preserves archived events across colliding IDs, repeated /clear, L
     assert.ok(text.includes('session one question'), 'data.reset on Load earlier must keep session one');
     assert.ok(text.includes('session two question'), 'data.reset on Load earlier must keep session two');
     assert.ok(text.includes('session three after reset'), 'data.reset on Load earlier must show new tail');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4662 D1/D2/D3/D4/D5): contenteditable Chat boxes must never emit <br>/HTML/&nbsp;,
+// must round-trip empty lines, trailing spaces, tabs, and emoji through send and Edit, strip HTML on paste
+// while still attaching pasted pictures, keep draft + caret across redraws, and behave as editable fields.
+test('contenteditable Chat boxes preserve exact text, strip pasted HTML, attach images, keep caret on redraw, and block disabled focus', async () => {
+  const sessions = [sessionRow({ id: 'ct-ce', cli: 'claude', label: 'ce', agentState: 'working' })];
+  const sent = [];
+  const uploads = [];
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%9', cursor: 'c1', reset: false, events: [{ id: 'a1', kind: 'assistant', text: 'working' }] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%9' });
+      },
+      onUpload: (_url, opts) => {
+        uploads.push(opts.headers['X-File-Name']);
+        return jsonResp({ path: `/tmp/conveyor-term-uploads/ct-ce/${decodeURIComponent(opts.headers['X-File-Name'])}` });
+      },
+    }),
+    setup: (w) => {
+      timers = installFakeTimers(w);
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ce"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // D1: no textarea anywhere in Chat.
+    assert.equal(doc.querySelector('.pane-chat textarea'), null);
+    const input = doc.querySelector('.chat-input');
+    const cbox = doc.querySelector('.chat-cbox');
+    assert.equal(input.tagName, 'DIV');
+    assert.equal(input.getAttribute('contenteditable'), 'plaintext-only');
+    assert.equal(input.getAttribute('role'), 'textbox');
+    assert.equal(input.getAttribute('aria-multiline'), 'true');
+    assert.equal(input.getAttribute('aria-label'), 'Chat message');
+
+    // Empty hint stays active when a browser leaves <br> or <div><br></div> inside the box,
+    // and clicking .chat-cbox places the caret before the sentinel (offset 0), never after it.
+    input.innerHTML = '<br>';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.value, '');
+    assert.equal(input.dataset.empty, '1');
+    input.blur();
+    cbox.click();
+    assert.equal(w.getSelection().anchorNode, input);
+    assert.equal(w.getSelection().anchorOffset, 0);
+    input.innerHTML = '<div><br></div>';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.value, '');
+    assert.equal(input.dataset.empty, '1');
+    input.blur();
+    cbox.click();
+    assert.equal(w.getSelection().anchorNode, input.firstChild);
+    assert.equal(w.getSelection().anchorOffset, 0);
+
+    // Browser DOM shapes (<br>, <div>, &nbsp;) normalize to plain text with no HTML or hard space.
+    input.innerHTML = 'first&nbsp;line<div><br></div><div><br></div><div>🙂\tend   </div>';
+    assert.equal(input.value, 'first line\n\n\n🙂\tend   ');
+
+    // D2: exact text with two empty lines, tab, emoji, and trailing spaces at the very end round-trips through Edit and send.
+    const exact = 'first\n\n\n🙂\tend   ';
+    assert.notEqual(exact.trimEnd(), exact);
+    input.value = exact;
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.dataset.empty, '0');
+    assert.equal(input.value, exact);
+
+    // Queue while working, open Edit, confirm exact value, save, and send.
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    doc.querySelector('.chat-queue-edit').click();
+    const editInput = doc.querySelector('.chat-queue-input');
+    assert.equal(doc.querySelector('.pane-chat textarea'), null);
+    assert.equal(editInput.value, exact);
+
+    // Pasted HTML into queue edit box yields plain text (no tags).
+    editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+    const editHtmlPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    editHtmlPaste.clipboardData = {
+      files: [],
+      items: [],
+      getData: (t) => (t === 'text/html' ? '<b>!</b>' : (t === 'text/plain' ? '!' : '')),
+    };
+    editInput.dispatchEvent(editHtmlPaste);
+    assert.equal(editHtmlPaste.defaultPrevented, true, 'HTML paste must be intercepted');
+    assert.equal(editInput.value, `${exact}!`);
+    // Undo the appended '!' back to exact text before saving.
+    editInput.setRangeText('', exact.length, exact.length + 1, 'end');
+    doc.querySelector('.chat-queue-save').click();
+    doc.querySelector('.chat-queue-send').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text, exact);
+
+    // D3: pasted HTML with no text/plain falls back to plain text, skipping non-rendered tags.
+    input.value = '';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const htmlOnlyPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    htmlOnlyPaste.clipboardData = {
+      files: [],
+      items: [],
+      getData: (t) => (t === 'text/html' ? '<div><style>p{color:red}</style><script>alert(1)</script><noscript>nojs</noscript><template>tpl</template><b>hello</b> <i>world</i></div>' : ''),
+    };
+    input.dispatchEvent(htmlOnlyPaste);
+    assert.equal(htmlOnlyPaste.defaultPrevented, true);
+    assert.equal(input.value, 'hello world');
+    assert.equal(input.innerHTML.includes('<b'), false);
+
+    // setRangeText supports start, select, end, and preserve modes.
+    input.setSelectionRange(0, 5);
+    input.setRangeText('hi', 0, 5, 'select');
+    assert.equal(input.value, 'hi world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 2]);
+    input.setRangeText('!', undefined, undefined, 'end');
+    assert.equal(input.value, '! world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 1]);
+    input.setRangeText('ok', 0, 1, 'start');
+    assert.equal(input.value, 'ok world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 0]);
+    input.setSelectionRange(5, 8);
+    input.setRangeText('NEW', 0, 2, 'preserve');
+    assert.equal(input.value, 'NEW world');
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [6, 9]);
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    // Click on empty .chat-cbox focuses composer and places caret at end.
+    input.blur();
+    cbox.click();
+    assert.equal(doc.activeElement, input);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [input.value.length, input.value.length]);
+
+    // Selection set before focus is restored on focus().
+    const preFocusText = input.value;
+    input.blur();
+    input.setSelectionRange(1, 3);
+    input.focus();
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 3]);
+    assert.equal(w.getSelection().toString(), preFocusText.slice(1, 3));
+
+    // Native typing updates saved selection so blurring with selection moved outside preserves the caret.
+    input.textContent = 'hello';
+    const nativeRange = doc.createRange();
+    nativeRange.setStart(input.firstChild, 5);
+    nativeRange.setEnd(input.firstChild, 5);
+    const liveSel = w.getSelection();
+    liveSel.removeAllRanges();
+    liveSel.addRange(nativeRange);
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const outsideRange = doc.createRange();
+    outsideRange.setStart(cbox, 0);
+    outsideRange.setEnd(cbox, 0);
+    liveSel.removeAllRanges();
+    liveSel.addRange(outsideRange);
+    input.blur();
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [5, 5]);
+    input.setRangeText('!');
+    assert.equal(input.value, 'hello!');
+    input.value = 'NEW world';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    // D5: redraw (poll) while typing keeps text and caret in place.
+    input.focus();
+    input.setSelectionRange(3, 3);
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(input.value, 'NEW world');
+    assert.equal(doc.activeElement, input);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [3, 3]);
+
+    // Pasted image attaches even when text/html is also present on clipboardData.
+    const imgFile = new w.File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' });
+    const imgPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    imgPaste.clipboardData = {
+      files: [imgFile],
+      items: [],
+      getData: (t) => (t === 'text/html' ? '<img src="x">' : ''),
+    };
+    input.dispatchEvent(imgPaste);
+    await settle();
+    await settle();
+    assert.equal(imgPaste.defaultPrevented, true);
+    assert.equal(uploads.length, 1, 'pasted image must upload instead of pasting HTML');
+    assert.equal(input.value, 'NEW world', 'pasted image must not alter draft text');
+
+    // Editable-field helpers recognize contenteditable="plaintext-only" and exclude disabled contenteditable="false".
+    assert.equal(w.DASH_TERM_CHAT_MODE.isUserUpKey({ key: 'ArrowUp', target: input }), false);
+    assert.equal(w.DASH_TERM_CHAT_MODE.isUserDownKey({ key: 'ArrowDown', target: input }), false);
+    assert.equal(w.DASH_TERM_UI.isEditableOutsidePanes({ els: { paneHost: doc.getElementById('panes') } }, input), true);
+
+    // Disabled box (when session ends) cannot be edited or focused.
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ce"]').click();
+    input.disabled = true;
+    assert.equal(input.getAttribute('contenteditable'), 'false');
+    assert.equal(input.getAttribute('aria-disabled'), 'true');
+    assert.equal(input.getAttribute('tabindex'), null);
+    assert.notEqual(doc.activeElement, input);
+    input.focus();
+    assert.notEqual(doc.activeElement, input, 'disabled box must not accept focus');
+    w.DASH_FOCUS.focusQuiet(input);
+    assert.notEqual(doc.activeElement, input, 'disabled box must not accept focusQuiet');
+    assert.equal(w.DASH_TERM_UI.isEditableOutsidePanes({ els: { paneHost: doc.getElementById('panes') } }, input), false);
+    assert.equal(w.DASH_TERM_CHAT_MODE.isUserUpKey({ key: 'ArrowUp', target: input }), true);
   } finally {
     page.close();
   }

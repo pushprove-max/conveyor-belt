@@ -104,7 +104,8 @@
     if (!target || typeof target !== 'object') return false;
     const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
-    return Boolean(target.isContentEditable);
+    return Boolean(target.isContentEditable
+      || (typeof target.closest === 'function' && target.closest('[contenteditable]:not([contenteditable="false"])')));
   }
 
   function promptKeyAction(ev, { prompt, composerEmpty, composerInput, phoneLayout }) {
