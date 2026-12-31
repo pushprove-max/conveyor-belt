@@ -62,7 +62,7 @@
     if (mode === 'init') { W.optionsLoading = true; W.optionsError = null; }
     else { W.githubLoading = true; W.optionsError = null; d.render(); }
     const maybeRender = () => {
-      if (d.isWizardView() && (W.flow === 'create' || mode === 'github')) d.render();
+      if (d.isWizardView() && (W.flow === 'create' || mode === 'github' || W.step === 4)) d.render(); // 4: Review
     };
     d.apiCall('/api/projects/options', { headers: { Accept: 'application/json' } })
       .then((r) => {
@@ -89,6 +89,7 @@
   function applyOptions(d, mode, data) {
     const { W } = d;
     W.optionsError = null;
+    W.copiesHere = data.copiesHere;
     if (mode === 'init' || (!W.optionsLoaded && Array.isArray(data.starters))) {
       if (!Array.isArray(data.questions)) {
         W.optionsError = 'Project options did not include setup questions.';

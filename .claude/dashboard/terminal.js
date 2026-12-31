@@ -173,6 +173,7 @@
       body: JSON.stringify(body),
     });
     if (url === '/api/terms') invalidate();
+    if (url === '/api/terms' && result?.trustFault) showNotice(result.trustFault, result.id, true);
     return result;
   }
 

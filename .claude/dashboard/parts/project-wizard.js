@@ -515,7 +515,7 @@
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
       step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
-      createName: '', createFolder: '', createFolderTouched: false, folderBase: '', optionsLoaded: false,
+      createName: '', createFolder: '', createFolderTouched: false, folderBase: '', optionsLoaded: false, copiesHere: null,
       starterChoice: W.starters.length ? W.starters[0] : '', about: '', templateUrl: '',
       homeChoice: 'github', homeUrl: '', repoPublic: false, trackerHomeSynced: null, lastAutoRepo: '',
       inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
@@ -903,7 +903,7 @@
     foot.append(mkBtn('Back', 'btn-quiet', 'pw-back', 'Previous step', onBack, W.step === 0 || W.inspecting || W.starting));
     if (W.flow === 'create' && W.starterChoice === 'empty' && W.step >= 3 && !W.createOptions) return foot;
     if (W.step === 4) {
-      const sb = mkBtn('Set up project', 'btn-primary', 'pw-start', 'Start adding this project', () => runStart(sb), W.starting);
+      const sb = mkBtn('Set up project', 'btn-primary', 'pw-start', 'Start adding this project', () => runStart(sb), W.starting || ps.copyTrust(W).pending);
       sb.dataset.focus = 'pw:start';
       window.ACT_FEEDBACK?.apply?.(sb, 'pw:start');
       foot.append(sb);
@@ -990,7 +990,7 @@
       W, ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, machineData,
     });
     pr = window.DASH_APP.use('project-wizard-review').create({
-      W, ps, pc, hEl, textField, trackerForm, ensureTracker,
+      W, ps, pc, hEl, textField, fillText, trackerForm, ensureTracker,
     });
     const api = { redraw: refresh, reset: resetWizard, resetIfJob };
     window.DASH_APP.projectWizard = api;

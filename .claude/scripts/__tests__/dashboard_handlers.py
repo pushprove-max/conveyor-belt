@@ -64,7 +64,7 @@ os.environ.update(HOME=os.path.join(M, 'home'), XDG_CONFIG_HOME=os.path.join(M, 
                   CB_BROWSER_PROFILES_DIR=os.path.join(M, 'browser-profiles'),
                   PATH=BIN + os.pathsep + os.environ.get('PATH', ''))
 for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CONVEYOR_FOREMAN', 'CLAUDE_CODE_SESSION_ID',
-           'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_CONFIG', 'CONVEYOR_TERM_TMUX_BIN'):
+           'CLAUDE_CONFIG_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_CONFIG', 'CONVEYOR_TERM_TMUX_BIN'):
     os.environ.pop(_k, None)
 
 

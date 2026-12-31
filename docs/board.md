@@ -240,7 +240,9 @@ lane** or a configured **Research lane** is missing on this machine, a start of 
 machine's saved sign-in and asks no questions, so make sure this machine can clone the project. If the copy fails, the
 dialog shows the reason and leaves no checkout. If the folder already holds something else, the dialog shows its path
 and the Board does not change it. A project with no remote that this machine can reach shows "This project is only on
-the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text.
+the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text. Claude Code trusts the
+new copy without asking ([Add a project](setup.md#adding-a-project-from-the-board)). If the Board cannot save that
+trust, the terminal opens, a notice shows the reason, and Claude Code asks.
 
 For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
 and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active

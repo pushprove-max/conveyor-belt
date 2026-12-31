@@ -280,6 +280,25 @@ test('A copy that fails with the dialog closed shows its reason on the page', as
   }
 });
 
+// Bug it catches: Claude Code asked to trust the copy, and only the server's log had the reason.
+test('A start whose copy could not be trusted opens its terminal and shows the reason', async () => {
+  const trustFault = 'Claude Code will ask whether to trust this folder. Could not write its setting in /x: Is a directory';
+  const page = await boot({
+    models: () => jsonResp(READ),
+    start: () => jsonResp({ id: 's-1', kind: 'foreman', repo: 'shop', cli: 'claude', label: 'shop foreman', trustFault }, 201),
+  });
+  try {
+    page.open();
+    await settle();
+    page.el('new-submit').click();
+    await settle();
+    assert.equal(page.el('modal-new').hidden, true);
+    assert.ok(page.el('term-notice').textContent.includes(trustFault));
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches: an answer after a lock put the model list and the new session back on the locked page.
 test('Answers that come after a lock change nothing', async () => {
   const start = deferred();

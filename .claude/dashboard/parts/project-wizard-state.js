@@ -462,6 +462,17 @@
     return job && Array.isArray(job.steps) ? job.steps.find((s) => s && s.name === name) || null : null;
   }
 
+  // What Review says of the copy that the Board makes on its own machine, which Claude Code will trust. pending: the
+  // server has not said yet whether the Board makes one, and the user cannot confirm before that.
+  function copyTrust(W) {
+    const trust = "Claude Code will trust this project's folder on this machine. Its own settings and hooks can run commands.";
+    if (W.copiesHere === true) return { text: trust, pending: false };
+    if (W.copiesHere === false) return { text: '', pending: false };
+    if (W.optionsLoading || W.githubLoading) return { text: 'Checking whether the Board copies this project to its own machine…', pending: true };
+    const why = (W.optionsError || 'The Board server did not say').replace(/\.$/, '');
+    return { text: `Could not check whether the Board copies this project to its own machine: ${why}. If it does, ${trust}`, pending: false };
+  }
+
   // The state of the copy to the Board's machine. The server adds this step when the build host is another machine.
   function copyState(job) {
     return stepByName(job, 'board-copy')?.state || '';
@@ -599,6 +610,7 @@
     trackerSummary,
     heldCountOf,
     stepByName,
+    copyTrust,
     copyState,
     copyMissing,
     setupComplete,

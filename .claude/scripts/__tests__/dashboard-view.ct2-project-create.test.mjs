@@ -274,7 +274,9 @@ test('Copy locally loses Next and Set up project and shows an unrelated error wh
   assert.doesNotMatch(wiz(w).textContent, /options down/);
   act(wiz(w), 'pw-next').click();
   await settle();
-  assert.doesNotMatch(wiz(w).textContent, /options down/);
+  // On Review the failed read has one place: the notice that it is not known whether Claude Code will trust a copy.
+  assert.equal(wiz(w).textContent.split('options down').length, 2);
+  assert.match(wiz(w).textContent, /Could not check whether the Board copies this project to its own machine: options down\./);
   act(wiz(w), 'pw-start').click();
   await settle();
   const start = calls.find(c => c.url === '/api/projects/start');

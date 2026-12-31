@@ -29,6 +29,13 @@ class TerminalState(unittest.TestCase):
                                              screen=screen, now=161),
                          {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission'})
 
+    def test_claude_folder_trust_question_waits_for_an_answer(self):
+        # Bug: Claude Code 2.1.358 writes "enter to confirm" in lower case, so the rail said Working at this question.
+        screen = ('Trust this folder?\n/srv/shop\nFiles here can run code without asking. Learn more\n'
+                  '❯ No, exit\n  Yes, I trust this folder\nenter to confirm · esc to cancel')
+        self.assertEqual(ds.term_agent_state('foreman', '', '', '', 'claude', '100', screen=screen, now=103),
+                         {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'prompt'})
+
     def test_approved_claude_command_resumes_before_post_tool_hook(self):
         hook = ('foreman', 'waiting', 'permission', '100', 'claude')
         self.assertEqual(ds.term_agent_state(*hook, '100', now=103)['agentState'], 'waiting')

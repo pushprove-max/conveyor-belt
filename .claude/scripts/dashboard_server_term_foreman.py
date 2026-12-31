@@ -602,7 +602,8 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
         conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new, model=model, effort=effort, raw_agy=raw_agy,
     ))
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
-    extra_fields = {'cli': cli, 'mode': mode, 'group': info['group'], 'projects': info['projects']}
+    extra_fields = {'cli': cli, 'mode': mode, 'group': info['group'], 'projects': info['projects'],
+                    **_project_checkout.trust_fields(cli, info['cwd'])}
     if model:
         extra_options += (('@conveyor_model', model),)
         extra_fields['model'] = model

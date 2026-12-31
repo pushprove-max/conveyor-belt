@@ -1357,6 +1357,75 @@ test('Back to a finished job shows no state of the copy before a new read', asyn
   assert.ok(copyStep().textContent.includes(other));
 });
 
+// Bug caught: the reason that Claude Code still asks for trust was shown only on a failed step.
+test('a copy that is done shows why Claude Code will ask to trust it, with no Try again', async () => {
+  const reason = 'Claude Code will ask whether to trust this folder. Could not write its setting in /x/.claude.json: Permission denied';
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-trust',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-trust', state: 'done', name: 'demo', targetDir: '/repos/demo', registered: true,
+        steps: [{ name: 'doctor', state: 'done', lastLine: 'ok', reason: null }, { name: 'board-copy', state: 'done', lastLine: '', reason }],
+      }),
+    },
+  });
+  await settle(); await settle();
+  const step = wiz(w).querySelector('[data-step="board-copy"]');
+  assert.equal(step.dataset.state, 'done');
+  assert.equal(step.querySelector('.pw-job-reason').hidden, false);
+  assert.equal(step.querySelector('.pw-job-reason').textContent, reason);
+  assert.equal(act(step, 'pw-copy-retry'), null);
+});
+
+// Opens Review with GET /api/projects/options still out. Returns { w, answer }: answer(reply) ends that read.
+async function reviewBeforeOptions() {
+  let end;
+  const options = new Promise((resolve) => { end = resolve; });
+  const { w } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      'GET /api/projects/options': () => options,
+    },
+  });
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const owner = act(wiz(w), 'pw-q-owner');
+  owner.value = 'team-a';
+  owner.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.ok(act(wiz(w), 'pw-start'), 'Review is open');
+  const answer = async (reply) => { end(await reply); await settle(); await settle(); };
+  return { w, answer };
+}
+
+const TRUST = "Claude Code will trust this project's folder on this machine. Its own settings and hooks can run commands.";
+
+// Bug caught: the user confirmed Review with no word that Claude Code will trust the copy. Or Review promised it, and
+// let the user confirm, before the server said whether the Board makes a copy.
+for (const copiesHere of [true, false]) {
+  test(`Review waits for the server, then ${copiesHere ? 'says that Claude Code will trust the copy' : 'says nothing of a copy that the Board does not make'}`, async () => {
+    const { w, answer } = await reviewBeforeOptions();
+    assert.ok(!wiz(w).textContent.includes(TRUST));
+    assert.match(wiz(w).textContent, /Checking whether the Board copies this project/);
+    assert.equal(act(wiz(w), 'pw-start').disabled, true);
+    await answer(jsonRes(200, { starters: ['empty'], questions: [], copiesHere }));
+    assert.equal(wiz(w).textContent.includes(TRUST), copiesHere);
+    assert.doesNotMatch(wiz(w).textContent, /Checking whether the Board copies/);
+    assert.equal(act(wiz(w), 'pw-start').disabled, false);
+  });
+}
+
+// Bug caught: the read failed, and Review kept its promise of trust with no word of the failure.
+test('Review shows why it could not check for a copy, and what Claude Code does if there is one', async () => {
+  const { w, answer } = await reviewBeforeOptions();
+  await answer(jsonRes(502, { error: 'options down' }));
+  assert.ok(wiz(w).textContent.includes(
+    `Could not check whether the Board copies this project to its own machine: options down. If it does, ${TRUST}`));
+  assert.equal(act(wiz(w), 'pw-start').disabled, false);
+});
+
 // Bug caught (D4): inspected commands interpreted as HTML/backticks instead of plain text, approval checkbox defaulted on,
 // command list/checkbox shown with no commands, submitted start request omitted reviewed {commit, commands},
 // re-inspecting a changed commit kept old approval, or finish page hid "The project's own commands were not run.".
