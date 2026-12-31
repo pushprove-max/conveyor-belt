@@ -218,6 +218,43 @@ test('cliAccountsView and cliCards: normalize codex: prefixes, isolate Codex ema
   assert.deepEqual(maskedCards.map((c) => c.title), ['Codex limit (account 1)', 'Codex limit (account 2)']);
 });
 
+// Bug it catches: cliAccountsView() dropping ent.sig when merging /api/accounts/list inventory entries,
+// causing Codex usage readings to miss host accounts absent from guard.accounts and render a duplicate unmapped row.
+test('cliAccountsView: keeps inventory ent.sig so Codex usage matches accounts absent from guard.accounts', () => {
+  const health = {
+    host: { name: 'build-linux-01', local: false },
+    accounts: { list: [] },
+    limits: [],
+    limit: { codexAccounts: [
+      { account: 'default@example.com', sig: '1111222233334444', usedPct: 42, fiveHour: { usedPct: 18 }, resetsAt: '2026-12-31T18:00:00Z', readAt: '2026-12-30T12:00:00Z' },
+    ] },
+    records: [],
+  };
+  const inv = {
+    claude: [],
+    codex: [
+      { name: 'default', isDefault: true, home: '~/.codex', hasCredentials: true, sig: '1111222233334444', state: null },
+      { name: 'second', isDefault: false, home: '~/.codex-second', hasCredentials: true, sig: '5555666677778888', state: null },
+    ],
+    antigravity: [],
+    opencode: [],
+  };
+  const view = snap.cliAccountsView(health, [], inv, { isAdmin: true });
+  const cxRows = view.groups[1].rows;
+  assert.deepEqual(cxRows.map((r) => r.name), ['default', 'second']);
+  assert.equal(cxRows[0].sig, '1111222233334444');
+  assert.equal(cxRows[0].weeklyPct, 42);
+  assert.equal(cxRows[0].fiveHourPct, 18);
+  assert.equal(cxRows[0].resetsAt, '2026-12-31T18:00:00Z');
+  assert.equal(cxRows[0].email, 'default@example.com');
+  assert.equal(cxRows[0].unmapped, false);
+  assert.equal(cxRows[1].sig, '5555666677778888');
+  assert.equal(cxRows[1].weeklyPct, null);
+  assert.equal(cxRows[1].fiveHourPct, null);
+  assert.equal(cxRows[1].email, null);
+  assert.equal(cxRows[1].unmapped, false);
+});
+
 // Bug it catches: mixed login + limit pool failing to compute earliest recovery or claiming wrong running CLIs.
 test('poolAlerts and removeConflictView: computes earliest recovery across mixed states and formats conflict projects', () => {
   const later = Date.UTC(2026, 11, 30, 20, 0, 0) / 1000;

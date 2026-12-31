@@ -327,6 +327,7 @@
         if (!ent || typeof ent.name !== 'string') continue;
         upsert(ent.name, {
           dir: ent.configDir || ent.home || null,
+          sig: typeof ent.sig === 'string' && ent.sig ? ent.sig : null,
           hasCreds: typeof ent.hasCredentials === 'boolean' ? ent.hasCredentials : undefined,
           state: ent.state || null,
         });
