@@ -43,15 +43,16 @@ t_h19nowclosedfar() {
 
 # Bug it catches: `control now 5` (an issue) ran with TACARDS unset, as commands/control.sh loaded lib/testaction.sh
 # only for `now <card id>`, so every card id of now counted toward NOWMAX, a shut card's (no entry names it) too, and
-# the ask was refused. Here now holds three card ids, one shut: #5 joins now and the shut id leaves it.
+# the ask was refused. Here now is full (10): two card ids, a shut card id and
+# seven issues. #5 joins now and the shut id leaves it.
 t_h19nowshut() {
-  setup "$(jq -cs . <(issue 5 2026-01-01 P2))"
+  setup "$(jq -cs . <(for n in 5 11 12 13 14 15 16 17; do issue "$n" 2026-01-01 P2; done))"
   mkdir -p "$ST/testactions"
   jq -cn '{cards: [{id: "c20261201T000001-t-0", card: null, held: true, title: "a", body: "", time: "2026-12-01T00:00:01Z", labels: []},
     {id: "c20261201T000002-t-0", card: null, held: true, title: "b", body: "", time: "2026-12-01T00:00:02Z", labels: []}]}' > "$ST/testactions/cards.json"
-  ctlset '.now = ["c20261201T000001-t-0", "c20261201T000002-t-0", "c20261201T000003-t-0"]'
-  local out; out=$(loop control now 5 2>&1) || fail "control now 5, with one of now's three card ids shut, was refused: $out"
-  [ "$(jq -c '.now | map(tostring) | sort' "$ST/control.json")" = '["5","c20261201T000001-t-0","c20261201T000002-t-0"]' ] \
+  ctlset '.now = ["c20261201T000001-t-0", "c20261201T000002-t-0", "c20261201T000003-t-0", 11, 12, 13, 14, 15, 16, 17]'
+  local out; out=$(loop control now 5 2>&1) || fail "control now 5, with now full and one of its card ids shut, was refused: $out"
+  [ "$(jq -c '.now | map(tostring) | sort' "$ST/control.json")" = '["11","12","13","14","15","16","17","5","c20261201T000001-t-0","c20261201T000002-t-0"]' ] \
     || fail "control now 5 did not put #5 in now in place of the shut card id: $(cat "$ST/control.json")"
 }
 

@@ -67,16 +67,16 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. If no free lane can take a waiting card and no card can start, the loop skips
   the pick. When all slots are full, the `now` card takes a slot beyond the cap, and the
-  Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
-  most 3 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
+  Board shows "beyond the cap: control now" on it. At most 10 issues are in `now`, and at
+  most 10 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
   removes it if an open issue list read after the latest `control now` omits it but includes a higher issue number.
-  This check runs even when all 3 extra slots are full. A paused loop or project, and the daily dollar limit,
+  This check runs even when all 10 extra slots are full. A paused loop or project, and the daily dollar limit,
   still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
   your yes.
-  It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
+  It also refuses an eleventh open issue while 10 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
@@ -86,7 +86,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
 - `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name
   the card as `control release <card id>` does. It releases a held card, adds the card id to `now` and wakes the loop.
   The next pick starts the card before the pinned cards and the queue order, beyond the cap when all slots are full. A
-  card id takes one of the 3 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
+  card id takes one of the 10 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
   leaves the queue. `control now` refuses a card id that names no waiting card, a card already picked (running or
   ended), a card that waits on an open issue or on a card in its `Depends on:` lines, and a card that a rule keeps out.
   A refusal changes nothing. The message names the dependencies that still hold the card. For a review follow-up,

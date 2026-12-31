@@ -114,7 +114,7 @@ LANEKINDS='["issue","followup","test","red","release","hand","heal"]'
 LANESMAX=100
 # The most issues the record's now list keeps (`control now`, nowrefuse()), and so the most cards of it that run beyond
 # the cap at once (nowroom()).
-NOWMAX=3
+NOWMAX=10
 # Include the applied preset and its Undo values so neither can restore a retired pick.
 PICKOLD='def oldpick: .rules? | objects | .pick | select(. == "shadow");
   def oldpicks: (., .preset?.set?, .preset?.was?, .preset?.was?.preset?.set?) | oldpick;'

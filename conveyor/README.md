@@ -291,15 +291,15 @@ picked, as a split part changes the same files. A part that is blocked, closed, 
 follow-up of an issue with no split part is picked as before. The Board's queue shows such a wait as for a
 `Depends on: <card id>` line: the follow-up waits for the card ids of those parts.
 
-`conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
+`conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 10 issues at
 most). It releases the issue as `control release` does and wakes the loop. At the loop's next check, after a card that
 a card on the belt waits on and a main-red fix card that a free lane starts, the pick takes a ready issue of `now`. It goes ahead of the order
 list and the queue, with no lane. When no slot under the cap is free, the card takes a slot
-beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
+beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 10 cards
 of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
 The loop also removes it if a list of open issues read after the latest `control now` for that issue
 omits it but includes a higher issue number.
-The loop checks this even when all three extra slots are full. If you run `control now` for the issue while the
+The loop checks this even when all 10 extra slots are full. If you run `control now` for the issue while the
 loop reads the list, the issue stays in `now` until the next check or pick.
 When `control now` adds an issue during a pick, the loop checks the list again before it waits.
 If the issue list lacks that issue, the loop can still start another ready card.
@@ -308,7 +308,7 @@ changes nothing, when the issue is the umbrella of a split or when the queue wou
 queue reads it as it reads every issue: closed, the parent of GitHub sub-issues, a card in the card records or the
 ended list, a label or a rule that keeps it out (a `Depends on:` line that is not a list of issues in the form #N
 too), an open issue in its `Depends on:` lines (the message names each one), or a visible change that waits for the
-owner's yes. The message says which. It also refuses a fourth open issue while 3 open issues are in `now`. When it
+owner's yes. The message says which. It also refuses an eleventh open issue while 10 open issues are in `now`. When it
 adds an issue, it removes the closed issues from `now`. The Board's **Start now**, on a card of Held or Queue, sends
 `control now` for the issue on its second click. It is not on the umbrella of a split, or on an issue that waits on an
 open issue and that `control force` did not send past it. The Board shows a refusal's message, and says when Pause all

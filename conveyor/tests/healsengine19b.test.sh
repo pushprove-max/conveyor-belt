@@ -39,7 +39,7 @@ t_h19bnowshare() {
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
   # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'cd "$R" || exit 8; sample() { :; }; reading() { :; }
+  fx_in 'NOWMAX=3; cd "$R" || exit 8; sample() { :; }; reading() { :; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     NOFAR=1 asked >/dev/null || exit 1
@@ -66,7 +66,7 @@ t_h19bnowdeadline() {
   # shellcheck disable=SC2016 # expanded by the gh stub
   echo 'echo list >> "$STUB/listed"' > "$STUB/list-cmd"
   # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'cd "$R" || exit 8; cp "$STUB/issues.json" "$ISSUES" && touch -t 202001010000 "$ISSUES"; reading() { :; }
+  fx_in 'NOWMAX=3; cd "$R" || exit 8; cp "$STUB/issues.json" "$ISSUES" && touch -t 202001010000 "$ISSUES"; reading() { :; }
     eval "real_$(declare -f nowclosed)"; nowclosed() { real_nowclosed "$@"; [ ! -e "$STUB/far-viewed" ] || echo "fg-far=yes"; SECONDS=$((SECONDS + SAMPLE)); }
     eval "real_$(declare -f sample)"; sample() { real_sample "$@"; ev_signal sampled; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
@@ -99,7 +99,7 @@ t_umbrellanowshare() {
   # shellcheck disable=SC2016 # expanded by the gh stub
   echo 'echo list >> "$STUB/listed"' > "$STUB/list-cmd"
   # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES" && touch -t 202001010000 "$ISSUES"; reading() { :; }
+  fx_in 'NOWMAX=3; cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES" && touch -t 202001010000 "$ISSUES"; reading() { :; }
     eval "real_$(declare -f sample)"; sample() { real_sample "$@"; ev_signal sampled; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) ktried=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -223,7 +223,7 @@ t_h19bnowfresh() {
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
   # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'cd "$R" || exit 8; asked > /dev/null && rm -f "$STUB/far-viewed"; reading() { :; }
+  fx_in 'NOWMAX=3; cd "$R" || exit 8; asked > /dev/null && rm -f "$STUB/far-viewed"; reading() { :; }
     eval "real_$(declare -f sample)"; sample() { real_sample "$@"; ev_signal sampled; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) ktried=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
