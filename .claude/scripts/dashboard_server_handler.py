@@ -21,6 +21,7 @@ from typing import ClassVar
 import dashboard_server_accounts as _accounts
 import dashboard_server_answer as _answer
 import dashboard_server_auth as _auth
+import dashboard_server_automations as _automations
 import dashboard_server_base as _base
 import dashboard_server_clis as _clis
 import dashboard_server_control as _control
@@ -358,6 +359,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.update_get(path)
         if path == '/api/clis':
             return self.clis_get()
+        if path == '/api/automations' or path.startswith('/api/automations/'):
+            return _automations.handle_get(self, path)
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_get(self, path)
         if path.startswith('/api/tracker/'):
@@ -746,6 +749,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/automations' or path.startswith('/api/automations/'):
+            return _automations.handle_delete(self, path)
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_delete(self, path)
         return super().do_DELETE()
@@ -764,6 +769,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return routes[path]()
         if path == '/machine':
             return self.control(machine=True)
+        if path == '/api/automations' or path.startswith('/api/automations/'):
+            return _automations.handle_post(self, path)
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_post(self, path)
         if path in ('/me', '/users'):
