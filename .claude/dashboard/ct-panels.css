@@ -736,6 +736,8 @@ strong.text-pill { font-weight: 700; }
 .metrics-table td.r, .metrics-table th.r { text-align: right; }
 .metrics-table .swatch { display: inline-block; margin-right: var(--sp-1); }
 .metrics-quality tbody th { width: auto; }
+/* Last 7 days, side by side (Metrics): keep the last heading to two lines inside .metrics-scroll. */
+.metrics-compare thead th:last-child { min-width: 14em; }
 /* Reviewers (Metrics): a row a reviewer model on a desktop or a tablet, the kinds column wrapping; on a phone each
    reviewer is a block: its name, its figures three to a line, each under its label, then its kinds. The Tests table's
    files (.tests-files .tests-table) are blocks on a phone by the same rules: the checkbox and the name, the figures,

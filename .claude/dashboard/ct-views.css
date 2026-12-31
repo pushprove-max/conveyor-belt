@@ -1090,6 +1090,9 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
   @container panel-col (min-width: 720px) {
     & .card-costs > table.per-card { display: table; }
   }
+  @container panel-col (max-width: 700px) {
+    & .metrics-reviewers caption.group-title { display: block; }
+  }
   & .metrics-table tbody tr:hover { background: var(--surface-2); }
   & .metrics-tabs { gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; width: fit-content; max-width: 100%; }
   & .metrics-tab { min-height: 28px; border: 0; border-radius: 6px; }
@@ -1387,7 +1390,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
     & .cli-versions tbody tr, & .cost-summary, & .replay-results, & .landed-after { grid-template-columns: minmax(0, 1fr); }
     & .tuning-prompt { margin: 0; }
     & .metrics-table:not(.cli-versions) :is(th, td) { padding: 6px 5px; }
-    & .metrics-reviewers tbody { display: block; }
+    & .metrics-reviewers tbody, & .metrics-reviewers caption.group-title { display: block; }
   }
 }
 @media (max-width: 680px) {
