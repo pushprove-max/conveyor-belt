@@ -351,14 +351,14 @@ t_multicliagyoc() {
   jq -e '.properties.pick.properties | (.builder, .reviewer, .judge) | .additionalProperties.properties | (.min, .max) | .enum | index("default") != null' \
     "$SRC/schema/pack.schema.json" >/dev/null \
     || fail "pack.schema.json pick effort enums missing default"
-  python3 - "$SRC/../.claude/scripts/dashboard_server_base.py" <<'PY' || fail "dashboard_server_base.py EFFORTS missing default"
-import ast, pathlib, sys
-tree = ast.parse(pathlib.Path(sys.argv[1]).read_text())
-for node in tree.body:
-    if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == 'EFFORTS' for t in node.targets):
-        assert 'default' in ast.literal_eval(node.value.args[0]), ast.dump(node.value)
-        sys.exit(0)
-raise AssertionError('EFFORTS not found')
+  "$BOARDPY" -c 'import pyotp, segno, cryptography' 2> /dev/null || fail "the Board's virtualenv $BOARDPY lacks its packages: run conveyor.sh setup"
+  # Bug it catches: control_ok() rejecting OpenCode models with default effort (or accepting an unknown effort).
+  "$BOARDPY" -I - "$SRC" <<'PY' || fail "dashboard_server_control.control_ok() rejected OpenCode default effort"
+import sys
+sys.path.insert(0, sys.argv[1] + '/../.claude/scripts')
+import dashboard_server as ds
+assert ds._control.control_ok({'repo': 'r', 'action': 'model', 'args': ['opencode', 'ollama/qwen3:8b', 'default']}) is True
+assert ds._control.control_ok({'repo': 'r', 'action': 'model', 'args': ['opencode', 'ollama/qwen3:8b', 'bogus']}) is False
 PY
   fx_in ". \"$SRC/lib/paths.sh\" && ocmodel opencode:ollama/qwen3:8b default; ocmodel opencode:ollama/qwen3:8b high"
   [ "$RC" = 0 ] && [ "$(sed -n '1p' "$T/$CASE/run.out")" = "ollama/qwen3:8b" ] && [ "$(sed -n '2p' "$T/$CASE/run.out")" = "ollama/qwen3:8b#high" ] \
@@ -470,20 +470,26 @@ with tempfile.TemporaryDirectory() as td:
         assert sk.get('about') == bad_pid, f'expected about={bad_pid}: {sk}'
 
     # E1: partition_batches() must account for expectedPairs in hdr_len and empty_hdr so max_bytes is never exceeded.
+    # Solve the exact maxBytes fixed point without expectedPairs so digit width matches what partition_batches() serializes.
     cand = json.loads(open(dp).read())['candidates'][0]
-    base = {'sha': sha, 'candidateGroupsTotal': 1, 'handledGroups': 0,
-            'truncated': False, 'truncationReason': None, 'limits': {'maxGroups': 10, 'maxBytes': 0}}
     item_len = len(json.dumps(cand, separators=(',', ':'), sort_keys=True).encode('utf-8'))
-    hdr_no_ep = len(ac._serialize({**base, 'batch': 1, 'includedGroups': 1, 'candidates': []}).encode('utf-8'))
+    def limit_without_ep(total, included, extra=0):
+        mb = 0
+        while True:
+            b = {'sha': sha, 'candidateGroupsTotal': total, 'handledGroups': 0,
+                 'truncated': False, 'truncationReason': None, 'limits': {'maxGroups': 10, 'maxBytes': mb}}
+            n = len(ac._serialize({**b, 'batch': 1, 'includedGroups': included, 'candidates': []}).encode('utf-8')) + extra
+            if n == mb:
+                return n
+            mb = n
     bdir = os.path.join(td, 'batches')
-    m = json.loads(ac.partition_batches({'sha': sha}, [cand], 1, 0, 10, hdr_no_ep + item_len, 4, bdir))
+    m = json.loads(ac.partition_batches({'sha': sha}, [cand], 1, 0, 10, limit_without_ep(1, 1, item_len), 4, bdir))
     assert m['batchCount'] == 0 and m['truncationReason'] == 'max_bytes', m
-    empty_no_ep = len(ac._serialize({**base, 'batch': 1, 'includedGroups': 0, 'candidates': []}).encode('utf-8'))
     try:
-        ac.partition_batches({'sha': sha}, [], 0, 0, 10, empty_no_ep, 4, os.path.join(td, 'batches2'))
+        ac.partition_batches({'sha': sha}, [], 0, 0, 10, limit_without_ep(0, 0), 4, os.path.join(td, 'batches2'))
         raise AssertionError('expected ValueError for header exceeding max_bytes with expectedPairs')
-    except ValueError:
-        pass
+    except ValueError as e:
+        assert 'max-bytes' in str(e), e
 PY
 
   # E7: ca_parse() must privacy-check custom AuditSpec.text_fields keys reported via .textKeys.
