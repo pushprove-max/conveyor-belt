@@ -92,9 +92,9 @@
     ['account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', 'models', 'account'], ['reviewAccount', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', 'models', 'account'],
     ['judgeSkipP01', 'Skip P0/P1', 'Keep all findings when a review has a P0 or P1.', 'models', ON],
     ['judgeOn', 'Judge', 'A judge checks review findings.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'], ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
-    ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
-    ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON], ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
-    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]], ['fixSession', null, null, 'models', [['resume', 'Resume'], ['fresh', 'Fresh']]],
+    ['testissues', 'Tests page actions file an issue', () => `A Tests page action files ${window.DASH_TRACKER.aIssue(S.d?.repo)} for its card.`, 'automation', ON], ['foremanissues', 'Foreman orders file an issue', () => `A Foreman order files ${window.DASH_TRACKER.aIssue(S.d?.repo)} for its card.`, 'automation', ON],
+    ['followupissues', 'Review follow-ups file an issue', () => `A review follow-up files ${window.DASH_TRACKER.aIssue(S.d?.repo)} for its card.`, 'automation', ON], ['releaseissues', 'Release fix cards file an issue', () => `A release fix card files ${window.DASH_TRACKER.aIssue(S.d?.repo)} for its card.`, 'automation', ON],
+    ['splitissues', 'Split parts file an issue', () => `A split part files ${window.DASH_TRACKER.aIssue(S.d?.repo)} for its card.`, 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]], ['fixSession', null, null, 'models', [['resume', 'Resume'], ['fresh', 'Fresh']]],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
   // The Rules panel's rows (their data-rule) and the preset rules each shows: {row: [key]}, made from the Rules tab's
@@ -136,7 +136,7 @@
   // A value in words, as its row's choice says it; a value no choice names, in the words of its rule (SAID).
   const usd = (v) => (v === 0 ? 'Off' : `$${v}`);
   // The name of a value of a list of [value, name] (a lane's kind), else the value.
-  const nameIn = (all, x) => { const y = list(all).find(([k]) => k === x); return y ? y[1] : String(x); };
+  const nameIn = (all, x) => { if (all === LANE_KINDS && x === 'issue') return window.DASH_APP.text.cap(window.DASH_TRACKER.issuePhrase(S.d?.repo, null, true)); const y = list(all).find(([k]) => k === x); return y ? y[1] : String(x); };
   // The lanes as the Rules tab names them: Card 1 is the first lane, a lane with no kinds is open.
   const lanesSaid = (v) => { const ls = list(v).map((l) => list(l));
     return ls.every((l) => !l.length) ? 'All open' : ls.map((l, i) => `Card ${i + 1}: ${l.length ? l.map((x) => nameIn(LANE_KINDS, x)).join(', ') : 'open'}`).join('; '); };
@@ -797,7 +797,7 @@
     },
   };
   function editRow(k) {
-    const h = S.ctx.h, e = P.edit, [, name, what, , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), box = h('div', 'rules-ctl');
+    const h = S.ctx.h, e = P.edit, [, name, rawWhat, , kind] = RULE.get(k), what = typeof rawWhat === 'function' ? rawWhat() : rawWhat, inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), box = h('div', 'rules-ctl');
     r.dataset.rule = k;
     // A batch rule's words name the Batch card size in force: the draft's when it is in the preset, else the project's.
     const said = typeof what === 'function' ? what(SH.batchSize({ batchsize: e.on.has('batchsize') ? e.set.batchsize : at(ctlNow(), 'batchsize') })) : what;

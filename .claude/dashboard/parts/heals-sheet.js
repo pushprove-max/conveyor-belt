@@ -547,12 +547,13 @@
   // filing that answered. Some: the sheet keeps the others. None left: not known whether a GitHub issue was made. No such list: not known.
   // An entry still on the list can be one whose GitHub issue the build machine made before it stopped, not yet marked
   // (healsbatchone(), conveyor/lib/heals.sh): the note says to look for that issue (lookFirst) both when none left
-  // and when some did, so the note does not say that those were not filed.
-  const lookFirst = (of, obj) => ` It can still have made a GitHub issue for ${of} before it stopped: look for that issue on GitHub before you file ${obj}again.`;
-  function partialJudgeNote(m, filedLen, k, other, cards, wavePrefix, unsent) {
+  // and when some did, so the note does not say that those were not filed. It sends the owner to GitHub for every
+  // project: healsbatchone() files with gh, whatever the project's issue tracker.
+  const lookFirst = (of, obj, repo) => ` It can still have made ${window.DASH_TRACKER.typeOf(repo) === 'github' ? 'a GitHub issue' : 'an issue'} for ${of} before it stopped: look for that issue on GitHub before you file ${obj}again.`;
+  function partialJudgeNote(m, filedLen, k, other, cards, wavePrefix, unsent, repo) {
     const inCards = filedLen ? ` The filed ones are in ${cards}.` : '';
     const left = other ? ` ${plural(other, 'other entry', 'other entries')} left the list, but no batch card holds ${other === 1 ? 'it' : 'them'}.` : '';
-    const look = k ? lookFirst(k === 1 ? 'the entry still on the list' : 'the entries still on the list', k === 1 ? 'it ' : 'them ') : '';
+    const look = k ? lookFirst(k === 1 ? 'the entry still on the list' : 'the entries still on the list', k === 1 ? 'it ' : 'them ', repo) : '';
     return `${wavePrefix}${filedLen} of ${m} entries were filed; ${k} ${k === 1 ? 'is' : 'are'} still on the list.${inCards}${left} The build machine did not answer, so the list was read again.${look}${unsent}`;
   }
   function judgeList(v, x, say, wavePrefix = '') {
@@ -561,7 +562,7 @@
     if (now === null) { say(`${wavePrefix}${NOT_KNOWN}`); ctx.redraw(); return; }
     const j = judgeFiling(v.kept.map((r) => r.e.id), now), gone = v.kept.filter((r) => j.gone.includes(r.e.id)), filed = j.filed, k = j.still;
     const unsent = v.laterCount > 0 ? ` ${plural(v.laterCount, 'remaining entry was', 'remaining entries were')} not sent yet.` : '';
-    if (!gone.length) { say(`${wavePrefix ? `${wavePrefix}the` : 'The'} build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list.${lookFirst(m === 1 ? 'it' : 'them', '')}${unsent}`); ctx.redraw(); return; }
+    if (!gone.length) { say(`${wavePrefix ? `${wavePrefix}the` : 'The'} build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list.${lookFirst(m === 1 ? 'it' : 'them', '', sh.repo)}${unsent}`); ctx.redraw(); return; }
     const cards = plural(j.cards, 'card', 'cards'), goneKeys = gone.map((r) => r.key);
     gone.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); sh.keep.delete(r.key); });
     if (typeof onFiled === 'function') onFiled(sh.list, goneKeys);
@@ -571,7 +572,7 @@
       sh.fbKept = keptOf(sheetModel(S.m));
       const mergedRefs = { ...(v.allRefs || {}) };
       filed.forEach((id) => { const raw = now.held.get(id); mergedRefs[id] = { ref: typeof raw === 'number' || /^[1-9][0-9]*$/.test(String(raw)) ? `#${raw}` : String(raw) }; });
-      say(partialJudgeNote(m, filed.length, k, gone.length - filed.length, cards, wavePrefix, unsent), mergedRefs);
+      say(partialJudgeNote(m, filed.length, k, gone.length - filed.length, cards, wavePrefix, unsent, sh.repo), mergedRefs);
       remember(sh); ctx.redraw(); return;
     }
     const confirmed = `the build machine did not answer, but the list was read again: the ${plural(m, 'kept entry', 'kept entries')} left it, filed in ${cards}.`;

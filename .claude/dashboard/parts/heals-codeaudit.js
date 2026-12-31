@@ -883,7 +883,7 @@
     }
     const trunc = truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
-    const repoBadge = inst.cfg.repoBadgeEl?.(inst, data);
+    const repoBadge = inst.cfg.repoBadgeEl?.(inst, data, x);
     if (repoBadge) {
       const tabsRow = h('div', 'sh-audit-tabs-row');
       tabsRow.append(tabs, repoBadge);

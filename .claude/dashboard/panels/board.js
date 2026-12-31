@@ -190,7 +190,7 @@
         k < seq.length - 1 ? pmk('Move down', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
         pmk('Unpin', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
       const head = h('div', 'row-main bcard-top bcard-top-wrap');
-      head.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'));
+      head.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', `Pinned card with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}`));
       li.append(head, acts);
       return [id, li];
     }));
@@ -778,7 +778,7 @@
       const col = el.querySelector(`.board-col[data-col="${k}"]`), note = col.querySelector('.warn-note');
       const got = shape(k, raw[k]); col.hidden = !colShown(k, got);
       note.hidden = got !== null;
-      S.ctx.setText(note, got === null ? (S.d.issuesError || 'GitHub did not list the open issues.') : '');
+      S.ctx.setText(note, got === null ? (window.DASH_TRACKER.engineSaid(S.d.issuesError, S.d.repo) || `${window.DASH_TRACKER.trackerSubject(S.d?.repo)} did not list the open issues.`) : '');
       // A column shows its first PAGE cards, then "Show PAGE more" and "Show all (N)";
       // its count is every card, "N of M" when the filter hides some.
       // The Show more drawn before is kept, with its buttons, and shows this draw's cards (ctx.more).

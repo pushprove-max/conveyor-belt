@@ -80,13 +80,13 @@
   // the steps it drew, in order; null when t is not a six-step track. testSkip: the card's project skips the Test step
   // (the snapshot's testSkip, which the panels carry on each card): only true leaves the Test step out (five steps),
   // but a Test step that failed or is in work stays, so the step a card stopped in is never hidden; false, null or
-  // missing (an older engine) draws all six.
-  function track(ol, t, testSkip, throughLand = false) {
+  // missing (an older engine) draws all six. repo: the card's project, whose issue tracker a failed close names.
+  function track(ol, t, testSkip, throughLand, repo) {
     const six = sixOf(t);
     if (!six) { ol.replaceChildren(); return null; }
-    return drawTrack(ol, six, testSkip, throughLand);
+    return drawTrack(ol, six, testSkip, throughLand, repo);
   }
-  function drawTrack(ol, six, testSkip, throughLand) {
+  function drawTrack(ol, six, testSkip, throughLand, repo) {
     const steps = throughLand ? six.steps.slice(0, 5) : six.steps;
     const shown = steps.map((s, i) => ({ s, i })).filter((x) => !(testSkip === true && x.i === 3 && x.s.state !== 'failed' && x.s.state !== 'now'));
     list(ol, shown, (x) => x.i, () => {
@@ -110,7 +110,7 @@
       const tk = JSON.stringify([s.state, s.ready, s.state === 'now' ? six.since : null, testTime(s), s.sec, form()]);
       if (time.key !== tk) { time.key = tk; const tm = stepTime(s, six); time.replaceChildren(...(tm ? [tm] : [])); }
       const extra = x.i === 5 && num(s.followups) && s.followups > 0 ? `, ${s.followups} follow-up${s.followups === 1 ? '' : 's'} filed` : '';
-      const why = s.state === 'failed' && x.i === 5 && six.reason ? `: ${six.reason}` : '';
+      const why = s.state === 'failed' && x.i === 5 && six.reason ? `: ${window.DASH_TRACKER.engineSaid(six.reason, repo)}` : '';
       const said = `${label}: ${STEP_WORD[s.state]}${s.state === 'done' && testTime(s) ? `, ${testTime(s)}` : s.state === 'done' && num(s.sec) ? `, took ${took(s.sec)}` : ''}${why}${extra}`;
       setAttr(li, 'aria-label', said);
       tip(li, said);

@@ -32,10 +32,10 @@
     return wrap;
   }
 
-  function repoBadgeEl(inst, data) {
+  function repoBadgeEl(inst, data, x) {
     if (data?.repoVisibility !== 'public') return null;
     const { h } = inst.deps;
-    return h('span', 'chip chip-purple', 'Public repo · files local cards (no public GitHub issue)');
+    return h('span', 'chip chip-purple', `Public repo · files local cards (no public ${window.DASH_TRACKER.issuePhrase(x?.repo)})`);
   }
 
   const cfg = {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provider metadata, pack serialization, Jira deployment/JQL helpers, and preview panels for Rules -> Issue tracker.
-window.DASH_APP.part('rules-tracker-pack', () => {
+// Provider metadata, shared tracker display-name helpers (window.DASH_TRACKER), pack serialization, Jira helpers, and preview panels.
+(() => {
   'use strict';
 
   const PROVIDERS = [
@@ -101,6 +101,100 @@ window.DASH_APP.part('rules-tracker-pack', () => {
       ],
     },
   ];
+
+  // Single source of tracker display names across the Board, derived directly from PROVIDERS.
+  const PROVIDER_NAMES = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.name]));
+  const ownName = (t) => (typeof t === 'string' && Object.prototype.hasOwnProperty.call(PROVIDER_NAMES, t) ? t : null);
+  const healthRecords = () => window.DASH_LOCAL_ISSUES.healthRecords();
+
+  function typeOf(repo, records) {
+    if (typeof repo !== 'string' || !repo) return null;
+    const list = Array.isArray(records) ? records : healthRecords();
+    const rec = list.find((r) => r && r.repo === repo);
+    if (!rec) return null;
+    return ownName(rec.trackerType) || ownName(rec.trackerHealth && rec.trackerHealth.type);
+  }
+
+  function resolveType(repos, records) {
+    const list = Array.isArray(records) ? records : healthRecords();
+    if (!Array.isArray(repos)) return typeOf(repos, list);
+    if (!repos.length) return null;
+    let shared = null;
+    for (const r of repos) {
+      const t = typeOf(r, list);
+      if (!t) return null;
+      if (shared === null) shared = t;
+      else if (shared !== t) return null;
+    }
+    return shared;
+  }
+
+  function nameOf(repos, records) {
+    const t = resolveType(repos, records);
+    return t ? PROVIDER_NAMES[t] : null;
+  }
+
+  function issueWord(repos, records) {
+    const t = resolveType(repos, records);
+    if (!t) return null;
+    return t === 'local' ? 'local' : PROVIDER_NAMES[t];
+  }
+
+  function issuePhrase(repos, records, plural) {
+    const w = issueWord(repos, records);
+    const noun = plural ? 'issues' : 'issue';
+    return w ? `${w} ${noun}` : noun;
+  }
+
+  function aIssue(repos, records) {
+    const p = issuePhrase(repos, records, false);
+    return `${/^[aeiou]/i.test(p) ? 'an' : 'a'} ${p}`;
+  }
+
+  function onTracker(repos, records) {
+    const t = resolveType(repos, records);
+    if (!t) return '';
+    return t === 'local' ? 'locally' : `on ${PROVIDER_NAMES[t]}`;
+  }
+
+  function trackerSubject(repos, records) {
+    const n = nameOf(repos, records);
+    return n || 'The issue tracker';
+  }
+
+  // A sentence of the snapshot about the project's issue tracker, which it always calls GitHub, with the tracker's own
+  // name: issuesError (conveyor/pylib/snapshot/panels_views.py), and a track's label and reason (track.py AFTER,
+  // whyof()). Any other text, and none, comes back as it is.
+  function engineSaid(text, repos) {
+    if (typeof text !== 'string') return text;
+    const n = nameOf(repos);
+    return text.replace(/^GitHub(?= did not (?:close the issue|list the open issues)\b)/, n || 'The issue tracker')
+      .replace(/^waiting for GitHub(?= to close the issue$)/, `waiting for ${n || 'the issue tracker'}`);
+  }
+
+  function trackerLabel(repos, records) {
+    const t = resolveType(repos, records);
+    if (!t) return 'Issue';
+    return t === 'local' ? 'Local issue' : PROVIDER_NAMES[t];
+  }
+
+  const TRACKER_API = {
+    PROVIDER_NAMES,
+    knownType: ownName,
+    typeOf,
+    resolveType,
+    nameOf,
+    issueWord,
+    issuePhrase,
+    aIssue,
+    onTracker,
+    trackerSubject,
+    trackerLabel,
+    engineSaid,
+  };
+  if (typeof window !== 'undefined') window.DASH_TRACKER = TRACKER_API;
+
+  window.DASH_APP.part('rules-tracker-pack', () => {
 
   const ADO_PRESETS = {
     Agile: { open: 'New, Active', closed: 'Closed', notPlanned: 'Removed' },
@@ -430,5 +524,7 @@ window.DASH_APP.part('rules-tracker-pack', () => {
     toPackTracker,
     renderCapabilities,
     renderPreview,
+    ...TRACKER_API,
   };
-});
+  });
+})();

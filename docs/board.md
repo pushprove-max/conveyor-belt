@@ -2816,7 +2816,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
-- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project. It reports whether
+- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project, or `Issue tracker`
+  when the snapshot does not name a known tracker. It reports whether
   the build machine is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time
   reported by the tracker. Status chips are **Reachable**, **Offline** (for Local Markdown), **Not signed in**,
   **Not reached**, and **Rate limited**. Click **Configure** to open **Rules → Issue tracker** for that project.
@@ -3424,8 +3425,14 @@ Each row shows the rule name, one short line on what it does, and its control. A
 one control, and the value in force is the selected part.
 
 **Issue tracker** (before **Queue & intake**) sets the tracker for the selected project. Projects with no `tracker`
-block in `.conveyor/project.json` show as **GitHub**. See [Choosing an issue tracker](setup.md#choosing-an-issue-tracker)
-for the capability comparison table.
+block in `.conveyor/project.json` show as **GitHub**. On Rules, Queue, Tests, On the Belt, Self-heals
+and Health, labels that name the issue tracker use each project's tracker from the snapshot (`Jira issue`,
+`GitLab issue`, `an Azure DevOps issue`, `Linear issue`, `local issue` for Local Markdown, or `issue` with no name
+when the tracker is unknown or a text covers projects on different trackers). Texts about pull requests, checks,
+commits, releases, `gh` logins, Conveyor's own bug-filing dialog and Plan's issue controls still say GitHub. So do
+**Save a record on GitHub**, the click that removes a label in Queue, and the notes about an issue that was possibly
+not filed: these actions use GitHub for every project. See
+[Choosing an issue tracker](setup.md#choosing-an-issue-tracker) for the capability comparison table.
 
 - Pick from **GitHub**, **GitLab**, **Azure DevOps**, **Linear**, or **Local Markdown**, or click **Auto-detect from
   git remote** to pre-fill coordinates from `origin`.

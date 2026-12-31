@@ -143,7 +143,7 @@
   // External link to the issue (https/http only).
   function extLink(item) {
     if (typeof item.url !== 'string' || !/^https?:\/\//.test(item.url)) return null;
-    const a = S.ctx.h('a', 'btn btn-quiet board-insp-ext', 'GitHub ↗');
+    const a = S.ctx.h('a', 'btn btn-quiet board-insp-ext', `${window.DASH_TRACKER.trackerLabel(S.d?.repo)} ↗`);
     a.href = item.url;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';

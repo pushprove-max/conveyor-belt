@@ -167,9 +167,11 @@ window.DASH_APP.panel({
           ctx.text.fill(h('span', 'detail'), `The loop has waited more than 15 minutes to restart. It waits for ${r.restartWait}.`, r.repoUrl || null, new Set(), 'why'));
       }
       if (r.queueError) {
+        const TR = window.DASH_TRACKER, qt = TR.typeOf(r.repo, [r]), qn = TR.nameOf(r.repo, [r]);
         check(`Issue queue${of}`, ctx.chip('Read failed', 'bad'),
-          ctx.text.fill(h('span', 'detail'), r.queueError, r.repoUrl || null, new Set(), 'why')).next =
-          "If GitHub's limit is used up, picks wait for the reset. Otherwise, ready cards can still start from the saved queue. Check the issue reader on the build machine.";
+          ctx.text.fill(h('span', 'detail'), r.queueError, r.repoUrl || null, new Set(), 'why')).next = qt === 'local'
+          ? 'Picks wait if the issue reader fails. Ready cards can still start from the saved queue. Check the issue reader on the build machine.'
+          : `If ${qn ? `${qn}'s` : "the issue tracker's"} limit is used up, picks wait for the reset. Otherwise, ready cards can still start from the saved queue. Check the issue reader on the build machine.`;
       }
       if (r.postCheckError) {
         check(`Checks after landing${of}`, ctx.chip('Stopped', 'bad'),
@@ -211,8 +213,11 @@ window.DASH_APP.panel({
           ...(halted.length < r.stuck.length ? ["Conveyor stops a stuck session and tries it again by itself. If the session stays stuck, read the card's last step in On the belt."] : [])].join(' ');
       }
       // A dependency cycle: its issues wait on each other, so none of them is ever picked.
-      if (Array.isArray(r.cycles) && r.cycles.length) check(`Dependency cycles${of}`, ctx.chip(`${r.cycles.length} cycle${r.cycles.length === 1 ? '' : 's'}`, 'bad'),
-        plain(r.cycles.map((c) => c.map((n) => `#${n}`).join(' ↔ ')).join('; '))).next = "Break each cycle: take one issue off another's Depends on: line on GitHub.";
+      if (Array.isArray(r.cycles) && r.cycles.length) {
+        const on = window.DASH_TRACKER.onTracker(r.repo, [r]);
+        check(`Dependency cycles${of}`, ctx.chip(`${r.cycles.length} cycle${r.cycles.length === 1 ? '' : 's'}`, 'bad'),
+          plain(r.cycles.map((c) => c.map((n) => `#${n}`).join(' ↔ ')).join('; '))).next = `Break each cycle: take one issue off another's Depends on: line${on ? ` ${on}` : ''}.`;
+      }
       // The cases that failed and then passed in the last 7 days (conveyor/lib/flaky.sh: when run again, or on main in a
       // file the card did not change): how many on the row's line, and under "Show output" one line a test file (item),
       // with Fix failures (flakyTests()), and its cases under it: each case's name, a chip of how many times, the issue
@@ -271,7 +276,7 @@ window.DASH_APP.panel({
         // With a plan from the engine (timesPlan: report, wrap, card or any), the row says what the plan does; with none
         // the Board knows, the row points at the README. Its button runs the plan (an admin's: the Board refuses a
         // member) and shows whenever the row does. After a Done it stays greyed while the same plan is drawn (of).
-        const words = timesWords(r.timesPlan) || (rp
+        const words = timesWords(r.timesPlan, r.repo) || (rp
           ? `Add the report option ${rp.option} to the test command, then run setup again: Conveyor reads each test file's times from that report. The section "Test file times" in conveyor/README.md tells more.`
           : 'Add them to the test command: the section "Test file times" in conveyor/README.md tells how.');
         check(`Test times${of}`, ctx.chip('Not recorded', 'warn'),
@@ -339,9 +344,9 @@ window.DASH_APP.panel({
         const pxRow = route('API proxy', px, { works: 'ok', fails: 'bad' });
         if (pxRow) pxRow.next = `Start the proxy on ${ctx.machine}, or set the host file's claudeProxy to a proxy that runs. The blocked card shows its error.`;
       }
-      const tNames = { github: 'GitHub', gitlab: 'GitLab', 'azure-devops': 'Azure DevOps', linear: 'Linear', jira: 'Jira', local: 'Local Markdown' };
-      const tType = typeof r.trackerType === 'string' && r.trackerType ? r.trackerType : (r.trackerHealth && typeof r.trackerHealth.type === 'string' ? r.trackerHealth.type : 'github');
-      const tName = tNames[tType] || tType;
+      const TR = window.DASH_TRACKER;
+      const tType = TR.typeOf(r.repo, [r]), tName = TR.nameOf(r.repo, [r]);
+      const rowLabel = tName ? `Issue tracker (${tName})` : 'Issue tracker', subj = tName || 'The issue tracker';
       const th = r.trackerHealth && typeof r.trackerHealth === 'object' ? r.trackerHealth : null;
       const tOk = th ? !!th.ok : !!r.gh;
       const tReached = th && th.reached !== undefined ? th.reached : r.ghReached;
@@ -360,18 +365,18 @@ window.DASH_APP.panel({
         if (ctx.setTab) ctx.setTab('rules', true, { view: 'rules', group: 'tracker', repo: r.repo });
       });
       if (!tOk) {
-        const fixHint = tType === 'github' ? `Run gh auth login on ${ctx.machine}, or configure credentials.` : `Configure ${tName} credentials in Rules -> Issue tracker.`;
-        check(`Issue tracker (${tName})${of}`, ctx.chip('Not signed in', 'bad'), tWhy || `${tName} cannot read or close issues`, tRateTxt, cfgBtn).next = fixHint;
+        const fixHint = tType === 'github' ? `Run gh auth login on ${ctx.machine}, or configure credentials.` : `Configure ${tName || 'issue tracker'} credentials in Rules -> Issue tracker.`;
+        check(rowLabel + of, ctx.chip('Not signed in', 'bad'), tWhy || `${subj} cannot read or close issues`, tRateTxt, cfgBtn).next = fixHint;
       } else if (tReached === false) {
-        check(`Issue tracker (${tName})${of}`, ctx.chip('Not reached', 'warn'), tWhy || `${tName} is configured, but the reach check failed`, tRateTxt, cfgBtn).next =
+        check(rowLabel + of, ctx.chip('Not reached', 'warn'), tWhy || `${subj} is configured, but the reach check failed`, tRateTxt, cfgBtn).next =
           `Check the network and credentials on ${ctx.machine}.`;
       } else if (tType !== 'local' && tRate && tRate.limited) {
-        check(`Issue tracker (${tName})${of}`, ctx.chip('Rate limited', 'warn'), tRateTxt || `${tName} rate limit reached`, cfgBtn).next =
+        check(rowLabel + of, ctx.chip('Rate limited', 'warn'), tRateTxt || `${subj} rate limit reached`, cfgBtn).next =
           `Wait until the rate limit resets on ${ctx.machine}.`;
       } else {
         const label = tType === 'local' ? 'Offline' : 'Reachable';
-        const detail = tType === 'local' ? 'local Markdown storage' : tRateTxt || `${tName} ready`;
-        check(`Issue tracker (${tName})${of}`, ctx.chip(label, 'ok'), detail, cfgBtn);
+        const detail = tType === 'local' ? 'local Markdown storage' : tRateTxt || `${subj} ready`;
+        check(rowLabel + of, ctx.chip(label, 'ok'), detail, cfgBtn);
       }
       if (typeof r.diskFreeKb === 'number' && r.diskFreeKb < 10485760) check(`Disk${of}`, ctx.chip('Low', 'warn'), `${(r.diskFreeKb / 1048576).toFixed(1)} GB free for cards`).next =
         'Free space on the disk that holds the cards folder.';
@@ -682,7 +687,7 @@ window.DASH_APP.panel({
 // so the owner's edits, focus and caret stay.
 // Record test times (conveyor/lib/setup.sh timesplan()): what the engine's plan does, in words, by its kind; null for a
 // plan the Board does not know. The answer to the button, by repo, stays through the redraws of the live feed.
-function timesWords(p) {
+function timesWords(p, repo) {
   if (!p || typeof p !== 'object') return null;
   if (p.kind === 'report' && p.report && typeof p.report.runner === 'string') {
     return `Record test times sets test.report in the pack to the report of ${p.report.runner}, so Conveyor reads each test file's times from it.`;
@@ -692,7 +697,7 @@ function timesWords(p) {
     return `Record test times wraps the test command, which runs only ${p.file}, in the helper that prints test times, and saves ${p.command} as test.command${fc} in the pack.`;
   }
   if (p.kind === 'card' && typeof p.file === 'string') {
-    return `Record test times files a held card, with no GitHub issue, to wrap each test file's run in ${p.file}: that script is yours. Release the card when you agree.`;
+    return `Record test times files a held card, with no ${window.DASH_TRACKER.issuePhrase(repo)}, to wrap each test file's run in ${p.file}: that script is yours. Release the card when you agree.`;
   }
   if (p.kind === 'any') return 'No plan fits your test command: Record test times files a card that changes it.';
   return null;

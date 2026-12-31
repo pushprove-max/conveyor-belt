@@ -744,7 +744,7 @@
     if (!fixable(f).length) return `No Fix failures for ${file}: no failure of it counts that a card's change did not cause.`;
     // With Skip GitHub issues for: Tests page actions On (noIssue()), askIssue() starts a card at once: an address never does that,
     // so the row opens and its own Fix failures button is the one press that starts it.
-    if (noIssue()) return `Opened: ${file}. Press Fix failures on its row to start a card with no GitHub issue.`;
+    if (noIssue()) return `Opened: ${file}. Press Fix failures on its row to start a card with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}.`;
     askIssue(draftFix, f, { act: 'issue-title', file, scroll: true });
     return note;
   }

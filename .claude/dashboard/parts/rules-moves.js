@@ -94,7 +94,7 @@
   const WORDS = {
     rules: (a) => a.map((x) => { const [k, o] = x.split('='); return isArea(k) ? `${o === 'off' ? 'never build' : 'build'} ${k}`
       : k === 'quiet' && o !== 'off' ? `${RULE_WORDS.quiet} ${window.DASH_APP.schedule().label(o)}`
-      : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
+      : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)} ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
     cap: (a) => (a[0] === 'off' ? 'at once: the default' : `at once ${a[0]}`),
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),

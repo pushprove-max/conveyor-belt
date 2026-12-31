@@ -670,7 +670,7 @@
   const askSplit = (f) => askIssue(draftSplit, f);
   // What an action that makes a card does on a click (askIssue()): preview its issue, or, with the rule Tests page
   // issues off, start its card with no issue.
-  const asks = () => (noIssue() ? 'start a card with no GitHub issue about' : 'preview an issue about');
+  const asks = () => (noIssue() ? `start a card with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)} about` : 'preview an issue about');
   // The next step a row suggests (#130), from its state, its judge's verdict and its Optimize issues: run a file that
   // has no CPU time to judge, or that runs other test files; judge a file that needs a look and has no verdict; else
   // run it. No test file has a CPU budget (#349), so no step follows from one. A verdict indirect (#778) asks for the

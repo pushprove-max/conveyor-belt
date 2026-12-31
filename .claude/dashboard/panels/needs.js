@@ -321,8 +321,10 @@ const needsPanel = {
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
     for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
     const isNew = new Set(ctx.fresh(Object.keys(items).flatMap((k) => items[k].map(keyOf[k]))));
+    // Every project, though the filter shows one: before is null when the read of any project failed.
+    const beforeRepos = window.DASH_LOCAL_ISSUES.healthRecords().map((r) => r && r.repo).filter(Boolean);
     const errors = {
-      before: d.cards && d.cards.before === null ? 'The Board could not read the issues that wait for your yes before their build: GitHub did not list the open issues.' : null,
+      before: d.cards && d.cards.before === null ? `The Board could not read the issues that wait for your yes before their build: ${window.DASH_TRACKER.trackerSubject(beforeRepos)} did not list the open issues.` : null,
       waiting: d.cards ? null : `The Board could not read the cards, so it shows none. ${ctx.retry}`,
       // What cannot be seen, and that it is read again (the decisions are read on this machine).
       decisions: d.decisions ? (d.decisionsError ? 'The Board could not read some open decisions, so this list can miss some. It reads them again in about a minute.' : null)
@@ -365,7 +367,7 @@ const needsPanel = {
     // Test with testSkip, but a Test step that failed or is in work), every recorded step on demand (drawn on its first open, ctx.trackShell, from the kept row's card of the last draw, li.card; and again, open, while the owner has it open: a row drawn anew for its card keeps it open), and one line a finished review.
     const history = (c) => {
       const out = [], track = h('ol', 'track6');
-      const steps = ctx.track(track, c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
+      const steps = ctx.track(track, c.track, c.testSkip, false, c.repo), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
       if (steps) {
         const sec = at >= 0 && typeof steps[at].sec === 'number' && Number.isFinite(steps[at].sec) ? ctx.took(steps[at].sec) : '';
         // Where it stopped: the failed step as a chip, then which step of how many and how long it ran as measures.

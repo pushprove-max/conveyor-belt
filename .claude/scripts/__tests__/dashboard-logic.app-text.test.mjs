@@ -276,3 +276,71 @@ test('fill: absent known paths default to an empty Set for text with a file and 
   assert.equal(text(bare), 'vendor/a.js:3: email');
   assert.equal(bare.kids[0].kids[0].tag, 'code');
 });
+
+// Bug it catches (#4724): namesKey ignored health.records[].trackerType, so a live SSE/poll update switching a
+// project's tracker left Rules, Tests, Landed, and Self-heals showing stale tracker names.
+test('namesKey: changes when a project trackerType changes and stays stable on unrelated health fields', () => {
+  const was = app.last;
+  const snap = (trackerType, diskFreeKb) => ({
+    panels: {
+      rules: { data: { repo: 'a', prices: null, others: {}, modelNames: {} } },
+      health: { data: { records: [{ repo: 'a', trackerType, diskFreeKb }] } },
+    },
+  });
+  try {
+    app.last = snap('github', 100);
+    const before = app.namesKey();
+    app.last = snap('github', 200);
+    assert.equal(app.namesKey(), before, 'diskFreeKb change must not invalidate namesKey');
+    app.last = snap('jira', 200);
+    assert.notEqual(app.namesKey(), before, 'trackerType change must invalidate namesKey');
+  } finally { app.last = was; }
+});
+
+// Bug it catches (#4724): tracker-name helper defaulted missing/unknown trackerType to GitHub, used wrong articles
+// ("a Azure DevOps issue"), capitalized local as "Local Markdown issue", or named one tracker for mixed projects.
+test('DASH_TRACKER: formats single, local, azure-devops, unknown, and mixed-tracker phrases from PROVIDERS', () => {
+  const tWin = { DASH_APP: { part: () => {}, core: () => {}, partData: () => ({ records }) } };
+  const records = [
+    { repo: 'gh', trackerType: 'github' },
+    { repo: 'gl', trackerType: 'gitlab' },
+    { repo: 'az', trackerType: 'azure-devops' },
+    { repo: 'ln', trackerType: 'linear' },
+    { repo: 'jr', trackerType: 'jira' },
+    { repo: 'lc', trackerType: 'local' },
+    { repo: 'uk' },
+    { repo: 'bad', trackerType: 'bogus-tracker' },
+  ];
+  for (const f of ['local-issues.js', 'rules-tracker-pack.js']) vm.runInNewContext(read(f), { window: tWin });
+  const T = tWin.DASH_TRACKER;
+  // Bug they catch: a Jira project's failed close and unread issue list still blamed GitHub, the snapshot's word, and
+  // a push's failure, which is GitHub's, must keep it.
+  assert.equal(T.engineSaid('GitHub did not close the issue: 401', 'jr'), 'Jira did not close the issue: 401');
+  assert.equal(T.engineSaid('GitHub did not list the open issues on host-1.', 'gh'), 'GitHub did not list the open issues on host-1.');
+  assert.equal(T.engineSaid('waiting for GitHub to close the issue', 'uk'), 'waiting for the issue tracker to close the issue');
+  assert.equal(T.engineSaid('GitHub did not take the push', 'jr'), 'GitHub did not take the push');
+  assert.equal(T.engineSaid(null, 'jr'), null);
+  assert.equal(T.issuePhrase('gh'), 'GitHub issue');
+  assert.equal(T.issuePhrase('gl'), 'GitLab issue');
+  assert.equal(T.issuePhrase('az'), 'Azure DevOps issue');
+  assert.equal(T.aIssue('az'), 'an Azure DevOps issue');
+  assert.equal(T.issuePhrase('ln'), 'Linear issue');
+  assert.equal(T.issuePhrase('jr'), 'Jira issue');
+  assert.equal(T.issuePhrase('lc'), 'local issue');
+  assert.equal(T.issuePhrase('lc', null, true), 'local issues');
+  assert.equal(T.aIssue('lc'), 'a local issue');
+  assert.equal(T.onTracker('lc'), 'locally');
+  assert.equal(T.trackerLabel('lc'), 'Local issue');
+  assert.equal(T.issuePhrase('uk'), 'issue');
+  assert.equal(T.aIssue('uk'), 'an issue');
+  assert.equal(T.onTracker('uk'), '');
+  assert.equal(T.trackerSubject('uk'), 'The issue tracker');
+  assert.equal(T.trackerLabel('uk'), 'Issue');
+  assert.equal(T.issuePhrase('bad'), 'issue');
+  assert.equal(T.nameOf('bad'), null);
+  assert.equal(T.issuePhrase(['gh', 'gh']), 'GitHub issue');
+  assert.equal(T.issuePhrase(['gh', 'jr']), 'issue');
+  assert.equal(T.trackerSubject(['gh', 'jr']), 'The issue tracker');
+  assert.equal(T.issuePhrase(['jr', 'uk']), 'issue');
+  assert.equal(T.onTracker(['gh', 'jr']), '');
+});

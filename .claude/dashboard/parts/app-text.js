@@ -34,8 +34,8 @@
   // between feed modelNames and held others does not change the key without a rename.
   let namesFor = null;
   function namesKey() {
-    const last = app.last, r = last && last.panels ? last.panels.rules : undefined;
-    if (!namesFor || namesFor.last !== last || namesFor.r !== r) {
+    const last = app.last, r = last && last.panels ? last.panels.rules : undefined, hp = last && last.panels ? last.panels.health : undefined;
+    if (!namesFor || namesFor.last !== last || namesFor.r !== r || namesFor.hp !== hp) {
       const ok = (o) => o && typeof o === 'object', of = (p) => (ok(p) ? [p.overrides, p.names] : null), d = r && r.data;
       const by = new Map(), held = new Set();
       const add = (k, p) => { const v = of(p); if (v) by.set(k, v); };
@@ -47,7 +47,11 @@
         if (ok(d.modelNames)) Object.entries(d.modelNames).forEach(([k, p]) => { if (!held.has(k)) add(k, p); });
       }
       const entries = Array.from(by.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      namesFor = { last, r, key: JSON.stringify(entries) };
+      const tr = ok(hp && hp.data) && Array.isArray(hp.data.records)
+        ? hp.data.records.map((x) => (ok(x) && typeof x.repo === 'string' ? [x.repo, typeof x.trackerType === 'string' ? x.trackerType : (ok(x.trackerHealth) && typeof x.trackerHealth.type === 'string' ? x.trackerHealth.type : '')] : null))
+          .filter(Boolean).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        : [];
+      namesFor = { last, r, hp, key: JSON.stringify([entries, tr]) };
     }
     return namesFor.key;
   }
@@ -639,7 +643,7 @@
     if (error) age.append(' · ', error);
     return age;
   }
-  Object.assign(findingText, { pendingWakes, deliveryStatus, wakeList, oldReading, limitAge });
+  Object.assign(findingText, { cap, pendingWakes, deliveryStatus, wakeList, oldReading, limitAge });
   // A raw text (an issue's section, the line a dependency was read from) in a box of cls: one row a line that has
   // text, its code spans and file paths with a line (path:line) drawn as a finding's (fill), then Copy (copyActs, with
   // label) for the text as is.

@@ -952,7 +952,7 @@ test('Queue Studio bulk select: two-click Close issue sends POST control close-i
     ],
     'Close issue sends POST control close-issue once per checked GitHub issue and skips non-issue card',
   );
-  assert.match(board.querySelector('.board-note').textContent, /Closed 2 issues: #20, #77.*Skipped 1: no GitHub issue \(c-orphan-1\)/);
+  assert.match(board.querySelector('.board-note').textContent, /Closed 2 issues: #20, #77.*Skipped 1: no issue \(c-orphan-1\)/);
 });
 
 // Bug it catches (D19): clicking Clear in the bulk bar left row checkboxes checked or kept .board-selbar visible.

@@ -373,7 +373,7 @@
     const h = ctx.h, t = c.track && typeof c.track === 'object' ? c.track : null, ol = h('ol', 'track6');
     const live = S.el.querySelector('.insp-body > details.track-detail');
     const was = patching && live && live.dataset.card === c.card ? null : live;
-    const shownTrack = ctx.track(ol, t, c.testSkip);
+    const shownTrack = ctx.track(ol, t, c.testSkip, false, c.repo);
     const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip, { usd: c.usd, done: c.done && c.done.usd });
     det.open = true;
     const out = shownTrack ? [ol, det] : [det];

@@ -5,8 +5,8 @@
 // matching issue count & label space warning, 2-click Save with active-card 409 guard, and
 // non-admin read-only masking.
 import assert from 'node:assert/strict';
-import { cases, full, deliver, settle, advance, act, rulesP, panel } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { cases, full, deliver, settle, advance, act, rulesP, panel, trackOf } from './dashboard-view.helpers.mjs';
+import { v2, shown, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -562,4 +562,186 @@ test('Add Project wizard updates Jira hints live, validates coords/JQL/email, an
   deliver(w2, full());
   await settle(); await settle();
   assert.equal(w2.document.getElementById('project-wizard').querySelector('[data-act="tracker-jira-email"]'), null);
+});
+
+// Bug caught (#4724): Rules, Queue, Tests, Belt, Landed, Self-heals, and Health hardcoded "GitHub issue" for projects
+// on non-GitHub trackers, defaulted missing trackerType to GitHub, or leaked one project's tracker onto another row.
+test('Board texts follow each project trackerType for jira, local, missing, mixed, and github', async () => {
+  const makeSnap = (trackerType) => {
+    const d = full();
+    const rec = { ...d.panels.health.data.records[0], repo: 'sample', gh: true, ghReached: true,
+      cycles: [[1, 2]], queueError: 'rate limit', untimed: 1, timesPlan: { kind: 'card', file: 'scripts/test.sh' } };
+    if (trackerType !== undefined) {
+      rec.trackerType = trackerType;
+      rec.trackerHealth = { type: trackerType, ok: true, reached: true, readAt: '1' };
+    }
+    d.panels.health.data.records = [rec];
+    d.panels.board.data.cards = [
+      { card: 'c-pin', kind: 'followup', title: 'Pinned', held: false, cardKind: 'followup', waitsFor: [], pins: ['c-pin'] },
+      { card: 'c-held', kind: 'followup', title: 'Held', held: true, cardKind: 'followup', waitsFor: [] },
+    ];
+    d.panels.board.data.control = { ...d.panels.board.data.control, order: ['c-pin'] };
+    d.panels.belt.data.cards = [{ ...d.panels.belt.data.cards[0], repo: 'sample', lane: 1, cardKind: 'issue' }];
+    d.panels.landed.data.cards = [{ ...d.panels.landed.data.cards[0], repo: 'sample', issue: 0, url: null,
+      step: 'landed', sha: 'abc', body: 'Work', card: 'c-landed', name: 'Main is red' }];
+    d.panels.rules.data.cards = [{ card: 'c-r1', title: 'R1', kind: 'Tests page', cardKind: 'test', held: false, rule: null, waitsFor: [] }];
+    d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 2, lanes: [['issue'], ['test']],
+      rules: { ...d.panels.rules.data.control.rules, testissues: false } };
+    d.panels.declined.data.heals = [{ repo: 'sample', entries: [], dropped: [], areas: [], docs: { entries: [], batched: {} }, batched: {},
+      security: { repoVisibility: 'public', open: [], filed: [], dismissed: [] } }];
+    return d;
+  };
+
+  // 1. Jira: Rules, Queue, Tests, Health, Belt, Self-heals show no "GitHub issue" and show Jira phrasing; Landed's
+  // Save a record, which files on GitHub, says so.
+  {
+    const w = v2({ tab: 'rules', query: '?tab=rules&view=rules&group=automation' });
+    deliver(w, makeSnap('jira'));
+    await settle();
+    const rt = rulesP(w).textContent;
+    assert.doesNotMatch(rt, /GitHub issue/i);
+    assert.match(rt, /Jira issue/);
+  }
+  {
+    const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+    deliver(w, makeSnap('jira'));
+    await settle();
+    const bt = shown(w, 'board').textContent;
+    assert.doesNotMatch(bt, /GitHub issue/i);
+    assert.match(bt, /Jira issue/);
+  }
+  {
+    const w = v2({ tab: 'overview', open: ['health'] });
+    deliver(w, makeSnap('jira'));
+    w.history.replaceState(null, '', '?tab=overview&view=health');
+    w.dispatchEvent(new w.PopStateEvent('popstate'));
+    await settle();
+    const ht = panel(w, 'health').textContent;
+    const ttip = panel(w, 'health').querySelector('[data-check="Test times"]').dataset.tip;
+    assert.doesNotMatch(ht, /GitHub issue/i);
+    assert.doesNotMatch(ttip, /GitHub issue/i);
+    assert.match(ttip, /no Jira issue/);
+    assert.match(ht, /on Jira\./);
+    assert.match(ht, /Issue tracker \(Jira\)/);
+  }
+  {
+    const w = v2({ query: '?tab=overview&view=landed', open: ['landed'] });
+    deliver(w, makeSnap('jira'));
+    await settle();
+    // Bug: the button named Jira, but `cardissue` files the record with gh.
+    assert.equal(shown(w, 'landed').querySelector('[data-act="card-issue"]').textContent, 'Save a record on GitHub');
+  }
+  {
+    // Bug: with the queue not read, the snapshot's own issuesError ("GitHub did not ...") hid the tracker-aware text.
+    const d = makeSnap('jira');
+    for (const id of ['board', 'rules']) Object.assign(d.panels[id].data, { queue: null, waits: null, issuesError: 'GitHub did not list the open issues on host-1.' });
+    const w = v2({ list: ['board', 'rules'], query: '?tab=overview&view=board' });
+    deliver(w, d);
+    await settle();
+    for (const id of ['board', 'rules-produce', 'rules-issues']) {
+      const text = shown(w, id).textContent;
+      assert.match(text, /Jira did not list the open issues on host-1\./, id);
+      assert.doesNotMatch(text, /GitHub did not list/, id);
+    }
+  }
+  {
+    // Bug: the Push step of a card whose Jira issue stayed open said "GitHub did not close the issue".
+    const d = makeSnap('jira'), why = 'GitHub did not close the issue: tracker could not close issue #7';
+    Object.assign(d.panels.belt.data.cards[0], { landed: true, step: 'issue', track: trackOf('+++++!', 'GitHub did not close the issue', { reason: why }) });
+    const w = v2({ tab: 'overview', query: '?tab=overview&view=belt', open: ['belt'] });
+    deliver(w, d);
+    await settle();
+    const step = shown(w, 'belt').querySelector('.track6 li[data-state="failed"]');
+    assert.match(step.getAttribute('aria-label'), /: Jira did not close the issue: tracker could not close issue #7/);
+    assert.doesNotMatch(shown(w, 'belt').textContent, /GitHub did not close/);
+  }
+  {
+    const w = v2({ tab: 'overview', query: '?tab=overview&view=belt', open: ['belt'] });
+    deliver(w, makeSnap('jira'));
+    await settle();
+    assert.equal(shown(w, 'belt').querySelector('.lane-chip').title, 'Jira issues');
+  }
+  {
+    const w = v2({ query: '?tab=selfheals&view=security&project=sample' });
+    deliver(w, makeSnap('jira'));
+    await settle();
+    assert.match(w.document.querySelector('.sh-pane-security .chip.chip-purple').textContent, /no public Jira issue/);
+  }
+  {
+    // Plan page controls stay "GitHub issue" even when the project uses Jira.
+    const w = v2({ tab: 'plan', query: '?tab=plan' });
+    deliver(w, makeSnap('jira'));
+    await settle();
+    assert.match(w.document.body.textContent, /Load GitHub issue/);
+  }
+  // 2. Local Markdown: "local issue" and "locally".
+  {
+    const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+    deliver(w, makeSnap('local'));
+    await settle();
+    const bt = shown(w, 'board').textContent;
+    assert.doesNotMatch(bt, /GitHub issue/i);
+    assert.match(bt, /local issue/);
+  }
+  // 3. Missing trackerType: "issue" with no name, never "GitHub".
+  {
+    const w = v2({ tab: 'overview', open: ['health'] });
+    deliver(w, makeSnap(undefined));
+    w.history.replaceState(null, '', '?tab=overview&view=health');
+    w.dispatchEvent(new w.PopStateEvent('popstate'));
+    await settle();
+    const ht = panel(w, 'health').textContent;
+    const ttip = panel(w, 'health').querySelector('[data-check="Test times"]').dataset.tip;
+    assert.doesNotMatch(ht, /GitHub/i);
+    assert.doesNotMatch(ttip, /GitHub/i);
+    assert.match(ttip, /with no issue,/);
+    assert.doesNotMatch(ht, /Issue tracker \(GitHub\)/);
+    assert.match(ht, /Issue tracker/);
+  }
+  // 4. Two projects on different trackers: each row names its own tracker, multi-project error names none.
+  {
+    const d = full();
+    const r0 = d.panels.health.data.records[0];
+    d.panels.health.data.records = [
+      { ...r0, repo: 'proj-gh', trackerType: 'github', trackerHealth: { type: 'github', ok: true, reached: true, readAt: '1' } },
+      { ...r0, repo: 'proj-jr', trackerType: 'jira', trackerHealth: { type: 'jira', ok: true, reached: true, readAt: '1' } },
+    ];
+    d.panels.belt.data.cards = [
+      { ...d.panels.belt.data.cards[0], repo: 'proj-gh', card: 'c-gh', lane: 1, cardKind: 'issue' },
+      { ...d.panels.belt.data.cards[0], repo: 'proj-jr', card: 'c-jr', lane: 2, cardKind: 'issue' },
+    ];
+    d.panels.needs.data.cards = { ...(d.panels.needs.data.cards || {}), before: null, blocked: [], waiting: [], farDeps: [
+      { repo: 'proj-gh', issue: 1, title: 'GH dep', ref: 'o/r#9', line: 'Depends on: o/r#9', reason: '404' },
+      { repo: 'proj-jr', issue: 2, title: 'JR dep', ref: 'o/r#8', line: 'Depends on: o/r#8', reason: '403' },
+    ] };
+    const w = v2({ tab: 'overview', query: '?tab=overview&view=belt', open: ['belt', 'needs'] });
+    deliver(w, d);
+    await settle();
+    const laneTitles = Array.from(shown(w, 'belt').querySelectorAll('.lane-chip'), (el) => el.title);
+    assert.deepEqual(laneTitles, ['GitHub issues', 'Jira issues']);
+    const nt = panel(w, 'needs').textContent;
+    assert.match(nt, /The issue tracker did not list the open issues\./);
+    assert.match(nt, /GitHub did not give its state: 404/);
+    // Bug: the row named Jira, the waiting issue's tracker, but the engine reads the other repository's issue with gh.
+    assert.match(nt, /GitHub did not give its state: 403/);
+    // Bug: filtered to the Jira project, the error said Jira failed, though the read that failed can be another project's.
+    const m = d.panels.machine.data;
+    m.repos = ['proj-gh', 'proj-jr'];
+    m.projects = m.repos.map((repo) => ({ ...m.projects[0], repo }));
+    const only = v2({ tab: 'overview', query: '?tab=overview&view=belt', open: ['belt', 'needs'] });
+    deliver(only, d);
+    await settle();
+    showAt(only, 'proj-jr');
+    await settle();
+    const ot = panel(only, 'needs').textContent;
+    assert.doesNotMatch(ot, /its state: 404/, 'the filter is on');
+    assert.match(ot, /The issue tracker did not list the open issues\./);
+  }
+  // 5. GitHub keeps its texts unchanged.
+  {
+    const w = v2({ query: '?tab=overview&view=landed', open: ['landed'] });
+    deliver(w, makeSnap('github'));
+    await settle();
+    assert.equal(shown(w, 'landed').querySelector('[data-act="card-issue"]').textContent, 'Save a record on GitHub');
+  }
 });

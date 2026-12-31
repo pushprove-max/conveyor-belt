@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Inline Local Markdown Issue Composer & Viewer Drawer for projects with tracker.type === "local".
-// Exposes window.DASH_LOCAL_ISSUES (isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes).
+// Exposes window.DASH_LOCAL_ISSUES (healthRecords, isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes).
 // Talks to:
 //   GET   /api/tracker/local/issues/<n>?repo=<repo>
 //   POST  /api/tracker/local/issues/check
@@ -557,5 +557,5 @@
     loadIssue(st);
   }
 
-  window.DASH_LOCAL_ISSUES = { isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes };
+  window.DASH_LOCAL_ISSUES = { healthRecords, isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes };
 })();

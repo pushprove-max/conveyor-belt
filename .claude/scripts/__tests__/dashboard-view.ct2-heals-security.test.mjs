@@ -143,7 +143,7 @@ test('Security pane renders counts, exposure filters, redaction, callouts, publi
   // Open, Filed & Landed, Dismissed, and Unjudged counts appear in tabs and KPI tiles.
   const tabTexts = all('.sh-pane-security .vfy-tabs button').map((b) => b.textContent.trim());
   assert.deepEqual(tabTexts, ['Open (4)', 'Filed & Landed (0)', 'Dismissed (0)', 'Unjudged (1)']);
-  assert.match(get('.sh-pane-security .chip.chip-purple').textContent, /Public repo · files local cards \(no public GitHub issue\)/);
+  assert.match(get('.sh-pane-security .chip.chip-purple').textContent, /Public repo · files local cards \(no public issue\)/);
 
   // All 4 exposure condition filters narrow verified findings accurately.
   const pairs = () => all('.sh-pane-security .sh-ssot-row').map((el) => el.dataset.pair);
