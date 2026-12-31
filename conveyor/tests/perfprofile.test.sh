@@ -201,6 +201,33 @@ t_perfprofilecancel() {
   pp_cancel 'app/Zed.py' grep '[[ $* == *" Zed"* ]]'
 }
 
+# Bug it catches: perfprofile.py gives the paths to its scan in a file with a name, which a SIGKILL after the write and
+# before the close leaves in TMPDIR, also when the close would delete it. t_perfprofilecancel() cannot catch that: Python
+# closes the file as soon as the scan's grep starts, so before the stub of grep there can kill. The hook kills just before.
+t_perfprofilekill() {
+  setup '[]'
+  perf_store
+  cp "$R/app/store.py" "$R/app/@someone.py" && git -C "$R" add app && git -C "$R" commit -qm 'a private path' || fail "commit failed"
+  mkdir -p "$T/$CASE/tmp" "$T/$CASE/hook" "$ST/perf/profiles"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{version: 1, commit: $s, capturedAt: "2026-02-01T09:30:00Z", source: "json", metric: "cpu_us",
+    total: 5000, entries: [range(1; 5001) | {path: "app/@someone.py", line: ., self: 1}]}' > "$ST/perf/profiles/large.json" || fail "no large profile"
+  cat > "$T/$CASE/hook/sitecustomize.py" <<'EOF'
+import os, signal, sys
+def hook(event, args):
+    if event == 'subprocess.Popen' and args[1][0] in ('grep', 'sed') and os.path.basename(sys.argv[0]) == 'perfprofile.py':
+        os.close(os.open(os.environ['REACHED'], os.O_WRONLY | os.O_CREAT))
+        os.kill(os.getpid(), signal.SIGKILL)
+sys.addaudithook(hook)
+EOF
+  fx_in '. "$HERE/lib/patternscan.sh"; . "$HERE/lib/codeaudit-profile.sh"
+    cd "$CONVEYOR_MAIN" || exit 1
+    export TMPDIR=$T/$CASE/tmp PYTHONPATH=$T/$CASE/hook REACHED=$T/$CASE/reached
+    ca_profile large.json "$(git rev-parse HEAD)" "$T/$CASE/tmp/prepared" < /dev/null'
+  [ -e "$T/$CASE/reached" ] || fail "ca_profile large.json was not killed at its first scan: $(cat "$T/$CASE/run.out")"
+  ! grep -rlF '@someone' "$T/$CASE/tmp" || fail "ca_profile large.json, killed before it closed the text of its scan, left app/@someone.py in TMPDIR"
+  [ "$RC" = 0 ] && grep -qF 'the profile is not used: it could not be read' "$T/$CASE/run.out" || fail "ca_profile large.json used the profile of a killed check (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the profile, or its names, go to the privacy check in a here-string. Bash writes one that is longer than
 # a pipe holds (64 KiB) to a file in TMPDIR, which a command killed during the write leaves there. The JSON of large.json
 # is over 200 kB with one name, and names.json has 6000 names of over 100 kB, so in a here-string each is a regular file
