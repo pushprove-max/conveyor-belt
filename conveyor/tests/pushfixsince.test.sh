@@ -130,18 +130,6 @@ searchfix() { # <landings> [<early>] [<case>]
       cat "$ST/extra" >> "$ST/cards.jsonl" || fail "landing c$i"
   done
 }
-# main is red on <case> of lib/cart.test.js at c2, which broke it, and the fix card cf is picked.
-redcase() { # <case>
-  jq -n --arg s "$l2" --arg c "lib/cart.test.js: $1" '{reds: [{sha: $s, card: "cf", cases: [{case: $c, file: "lib/cart.test.js", by: "c9",
-    files: ["lib/cart.test.js"], last: "", landing: {sha: $s, card: "c2", issue: 2}, links: {}}]}]}' > "$ST/mainred.json" || fail "red record"
-  fx_in 'record cf 0 picked ok'
-  [ "$RC" = 0 ] || fail "fix card cf: $(cat "$T/$CASE/run.out")"
-}
-# The same for the whole file, in which only the case other had failed.
-redwhole() {
-  redcase other
-  jq '.reds[0].cases[0] |= (.case = .file | .failed = ["other"])' "$ST/mainred.json" > "$ST/extra" && mv "$ST/extra" "$ST/mainred.json" || fail "whole file"
-}
 # Bug it catches: the push looked for the landing that broke a case whose landing and fix card the red-main record had,
 # and gave the file a second fix card.
 t_pushsearchknown() {
@@ -510,10 +498,11 @@ t_pushsearchmovedlast() {
   pushnow 'push c5 5'
   startedagain "$l2" "$l1"
 }
-# A fix card that never had the case that fails now lands during the first run: the search goes on and names landing c2.
-searchwenton() {
+# A fix card that did not fix the case that fails now lands during the first run: the search goes on and names landing c2.
+searchwenton() { # [<engine code before the push>]
   landsduring "$l2" cf true
-  pushnow 'push c5 5'
+  pushnow "${1:-}"'
+    push c5 5'
   [ -e "$STUB/fixed" ] && [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$tip" "$tip" "$l2" "$l1")" ] ||
     fail "the search did not go on: $(cat "$STUB/ran" "$T/$CASE/push.out")"
   [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${l2:0:12} of c2"* ]] || fail "wrong landing: $(st 'select(.step == "push")')"
@@ -524,6 +513,21 @@ t_pushsearchothercase() {
   searchfix 3
   redcase other
   searchwenton
+}
+# The same when total joined the entry after cf's proof, so cf's landing left it for the next pick. The other writer is
+# redpending(), before the next run looks at main. Bug it catches: cf, then in was, counted as the fix of total.
+t_pushsearchleftcase() {
+  local tip
+  searchfix 3
+  redcase other
+  searchwenton 'eval "orig_$(declare -f pushupdate)"
+    pushupdate() {
+      orig_pushupdate "$@"; [ "$1 ${5:-}" = "search '"$l1"'" ] || return 0
+      jq ".reds[0].cases += [.reds[0].cases[0] | .case = \"lib/cart.test.js: total\"]" "$MAINRED" > "$STUB/red" && mv "$STUB/red" "$MAINRED" &&
+        redpending cf "[{\"name\": \"lib/cart.test.js: other\"}]" && cp "$MAINRED" "$STUB/left"
+    }'
+  jq -e '.reds[0] | .card == "" and .was == ["cf"] and [.cases[].case] == ["lib/cart.test.js: total"] and [.fixed[].case] == ["lib/cart.test.js: other"]' \
+    "$STUB/left" >/dev/null || fail "cf did not leave the case total: $(cat "$STUB/left" "$T/$CASE/push.out")"
 }
 # The same for a fix card of the whole file that never had the case that fails now. Its landing changes no test file.
 t_pushsearchotherwhole() {
