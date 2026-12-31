@@ -867,8 +867,8 @@ ocmajor() {
   done
   echo 2
 }
-# The --model (-m) of an OpenCode run (builder(), lib/session.sh; ocrun(), lib/review.sh): <provider>/<model>, then #<effort> when the seat has one.
-ocmodel() { printf '%s\n' "${1#opencode:}${2:+#$2}"; } # <opencode:provider/model> [effort]
+# The --model (-m) of an OpenCode run (builder(), lib/session.sh; ocrun(), lib/review.sh): <provider>/<model>, then #<effort> when the seat has one other than "default".
+ocmodel() { local e=${2:-}; [ "$e" != default ] || e=''; printf '%s\n' "${1#opencode:}${e:+#$e}"; } # <opencode:provider/model> [effort]
 # The guard hook every Codex build, fix and rebase session runs (cxready(), README.md Codex builder).
 # shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
 CX_GUARD=${CONVEYOR_CODEX_GUARD:-$CODE/codex/guard.mjs}

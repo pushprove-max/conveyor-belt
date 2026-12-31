@@ -1665,9 +1665,13 @@ files at one commit, even when the list is empty. **SSOT Drift** compares copies
 that block a feature or contradict another guard. Review the evidence before you file a card.
 Conveyor holds changes that relax a security guard or add an exception for the owner to review.
 
-Conveyor saves findings, draft cards and skips after each wave. It leaves dismissed, filed and landed pairs
+Conveyor saves findings, draft cards, skips and `unjudged` candidates after each attempt. It leaves dismissed, filed and landed pairs
 out of the next review. A `SKIP` also keeps a pair out while its evidence fingerprint matches.
-If no candidates remain, Conveyor makes no model call. A verified pair can reopen if the problem returns.
+A `DECLINED:` line or a refusal leaves the candidate in `unjudged` and holds the watermark instead of recording a skip.
+If you pass `--fallback` (up to two models), Conveyor retries only unjudged pairs on the next model with the same prompt.
+If all models refuse a multi-candidate batch, Conveyor splits the batch into smaller slices (at most six calls on the last model).
+If no candidates remain, Conveyor makes no model call. A non-empty run with zero valid decisions ends `failed`.
+A verified pair can reopen if the problem returns.
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 

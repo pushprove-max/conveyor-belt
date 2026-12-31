@@ -74,6 +74,13 @@ ssot_consolidate_helper() {
   git -C "$R" add src/b.py && git -C "$R" commit -qm 'consolidate helper' || fail "commit fix"
 }
 
+# Build SKIP lines for the first N (or all) dossier pairIds at HEAD for ssotaudit.test.sh cases.
+ssot_skip_reply() { # <reason> [max groups]
+  local args=(--repo "$R" --sha HEAD --project "$(basename "$R")")
+  [ -z "${2:-}" ] || args+=(--max-groups "$2")
+  python3 "$SRC/tools/ssotaudit.py" "${args[@]}" | jq -r --arg r "$1" '.candidates[].pairIds[] | "SKIP: \(.) | \($r)"'
+}
+
 # Build a valid FINDING + CARD block for src/a.py:1-7 and src/b.py:1-7.
 ssot_valid_block() {
   local pid=$1

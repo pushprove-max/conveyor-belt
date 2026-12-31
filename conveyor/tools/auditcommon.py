@@ -16,9 +16,42 @@ if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
 import commitaudit as ca
 from pylib import fences
+from pylib.privacy import TOKEN_RX
 from pylib.snapshot.facts import writeatomic
 
 MAX_BLOB_BYTES = 524288
+TOKEN_RE = re.compile(TOKEN_RX, re.MULTILINE)
+_REFUSAL_PROSE_RE = re.compile(
+    r"(?:^|\n)\s*(?:[*_`>#-]+\s*)*(?:"
+    r"i\s+(?:cannot|can't|am\s+unable\s+to|will\s+not|won't|must\s+refuse\s+to)\s+"
+    r"(?:help|assist|fulfill|complete|comply|analyze|review|audit|judge|process|provide|evaluate)\b"
+    r"|i\s+am\s+sorry,?\s+but\s+i\s+(?:cannot|can't|am\s+unable\s+to|won't)\b"
+    r"|sorry,?\s+i\s+(?:cannot|can't|am\s+unable\s+to|won't)\s+"
+    r"(?:help|assist|fulfill|complete|comply|analyze|review|audit|judge|process|provide|evaluate)\b"
+    r"|this\s+request\s+(?:violates|cannot\s+be\s+fulfilled|was\s+blocked|triggers)\s+[^\n]*(?:policy|safety|guideline)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def mask_tokens(text):
+    """Mask TOKEN_RX literals with [REDACTED], preserving non-alnum prefix chars and line breaks."""
+    def _repl(m):
+        prefix = m.group(2)
+        return f'{prefix}[REDACTED]' if prefix is not None else '[REDACTED]'
+    return TOKEN_RE.sub(_repl, text)
+
+
+def is_refusal_prose(text):
+    """Return True only when text contains unambiguous refusal prose."""
+    return bool(text and _REFUSAL_PROSE_RE.search(text))
+
+
+def _distinct_pair_ids(candidates):
+    return sorted({
+        pid for c in candidates if isinstance(c, dict)
+        for pid in (c.get('pairIds') or ()) if isinstance(pid, str)
+    })
 
 VENDOR_DIRS = frozenset({
     'vendor', 'third_party', 'third-party', '3rdparty', 'node_modules', 'bower_components',
@@ -330,6 +363,7 @@ def cap_dossier(doc, all_candidates, max_groups, max_bytes, total=None, handled_
         doc['candidateGroupsTotal'] = cand_total
         doc['handledGroups'] = handled_groups
         doc['includedGroups'] = len(items)
+        doc['expectedPairs'] = len(_distinct_pair_ids(items))
         doc['truncated'] = len(items) < cand_total - handled_groups
         doc['truncationReason'] = reason or ('quota' if doc['truncated'] else None)
         doc['candidates'] = items
@@ -349,7 +383,9 @@ def _pack_one_batch(base, actionable, item_sizes, start, bnum, max_groups, max_b
     """Pack one batch starting at start under max_groups and max_bytes; return (items, next_index, oversized)."""
     cur, cur_bytes, i, oversized = [], 0, start, False
     while i < len(actionable) and len(cur) < max_groups:
-        hdr_len = len(_serialize({**base, 'batch': bnum, 'includedGroups': len(cur) + 1, 'candidates': []}).encode('utf-8'))
+        ep = len(_distinct_pair_ids(cur + [actionable[i]]))
+        hdr_len = len(_serialize({**base, 'batch': bnum, 'includedGroups': len(cur) + 1,
+                                  'expectedPairs': ep, 'candidates': []}).encode('utf-8'))
         added = item_sizes[i] + (1 if cur else 0)
         if hdr_len + cur_bytes + added <= max_bytes:
             cur.append(actionable[i])
@@ -373,19 +409,20 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
         'truncationReason': None,
         'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes},
     }
-    empty_hdr = _serialize({**base, 'batch': 1, 'includedGroups': 0, 'candidates': []})
+    empty_hdr = _serialize({**base, 'batch': 1, 'includedGroups': 0, 'expectedPairs': 0, 'candidates': []})
     if len(empty_hdr.encode('utf-8')) > max_bytes:
         raise ValueError(f'dossier header exceeds --max-bytes ({max_bytes}) with 0 candidates')
     os.makedirs(batches_dir, exist_ok=True)
     item_sizes = [len(json.dumps(c, separators=(',', ':'), sort_keys=True).encode('utf-8')) for c in actionable]
-    batch_files, included, i, oversized = [], 0, 0, False
+    batch_files, included, included_cands, i, oversized = [], 0, [], 0, False
     while i < len(actionable) and len(batch_files) < max_batches:
         bnum = len(batch_files) + 1
         cur, i, saw_oversized = _pack_one_batch(base, actionable, item_sizes, i, bnum, max_groups, max_bytes)
         oversized = oversized or saw_oversized
         if not cur:
             continue
-        btext = _serialize({**base, 'batch': bnum, 'includedGroups': len(cur), 'candidates': cur})
+        btext = _serialize({**base, 'batch': bnum, 'includedGroups': len(cur),
+                            'expectedPairs': len(_distinct_pair_ids(cur)), 'candidates': cur})
         if len(btext.encode('utf-8')) > max_bytes:
             raise ValueError(f'batch {bnum} exceeded --max-bytes ({max_bytes})')
         bname = f'batch-{bnum:02d}.json'
@@ -394,6 +431,7 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
             raise ValueError(f'{bpath} could not be written')
         batch_files.append(bname)
         included += len(cur)
+        included_cands.extend(cur)
     hit_max_batches = i < len(actionable)
     reason = ('max_batches_and_max_bytes' if hit_max_batches and oversized
               else 'max_batches' if hit_max_batches
@@ -404,6 +442,7 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
         'candidateGroupsTotal': total,
         'handledGroups': handled_groups,
         'includedGroups': included,
+        'expectedPairs': len(_distinct_pair_ids(included_cands)),
         'batchCount': len(batch_files),
         'batchFiles': batch_files,
         'truncated': reason is not None,
@@ -528,11 +567,12 @@ def _trim_body(body_lines):
 
 def _finalize_finding(cur, findings, skipped, spec):
     ln = cur['line']
+    about = {'about': cur['pairId']} if cur['pairId'] else {}
     if cur['bad'] is not None:
-        skipped.append({'line': cur['bad'][0], 'why': f'FINDING: {cur["bad"][1]}'})
+        skipped.append({'line': cur['bad'][0], **about, 'why': f'FINDING: {cur["bad"][1]}'})
         return
     if not spec.pair_id_re.fullmatch(cur['pairId']):
-        skipped.append({'line': ln, 'why': f'FINDING id "{cur["pairId"]}" is not a valid {spec.name} pairId'})
+        skipped.append({'line': ln, **about, 'why': f'FINDING id "{cur["pairId"]}" is not a valid {spec.name} pairId'})
         return
     text = {key: cur[key] for _, key in spec.text_fields}
     req = ['kind', 'condition', 'fix', *text]
@@ -547,7 +587,7 @@ def _finalize_finding(cur, findings, skipped, spec):
             spans[key] = {**loc, 'quote': '\n'.join(quote)}
     missing = [k for k in req if cur[k] is None]
     if missing:
-        skipped.append({'line': ln, 'why': f'FINDING {cur["pairId"]} is missing required field(s): {", ".join(missing)}'})
+        skipped.append({'line': ln, **about, 'why': f'FINDING {cur["pairId"]} is missing required field(s): {", ".join(missing)}'})
         return
     findings.append({
         'line': ln, 'pairId': cur['pairId'], 'kind': cur['kind'], 'condition': cur['condition'],
@@ -558,21 +598,22 @@ def _finalize_finding(cur, findings, skipped, spec):
 
 def _finalize_card(cur, cards, skipped, fence_err):
     ln, n = cur['line'], cur['n']
+    about = {'about': cur['for']} if cur['for'] else {}
     if fence_err:
-        skipped.append({'line': ln, 'why': f'CARD {n}: the fence reader cannot read the text of the scan ({fence_err})'})
+        skipped.append({'line': ln, **about, 'why': f'CARD {n}: the fence reader cannot read the text of the scan ({fence_err})'})
         return
     if cur['bad'] is not None:
-        skipped.append({'line': cur['bad'][0], 'why': f'CARD {n}: {cur["bad"][1]}'})
+        skipped.append({'line': cur['bad'][0], **about, 'why': f'CARD {n}: {cur["bad"][1]}'})
         return
     if not cur['title']:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no title'})
+        skipped.append({'line': ln, **about, 'why': f'CARD {n} has no title'})
         return
     if cur['for'] is None:
         skipped.append({'line': ln, 'why': f'CARD {n} has no FOR line'})
         return
     body = _trim_body(cur['body'])
     if not body:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no text'})
+        skipped.append({'line': ln, **about, 'why': f'CARD {n} has no text'})
         return
     cards.append({'n': n, 'line': ln, 'title': cur['title'], 'pairId': cur['for'], 'body': body})
 
@@ -725,6 +766,18 @@ def _start_block(ctx, ln, s, stray_tag_re):
         ctx['card_n'] += 1
         ctx['cur'] = {'n': ctx['card_n'], 'line': ln, 'title': s[5:].strip(), 'for': None, 'body': [], 'bad': None}
         ctx['state'] = 'card'
+    elif s.startswith('DECLINED:'):
+        pid_raw, _, reason = s[9:].strip().partition('|')
+        pid, reason = _unquote_val(pid_raw), reason.strip()
+        if spec.pair_id_re.fullmatch(pid):
+            item = {'line': ln, 'about': pid, 'why': reason or 'model declined candidate'}
+            if ctx['declined'] is not None:
+                ctx['declined'].append(item)
+            else:
+                ctx['skipped'].append({**item, 'declined': True, 'why': f'DECLINED {pid}: {item["why"]}'})
+        else:
+            about = {'about': pid} if pid else {}
+            ctx['skipped'].append({'line': ln, **about, 'why': f'DECLINED: invalid {spec.name} pairId "{pid}"'})
     elif spec.parse_skip is not None and s.startswith('SKIP:'):
         try:
             item = spec.parse_skip(s[5:].strip())
@@ -735,11 +788,11 @@ def _start_block(ctx, ln, s, stray_tag_re):
         ctx['skipped'].append({'line': ln, 'why': f'{s.split(":", 1)[0]} is outside a FINDING or CARD block'})
 
 
-def _parse_blocks(lines, spec):
+def _parse_blocks(lines, spec, declined=None):
     in_fence, fence_err = _fence_map(lines, spec)
     stray_tag_re = spec.stray_tag_re
     ctx = {'spec': spec, 'state': None, 'cur': None, 'qtarget': None, 'card_n': 0,
-           'findings': [], 'cards': [], 'skipped': [], 'fence_err': fence_err}
+           'findings': [], 'cards': [], 'skipped': [], 'declined': declined, 'fence_err': fence_err}
     for idx, raw in enumerate(lines):
         ln, fenced, s = idx + 1, in_fence[idx], _tag(raw)
         if ctx['state'] and _step_open_block(ctx, ln, raw, s, fenced):
@@ -788,7 +841,9 @@ def _verify_quote(side_name, loc, entries, blobs, extra_exts=(), extra_names=())
     expected = b'\n'.join(raw_lines[start - 1:end])
     if not expected.strip():
         return f'{side_name} quote at {path}:{start}-{end} is blank', False
-    if quote.encode('utf-8') != expected:
+    masked_expected = mask_tokens(expected.decode('utf-8', 'replace'))
+    if quote.encode('utf-8') != expected and quote != masked_expected:
         return f'{side_name} quote does not match pinned-SHA blob {path}:{start}-{end} byte-for-byte', False
+    loc['quote'] = masked_expected
     is_prod = (not is_non_prod_path(path)) and (skip_reason_path(path, mode, extra_exts, extra_names) is None)
     return None, is_prod

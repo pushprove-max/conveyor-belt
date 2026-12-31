@@ -789,14 +789,17 @@ Tests:
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
-- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **SSOT Drift** outside the queue lock.
+- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **SSOT Drift** outside the queue lock.
   The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the default of three waves.
+  Pass `--fallback` up to two times to retry unjudged candidates or switch waves after a rate, quota, login or CLI error.
+  For local OpenCode models with no reasoning variants, pass `default` as the effort; Conveyor omits `#default`.
   A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
-  `testactions/ssot/findings.json`.
-  Truncated, stopped or failed runs hold the watermark. Unreviewed findings never go into card build prompts.
+  `testactions/ssot/findings.json`. Token literals in verified quotes are stored masked.
+  Truncated, stopped, failed, partial or refused runs hold the watermark and record `unjudged` candidates.
+  A non-empty run with zero valid decisions ends `failed`, not `done`. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
@@ -804,7 +807,7 @@ Tests:
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
   `fallback-audit` or `guard-audit` before `stop`.
-- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **Guard Conflicts** at a pinned commit.
+- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
 - `guard-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
@@ -814,7 +817,7 @@ Tests:
 - `guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned commit.
   The guard on the default branch must accept both saved and current inputs for `Verified`.
   A rejection gives `Still present`. A missing guard or a missing or mismatched witness gives `Could not verify`.
-- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **Silent Fallbacks** at a pinned commit.
+- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Silent Fallbacks** at a pinned commit.
   It finds code that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
   each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
   Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and

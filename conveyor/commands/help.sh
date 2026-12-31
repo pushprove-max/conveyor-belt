@@ -59,7 +59,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [pitfalls]='Show recorded pitfalls for this project'
     [tuning]='Print tuning recommendations as JSON'
     [tests]='Record, run, manage the Card Spine, or reset tests'
-    [testaction]='Judge, explain, run, plan, or scan test files'
+    [testaction]='Judge, explain, run, plan, or audit test files and code (with --fallback)'
     [testissue]='File an issue for a test file'
     [test-settings]='Read or change per-file test settings'
     [testmap]='Build, update, or stop the test map'

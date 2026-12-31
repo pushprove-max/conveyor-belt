@@ -148,10 +148,10 @@ def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
     for c in raw_cards:
         pid, ln = c['pairId'], c['line']
         if pid not in kept_by_pair:
-            skipped.append({'line': ln, 'why': f'CARD {c["n"]} is for {pid}, which has no verified FINDING'})
+            skipped.append({'line': ln, 'about': pid, 'why': f'CARD {c["n"]} is for {pid}, which has no verified FINDING'})
             continue
         if pid in cards_by_pair:
-            skipped.append({'line': ln, 'why': f'CARD {c["n"]}: a second CARD for {pid}'})
+            skipped.append({'line': ln, 'about': pid, 'why': f'CARD {c["n"]}: a second CARD for {pid}'})
             continue
         f_obj = kept_by_pair[pid]
         card_out = {'n': c['n'], 'line': ln, 'title': c['title'], 'pairId': pid, 'kind': f_obj['kind'],
@@ -162,12 +162,12 @@ def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
     final_findings = []
     for f in kept_findings:
         if f['pairId'] not in cards_by_pair:
-            skipped.append({'line': f['line'], 'why': f'FINDING {f["pairId"]} has no valid CARD block'})
+            skipped.append({'line': f['line'], 'about': f['pairId'], 'why': f'FINDING {f["pairId"]} has no valid CARD block'})
             continue
         final_findings.append(f)
     if len(final_findings) > sa.MAX_GROUPS:
         for extra in final_findings[sa.MAX_GROUPS:]:
-            skipped.append({'line': extra['line'], 'why': f'FINDING {extra["pairId"]} is over the limit of {sa.MAX_GROUPS} findings'})
+            skipped.append({'line': extra['line'], 'about': extra['pairId'], 'why': f'FINDING {extra["pairId"]} is over the limit of {sa.MAX_GROUPS} findings'})
         final_findings = final_findings[:sa.MAX_GROUPS]
         keep_ids = {f['pairId'] for f in final_findings}
         kept_cards = [c for c in kept_cards if c['pairId'] in keep_ids]
@@ -183,21 +183,35 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='',
     with open(text_path, 'rb') as fh:
         raw_text = fh.read().decode('utf-8', 'replace')
     lines = raw_text[:-1].split('\n') if raw_text.endswith('\n') else (raw_text.split('\n') if raw_text else [])
-    raw_findings, raw_cards, skipped = auditcommon._parse_blocks(lines, spec)
+    raw_declined = []
+    raw_findings, raw_cards, skipped = auditcommon._parse_blocks(lines, spec, declined=raw_declined)
     seen = dismissed | {f['pairId'] for f in raw_findings}
+    valid_skips = 0
     for item in skipped:
         if 'pairId' not in item:
             continue
         pid = item.pop('pairId')
         fp = pair_meta.get(pid, {}).get('evidenceFingerprint')
         if pid not in pair_meta:
-            item['why'] = 'SKIP is not a candidate pairId of the dossier'
+            item.update(about=pid, why='SKIP is not a candidate pairId of the dossier')
         elif pid in seen:
-            item['why'] = 'SKIP duplicates a decision for this pairId'
+            item.update(about=pid, why='SKIP duplicates a decision for this pairId')
         elif not isinstance(fp, str) or not sa.FINGERPRINT_RE.fullmatch(fp):
-            item['why'] = 'SKIP needs a valid dossier evidenceFingerprint'
+            item.update(about=pid, why='SKIP needs a valid dossier evidenceFingerprint')
         else:
             item.update(pairId=pid, fingerprint=fp)
+            seen.add(pid)
+            valid_skips += 1
+
+    kept_declined = []
+    for item in raw_declined:
+        pid = item['about']
+        if pid not in pair_meta:
+            skipped.append({'line': item['line'], 'about': pid, 'why': 'DECLINED is not a candidate pairId of the dossier'})
+        elif pid in seen:
+            skipped.append({'line': item['line'], 'about': pid, 'why': 'DECLINED duplicates a decision for this pairId'})
+        else:
+            kept_declined.append(item)
             seen.add(pid)
 
     paths = {f[label.lower()]['path'] for f in raw_findings for label in spec.labels if label.lower() in f}
@@ -206,7 +220,7 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='',
     for f in raw_findings:
         why = _gate_finding(f, pair_meta, dismissed, kept_by_pair, entries, blobs, spec, bind)
         if why:
-            skipped.append({'line': f['line'], 'why': why})
+            skipped.append({'line': f['line'], 'about': f['pairId'], 'why': why})
             continue
         enriched = {**f, **pair_meta[f['pairId']]}
         del enriched['locations']
@@ -215,7 +229,13 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='',
         kept_findings.append(enriched)
     final_findings, kept_cards = _link_cards(kept_findings, kept_by_pair, raw_cards, skipped)
     skipped.sort(key=lambda x: x['line'])
-    return json.dumps({'findings': final_findings, 'cards': kept_cards, 'skipped': skipped}, separators=(',', ':')) + '\n'
+    refusal_prose = (not final_findings and not valid_skips and not kept_declined
+                     and auditcommon.is_refusal_prose(raw_text))
+    text_keys = [key for _, key in spec.text_fields]
+    return json.dumps({
+        'findings': final_findings, 'cards': kept_cards, 'skipped': skipped,
+        'declined': kept_declined, 'textKeys': text_keys, 'refusalProse': refusal_prose,
+    }, separators=(',', ':')) + '\n'
 
 
 def _contract_miss(paths, matches, candidates, groups):

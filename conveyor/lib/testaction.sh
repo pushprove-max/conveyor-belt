@@ -464,7 +464,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     optimize:3) [ "$2" = stop ] && spstopok "$3" optimize && tastop "$3"; return ;;
     optimize:2 | optimize-bulk:*) opask "$@"; return ;;
     judge:2 | explain:2 | suite-plan:*) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction optimize <file> | testaction optimize stop <id> | testaction optimize-bulk <file>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction ssot-audit stop <id> | testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction fallback-audit stop <id> | testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction guard-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction optimize <file> | testaction optimize stop <id> | testaction optimize-bulk <file>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... | testaction ssot-audit stop <id> | testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... | testaction fallback-audit stop <id> | testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... | testaction guard-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
   esac
   local how=$1 f=${2:-} cli model effort sha
   taseat || return # lib/testdebug.sh
@@ -763,7 +763,7 @@ tarun() { # <the record> <worktree> <prompt>
   if [ -n "$stopped" ]; then state=stopped
   elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
   elif [ $rc = 0 ]; then state=done
-  else state=failed; why=$(jq -cn --arg r "exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)" '$r[0:600]'); fi
+  else state=failed; why=$(jq -cn --arg r "exit $rc: $(cliwords "$(tail -n 12 "$f.err" 2>/dev/null)")" '$r[0:600]'); fi
   if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = pattern-scan ]; then # spparse(): lib/suiteplan.sh
     psend "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns; run in this shell, so it sees a stop that came while it read the text (3)
   elif ca_spec "$how"; then
