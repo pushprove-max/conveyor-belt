@@ -175,7 +175,7 @@ t_h5shutgap() {
   got=$(loop health | jq -c '.blocked | map(.card)')
   [ "$got" = "[\"$p-2\"]" ] || fail "conveyor.sh health's blocked between the two steps of a shut: $got"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsaskpass'
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsask'
   got=$(jq -rs 'map(.id | strings | select(startswith("blocked-"))) | unique | join(" ")' "$T/$CASE/ledger.jsonl" 2>&1)
   [ "$got" = "blocked-$p-2" ] || fail "needsask() asked the owner about: $got: $(cat "$T/$CASE/run.out")"
 }
