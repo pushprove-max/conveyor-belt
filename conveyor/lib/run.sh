@@ -721,14 +721,14 @@ turneligible() {
   red='' redtc=''; [ "$cap" -le 0 ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || return 1; [ "$building" -lt "$cap" ] || [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests(), at the cap only; red below it too: the pick below the cap takes that entry's fix card (REDONLY, turnpick())
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pick(), lib/pickserver.sh).
-  local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
+  local ask=$now lift=${ctl:-} over=''; [ "$now" != paused ] || { lift=$(pauselift "${ctl:-}") && ask=$(DAYSPENT=${dayspend:-} state "$lift" "$pct"); } || { lift=${ctl:-}; ask=$now; }
   # At capacity a new now entry may be the only reason to ask. Keep ctl for the guard comparison.
   local latest
   if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || latest=''; fi
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     if apifresh || acctqueueblocked "${ctl:-}" || ! healsonce; then waits=1
-    elif { [ "$ask" = running ] || { [ "$ask" = "paused by guard" ] && guardoverride "${ctl:-}"; }; } && ghwait >/dev/null; then waits=1 ghblocked=1
-    elif [ "$ask" != running ] && { [ "$ask" != "paused by guard" ] || ! guardoverride "${ctl:-}"; }; then asking=1
+    elif [ "$ask" != running ] && { [ "$ask" != "paused by guard" ] || ! { guardoverrideready "$lift" && over=1; }; }; then asking=1
+    elif ghwait >/dev/null; then waits=1 ghblocked=1
     else
       # shellcheck disable=SC2034 # turnpicks compares the wake count before each pick.
       ISSUESWOKE=${nudged:-}
@@ -761,7 +761,7 @@ turneligible() {
   # of it waits for a slot when it asks for none.
   # shellcheck disable=SC2034 # RUNNING is read by room() and slotput, from lib/pick.sh
   RUNNING=$inuse
-  slotupdate "$([ "$asking" = 1 ] && { [ "$ask" = running ] || { [ "$ask" = "paused by guard" ] && guardoverride "${ctl:-}"; }; } && echo 1)"
+  slotupdate "$([ "$asking" = 1 ] && { [ "$ask" = running ] || [ -n "$over" ]; } && echo 1)"
 }
 slotupdate() {
   if ! slotturn "$inuse" "${1:-}"; then

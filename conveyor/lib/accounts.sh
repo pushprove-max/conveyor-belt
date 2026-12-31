@@ -145,6 +145,20 @@ guardoverride() { # [control]
   jq -e '(.cards // {} | length) > 0' <<<"${1:-null}" >/dev/null 2>&1
 }
 
+# True (0) when a lifted control record has a per-issue seat override in .cards whose own seats are runnable
+# (SEATCARD=<n> guardread with ask), stopping at the first one. Separate from guardoverride() so drypick() and
+# locked pickask() rechecks stay free of usage reads.
+guardoverrideready() { # <lifted control>
+  local c=${1:-null} n r
+  guardoverride "$c" || return 1
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    r=$(SEATCARD=$n guardread "$c" ask)
+    [ "$(DAYSPENT=${dayspend:-} state "$c" "$r")" = running ] && return 0
+  done < <(jq -r '.cards // {} | keys[]' <<<"$c" 2>/dev/null)
+  return 1
+}
+
 # True (0) when control record has any Claude/Codex guard threshold or pool enabled.
 anyguardon() { # [control]
   jq -e '((.guard // .guard5h // .codexGuard // .codexGuard5h) != null)

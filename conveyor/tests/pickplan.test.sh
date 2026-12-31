@@ -564,13 +564,31 @@ t_pickplanpauseheld() {
     signinpause "the sign-in failed" && pick "" "" "$i" && echo "signin: $(jq -sc "map(select(.step == \"picked\")) | length" "$ST/cards.jsonl")"
     mkdir -p "${HOST%/*}" && echo "{}" > "$HOST" && mlocked slotput 0 true
     c=$(ctl) && ctlput "$c" "$(jq -c ".signin = null" <<<"$c")" && ctl=$(ctl) && pct=95 && turnask > /dev/null 2>&1; echo "guarded: [$asking] [${issues:-}] $(jq -c .wants "$MSLOT")"; rm -f "$HOST"
+    echo "pick: [$(PICKEMPTY=1 pick "" "$pct" "$issues" "$ctl")]"
     pct="" && turnask > /dev/null 2>&1; for n in 1 2 3; do pick "" "" "$issues"; done
     jq -c ".version = \"1.2.0\"" "$T/$CASE/cards/release/run.json" > "$T/$CASE/run.new" && mv "$T/$CASE/run.new" "$T/$CASE/cards/release/run.json" && echo "limit: $(rellimit "$issues" 2> /dev/null)"'
   local out; out=$(cat "$T/$CASE/run.out")
   grep -qxF 'signin: 0' <<<"$out" || fail "paused after a failed sign-in, the pick took a card: $out"
   grep -qxF 'guarded: [1] [] false' <<<"$out" || fail "paused, with the reading over the guard, the turn asked for the open issues, or its machine slot file still wants a slot (it keeps its place in the machine's queue): $out"
+  grep -qxF 'pick: []' <<<"$out" || fail "paused by guard with no runnable override card and empty issues, pick returned wait or a card: $out"
   [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '["cX"]' ] \
     || fail "paused, #21's seat at the guard, the picks did not take cX alone: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
   ! grep -qF '#21: held by the usage guard' <<<"$out" || fail "paused, the plan's queue (upnext()) did not leave out #21, its seat at the guard, as its commit does: $out"
   grep -qxF 'limit: {"issues": [], "cards": []}' <<<"$out" || fail "paused, with no fix of the run waiting, the release limit was not one of no card: $out"
+}
+
+# Bug it catches: while paused by guard, a turn must still ask for open issues, keep its machine slot, and start an
+# override card (#21) whose own seat is below its guard, even when an earlier override card (#20) is over its guard.
+t_pickplanpauseunder() {
+  ppfixes
+  jq -c --argjson i "$(issue 20 2026-11-30T04:00:02Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0"')" '. + [$i]' "$STUB/issues.json" > "$T/$CASE/issues.new" && mv "$T/$CASE/issues.new" "$STUB/issues.json" || fail "could not add #20"
+  loop control guard 90 > /dev/null && loop control card 20 builder claude-sonnet-5-5 high > /dev/null && loop control card 21 builder claude-sonnet-5-5 high > /dev/null || fail "guard 90 or card seats were refused"
+  fx_in "$PPTURN"'guardread() { case ${SEATCARD:-} in 20) echo "{\"pct\": 95}";; 21) echo "{\"pct\": 50}";; esac; }; guard=90; pct=95
+    mkdir -p "${HOST%/*}" && echo "{}" > "$HOST" && mlocked slotput 0 true
+    turnask > /dev/null 2>&1; echo "under: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}") $(jq -c .wants "$MSLOT")"; rm -f "$HOST"
+    pick "" "$pct" "$issues"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qxF 'under: [1] [5,21,22,20] true' <<<"$out" || fail "paused by guard with #21 below its guard, the turn did not ask for issues or keep its slot: $out"
+  [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '[21]' ] \
+    || fail "paused by guard with #21 below its guard, the pick did not start #21 alone: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
 }
