@@ -385,7 +385,7 @@ cardopen() {
       else unset RACCT; fi
     fi
   }
-  reading >/dev/null 2>&1
+  reading "" refresh >/dev/null 2>&1
   # The card's process (p_started: with pid, it names it), for health to tell a card whose process is gone; left out
   # when ps does not say when it started. Read here: inside $(...) BASHPID is that subshell's.
   # The engine commit the card runs on to its end (RAN), for what built what and for prune() (lib/install.sh).

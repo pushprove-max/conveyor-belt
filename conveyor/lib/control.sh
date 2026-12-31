@@ -235,9 +235,17 @@ notwhole() {
 # The question has 30 s times the load factor (loadfactor(), LOADSCALE: lib/testrun.sh), as a push has its pushTimeout:
 # a busy machine answers more slowly, and a question cut off leaves no reading. A fresh caller waits
 # 10 s more than that for an asker already at it. Where testrun.sh is not loaded, the limit stays 30 s.
-reading() { # [fresh] [guard | health | ask]
-  local t0 asked=$LIMIT.asked${ACCT:+.$ACCT}; t0=$(date +%s)
-  [ -n "$GITHUB" ] || ( lim=$(awk -v n=30 -v f="$(loadfactor 2>/dev/null)" "${LOADSCALE:-}" 2>/dev/null) && [[ $lim =~ ^[0-9]+$ ]] || lim=30
+# A non-fresh check whose last asking is under LIMIT_TTL skips loadfactor() and flock in pure bash. With refresh, no
+# trailing lastread() or guardlast() query runs.
+reading() { # [fresh] [guard | health | ask | refresh]
+  local t0=$EPOCHSECONDS asked=$LIMIT.asked${ACCT:+.$ACCT} last_asked='' skip=''
+  if [ -z "$GITHUB" ]; then
+    if [ "${1:-}" != fresh ] && [ -r "$asked" ] && { IFS= read -r last_asked < "$asked" 2>/dev/null || [ -n "$last_asked" ]; } \
+      && [[ $last_asked =~ ^[0-9]+$ ]] && [[ ${LIMIT_TTL:-} =~ ^[0-9]+$ ]] \
+      && (( LIMIT_TTL > 0 && EPOCHSECONDS >= last_asked && EPOCHSECONDS - last_asked < LIMIT_TTL )); then
+      skip=1
+    fi
+    [ -n "$skip" ] || ( lim=$(awk -v n=30 -v f="$(loadfactor 2>/dev/null)" "${LOADSCALE:-}" 2>/dev/null) && [[ $lim =~ ^[0-9]+$ ]] || lim=30
     if [ "${1:-}" = fresh ]; then flock -w $((lim + 10)) 7 || exit 0; [ "$(cat "$asked" 2>/dev/null || echo 0)" -le "$t0" ] || exit 0
     else flock -n 7 || exit 0; [ $(($(date +%s) - $(cat "$asked" 2>/dev/null || echo 0))) -ge "$LIMIT_TTL" ] || exit 0; fi
     date +%s > "$asked"
@@ -276,7 +284,12 @@ reading() { # [fresh] [guard | health | ask]
     stdb append limit <<<"$row"
     stdb keep limit 4000 2000
   ) 7>>"$LIMIT.lock"
-  if [ -n "${2:-}" ]; then guardlast "$2"; else lastread; fi
+  fi
+  case ${2:-} in
+    refresh) return 0 ;;
+    '') lastread ;;
+    *) guardlast "$2" ;;
+  esac
 }
 # What a pick does now, from the control record ("" when it does not read) and the guard reading or weekly percent ("" for none):
 # running, paused, stopped, "paused by guard", "paused by daily limit" (below), "paused: free disk <n> GB under the <floor> GB floor" (the card folder's
