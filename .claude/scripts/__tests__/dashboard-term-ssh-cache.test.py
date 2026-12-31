@@ -103,6 +103,76 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
                 # Both clocks are read in whole seconds, so the time can be one second off.
                 self.assertAlmostEqual(ds.stamp_time(row['waitingSince']), began - 30, delta=1, msg=path)
 
+            # Bug: a second reading that tmux does not answer. Without the first one, only the second gives the time.
+            read = ds._term_state._term_read_lists
+
+            def no_first_clock(proc, marker, deadline):
+                data, complete = read(proc, marker, deadline)
+                return (data[:data.rstrip('\n').rfind('\n') + 1] + '-\n' if proc.args[0] == 'ssh' else data), complete
+
+            ds._STATE_CACHE.clear()
+            with mock.patch.object(ds._term_state, '_term_read_lists', no_first_clock):
+                row, = dh.get('/api/terms?state=1', self.jar).json()['sessions']
+            self.assertAlmostEqual(ds.stamp_time(row['waitingSince']), began - 30, delta=1)
+
+    def _wait_since(self, stamped, polls):
+        """waitingSince, in seconds after 12:00:00 or None, after each poll: (sent, build host's clock, received, its clock
+        again, received again). A second clock of None never comes. The one wait is stamped by the build host's clock."""
+        noon = 1798718400
+        dh.write(os.path.join(dh.BIN, 'ssh'), '#!/bin/sh\nexec cat >/dev/null\n', mode=0o755)
+        read = ds._term_state._term_read_lists
+        row = _row().rstrip('\n') + f'\t\twaiting\tquestion\t{noon + stamped}\tclaude\t{noon}\t80\t24\t\t\t\t\t\n'
+        since = []
+        with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=fixture_dir(self.addCleanup, 'local.', 24)), \
+                mock.patch.object(ds, '_STATE_CACHE', {}) as cache, \
+                mock.patch.dict(ds._TERM_HOST_SOCK_CACHE, {TARGET: OLD_SOCK}), \
+                mock.patch.dict(ds._term_host._TERM_HOST_CLOCK_AHEAD, clear=True), \
+                mock.patch.object(ds._term_state._ssh, 'ssh_mux_clear'), \
+                mock.patch.object(ds._term_state, 'time', wraps=time) as clock:
+            for sent, *first, again, received_again in polls:
+                def reply(proc, marker, deadline, first=first, again=again, received_again=received_again):
+                    if proc.args[0] != 'ssh':
+                        return read(proc, marker, deadline)
+                    end = marker.decode()[:-4]
+                    communicate = proc.communicate
+
+                    def second_reply(commands, timeout):
+                        communicate(commands, timeout=timeout)
+                        clock.time.return_value = noon + received_again
+                        if again is None:
+                            raise subprocess.TimeoutExpired(proc.args, timeout)
+                        return f'{noon + again}\n{end}\n'.encode(), None
+
+                    proc.communicate = second_reply
+                    clock.time.return_value = noon + first[1]
+                    return f'{row}{end}\n{noon + first[0]}\n', True
+
+                clock.time.return_value = noon + sent
+                cache.clear()
+                with mock.patch.object(ds._term_state, '_term_read_lists', reply):
+                    wait, = dh.get('/api/terms?state=1', self.jar).json()['sessions']
+                since.append(ds.stamp_time(wait['waitingSince']) - noon if 'waitingSince' in wait else None)
+        return since
+
+    def test_a_slow_reply_does_not_make_a_build_hosts_wait_look_later(self):
+        # Bug (#4733): the reply's delay was taken off the offset of the build host's clock (30 seconds here), so its wait
+        # from second 10 got second 12, that of a later local wait, and was named the newest.
+        self.assertEqual(self._wait_since(40, [(13.7, 43, 15.3, 45, 15.4)]), [10])
+
+    def test_a_slow_request_does_not_make_a_build_hosts_wait_look_earlier(self):
+        # Bug: half of the request's delay went into the offset (-30 seconds here), so a wait from second 12 got second 11,
+        # that of an earlier local wait, which was then named the newest.
+        self.assertEqual(self._wait_since(-18, [(10.2, -18, 12.05, -18, 12.15)]), [12])
+
+    def test_an_offset_from_before_a_clock_change_is_not_used(self):
+        # Bug: the first poll's offset (28 seconds) was kept, as the slow second poll allows it too; the clock had moved on
+        # to 30 seconds ahead, so the wait from second 10 got second 12.
+        self.assertEqual(self._wait_since(40, [(5.45, 33, 5.55, 33, 5.65), (13.7, 43, 15.3, 45, 15.4)])[1], 10)
+
+    def test_a_wait_has_no_time_when_only_a_slow_reading_came(self):
+        # Bug: a guess from one slow reading, over a second off, could put the wait before or after a local one wrongly.
+        self.assertEqual(self._wait_since(40, [(13.7, 43, 15.3, None, 15.7)]), [None])
+
     def test_remote_state_empty_tmux_has_no_host_error_but_refused_ssh_does(self):
         # tmux 3.6 lists no sessions, then list-panes fails on the running, empty server.
         ssh = os.path.join(dh.BIN, 'ssh')

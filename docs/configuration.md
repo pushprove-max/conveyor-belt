@@ -2310,8 +2310,9 @@ Local and remote checks share a two-second limit. If a pane check times out, the
 If the build host takes too long to list sessions, the activity check omits them. You can still request the full list.
 If the Board finds a prompt, it reports `waiting` with `agentSource` set to `pane`. The time in
 `agentUpdatedAt` stays the same until the wait ends. For a wait on a build host, `waitingSince` gives the
-start of the wait by the clock of the Board's machine, to within about a second, because the clock of the build host
-can differ. It is absent until the Board has read that clock. If the last working hook and the last output are both
+start of the wait by the clock of the Board's machine, because the clock of the build host can differ. It is correct to
+about a second. It is absent until the Board has read that clock, and when the connection was too slow in the last
+check to compare the clocks. If the last working hook and the last output are both
 over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
 
 ### The conveyor-term service
