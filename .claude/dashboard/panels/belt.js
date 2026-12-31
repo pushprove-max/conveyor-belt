@@ -431,6 +431,11 @@
       }
       parts.push(facts);
     }
+    if (push.merge) {
+      const row = h('p', 'row-meta');
+      row.append(ctx.text.measure('To merge', window.UNITS.pushMerge(h, push.merge)));
+      parts.push(row);
+    }
     for (const [label, cards] of [['In this push', push.current], ['Waiting for the next push', push.waiting]]) {
       if (push.undivided) break;
       const fold = h('details', 'landed-build-details'), list = h('ul', 'pb-ul');

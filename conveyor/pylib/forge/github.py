@@ -37,6 +37,8 @@ _ALLOWED_PR_STATES = frozenset({"open", "closed", "merged", "all"})
 _ALLOWED_MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
 _ALLOWED_STATUS_STATES = frozenset({"error", "failure", "pending", "success"})
 _CI_MAX_PAGES = 50
+_ACTIONS_READ_TIMEOUT = 20
+_ACTIONS_READ_RE = re.compile(r"jobs/[0-9]+(?:/logs)?")
 
 
 def validate_host(raw_host: str | None) -> str:
@@ -151,6 +153,7 @@ def _exec_with_token(
     env: Mapping[str, str] | None = None,
     timeout: float | None = DEFAULT_GH_TIMEOUT,
     stdin: str | None = None,
+    errors: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], str | None]:
     token, _method = resolve_auth(host=host, auth_ref=auth_ref, env=env)
     cmd = ["gh", *args]
@@ -163,6 +166,7 @@ def _exec_with_token(
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                errors=errors,
                 timeout=timeout,
                 check=False,
             )
@@ -174,6 +178,7 @@ def _exec_with_token(
                 input=stdin,
                 capture_output=True,
                 text=True,
+                errors=errors,
                 timeout=timeout,
                 check=False,
             )
@@ -223,6 +228,7 @@ def run_gh(
     timeout: float | None = DEFAULT_GH_TIMEOUT,
     stdin: str | None = None,
     failed_out: bool = False,
+    errors: str | None = None,
 ) -> str:
     """Run `gh` and return stdout, raising ForgeError on non-zero exit unless failed_out is True."""
     proc, token = _exec_with_token(
@@ -233,6 +239,7 @@ def run_gh(
         env=env,
         timeout=timeout,
         stdin=stdin,
+        errors=errors,
     )
     if proc.returncode != 0 and not failed_out:
         detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
@@ -371,6 +378,10 @@ class GitHubForge(ForgeBase):
             self._repo = validate_repo(data["nameWithOwner"])
             return self._repo
         raise ForgeError("could not resolve GitHub repository slug")
+
+    def repo_url(self) -> str:
+        """Return https://<host>/<owner>/<name>, the start of each GitHub link of this repository."""
+        return f"https://{self.host}/{self.repo_slug()}"
 
     def repo_visibility(self) -> str:
         """Return 'public' or 'private' from `gh repo view --json visibility`."""
@@ -704,6 +715,20 @@ class GitHubForge(ForgeBase):
         if err:
             return ci_unavailable(ref, err)
         return evaluate_ci_results(ref, clean_names, runs_by_name, statuses)
+
+    def actions_get(self, path: str) -> str:
+        """Read one GitHub Actions job or job log as text (never a write or a rerun)."""
+        if not isinstance(path, str) or not _ACTIONS_READ_RE.fullmatch(path):
+            raise ValueError(f"invalid Actions read path {path!r}")
+        return run_gh(
+            ["api", f"repos/{self._api_repo()}/actions/{path}"],
+            host=self.host,
+            auth_ref=self._auth_ref,
+            repo_root=self.repo_root,
+            env=self._env,
+            timeout=_ACTIONS_READ_TIMEOUT,
+            errors="replace",  # a job log can hold any bytes
+        )
 
     def release_create(
         self,

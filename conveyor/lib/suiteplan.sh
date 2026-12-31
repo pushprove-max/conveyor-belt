@@ -411,7 +411,8 @@ sys.stdout.write(json.dumps(info, separators=(",", ":")))' "${FENCES_PY%/*}"); r
 }
 # Upfront issueform(), psprivate() and suite-plan Done-when move (spdwmove()) of todo[] before filing any card or batch
 # (spfile()). With <all>=1 (audit --batch with 2+ cards), checks every selected card through issueform() and psprivate()
-# even when rules.testissues is off or unedited. For suite-plan, spdwmove() runs even when rules.testissues is off.
+# even when rules.testissues is off or unedited. An edited card of an audit with CA_CARDCHECK=true also passes the
+# proof check of the audit's tool. For suite-plan, spdwmove() runs even when rules.testissues is off.
 spfilecheck() { # <all: 0|1>
   local all=${1:-0} out='' u='' i k a why n chk rc mv m
   [ "$all" = 1 ] || [ "$act" = suite-plan ] || [ "$act" = security-audit ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
@@ -431,6 +432,12 @@ spfilecheck() { # <all: 0|1>
       # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading or a fenced line that changes its items (one a card).
       [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$n" || u+="${u:+; }the text of card $n of the $what $id: ${why#Not run: }" u=${u%.}
       continue
+    fi
+    # The judge gate checked the record's own text. An edit replaces it, so the audit's tool checks the card again.
+    if [ -n "$priority" ] && [ "$a" = true ]; then
+      why=$(ca_cardcheck "$k" "$rec"); rc=$?
+      [ "$rc" = 0 ] || [ "$rc" = 2 ] || { echo "conveyor: the edit of card $n of the $what $id could not be checked by $CA_TOOL; nothing filed" >&2; return 1; }
+      [ "$rc" = 0 ] || u+="${u:+; }the edit of card $n of the $what $id: $why"
     fi
     if [ "$act" = suite-plan ]; then
       mv=$(spdwmove "$(jq -r .body <<<"$k")"); rc=$?

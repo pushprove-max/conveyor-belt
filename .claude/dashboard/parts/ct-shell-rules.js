@@ -11,7 +11,7 @@
   // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
   // The strip draws them in this order. Keys 1 to 9 map to the 9 panel destinations (Live Floor through Benchmarks).
   const DESTS = [['terminal', 'Terminal', 'terminal'], ['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['plan', 'Plan', 'plan'],
-    ['rules', 'Rules', 'rules'], ['tests', 'Tests', 'tests'], ['selfheals', 'Self-heals', 'selfheals'], ['telemetry', 'Telemetry', 'overview'],
+    ['rules', 'Rules', 'rules'], ['tests', 'Tests', 'tests'], ['selfheals', 'Self-heals', 'selfheals'], ['telemetry', 'System', 'overview'],
     ['benchmarks', 'Benchmarks', 'bench']];
   const KEY_DESTS = DESTS.filter((d) => d[0] !== 'terminal');
   // The destination one key opens ('1' to '9', in Live Floor..Benchmarks order), or null.
@@ -221,7 +221,7 @@
 
   // Each destination's badge, {key: [count, tone]} (no key: none), as the mockup counts them: Live Floor, the loops
   // paused (each project not running, and one for the machine paused by you or by the all-projects daily limit); Tests,
-  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's
+  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; System, Health's
   // faults and warnings (bad when there is a fault, warn when only warnings); Rules, what its panels say needs you.
   // f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, healthWarnings, rules}.
   const healthCounts = (ds) => {

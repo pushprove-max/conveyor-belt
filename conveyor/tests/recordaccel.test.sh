@@ -8,6 +8,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitusd.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -179,6 +181,35 @@ t_checksocket() {
     ( postworker base good tip && [ "${CONVEYOR_STDB_SOCK:-}" = "$STUB/loop" ] ) &&
     [ -f "$STUB/post.ok" ]'
   [ "$RC" = 0 ] || fail "checks, treecheck or postworker leaked CONVEYOR_STDB_SOCK or removed it from the shell: $(cat "$T/$CASE/run.out")"
+}
+
+# A card's price must keep its own pack's rate while the loop prices the day in the same daemon. Bug caught: dayspent put
+# its rate in the price tables with no lock, between a stepswork call's prices and its sum.
+t_recorddaylock() {
+  zyg_ok && type -t stdb_rpc > /dev/null || return 0 # no daemon client on this host
+  local d=$T/$CASE
+  setup '[]'; USDMODEL=m usdline c5 5 build 2 # 100000 output tokens
+  usdoverlap 'RATE=30; TZ=UTC CONVEYOR_NOW=1793534400 dayspent > "$T/$CASE/30"' # noon of the day of usdline's step
+  [ "$(cat "$d/run.out")" = held ] && [ "$(jq -r '"\(.usd + 0) at \(.basis.m.output)"' "$d/10")" = '1 at 10' ] && [ "$(jq '.usd + 0' "$d/30")" = 3 ] \
+    || fail "a card's price at 10 dollars and the day's at 30 did not each keep their rate: $(cat "$d/run.out" "$d/10" "$d/30" "$d/hold.err")"
+}
+
+# An issue at its dollar limit must stay stopped when the loop restarts the record server. Bug caught: recordretry()
+# killed the daemon after it took the issue's pricing call, the spend read as unknown, and the session started.
+t_recordretryusd() {
+  zyg_ok && type -t stdb_rpc > /dev/null || return 0 # no daemon client on this host
+  local d=$T/$CASE
+  setup '[]'; loop control rules issueusd=63 cardusd=off > /dev/null && usdissue || fail "the issue could not be made"
+  pricehold "$d" 1 # usdstop prices the card, then its issue: the second call is held
+  fx_in 'declare -F recordretry > /dev/null || . "$HERE/lib/runjobs.sh"
+    export CONVEYOR_STDB_SOCK=$HOLDSOCK; unset CONVEYOR_STDB_DIRECT
+    ( USDISSUE=5 usdstop /x/c5; echo "rc=$?" ) > "$T/$CASE/stop" 2>&1 & stop=$!
+    read -r -t 60 x <> "$T/$CASE/ev"; echo "$x"
+    recordstart() { :; }
+    recorddir=$T/$CASE recordtried="" recordpid=$HOLDPID recordborn=$(p_started "$HOLDPID"); recordretry; wait "$stop"'
+  priceholdend
+  grep -qx held "$d/run.out" && grep -q 'did not price the steps' "$d/stop" && grep -q 'limit of issue #5: its cards spent $63 of $63' "$d/stop" && grep -qx 'rc=1' "$d/stop" \
+    || fail "a restart of the record server let an issue at its limit start a session: $(cat "$d/run.out" "$d/stop" "$d/hold.err")"
 }
 
 # A restart must finish an accepted append exactly once, even when TERM arrives before its reply.

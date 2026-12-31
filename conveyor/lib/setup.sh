@@ -53,9 +53,12 @@ researchdefault() {
 # name.
 # --test-progress yes|no (yes when not given; /conveyor-belt:setup asks it): yes wires Conveyor's test reporter for
 # each runner the pack's test.fileCommand runs into it, or says where it goes (progresswire()).
-# The question "Which command lints the project?" (docs/setup.md): asked by /conveyor-belt:setup while the pack has no
-# lint field, answered by --lint <command> with --lint-files <pathspec> (one for each). The command is probed as doctor
+# The question "Lint command": in SETUP_QUESTIONS while the pack has no lint field and no ready entry fits, answered by
+# --lint no or --lint <command> with --lint-files <pathspec> (one for each). The command is probed as doctor
 # probes it (setuplint()) and written in the pack's lint.commands only when the probe says ok or findings.
+# The question "Give CLAUDE.md to each card?" (AGENTS.md too): in SETUP_QUESTIONS while the pack's ruleFiles is empty,
+# answered by --rule-files yes|no; yes writes the files as ruleFiles, and is refused before any write when a card could
+# not read them (setup_q_eval_rule_files()). These two and --no-tests are optional: a call that leaves them out goes on.
 # While the pack has no lint field, setup also offers a ready entry for shellcheck, ruff and ESLint, each only when
 # the project tracks that tool's config (lintready()), answered by --lint-ready; a pyproject.toml that holds ruff's
 # config is asked of apart, --lint-shared, as lint policy (setupready()). A project with files of a language that has
@@ -97,7 +100,7 @@ researchdefault() {
 # linkFromMain; --worktree-setup <command> writes worktree.setup, the install run in each card worktree, which a
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
-SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint no | --lint <command> --lint-files <pathspec>...] [--rule-files yes|no] [--lint-ready yes|no] [--lint-shared yes|no] [--lint-workflows yes|no][--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -116,12 +119,13 @@ setup_trim() {
   _sa_v=${_sa_v%"${_sa_v##*[![:space:]]}"}
   printf '%s' "$_sa_v"
 }
-setup_ask_text() { # <var> <prompt> [required]
-  local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_ans
+setup_ask_text() { # <var> <prompt> [required] [default]
+  local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_def=${4:-} _sa_ans
   while :; do
-    printf '%s: ' "$_sa_prompt"
+    printf '%s%s: ' "$_sa_prompt" "${_sa_def:+ (default: $_sa_def)}"
     IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
+    [ -n "$_sa_ans" ] || _sa_ans=$_sa_def
     if [ -n "$_sa_ans" ] || [ "$_sa_req" != required ]; then
       printf -v "$_sa_var" '%s' "$_sa_ans"
       return 0
@@ -148,13 +152,14 @@ setup_ask_choice() { # <var> <prompt> <default> <choice>...
     echo "conveyor: please answer one of: $_sa_opts"
   done
 }
-setup_ask_list() { # <array var> <prompt> [required]
+setup_ask_list() { # <array var> <prompt> [required] [default, comma-separated]
   local -n _sa_out=$1
-  local _sa_prompt=$2 _sa_req=${3:-} _sa_ans _sa_part _sa_raw=() _sa_items=()
+  local _sa_prompt=$2 _sa_req=${3:-} _sa_def=${4:-} _sa_ans _sa_part _sa_raw=() _sa_items=()
   while :; do
-    printf '%s: ' "$_sa_prompt"
+    printf '%s%s: ' "$_sa_prompt" "${_sa_def:+ (default: $_sa_def)}"
     IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
+    [ -n "$_sa_ans" ] || _sa_ans=$_sa_def
     _sa_items=()
     if [ -n "$_sa_ans" ]; then
       IFS=, read -ra _sa_raw <<<"$_sa_ans"
@@ -202,9 +207,15 @@ declare -F _origin_is_local_dir >/dev/null || . "${BASH_SOURCE[0]%/*}/pymod.sh" 
 # A worker can stop during install or label lookup before the parent sees setup return.
 setup_save_pack_state() (
   . "$HERE/lib/projectadd.sh" || return 1
-  local PA_W_ID=$1 spec
+  local PA_W_ID=$1 spec sha state
   _pa_valid_id "$PA_W_ID" || return 1
   spec=$(<"$(_pa_job_path "$PA_W_ID")") || return 1
+  if [ "${2:-}" = allow-head-move ]; then
+    # packcommit() just made this commit: a retry must know it from the user's own commits (packothers()).
+    sha=$(git -C "$MAIN" rev-parse HEAD) \
+      && state=$(jq -c --arg c "$sha" '.packCommit = $c' "$(_pa_state_path "$PA_W_ID")") \
+      && _pa_state_write "$PA_W_ID" "$state" || return 1
+  fi
   _pa_save_reviewed_state "$MAIN" "$spec" "${2:-}"
 )
 
@@ -218,7 +229,7 @@ setup() { # as SETUP_USAGE
   local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() rfa='' rfs='' rfx='' lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
@@ -240,7 +251,8 @@ setup() { # as SETUP_USAGE
     [ "$1" != --json ] || { qjson=1; shift; continue; }
     [ "$1" != --board-only ] || { bo=1; shift; continue; }
     [ "$1" != --start-held ] || { start_held=1; shift; continue; }
-    [ "$1" != --no-tests ] || { no_tests=1; shift; continue; }
+    # A bare --no-tests is a yes. The Board and project add give the answer too.
+    [ "$1" != --no-tests ] || { no_tests=yes; shift; case ${1-} in yes|no) no_tests=$1; shift ;; esac; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
     case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-}; test_given=1 ;;
@@ -261,6 +273,7 @@ setup() { # as SETUP_USAGE
       --worktree-setup) ws=${2-}; [ -n "$ws" ] || { set -- x; break; } ;;
       --lint) lc=${2-}; [ -n "$lc" ] || { set -- x; break; } ;;
       --lint-files) lfs+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
+      --rule-files) rfa=${2-}; [[ $rfa == yes || $rfa == no ]] || { set -- x; break; } ;;
       --size) sz=${2-}; [[ $sz =~ ^([1-9][0-9]*|no)$ ]] || { set -- x; break; } ;;
       --size-files) szf+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
       --size-skip) szs+=("${2-}"); [[ -n ${2-} && ${2-} != /* && ${2-} != *\** ]] || { set -- x; break; } ;;
@@ -289,7 +302,7 @@ setup() { # as SETUP_USAGE
         fi ;; esac
     [ $# -ge 2 ] || { set -- x; break; }; shift 2
   done
-  if [ -n "$no_tests" ]; then
+  if [ "$no_tests" = yes ]; then
     if [ -n "$test_given" ] || [ ${#prods[@]} -gt 0 ]; then
       echo "conveyor: use --no-tests without --test or --product" >&2; return 2
     fi
@@ -297,8 +310,8 @@ setup() { # as SETUP_USAGE
       echo "conveyor: $PACK already exists. Run setup without --no-tests" >&2; return 2
     fi
   fi
-  # --lint-files names the files of --lint's command only: given alone, it is a wrong call.
-  [ -n "$lc" ] || [ ${#lfs[@]} = 0 ] || set -- x
+  # --lint-files names the files of --lint's command only: given alone, or with --lint no, it is a wrong call.
+  { [ -n "$lc" ] && [ "$lc" != no ]; } || [ ${#lfs[@]} = 0 ] || set -- x
   # --size-files and --size-skip belong to --size <lines>: given with no limit, or with no, they are a wrong call.
   { [ -n "$sz" ] && [ "$sz" != no ]; } || [ $((${#szf[@]} + ${#szs[@]})) = 0 ] || set -- x
   # --spine-files is the list of --spine yes: given with no yes, it is a wrong call.
@@ -314,7 +327,7 @@ setup() { # as SETUP_USAGE
       || { echo "conveyor: --tracker-file $tf must hold a JSON object" >&2; return 1; }
   fi
   if [ -n "$bo" ]; then
-    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no}
+    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} lwa=${lwa:-no} lc=${lc:-no} rfa=${rfa:-no}
   fi
   if [ -n "$qmode" ]; then
     if [ -z "$bo" ]; then routeask nomodel || return; fi
@@ -354,6 +367,10 @@ setup() { # as SETUP_USAGE
     [ -n "$sv" ] || sv=no
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
     p='' f=''
+  fi
+  # Before any write: each card stops on a rules file it cannot read.
+  if [ "$rfa" = yes ] && [ -n "$rfx" ]; then
+    echo "conveyor: --rule-files yes cannot be done: $rfx; correct that, or run setup again with --rule-files no" >&2; return 2
   fi
   if [ -z "$p$f" ] && [ -n "$pin" ]; then
     ownclone || { echo "conveyor: the pin could not be written: $HERE is in no git checkout of its own; remove --pin to follow releases" >&2; return 1; }
@@ -447,7 +464,12 @@ setup() { # as SETUP_USAGE
     echo "conveyor: wrote the pack's worktree.setup: $ws, run in each card's worktree before its build and tests"
   fi
   if [ "$lra" = yes ] && [ -n "$lro" ] && [ "$lro" != '[]' ]; then setupready "$p" "$lro" "$lsa" || return 1; fi
-  [ -z "$lc" ] || setuplint "$p" "$lc" "${lfs[@]}" || return 1
+  [ -z "$lc" ] || [ "$lc" = no ] || setuplint "$p" "$lc" "${lfs[@]}" || return 1
+  if [ "$rfa" = yes ] && [ -n "$rfs" ]; then
+    jq --argjson r "$rfs" '.ruleFiles = $r' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
+      || { rm -f "$PACK.new"; echo "conveyor: the pack's ruleFiles could not be written" >&2; return 1; }
+    echo "conveyor: wrote the pack's ruleFiles: $(jq -r 'join(", ")' <<<"$rfs"), given to each card"
+  fi
   if [ "$lwa" = yes ] && [ "${_sq_lwo_ok:-0}" = 1 ]; then setupworkflows "$p" || return 1; fi
   if [ "$tpa" = yes ] && [ -n "$tp" ]; then
     tp=$(jq -c 'map(.p)' <<<"$tp") || return 1
@@ -648,15 +670,153 @@ desktopbundle() {
     echo "$d/conveyor-units.mcpb: open it in Claude Desktop to install it"
   fi
 }
+# What each place that the remote pushes to has at <ref> now, one `<ref>:<sha>` a line (no sha: no such branch), as
+# git push --force-with-lease takes it. It asks each place, with packpushwait()'s gitcmd: the tracking branch can be
+# old, and a push URL can name another repository than the one git fetches from. Fails (1) with git's reason on stderr.
+packleases() ( # <ref>
+  local tip rc url urls from place
+  local -a ask
+  local -x PACK_PLACE=conveyor://push-url
+  set -o pipefail
+  from=$(git -C "$MAIN" remote get-url "$REMOTE") && urls=$(git -C "$MAIN" remote get-url --push --all "$REMOTE") || return 1
+  while IFS= read -r url; do
+    if [ "$url" = "$from" ]; then
+      # By name where it can be: the remote's other settings (a proxy) then apply.
+      ask=("${gitcmd[@]}") place=$REMOTE
+    else
+      # An address given to ls-remote can be read as another remote's name, and insteadOf applies to it once more; git
+      # push does neither. So give git a stand-in address that it rewrites, once, to this push URL.
+      ask=("${gitcmd[@]}" "--config-env=url.$url.insteadOf=PACK_PLACE") place=$PACK_PLACE
+    fi
+    rc=0
+    tip=$("${ask[@]}" ls-remote --exit-code -- "$place" "$1" </dev/null) || rc=$?
+    # 2: the remote answered and has no such branch, so it lacks every commit.
+    [ "$rc" = 0 ] || [ "$rc" = 2 ] || return 1
+    tip=${tip%%$'\t'*}
+    if [ -n "$tip" ] && ! "${gitcmd[@]}" cat-file -e "$tip^{commit}" 2>/dev/null; then
+      "${ask[@]}" fetch -q --no-auto-gc --no-tags --no-recurse-submodules -- "$place" "$1" </dev/null >&2 || return 1
+    fi
+    printf '%s:%s\n' "$1" "$tip"
+  done <<<"$urls" | LC_ALL=C sort -u
+)
+
+# The commits up to <sha> that a place in <leases> (packleases()) lacks, one `<short sha> <subject>` a line, without the
+# pack's commit that project job <job> made.
+packothers() ( # <job> <sha> <leases>
+  local own lease tip
+  set -o pipefail
+  own=$(jq -r '.packCommit // ""' "$(_pa_state_path "$1")") || return 1
+  while IFS= read -r lease; do
+    tip=${lease##*:}
+    "${gitcmd[@]}" log --no-show-signature --format='%H %h %s' "$2" ${tip:+"^$tip"} -- || return 1
+  done <<<"$3" | awk -v own="$own" '$1 != own && !seen[$1]++ { sub(/^[^ ]+ /, ""); print }'
+)
+
+# Makes each git that this shell starts refuse the transport <name>, also a git that a remote helper runs.
+# GIT_ALLOW_PROTOCOL would take the place of git's protocol settings, so it is unset.
+packdenytransport() { # <name>
+  local n=${GIT_CONFIG_COUNT:-0}
+  unset GIT_ALLOW_PROTOCOL
+  export "GIT_CONFIG_COUNT=$((n + 1))" "GIT_CONFIG_KEY_$n=protocol.$1.allow" "GIT_CONFIG_VALUE_$n=never"
+}
+
+# Pushes <sha> only to a branch that still is where <leases> says: one that moved back since would take other commits
+# along. A push by name goes to each push URL, so with different leases there is one push for each: a place that has
+# <sha> already is up to date in each later push, and the last push is good only when every place has it.
+packpushleased() ( # <sha> <ref> <leases>
+  local lease tip rc=0
+  # A push to a path on this machine runs the hooks of the repository there, which the project can supply, and git
+  # passes none of our settings on to it. So without the user's approval git does not push to such a path.
+  [ -z "$clean" ] || packdenytransport file
+  while IFS= read -r lease; do
+    tip=${lease##*:}
+    # A lease lets git replace the branch, so the push must only add to it.
+    if [ -n "$tip" ] && ! "${gitcmd[@]}" merge-base --is-ancestor "$tip" "$1"; then
+      echo "rejected: $REMOTE has commits on $BRANCH that this checkout does not have. Pull them, then try again"
+      return 1
+    fi
+    rc=0
+    "${gitcmd[@]}" push "${only[@]}" --force-with-lease="$lease" -- "$REMOTE" "$1:$2" </dev/null || rc=$?
+  done <<<"$3"
+  return "$rc"
+)
+
+# Makes <dir> a bare repository with the project's objects and, of the project's own Git config, only the settings below:
+# where the remote is and how to reach it. None of them names a command, so git run with GIT_DIR=<dir> runs no command
+# that the project names, but an address can choose the transport: the caller limits those with packdenytransport(). The
+# user's own Git config applies as always.
+packcleangit() { # <dir>
+  local d=$1 fmt objects shallow scope kv key val sub
+  fmt=$(git -C "$MAIN" rev-parse --show-object-format) \
+    && objects=$(cd "$MAIN" && cd "$(git rev-parse --git-path objects)" && pwd -P) \
+    && shallow=$(cd "$MAIN" && git rev-parse --git-path shallow) \
+    && git init -q --bare --template= --object-format="$fmt" "$d" && mkdir -p "$d/objects/info" \
+    && printf '%s\n' "$objects" > "$d/objects/info/alternates" || return 1
+  [[ $shallow == /* ]] || shallow=$MAIN/$shallow
+  [ ! -e "$shallow" ] || cp "$shallow" "$d/shallow" || return 1
+  git -C "$MAIN" config --show-scope -z --list > "$d/project-config" || return 1
+  while IFS= read -r -d '' scope && IFS= read -r -d '' kv; do
+    key=${kv%%$'\n'*}
+    [[ $scope =~ ^(local|worktree)$ ]] \
+      && [[ $key =~ ^(http\..*|url\..*\.(insteadof|pushinsteadof)|remote\..*\.(url|pushurl|proxy|proxyauthmethod)|credential\.(.*\.)?(username|usehttppath))$ ]] \
+      || continue
+    # A key with no value means true.
+    val=true
+    [[ $kv != *$'\n'* ]] || val=${kv#*$'\n'}
+    val=${val//\\/\\\\} val=${val//\"/\\\"} val=${val//$'\n'/\\n}
+    sub=${key#*.}
+    if [[ $sub == *.* ]]; then
+      sub=${sub%.*} sub=${sub//\\/\\\\}
+      sub=" \"${sub//\"/\\\"}\""
+    else
+      sub=''
+    fi
+    # Written here, not with git config: a value can be a login, which must not be in a command's arguments.
+    printf '[%s%s]\n\t%s = "%s"\n' "${key%%.*}" "$sub" "${key##*.}" "$val" >> "$d/config" || return 1
+  done < "$d/project-config"
+}
+
+# Pushes the pack's commit to the remote and checks that the branch there has it. For project job <job>, a project with
+# no remote is not pushed. Neither is one that existed before the job when the push would take other commits along: the
+# last line says why, and the step is done. When the project's commands are not approved, git runs no command that an
+# existing project's own Git config names (packcleangit()). The project's pre-push hook is not run then either, and the
+# push is not made without it: the step fails until the user has pushed the branch. The same holds for a remote that is
+# a path on this machine (packpushleased()).
 packpushwait() (
-  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source spec urls PA_W_ID=$2
-  local -a gitcmd=(git -C "$MAIN")
+  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source spec urls hook='' rest='' leases='' clean='' made=yes PA_W_ID=$2
+  local -a gitcmd=(git -C "$MAIN") only=()
   local -x GIT_TERMINAL_PROMPT=0
+  # The project's Git config can make a push take tags along, or run a push in each submodule.
+  [ -z "$job" ] || only=(--no-follow-tags --no-recurse-submodules)
   sha=$("${gitcmd[@]}" rev-parse HEAD) || return 1
+  [ -z "${CONVEYOR_NO_REPO_EXEC:-}" ] || gitcmd+=(-c core.hooksPath=/dev/null)
   if [ -n "$job" ]; then
     . "$HERE/lib/projectadd.sh" || return 1
     _pa_valid_id "$job" || return 1
     spec=$(<"$(_pa_job_path "$job")") || return 1
+    row=$(git -C "$MAIN" remote) || return 1
+    if ! grep -qxF -- "$REMOTE" <<<"$row"; then
+      echo "conveyor: committed ${sha:0:7}, not pushed: the project has no remote $REMOTE"
+      return 0
+    fi
+    [ "$(jq -r '.kind // ""' <<<"$spec")" = create ] || made=''
+    if [ -z "$made" ] && [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+      # In the project's Git folder, so that the user's own includeIf "gitdir:" settings for it still apply.
+      clean=$(cd "$MAIN" && cd "$(git rev-parse --git-dir)" && mktemp -d "$(pwd -P)/conveyor-push.XXXXXX") || return 1
+      trap 'rm -rf -- "$clean"' EXIT
+      packcleangit "$clean" || return 1
+      gitcmd=(env GIT_DIR="$clean" "${gitcmd[@]}")
+      # An ext:: address is a command of the project. Other addresses are read, also through a remote helper that the user
+      # installed: to read from a path on this machine runs no hook there, so a retry can see a push that the user made.
+      packdenytransport ext
+      # The job's environment turns hooks off (project_worker(), lib/projectadd.sh): read the project's own hook path.
+      hook=$(cd "$MAIN" && env -u GIT_CONFIG_COUNT git rev-parse --git-path hooks/pre-push) || return 1
+      [[ $hook == /* ]] || hook=$MAIN/$hook
+      [ -x "$hook" ] || hook=''
+      # Newer git also takes a hook from its config.
+      row=$(git -C "$MAIN" config --show-scope --get-regexp '^hook\..*\.event$') || [ "$?" = 1 ] || return 1
+      ! grep -qE $'^(local|worktree)\t.* pre-push$' <<<"$row" || hook=config
+    fi
     if [ "$(jq -r .home <<<"$spec")" = github ]; then
       urls=$(git -C "$MAIN" remote get-url --push --all "$REMOTE") || return 1
       _pa_check_github_push_target "$spec" "$MAIN" "$urls" "$(jq -r '.public // false' <<<"$spec")" || return 1
@@ -667,13 +827,27 @@ packpushwait() (
       _pa_github_git_auth "$host" gitcmd
     fi
   fi
-  if ! "${gitcmd[@]}" push -- "$REMOTE" "$sha:$ref" >"$log" 2>&1 </dev/null; then
+  if [ -z "$made" ] && ! { leases=$(packleases "$ref") && rest=$(packothers "$job" "$sha" "$leases"); } 2>"$log"; then
+    why="could not compare $BRANCH with $REMOTE${clean:+ (project commands were not approved: no command in the Git config of the project was run)}"
+  elif [ -n "$rest" ]; then
+    echo "conveyor: committed ${sha:0:7}, not pushed: $REMOTE does not have these other commits on $BRANCH: ${rest//$'\n'/; }. Push $BRANCH yourself${hook:+ (project commands were not approved: pre-push hook was not run)}"
+    return 0
+  elif [ -n "$hook" ] && [ "$leases" != "$ref:$sha" ]; then
+    echo "conveyor: committed ${sha:0:7}, not pushed: project commands were not approved, so the pre-push hook was not run. Push $BRANCH to $REMOTE yourself, then try again" >&2
+    return 1
+  elif [ -z "$made" ] && [ "$leases" != "$ref:$sha" ] && ! packpushleased "$sha" "$ref" "$leases" >"$log" 2>&1; then
+    why="could not push the pack to $BRANCH${clean:+ (project commands were not approved: the job does not push to a folder on this machine, and runs no command in the Git config of the project. Push $BRANCH yourself, then try again)}"
+  elif [ -n "$made" ] && ! "${gitcmd[@]}" push "${only[@]}" -- "$REMOTE" "$sha:$ref" >"$log" 2>&1 </dev/null; then
     why="could not push the pack to $BRANCH"
   elif ! tip=$("${gitcmd[@]}" ls-remote --exit-code -- "$REMOTE" "$ref" 2>>"$log" </dev/null); then
     why="git ls-remote could not verify $BRANCH"
   elif [ "$tip" != "$sha"$'\t'"$ref" ]; then
     why="the remote branch $BRANCH does not point to $sha"
   else
+    # A push from the clean repository, or no push as the remote has the pack, leaves the tracking branch where it was.
+    if [ -z "$made" ] && git -C "$MAIN" rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
+      git -C "$MAIN" -c core.hooksPath=/dev/null update-ref "refs/remotes/$REMOTE/$BRANCH" "$sha" || return 1
+    fi
     echo "conveyor: pushed the pack to $BRANCH ($sha)"
     return 0
   fi
@@ -699,7 +873,8 @@ print(" ".join(_redact_text(sys.stdin.read()).splitlines()))' "$HERE") || return
 # on, it is pushed to the pack's remote in the background, and pack-commit returns at once, naming the push's log
 # ($PUSHLOGS/<UTC time>-pack-<pid>.log); a push that fails leaves the commit, and main's next push takes it. no commits
 # nothing and says the pack stays on this machine. With the default branch not checked out, or a conflict in the
-# pack, it says so, asks nothing and commits nothing (exit 1). With yes --wait, verify the push even on retry.
+# pack, it says so, asks nothing and commits nothing (exit 1). With yes --wait, verify the push even on retry. A project
+# job (CONVEYOR_SETUP_JOB with --wait) pushes whatever the rule says: the rule is about landed cards (packpushwait()).
 packcommit() {
   local f=.conveyor/project.json st msg out o x push_rule wait='' setup_job=${CONVEYOR_SETUP_JOB:-}
   unset CONVEYOR_SETUP_JOB
@@ -758,14 +933,16 @@ packcommit() {
     git -C "$MAIN" cat-file -e "HEAD:$f" || { echo "conveyor: HEAD has no pack" >&2; return 1; }
     msg='the pack is already committed'
   fi
-  if [ -n "$wait" ]; then
+  if [ -n "$wait" ] && [ -n "$setup_job" ]; then
+    push_rule=true
+  elif [ -n "$wait" ]; then
     push_rule=$(ctl | jq -r '.rules.push | booleans') || return 1
     [ -n "$push_rule" ] || { echo "conveyor: could not read the push rule from the control record" >&2; return 1; }
   else
     push_rule=$(ctl 2>/dev/null | jq -r '.rules.push')
   fi
   if [ "$push_rule" = true ]; then
-    if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+    if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ] && { [ -z "$wait" ] || [ -z "$setup_job" ]; }; then
       echo "conveyor: committed ${fs[*]} on $BRANCH: $msg ($(git -C "$MAIN" rev-parse --short HEAD))"
       echo "conveyor: not pushed (project commands were not approved: pre-push hook was not run)"
       return 0
@@ -795,8 +972,8 @@ packcommit() {
 heldline() { echo "$1 open issue$([ "$1" = 1 ] || echo s) held; release one with \`conveyor.sh control release <issue>\` or on the Board"; }
 # The project's instruction files that Conveyor's sessions read, at the root of the main checkout: CLAUDE.md (the
 # Foreman and the lanes; a card's Claude sessions run with --setting-sources "" (lib/session.sh) and read the card
-# rules instead) and AGENTS.md (the Codex reviewer). One `ok:` or `missing:` line for
-# each, printed by setup and by doctor. Only read: /conveyor-belt:setup asks the user whether to write a missing one,
+# rules instead) and AGENTS.md (the Codex reviewer). Each card reads one that the pack's ruleFiles name. One `ok:` or
+# `missing:` line for each, printed by setup and by doctor. Only read: /conveyor-belt:setup asks the user whether to write a missing one,
 # and an existing one is never changed. A missing one is not counted as a fault: sessions run without it, with no
 # project context beyond the card rules. When no .conveyor/card-rules.md exists and a readable pack has empty
 # ruleFiles, prints a note reminding the user that cards read .conveyor/card-rules.md and ruleFiles for project SSOT
@@ -805,6 +982,7 @@ agentfiles() {
   local f w rf=''
   for f in CLAUDE.md AGENTS.md; do
     [ "$f" = CLAUDE.md ] && w="the Foreman and the lanes (card sessions, the builder and the fixer, read the card rules, not this file)" || w="the Codex reviewer"
+    if jq -e --arg f "$f" '.ruleFiles | arrays | index($f) != null' "$PACK" >/dev/null 2>&1; then w="${w%% (*} and each card (the pack's ruleFiles)"; fi
     if [ -f "$MAIN/$f" ]; then echo "ok: $f, the project's instructions for $w"
     else echo "missing: $f at the root of $MAIN, the project's instructions for $w; fix: run /conveyor-belt:setup and answer yes when it asks to write it, or write it yourself"; fi
   done
@@ -1528,6 +1706,8 @@ testcount() { # <patterns>
   rx=$(jq -r "$GLOBRX"'globsrx' <<<"$1") || return 1
   git -C "$MAIN" -c core.quotePath=false ls-files | { grep -cE -- "$rx" || :; }
 }
+# The files that are documents or data, by extension: testguess() and setup's product paths (lib/setupquestions.sh) skip them.
+TESTDATARX='\.(md|txt|json|ya?ml|snap|lock|csv|html|css|svg|png|jpe?g|gif)$'
 # Setup's guess at the test files <patterns> (a JSON list) miss: of the tracked files that are not documents or data,
 # those whose own name reads as a test's (it starts with test or spec and a - or _, or ends so, or with Test, Tests or
 # Spec, before its extension), each made a glob: its test word kept, the rest a *, in any folder. Prints the globs
@@ -1535,8 +1715,8 @@ testcount() { # <patterns>
 testguess() { # <patterns>
   local rx
   rx=$(jq -r "$GLOBRX"'globsrx' <<<"$1") || return 1
-  git -C "$MAIN" -c core.quotePath=false ls-files | jq -rRn --arg rx "$rx" '
-    [inputs | select(test($rx) | not) | select(test("\\.(md|txt|json|ya?ml|snap|lock|csv|html|css|svg|png|jpe?g|gif)$"; "i") | not)
+  git -C "$MAIN" -c core.quotePath=false ls-files | jq -rRn --arg rx "$rx" --arg data "$TESTDATARX" '
+    [inputs | select(test($rx) | not) | select(test($data; "i") | not)
       | split("/")[-1] as $b | ($b | capture("(?<x>\\.[^.]+)$").x // "") as $e
       | if $b | test("^(?i:test|spec)s?[-_]") then ($b | capture("^(?<w>(?i:test|spec)s?[-_])").w) + "*" + $e
         elif $b | test("[-_.](?i:test|spec)s?\\.[^.]+$") then "*" + ($b | capture("(?<w>[-_.](?i:test|spec)s?)\\.[^.]+$").w) + $e
@@ -2281,15 +2461,15 @@ doctor() {
   spinedoctor || { bad=1; build_bad=1; }
   # Each of the pack's lint commands, tried once (lintdoctor(), lib/lint.sh): nothing when the pack has no lint field.
   lintdoctor ${no_cmd:+--no-project-commands} || { bad=1; build_bad=1; }
+  # The programs the project's commands and manifests need, on the running service's PATH (tooldoctor(), lib/doctor.sh).
+  { declare -F tooldoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && tooldoctor || { bad=1; build_bad=1; }
   { declare -F eslint_state_note >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && eslint_state_note "$MAIN"
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
   elif ! c=$(ctl); then
     no "cannot read the control record $CONTROL" "correct the record and run conveyor.sh doctor again"
-  elif { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number)
-         else e=$(TRACKER_TIMEOUT=60 tracker_openissues); fi; } \
-    && e=$(jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length' <<<"$e"); then
+  elif e=$(heldopen "$c"); then
     ok "$(heldline "$e")"
   else
     no_build "open issues not checked (cannot read the list)" "check access to the issue tracker and run conveyor.sh doctor again"

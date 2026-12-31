@@ -31,6 +31,14 @@ function userTouchMove(w, stream, fromY, toY, fromX = 100, toX = 100) {
   stream.dispatchEvent(new w.Event('touchend', { bubbles: true, cancelable: true }));
 }
 
+function assertAttachIcon(btn, label) {
+  assert.equal(btn.textContent, '', 'Attach shows no text');
+  assert.equal(btn.children.length, 1);
+  assert.ok(btn.querySelector('svg.chat-attach-icon path[d^="M14.3"]'), 'Attach shows the paper clip');
+  assert.equal(btn.getAttribute('aria-label'), label);
+  assert.equal(btn.title, label);
+}
+
 function sessionRow(overrides = {}) {
   return {
     id: 'ct-001',
@@ -557,7 +565,23 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
     assert.notEqual(input.getAttribute('autocorrect'), 'off');
     assert.notEqual(input.getAttribute('autocapitalize'), 'off');
     assert.notEqual(input.getAttribute('spellcheck'), 'false');
-    assert.equal(doc.querySelector('.chat-attach-btn').textContent, '+ Photo / File');
+    // Catches a render that puts text back over the paper clip, and a phone button smaller than 44 px.
+    const attachBtn = doc.querySelector('.chat-attach-btn');
+    assertAttachIcon(attachBtn, 'Attach a photo or file');
+    input.value = 'draft';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assertAttachIcon(attachBtn, 'Attach a photo or file');
+    let picked = 0;
+    doc.querySelector('.chat-attach-input').click = () => { picked += 1; };
+    attachBtn.click();
+    assert.equal(picked, 1, 'a tap on the paper clip opens the chat file picker');
+    // jsdom does not evaluate media queries, so cssAt applies the 390px rules.
+    const style = doc.createElement('style');
+    style.textContent = cssAt(390, readDash('terminal-mobility.css'));
+    doc.head.append(style);
+    assert.equal(w.getComputedStyle(attachBtn).minHeight, '44px');
+    assert.equal(w.getComputedStyle(attachBtn).minWidth, '44px');
+    style.remove();
     assert.equal(doc.querySelector('.chat-passive-note').hidden, true, 'passive PTY note stays hidden in Chat mode on 390px');
 
     // Multiline text paste inside composer must NOT paste into xterm.
@@ -644,13 +668,21 @@ test('file picker, drag-drop, and clipboard image staging submit together via /c
     const fileInput = doc.querySelector('.chat-attach-input');
     let clicked = false;
     fileInput.click = () => { clicked = true; };
-    doc.querySelector('.chat-attach-btn').click();
-    assert.equal(clicked, true, '+ Attach opens the chat file picker');
+    const attachBtn = doc.querySelector('.chat-attach-btn');
+    assertAttachIcon(attachBtn, 'Attach a file');
+    attachBtn.click();
+    assert.equal(clicked, true, 'the paper clip opens the chat file picker');
     const shotFile = new w.File(['pngdata'], 'screen shot.png', { type: 'image/png' });
     Object.defineProperty(fileInput, 'files', { configurable: true, get: () => [shotFile] });
     fileInput.dispatchEvent(new w.Event('change'));
+    assert.equal(attachBtn.disabled, true, 'the paper clip is disabled during an upload');
+    clicked = false;
+    attachBtn.click();
+    assert.equal(clicked, false, 'a disabled paper clip does not open the file picker');
     await settle();
     await settle();
+    assert.equal(attachBtn.disabled, false, 'the paper clip is enabled again after the upload');
+    assertAttachIcon(attachBtn, 'Attach a file');
 
     // 2. Drag-and-drop onto Chat pane stages (never pastes to xterm).
     const dropEv = new w.Event('drop', { bubbles: true, cancelable: true });

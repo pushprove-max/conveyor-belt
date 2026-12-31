@@ -682,6 +682,14 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual((rules["remoteCi"], rules["packPushCi"], rules["ciWorkflowProtected"]), (ci_red, ["Gate"], True))
         self.assertEqual(rules["others"]["p1"]["remoteCi"]["state"], "unknown")
 
+    def test_release_records_name_the_deployment_workflow(self):
+        """Bug caught: the Release panel had no deployment test step before a release had run one."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        conv["records"][0]["snap"]["control"]["deployChecksWorkflow"] = ".github/workflows/deploy.yml"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        records = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]["release"]["data"]["records"]
+        self.assertEqual([r["deployWorkflow"] for r in records[:2]], [".github/workflows/deploy.yml", None])
+
     def test_heals_full_and_split_snapshots_include_cli_catalog_and_unjudged(self):
         """Bug caught (#4680): full or split Self-heals snapshots dropped clis, models, testsSeat, audits, or unjudged/watermarkHeld/expectedPairs/decidedPairs."""
         import subprocess

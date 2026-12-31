@@ -7,6 +7,16 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+.chat-attach-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .chat-picker-btn {
   white-space: nowrap;
 }
@@ -337,12 +347,22 @@
     position: fixed;
     left: 0;
     right: 0;
+    /* --kbd-inset is the top of the composer's button row, or of the keyboard when that is higher. */
     bottom: var(--kbd-inset, 0px);
-    max-height: 55dvh;
+    /* iOS does not take the keyboard off dvh: --picker-vvh is the height that stays visible above --kbd-inset. */
+    max-height: min(55dvh, var(--picker-vvh, 100dvh));
     border-radius: 14px 14px 0 0;
     border-bottom: 0;
     z-index: 48;
   }
+  /* iOS zooms the page in when a focused field has a font below 16px. */
+  .chat-picker-filter,
+  .chat-picker-form input,
+  .chat-picker-form textarea,
+  .chat-picker-form select {
+    font-size: 16px;
+  }
+  .chat-attach-btn,
   .chat-picker-btn,
   .chat-picker-pop .tbtn,
   .chat-picker-item-btn,

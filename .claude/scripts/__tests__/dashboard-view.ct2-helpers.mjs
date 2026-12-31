@@ -84,7 +84,7 @@ export const resizeTo = (w, width, height) => {
 // v2's page at the app.js tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens,
 // and a panel no view of the address shows is drawn all the same.
 export const v2Open = (tab) => v2({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });
-// v2's page at the Telemetry view id that shows the panel of the same id (Health Status: health, Metrics & Projections:
+// v2's page at the System view id that shows the panel of the same id (Health Status: health, Metrics & Projections:
 // metrics), with only that panel: every other panel's script is evaluated on each boot, CPU paid for panels the case
 // never reads. o: more of boot()'s options.
 export const telemetryPage = (id, o = {}) => v2({ list: [id], query: `?tab=overview&view=${id}`, ...o });

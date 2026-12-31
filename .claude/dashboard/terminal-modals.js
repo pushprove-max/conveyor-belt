@@ -221,7 +221,7 @@
   function resolveCliValue(current, isResearch, configured, setup, keepSetupCli) {
     if (isResearch) {
       if (configured) return configured;
-      if (setup && setup.status === 'setup') {
+      if (researchSetupMod().canSetUp(setup)) {
         const def = isValidAgentCli(setup.defaultCli) ? setup.defaultCli : 'claude';
         return (keepSetupCli && current && !isShellCli(current)) ? current : def;
       }
@@ -269,8 +269,8 @@
     els.newSubmit.textContent = setupEligible
       ? (state.researchSetupError ? 'Try again' : (dirty ? 'Use a new folder' : 'Set up and start'))
       : 'Start terminal';
-    els.newSubmit.disabled = Boolean(state.researchSetupRunning) || !repo || !cli
-      || (isResearch && ((!configured && !setupEligible) || !els.newModel.value));
+    els.newSubmit.disabled = Boolean(state.researchSetupRunning || state.newStarting) || !repo || !cli
+      || (isResearch && ((!configured && !setupEligible) || els.newModel.options.length === 0));
   }
 
   function syncEffortField(ctx) {
@@ -280,10 +280,11 @@
     const model = els.newModel.value;
     const setupEligible = state.newKind === 'lane-research' && isResearchSetupEligible(state, repo);
     const setup = setupEligible ? researchSetupForRepo(state, repo) : null;
-    const list = (els.newModelRow.hidden || !model) ? [] : effortsForCliModel(state, cli, model);
-    const hide = els.newModelRow.hidden || !model || isShellCli(cli) || list.length === 0;
     const prev = els.newEffort.value;
     const sameContext = els.newEffort.dataset.cli === cli && els.newEffort.dataset.model === model;
+    const list = (els.newModelRow.hidden || !model) ? []
+      : researchSetupMod().keepChoice(state, effortsForCliModel(state, cli, model), sameContext, prev);
+    const hide = els.newModelRow.hidden || !model || isShellCli(cli) || list.length === 0;
     els.newEffort.textContent = '';
     els.newEffort.dataset.cli = cli;
     els.newEffort.dataset.model = model;
@@ -341,11 +342,23 @@
   }
 
   function resolveModelValue(state, repo, cli, list, opts) {
-    const { isResearch, configured, setupEligible, sameContext, prev } = opts;
-    if (sameContext && (prev ? list.includes(prev) : !isResearch)) return prev;
+    const { isResearch, configured, setupEligible, sameContext, prev, pickedDefault } = opts;
+    if (sameContext && (prev ? list.includes(prev) : !isResearch || pickedDefault)) return prev;
     if (!isResearch) return '';
     const preferred = preferredResearchModel(state, repo, cli, configured, setupEligible);
     return (preferred && list.includes(preferred)) ? preferred : (list[0] || '');
+  }
+
+  function syncModelNote(ctx) {
+    const { els, state, actions } = ctx;
+    const cli = activeTargetValue(state, els);
+    const offered = modelsForRepoCli(state, els.newProject.value, cli);
+    const chosen = els.newModel.value;
+    const note = researchSetupMod().modelNote(
+      state, cli, offered.length > 0, offered.includes(chosen) ? '' : chosen,
+    );
+    actions.setText(els.newModelNote, note);
+    els.newModelNote.hidden = !note;
   }
 
   function syncModelField(ctx) {
@@ -361,6 +374,8 @@
     const sameContext = els.newModel.dataset.repo === repo
       && els.newModel.dataset.cli === cli
       && els.newModel.dataset.kind === kind;
+    // With models in the menu, Research lane has CLI default selected only when the user picked it.
+    const pickedDefault = sameContext && !prev && els.newModel.options.length > 1;
     els.newModel.textContent = '';
     els.newModel.dataset.repo = repo;
     els.newModel.dataset.cli = cli;
@@ -370,13 +385,16 @@
       els.newModel.disabled = true;
       els.newModel.value = '';
     } else {
-      const list = modelsForRepoCli(state, repo, cli);
-      fillModelOptions(els.newModel, list, !isResearch);
+      const offered = modelsForRepoCli(state, repo, cli);
+      const list = researchSetupMod().keepChoice(state, offered, sameContext, prev);
+      fillModelOptions(els.newModel, list,
+        pickedDefault || researchSetupMod().offersDefault(state, cli, isResearch, offered.length > 0));
       els.newModelRow.hidden = false;
-      els.newModel.disabled = isResearch && list.length === 0;
+      els.newModel.disabled = els.newModel.options.length === 0;
       els.newModel.value = resolveModelValue(state, repo, cli, list, {
-        isResearch, configured, setupEligible, sameContext, prev,
+        isResearch, configured, setupEligible, sameContext, prev, pickedDefault,
       });
+      syncModelNote(ctx);
     }
     syncEffortField(ctx);
     syncNewSubmit(ctx);
@@ -401,7 +419,7 @@
     }
     const configured = isResearch ? researchCliForRepo(state, repo) : null;
     const setup = isResearch && !configured ? researchSetupForRepo(state, repo) : null;
-    const setupEligible = Boolean(setup && setup.status === 'setup');
+    const setupEligible = researchSetupMod().canSetUp(setup);
     const keepSetupCli = setupEligible
       && els.newCli.dataset.kind === kind
       && els.newCli.dataset.repo === repo
@@ -455,7 +473,8 @@
       const configured = researchCliForRepo(state, repo);
       const setup = !configured ? researchSetupForRepo(state, repo) : null;
       const activeCli = isValidAgentCli(cli) ? cli : (configured || (setup && setup.defaultCli) || 'claude');
-      if ((configured || (setup && setup.status === 'setup')) && modelsForRepoCli(state, repo, activeCli).length === 0) {
+      // With a remote build host, the line under Model gives the reason and CLI default starts.
+      if (!state.remoteBuildHost && (configured || researchSetupMod().canSetUp(setup)) && modelsForRepoCli(state, repo, activeCli).length === 0) {
         note = `No models are listed for ${activeCli} on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.`;
       }
     } else if (repo && cli && state.newKind !== 'lane-fast' && state.newKind !== 'shell' && !isShellCli(cli)) {
@@ -464,6 +483,7 @@
         note = 'Running in another terminal. Use Take over in the session rail to move it here.';
       }
     }
+    if (isCopying(state)) note = researchSetupMod().COPYING_NOTE;
     actions.setText(els.newCliNote, note);
     els.newCliNote.hidden = !note;
   }
@@ -538,6 +558,39 @@
     syncModelField(ctx);
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
+    researchSetupMod().refreshModels(ctx, () => redrawNewModal(ctx));
+  }
+
+  // Research setup holds the fields and draws the dialog itself when it ends.
+  function redrawNewModal(ctx) {
+    if (ctx.state.openModal !== ctx.els.modalNew || ctx.state.researchSetupRunning) return;
+    syncCliOptions(ctx);
+    updateCliNote(ctx);
+  }
+
+  // Read again at each redraw: the answer that says a project has no copy here can come after the start.
+  function isCopying(state) {
+    const start = state.newStarting;
+    return Boolean(start)
+      && researchSetupMod().needsCopy(state, start.kind, start.repo, foremanForRepo(state, start.repo));
+  }
+
+  // A copy can take minutes: Start stays off until the returned function runs, whatever field changes meanwhile.
+  function beginStart(ctx, kind, repo) {
+    const { state, actions } = ctx;
+    state.newStarting = { kind, repo };
+    syncNewSubmit(ctx);
+    if (isCopying(state)) updateCliNote(ctx);
+    return async () => {
+      const copying = isCopying(state);
+      state.newStarting = null;
+      syncNewSubmit(ctx);
+      if (!copying) return;
+      updateCliNote(ctx);
+      // The project can be here now, also when a later step of the start failed.
+      if (state.unlocked && !state.unloading) await actions.loadTerms();
+      redrawNewModal(ctx);
+    };
   }
 
   function syncPolicyOwnerOptions(ctx) {
@@ -844,11 +897,14 @@
     await actions.activateSession(session.id);
   }
 
-  function runResearchSetup(ctx, captured) {
-    return researchSetupMod().runResearchSetup(ctx, captured, (ok, isDirty) => {
+  async function runResearchSetup(ctx, captured) {
+    const done = beginStart(ctx, 'lane-research', captured.repo);
+    const ok = await researchSetupMod().runResearchSetup(ctx, captured, (isOk, isDirty) => {
       syncCliOptions(ctx);
-      if (ok || isDirty) updateCliNote(ctx);
+      if (isOk || isDirty) updateCliNote(ctx);
     });
+    done();
+    return ok;
   }
 
   function handleSessionChange(ctx) {
@@ -885,6 +941,7 @@
       updateCliNote(ctx);
     });
     els.newModel.addEventListener('change', () => {
+      syncModelNote(ctx);
       syncEffortField(ctx);
       syncNewSubmit(ctx);
     });
@@ -911,6 +968,7 @@
       updateCliNote: () => updateCliNote(ctx),
       wireNewModalEvents: () => wireNewModalEvents(ctx),
       isResearchSetupEligible: (repo) => isResearchSetupEligible(ctx.state, repo),
+      beginStart: (kind, repo) => beginStart(ctx, kind, repo),
       runResearchSetup: (captured) => runResearchSetup(ctx, captured),
     };
   }

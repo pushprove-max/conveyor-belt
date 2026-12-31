@@ -313,6 +313,13 @@ sp_base_bin() {
   done
 }
 
+# The PATH line of a unit, and the PATH of a plist, less Go's own folder: a fixed path that only some machines have, so
+# no case's result depends on it. t_servicepathtools checks that folder under a root of its own.
+sp_unit() { grep '^Environment="PATH=' "$1" 2>/dev/null | sed 's|:/usr/local/go/bin||'; } # <unit>
+sp_plist() { # <plist>
+  python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$1" 2>/dev/null | sed 's|:/usr/local/go/bin||'
+}
+
 # Creates an executable dummy tool file inside <dir>.
 sp_mktool() { # <dir> <name>
   mkdir -p "$1"
@@ -347,11 +354,11 @@ t_servicepathlinux() {
 
   # 1. Fresh Linux unit omits ~/.claude/ (direct, symlink-out, symlink-in) and nonexistent dirs, keeps sibling
   # ~/.claude-other/bin and sp%dir (escaped as %%), and warns naming claude (only under ~/.claude/link-out).
-  out=$(cd "$NS_REPO" && env HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
+  out=$(cd "$NS_REPO" && env -u CARGO_HOME -u GOPATH HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" CONVEYOR_HOST_OS=Linux \
     PATH="$d/home/.claude/rm-guard/sess1:$d/home/.claude/link-out:$d/link-in:$d/missing-dir:$d/home/.claude-other/bin:$d/sp%dir:$d/valid-a:$base" \
     bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
-  got=$(grep '^Environment="PATH=' "$unit" 2>/dev/null)
+  got=$(sp_unit "$unit")
   [ "$rc" = 0 ] && [ "$got" = "Environment=\"PATH=$d/home/.claude-other/bin:$d/sp%%dir:$d/valid-a:$base\"" ] \
     && grep -qF 'missing tool(s): claude' <<<"$out" \
     || fail "fresh Linux unit PATH wrong (rc=$rc): got=[$got] out=$out"
@@ -359,23 +366,58 @@ t_servicepathlinux() {
   # 2. Existing unit PATH is scrubbed (~/.claude/ and missing removed), valid entries kept in order (% round-tripped),
   # unneeded caller dir and duplicate gh dir skipped, and first caller dir providing missing gh appended.
   sed -i "s|^Environment=\"PATH=.*|Environment=\"PATH=$d/home/.claude/rm-guard/old:$d/missing-old:$d/sp%%dir:$d/valid-a:$base\"|" "$unit"
-  out=$(cd "$NS_REPO" && env HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
+  out=$(cd "$NS_REPO" && env -u CARGO_HOME -u GOPATH HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" CONVEYOR_HOST_OS=Linux \
     PATH="$d/home/.claude/rm-guard/sess1:$d/missing-dir:$d/unused-bin:$d/gh-bin:$d/gh-bin2:$base" \
     bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
-  got=$(grep '^Environment="PATH=' "$unit" 2>/dev/null)
+  got=$(sp_unit "$unit")
   [ "$rc" = 0 ] && [ "$got" = "Environment=\"PATH=$d/sp%%dir:$d/valid-a:$base:$d/gh-bin\"" ] \
     || fail "existing Linux unit PATH merge wrong (rc=$rc): got=[$got] out=$out"
 
   # 3. Existing unit whose ~/.claude/ dir was the only place holding claude: omitted and warning names claude.
   sed -i "s|^Environment=\"PATH=.*|Environment=\"PATH=$d/home/.claude/only-claude:$base\"|" "$unit"
-  out=$(cd "$NS_REPO" && env HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
+  out=$(cd "$NS_REPO" && env -u CARGO_HOME -u GOPATH HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" CONVEYOR_HOST_OS=Linux \
     PATH="$base" bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
-  got=$(grep '^Environment="PATH=' "$unit" 2>/dev/null)
+  got=$(sp_unit "$unit")
   [ "$rc" = 0 ] && [ "$got" = "Environment=\"PATH=$base\"" ] \
     && grep -qF 'missing tool(s): claude' <<<"$out" \
     || fail "existing Linux unit did not scrub only-claude or warn (rc=$rc): got=[$got] out=$out"
+}
+
+# Bug it catches (#4781): the service's PATH lacked the user's language tool folders, such as ~/.cargo/bin, when the
+# installing shell's PATH had none of them, so a card's `cargo test` ended in "command not found".
+t_servicepathtools() {
+  local d=$T/$CASE base=$T/$CASE/base unit out rc got run
+  ns_setup "$d"
+  rm -f "$NS_UNIT"
+  : > "$d/sd-ok"
+  printf '{"mode":"off"}\n' > "$d/rulings/dashboard-term.json"
+  sp_base_bin "$base"
+  ln -sf "$d/bin/systemctl" "$base/systemctl"
+  unit=$d/config/systemd/user/conveyor-machine.service
+  mkdir -p "$d/home/.cargo/bin" "$d/cargo/bin" "$d/go1/bin" "$d/go2"
+  run=(HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" CONVEYOR_HOST_OS=Linux
+    CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" PATH="$base")
+
+  # 1. A new unit has ~/.cargo/bin and the bin of each GOPATH entry that has one, after the shell's folders.
+  out=$(cd "$NS_REPO" && env -u CARGO_HOME "${run[@]}" GOPATH="$d/go1:$d/go2" bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
+  got=$(sp_unit "$unit")
+  [ "$rc" = 0 ] && [ "$got" = "Environment=\"PATH=$base:$d/home/.cargo/bin:$d/go1/bin\"" ] \
+    || fail "new unit lacks the user's tool folders at its end (rc=$rc): got=[$got] out=$out"
+
+  # 2. A unit of before gets $CARGO_HOME/bin in place of ~/.cargo/bin when it is written again; a folder it has already
+  # keeps its place and is not repeated.
+  sed -i "s|^Environment=\"PATH=.*|Environment=\"PATH=$d/go1/bin:$base\"|" "$unit"
+  out=$(cd "$NS_REPO" && env "${run[@]}" CARGO_HOME="$d/cargo" GOPATH="$d/go1" bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
+  got=$(sp_unit "$unit")
+  [ "$rc" = 0 ] && [ "$got" = "Environment=\"PATH=$d/go1/bin:$base:$d/cargo/bin\"" ] \
+    || fail "existing unit did not get the user's tool folders once, at its end (rc=$rc): got=[$got] out=$out"
+
+  # 3. Go's own folder, under a root of the case, is last too. A direct call: the command takes no root from outside.
+  mkdir -p "$d/root/usr/local/go/bin"
+  got=$(. "$SRC/lib/installsystemd.sh"; unset CARGO_HOME GOPATH; HOME=$d/none P_HOSTROOT=$d/root service_build_path "$d/none.service" "$base" Linux)
+  [ "$got" = "$base:$d/root/usr/local/go/bin" ] || fail "the service's PATH lacks Go's own folder at its end: got=[$got]"
 }
 
 # Bug it catches (slice 3 of #3999, D4): install-service on macOS wrote caller ~/.claude/ session folders and
@@ -408,11 +450,11 @@ EOF
 
   # 1. Fresh macOS plist omits ~/.claude/ (including gnubin timeout and symlink-in) and nonexistent dirs, keeps
   # sibling ~/.claude-other/bin and a&b (XML-escaped as a&amp;b), and warns naming timeout.
-  out=$(cd "$NS_REPO" && env HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
+  out=$(cd "$NS_REPO" && env -u CARGO_HOME -u GOPATH HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" CONVEYOR_HOST_OS=Darwin \
     PATH="$d/home/.claude/rm-guard/sess1:$d/link-in:$d/missing-dir:$d/home/.claude/opt/coreutils/libexec/gnubin:$d/home/.claude-other/bin:$d/a&b:$base" \
     bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
-  got=$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$plist" 2>/dev/null)
+  got=$(sp_plist "$plist")
   [ "$rc" = 0 ] && [ "$got" = "$d/home/.claude-other/bin:$d/a&b:$base" ] \
     && grep -qF 'a&amp;b' "$plist" \
     && grep -qF 'missing tool(s): timeout' <<<"$out" \
@@ -427,11 +469,11 @@ data = plistlib.load(open(p, "rb"))
 data["EnvironmentVariables"]["PATH"] = val
 plistlib.dump(data, open(p, "wb"))
 ' "$plist" "$d/home/.claude/rm-guard/old:$d/missing-old:$d/a&b:$base"
-  out=$(cd "$NS_REPO" && env HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
+  out=$(cd "$NS_REPO" && env -u CARGO_HOME -u GOPATH HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" CONVEYOR_HOST_OS=Darwin \
     PATH="$d/home/.claude/rm-guard/sess1:$d/missing-dir:$d/unused-bin:$d/gh-bin:$d/opt/gnu-sed/libexec/gnubin:$d/gh-bin2:$base" \
     bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
-  got=$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$plist" 2>/dev/null)
+  got=$(sp_plist "$plist")
   [ "$rc" = 0 ] && [ "$got" = "$d/a&b:$base:$d/gh-bin:$d/opt/gnu-sed/libexec/gnubin" ] \
     || fail "existing macOS plist PATH merge wrong (rc=$rc): got=[$got] out=$out"
 }

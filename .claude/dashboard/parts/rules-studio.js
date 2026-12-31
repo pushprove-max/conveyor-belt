@@ -249,7 +249,7 @@
     if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }
     const v = on ? viewNow() : null, panel = v && VIEWS.find(([k]) => k === v)[2];
     ctx.setAttr(grid, 'data-rules-view', v);
-    // All projects has its own copy of the matrix and Foremen. Telemetry owns the machine panel.
+    // All projects has its own copy of the matrix and Foremen. System owns the machine panel.
     const shows = (p) => p.id === `panel-${panel}`;
     grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', v && !shows(p) ? 'true' : null));
     // Setup opens the setup, once each time it is picked (by its button or the address), as its line's Set up does.

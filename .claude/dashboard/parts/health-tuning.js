@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use; on index.html, Telemetry's Health
+// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use; on index.html, System's Health
 // Status, AI CLIs, Performance and Machine Tuning views pick the tab, with no tab bar of the panel's own): Status, the panel's checks,
 // Performance (parts/health-perf.js), and Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
 // dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
@@ -102,7 +102,7 @@
     const r = document.documentElement.dataset;
     return window.CT_SHELL && r.ctDest !== undefined ? window.CT_SHELL.healthTab(r.ctDest, r.ctSub) : null;
   };
-  // On index.html the callout opens Telemetry's Machine Tuning view in place (the shell reads the address again at
+  // On index.html the callout opens System's Machine Tuning view in place (the shell reads the address again at
   // popstate), on the machine read, with the focus on that view's button.
   function tuneView(ctx, target) {
     S.target = target;
@@ -255,7 +255,7 @@
   }
   // wake(el): the panel's tick, which starts the Performance tab's live reads again when they may run. bare(ctx, el,
   // said): the panel with no reading, or one that failed: said is the Status tab's, and Performance and Machine tuning
-  // read their own data all the same; no check is drawn, so none is failing (the Telemetry badge, parts/ct-shell.js),
+  // read their own data all the same; no check is drawn, so none is failing (the System badge, parts/ct-shell.js),
   // and no Snapshot row is drawn, so the panel's tick (app-feed.js ticks it in these states too) has none to age.
   // bar: the tab bar, also the Self-heals tab's sub-tabs (parts/heals-docs.js).
   function away() {

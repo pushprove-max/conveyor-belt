@@ -162,7 +162,7 @@
   const W = {
     step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
     createName: '', createFolder: '', createFolderTouched: false, folderBase: '',
-    starterChoice: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
+    starterChoice: '', about: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
     trackerHomeSynced: null, lastAutoRepo: '',
     starters: [], createOptions: null, github: null, optionsLoaded: false, optionsLoading: false, optionsError: null,
     githubLoading: false, termChecked: false, termOn: false,
@@ -216,7 +216,7 @@
     pollInFlight = false;
   }
 
-  const shouldPollJob = (job) => !job || job.state === 'running' || ps.isPendingRegistration(job);
+  const shouldPollJob = (job) => !job || job.state === 'running' || ps.isPendingRegistration(job) || ps.copyState(job) === 'running';
 
   function schedulePoll(gen) {
     if (pollTimer !== null) window.clearTimeout(pollTimer);
@@ -232,7 +232,7 @@
     const wasDone = rootEl && Boolean(rootEl.querySelector('.onboard-steps li:last-child.onboard-done'));
     if (W.step === 5 && isWizardView() && isAdmin() && rootEl && pf.patchSetup(rootEl)) {
       lastFinishCanOpen = finishCanOpenNow();
-      if (isJobDone() !== wasDone) syncStepNav();
+      if (ps.setupComplete(W.job) !== wasDone) syncStepNav();
       return;
     }
     render();
@@ -475,14 +475,14 @@
     });
   }
 
-  function runRetry(btn) {
+  function runRetry(btn, copy = false) { // copy: the copy to the Board's machine alone, not the job
     if (W.retrying || !W.jobId || !isAdmin()) return;
     W.retrying = true; W.jobError = null; W.jobNotice = null;
     const id = W.jobId;
-    const fb = pwFb(btn, 'pw:retry', 'Retrying', 'Started');
+    const fb = pwFb(btn, copy ? 'pw:copy' : 'pw:retry', 'Retrying', 'Started');
     render();
-    const tok = W.retryToken.trim();
-    apiCall('/api/projects/retry', {
+    const tok = copy ? '' : W.retryToken.trim();
+    apiCall(copy ? '/api/projects/copy' : '/api/projects/retry', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(tok ? { id: W.jobId, token: tok } : { id: W.jobId }),
     }).then((r) => {
@@ -495,13 +495,13 @@
         render();
         return;
       }
-      if (W.job) W.job.state = 'running';
+      if (W.job && W.jobId === id) Object.assign(copy ? ps.stepByName(W.job, 'board-copy') : W.job, { state: 'running', reason: null });
       fb?.ok({ doneText: 'Started' });
       render();
       startPolling();
     }).catch(() => {
       W.retrying = false;
-      const reason = 'Could not reach the Board server to retry this job.';
+      const reason = `Could not reach the Board server to ${copy ? 'copy the project' : 'retry this job'}.`;
       W.jobError = fb ? null : reason;
       fb?.fail({ reason });
       render();
@@ -510,13 +510,13 @@
 
   function clearState(keepFb = null) {
     inspectGen += 1; testGen += 1;
-    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry'].filter((k) => k !== keepFb));
+    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry', 'pw:copy'].filter((k) => k !== keepFb));
     draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
       step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
       createName: '', createFolder: '', createFolderTouched: false, folderBase: '', optionsLoaded: false,
-      starterChoice: W.starters.length ? W.starters[0] : '', templateUrl: '',
+      starterChoice: W.starters.length ? W.starters[0] : '', about: '', templateUrl: '',
       homeChoice: 'github', homeUrl: '', repoPublic: false, trackerHomeSynced: null, lastAutoRepo: '',
       inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
       projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: freshTrackerState(),
@@ -651,8 +651,10 @@
 
   function textField(label, val, placeholder, act, errKey, onVal, type = 'text', disabled = false) {
     const wrap = hEl('div', 'tracker-field tracker-field-full');
-    const inp = hEl('input', 'field tracker-input');
-    inp.type = type; inp.value = val; inp.placeholder = placeholder; inp.dataset.act = act;
+    const area = type === 'textarea';
+    const inp = area ? hEl('textarea', 'field tracker-input local-issue-textarea') : hEl('input', 'field tracker-input');
+    if (!area) inp.type = type;
+    inp.value = val; inp.placeholder = placeholder; inp.dataset.act = act;
     inp.disabled = Boolean(disabled);
     inp.addEventListener('input', () => { onVal(inp.value); });
     wrap.append(hEl('label', 'tracker-label', label), inp);
@@ -735,6 +737,15 @@
     return out.filter(Boolean);
   }
 
+  // An answer can show or hide other rows (questionsOf()).
+  function answerQuestion(q, v) {
+    const shown = () => ps.questionsOf(W.inspectResult, W.qAnswers).length, before = shown();
+    W.qAnswers[q.flag] = v;
+    W.fieldErrors.delete(`q:${q.flag}`);
+    ps.saveDraft(W, ensureTracker());
+    if (shown() !== before) render();
+  }
+
   function questionField(q) {
     const val = String(W.qAnswers[q.flag] ?? '');
     if (q.kind === 'choice' && Array.isArray(q.choices) && q.choices.length) {
@@ -743,20 +754,14 @@
       if (!q.detected && !val) { const blank = hEl('option', null, 'Choose…'); blank.value = ''; blank.selected = true; sel.append(blank); }
       q.choices.forEach((c) => { const o = hEl('option', null, c); o.value = c; o.selected = c === val; sel.append(o); });
       sel.dataset.act = `pw-q-${q.flag.replace(/^--/, '')}`;
-      sel.addEventListener('change', () => {
-        W.qAnswers[q.flag] = sel.value;
-        W.fieldErrors.delete(`q:${q.flag}`);
-        ps.saveDraft(W, ensureTracker());
-        if (q.flag === '--spine') render();
-      });
+      sel.addEventListener('change', () => answerQuestion(q, sel.value));
       wrap.append(hEl('label', 'tracker-label', q.text || q.flag), sel);
       const er = errLine(`q:${q.flag}`);
       if (er) wrap.append(er);
       return wrap;
     }
     return textField(q.text || q.flag, val, q.kind === 'list' ? 'Comma-separated values' : '',
-      `pw-q-${q.flag.replace(/^--/, '')}`, `q:${q.flag}`,
-      (v) => { W.qAnswers[q.flag] = v; W.fieldErrors.delete(`q:${q.flag}`); ps.saveDraft(W, ensureTracker()); });
+      `pw-q-${q.flag.replace(/^--/, '')}`, `q:${q.flag}`, (v) => answerQuestion(q, v));
   }
 
   function bodyProject() {
@@ -797,7 +802,7 @@
   const bodySetup = () => pf.bodySetup();
 
   function stepMeta(i) {
-    const done = (i < W.maxStep && i !== W.step) || (W.step === 5 && isJobDone());
+    const done = (i < W.maxStep && i !== W.step) || (W.step === 5 && ps.setupComplete(W.job));
     const canClick = W.step < 5 && !W.inspecting && !W.starting && i <= W.maxStep && i !== W.step;
     return { done, canClick, label: done ? STEPS[i][1] : `${i + 1}. ${STEPS[i][1]}` };
   }
@@ -840,7 +845,7 @@
     const bar = studio.querySelector('.onboard-bar');
     if (bar) {
       bar.max = STEPS.length;
-      bar.value = W.step === 5 && isJobDone() ? STEPS.length : W.step + 1;
+      bar.value = W.step + 1;
       bar.setAttribute('aria-label', `Step ${W.step + 1} of ${STEPS.length}: ${STEPS[W.step][1]}`);
     }
     return studio;
@@ -885,6 +890,7 @@
       }
       setUrlJob(W.jobId);
     }
+    if (entering && ps.copyState(W.job)) Object.assign(W, { job: null, jobError: null }); // the copy can be out of date
     if (W.step === 5 && W.jobId && ((entering && shouldPollJob(W.job)) || (!W.job && !pollInFlight && !W.jobError))) {
       startPolling();
     }

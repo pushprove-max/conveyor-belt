@@ -1125,15 +1125,18 @@ PUSHMATCH='def pushmatch($p):
 # (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # changed and failed files, those run. Bug: that failure held the commit, so the run the owner picked never started.
-checkheld() { # [batchcheck: a later tip also waits for open fixes while the failed commit is unpushed]
+# On a later tip, while the failed commit is unpushed, a fix card for a failed file or check that is on the belt holds
+# the push too, and heldfix names it. Bug: an unrelated landing had the push run again beside that card (issue 4793).
+checkheld() { # [batchcheck: a later tip waits for each open fix, one not picked yet or blocked too]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
   local held disabled='' cards c
   pushbatch || disabled=$PUSHBATCHFAIL
-  held=$(recordask "${1:-checkheld}" "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
-  if [ "${1:-checkheld}" != batchcheck ] || [ "$held" = true ] || [ "$held" = false ]; then
+  heldfix=''
+  held=$(recordask batchcheck "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
+  if [[ $held != "{"* ]]; then
     [ "$held" = true ]
     return
   fi
@@ -1145,11 +1148,17 @@ checkheld() { # [batchcheck: a later tip also waits for open fixes while the fai
   # A later failure may share an earlier entry, even when it has no entry of its own.
   if [ -e "$MAINRED" ]; then
     local entry landed changes paths=()
+    redprune >/dev/null || return 2 # a failure main has dealt with since holds nothing (redpushdrop(), lib/redfix.sh)
     cards=$(jq -c --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p))
       | {card, paths: [.cases[]? | select({cases:[.]} | pushmatch($p)) | .file, .files[]?, (.links // {} | keys[])]}' "$MAINRED") || return 2
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
       c=$(jq -r '.card // ""' <<<"$entry") || return 2
+      if [ "${1:-}" != batchcheck ]; then
+        [ -n "$c" ] && redlive "$c" </dev/null || continue
+        heldfix=$c
+        return 0
+      fi
       redopen "$c" </dev/null || continue
       redlive "$c" </dev/null && return 0
       # Record order distinguishes a landing in the same second from one before the block.
@@ -1164,7 +1173,7 @@ checkheld() { # [batchcheck: a later tip also waits for open fixes while the fai
     done <<<"$cards"
   fi
   # A hand commit changes the tip without changing the last landing (the retry key).
-  [ -n "${triedwhy:-}" ] || batchretry=1
+  [ "${1:-}" != batchcheck ] || [ -n "${triedwhy:-}" ] || batchretry=1
   return 1
 }
 # Verify files outside the run against the pushed commit, even if main has moved again.
@@ -1283,9 +1292,10 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
   echo "conveyor: release-prep: the landing pull request #$n holds $count landed commits that $BRANCH on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again" >&2
   return 2
 }
-# The release hold (issue 1076): from the start of release-prep to the end of release, a release run holds RELHOLD
-# alone (relhold()), and while it does no card lands on main (land(), lib/claim.sh) and nothing is pushed (push(),
-# idlemerge()), so main does not move under the run's suite. A landing or a push holds RELLANDING shared for as long
+# The release hold (issue 1076): from the start of release-prep to the end of release, but for the wait on the
+# deployment test (reldeploy(), lib/reldeploy.sh), a release run holds RELHOLD alone (relhold()), and while it does no
+# card lands on main (land(), lib/claim.sh) and nothing is pushed (push(), idlemerge()), so main does not move under the
+# run's suite. A landing or a push holds RELLANDING shared for as long
 # as it runs (holdtake(), with no wait), and the run, once it holds RELHOLD, takes RELLANDING alone too, so it starts
 # only once the landings and pushes under way have ended; none starts after RELHOLD is taken, so a busy belt does not
 # keep the run waiting. Each process of the run keeps the hold it inherited, and the run's end and a stop end them
@@ -1301,16 +1311,25 @@ RELLANDING=${STATE%/*}/release.landing
 # pylib/snapshot/assemble.py), as the run's record names the release before (relstart() writes it after the wait).
 # Written after the hold, a snapshot between the two read the hold held and the last run's version. Both callers
 # hold the release lock here (rellock(), releasego()), so no other run writes the file or holds the hold meanwhile.
+# RELHOLDFDS: the descriptors of the two, "<RELHOLD's> <RELLANDING's>", which release-run gives its commands in
+# CONVEYOR_RELEASE_HOLD_FDS. They are one open file in every process of the run, so relholdlet() lets both go for the
+# whole run (the wait on the deployment test, lib/reldeploy.sh), and relholdtake() takes them again for all of it.
+RELHOLDFDS=''
 relhold() { # <command name> <version>
   local h l
-  if [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ]; then unset CONVEYOR_RELEASE_HOLD; return 0; fi
+  if [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ]; then RELHOLDFDS=${CONVEYOR_RELEASE_HOLD_FDS:-}; unset CONVEYOR_RELEASE_HOLD CONVEYOR_RELEASE_HOLD_FDS; return 0; fi
   { exec {h}>>"$RELHOLD" {l}>>"$RELLANDING"; } 2>/dev/null || { echo "conveyor: $1: the release hold could not be made; nothing run" >&2; return 1; }
   printf '%s\n' "$2" > "$RELHOLD" 2>/dev/null || :
-  flock -x "$h" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
-  flock -n -x "$l" && return 0
-  echo "conveyor: $1: a card lands on $BRANCH, or a push runs: the run starts once it ends"
-  flock -x "$l" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
+  RELHOLDFDS="$h $l"
+  relholdtake "$1" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
 }
+relholdtake() { # <command name>
+  flock -x "${RELHOLDFDS% *}" || return 1
+  flock -n -x "${RELHOLDFDS#* }" && return 0
+  echo "conveyor: $1: a card lands on $BRANCH, or a push runs: the run starts once it ends"
+  flock -x "${RELHOLDFDS#* }"
+}
+relholdlet() { flock -u "${RELHOLDFDS#* }" && flock -u "${RELHOLDFDS% *}"; }
 # Wait outside the records lock. The fix runner needs that lock to land its own checked branch.
 landturn() { # <arguments of land>
   local fd
@@ -1430,7 +1449,7 @@ batchdue() {
 # The worker's push: with the pack read (nopack), no
 # push running (pusher) and no restart wait left (new), the owed push (owed) is started beside the cards as a job, its pid
 # in pusher, at once when it is not the one last tried (tried), else once PUSH_RETRY seconds have passed since that
-# try (triedat); never while it failed its check on main's commit (checkheld()).
+# try (triedat); never while it failed its check on main's commit or a fix card for that failure runs (checkheld()).
 # An owed push that it does not start, with no push running, is held: pushheld() records why, on each check. A last
 # try that did not start (triedwhy, pushended(): a release run under way, the push lock) is named as that, not as a
 # failure. With the pack unread no push is held: health reads the same pack and fails, saying why (commands/health.sh).
@@ -1477,7 +1496,7 @@ pushrestart() {
   if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
 }
 pushturn() {
-  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry=''
+  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry='' heldfix=''
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
   readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1488,6 +1507,7 @@ pushturn() {
       why="$PUSHBATCHWAIT"
     elif checkheld "$check"; then
       why="its last push failed its check on main's commit; no push starts until main moves"
+      [ -z "$heldfix" ] || why="its last push failed its check, and fix card $heldfix for it is running; no push starts until that card lands, closes or blocks"
       [ "$check" != batchcheck ] || why="the batch waits for main to move and each fix card to close or land. A landing that changes a failed test or a linked file also clears a blocked card's hold"
     elif status=$? && [ "$status" != 1 ]; then
       pushstep=checkheld

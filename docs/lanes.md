@@ -24,10 +24,11 @@ can need one restart in the Research lane.
   owner can land and reset: both refuse in a Foreman session and inside a card.
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
   start the session, or skips without making the worktree when `cli` is `claude` and Claude Code is not installed. Use
-  that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
+  that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model> | --default-model] [--mode <auto|yolo>]`
   to prepare the guards and start the CLI directly. If you omit `--model`, `exec` uses `lanes.research.model` when
   `--cli` matches `lanes.research.cli` (otherwise `--cli` requires `--model`). It keeps `lanes.research.effort` and checks
-  that the model name is well formed for the selected CLI. `lanes.research.cli` sets the
+  that the model name is well formed for the selected CLI. With `--default-model`, `create` and `exec` pass no model and
+  no effort, and the CLI uses its own. `lanes.research.cli` sets the
   default CLI for `create` and the first selection on the Board. Both `create` and `exec` pass Auto permission flags by
   default (`--permission-mode auto` for `claude`, `-c approvals_reviewer="auto_review"` for `codex`, `--auto` for
   `opencode`, `--mode auto` for `antigravity`). Pass `--mode yolo` to `exec` for YOLO permission flags
@@ -50,7 +51,7 @@ then `<main checkout>-research`.
 To save the choice for this machine without changing the project checkout, pass flags to `create`:
 
 ```sh
-conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]
+conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model> | --default-model] [--effort <effort>] [--new-folder]
 ```
 
 `create` checks `--model` against the models that CLI reported on this machine (`clis.json`) and

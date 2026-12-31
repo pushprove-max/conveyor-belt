@@ -198,42 +198,56 @@ class Mine(Base):
         self.main("alpha", "git@example.com:owner/alpha.git")
         remote = "/mnt/build/alpha"
         self.host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": remote}]})
-        with mock.patch.object(common, "host_slug", return_value="owner/alpha") as slug:
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "owner", "alpha")) as read:
             self.assertEqual(common.mine(require_record=True), [("alpha", remote)])
-            slug.assert_called_once_with(remote)
-        # SSH unavailable (host_slug returns None): do not block on transient SSH failure.
-        with mock.patch.object(common, "host_slug", return_value=None):
+            read.assert_called_once_with(remote)
+        # SSH unavailable (host_identity returns None): do not block on transient SSH failure.
+        with mock.patch.object(common_local, "host_identity", return_value=None):
             self.assertEqual(common.mine(require_record=True), [("alpha", remote)])
         # Empty placeholder folder at record.main (no .git) is still treated as a remote path.
         empty = self.t + "/empty-alpha"
         os.mkdir(empty)
         self.host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": empty}]})
-        with mock.patch.object(common, "host_slug", return_value="owner/alpha"):
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "owner", "alpha")):
             self.assertEqual(common.mine(require_record=True), [("alpha", empty)])
         # Group and own_only preserve the remote record paths.
         self.host({"ssh": "buildhost", "foreman": {"groups": [["beta", "alpha"]]},
                    "records": [{"repo": "alpha", "main": remote}, {"repo": "beta", "main": "/mnt/build/beta"}]})
-        with mock.patch.object(common, "host_slug", return_value="owner/alpha"):
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "owner", "alpha")):
             self.assertEqual(common.mine(require_record=True), [("beta", "/mnt/build/beta"), ("alpha", remote)])
             self.assertEqual(common.mine(own_only=True, require_record=True), [("alpha", remote)])
-        # Disagreeing remote slug rejects matching an unrelated repo with the same name.
+        # A disagreeing remote rejects an unrelated repo with the same name. Bug caught: the Git host was left out, so
+        # another host's owner/alpha passed for this one.
         self.host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": remote}]})
-        with mock.patch.object(common, "host_slug", return_value="other/alpha"):
-            self.assertEqual(common.mine(require_record=True), [])
+        for other in (("example.com", "other", "alpha"), ("git.example.org", "owner", "alpha")):
+            with self.subTest(remote=other), mock.patch.object(common_local, "host_identity", return_value=other):
+                self.assertEqual(common.mine(require_record=True), [])
         # Conflicting local checkout at record.main and unregistered repo both fail closed without SSH.
         other = self.main("other-alpha")
         for recs in ([{"repo": "alpha", "main": other}], [{"repo": "other", "main": remote}]):
             with self.subTest(records=recs):
                 self.host({"ssh": "buildhost", "records": recs})
-                with mock.patch.object(common, "host_slug") as slug:
+                with mock.patch.object(common_local, "host_identity") as read:
                     self.assertEqual(common.mine(require_record=True), [])
-                    slug.assert_not_called()
-        # Local-only remote URL (repo_slug is None) matches by repo_name without SSH.
+                    read.assert_not_called()
+        # Local-only remote URL (no git identity) matches by repo_name without SSH.
         subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "remote", "set-url", "origin", "/srv/git/alpha.git"], check=True)
         self.host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": remote}]})
-        with mock.patch.object(common, "host_slug") as slug:
+        with mock.patch.object(common_local, "host_identity") as read:
             self.assertEqual(common.mine(require_record=True), [("alpha", remote)])
-            slug.assert_not_called()
+            read.assert_not_called()
+        # Bug caught: a project whose name is not its repository's had no Foreman and no ledger here. Its saved
+        # identity names the repository's owner too, so it goes before another record that has the repository's name.
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "remote", "set-url", "origin", "git@example.com:owner/alpha.git"], check=True)
+        os.makedirs(common.CONVEYOR_MAIN + "/.conveyor")
+        with open(common.CONVEYOR_MAIN + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.environ["XDG_DATA_HOME"] = self.t + "/data"
+        self.host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": "/mnt/build/fork"}, {"repo": "web", "main": remote}]})
+        common_local._remember_identity("buildhost", "web", remote, ("example.com", "owner", "alpha"))
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "owner", "alpha")):
+            self.assertEqual(common.mine(require_record=True), [("web", remote)])
+        self.assertEqual(common.ledger("web", remote), common.CONVEYOR_MAIN)
         # Missing records key still fails closed under require_record=True.
         self.host({"ssh": "buildhost"})
         self.assertEqual(common.mine(require_record=True), [])
@@ -440,8 +454,8 @@ class Holder(Base):
 
     def test_init_remote_ssh_group_disambiguates_fork_sibling(self):
         # Bug caught (#3777 E1/E3): when a fork clone sits next to the first group member, returning None split beta
-        # into its own state/foreman, and calling host_slug() on every init()/lib.sh call flipped FD back to beta
-        # whenever the build host was unreachable. Resolving once and caching in remote-checkouts.json keeps beta
+        # into its own state/foreman, and calling host_identity() on every init()/lib.sh call flipped FD back to beta
+        # whenever the build host was unreachable. Resolving once and caching in remote-identities.json keeps beta
         # on alpha's FD with no SSH calls even when the host is offline.
         alpha = self.main("ws/alpha", "https://example.com/org/alpha.git")
         clash = self.main("ws/alpha-other", "https://example.com/other/alpha.git")
@@ -456,20 +470,20 @@ class Holder(Base):
         self.host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
                    "records": [{"repo": "alpha", "main": "/mnt/build/alpha"}, {"repo": "beta", "main": "/mnt/build/beta"}]})
         want_alpha = alpha + "/conveyor/state/foreman"
-        cache_path = data + "/conveyor/remote-checkouts.json"
+        cache_path = data + "/conveyor/remote-identities.json"
 
         # Cold start while offline must not persist None, so recovery resolves alpha once SSH answers.
-        with mock.patch.object(common, "host_slug", return_value=None):
+        with mock.patch.object(common_local, "host_identity", return_value=None):
             common.init()
         self.assertFalse(os.path.exists(cache_path))
-        with mock.patch.object(common, "host_slug", return_value="org/alpha") as hs:
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "org", "alpha")) as hs:
             common.init()
         hs.assert_called_once_with("/mnt/build/alpha")
-        self.assertEqual(common.FD, want_alpha, "host_slug disambiguates fork sibling so beta shares alpha's FD")
+        self.assertEqual(common.FD, want_alpha, "host_identity disambiguates fork sibling so beta shares alpha's FD")
         self.assertTrue(os.path.isfile(cache_path))
 
         # Once cached, both common.init() and lib.sh keep alpha's FD when SSH is unreachable and never call SSH.
-        with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
+        with mock.patch.object(common_local, "host_identity", side_effect=AssertionError("cached identity must not call SSH")):
             common.init()
         self.assertEqual(common.FD, want_alpha, "offline init() keeps cached alpha FD without calling SSH")
         ssh_mark = self.t + "/ssh-called"
@@ -479,7 +493,7 @@ class Holder(Base):
 
         # Removing the matching clone must not silently flip to the remaining fork clone.
         shutil.rmtree(alpha)
-        with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
+        with mock.patch.object(common_local, "host_identity", side_effect=AssertionError("cached identity must not call SSH")):
             common.init()
         self.assertEqual(common.FD, beta + "/conveyor/state/foreman")
 
@@ -488,20 +502,20 @@ class Holder(Base):
         os.environ["XDG_DATA_HOME"] = fresh
         alpha = self.main("ws/alpha", "https://example.com/org/alpha.git")
         self._pack(alpha)
-        with mock.patch.object(common, "host_slug", return_value="someone/alpha"):
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "someone", "alpha")):
             common.init()
         self.assertEqual(common.FD, beta + "/conveyor/state/foreman")
-        self.assertFalse(os.path.exists(fresh + "/conveyor/remote-checkouts.json"))
+        self.assertFalse(os.path.exists(fresh + "/conveyor/remote-identities.json"))
 
         # Cold-start lib.sh with no cache file must disambiguate via SSH and match common.init(), caching the slug.
         cold = self.t + "/data-cold-lib"
         os.environ["XDG_DATA_HOME"] = cold
         ssh_bin = self._ssh_stub("bin-cold", "printf '%s\\n' 'https://example.com/org/alpha.git'\n")
         self.assertEqual(self._lib_fd(ssh_bin), want_alpha, "cold-start lib.sh must match common.init()")
-        self.assertTrue(os.path.isfile(cold + "/conveyor/remote-checkouts.json"))
+        self.assertTrue(os.path.isfile(cold + "/conveyor/remote-identities.json"))
 
     def test_remote_checkout_cache_locks_before_read(self):
-        # Bug caught (#3777 E3): updating remote-checkouts.json without holding its lock before reading loses a
+        # Bug caught (#3777 E3): updating remote-identities.json without holding its lock before reading loses a
         # concurrent writer's cached slug entry.
         alpha = self.main("ws/alpha", "https://example.com/org/alpha.git")
         alpha_clash = self.main("ws/alpha-other", "https://example.com/other/alpha.git")
@@ -526,21 +540,21 @@ class Holder(Base):
                 entering.set()
             return real_flock(fd, op)
 
-        with mock.patch.object(common, "host_slug", return_value="org/alpha"), \
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "org", "alpha")), \
                 mock.patch.object(common_local.fcntl, "flock", side_effect=tracked_flock), \
                 ThreadPoolExecutor(max_workers=1) as pool:
             fut = pool.submit(common_local.local_checkout, "alpha", "/mnt/build/alpha")
-            self.assertTrue(entering.wait(5), "writer did not attempt to lock remote-checkouts.lock")
+            self.assertTrue(entering.wait(5), "writer did not attempt to lock remote-identities.lock")
             other_key = common_local._cache_key("buildhost", "gamma", "/mnt/build/gamma")
             with open(cdir + "/" + common_local.CACHE_NAME, "w", encoding="utf-8") as f:
-                json.dump({other_key: "org/gamma"}, f)
+                json.dump({other_key: "example.com/org/gamma"}, f)
             real_flock(lock_fd, fcntl.LOCK_UN)
             got = fut.result(5)
         self.assertEqual(got, alpha)
         with open(cdir + "/" + common_local.CACHE_NAME, encoding="utf-8") as f:
             saved = json.load(f)
         alpha_key = common_local._cache_key("buildhost", "alpha", "/mnt/build/alpha")
-        self.assertEqual(saved, {alpha_key: "org/alpha", other_key: "org/gamma"})
+        self.assertEqual(saved, {alpha_key: "example.com/org/alpha", other_key: "example.com/org/gamma"})
 
     def test_files_project_remote_ssh_fallback(self):
         # Bug caught (#3777): files._project() ran git ls-files on remote records[].main without falling back to the
@@ -570,11 +584,11 @@ class Holder(Base):
             files._project("gamma", "missing.txt")
         clash = self.main("ws/alpha-other", "https://example.com/other/alpha.git")
         self._pack(clash)
-        with mock.patch.object(common, "host_slug", return_value=None), self.assertRaises(ValueError):
+        with mock.patch.object(common_local, "host_identity", return_value=None), self.assertRaises(ValueError):
             files._project("alpha", "plan.md")
-        with mock.patch.object(common, "host_slug", return_value="org/alpha"):
+        with mock.patch.object(common_local, "host_identity", return_value=("example.com", "org", "alpha")):
             self.assertEqual(files._project("alpha", "plan.md"), (alpha, "plan.md"))
-        with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
+        with mock.patch.object(common_local, "host_identity", side_effect=AssertionError("cached identity must not call SSH")):
             self.assertEqual(files._project("alpha", "plan.md"), (alpha, "plan.md"))
 
     def test_group_pin_remote_ssh_and_versions(self):

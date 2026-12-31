@@ -32,7 +32,8 @@ valid pack. Correct the file to let Conveyor start cards again.
 Some pack settings that this site names:
 
 - `ruleFiles`: an optional list of trusted repository-relative paths read into every full card's static rules after
-  `.conveyor/card-rules.md`. It is empty by default and takes at most 10 entries, deduplicated in order, with a total
+  `.conveyor/card-rules.md`. Setup can put your `CLAUDE.md` and `AGENTS.md` here ([Setup](setup.md)). It is empty by
+  default and takes at most 10 entries, deduplicated in order, with a total
   cap of 32,768 bytes across all listed files. Each path must stay inside the repository: Conveyor refuses leading `/`,
   `..`, `.`, empty path segments, backslashes, control characters, local secret paths (such as `.env*`, `.git`, `.ssh`,
   `.aws`, `.pem`, `.key` and credential files), missing files, symlinks, FIFOs and non-regular files, and stops the
@@ -353,6 +354,7 @@ Some pack settings that this site names:
 ## How test files are found
 
 If your project has no pack and no tests, run `conveyor.sh setup --no-tests`. Leave out `--test` and `--product`.
+On the Board's **Add a project** page, set **No tests yet** to **yes**.
 You can also put `--no-tests` in `setupArgs`. Setup writes `test.command` as `""` and `productPaths` as `[]`.
 It leaves out `test.full` and `test.fileCommand`.
 
@@ -448,6 +450,14 @@ doctest. For a push or post-landing repair, Conveyor finds new tests in the prod
 each such product file alone on main's code, with these tests and without the rest of the change, in the way it runs a
 test file: with `test.fileCommand`, else with the runner of its language, else the check stops with exit 2 and names
 `test.fileCommand`. At least one test must fail there.
+
+The first card with code in a project also runs the tests inside the product files that it changes, when Conveyor has a
+runner for them. It has one for Rust files under `src/` that contain a test case. A file with only helpers under
+`#[cfg(test)]` does not count. It runs Python doctests when the project's pytest settings contain `--doctest-modules`.
+It does not run tests of the `elixir` kind. If you set `test.fileCommand`, that command runs the Rust and Python files
+and the kinds that you add. When it uses pytest, doctests also need `--doctest-modules` in the command or in the pytest
+settings. Later cards do not look for tests inside product files. [Which tests a card runs](#which-tests-a-card-runs)
+says how they get their test files.
 
 Conveyor knows these kinds of test:
 
@@ -581,7 +591,11 @@ and retry the card. Only a runner without a shares folder waits up to `testTmpWa
 
 If the pack has no `test.fileCommand`, Conveyor runs each test file with the runner of its language, from the folder
 of the package that holds the file: `node --test`, vitest, jest or `bun test` under a `package.json`, `pytest`, `go
-test` for the package of a `_test.go` file, `cargo test` for a `tests/<name>.rs` file, and `rspec`. It also runs
+test` for the package of a `_test.go` file, `cargo test` for a `tests/<name>.rs` file, and `rspec`. For a Rust file
+under `src/` with a test inside, it runs the unit tests of the library (`cargo test --lib`) or of the program
+(`cargo test --bin <name>`) that the file is part of. If the file is part of more than one, it runs the tests of each.
+When a card's test files include several files of one library or program, these tests run once.
+But each file in `test.cardSpine` always runs, so two Spine files of one library run its tests twice. It also runs
 the class of a `src/<set>/java/` (or `kotlin/`, `groovy/`) file with Gradle or Maven, through `gradlew` or `mvnw` when
 the project has one. It runs the class named as a `.cs` file with `dotnet test`, and the class named as a
 `Tests/<target>/` file with `swift test`. It runs a `*Test.php` file with PHPUnit, a `*_test.exs` file with `mix test`,
@@ -2135,12 +2149,12 @@ commit, so an automatic update still starts while keeping the `failed-before` an
 alone; if no unpinned, non-checkout project exists to restart it from, the update fails and leaves the checkout process
 running so automatic updates do not repeat. In any of these cases you can restart it by hand with
 `conveyor.sh install-service` in a project checkout that pins or follows a commit. A skipped or failed restart is
-recorded with step `machine-restart` and shown as a warning in **Telemetry › Health** until the machine runs the target
+recorded with step `machine-restart` and shown as a warning in **System › Health** until the machine runs the target
 commit (or any known commit for a no-commit warning).
 
 Each update refreshes `default-version` and a regular-file `~/.local/bin/conveyor` launcher atomically. Conveyor
 leaves symlinked launchers (such as Homebrew installs) and absent launchers unchanged. It also leaves other file types
-unchanged and reports a warning in **Telemetry › Health**.
+unchanged and reports a warning in **System › Health**.
 
 On a two-machine setup over SSH, the build host runs the update stages and passes `servicecheck` before the Board
 device installs that commit, refreshes its own `~/.local/bin/conveyor`, and runs `conveyor.sh board` to renew the
@@ -3058,12 +3072,26 @@ You can also store GitHub checks choices in the control record (admin only; pres
 - `cardChecksWait`: how many cards wait on checks at once, from 1 to 20 (default `3`).
 - `cardChecksRepair`: whether automatic repair of failed checks is on (default `true`).
 - `deployChecksWorkflow`: workflow path under `.github/workflows/` for pre-release deployment tests (`null` by default).
+  A release waits for it to pass ([The deployment test](releases.md#the-deployment-test)).
 - `pushChecks`: list of check names to wait for after a push (empty by default). When non-empty, Conveyor uses this list
   in place of `push.ci`. When empty, `push.ci` works as before.
 
 Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
 `conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
 workflow files without manual YAML edits, and run resumable setup.
+
+When a chosen check of the last push is red and `cardChecksRepair` is on, Conveyor files one released card with no
+GitHub issue. It is not a `mainred` card: the belt keeps running and no other card waits for it. The card names the
+check, the failed job and step, the run link, the landed cards of that push, and the end of the job log (6,000
+characters at most, marked as data and not as instructions). When the job or log cannot be read, the card states why.
+The running loop (`conveyor.sh serve`) reads the checks once a minute, so the Board and the Foreman can be closed. If
+you turn repair off or a newer push goes out while Conveyor reads the log, it files no card for the old push.
+
+Conveyor files at most one fix card for each check and push. A later red push for the same check files nothing while
+its fix card is open or not yet in that push. After two landed fix cards in a row for the same check still fail,
+Conveyor files no third card and puts the check under **Needs you** with the run link. When a later push fails the
+same check, the link changes to the run of that push. A green result sets the count to 0. A missing or unreadable
+check files nothing, and Conveyor never starts a failed workflow run for a push again by itself.
 
 When `cardChecksWorkflow` is set, Conveyor runs that workflow for each card after Review and Test, before the card
 lands. A card whose change has no file in `cardChecksPaths` lands with no run. The step of the card's records is

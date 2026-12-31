@@ -16,5 +16,6 @@
   {"kind": "pick", "from": ["needsYou", "pick"], "title": "Pick settings"},
   {"kind": "waiting", "from": ["needsYou", "waiting"], "title": "Waiting for your yes"},
   {"kind": "blocked", "from": ["needsYou", "blocked"], "title": "Blocked cards"},
-  {"kind": "asks", "from": ["needsYou", "asks"], "title": "Cards that ask you"}
+  {"kind": "asks", "from": ["needsYou", "asks"], "title": "Cards that ask you"},
+  {"kind": "remoteCi", "from": ["needsYou", "remoteCi"], "title": "Remote checks failing"}
 ]

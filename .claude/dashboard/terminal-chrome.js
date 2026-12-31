@@ -833,6 +833,7 @@
       newWhereHost: byId('new-where-host'),
       newModelRow: byId('new-model-row'),
       newModel: byId('new-model'),
+      newModelNote: byId('new-model-note'),
       newEffortRow: byId('new-effort-row'),
       newEffort: byId('new-effort'),
       newModeRow: byId('new-mode-row'),

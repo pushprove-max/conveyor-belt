@@ -91,7 +91,7 @@ test('v2 page: each panel states its tab and its default length: about 5 to 8 ro
   }
   // A panel with a shared long list (needs, landed, declined, cost, metrics) is cut at its length (5) while that list
   // fits on one page, as each does here; a longer list is then its length control ('all', the cases below). Machine is
-  // on Overview: v2 moves it there for Telemetry's Projects & Foremen (ct-shell.js), though its module states Rules.
+  // on Overview: v2 moves it there for System's Projects & Foremen (ct-shell.js), though its module states Rules.
   assert.deepEqual(stated, {
     machine: ['overview', 'all'], 'machine-all': ['rules', 'all'], 'board-loop': ['overview', 'all'], 'board-push': ['overview', 'all'], board: ['overview', 'all'],
     rules: ['rules', 'all'], 'rules-presets': ['rules', 'all'],'rules-produce': ['overview', 'all'], 'rules-prices': ['rules', 'all'], 'rules-issues': ['overview', 'all'], needs: ['overview', 5], belt: ['overview', 5], belt3d: ['belt3d', 'all'], tests: ['tests', 'all'], 'tests-settings': ['tests', 'all'], bench: ['bench', 'all'], landed: ['overview', 5], release: ['overview', 'all'], 'release-diffscan': ['tests', 'all'], declined: ['overview', 5],

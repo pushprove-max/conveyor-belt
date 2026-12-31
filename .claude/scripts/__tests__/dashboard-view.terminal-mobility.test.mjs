@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
+import { makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 function deferred() {
   let resolve;
@@ -681,6 +681,260 @@ test('E2 & E4: native / command before whitespace stays closed, and filterInput 
   }
 });
 
+test('a picker closed with no choice clears the highlight and aria-expanded of its button', async () => {
+  // Catches a close that hides the popover but leaves class `on` and aria-expanded="true" on the button that opened it.
+  const page = await bootTerminalPage({
+    fetchHandler: (url) => {
+      // chatSupported lets the page enter Chat: the page's Escape reaches a picker only there.
+      if (url === '/api/terms') return capResp([baseSession({ chatSupported: true })]);
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      if (url.startsWith('/api/terms/term-1/suggest')) return jsonResp({ items: [], truncated: false });
+      if (url.startsWith('/api/terms/commands')) return jsonResp({ global: [], repoCommands: [] });
+      return jsonResp({});
+    },
+  });
+  try {
+    await openChatSession(page);
+    const pop = page.doc.querySelector('.chat-picker-pop');
+    const closers = {
+      'second click': (btn) => btn.click(),
+      'Close button': () => pop.querySelector('.chat-picker-close').click(),
+      Escape: (btn) => btn.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+    };
+    for (const selector of ['.chat-files-btn', '.chat-skills-btn', '.chat-commands-btn', '.chat-quick-btn']) {
+      const btn = page.doc.querySelector(selector);
+      for (const [how, closePicker] of Object.entries(closers)) {
+        const at = `${selector}, ${how}`;
+        btn.click();
+        await settle();
+        assert.equal(pop.hidden, false, `${at}: picker opens`);
+        assert.equal(btn.classList.contains('on'), true, `${at}: highlighted while open`);
+        assert.equal(btn.getAttribute('aria-expanded'), 'true', `${at}: expanded while open`);
+        closePicker(btn);
+        await settle();
+        assert.equal(pop.hidden, true, `${at}: picker closes`);
+        assert.equal(btn.classList.contains('on'), false, `${at}: highlight cleared`);
+        assert.equal(btn.getAttribute('aria-expanded'), 'false', `${at}: aria-expanded cleared`);
+      }
+    }
+  } finally {
+    page.close();
+  }
+});
+
+test('/ Commands lists the CLI commands, shows a slow or failed read, and inserts a choice without sending it', async () => {
+  // Catches a choice that sends, a native badge, a button left highlighted, no Try again after a failed read, a list in
+  // place of the reason, and Enter picking a row of the picker or the filter before while a request runs.
+  const sent = [];
+  const reads = [];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms') return capResp([baseSession()], { mode: 'admin-mfa' });
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      if (url.startsWith('/api/terms/term-1/suggest?kind=builtin')) {
+        const read = deferred();
+        reads.push({ url, ...read });
+        return read.promise;
+      }
+      if (url.startsWith('/api/terms/term-1/suggest')) {
+        return jsonResp({ items: [{ name: 'audit', kind: 'skill', native: true, insert: '/audit' }], truncated: false });
+      }
+      if (url === '/api/terms/term-1/chat/send') sent.push(opts.body);
+      return jsonResp({});
+    },
+  });
+  const list = jsonResp({
+    kind: 'builtin',
+    items: [
+      { name: 'model', label: '/model', kind: 'command', native: true, insert: '/model', description: 'Switch model' },
+      { name: 'compact', label: '/compact', kind: 'command', native: true, insert: '/compact', description: 'Compact' },
+    ],
+    truncated: false,
+  });
+  try {
+    await openChatSession(page);
+    const input = page.doc.querySelector('.chat-input');
+    const pop = page.doc.querySelector('.chat-picker-pop');
+    const filter = pop.querySelector('.chat-picker-filter');
+    const btn = page.doc.querySelector('.chat-commands-btn');
+    const press = (el, key) => el.dispatchEvent(new page.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    assert.equal(btn.textContent, '/ Commands');
+    assert.equal(btn.previousElementSibling, page.doc.querySelector('.chat-skills-btn'));
+
+    page.doc.querySelector('.chat-skills-btn').click();
+    await settle();
+    btn.click();
+    await settle();
+    assert.equal(pop.querySelector('.chat-picker-head strong').textContent, '/ Commands of Claude Code');
+    assert.equal(filter.placeholder, 'Filter commands…');
+    assert.equal(pop.querySelector('.chat-picker-body').textContent, 'Reading the commands of Claude Code…');
+    press(filter, 'Enter');
+    assert.equal(input.value, '', 'Enter during the read picks nothing');
+
+    reads[0].resolve({ ok: false, status: 502, headers: new Map(), text: async () => 'the CLI ended early' });
+    await settle();
+    assert.equal(pop.querySelector('.chat-picker-err').textContent, 'the CLI ended early');
+    assert.equal(pop.querySelectorAll('.chat-picker-row').length, 0);
+    pop.querySelector('.chat-picker-retry').click();
+    await settle();
+    assert.equal(reads.length, 2);
+    assert.equal(pop.querySelector('.chat-picker-err').hidden, true);
+    reads[1].resolve(list);
+    await settle();
+    const rows = [...pop.querySelectorAll('.chat-picker-row')];
+    assert.deepEqual(rows.map((r) => r.querySelector('.chat-picker-label').textContent), ['/model', '/compact']);
+    assert.equal(rows[0].querySelector('.chat-picker-desc').textContent, 'Switch model');
+    assert.equal(pop.querySelector('.chip'), null, 'no native badge');
+    rows[0].querySelector('.chat-picker-item-btn').click();
+    await settle();
+    assert.equal(input.value, '/model ');
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+
+    input.value = '';
+    input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    btn.click();
+    await settle();
+    reads[2].resolve(list);
+    await settle();
+    filter.value = 'comp';
+    filter.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    await settle();
+    assert.match(reads[3].url, /kind=builtin&q=comp$/);
+    press(filter, 'Enter');
+    assert.equal(input.value, '', 'Enter picks no row of the filter before');
+    assert.equal(pop.hidden, false);
+    reads[3].resolve(list);
+    await settle();
+    press(filter, 'ArrowDown');
+    press(filter, 'Enter');
+    await settle();
+    assert.equal(input.value, '/compact ');
+    assert.equal(sent.length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+test('Enter sends the typed text while @ Files or / Skills loads its first rows, and picks no row of the filter before', async () => {
+  // Catches a loading guard that swallows Enter when the picker has no rows yet, or one that lets Enter pick a hidden old row.
+  const sent = [];
+  const reads = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms') return capResp([baseSession()]);
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      if (url.startsWith('/api/terms/term-1/suggest')) {
+        const read = deferred();
+        reads.push({ url, ...read });
+        return read.promise;
+      }
+      if (url === '/api/terms/term-1/chat/send') {
+        sent.push(JSON.parse(opts.body).text);
+        return jsonResp({ submitted: true });
+      }
+      return jsonResp({});
+    },
+  });
+  try {
+    await openChatSession(page);
+    const input = page.doc.querySelector('.chat-input');
+    const type = async (text) => {
+      input.value = text;
+      input.setSelectionRange(text.length, text.length);
+      input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+      await settle();
+    };
+    const enter = async () => {
+      input.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await settle();
+    };
+
+    await type('check @src');
+    assert.match(reads.at(-1).url, /kind=file&q=src$/);
+    await enter();
+    assert.deepEqual(sent, ['check @src']);
+
+    await type('/rev');
+    assert.match(reads.at(-1).url, /kind=command&q=rev$/);
+    await enter();
+    // The first turn still runs, so the composer queues this one.
+    assert.equal(input.value, '');
+    assert.match(page.doc.querySelector('.chat-queue').textContent, /\/rev/);
+
+    await type('see @a');
+    reads.at(-1).resolve(jsonResp({ kind: 'file', items: [{ value: 'a.js', label: 'a.js', path: 'a.js' }], truncated: false }));
+    await settle();
+    await type('see @ab');
+    await enter();
+    assert.equal(input.value, 'see @ab', 'Enter picks no row of the filter before');
+    assert.equal(sent.length, 1);
+
+    // Catches rows of / Commands kept as rows of @ Files, which swallow Enter before the first file rows.
+    await type('check ');
+    page.doc.querySelector('.chat-commands-btn').click();
+    await settle();
+    assert.match(reads.at(-1).url, /kind=builtin/);
+    reads.at(-1).resolve(jsonResp({ kind: 'builtin', items: [{ name: 'model', label: '/model', kind: 'command', native: true, insert: '/model' }], truncated: false }));
+    await settle();
+    assert.equal(page.doc.querySelectorAll('.chat-picker-row').length, 1);
+    await type('check @lib');
+    assert.match(reads.at(-1).url, /kind=file&q=lib$/);
+    await enter();
+    assert.equal(input.value, '');
+    assert.match(page.doc.querySelector('.chat-queue').textContent, /check @lib/);
+  } finally {
+    page.close();
+  }
+});
+
+test('the phone sheet ends above the button row, so a second tap reaches the button that opened it', async () => {
+  // Catches a sheet over its own button, and one left behind when the row moves after the keyboard's resize event.
+  // jsdom has no layout: the case gives the row's place and checks the two values that place the sheet.
+  let vv;
+  let moved;
+  let rowTop = 700;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url) => {
+      if (url === '/api/terms') return capResp([baseSession()], { mode: 'admin-mfa' });
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      return jsonResp({ items: [], truncated: false });
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      w.scrollTo = () => {};
+      vv = makeFakeVisualViewport(w, { height: 844 });
+    },
+  });
+  try {
+    await openChatSession(page);
+    page.w.ResizeObserver = class {
+      constructor(fn) { moved = fn; }
+      observe() {}
+      disconnect() { moved = null; }
+    };
+    const pop = page.doc.querySelector('.chat-picker-pop');
+    const btn = page.doc.querySelector('.chat-commands-btn');
+    btn.parentNode.getBoundingClientRect = () => ({ top: rowTop, height: 92 });
+    const place = () => ['--kbd-inset', '--picker-vvh'].map((name) => pop.style.getPropertyValue(name));
+    btn.click();
+    await settle();
+    assert.deepEqual(place(), ['144px', '700px']);
+    vv.height = 500;
+    vv.emit('resize');
+    assert.deepEqual(place(), ['344px', '500px'], 'the keyboard still covers the row');
+    rowTop = 356;
+    moved();
+    assert.deepEqual(place(), ['488px', '356px'], 'the page moved the row above the keyboard');
+    btn.click();
+    assert.equal(pop.hidden, true);
+    assert.equal(moved, null, 'the closed sheet watches nothing');
+  } finally {
+    page.close();
+  }
+});
+
 test('E3: closing Quick Commands while PUT is in flight does not stick quickSaving true', async () => {
   // Catches E3: early return on reqSeq leaving quickSaving=true and buttons permanently disabled after close+reopen.
   const putDefer = deferred();
@@ -721,6 +975,162 @@ test('E3: closing Quick Commands while PUT is in flight does not stick quickSavi
     assert.equal(pop.querySelector('.chat-cmd-save').disabled, false);
   } finally {
     page.close();
+  }
+});
+
+// Boots a phone page with one saved command and opens Quick Commands. resize(height) and poll(agentState) cause the
+// renders of the real page; putReplies answers each save in turn.
+async function openQuickOnPhone(putReplies = []) {
+  let agentState = 'idle';
+  let vv = null;
+  let pollFn = null;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url, opts) => {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url.startsWith('/api/terms/commands')) {
+        if (method === 'PUT') return putReplies.shift();
+        return jsonResp({ global: [{ id: 'g1', label: 'Status', text: 'git status' }], repoCommands: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok-1', sessionId: 'term-1', expiresIn: 15 });
+      // chatSupported: a field in a hidden Chat pane cannot take the focus.
+      if (url === '/api/terms' || url === '/api/terms?state=1') return capResp([baseSession({ agentState, chatSupported: true })]);
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      return jsonResp({});
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      w.scrollTo = () => {};
+      vv = makeFakeVisualViewport(w, { height: 844 });
+      const realSetInterval = w.setInterval.bind(w);
+      w.setInterval = (fn, ms, ...args) => {
+        if (ms !== 5000) return realSetInterval(fn, ms, ...args);
+        pollFn = fn;
+        return 0;
+      };
+    },
+  });
+  await openChatSession(page);
+  page.sockets[0].open(); // the page shows an agent state only for a connected session
+  page.doc.querySelector('.chat-quick-btn').click();
+  await settle();
+  const timers = installFakeTimers(page.w);
+  return {
+    page,
+    pop: page.doc.querySelector('.chat-picker-pop'),
+    resize(height) {
+      vv.height = height;
+      vv.emit('resize');
+      timers.flush(150);
+    },
+    async poll(next) {
+      agentState = next;
+      await pollFn();
+      await settle();
+    },
+  };
+}
+
+test('Quick Commands form keeps its focused field, text and caret when the keyboard resizes the page or the agent state changes', async () => {
+  // Catches a render from outside the picker that replaces the open form, so the phone keyboard closes at once.
+  const { page, pop, resize, poll } = await openQuickOnPhone();
+  try {
+    assert.equal(pop.querySelector('.chat-cmd-run').disabled, false);
+    await poll('working');
+    assert.equal(pop.querySelector('.chat-cmd-run').disabled, true, 'the state change reaches the open picker');
+    pop.querySelector('.chat-picker-manage').click();
+
+    let height = 844;
+    let agentState = 'working';
+    for (const selector of ['input[aria-label="Command label"]', 'textarea[aria-label="Command text"]']) {
+      const field = pop.querySelector(selector);
+      field.focus();
+      field.value = 'typed text';
+      field.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+      field.setSelectionRange(3, 3);
+      const check = (how) => {
+        assert.equal(pop.querySelector(selector), field, `${selector}, ${how}: same element`);
+        assert.equal(page.doc.activeElement, field, `${selector}, ${how}: focus`);
+        assert.equal(field.value, 'typed text', `${selector}, ${how}: text`);
+        assert.equal(field.selectionStart, 3, `${selector}, ${how}: caret`);
+      };
+      height = height === 844 ? 480 : 844;
+      check('before a render');
+      resize(height);
+      check('viewport resize');
+      assert.equal(pop.style.getPropertyValue('--picker-vvh'), `${height}px`, 'the sheet fits in the visible height');
+      agentState = agentState === 'idle' ? 'working' : 'idle';
+      await poll(agentState);
+      check('agent state change');
+    }
+
+    // Done closes the form, and the rows show the present state of Run.
+    pop.querySelector('.chat-picker-manage').click();
+    assert.equal(pop.querySelector('.chat-picker-form'), null);
+    assert.equal(pop.querySelector('.chat-cmd-run').disabled, agentState === 'working');
+  } finally {
+    page.close();
+  }
+});
+
+test('Quick Commands form keeps its fields after a failed validation and a failed save, and is new after a save or an edit change', async () => {
+  // Catches an error that replaces the typed fields, and a kept form that shows the old command after a save or Edit.
+  const { page, pop } = await openQuickOnPhone([
+    textResp('disk full', 500),
+    jsonResp({ global: [{ id: 'g2', label: 'Audit', text: 'run audit' }], repoCommands: [] }),
+  ]);
+  try {
+    pop.querySelector('.chat-picker-manage').click();
+    const label = () => pop.querySelector('input[aria-label="Command label"]');
+    const text = () => pop.querySelector('textarea[aria-label="Command text"]');
+    const err = () => pop.querySelector('.chat-picker-form .chat-picker-err');
+    const type = (el, value) => {
+      el.value = value;
+      el.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    };
+    const submit = async () => {
+      pop.querySelector('.chat-picker-form').dispatchEvent(new page.w.Event('submit', { bubbles: true, cancelable: true }));
+      await settle();
+    };
+    const fields = [label(), text()];
+
+    type(label(), 'Audit');
+    await submit();
+    assert.equal(err().hidden, false);
+    assert.notEqual(err().textContent, '');
+    assert.deepEqual([label() === fields[0], text() === fields[1], label().value], [true, true, 'Audit']);
+
+    type(text(), 'run audit');
+    await submit();
+    assert.equal(err().textContent, 'disk full');
+    assert.equal(pop.querySelector('.chat-cmd-save').disabled, false, 'a failed save can be tried again');
+    assert.deepEqual([label() === fields[0], text() === fields[1]], [true, true]);
+    assert.deepEqual([label().value, text().value], ['Audit', 'run audit']);
+
+    await submit();
+    assert.equal(err().hidden, true);
+    assert.deepEqual([label().value, text().value], ['', '']);
+    assert.ok(pop.querySelector('.chat-picker-row[data-command-id="g2"]'), 'the saved command is in the list');
+
+    pop.querySelector('.chat-picker-row[data-command-id="g2"] button').click();
+    assert.deepEqual([label().value, text().value], ['Audit', 'run audit']);
+    assert.equal(pop.querySelector('.chat-cmd-save').textContent, 'Save changes');
+    [...pop.querySelectorAll('.chat-picker-form button')].find((b) => b.textContent === 'Cancel edit').click();
+    assert.deepEqual([label().value, text().value], ['', '']);
+    assert.equal(pop.querySelectorAll('.chat-picker-form').length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+test('the picker filter and the Quick Commands form fields have a 16px font on touch screens', () => {
+  // Catches a font below 16px, at which iOS zooms the page in on focus. Source check: jsdom does not apply media queries.
+  const css = fs.readFileSync(path.join(DASH_DIR, 'terminal-mobility.css'), 'utf8');
+  const touch = css.slice(css.indexOf('@media (max-width: 660px), (pointer: coarse)'));
+  const rule = [...touch.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => /font-size:\s*16px/.test(m[2]));
+  assert.ok(rule, 'a 16px rule in the touch media query');
+  for (const selector of ['.chat-picker-filter', '.chat-picker-form input', '.chat-picker-form textarea', '.chat-picker-form select']) {
+    assert.ok(rule[1].includes(selector), selector);
   }
 });
 

@@ -571,10 +571,12 @@
 
   // ---- the data refresh ----
   // The mark's three faults: each has a short line under the head that says what is not seen and the one thing to try,
-  // and the Restart button is beside the mark then (on a phone, in the Menu beside it).
+  // and the Restart button is beside the mark then (on a phone, in the Menu beside it). A build of the card summaries
+  // (building) ends by itself, so it has no button.
   const FEED_FAULTS = ['Stale', 'No data', 'Feed stopped'];
   const RESTART = 'press Restart the Board\'s feed, beside the mark above (in Menu on a phone)';
-  function faultSaid(word, age, repo) {
+  function faultSaid(word, age, repo, building) {
+    if (building) return `Conveyor is building the card summaries again after an update. The data is ${ago(age)} old and updates by itself.`;
     // No data has loaded yet, so the page does not know of a build machine (remote()): it names none.
     if (word === 'No data') return `No data: the page could not load the Board's data, so there is nothing to show. ${RESTART.charAt(0).toUpperCase()}${RESTART.slice(1)}.`;
     if (word === 'Feed stopped') return `Feed stopped: ${remote() ? 'the build machine' : 'the Board\'s feed'} stopped sending new data to this page. ${RESTART.charAt(0).toUpperCase()}${RESTART.slice(1)}.`;
@@ -616,7 +618,7 @@
     const parts = app.last?.panels, snapshots = parts?.belt?.data?.snapshots;
     // keptThrough leaves the cards on screen after a failed host read. Keep their date too.
     if (!parts?.belt?.error) {
-      lastRead = snapshots && window.BELT_RULES.oldestRead(snapshots, parts.health?.data?.stream, app.alive?.stream);
+      lastRead = snapshots && window.BELT_RULES.oldestRead(snapshots, parts.health?.data?.stream, app.alive?.stream, now() - STALE_MS);
     }
     const updated = lastRead ? lastRead.at : parts?.belt?.error || snapshots ? null : app.updatedAt;
     const age = updated === null ? null : now() - updated;
@@ -624,9 +626,12 @@
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }
     // The restart is in the head only while the mark says the feed has a fault; else it is in the Health panel.
     const rs = byId('restart'), fault = FEED_FAULTS.includes(word);
+    // A read that fails now can hide that the build ended: the general notice then.
+    const building = word === 'Stale' && lastRead?.building === true && !parts?.belt?.error && app.failedLoads <= 1;
+    const restart = fault && !building;
     window.UNITS?.tickPush(doc, fault);
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
-    if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
+    if (rs.hidden === restart) { rs.hidden = !restart; if (!headQueued) refit(); }
     // It runs on every 1 s tick: each value is written only when it differs.
     setText(up, updated === null ? 'never' : `${ago(age)} ago`);
     if (at) {
@@ -642,7 +647,7 @@
       if (!headQueued) refit(true);
     }
     const banner = byId('banner');
-    const text = faultSaid(word, age, lastRead?.repo);
+    const text = faultSaid(word, age, lastRead?.repo, building);
     setHidden(banner, !text);
     setData(banner, 'tone', tone);
     setText(banner, text);
@@ -848,7 +853,7 @@
     if (!app.loaded || !hp || kept) return;
     if (tabOf('health') !== app.tab) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
-    // A Health panel hidden by data-ct-off (not collapsed) still draws so its Telemetry badge follows the feed state.
+    // A Health panel hidden by data-ct-off (not collapsed) still draws so its System badge follows the feed state.
     hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')], off(hp) && !hp.body.hidden); arrangeSoon(); });
   }
   // The page shown again: drawn once from what it kept while hidden. Only a panel whose part changed while hidden is

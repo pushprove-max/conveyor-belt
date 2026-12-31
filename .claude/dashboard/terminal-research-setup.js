@@ -1,8 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
-// Research lane setup helpers for /terminal's New terminal modal: pure eligibility/summary/note
-// rules and streaming POST /api/terms/research/setup runner.
+// Helpers for /terminal's New terminal modal. Research lane setup: pure eligibility/summary/note
+// rules and streaming POST /api/terms/research/setup runner. Remote build host: the project copy a
+// start makes first, and the model list of the Board's machine with why it could not be read.
 (() => {
   'use strict';
+
+  const COPYING_NOTE = 'Copying the project to this machine…';
+  const READING_NOTE = 'Reading the models of the CLIs on this machine…';
+
+  // The fields GET /api/terms and POST /api/terms/models give only with a remote build host.
+  function parseRemoteFields(data) {
+    const faults = data.modelFaults;
+    return {
+      remoteBuildHost: data.remoteBuildHost === true,
+      copyRepos: Array.isArray(data.copyRepos) ? data.copyRepos : [],
+      modelFaults: faults && typeof faults === 'object' ? faults : {},
+    };
+  }
+
+  // foreman: the Foreman row of repo. A group's Foreman runs in the checkout of the group's first project.
+  function needsCopy(state, kind, repo, foreman) {
+    if (kind === 'shell' || !Array.isArray(state.copyRepos)) return false;
+    const isLane = kind === 'lane-fast' || kind === 'lane-research';
+    return state.copyRepos.includes(!isLane && foreman ? foreman.repo : repo);
+  }
+
+  // The choice the user sees stays in the menu when a new list drops it: Start then sends it, and the server refuses
+  // it by name. It is never replaced with CLI default or another model.
+  function keepChoice(state, list, sameContext, prev) {
+    return state.remoteBuildHost && sameContext && prev && !list.includes(prev) ? [...list, prev] : list;
+  }
+
+  function modelFault(state, cli) {
+    const faults = state.modelFaults || {};
+    return Object.prototype.hasOwnProperty.call(faults, cli) ? faults[cli] : '';
+  }
+
+  // Research lane selects a model of its own. It has CLI default only where the Board could not read the CLI's models:
+  // there are none, or the menu has those of an earlier read.
+  function offersDefault(state, cli, isResearch, hasModels) {
+    return !isResearch || Boolean(state.remoteBuildHost && (!hasModels || modelFault(state, cli)));
+  }
+
+  // dropped: the chosen model when the list no longer has it, else ''.
+  function modelNote(state, cli, hasModels, dropped) {
+    const fault = modelFault(state, cli);
+    if (dropped) {
+      const gone = `${dropped} is not in the new model list. Select another model.`;
+      return fault ? `${fault}. ${gone}` : gone;
+    }
+    if (fault) return hasModels ? `${fault}. The menu has the models of the last good read.` : fault;
+    return state.modelsLoading && !hasModels ? READING_NOTE : '';
+  }
+
+  // New terminal opened: the server reads the CLIs again when its list is old. onChange redraws the dialog.
+  async function refreshModels(ctx, onChange) {
+    const { state, actions } = ctx;
+    if (!state.remoteBuildHost) return;
+    const seq = (state.modelsSeq || 0) + 1;
+    state.modelsSeq = seq;
+    state.modelsLoading = true;
+    onChange();
+    let data = null;
+    let fault = '';
+    try {
+      data = await actions.postJson('/api/terms/models', {});
+    } catch (err) {
+      fault = err && err.message ? err.message : 'The models could not be read';
+    }
+    if (seq !== state.modelsSeq) return;
+    state.modelsLoading = false;
+    if (!state.unlocked || state.unloading) return;
+    if (data) {
+      const { models, efforts, researchSetup } = data;
+      Object.assign(state, { models, efforts, researchSetup }, parseRemoteFields(data));
+    } else {
+      state.modelFaults = Object.fromEntries(window.DASH_TERM_UI.CLI_OPTIONS.map((item) => [item.value, fault]));
+    }
+    onChange();
+  }
 
   function researchSetupForRepo(state, repo) {
     const map = state && state.researchSetup;
@@ -11,10 +87,13 @@
     return (entry && typeof entry === 'object' && typeof entry.status === 'string') ? entry : null;
   }
 
+  // copy: setup copies the project to this machine first.
+  function canSetUp(setup) {
+    return Boolean(setup && (setup.status === 'setup' || setup.copy === true));
+  }
+
   function isResearchSetupEligible(state, repo, configured) {
-    if (configured) return false;
-    const setup = researchSetupForRepo(state, repo);
-    return Boolean(setup && setup.status === 'setup');
+    return !configured && canSetUp(researchSetupForRepo(state, repo));
   }
 
   function buildResearchSetupPayload(repo, cli, model, effort, newFolder) {
@@ -51,11 +130,11 @@
         desc: `Set lanes.research in .conveyor/project.json for ${repo}.`,
       };
     }
-    if (setup.status === 'setup') {
+    if (canSetUp(setup)) {
       const desc = setup.registered
         ? `Uses ${setup.folder} and saves your choice on this machine. Commits nothing to ${repo}.`
         : `Creates ${setup.folder} and saves your choice on this machine. Commits nothing to ${repo}.`;
-      return { title: 'Set up Research lane', desc };
+      return { title: 'Set up Research lane', desc: setup.copy ? `Copies ${repo} to this machine first. ${desc}` : desc };
     }
     if (setup.status === 'no-checkout') {
       return {
@@ -76,7 +155,7 @@
   }
 
   function researchSetupNote(setup, repo, activeCli, noModels, dirty, hasError) {
-    if (setup && setup.status === 'setup') {
+    if (canSetUp(setup)) {
       if (noModels) {
         return `No models are listed for ${activeCli} on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.`;
       }
@@ -194,7 +273,15 @@
   }
 
   window.DASH_TERM_RESEARCH_SETUP = Object.freeze({
+    COPYING_NOTE,
+    parseRemoteFields,
+    needsCopy,
+    keepChoice,
+    offersDefault,
+    modelNote,
+    refreshModels,
     researchSetupForRepo,
+    canSetUp,
     isResearchSetupEligible,
     buildResearchSetupPayload,
     researchDirtySummary,

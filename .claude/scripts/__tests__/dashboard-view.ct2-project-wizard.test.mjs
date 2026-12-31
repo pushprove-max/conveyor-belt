@@ -462,6 +462,33 @@ test('D6 & D7: Next enforces required fields inline, and Back plus step-list lin
   assert.equal(act(wiz(w), 'pw-target').textContent, '/repos/demo');
 });
 
+test('typing a lint command shows its files without losing focus, and No tests yet hides the test command', async () => {
+  const questions = [
+    { flag: '--lint', text: 'Lint command', kind: 'text', choices: [], detected: 'no', required: false, safeDefault: false },
+    { flag: '--lint-files', text: 'Lint files', kind: 'list', choices: [], detected: ['*.rs'], required: true, safeDefault: false },
+    { flag: '--no-tests', text: 'No tests yet', kind: 'choice', choices: ['yes', 'no'], detected: 'no', required: false, safeDefault: false },
+    { flag: '--test', text: 'Test command', kind: 'text', choices: [], detected: null, required: true, safeDefault: false },
+  ];
+  const { w } = await bootWizard({ handlers: { 'POST /api/projects/inspect': () => jsonRes(200, sampleInspect({ questions })) } });
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-q-lint-files'), null, 'no lint asks for no files');
+  const lint = act(wiz(w), 'pw-q-lint');
+  lint.focus();
+  lint.value = 'cargo';
+  lint.dispatchEvent(new w.Event('input'));
+  assert.equal(act(wiz(w), 'pw-q-lint-files').value, '*.rs');
+  assert.equal(w.document.activeElement, act(wiz(w), 'pw-q-lint'), 'the redraw must keep the field in use');
+  const none = act(wiz(w), 'pw-q-no-tests');
+  none.value = 'yes';
+  none.dispatchEvent(new w.Event('change'));
+  assert.equal(act(wiz(w), 'pw-q-test'), null);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.match(wiz(w).textContent, /--lint cargo --lint-files \*\.rs --no-tests yes/);
+});
+
 test('a failed login read can be retried without restarting the wizard', async () => {
   let reads = 0;
   const { w } = await bootWizard({
@@ -999,7 +1026,7 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
   assert.match(textBad, /not ready to build/i);
   assert.match(textBad, /gh signed in/);
   assert.match(textBad, /conveyor login gh/);
-  assert.ok(wiz(bad.w).querySelector('[data-act="pw-doctor-faults"] code'), 'backticked fix command must render as a code span');
+  assert.ok(wiz(bad.w).querySelector('[data-act="pw-still-to-do"] code'), 'backticked fix command must render as a code span');
   assert.match(textBad, /node 20 or newer/);
   assert.match(textBad, /install Node\.js 20/);
   assert.match(textBad, /3 open issues are held/);
@@ -1038,7 +1065,8 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
         reason: null,
         buildReadiness: 'ready',
         heldCount: 3,
-        faults: [{ issue: 'CLAUDE.md at the root of /srv/demo', fix: 'run setup' }],
+        faults: [],
+        todo: [],
       },
     ],
   };
@@ -1050,11 +1078,48 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
   assert.match(textOk, /demo is ready/);
   assert.match(textOk, /not pushed, it goes with main's next push/, 'finish page hid the deferred push');
   assert.doesNotMatch(textOk, /not ready to build/i);
-  assert.equal(wiz(ok.w).querySelector('[data-act="pw-doctor-faults"]'), null, 'clean finish page must render no fault list');
+  assert.doesNotMatch(textOk, /Still to do/, 'clean finish page must render no list');
+  assert.equal(wiz(ok.w).querySelector('[data-act="pw-still-to-do"]'), null, 'clean finish page must render no list');
   assert.match(textOk, /3 open issues are held/);
   assert.ok(act(wiz(ok.w), 'pw-finish-rules'), 'done job must show Set up rules link');
   assert.ok(act(wiz(ok.w), 'pw-finish-plan'), 'done job must show Open Plan link');
   assert.ok(act(wiz(ok.w), 'pw-finish-queue'), 'done job must show Queue link');
+});
+
+// Bugs caught: the finish page of a ready project hid the missing CLAUDE.md, the warnings and the note of setup and
+// doctor; and it drew the "[likely]" of a folder's name as a review tag.
+test('finish page of a ready project lists what is still to do, each line once with its fix', async () => {
+  const note = { kind: 'note', issue: 'no card rules', fix: '' };
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-todo',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-todo', state: 'done', name: 'demo', targetDir: '/srv/demo',
+        steps: [
+          { name: 'setup', state: 'done', lastLine: 'ok', reason: null, todo: [note] },
+          {
+            name: 'doctor', state: 'done', lastLine: 'build readiness: ready', reason: null, buildReadiness: 'ready', faults: [],
+            todo: [
+              { kind: 'missing', issue: 'CLAUDE.md at the root of ~/demo-[likely]', fix: 'run setup' },
+              note,
+              { kind: 'warning', issue: 'no area paths', fix: 'add `labels.areaPaths`' },
+              { kind: 'warning', issue: 'old engine', fix: 'update it' },
+            ],
+          },
+        ],
+      }),
+    },
+  });
+  assert.match(wiz(w).textContent, /demo is ready/);
+  assert.doesNotMatch(wiz(w).textContent, /not ready to build/i);
+  assert.match(wiz(w).textContent, /Still to do/);
+  const items = [...wiz(w).querySelectorAll('[data-act="pw-still-to-do"] > li')];
+  assert.deepEqual(items.map((li) => li.textContent), [
+    'missing CLAUDE.md at the root of ~/demo-[likely] — Fix: run setup',
+    'warning no area paths — Fix: add labels.areaPaths',
+    'warning old engine — Fix: update it',
+    'note no card rules',
+  ]);
 });
 
 // Bug caught: finish page links left ?job= in the address, failed to open Rules Setup Wizard (drawOnboard), Plan, or Queue with the new project in view.
@@ -1203,6 +1268,93 @@ test('finish page shows Adding it to the Board until registered is true and rend
     1,
     'unqueued done job must stop polling instead of retrying forever',
   );
+});
+
+// Bug caught: the page stopped its reads while the copy to the Board's machine ran, or a failed copy had no way to
+// repeat it but the job's own retry. Also: the Set up stage was marked done while the copy ran, and Try again took the
+// Foreman warning away before the copy was made.
+test('Copy to this machine shows running, then the reason with Try again, then done without a job retry', async () => {
+  const states = [
+    { state: 'running', reason: null },
+    { state: 'failed', reason: 'Could not copy the project to this machine: Permission denied (publickey).' },
+    { state: 'running', reason: null },
+    null, // the build host did not answer: the server gives no state
+    { state: 'done', reason: null },
+  ];
+  let reads = 0;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-copy',
+    handlers: {
+      'GET /api/projects/job': () => {
+        const state = states[reads++];
+        return state ? jsonRes(200, {
+          id: 'job-copy', state: 'done', registered: true, registrationPending: false, name: 'demo', targetDir: '/srv/demo',
+          steps: [{ name: 'doctor', state: 'done', lastLine: 'ok', reason: null }, { name: 'board-copy', lastLine: '', ...state }],
+        }) : jsonRes(502, { error: 'Connection closed by remote host' });
+      },
+      'POST /api/projects/copy': () => jsonRes(202, { id: 'job-copy', state: 'running' }),
+    },
+  });
+  const nextRead = async () => { advance(w, 2000); await settle(); await settle(); };
+  const copy = () => wiz(w).querySelector('.pw-job-step:last-child');
+  const noForeman = () => wiz(w).textContent.includes('A Foreman cannot start here until the copy');
+  const stageDone = () => wiz(w).querySelector('.onboard-steps li:last-child').classList.contains('onboard-done');
+  assert.equal(copy().querySelector('.pw-job-name').textContent, 'Copy to this machine');
+  assert.deepEqual([copy().dataset.state, act(copy(), 'pw-copy-retry'), noForeman(), stageDone()], ['running', null, true, false]);
+
+  await nextRead();
+  assert.equal(copy().dataset.state, 'failed');
+  assert.match(copy().querySelector('.pw-job-reason').textContent, /Permission denied/);
+  assert.deepEqual([noForeman(), stageDone()], [true, false]);
+  assert.ok(act(wiz(w), 'pw-finish-rules'), 'a failed copy must not take the project away');
+  await nextRead();
+  assert.equal(reads, 2, 'a failed copy must stop the reads');
+
+  act(copy(), 'pw-copy-retry').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.filter((c) => c.method === 'POST' && /copy|retry/.test(c.url)).map((c) => [c.url, c.body]),
+    [['/api/projects/copy', { id: 'job-copy' }]]);
+  assert.deepEqual([copy().dataset.state, act(copy(), 'pw-copy-retry'), noForeman(), stageDone()], ['running', null, true, false]);
+  for (let i = 0; i < 4 && reads < 5; i += 1) await nextRead();
+  assert.equal(copy().dataset.state, 'done', 'a read with no answer must not end the reads');
+  assert.deepEqual([noForeman(), stageDone()], [false, true]);
+  await nextRead();
+  assert.equal(reads, 5, 'a copy that is made must stop the reads');
+});
+
+// Bug caught: Back to a finished job showed the Done of the visit before, also after the project had moved to another
+// address on the build host, and also when that host did not answer the new read.
+test('Back to a finished job shows no state of the copy before a new read', async () => {
+  const other = 'no verified local checkout for demo matches remote git.example.com/new/demo';
+  const answers = [{ state: 'done', reason: null }, null, { state: 'failed', reason: other }];
+  let reads = 0;
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-back',
+    handlers: {
+      'GET /api/projects/job': () => {
+        const copy = answers[reads++];
+        return copy ? jsonRes(200, {
+          id: 'job-back', state: 'done', registered: true, registrationPending: false, name: 'demo', targetDir: '/srv/demo',
+          steps: [{ name: 'doctor', state: 'done', lastLine: 'ok', reason: null }, { name: 'board-copy', lastLine: '', ...copy }],
+        }) : jsonRes(502, { error: 'Connection closed by remote host' });
+      },
+    },
+  });
+  const copyStep = () => wiz(w).querySelector('.pw-job-step:last-child');
+  assert.equal(copyStep().dataset.state, 'done');
+  act(wiz(w), 'pw-finish-rules').click();
+  await settle(); await settle();
+  assert.equal(wiz(w).hidden, true);
+  w.history.back();
+  await settle(); await settle();
+  assert.equal(wiz(w).hidden, false);
+  assert.equal(reads, 2, 'Back must read the job again');
+  assert.equal(copyStep(), null, 'a read with no answer must not leave the old Done');
+  assert.match(wiz(w).textContent, /Connection closed by remote host/);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(copyStep().dataset.state, 'failed');
+  assert.ok(copyStep().textContent.includes(other));
 });
 
 // Bug caught (D4): inspected commands interpreted as HTML/backticks instead of plain text, approval checkbox defaulted on,

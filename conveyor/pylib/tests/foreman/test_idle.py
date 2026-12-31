@@ -239,7 +239,7 @@ class Idle(unittest.TestCase):
         seen = {p for got in rows.values() for x in got for p in re.split("[:\t]", x)}
         keys = set(re.findall(r'\["([A-Za-z]+)[:"]', problems)) | set(re.findall(r'\):([a-z]+)"', problems))
         with open(KINDS, encoding="utf-8") as f:
-            kinds = {k["kind"] for k in json.load(f)} - {"waiting", "before", "blocked", "stopped"}
+            kinds = {k["kind"] for k in json.load(f)} - {"waiting", "before", "blocked", "stopped", "remoteCi"}
         self.assertGreater(len(keys), 20, f"no problem keys read from PROBLEMS: {problems[:200]!r}")
         self.assertEqual(sorted((keys | kinds) - seen), [], "problems of PROBLEMS that no snapshot here gives")
         # Bug it catches: the watcher's own path (watch_record.problems()) passes PROBLEMS an $idle that is not idle.py's

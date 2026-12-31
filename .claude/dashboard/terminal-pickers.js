@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Chat composer @ tracked-file picker, / discovered-skills picker, and synced Quick Commands
+// Chat composer @ tracked-file picker, / discovered-skills picker, / CLI commands picker, and synced Quick Commands
 // popover/bottom-sheet for /terminal (wired into terminal-chat-composer.js).
 (() => {
   'use strict';
@@ -121,7 +121,7 @@
 
   function createPickerState() {
     return {
-      mode: null, // null | 'file' | 'command' | 'quick'
+      mode: null, // null | 'file' | 'command' | 'builtin' | 'quick'
       range: null,
       query: '',
       items: [],
@@ -143,8 +143,11 @@
       editText: '',
       editCli: '',
       editError: '',
+      form: null, // the open Manage form in the page: { el, sync }
+      listKey: '', // what the Quick Commands rows in the page were made from
       dom: null,
       vvHandler: null,
+      rowObserver: null,
     };
   }
 
@@ -171,7 +174,15 @@
 
     function syncViewportInset(p) {
       if (!p || !p.dom || !p.dom.pop) return;
-      p.dom.pop.style.setProperty('--kbd-inset', `${keyboardInsetPx(window)}px`);
+      const vv = window.visualViewport;
+      if (!vv) return;
+      // The sheet ends above the button row, so a second tap on its button can close it.
+      const row = p.dom.row.getBoundingClientRect();
+      const rowInset = row.height > 0 ? Math.round(window.innerHeight - row.top) : 0;
+      const raised = Math.max(0, rowInset - keyboardInsetPx(window));
+      p.dom.pop.style.setProperty('--kbd-inset', `${keyboardInsetPx(window) + raised}px`);
+      const visible = Math.round(vv.height) - raised;
+      if (visible > 0) p.dom.pop.style.setProperty('--picker-vvh', `${visible}px`);
     }
 
     function bindViewport(p) {
@@ -179,7 +190,11 @@
       p.vvHandler = () => syncViewportInset(p);
       window.visualViewport.addEventListener('resize', p.vvHandler);
       window.visualViewport.addEventListener('scroll', p.vvHandler);
-      syncViewportInset(p);
+      // The page moves the button row only after the keyboard's own resize event.
+      if (typeof window.ResizeObserver === 'function') {
+        p.rowObserver = new window.ResizeObserver(p.vvHandler);
+        p.rowObserver.observe(p.dom.wrap);
+      }
     }
 
     function unbindViewport(p) {
@@ -187,6 +202,8 @@
       window.visualViewport.removeEventListener('resize', p.vvHandler);
       window.visualViewport.removeEventListener('scroll', p.vvHandler);
       p.vvHandler = null;
+      if (p.rowObserver) p.rowObserver.disconnect();
+      p.rowObserver = null;
     }
 
     function attach(entry, dom) {
@@ -202,6 +219,10 @@
       skillsBtn.type = 'button';
       skillsBtn.setAttribute('aria-expanded', 'false');
 
+      const commandsBtn = h(document, 'button', 'tbtn chat-picker-btn chat-commands-btn', '/ Commands');
+      commandsBtn.type = 'button';
+      commandsBtn.setAttribute('aria-expanded', 'false');
+
       const quickBtn = h(document, 'button', 'tbtn chat-picker-btn chat-quick-btn', 'Quick Commands');
       quickBtn.type = 'button';
       quickBtn.setAttribute('aria-expanded', 'false');
@@ -211,7 +232,7 @@
 
       const cbar = dom.attachBtn && dom.attachBtn.parentNode;
       if (cbar) {
-        leftGroup.append(dom.attachBtn, filesBtn, skillsBtn, quickBtn, handoffBtn);
+        leftGroup.append(dom.attachBtn, filesBtn, skillsBtn, commandsBtn, quickBtn, handoffBtn);
         cbar.insertBefore(leftGroup, cbar.firstChild);
       }
 
@@ -254,6 +275,10 @@
         if (p.mode === 'command') close(entry, true);
         else openSuggest(entry, 'command', '', null);
       });
+      commandsBtn.addEventListener('click', () => {
+        if (p.mode === 'builtin') close(entry, true);
+        else openSuggest(entry, 'builtin', '', null);
+      });
       quickBtn.addEventListener('click', () => {
         if (p.mode === 'quick') close(entry, true);
         else openQuick(entry);
@@ -269,7 +294,7 @@
       });
       closeBtn.addEventListener('click', () => close(entry, true));
       filterInput.addEventListener('input', () => {
-        if (p.mode === 'file' || p.mode === 'command') {
+        if (p.mode && p.mode !== 'quick') {
           p.query = filterInput.value;
           p.activeIdx = 0;
           fetchSuggest(entry, p.mode, p.query);
@@ -279,7 +304,7 @@
         handleKeydown(entry, ev);
       });
 
-      p.dom = { filesBtn, skillsBtn, quickBtn, handoffBtn, pop, titleEl, manageBtn, closeBtn, filterInput, errEl, body };
+      p.dom = { wrap: entry.chat.wrap, row: leftGroup, filesBtn, skillsBtn, commandsBtn, quickBtn, handoffBtn, pop, titleEl, manageBtn, closeBtn, filterInput, errEl, body };
     }
 
     function close(entry, restoreFocus) {
@@ -376,6 +401,8 @@
     function openSuggest(entry, kind, query, range) {
       const p = pickerOf(entry);
       if (!p || !isSessionWritable(entry)) return;
+      // The rows of another picker are not a list of this one: handleKeydown reads them as the filter before.
+      if (p.mode !== kind) p.items = [];
       p.mode = kind;
       p.query = query || '';
       p.range = range || null;
@@ -459,6 +486,7 @@
         p.editText = '';
         p.editCli = '';
         p.editError = '';
+        dropForm(p);
       } catch (err) {
         if (!isEntryAlive(entry) || saveSeq !== p.quickSaveSeq) return;
         p.editError = err && err.message ? err.message : 'Could not save quick commands.';
@@ -468,7 +496,19 @@
       if (isEntryAlive(entry) && p.mode === 'quick') renderPop(entry);
     }
 
-    function renderQuickSection(entry, p, title, scope, list, writable, runAllowed) {
+    // The next render makes a new Manage form. Every other render keeps the form, and so the focus, caret and keyboard.
+    function dropForm(p) {
+      if (p.form) p.form.el.remove();
+      p.form = null;
+    }
+
+    function clearBody(p) {
+      dropForm(p);
+      p.listKey = '';
+      p.dom.body.textContent = '';
+    }
+
+    function renderQuickSection(entry, p, title, scope, list) {
       const wrap = [];
       wrap.push(h(document, 'div', 'chat-picker-sec', title));
       if (!list.length) {
@@ -489,7 +529,6 @@
         if (p.managing) {
           const editBtn = h(document, 'button', 'tbtn', 'Edit');
           editBtn.type = 'button';
-          editBtn.disabled = p.quickSaving;
           editBtn.addEventListener('click', () => {
             p.editScope = scope;
             p.editId = cmd.id;
@@ -497,11 +536,11 @@
             p.editText = cmd.text;
             p.editCli = cmd.cli || '';
             p.editError = '';
+            dropForm(p);
             renderPop(entry);
           });
           const delBtn = h(document, 'button', 'tbtn btn-bad', 'Delete');
           delBtn.type = 'button';
-          delBtn.disabled = p.quickSaving;
           delBtn.addEventListener('click', () => {
             const next = list.filter((it) => it.id !== cmd.id);
             saveQuickScope(entry, scope, next);
@@ -510,16 +549,13 @@
         } else {
           const insBtn = h(document, 'button', 'tbtn chat-cmd-insert', 'Insert');
           insBtn.type = 'button';
-          insBtn.disabled = !writable;
           insBtn.addEventListener('click', () => {
             close(entry, true);
             insertText(entry, cmd.text, null);
           });
           const runBtn = h(document, 'button', 'tbtn btn-pri chat-cmd-run', 'Run');
           runBtn.type = 'button';
-          runBtn.disabled = !runAllowed;
           runBtn.setAttribute('aria-label', `Run ${cmd.label}`);
-          runBtn.title = runAllowed ? 'Run immediately' : 'Unavailable while busy or locked';
           runBtn.addEventListener('click', () => {
             const sess = sessionOf(entry.id);
             if (!canRunQuickCommand({
@@ -536,6 +572,46 @@
         wrap.push(row);
       }
       return wrap;
+    }
+
+    // Sets the button states of the rows in place.
+    function syncQuickRows(entry, p, session) {
+      const rowButtons = (sel) => p.dom.body.querySelectorAll(`.chat-picker-row ${sel}`);
+      if (p.managing) {
+        for (const btn of rowButtons('button')) btn.disabled = p.quickSaving;
+        return;
+      }
+      const writable = isSessionWritable(entry);
+      const runAllowed = canRunQuickCommand({
+        writable,
+        working: isEffectivelyWorking(entry) || Boolean(session && !session.dead && session.agentState === 'working'),
+        sendingQueued: isSendingQueued(entry),
+      });
+      for (const btn of rowButtons('.chat-cmd-insert')) btn.disabled = !writable;
+      for (const btn of rowButtons('.chat-cmd-run')) {
+        btn.disabled = !runAllowed;
+        btn.title = runAllowed ? 'Run immediately' : 'Unavailable while busy or locked';
+      }
+    }
+
+    function renderQuickBody(entry, p) {
+      const { body } = p.dom;
+      const session = sessionOf(entry.id);
+      const repo = session && session.repo ? session.repo : '';
+      if (!p.managing) dropForm(p);
+      else if (!p.form) {
+        p.form = renderManageForm(entry, p);
+        body.prepend(p.form.el);
+      }
+      if (p.form) p.form.sync();
+      const listKey = JSON.stringify([p.managing, repo, p.quickGlobal, p.quickRepo]);
+      if (listKey !== p.listKey) {
+        p.listKey = listKey;
+        for (const el of [...body.children]) if (!p.form || el !== p.form.el) el.remove();
+        body.append(...renderQuickSection(entry, p, 'Global', 'global', p.quickGlobal));
+        if (repo) body.append(...renderQuickSection(entry, p, `Project (${repo})`, 'repo', p.quickRepo));
+      }
+      syncQuickRows(entry, p, session);
     }
 
     function renderManageForm(entry, p) {
@@ -579,9 +655,8 @@
       cliSel.value = p.editCli || '';
       metaRow.append(scopeSel, cliSel);
 
-      const editErr = h(document, 'div', 'tbanner bad chat-picker-err', p.editError);
+      const editErr = h(document, 'div', 'tbanner bad chat-picker-err');
       editErr.setAttribute('role', 'alert');
-      editErr.hidden = !p.editError;
 
       const acts = h(document, 'div', 'chat-picker-form-acts');
       if (p.editId) {
@@ -593,13 +668,13 @@
           p.editText = '';
           p.editCli = '';
           p.editError = '';
+          dropForm(p);
           renderPop(entry);
         });
         acts.append(cancelEditBtn);
       }
       const saveBtn = h(document, 'button', 'tbtn btn-pri chat-cmd-save', p.editId ? 'Save changes' : 'Add command');
       saveBtn.type = 'submit';
-      saveBtn.disabled = p.quickSaving;
       acts.append(saveBtn);
 
       labelInput.addEventListener('input', () => { p.editLabel = labelInput.value; });
@@ -627,7 +702,15 @@
       });
 
       form.append(labelInput, textInput, metaRow, editErr, acts);
-      return form;
+      return {
+        el: form,
+        sync() {
+          // An alert is read out again each time its text is set.
+          if (editErr.textContent !== p.editError) editErr.textContent = p.editError;
+          editErr.hidden = !p.editError;
+          saveBtn.disabled = p.quickSaving;
+        },
+      };
     }
 
     function renderPop(entry) {
@@ -640,9 +723,14 @@
       d.filesBtn.setAttribute('aria-expanded', String(p.mode === 'file'));
       d.skillsBtn.classList.toggle('on', p.mode === 'command');
       d.skillsBtn.setAttribute('aria-expanded', String(p.mode === 'command'));
+      d.commandsBtn.classList.toggle('on', p.mode === 'builtin');
+      d.commandsBtn.setAttribute('aria-expanded', String(p.mode === 'builtin'));
       d.quickBtn.classList.toggle('on', p.mode === 'quick');
       d.quickBtn.setAttribute('aria-expanded', String(p.mode === 'quick'));
       if (!open) return;
+      syncViewportInset(p);
+      const session = sessionOf(entry.id);
+      const cliName = window.DASH_TERM_UI.sessionCliLabel(session);
 
       d.pop.dataset.pickerMode = p.mode;
       d.manageBtn.hidden = p.mode !== 'quick';
@@ -657,30 +745,28 @@
       } else if (p.mode === 'command') {
         d.titleEl.textContent = '/ Skills & commands';
         d.filterInput.placeholder = 'Filter commands and skills…';
+      } else if (p.mode === 'builtin') {
+        d.titleEl.textContent = `/ Commands of ${cliName}`;
+        d.filterInput.placeholder = 'Filter commands…';
       } else {
         d.titleEl.textContent = 'Quick Commands (Global & Project)';
       }
 
-      d.body.textContent = '';
+      if (p.mode === 'quick' && !p.loading) {
+        renderQuickBody(entry, p);
+        return;
+      }
+      clearBody(p);
       if (p.loading) {
-        d.body.append(h(document, 'div', 'chat-picker-empty', 'Loading…'));
+        d.body.append(h(document, 'div', 'chat-picker-empty', p.mode === 'builtin' ? `Reading the commands of ${cliName}…` : 'Loading…'));
         return;
       }
 
-      if (p.mode === 'quick') {
-        const writable = isSessionWritable(entry);
-        const session = sessionOf(entry.id);
-        const runAllowed = canRunQuickCommand({
-          writable,
-          working: isEffectivelyWorking(entry) || Boolean(session && !session.dead && session.agentState === 'working'),
-          sendingQueued: isSendingQueued(entry),
-        });
-        const repo = session && session.repo ? session.repo : '';
-        if (p.managing) d.body.append(renderManageForm(entry, p));
-        d.body.append(...renderQuickSection(entry, p, 'Global', 'global', p.quickGlobal, writable, runAllowed));
-        if (repo) {
-          d.body.append(...renderQuickSection(entry, p, `Project (${repo})`, 'repo', p.quickRepo, writable, runAllowed));
-        }
+      if (p.mode === 'builtin' && p.error && !isRemoteSession(session)) {
+        const retryBtn = h(document, 'button', 'tbtn chat-picker-retry', 'Try again');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => fetchSuggest(entry, 'builtin', p.query));
+        d.body.append(retryBtn);
         return;
       }
 
@@ -727,9 +813,10 @@
       const remote = isRemoteSession(session);
       p.dom.filesBtn.disabled = !writable;
       p.dom.skillsBtn.disabled = !writable;
+      p.dom.commandsBtn.disabled = !writable;
       p.dom.quickBtn.disabled = !state.unlocked;
       p.dom.handoffBtn.disabled = !state.unlocked || !session || session.dead || remote || typeof actions.openHandoff !== 'function';
-      if (p.mode) renderPop(entry);
+      renderPop(entry);
     }
 
     function handleInput(entry, dom) {
@@ -739,7 +826,7 @@
       const caret = Number.isInteger(dom.input.selectionStart) ? dom.input.selectionStart : text.length;
       const trig = detectActiveTrigger(text, caret);
       if (!trig) {
-        if (p.mode === 'file' || p.mode === 'command') close(entry, false);
+        if (p.mode !== 'quick') close(entry, false);
         return;
       }
       const sameMode = p.mode === trig.kind;
@@ -760,6 +847,15 @@
         close(entry, true);
         return true;
       }
+      const plain = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+      if (p.loading && (p.mode === 'builtin' || p.items.length)) {
+        // No rows show until the answer comes: Enter must not pick one of the list before, or send the typed text.
+        // Files and Skills with no list before leave Enter to the composer.
+        if (ev.key !== 'Enter' || !plain) return false;
+        ev.preventDefault();
+        ev.stopPropagation();
+        return true;
+      }
       if (!p.items.length) return false;
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
@@ -773,7 +869,7 @@
         renderPop(entry);
         return true;
       }
-      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      if ((ev.key === 'Enter' || ev.key === 'Tab') && plain) {
         ev.preventDefault();
         ev.stopPropagation();
         chooseSuggestItem(entry, p.items[p.activeIdx] || p.items[0]);

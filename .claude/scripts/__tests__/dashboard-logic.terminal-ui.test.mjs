@@ -864,6 +864,20 @@ test('switchActive runs hooks per transition reason, preserves saved session on 
   assert.equal(stBad.activeId, 's-1');
 });
 
+// Bug it catches: a failed read with an earlier list gave Research lane no CLI default, or a good list or a Board on the
+// build host gave it one.
+test('Research lane has CLI default only where the Board could not read the models of the CLI', () => {
+  const window = {};
+  new Function('window', SETUP_SRC)(window);
+  const { offersDefault } = window.DASH_TERM_RESEARCH_SETUP;
+  const remote = { remoteBuildHost: true, modelFaults: { codex: 'timed out' } };
+  assert.equal(offersDefault(remote, 'codex', true, true), true);
+  assert.equal(offersDefault(remote, 'claude', true, false), true);
+  assert.equal(offersDefault(remote, 'claude', true, true), false);
+  assert.equal(offersDefault({ modelFaults: {} }, 'claude', true, false), false);
+  assert.equal(offersDefault({}, 'claude', false, true), true);
+});
+
 // Bug it catches (#4011 slice 2): pure Research lane setup helpers misclassified eligible, registered,
 // no-checkout, invalid-pack, invalid-host, or already-configured projects or dropped effort from setup payload.
 test('Research lane setup helpers handle default, registered, exception, and configured states', () => {

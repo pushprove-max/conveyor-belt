@@ -668,7 +668,7 @@ test('a polled refresh that grows Belt and ends the Stale banner keeps every pan
 // by the move of a Health check under a new warning. (Keep-place cases: the page shown again; the Health check read
 // under the head; the Health check read with Health's top on screen; a Health warning with On the belt beside it.)
 test('the page shown again after Belt grows and Health adds a warning keeps every panel node and does not scroll the page', () => {
-  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry). list
+  // System's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry). list
   // undefined keeps every panel loaded (boot()'s LIST), as Belt must grow here.
   const w = telemetryPage('health', { list: undefined, feed: true, width: 600 }), es = fed(w);
   const was = scrolledDown(w);
@@ -806,8 +806,8 @@ test('Rules refresh keeps controls, avoids stale clicks and scrolls only by the 
   const controls = (part) => Array.from(d.querySelectorAll(`${part} :is(button,input,select,textarea,a[href],summary)`));
   const parts = ['.rules-subnav-views', '.rules-summary', '.rules-index', '#panel-rules .rules-row'];
   const before = parts.map(controls);
-  const check = (except) => parts.forEach((part, i) => {
-    const kept = (node) => !except || !except.contains(node);
+  const check = (except, added) => parts.forEach((part, i) => {
+    const kept = (node) => !except || (node !== added && !except.contains(node));
     const now = controls(part).filter(kept), was = before[i].filter(kept);
     assert.ok(was.length, part);
     assert.equal(now.length, was.length, part);
@@ -831,7 +831,10 @@ test('Rules refresh keeps controls, avoids stale clicks and scrolls only by the 
   const changed = clone(live);
   changed.panels.rules.data.control.guard = 80;
   next(w, changed);
-  check(guard.closest('.rules-row'));
+  // The Accounts row shows the same weekly guard: 80 is not one of its presets, so it gains that one choice.
+  const added = d.querySelector('[data-rule="claude-guard-pool"] [data-act="policy-guard-80"]');
+  assert.equal(added?.getAttribute('aria-pressed'), 'true');
+  check(guard.closest('.rules-row'), added);
   assert.equal(guard.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(calls, [[0, 637]]);
   guard.click();

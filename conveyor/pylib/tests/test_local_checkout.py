@@ -178,8 +178,8 @@ class LocalCheckout(unittest.TestCase):
             two,
         )
 
-    def test_remote_cached_slug_disambiguates_and_never_flips(self):
-        # Bug caught (E1): host_local_main / Board foremen() ignored remote-checkouts.json, hiding a running Foreman
+    def test_remote_cached_identity_disambiguates_and_never_flips(self):
+        # Bug caught (E1): host_local_main / Board foremen() ignored remote-identities.json, hiding a running Foreman
         # when fork siblings existed; once cached, deleting the matched clone must return None rather than flip.
         one = _init_repo(os.path.join(self.t, "a1"), remote="git@github.com:org1/alpha.git")
         two = _init_repo(os.path.join(self.t, "a2"), remote="git@github.com:org2/alpha.git")
@@ -188,7 +188,7 @@ class LocalCheckout(unittest.TestCase):
         cdir = local_checkout.cache_dir()
         os.makedirs(cdir, exist_ok=True)
         with open(os.path.join(cdir, local_checkout.CACHE_NAME), "w", encoding="utf-8") as f:
-            json.dump({local_checkout.cache_key("builder", "alpha", "/remote/alpha"): "org2/alpha"}, f)
+            json.dump({local_checkout.cache_key("builder", "alpha", "/remote/alpha"): "github.com/org2/alpha"}, f)
         self.assertEqual(local_checkout.local_checkout("alpha", recs, host_cfg, fallback_main=one), two)
         shutil.rmtree(two)
         self.assertIsNone(local_checkout.local_checkout("alpha", recs, host_cfg, fallback_main=one))

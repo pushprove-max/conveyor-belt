@@ -2,7 +2,8 @@
 # `conveyor.sh release-prep <version>` and `conveyor.sh release <version>`: a release, made on the build machine
 # (docs/releases.md, Making a release). Only the owner decides a release: the Foreman runs `release` only after the
 # owner says yes in chat. One run of either at a time per project ($CARDS/release/lock). While either runs, and through
-# the whole run release-run starts, no card lands on main and nothing is pushed (the release hold, relhold(), lib/push.sh).
+# the whole run release-run starts, no card lands on main and nothing is pushed (the release hold, relhold(), lib/push.sh),
+# but for the wait on the deployment test.
 # release-prep runs the pack's whole suite (test.full) on the remote's head of the default branch, in a worktree of
 # that commit alone ($CARDS/release/wt), on the machine the control record's suiteMachine names (lib/suitehost.sh), and posts the result on that commit as the commit status
 # conveyor/release-suite: success when the suite passed, failure when it did not. The whole-suite runs share one
@@ -43,6 +44,8 @@
 #   failure. It prints the failed files and cases, and the GitHub release's body is the notes with a "Known test
 #   failures" section that says the release went out over a failed suite by <who> and lists them; the record's anyway
 #   says the same ({by, sha, files, cases}); and the commit tracks both .claude-plugin/plugin.json and marketplace.json (a Claude Code plugin, with an entry for it there) or neither (a project that is not a plugin).
+# With a workflow chosen (control deploy-checks), the deployment test then passes on that commit on GitHub (reldeploy(),
+# lib/reldeploy.sh), with --anyway too; the record's deploy says how it goes.
 # Then: a commit (made only when one of them changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha, and writes the notes saved in the state folder as docs/releases/<version>.md (not a plugin: only those notes and the coverage map), with the files the pack's release.versionCommand changed (lib/relversion.sh); the annotated tag
 # v<version> is made on it, or on the commit released when nothing changed; a second commit, a plugin's only, sets the entry's sha to that
 # tagged commit, since a commit cannot hold its own id. The branch and the tag are pushed together (--atomic: if the
@@ -89,8 +92,9 @@
 # processes left of it too, so none holds the release lock. Exit 2: refused (a run is already under way; none to stop).
 # `conveyor.sh release-run atonce` prints relatonce(), which the Foreman's release question names; with --machine
 # local, that of a run on this machine, as `release-run ... --machine local` runs it.
-# `conveyor.sh release-run fixcards <version>` files the fix cards of the failed run's test files, bundled by area
-# (relfixcards(), lib/relfixcards.sh).
+# `conveyor.sh release-run fixcards <version>` files the fix cards of the failed run's test files, bundled by area, and
+# with deploy the one of its deployment test (relfixcards(), lib/relfixcards.sh). `conveyor.sh release-run deploy again [<version>]`
+# runs the release that its deployment test stopped again (reldeployagain(), lib/reldeploy.sh).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" && . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" && . "$HERE/lib/pick.sh" && . "$HERE/lib/session.sh" || exit 1
@@ -101,7 +105,7 @@
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1 # TACARDS and testpick() for the idle merge's queue check (idlequeue(), lib/push.sh)
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relprivacy.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/reldeploy.sh" && . "$HERE/lib/relprivacy.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -725,8 +729,8 @@ relatmerge() { # <n>
 }
 release() { # <version>
   local v=$1 sha last c rc out terms m='' name t state st notes=docs/releases/$1.md why=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
-  local P=$RELPLUGIN M=$RELMARKET tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
-  [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
+  local P=$RELPLUGIN M=$RELMARKET tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() retest=${CONVEYOR_RELEASE_RETEST-} # pm: the plugin's two files, none for a project that is not a plugin; retest: 1 in `release-run deploy again`
+  [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA CONVEYOR_RELEASE_RETEST # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release "$v" || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release "$v" || return 1
   git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 'refs/tags/v*:refs/tags/v*' < /dev/null \
@@ -826,7 +830,7 @@ release() { # <version>
   relprivacy_report "$last"
   [ ${#passed[@]} = 0 ] || echo "conveyor: release: the privacy check passes over its hits in ${passed[*]}, on $REMOTE/$BRANCH, by $RELBY"
   # The suite last: it takes the longest, and a refusal above needs none of it. release-run skip runs none, and posts no status.
-  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite or remote CI checks on ${sha:0:12}, by $RELBY"
+  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite, remote CI checks or the deployment test on ${sha:0:12}, by $RELBY"
   elif [ -n "$red" ]; then
     # No suite runs and no status is posted: conveyor/release-suite stays the failure release-prep posted.
     echo "conveyor: release: $v goes out over the failed suite on ${sha:0:12}, by $RELBY; $(jq -r '"failed files: \(if .files == [] then "none named" else .files | join(", ") end); failed cases: \(if .cases == [] then "none named" else .cases | join(", ") end)"' <<<"$red")"
@@ -839,6 +843,8 @@ release() { # <version>
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else cireleasepresuite "$sha" || return 1; relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
+  # The deployment test, whose wait lets cards land (lib/reldeploy.sh): before the last reads of what can change meanwhile.
+  reldeploy "$sha" "${at#"refs/remotes/$REMOTE/"}" "$retest" || return 1
   [ "$pmode" = public ] || [ "$(privmode fresh)" != public ] || { echo "conveyor: release: refused, nothing tagged or released: after the suite, GitHub says the repository is public, or could not say, so the privacy check did not read its notes, tracked files and commits: run release $v again" >&2; return 1; } # Unchecked text goes out only when GitHub says the repo is private (privmode fresh).
   cireleasegate "$sha" "$pr" || return 1
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
@@ -885,7 +891,7 @@ release() { # <version>
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?
   [ -z "$body" ] || rm -f "$body"
   [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$known" ] || echo " and a $(sed -n '2s/^## //p' <<<"$known") section") as its body" >&2; return 1; }
-  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite or remote CI checks, by $RELBY}${RELAFTER:+; $RELAFTER}"
+  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite, remote CI checks or the deployment test, by $RELBY}${RELAFTER:+; $RELAFTER}"
 }
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
@@ -894,15 +900,18 @@ release() { # <version>
 # to wait until skip ends), through the FIFO end in a folder of its own under $CARDS/release (relwaitfifo(),
 # relwaitend(), lib/relskip.sh), which the run writes its exit to and removes: ended, run.log is printed (on stderr when
 # it failed) and this shell ends as the run did; still running, one line says so.
-releasego() { # <version> [prep: release-prep alone | anyway <who>]
-  local ok='' lk d=''
+releasego() { # <version> [prep: release-prep alone | anyway <who> | again: `release-run deploy again`]
+  local ok='' lk d='' re='' RDOWN=() # re: 1 for again; RDOWN: its --allow-commit arguments (rd_again(), lib/reldeploy.sh)
   # The release lock, taken here, before run.log is opened, and kept by the run's process (CONVEYOR_RELEASE_LOCK, its
   # descriptor, for its release-prep and release, rellock()): a second release-run, while the first waits for its
   # hold (a push under way), is refused, and does not wait behind it nor write over its run.log.
   relother release-run "$1" || return 1; { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: release-run: its lock could not be made; nothing run" >&2; return 1; }
   flock -n "$lk" || { exec {lk}>&-; echo "conveyor: release-run: release-prep or release is already running; this one is not started" >&2; return 2; }; relother release-run "$1" || { exec {lk}>&-; return 1; } # here, not only in run.log; and before the lock (above), as a lock taken for a moment refuses the release-run relfixes() starts a waiting run with
-  [ -n "${2:-}" ] || { ok=$(jq -er --arg v "$1" 'select(.step == "release-prep" and (.endState // .state) == "passed" and .version == $v and .moved == false and (env.CONVEYOR_RELEASE_MACHINE != "local" or ((.machine.kind // "local") == "local" and ((.reused.kept // 0) == 0 or (.reused.machine // "local") == "local")))) | .sha | strings' "$RELRUN" 2>/dev/null) \
-    && [ "$ok" = "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" ] || ok=''; }
+  if [ "${2:-}" = again ]; then # what it runs is read under the lock: rd_again(), lib/reldeploy.sh
+    rd_again "$1" || { exec {lk}>&-; return 1; }; ok=$RDSHA re=1
+    if [ -n "$RDBY" ]; then set -- "$1" anyway "$RDBY"; else set -- "$1"; fi
+  else [ -n "${2:-}" ] || { ok=$(jq -er --arg v "$1" 'select(.step == "release-prep" and (.endState // .state) == "passed" and .version == $v and .moved == false and (env.CONVEYOR_RELEASE_MACHINE != "local" or ((.machine.kind // "local") == "local" and ((.reused.kept // 0) == 0 or (.reused.machine // "local") == "local")))) | .sha | strings' "$RELRUN" 2>/dev/null) \
+    && [ "$ok" = "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" ] || ok=''; }; fi
   if [ "${2:-}" = anyway ]; then relwaitfifo anyway 30 || { exec {lk}>&-; return 1; }; d=$RELWAITDIR; fi
   # 1<>: the FIFO opened read-write, so a run that ends after this shell stopped waiting does not block on it.
   ( trap '' HUP; [ -z "$d" ] || { exec {RELWAITFD}<&-; trap 'echo $? 1<> "$d/end"; rm -rf "$d"' EXIT; }; exec {LOGFD}>&- && exec {LOGFD}>&2
@@ -912,12 +921,12 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
     # The release hold, from before release-prep to the end of release (also between the two: a card landed there moved
     # main under the release); they inherit it.
     relhold release-run "$1" || exit 1
-    export CONVEYOR_RELEASE_HOLD=$RELHOLD
+    export CONVEYOR_RELEASE_HOLD=$RELHOLD CONVEYOR_RELEASE_HOLD_FDS=$RELHOLDFDS
     # release is told the commit release-prep's suite passed on, so a main that moved meanwhile is refused, never run
     # and released again without the owner's second press.
-    if [ "${2:-}" = anyway ]; then bash "$HERE/conveyor.sh" release "$1" --anyway --by "$3"
-    elif [ -n "$ok" ]; then CONVEYOR_RELEASE_SHA=$ok bash "$HERE/conveyor.sh" release "$1"
-    else bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") bash "$HERE/conveyor.sh" release "$1"; fi ) >"$CARDS/release/run.log" 2>&1 < /dev/null 8>&- &
+    if [ "${2:-}" = anyway ]; then CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" --anyway --by "$3" "${RDOWN[@]}"
+    elif [ -n "$ok" ]; then CONVEYOR_RELEASE_SHA=$ok CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" "${RDOWN[@]}"
+    else bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" "${RDOWN[@]}"; fi ) >"$CARDS/release/run.log" 2>&1 < /dev/null 8>&- &
   exec {lk}>&- # the run's process holds the lock now
   if [ -n "$d" ] && relwaitend; then
     if [ "$RELWAITRC" = 0 ]; then cat "$CARDS/release/run.log"; else cat "$CARDS/release/run.log" >&2; fi
@@ -956,7 +965,11 @@ elif [ "$CMD_ARG" = release-run ]; then
     # With --machine local: the number of a run here, as `release-run ... --machine local` runs it, whatever the rule says.
     if [ $# = 3 ]; then export CONVEYOR_RELEASE_MACHINE=local; else unset CONVEYOR_RELEASE_MACHINE; fi
     hostrule release-run && hostslots release-run && relatonce release-run
-  elif [ $# = 2 ] && [ "$1" = fixcards ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then relfixcards "$2"
+  elif [ $# -ge 2 ] && [ "$1" = fixcards ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+      && { [ $# = 2 ] || { [ "$3" = deploy ] && { [ $# = 3 ] || { [ $# = 4 ] && [[ $4 =~ ^release-[0-9.]+-[0-9]+-[0-9]{8}T[0-9]{6}Z$ ]]; }; }; }; }; then relfixcards "${@:2}"
+  elif [ "$*" = 'deploy again' ] || { [ $# = 3 ] && [ "$1 $2" = 'deploy again' ] && [[ $3 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }; then
+    testconfigured release-run || exit $?
+    unset CONVEYOR_RELEASE_MACHINE; mkdir -p "$CARDS/release" && reldeployagain "${3:-}"
   else
     how=; by=
     # For the forms that run release-prep's suite (not anyway, which runs none), last: the machine of this run alone (--machine local: here, whatever the rule says, lib/suitehost.sh), then the suite's mode.
@@ -964,7 +977,7 @@ elif [ "$CMD_ARG" = release-run ]; then
     if [ $# -ge 2 ] && [ "$1" != anyway ] && [[ ${!#} =~ ^--(parallel|serial)$ ]]; then RELMODE=${BASH_REMATCH[1]}; set -- "${@:1:$#-1}"; fi
     if [ $# = 2 ] && [ "$1" = prep ]; then how=prep; shift
     elif [ $# = 4 ] && [ "$1" = anyway ] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then how=anyway by=$4; set -- "$2"; fi
-    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> [--allow-commit <sha>]... | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local] | release-run fixcards <version: X.Y.Z>" >&2; exit 2; }
+    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> [--allow-commit <sha>]... | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local] | release-run fixcards <version: X.Y.Z> [deploy [<release run>]] | release-run deploy again [<version: X.Y.Z>]" >&2; exit 2; }
     testconfigured release-run || exit $?
     mkdir -p "$CARDS/release" && releasego "$1" $how "$by"
   fi

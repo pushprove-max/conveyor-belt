@@ -6,6 +6,7 @@ unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/recordserver.py
 # unit: conveyor/pylib/hiddenrec.py
+# unit: conveyor/pylib/pickhist.py
 # unit: conveyor/pylib/tables.py
 # unit: conveyor/pylib/tests/rpchelp.py
 # unit: conveyor/pylib/tests/statehelp.py
@@ -230,10 +231,10 @@ TAKEN = {f"{s} {f}" for s, fs in {
 ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line: as check.jq did for the fields it knew, and
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
-NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
+NULLBAD = {"runId", "commit", "skippedBy", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix", "now", "codexCorrection",
            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing", "carriedSec"}
-FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
+FALSEBAD = {"runId", "commit", "skippedBy", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "now", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",
@@ -741,7 +742,7 @@ class Daemon(Folder):
         for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state testdeps views", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state testdeps views work", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):
@@ -889,6 +890,70 @@ class FailedTests(Folder):
         self.assertEqual((rc, out.splitlines(), err), (0, [newer, good, newer], ""))
         for bad in ("extra", "--unknown=", "--unknown=1,x"):
             self.assertEqual(self.call("ask", "failedtests", bad)[0], 2, f"failedtests {bad}")
+
+
+class UsdParts(Folder):
+    def write(self, name, rows):
+        path = os.path.join(self.folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.writelines((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in rows)
+
+    def refuses(self, question):
+        for bad in ("{", "5", "[true]", "[1.5]", "[-1]", '["5"]'):
+            rc, out, err = self.call("ask", question, "r", bad)
+            self.assertEqual((rc, out), (2, ""), f"{question} {bad}")
+            self.assertIn("not a JSON array of issue numbers", err, f"{question} {bad}")
+
+    def test_issue0picked_filters_repo_step_and_root(self):
+        """Bug caught: a card of another repo, step or issue was counted, parent won over rootIssue, a rootIssue that
+        is no number hid the parent, or a malformed row stopped the answer."""
+        def pick(card, **kw):
+            return line("picked", **{"card": card, "issue": 0, "repo": "r", **kw})
+
+        self.write("retried.jsonl", [pick("retried", parent=7), pick("both", parent=7), "{bad", '["picked"]'])
+        self.write("cards.jsonl", [
+            pick("both", parent=7), pick("root", parent=99, rootIssue=5), pick("text", parent=7, rootIssue="x"),
+            pick("null", parent=7, rootIssue=None), pick("otherroot", parent=7, rootIssue=99), pick("none"),
+            pick("bool", parent=True), pick("otherrepo", parent=7, repo="r2"), pick("norepo", parent=7, repo=None),
+            pick("numbered", parent=7, issue=7), {**pick("build", parent=7), "step": "build"}, pick(None, parent=7), "{bad"])
+        rc, out, err = self.call("ask", "issue0picked", "r", "[1,5,7]")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(json.loads(out), ["retried", "both", "root", "text", "null"])
+        self.assertEqual(self.call("ask", "issue0picked", "r", "[]"), (0, "[]\n", ""))
+        self.refuses("issue0picked")
+
+    def test_usdsplits_reads_each_source_of_one_repo(self):
+        """Bug caught: an archived split lost its repo in the pick index, so another repo's parts were counted or this
+        one's were not; a kept split was counted; or a malformed list stopped the answer."""
+        def split(issue, filed, cards, **kw):
+            return line("split", **{"result": "split", "issue": issue, "repo": "r", "split": {"filed": filed, "cards": cards}, **kw})
+
+        self.write("archive/ended.jsonl", [
+            split(5, [7], ["cE"]), split(5, [66], [], card="c2", repo="r2"), split(5, [67], [], card="c3", repo=None),
+            line("grown", "split", issue=5, repo="r", grown={"filed": [8], "cards": ["cG"]}), "{bad"])
+        self.write("retried.jsonl", [split(7, [9], None), split(7, [68], [], result="kept"), split(7, [69], [], repo="r2")])
+        self.write("cards.jsonl", [split(7, "x", ["cL"]), split(7, None, None, split=[1]), split(6, [70], [])])
+        rc, out, err = self.call("ask", "usdsplits", "r", "[5,7]")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [
+            {"filed": [7], "cards": ["cE"]}, {"filed": [8], "cards": ["cG"]},
+            {"filed": [9], "cards": []}, {"filed": [], "cards": ["cL"]}])
+        self.refuses("usdsplits")
+
+    def test_repo_named_as_the_separator(self):
+        """Bug caught: a repo named -- was read as the end of the question, so the ask was refused; or a question with
+        no repo and no list was dropped with exit 0."""
+        self.write("cards.jsonl", [
+            line("picked", card="p", issue=0, repo="--", parent=7),
+            line("split", "split", issue=7, repo="--", split={"filed": [8], "cards": []})])
+        rc, out, err = self.call("ask", "usdsplits", "--", "[7]", "--", "issue0picked", "--", "[7]")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([json.loads(x) for x in out.splitlines()], [{"filed": [8], "cards": []}, ["p"]])
+        for question in ("usdsplits", "issue0picked"):
+            rc, out, err = self.call("ask", question)
+            self.assertEqual((rc, out), (2, ""), question)
+            self.assertIn("not a question", err, question)
 
 
 if __name__ == "__main__":

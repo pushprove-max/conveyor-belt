@@ -27,7 +27,8 @@ the cards folder; fastfit, the fast resolver's text work (pylib/fastfit.py: stdi
 fence stripping (pylib/fences.py: stdin); filing_data, the Data check (pylib/foreman/filing_data.py: stdin, its folder
 the main checkout); snapshot, the
 snapshot (pylib/snapshot/assemble.py: see its usage), which reads no stdin: its folder is the state folder,
-its args the facts; testdeps, batched test-cache verification (pylib/testdeps.py: JSON stdin, its folder the cache dir). A module is added with one call of
+its args the facts; testdeps, batched test-cache verification (pylib/testdeps.py: JSON stdin, its folder the cache dir);
+work, the price of steps, as `dashboard_limit.py work` gives it (JSON stdin, no folder read). A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
 call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
 """
@@ -443,6 +444,26 @@ def testdepsrun(folder, args):
 
 
 register("testdeps", testdepsrun, lambda args: True)
+
+
+def workrun(folder, args):
+    """The price of the steps on the call's stdin, as `dashboard_limit.py work` prints it: it reads no folder. The
+    price tables are this process's, and each call puts its own pack's prices in them (work_cost), as the snapshot
+    and `records dayspent` do: PRICE_LOCK, which they take too, is held from there to the answer."""
+    import json
+    from types import SimpleNamespace
+
+    from . import summaries
+    from .snapshot import healthin
+    part = json.loads(stdin())
+    code = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with summaries.PRICE_LOCK:
+        cost = healthin.dashboard(SimpleNamespace(code=code)).work_cost(part)
+    json.dump(cost, sys.stdout)
+    return 0
+
+
+register("work", workrun, lambda args: True)
 
 
 def wire(*fs):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: GET /api/terms/<id>/suggest?kind=file|command&q=... for tracked-file (@)
-# and CLI-aware command/skill (/) autocomplete behind terminal grant authorization.
+# Part of dashboard_server.py: GET /api/terms/<id>/suggest?kind=file|command|builtin&q=... for tracked-file (@)
+# and CLI-aware command/skill (/) autocomplete, and the CLI's own commands (/ Commands), behind terminal grant
+# authorization.
 import os
 import re
 import stat
@@ -12,6 +13,7 @@ import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term as _term
 import dashboard_server_term_chat_norm as _chat_norm
+import dashboard_server_term_command_menu as _menu
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_lane as _term_lane
 from dashboard_term_state import _sanitize_agent_text
@@ -24,52 +26,8 @@ SUGGEST_GIT_MAX_BYTES = 4 * 1024 * 1024
 SUGGEST_MAX_FILE_CANDIDATES = 20000
 SUGGEST_MAX_SKILL_BYTES = 4096
 SUGGEST_MAX_SKILL_FILES = 500
-_CMD_NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$')
+_CMD_NAME_RE = re.compile(_menu.CMD_NAME)
 _FRONTMATTER_KV_RE = re.compile(r'^([a-zA-Z0-9_-]+)\s*:\s*(.*)$')
-
-# Concise built-in interactive commands per supported CLI.
-_BUILTIN_COMMANDS = {
-    'claude': (
-        ('help', 'Show available commands'),
-        ('clear', 'Clear conversation history'),
-        ('compact', 'Compact conversation context'),
-        ('context', 'Show context window usage'),
-        ('cost', 'Show token usage and cost'),
-        ('diff', 'Show uncommitted changes'),
-        ('model', 'Switch model'),
-        ('plan', 'Toggle plan mode'),
-        ('resume', 'Resume a previous session'),
-        ('status', 'Show session status'),
-    ),
-    'codex': (
-        ('help', 'Show available commands'),
-        ('compact', 'Compact conversation context'),
-        ('diff', 'Show git diff'),
-        ('mention', 'Attach a file reference'),
-        ('model', 'Switch model or reasoning effort'),
-        ('new', 'Start a new conversation'),
-        ('resume', 'Resume a previous session'),
-        ('status', 'Show session status'),
-    ),
-    'opencode': (
-        ('help', 'Show available commands'),
-        ('clear', 'Clear conversation history'),
-        ('compact', 'Compact conversation context'),
-        ('models', 'Switch model'),
-        ('new', 'Start a new session'),
-        ('sessions', 'List or switch sessions'),
-        ('share', 'Share current session'),
-        ('undo', 'Undo the last message'),
-    ),
-    'antigravity': (
-        ('help', 'Show available commands'),
-        ('clear', 'Clear conversation history'),
-        ('compact', 'Compact conversation context'),
-        ('model', 'Switch model'),
-        ('plan', 'Plan before editing'),
-        ('status', 'Show session status'),
-    ),
-}
 
 _SKILL_TRIGGER_PREFIX = {
     'claude': '/',
@@ -80,7 +38,8 @@ _SKILL_TRIGGER_PREFIX = {
 
 
 def _parse_suggest_query(query):
-    """Strict allowlist parser for GET /api/terms/<id>/suggest?kind=file|command[&q=...][&limit=1..100]."""
+    """Strict allowlist parser for GET /api/terms/<id>/suggest?kind=file|command[&q=...][&limit=1..100] and
+    ?kind=builtin[&q=...], whose list is never cut."""
     if not query:
         return None
     try:
@@ -90,7 +49,9 @@ def _parse_suggest_query(query):
     keys = set(q)
     if not ({'kind'} <= keys <= {'kind', 'q', 'limit'}):
         return None
-    if len(q['kind']) != 1 or q['kind'][0] not in ('file', 'command'):
+    if len(q['kind']) != 1 or q['kind'][0] not in ('file', 'command', 'builtin'):
+        return None
+    if q['kind'][0] == 'builtin' and 'limit' in q:
         return None
     raw_q = ''
     if 'q' in q:
@@ -426,27 +387,64 @@ def _skill_roots(toplevel):
 _SOURCE_RANK = {'project': 0, 'plugin': 1, 'user': 2, 'builtin': 3}
 
 
-def list_cli_commands(cli, toplevel, query='', limit=SUGGEST_DEFAULT_LIMIT):
-    """Discover built-in commands and project/plugin/user commands & skills for cli, marking native: true|false."""
-    candidates = []
-    for name, desc in _BUILTIN_COMMANDS.get(cli, ()):
-        trigger = f'/{name}'
-        candidates.append({
-            'name': name,
-            'label': trigger,
-            'kind': 'command',
-            'source': 'builtin',
-            'description': desc,
-            'native': True,
-            'trigger': trigger,
-            'insert': trigger,
-        })
+def _scan_commands(cli, toplevel):
+    """Discover project/plugin/user commands & skills for cli, marking native: true|false."""
+    found = []
     for rtype, folder, source, native_clis in _skill_roots(toplevel):
         if rtype == 'cmd':
             prefix = 'conveyor-belt:' if source == 'plugin' else ''
-            candidates.extend(_scan_command_md_dir(folder, source=source, native_clis=native_clis, cli=cli, prefix=prefix))
+            found.extend(_scan_command_md_dir(folder, source=source, native_clis=native_clis, cli=cli, prefix=prefix))
         else:
-            candidates.extend(_scan_skills_dir(folder, source=source, native_clis=native_clis, cli=cli))
+            found.extend(_scan_skills_dir(folder, source=source, native_clis=native_clis, cli=cli))
+    return found
+
+
+def _builtin_items(menu, scanned):
+    """The rows of the CLI's menu, in its order, without the user's and plugins' skills and command files. The menu is
+    read outside each project, so a row with the name of a project's file is the CLI's own command."""
+    files = {item['trigger'] for item in scanned if item['native'] and item['source'] != 'project'}
+    return [{
+        'name': name,
+        'label': f'/{name}',
+        'kind': 'command',
+        'source': 'builtin',
+        'description': desc,
+        'native': True,
+        'trigger': f'/{name}',
+        'insert': f'/{name}',
+    } for name, desc in menu if f'/{name}' not in files]
+
+
+def _matches(item, q_low):
+    return q_low in f"{item['name']} {item['description']}".lower()
+
+
+def _session_foreman_dir(meta):
+    """The folder of the Foreman whose private profile the session's CLI uses, or None for the user's own profile."""
+    if _chat_norm._resolve_chat_source(meta) != 'foreman':
+        return None
+    import dashboard_server_term_chat as _term_chat
+    import dashboard_server_term_grants as _grants
+    folder = _term_chat._local_resolve_foreman_dir(meta)
+    if not folder:
+        raise _grants._term_refuse('could not find the folder of this Foreman, which has its private CLI profile', 502,
+                                   'menu-read-failed')
+    return folder
+
+
+def list_builtin_commands(cli, toplevel, query='', foreman_dir=None):
+    """All of the CLI's own commands that match query. The first call for a CLI version reads the CLI's menu."""
+    q_low = query.lstrip('/').lower()
+    menu = _menu.builtin_commands(cli, foreman_dir)
+    items = [it for it in _builtin_items(menu, _scan_commands(cli, toplevel)) if _matches(it, q_low)]
+    items.sort(key=lambda it: not it['name'].lower().startswith(q_low))
+    return items
+
+
+def list_cli_commands(cli, toplevel, query='', limit=SUGGEST_DEFAULT_LIMIT):
+    """List project/plugin/user commands & skills for cli, and the CLI's own commands when a list of them is kept."""
+    scanned = _scan_commands(cli, toplevel)
+    candidates = scanned + _builtin_items(_menu.kept_commands(cli), scanned)
     # Deduplicate by (kind, name), preferring native=True and closer scope.
     best = {}
     for item in candidates:
@@ -456,13 +454,7 @@ def list_cli_commands(cli, toplevel, query='', limit=SUGGEST_DEFAULT_LIMIT):
         if prev is None or rank < prev[0]:
             best[key] = (rank, item)
     q_low = query.lstrip('/$').lower()
-    items = []
-    for _, item in best.values():
-        if q_low:
-            hay = f"{item['name']} {item['description']}".lower()
-            if q_low not in hay:
-                continue
-        items.append(item)
+    items = [item for _, item in best.values() if _matches(item, q_low)]
     items.sort(key=lambda it: (
         0 if it['native'] else 1,
         0 if (not q_low or it['name'].lower().startswith(q_low)) else 1,
@@ -474,7 +466,7 @@ def list_cli_commands(cli, toplevel, query='', limit=SUGGEST_DEFAULT_LIMIT):
 
 
 def handle_get_suggest(handler, path):
-    """GET /api/terms/<id>/suggest?kind=file|command[&q=...][&limit=...]."""
+    """GET /api/terms/<id>/suggest?kind=file|command|builtin[&q=...][&limit=...]."""
     session_id = _term._term_subpath_session_id(path, '/suggest')
     if session_id is None:
         return handler.send_error(404)
@@ -519,9 +511,13 @@ def handle_get_suggest(handler, path):
                 handler._term_audit('term-suggest', user, grant['user'], result='refused', status=400,
                                     reason='cli-unsupported', sessionId=session_id)
                 return handler.reply(400, 'command suggestions require an AI CLI session', {'Cache-Control': 'no-store'})
-            items, truncated = list_cli_commands(eff_cli, toplevel, params['q'], params['limit'])
+            if params['kind'] == 'builtin':
+                items = list_builtin_commands(eff_cli, toplevel, params['q'], _session_foreman_dir(meta))
+                truncated = False
+            else:
+                items, truncated = list_cli_commands(eff_cli, toplevel, params['q'], params['limit'])
             payload = {
-                'kind': 'command',
+                'kind': params['kind'],
                 'sessionId': session_id,
                 'cli': eff_cli,
                 'query': params['q'],

@@ -645,6 +645,7 @@ relheadsrefuse() { # <commit> <file> <version>
 # 1: the lock is still held 10 s on (relreap's time for a TERM; with the stop's own reap, within the Board's 30 s); the
 # record is left as it is, its suite on a box is not stopped, and the snapshot shows the run stopped once the lock is free.
 # 1 too when the run's suite on a box is not stopped as the record became another run's (hoststop()).
+# 3: the run is stopped, but its deployment test can go on on GitHub (relstopdeploy(), lib/reldeploy.sh).
 # With <version>: 1, and nothing stopped, when the run under way, or the run that waits, is of another version, so a
 # late Stop of a run that ended never stops a run of another version started after it. A run of the same version
 # started after it is stopped: the version is all the check reads.
@@ -652,7 +653,7 @@ relheadsrefuse() { # <commit> <file> <version>
 # (relstopwaiting()), never a run under way, as relfixes() may have started the suite before the stop arrived.
 releasestop() { # [<version> | <since>]
   [[ ${1:-} != *T* ]] || { relstopwaiting "$1"; return; }
-  local p s v b lk='' rc=1 hs=2 r want=${1:-}
+  local p s v b lk='' rc=1 hs=2 ds=0 dt r want=${1:-}
   # The pid, start, version and name of the box whose suite's run the stop ends (HOSTLIVE) from one read of the record,
   # so they are all of one run.
   r=$(jq -er 'select((.ended == null or .coverage == "running") and (.pid | numbers)) | "\(.pid)\t\(.since)\t\(.version)\t\(('"$HOSTLIVE"' | .name // "its box") // "")"' "$RELRUN" 2>/dev/null) \
@@ -660,6 +661,7 @@ releasestop() { # [<version> | <since>]
     && kill -0 "$p" 2>/dev/null && ps -o args= -p "$p" 2>/dev/null | grep -q 'conveyor\.sh' || { relstopwaiting "$want"; return; }
   [ -z "$want" ] || [ "$v" = "$want" ] || { echo "conveyor: release-run stop: the release run under way is of $v, not $want; nothing stopped" >&2; return 1; }
   relreap "$p" "$p"
+  dt=$(jq -r --argjson p "$p" --arg s "$s" 'select(.pid == $p and .since == $s) | .deploy | objects | select(.status == "running") | "its deployment test on GitHub (\(.workflow))"' "$RELRUN")
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null && flock -w 10 "$lk" && rc=0
   # The run's suite on a box stopped only holding the lock, and only while its record is still the run's: a release-prep
   # started next takes the lock before it writes its own record and machine, and may start its own suite on the same box,
@@ -675,13 +677,16 @@ releasestop() { # [<version> | <since>]
   [ $rc != 0 ] || relrec --argjson p "$p" --arg s "$s" --arg t "$(clock)" 'if .pid != $p or .since != $s then .
     elif .ended != null then '"$RELCOVOFF"' | .reasons += ["the coverage map was stopped by the owner"]
     else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = $t | .reasons = ["stopped by the owner"] end'
+  [ $rc != 0 ] || relstopdeploy "$p" "$s" || ds=3
   [ -z "$lk" ] || exec {lk}>&-
   # Not the lock, but another run's record: that run took the lock once this one's processes had let it go.
-  [ $rc = 0 ] || jq -e --argjson p "$p" --arg s "$s" '.pid != $p or .since != $s' "$RELRUN" > /dev/null 2>&1 || { echo "conveyor: release-run stop: the run is stopped, but a process of it still holds $CARDS/release/lock; release-prep and release are refused until it ends${b:+, and the suite of the run on $b is not stopped}" >&2; return 1; }
+  [ $rc = 0 ] || jq -e --argjson p "$p" --arg s "$s" '.pid != $p or .since != $s' "$RELRUN" > /dev/null 2>&1 || { echo "conveyor: release-run stop: the run is stopped, but a process of it still holds $CARDS/release/lock; release-prep and release are refused until it ends${b:+, and the suite of the run on $b is not stopped}${dt:+, and $dt is not cancelled}" >&2; return 1; }
   # No stop sent to the box (no lock, or the record was by then another run's): the run that took the lock may run its
   # own suite there, which a stop could end, so the stopped run's suite may still run there.
   [ -z "$b" ] || [ $hs != 2 ] || { echo "conveyor: release-run stop: the release run of $v is stopped, but not its suite's run on $b: a release run started next took $CARDS/release/lock and may run its own suite there; the suite's run of $v there goes on until it ends, or until a release run's checkout on $b stops it" >&2; return 1; }
   echo "conveyor: release-run: the release run of $v is stopped"
+  [ $rc = 0 ] || [ -z "$dt" ] || { echo "conveyor: release-run stop: $dt is not cancelled, as another release run took $CARDS/release/lock: cancel it on GitHub" >&2; ds=3; }
+  return "$ds"
 }
 # A release-prep of another version that waits on its notes card (state waiting, notes.card: a record an older engine
 # left, as release-prep starts no notes card now) is refused (1): a run of <version> would replace that record

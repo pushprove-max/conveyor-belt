@@ -251,6 +251,13 @@
     sec.append(grid);
     if (W.optionsLoading && !W.starters.length) sec.append(hEl('p', 'tracker-hint', 'Loading project options…'));
     if (W.optionsError && !W.starters.length) sec.append(hEl('div', 'tracker-banner tracker-banner-bad', W.optionsError));
+    if (W.starterChoice === 'empty') {
+      sec.append(textField('What will you build, and with which language or tools? (optional)', W.about,
+        'A booking site for meeting rooms, in TypeScript with React', 'pw-about', null, (v) => {
+          W.about = v;
+          ps.saveDraft(W, d.ensureTracker());
+        }, 'textarea'));
+    }
     if (W.starterChoice === 'template') {
       sec.append(textField('Address of the repository to copy', W.templateUrl, 'https://example.com/owner/repo.git', 'pw-template-url', 'templateUrl', (v) => {
         W.templateUrl = v;

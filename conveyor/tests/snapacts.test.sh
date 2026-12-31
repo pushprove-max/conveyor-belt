@@ -92,6 +92,31 @@ t_snapbusybuild() {
   exec {lk}>&-
 }
 
+# A build after a change of only the summary rules stopped every new snapshot until it ended.
+t_snapoldrules() {
+  local a=c20261101T000000-belt-7 b=c20261101T000100-belt-8 me=$BASHPID lk
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2))"
+  keptline "$a" 7 picked 2026-11-01T00:00:00Z
+  loop snapshot --live --fresh | jq -e '.belt[0].issue == 7' >/dev/null || fail "no live build"
+  jq -cn --argjson p "$me" --arg t "$(p_started "$me")" --arg c "$(cd "$SRC" && pwd -P)" \
+    '{pid: $p, started: $t, commit: ("b" * 40), checkout: $c}' > "$ST/loop.json"
+  python3 -S - "$ST/state.db" <<'PY' || fail "could not date the summaries to older rules"
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+layout, rules, prices = db.execute("SELECT v FROM meta WHERE k='code'").fetchone()[0].split(":")
+db.execute("UPDATE meta SET v=? WHERE k='code'", (f"{layout}:{int(rules) - 1}:{prices}",))
+db.commit()
+PY
+  exec {lk}>>"$ST/state.db.build.lock" && flock "$lk" || fail "no summary lock"
+  keptline "$b" 8 picked "$(utcat "$EPOCHSECONDS")"
+  echo 1 > "$ST/snapshot.live.json.rest" || fail "could not expire the build rest"
+  CONVEYOR_SNAPREFRESH=1 CONVEYOR_SNAPWHY=records loop snapshot --live 2>"$T/$CASE/err" || fail "refresh failed: $(cat "$T/$CASE/err")"
+  jq -e '[.belt[].issue] | sort == [7, 8]' "$ST/snapshot.live.json" >/dev/null || fail "no new snapshot with #8 during the summary build"
+  ! grep -h 'reading the original records' "$ST/snapshot.live.json.log" "$ST/snapshot.live.json.err" "$T/$CASE/err" || fail "the snapshot read all the original records"
+  loop snapshot --live | jq -e '.summaryBuilding' >/dev/null || fail "the Board is not told of the summary build"
+  exec {lk}>&-
+}
+
 # A snapshot between a Foreman retry and the next read mistook missing #7 below #9 for closed and erased its hold.
 t_snapretryheld() {
   local f=$T/$CASE/feed out

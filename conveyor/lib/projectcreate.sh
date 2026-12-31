@@ -688,7 +688,186 @@ _pa_step_push() { # <spec_json>
   echo "pushed main to $source"
 }
 
-project_create() { # --name <name> --folder <path> --starter empty|<url> --home github|<url>|local --answers <file> [--public] [--token-stdin]
+PA_SKELETON_TITLE='Set up the project skeleton'
+# The start of the body line that says why the issue has no builder. A retry that finds the issue reads the reason there.
+PA_SKELETON_NOBUILDER='This issue has no builder of its own: '
+
+# At the default split.doneWhen (6 items) the split judge could turn the skeleton into several cards, so the issue has at
+# most 5 Done-when items. Each is one line, as the reader of the items (SPLITSIZE, lib/slices.sh) drops a wrapped line.
+# A file in the top folder is written ./<name>: the filing check of release 1.68.0 (plugin_issue.py) refuses an issue that
+# names a file of the plugin with no folder, such as .gitignore, and a new project can follow that release.
+_pa_skeleton_body() { # <name> <about> <why no builder> <job_id>
+  local name=$1 about=$2 why=$3 id=$4 fence=''
+  if [ -n "$about" ]; then
+    printf 'The last section says what to build, as written when the project was created.\n\n'
+  else
+    printf 'Owner: before you release this issue, add what to build and which language or tools to use.\n\n'
+  fi
+  cat <<EOF
+This is the first card of $name, which has no code yet. Later cards copy from what this card makes. Release it first,
+and let it land before other issues.
+
+## What to build
+- \`./.gitignore\`, before the first build or install runs: the build and dependency folders of the language. A card commits
+  each changed file that git does not ignore.
+- The folder layout for the product code and its tests.
+- One small feature that works from end to end.
+- One test for that feature.
+- The lint command.
+- In \`.conveyor/project.json\`: \`lint\`, \`test.command\`, \`test.fileCommand\`, \`productPaths\` and \`test.full\`,
+  the command that runs each test of the project.
+- \`.conveyor/card-rules.md\`, at most 60 lines: the language and its versions, what goes in which folder, the test and
+  lint commands, how to name things, and the path of the feature to copy as the example. It says only what the skeleton has.
+- \`./CLAUDE.md\`, at most 40 lines: what the project is, its layout, and a pointer to \`.conveyor/card-rules.md\` for the
+  rules. It does not repeat the rules.
+- \`./AGENTS.md\`, a symbolic link to \`./CLAUDE.md\`.
+
+## Done when
+- The feature works from end to end, its test passes with \`test.command\` and with \`test.fileCommand\`, the lint command in \`.conveyor/project.json\` passes, \`productPaths\` names the folders of the product code, and \`.conveyor/card-rules.md\` has at most 60 lines and describes only what the skeleton has.
+- \`./.gitignore\` covers the build and dependency folders of the language, and the commit holds no file from them.
+- \`test.full\` in \`.conveyor/project.json\` is the command that runs each test of the project.
+- \`./CLAUDE.md\` has at most 40 lines, says what the project is and its layout, and points to \`.conveyor/card-rules.md\` without repeating the rules.
+- \`./AGENTS.md\` is a symbolic link to \`./CLAUDE.md\`.
+
+EOF
+  [ -z "$why" ] || printf '%s%s. The builder of the project builds it.\n\n' "$PA_SKELETON_NOBUILDER" "$why"
+  printf 'Filed by Conveyor project job %s.\n' "$id"
+  [ -n "$about" ] || return 0
+  # The fence keeps the text from being read as Markdown or a mention. The readers of `Depends on:` lines and of
+  # PA_SKELETON_NOBUILDER do not know a fence, so "> " starts each line of the text. Last, as issueform() refuses a
+  # second "Done when" heading before the end of the issue's own section.
+  fence=$(auto_fence "$about") || return 1
+  printf '\n## The project, in the words of the owner\n%stext\n> %s\n%s\n' "$fence" "${about//$'\n'/$'\n> '}" "$fence"
+}
+
+_pa_state_set_skeleton() { # <job_id> <key> <json> <what it records>
+  local dst cur next
+  dst=$(_pa_state_path "$1")
+  cur=$(<"$dst") || { echo "cannot read job state $dst" >&2; return 1; }
+  next=$(jq -c --arg k "$2" --argjson v "$3" --arg ua "$(_pa_now_utc)" '.[$k] = $v | .updatedAt = $ua' <<<"$cur") \
+    && _pa_state_write "$1" "$next" || { echo "could not record $4 in job $1" >&2; return 1; }
+}
+
+# The login the job files issues with, as the tracker names it in an issue's author. Empty for a tracker whose author
+# names do not tell two accounts apart (the display names of Linear and Jira) or that names no login for the job.
+_pa_skeleton_login() { # <host of the tracker>
+  local type='' auth='' login=''
+  type=$(_tracker_type)
+  case $type in github | gitlab) ;; *) return 0 ;; esac
+  auth=$(TRACKER_TIMEOUT=60 tracker_auth_ok) && login=$(jq -r '.login // ""' <<<"$auth") \
+    || { echo "could not read which account files issues: $(jq -r '.detail // "no answer"' <<<"${auth:-null}")" >&2; return 1; }
+  # GitHub names the account only for a tracker with its own login (tracker.authRef).
+  if [ -z "$login" ] && [ "$type" = github ]; then
+    login=$(gh_run --timeout 60 api user --hostname "$1" --jq .login) || login=''
+  fi
+  [ -n "$login" ] || { echo "could not read which account files issues, so a filed issue could not be checked" >&2; return 1; }
+  printf '%s\n' "$login"
+}
+
+# The issue that a stopped run of this job filed but did not record, else a new one. Prints its record for the job state.
+_pa_skeleton_issue() { # <name> <about> <why no builder> <job_id>
+  local why=$3 id=$4 body='' out='' found='[]' login='' after='' args='{"state":"all"}' rc=0
+  local rec='{number: (.number | numbers), ref: (.key // "#\(.number)"), url: (.url // null), held: false}'
+  [ "$(_tracker_type)" != github ] || args='{"state":"all","fields":"number,body,url,author"}'
+  after=$(jq -r '.skeletonAfter // empty' "$(_pa_state_path "$id")") || { echo "cannot read the state of job $id" >&2; return 1; }
+  # Closed issues too: the owner can close the issue before the retry.
+  # Each call prints its own reason, the last line of the step, but not when timeout ends it (124).
+  out=$(TRACKER_TIMEOUT=60 tracker_call list_issues "$args") || rc=$?
+  [ "$rc" != 124 ] || echo "the tracker did not list its issues within 60 seconds" >&2
+  [ "$rc" = 0 ] || return "$rc"
+  # The job id is public only once the issue is filed, so another issue can have it only as a later copy. The issue of
+  # this job is the oldest one with the id that is newer than each issue listed just before the filing (skeletonAfter).
+  # Not by its title, which the owner can change.
+  [ -z "$after" ] || found=$(jq -c --argjson after "$after" --arg id "$id" \
+    'map(select(.number > $after and (.body // "" | contains("project job " + $id + "."))))' <<<"$out") \
+    || { echo "could not read the list of issues, so no issue was filed" >&2; return 1; }
+  if [ "$found" != '[]' ]; then
+    # On a public tracker, an outsider can file an issue between that list and the filing, and copy the id to it later.
+    login=$(_pa_skeleton_login "$(jq -r '.[0].host // "github.com"' <<<"$found")") || return 1
+    found=$(jq -c --arg nb "$PA_SKELETON_NOBUILDER" --arg me "$login" '
+      map(select($me == "" or (.author.login // "" | ascii_downcase) == ($me | ascii_downcase))) | min_by(.number) | values
+      | (.body | split("\n") | map(select(startswith($nb)) | ltrimstr($nb) | rtrimstr(". The builder of the project builds it.")) | first) as $why
+      | '"$rec"' + {noBuilder: $why}' <<<"$found") || { echo "could not read the issue that this job filed" >&2; return 1; }
+    if [ -n "$found" ]; then printf '%s\n' "$found"; return 0; fi
+  fi
+  body=$(_pa_skeleton_body "$1" "$2" "$why" "$id") || return 1
+  after=$(jq 'map(.number) | max // 0' <<<"$out") || { echo "could not read the list of issues, so no issue was filed" >&2; return 1; }
+  _pa_state_set_skeleton "$id" skeletonAfter "$after" "the newest issue before the filing" || return 1
+  out=$(jq -cn --arg title "$PA_SKELETON_TITLE" --arg body "$body" '{$title, $body}' | TRACKER_TIMEOUT=60 tracker_write create_issue -) || rc=$?
+  [ "$rc" != 124 ] || echo "the tracker did not confirm the new issue within 60 seconds" >&2
+  [ "$rc" = 0 ] || return "$rc"
+  jq -ce --arg why "$why" "$rec"' + {noBuilder: (if $why == "" then null else $why end)}' <<<"$out" \
+    || { echo "the tracker gave no issue number for \"$PA_SKELETON_TITLE\"" >&2; return 1; }
+}
+
+_pa_skeleton_control() { # <what failed> <control args...>
+  local what=$1 out=''; shift
+  out=$("$BASH" "$HERE/conveyor.sh" control "$@" 2>&1) || { echo "$what: ${out//$'\n'/; }"; return 1; }
+}
+
+_pa_file_skeleton() { # <spec_json>, with the engine loaded for the project
+  local id=$PA_W_ID name='' about='' bs='' clis='' why='' issue='' n='' ref='' url='' agent='' model='' effort='' ctl='' held='' said=''
+  # The "." keeps the line breaks at the end of the text, which $() drops.
+  name=$(jq -r '.name' <<<"$1") && about=$(jq -r '(.about // "") + "."' <<<"$1") || return 1
+  about=${about%.}
+  # Not seat(): with the CLI of the default builder missing, it gives no seat, so nothing to name in the issue.
+  bs=$(jq -ce "$MODELCAT"'.model | . + {agent: (.cli // (.model as $m | {} | cliof($m)))} | select(.agent)' <<<"$CTL0") \
+    || { echo "could not read the default builder in $HERE/lib/control-defaults.json"; return 1; }
+  clis=$(hostclis) || { echo "could not read which CLIs are installed"; return 1; }
+  why=$(jq -r --argjson h "$clis" "$MISSING"'missing($h) // empty' <<<"$bs") || return 1
+  issue=$(jq -c '.skeletonIssue // empty' "$(_pa_state_path "$id")") || { echo "cannot read the state of job $id"; return 1; }
+  if [ -z "$issue" ]; then
+    issue=$(_pa_skeleton_issue "$name" "$about" "$why" "$id") || return 1
+    _pa_state_set_skeleton "$id" skeletonIssue "$issue" "issue $(jq -r '.ref' <<<"$issue")" || return 1
+  fi
+  IFS=$'\037' read -r n ref url why < <(jq -r '[(.number | tostring), .ref, .url // "", .noBuilder // ""] | join("\u001f")' <<<"$issue")
+  # Held once: a retry must not hold an issue again that the owner released.
+  if [ "$(jq -r '.held' <<<"$issue")" != true ]; then
+    _pa_skeleton_control "could not hold issue $ref" hold "$n" || return 1
+    _pa_state_set_skeleton "$id" skeletonIssue "$(jq -c '.held = true' <<<"$issue")" "issue $ref" || return 1
+  fi
+  if [ -z "$why" ]; then
+    IFS=$'\037' read -r agent model effort < <(jq -r '[.agent, .model, .effort] | join("\u001f")' <<<"$bs")
+    _pa_skeleton_control "could not set the builder of issue $ref" card "$n" builder "$agent" "$model" "$effort" || return 1
+    said="filed held issue $ref${url:+ ($url)}, built by $agent $model at $effort"
+  else
+    said="filed held issue $ref${url:+ ($url)} with no builder of its own: $why"
+  fi
+  # doctor counted before this issue was held: _pa_step_meta() reads the new count from this line.
+  ctl=$(ctl) && held=$(heldopen "$ctl") || { echo "could not count the open issues held"; return 1; }
+  printf 'open issues held: %s\n%s\n' "$held" "$said"
+}
+
+# The installed Conveyor that the project runs, for a plugin copy that is no Git clone: filing needs a clone's file list.
+_pa_project_engine() { # <target_dir>
+  local mode='' commit='' err=''
+  . "$HERE/lib/pluginpin.sh" || return 1
+  pluginpin "$1/.conveyor/project.json" mode commit '' err || { echo "$err"; return 1; }
+  [ "$mode" = commit ] || commit=$(enginecommit "$1/.git/conveyor-engine.json") || commit=''
+  [ -n "$commit" ] && [ -f "$PA_VERSIONS/$commit/conveyor/conveyor.sh" ] \
+    || { echo "the Conveyor version of $1 is not installed, so its first issue could not be filed"; return 1; }
+  printf '%s\n' "$PA_VERSIONS/$commit/conveyor"
+}
+
+_pa_step_skeleton() { # <spec_json>, in the step's own subshell: it loads the engine for the new project
+  local dir='' engine=$HERE
+  dir=$(jq -r '.targetDir' <<<"$1") || return 1
+  _pa_verify_step_state "$dir" "$1" head-pack-only || return 1
+  ownclone || engine=$(_pa_project_engine "$dir") || { echo "$engine"; return 1; }
+  # heldopen() and auto_fence() of this Conveyor: the project can run a release that has none. Loaded first, so that
+  # each function the project's release does have is its own.
+  . "$HERE/lib/tracker.sh" && . "$HERE/lib/automations.sh" || return 1
+  cd "$dir" || return 1
+  export CONVEYOR_MAIN=$dir
+  # shellcheck source=/dev/null # the engine for this project, loaded as conveyor.sh <command> loads it
+  . "$engine/conveyor.sh" state-dir >/dev/null || return 1
+  . "$HERE/lib/prompts.sh" || return 1
+  . "$HERE/lib/control.sh" || return 1
+  . "$HERE/lib/issues.sh" || return 1
+  _pa_file_skeleton "$1"
+}
+
+project_create() { # --name <name> --folder <path> --starter empty|<url> --home github|<url>|local --answers <file> [--about <text>] [--public] [--token-stdin]
   local tok_stdin=0 is_public=0 has_tok=0 spec='' rc=0
   local -a vargs=(_validate-create)
   while [ $# -gt 0 ]; do
@@ -699,7 +878,7 @@ project_create() { # --name <name> --folder <path> --starter empty|<url> --home 
       --public)
         [ "$is_public" = 0 ] || { echo "conveyor: project: --public may be given only once" >&2; project_usage; return 2; }
         is_public=1; vargs+=(--public); shift ;;
-      --name|--folder|--starter|--home|--answers)
+      --name|--folder|--starter|--home|--answers|--about)
         if [ $# -ge 2 ]; then vargs+=("$1" "$2"); shift 2
         else vargs+=("$1"); shift; fi ;;
       *)

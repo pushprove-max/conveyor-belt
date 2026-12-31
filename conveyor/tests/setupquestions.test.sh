@@ -9,18 +9,10 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pty.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/firstcard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/setupquestions.sh"
 # shellcheck disable=SC2034 # SRC is read by tools/closure.sh to follow test helper paths
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# Build failing claude/codex stubs so every setup --questions --json run proves zero model or route calls.
-sq_nocli() { # <bin-dir> <log-file>
-  mkdir -p "$1"; : > "$2"
-  # stub: records and fails any non-version claude call so tests prove setup makes no model calls.
-  printf '#!/bin/sh\n[ "${1:-}" = --version ] && { echo "2.1.337 (Claude Code)"; exit 0; }\necho "claude $*" >> "%s"\nexit 1\n' "$2" > "$1/claude"
-  # stub: records and fails any codex call so tests prove setup makes no model calls.
-  printf '#!/bin/sh\necho "codex $*" >> "%s"\nexit 1\n' "$2" > "$1/codex"
-  chmod +x "$1/claude" "$1/codex" || fail "could not chmod nocli stubs"
-}
 
 # Extract the ordered list of flags named in a `setup needs: ...` output string as a compact JSON array.
 sq_need_flags() { # <setup stderr/stdout>
@@ -44,14 +36,6 @@ sq_check_schema() { # <json>
       and (.safeDefault | type == "boolean")
     )
   ' <<<"$1" >/dev/null || fail "setup --questions --json failed schema check: $1"
-}
-
-# Run setup in $S with optional env vars, saving stdout in OUT, stderr in ERR, and exit code in RC.
-sq_run() {
-  local o=$T/$CASE/sq.out e=$T/$CASE/sq.err
-  RC=0
-  (cd "$S" && "$@") >"$o" 2>"$e" || RC=$?
-  OUT=$(cat "$o"); ERR=$(cat "$e")
 }
 
 sq_remove_test() {
@@ -107,49 +91,6 @@ t_doctormissingtests() {
   [ "$RC" != 0 ] && [[ $OUT == *"missing: test files"* ]] || fail "doctor missed a command with no tests: $OUT $ERR"
 }
 
-sq_land() {
-  fx_in 'cd "$R" && claim c7 "$FXWT" "$BASHPID" >/dev/null || exit 3
-    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") cmsg=$(jq -r .msg "$FXWT.ready") ro="[]" mates=()
-    go="" br="" sprompt="" last="" ups="" left="" dec="" yesfrom="" tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
-    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
-    session() { printf "%s\n" "$2" > "$STUB/fix"; return 1; }
-    cardlanding
-    [ "$go" = landed ] || [ -s "$STUB/fix" ]'
-}
-
-sq_first() {
-  local file=first.check
-  setup "[$(issue 7 2026-01-01)]"
-  # Store the file before clearing the runner. Hidden put must run it on main to accept it.
-  if [ "${3:-}" = hidden ]; then
-    tune '.test.fileCommand = "bash"' || fail "hidden setup"
-    echo 'test -f app.sh && bash app.sh' > "$STUB/hidden.sh"
-    (cd "$R" && loop hidden put 7 tests/h.test.sh "$STUB/hidden.sh" --says "The app runs.") || fail "store hidden test"
-  fi
-  tune '.test = {command:""} | .productPaths = []' || fail "empty pack"
-  git -C "$R" add -f .conveyor/project.json || fail "stage empty pack"
-  fx_wt ':'
-  git -C "$R" push -q origin main || fail "push empty pack"
-  echo '{"msg":"first card"}' > "$FXWT.ready"
-  case ${3:-} in
-    skip) loop control rules testskip=on >/dev/null || fail "skip rule" ;;
-    solo) loop control cap 1 >/dev/null && loop control rules teststep=solo >/dev/null || fail "solo rule" ;;
-  esac
-  if [ "$1" = ignore ]; then
-    echo cache >> "$FXWT/.gitignore"
-  else
-    if [ "$1" = testonly ]; then file=first.test.check; else echo 'echo one' > "$FXWT/app.sh"; fi
-    if [ "$1" != missing ]; then
-      printf '%s\n' 'pwd -P > "$STUB/first-run"' "[[ \$(bash app.sh) = $1 ]]" > "$FXWT/$file"
-      jq --arg cmd "${2:-bash}" --arg file "$file" '.test = {command:("bash " + $file),fileCommand:$cmd} | .tests.patterns = ["*.check","tests/"] | .productPaths = ["app.sh"]' \
-        "$R/.conveyor/project.json" > "$FXWT/.conveyor/project.json" || fail "worktree settings"
-    fi
-  fi
-  git -C "$FXWT" add -A || fail "stage first change"
-  sq_land
-  [ "$RC" = 0 ] || fail "first card: $(tail "$T/$CASE/run.out")"
-}
-
 # Both the review and the lean build must keep the rule until a command is set.
 t_firstcoderules() {
   local prompt
@@ -160,7 +101,9 @@ t_firstcoderules() {
     leanprompt "$(cardprompt c7 build "$rules" "")" c7 > "$STUB/build-rules"'
   [ "$RC" = 0 ] || fail "first test prompts: $(tail "$T/$CASE/run.out")"
   for prompt in "$STUB/review-rules" "$STUB/build-rules"; do
-    grep -q "at least one test" "$prompt" && grep -q "test.command, test.fileCommand and productPaths" "$prompt" && grep -q tests.patterns "$prompt" || fail "missing rule in $prompt"
+    grep -q "at least one test" "$prompt" && grep -q "test.command and productPaths" "$prompt" && grep -q "any other test tool, also set test.fileCommand" "$prompt" && grep -q tests.patterns "$prompt" || fail "missing rule in $prompt"
+    # Bug caught: the first card set no test.full, so Push landed had no full suite to run.
+    grep -qF "test.full" "$prompt" || fail "$prompt does not tell the first card to set test.full"
   done
   tune '.test.command = "bash suite" | .productPaths = ["src/"]' || fail "configured pack"
   fx_in 'cardrules "{}"'
@@ -280,7 +223,7 @@ t_questionsmatch() {
   sq_run env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake bash "$X" setup --questions --json
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "setup --questions --json failed (rc=$RC): out=$OUT err=$ERR"
   sq_check_schema "$OUT"
-  json_f=$(jq -c 'map(.flag)' <<<"$OUT")
+  json_f=$(jq -c 'map(select(.required) | .flag)' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "fresh flags mismatch: json=$json_f need=$need_f"
   jq -e '
     (map(select(.flag == "--owner"))[0] | .kind == "text" and .required == true and .safeDefault == false)
@@ -303,7 +246,7 @@ t_questionsmatch() {
   sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup --questions --json "${early[@]}"
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "missing claudeProxy --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
-  json_f=$(jq -c 'map(.flag | select(IN("--fast-lane","--research-lane") | not))' <<<"$OUT")
+  json_f=$(jq -c 'map(select(.required) | .flag | select(IN("--fast-lane","--research-lane") | not))' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "missing claudeProxy flags mismatch: json=$json_f need=$need_f"
   jq -e 'map(select(.flag == "--claude-key"))[0] | .kind == "text" and .required == true and .safeDefault == false' \
     <<<"$OUT" >/dev/null || fail "--claude-key missing or wrong metadata in JSON: $OUT"
@@ -326,7 +269,7 @@ t_questionsmatch() {
   sq_run env PATH="$b:$PATH" CLAUDE_PLUGIN_ROOT="$D" bash "$X" setup --questions --json --owner Dana --product src/ --test 'node --test'
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "cond --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
-  jflags=$(jq -c '[ .[].flag | select(IN("--owner","--product","--test") | not) ]' <<<"$OUT")
+  jflags=$(jq -c '[ .[] | select(.required) | .flag | select(IN("--owner","--product","--test") | not) ]' <<<"$OUT")
   [ "$jflags" = "$need_f" ] || fail "cond flags mismatch: json=$jflags need=$need_f"
   jq -e 'all(["--link","--file-command","--spine","--lint-ready"][]; . as $f | any($json[]; .flag == $f))' \
     --argjson json "$OUT" -n >/dev/null || fail "cond questions missing expected flags: $jflags"
@@ -429,7 +372,7 @@ PY
 
   # 3. Both custom rows are prompted interactively on a TTY (optional accepts empty) before EOF cancels cleanly.
   OUT=''; RC=0
-  OUT=$(pty_run "$S" pty '[["Owner name","Dana"],["Product path prefixes","src/"],["Test command","t"],["Make a fast lane","no"],["Make a research lane","no"],["Custom note for setup","hi"],["Optional note for setup",null]]' \
+  OUT=$(pty_run "$S" pty '[["Owner name","Dana"],["No tests yet","no"],["Product path prefixes","src/"],["Test command","t"],["Lint command","no"],["Make a fast lane","no"],["Make a research lane","no"],["Custom note for setup","hi"],["Optional note for setup",null]]' \
     env PATH="$b:$PATH" bash "$cx" setup 2>&1) || RC=$?
   [ "$RC" = 1 ] && grep -qF 'Custom note for setup:' <<<"$OUT" && grep -qF 'Optional note for setup:' <<<"$OUT" && grep -qF 'setup canceled' <<<"$OUT" \
     || fail "custom rows were not prompted on TTY (rc=$RC): $OUT"

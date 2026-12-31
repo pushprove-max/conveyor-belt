@@ -32,6 +32,7 @@ import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
+import dashboard_server_term_plan as _term_plan
 import dashboard_server_term_policy as _term_policy
 import dashboard_server_term_prune as _term_prune
 import dashboard_server_term_state as _term_state
@@ -46,7 +47,7 @@ from dashboard_term_state import (
 )
 from dashboard_term_state import TERM_TMUX_LIST_FMT as _BASE_TERM_TMUX_LIST_FMT
 
-TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
+TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}; POST /api/terms/models: {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, model?, effort?, takeover?, new?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
@@ -555,6 +556,7 @@ _TERM_POST_ROUTES = {
     '/api/terms/lock': ('term-lock', lambda s, u, _st: s.terms_lock(u)),
     '/api/terms/ticket': ('term-ticket', lambda s, u, _st: s.terms_ticket(u)),
     '/api/terms/policy': ('term-policy', lambda s, u, st: s.terms_policy(u, st)),
+    '/api/terms/models': ('term-models', lambda s, u, st: _term_foreman.handle_models(s, u, st, TERM_LOCK_BODY)),
     '/api/terms/research/setup': ('term-research-setup', lambda s, u, st: s.terms_research_setup(u, st)),
 }
 
@@ -669,7 +671,6 @@ class Terms:
             self._term_audit('term-status', user, result='refused', status=e.code,
                              reason=_term_refusal_reason(e))
             return self.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        repo_models, cli_efforts = _term_lane.term_repo_catalog()
         return self.json_reply(200, {
             'mode': state['mode'],
             'enrolled': True,
@@ -680,9 +681,7 @@ class Terms:
             **({'hostError': host_error} if host_error else {}),
             'researchClis': _term_lane.term_research_clis(),
             'researchModels': _term_lane.term_research_models(),
-            'researchSetup': _term_lane.term_research_setup(),
-            'models': repo_models,
-            'efforts': cli_efforts,
+            **_term_foreman.term_models_fields(),
         }, {'Cache-Control': 'no-store'})
 
     def _terms_check_read_auth(self, action, user, store, session_id):
@@ -737,6 +736,7 @@ class Terms:
             ('/chat/send', 'term-chat-send', _term_chat_io.term_chat_send_post),
             ('/chat/stop', 'term-chat-stop', _term_chat_io.term_chat_stop_post),
             ('/chat/reply', 'term-chat-reply', _term_chat_io.term_chat_reply_post),
+            ('/plan-seed', 'term-plan-seed', _term_plan.term_plan_seed_post),
         ):
             chat_sid = _term_subpath_session_id(path, suffix)
             if chat_sid is not None:
@@ -748,7 +748,7 @@ class Terms:
         return (action, self.own_page(), 'own-page', run_fn)
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,research/setup}] and /api/terms/<id>/{image,upload,chat/{send,stop,reply}}:
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,models,research/setup}] and /api/terms/<id>/{image,upload,plan-seed,chat/{send,stop,reply}}:
         requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
         refusal."""
         upload_sid = _term_subpath_session_id(path, '/upload')

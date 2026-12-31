@@ -668,7 +668,7 @@ def indexed(f, k, issues, yes, config):
     from . import heals, parts, rowsio, testkeys
     from .assemble import tacards
     with tables.turn(f.st) as cache, contextlib.closing(tables.opened(f.st, list(tables.TABLES), config=config)) as db, db:
-        if not summaries.current(db, f.st, config):
+        if not summaries.current(db, f.st, config, older=True):
             return
         since = parts.days(f.clock())[3] - 30 * 86400
         opened = {x["number"] for x in issues or []}
@@ -819,7 +819,7 @@ def copy(f, issues, err, config=None):
                 print("conveyor: card summaries are rebuilding, reading the original records", file=err)
 
             def export(db):
-                if summaries.current(db, f.st, config):
+                if summaries.current(db, f.st, config, older=True):
                     k.revs = summaries.revisions(db)
                     k.export = summaries.export_rows(db)
                 else:

@@ -311,16 +311,19 @@ ghc_save_state() { # <file> <json>
 }
 
 # Starts the workflow on <ref>, with those of its inputs conveyor_run, commit and files that its file <yml> has. Used by
-# setup's test run and by the check of a card (cc_dispatch(), lib/cardchecks.sh).
-ghc_dispatch() { # <slug> <wf_path> <yml> <ref> <conveyor_run> <commit>
+# setup's test run, by the check of a card (cc_dispatch(), lib/cardchecks.sh) and by the deployment test of a release
+# (reldeploy(), lib/reldeploy.sh), which asks with details: GitHub then answers with the run it started
+# ({workflow_run_id, html_url}), and that answer is printed.
+ghc_dispatch() { # <slug> <wf_path> <yml> <ref> <conveyor_run> <commit> [details]
   local slug=$1 wf_path=$2 yml=$3 wf_file=${2##*/} info payload out
   info=$(printf '%s' "$yml" | ghc_yaml inspect "$wf_file" 2>&1) \
-    && payload=$(jq -c --arg ref "$4" --arg id "$5" --arg sha "$6" '
+    && payload=$(jq -c --arg ref "$4" --arg id "$5" --arg sha "$6" --arg det "${7:-}" '
       {conveyor_run: $id, commit: $sha, files: ""} as $all | (.inputs // []) as $has
-      | {ref: $ref, inputs: ($all | with_entries(select(.key | IN($has[]))))}' <<<"$info" 2>&1) \
+      | {ref: $ref, inputs: ($all | with_entries(select(.key | IN($has[]))))} + if $det == "" then {} else {return_run_details: true} end' <<<"$info" 2>&1) \
     || { echo "conveyor: github-checks: could not inspect $wf_path: $(sa_err_line "${payload:-$info}")" >&2; return 1; }
   out=$(printf '%s' "$payload" | gh_write api "repos/$slug/actions/workflows/$wf_file/dispatches" -X POST --input - 2>&1) \
     || { echo "conveyor: github-checks: could not start $wf_file: $(sa_err_line "$out")" >&2; return 1; }
+  [ -z "${7:-}" ] || printf '%s\n' "$out"
 }
 
 ghc_dispatch_test_run() { # <slug> <base> <wf_path> <yml> -> echoes run_id

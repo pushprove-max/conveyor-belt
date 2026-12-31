@@ -628,7 +628,7 @@ def requested(f, err):
                 db.commit()
                 stack.enter_context(db)
                 db.execute("BEGIN")
-                ready = (summaries.current(db, f.st, config) and not db.execute("SELECT 1 FROM invalid LIMIT 1").fetchone()
+                ready = (summaries.current(db, f.st, config, older=True) and not db.execute("SELECT 1 FROM invalid LIMIT 1").fetchone()
                          and not any(db.execute(f"SELECT 1 FROM {src} WHERE card IS NULL LIMIT 1").fetchone() for src in summaries.SOURCES))
             if ready:
                 k = SimpleNamespace(db=db, revs=summaries.revisions(db))

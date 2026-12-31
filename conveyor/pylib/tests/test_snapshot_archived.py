@@ -392,8 +392,12 @@ class Archived(unittest.TestCase):
         if first != second:
             self.fail(asm.snapshot_diff(first, second))
 
-    def test_live_reused_stale_archived_titles_after_rowsview_upgrade(self):
+    def test_live_stopped_or_kept_old_titles_after_rowsview_upgrade(self):
+        """Bugs caught: a live read during the build after a rule change read all the original records, or missed the
+        card lines added since. After the build, a title made by the old rules stayed. A foreign writer's lines made
+        each build fail at its end."""
         self.gz("cards-2026-11.jsonl.gz", ARCHIVE)
+        added, foreign = "c20261110T010000-ex-3", "c20261110T010000-ex-9"
         row = rowsio.rowsview.row
 
         def old_row(state, consts):
@@ -418,18 +422,36 @@ class Archived(unittest.TestCase):
             with contextlib.closing(records.tables.connect(self.st)) as db:
                 config = records.summaries.settings(db)
                 original = builder.fold
+                calls = []
                 def during_build(conn):
-                    # The old title is still published. A reader using the new code must get the source title.
-                    rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
-                    self.assertEqual(rc, 0, err)
-                    self.assertIn("reading the original records", err)
-                    self.assertNotIn("old title", live)
-                    self.assertIn("café", json.dumps(json.loads(live), ensure_ascii=False))
+                    calls.append(conn)
+                    if len(calls) == 1:
+                        records.append(self.st, "cards", line(added, 3, "picked", "03:00:00"))
+                        # The old rules can keep a fold in another form, so new lines must never extend it.
+                        conn.execute("UPDATE card SET fold='{}' WHERE card=?", (asm.OPEN,))
+                        records.append(self.st, "cards", line(asm.OPEN, 5, "build", "03:00:30"))
+                        with open(os.path.join(self.arch, "ended.jsonl"), "a") as f:
+                            f.write(line(B, 2, "landed", "00:04:00") + "\n")
+                        rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+                        self.assertEqual(rc, 0, err)
+                        self.assertNotIn("reading the original records", err)
+                        self.assertIn(added, [x["card"] for x in json.loads(live)["belt"]])
+                        self.assertIn("old title", live)
+                        with mock.patch.object(summaries, "__file__", "/other/pylib/summaries.py"):
+                            records.append(self.st, "cards", line(foreign, 9, "picked", "03:01:00"))
                     original(conn)
 
                 with mock.patch.object(builder, "fold", during_build):
                     self.assertTrue(builder.ensure(db, self.st, config))
+                self.assertGreater(len(calls), 1, "the lines added during the build got no second pass")
+            rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("reading the original records", err)
+            self.assertNotIn("old title", live)
+            self.assertLessEqual({added, foreign}, {x["card"] for x in json.loads(live)["belt"]})
             self.assertEqual(live_title(), "café")
+            with contextlib.closing(records.tables.connect(self.st)) as db:
+                self.assertEqual(summaries.meta(db)["code"], summaries.version())
 
     def test_a_copy_beside_the_loop_of_another_copy_starts_no_rebuild(self):
         """The Board's checkout and the installed loop rebuilt the summaries in turn, and the Board stood still (#4399)."""

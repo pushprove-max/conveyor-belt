@@ -709,6 +709,7 @@ const needsPanel = {
       more.hidden = more.children.length < 2;
     };
     // An entry of a kind with no row of its own: its issue, title, reason, project and age, as the snapshot gives them.
+    // The entry's own https url at the end of its reason (a failed run: cirepair_needs(), pylib/snapshot/remoteci.py) is a link.
     const entryRow = (x) => {
       const li = h('li', 'row'), head = h('div', 'row-main');
       if (Number.isInteger(x.issue) && x.issue > 0) head.append(ctx.issueLink(x));
@@ -716,7 +717,12 @@ const needsPanel = {
       const meta = h('p', 'row-meta'); meta.append(ctx.tag(x.repo));
       if (x.since) meta.append(ctx.since(x.since, ' ago'));
       li.append(head);
-      if (typeof x.reason === 'string' && x.reason) li.append(ctx.text.fill(h('p', 'reason'), x.reason, null, new Set(), 'why'));
+      if (typeof x.reason === 'string' && x.reason) {
+        const url = typeof x.url === 'string' && x.url.startsWith('https://') && x.reason.endsWith(x.url) ? x.url : '';
+        const p = ctx.text.fill(h('p', 'reason'), url ? x.reason.slice(0, -url.length) : x.reason, null, new Set(), 'why');
+        if (url) p.append(ctx.text.linkTo(url, url));
+        li.append(p);
+      }
       li.append(meta);
       return li;
     };

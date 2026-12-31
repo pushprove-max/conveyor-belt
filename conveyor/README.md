@@ -1561,6 +1561,8 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/cardlist.sh`: the list of the test files and cases that a card's run is given.
 - `lib/cardchecks.sh`: the run of a card's change on GitHub after its tests, when `cardChecksWorkflow` is set in the
   control record.
+- `lib/reldeploy.sh`: the deployment test of a release on GitHub, when `deployChecksWorkflow` is set in the control
+  record.
 
 While a card's tests run, the card shows how many test cases have run. A test command gives the count when it
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in
@@ -1775,7 +1777,10 @@ Conveyor reads this from the file's case records, where a skipped case is a reco
 For a runner that writes no case records, it reads the counts that node:test prints for the file (`# pass <n>` and
 `# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`), less node's own line for a file that registers no case (`ok <n> -
 <file>` or `✔ <file>`), or that Python's unittest prints (`Ran <n> tests`, less the `skipped=<k>` of its `OK` or
-`FAILED` line). This run has a result, so it does not run again as a run with no
+`FAILED` line). For the first card with code in a project, it also reads the passed and failed counts that cargo prints
+(`test result: ok. <n> passed; <n> failed`) and those in the last line of pytest. There, `[no tests to run]` or
+`[no test files]` in the output of go also means that no case ran. Go does not report a skipped test, so Conveyor cannot
+see that every test of a Go file was skipped. This run has a result, so it does not run again as a run with no
 result, even when main moved during the run. Nothing of it goes to main. The step's
 `test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
 test-fix round.
@@ -3020,9 +3025,9 @@ cannot be written, the loop's log says so, and nothing is filed.
 
 The same rule holds for every issue that Conveyor files, in any project that is not the plugin's own repository: a
 review follow-up, a test issue, a self-heal or an issue filed from the Board. When the title or the body names a file
-of the plugin that the project's checkout does not have, such as `conveyor/lib/push.sh`, `hooks/hooks.json` or
-`shim.sh` (with or without `:<line>` after it), the issue is about Conveyor itself. A name with no `/` counts only when
-it has a dot, so a plain word such as LICENSE is not read as a file. Conveyor files nothing. The step that filed it fails
+of the plugin that the project's checkout does not have, such as `conveyor/lib/push.sh` or `hooks/hooks.json`
+(with or without `:<line>` after it), the issue is about Conveyor itself. A file name with no folder, such as
+`.gitignore` or `package.json`, does not count, because a new project can ask for such a file. Conveyor files nothing. The step that filed it fails
 as for any other refused write, and the loop's log names the path. A file of the plugin is a file that git tracks in
 the Conveyor version that the project runs. Files under `.conveyor/` (your pack) and files that your checkout has too
 are your own, and do not count. Such a problem goes to the plugin's repository, from the Plugin problems pane.
@@ -4421,7 +4426,7 @@ gives its time to the second. `time` gives the start in UTC for the archive.
 
 `conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
 without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start
-and for the whole wait. The Board's Telemetry tab and `conveyor.sh doctor` show the last start wait
+and for the whole wait. The Board's System tab and `conveyor.sh doctor` show the last start wait
 and the last push wait in seconds when the live log has them. Each also shows the 95th percentile for
 the last 100 starts and the last 100 pushes, or all available waits if fewer. The target for each is
 under one second.
@@ -4513,6 +4518,11 @@ checkout. Its copy of Conveyor rebuilds them when the table layout or the rules 
 change. A Board on another copy uses the loop's summaries if it can read that layout. Otherwise
 it reads the original records.
 
+If only the rules changed, snapshots use the present summaries, with new card lines added, until the
+new ones are complete. Until then, a snapshot can show values made by the old rules. A card with new
+lines already gets its values from the new rules. If the table layout changed too, the Board shows the
+last snapshot until the build ends.
+
 When no loop runs, a copy with a different table layout or different rules for stored values
 leaves the summaries in place. If it cannot use them, it reads the original records.
 Edits to comments leave the summaries in use.
@@ -4547,7 +4557,7 @@ again after a rewrite. A missing file counts as empty. For any other read error 
 the call fails and names the file.
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
-in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
+in `tables.py`), the daemon that serves the calls of the state database, of the views, of the step prices and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
 the wrong type stops the view, which names the line and the field), the typed schemas of the card records and the control record (`schema.py`, and
@@ -4572,11 +4582,12 @@ The snapshot that `conveyor.sh snapshot` gives the Board and `watch` is built by
 (such as that it is made anew from the whole card records) come as the build writes them, also when the daemon builds it.
 
 When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), and `CONVEYOR_STDB_DIRECT` is not set, the actions of the
-package `control/` and the snapshot
-build ask that daemon, as the state database's calls do, and start no Python of their own (`CONVEYOR_STDB_DIRECT=1`
+package `control/`, the snapshot build and the prices that the dollar limits read
+ask that daemon, as the state database's calls do, and start no Python of their own (`CONVEYOR_STDB_DIRECT=1`
 bypasses the daemon and runs Python directly). When no daemon listens on that socket (the daemon
 was stopped and left its socket file, or the file is gone), these calls run in a Python of their own, as with no
-socket named.
+socket named. When the daemon ends or fails before it gives the prices, the engine says so on stderr and gets the
+same prices in a Python of their own.
 
 The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold

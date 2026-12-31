@@ -22,7 +22,7 @@
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
-# after main moves and, for a batch, no matching fix card holds it (checkheld()). It fails then, and when
+# after main moves and no matching fix card holds it (checkheld()). It fails then, and when
 # its worktree or the test slots cannot be had (kind transport, tried again later). With the push check off
 # (pushcheck()), it runs nothing unless batching is on or a landing still owes checks.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
@@ -430,7 +430,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       why+="${fat[$f]:+; ${fat[$f]}})"
       pushupdate search '' done
     done
-    if [ ${#failures[@]} != 0 ] && ! mainredbatch "$c" "$sha" "${failures[@]}"; then
+    if [ ${#failures[@]} != 0 ] && ! PUSHRED=1 mainredbatch "$c" "$sha" "${failures[@]}"; then
       why+="; could not record one or more failed files for the main-fix card"
     fi
     [ -n "$SLOT_HOME" ] || slot_free
@@ -482,7 +482,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   x=$(failexcerpt "$(tail -n "+$((start + 1))" "$wt.log" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r')" \
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
-    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land. A landing that changes a failed test file or a linked file clears a blocked card's hold" \
+    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try, and no fix card for a failed file can be running. A batch also waits for its fix cards to close or land. A landing that changes a failed test file or a linked file clears a blocked card's hold" \
     --arg owed "$owed" '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
       + (if $owed != "" then {batchChecks:true} else {} end)
       + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")"

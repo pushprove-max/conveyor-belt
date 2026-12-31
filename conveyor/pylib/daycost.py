@@ -155,6 +155,7 @@ def host_ledgers_cost(st, start, end, prices, dash):
     unpriced = 0
     upper = end - 1e-3
     with summaries.PRICE_LOCK:
+        dash._pricing._reset_builtins()  # another call of this process can have left its own pack's prices
         dash.use_prices(prices if isinstance(prices, dict) else {})
         for cli in FOREMAN_LEDGERS:
             unpriced += _add_ledger_row(parts, "Foreman", dash.ledger_cost([st], f"foreman/{cli}-spend.jsonl", start, upper))

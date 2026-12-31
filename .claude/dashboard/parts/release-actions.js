@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// GitHub Actions release suite rendering for panels/release.js (step 2 running and failed states).
+// GitHub Actions release suite rendering for panels/release.js (step 2 running and failed states), and the step
+// Deployment test.
 // Loaded before panels/release.js (panels/index.js).
 (() => {
   'use strict';
@@ -98,6 +99,89 @@
     return { line, extra: [count, bar, ul, tools].filter(Boolean) };
   }
 
+  // The deployment test of a release run (run.deploy, lib/reldeploy.sh) as data; null when the run has none. One that
+  // still says running on a run that ended was left by a killed release: its result is not known.
+  const DEPLOY_SAID = { failed: 'Failed', cancelled: 'Cancelled', 'timed out': 'Timed out', unverified: 'Not verified' };
+  const fileOf = (path) => String(path || '').split('/').pop();
+  function deployOf(run) {
+    const d = run && run.deploy;
+    if (!d || typeof d !== 'object') return null;
+    const running = d.status === 'running' && run.ended === null;
+    const label = DEPLOY_SAID[d.status] || 'Not known';
+    const started = num(d.startedAt) ? d.startedAt * 1000 : NaN, of = int0(d.of), done = int0(d.done);
+    return {
+      status: d.status, running, label, workflow: fileOf(d.workflow), sha: sha7(d.sha), release: String(d.conveyorRun || ''), runId: String(d.runId || ''), url: d.url,
+      started, secs: Math.max(0, (Date.parse(d.ended) - started) / 1000), of, done, job: String(d.job || ''), step: String(d.step || ''),
+    };
+  }
+  // The step Deployment test as data: its state and label (release.js STATUS), what it says when no run of the test is
+  // recorded, and block: why Release waits, '' when the test does not hold it. d: deployOf(); why: the reasons of the
+  // ended run about the test; moved: main moved since the run; skipped: a release made without tests; workflow: the one
+  // chosen now; released: the version is out. fix: File a fix card is offered; retry: Run it again is, which
+  // `release-run deploy again` refuses with no workflow chosen, and Release then waits for it. With none chosen, a test
+  // that did not pass blocks nothing: the next release runs no deployment test.
+  function deployState(d, { why, moved, skipped, workflow, released }) {
+    if (d && d.running) return { state: 'now', label: '', none: '', block: 'the deployment test is running' };
+    if (d && d.status === 'passed') {
+      return moved ? { state: 'todo', label: '', none: '', block: '' } : { state: 'done', label: 'Passed', none: '', block: '' };
+    }
+    if (d || why.length) {
+      const said = d ? { failed: 'failed', cancelled: 'was cancelled', 'timed out': 'timed out' }[d.status] || 'has no result that counts' : 'did not start';
+      const fix = !!d && Object.hasOwn(DEPLOY_SAID, d.status) && !released, retry = fix && !!workflow;
+      return { state: 'failed', label: d ? d.label : '', none: 'did not start', fix, retry,
+        block: workflow ? `the deployment test ${said}${d && d.sha ? ` on ${d.sha}` : ''}${retry ? '' : '. The next release runs it again'}` : '' };
+    }
+    return { state: 'todo', label: '', none: skipped ? 'not run' : 'runs after the suite', block: '' };
+  }
+  // Its drawn parts, as the approved mockup has them: the line, then the jobs with a bar, where it failed, the reasons,
+  // and the buttons. stop: the panel's Stop while the test runs, else null; acts: deployActs().
+  function deployParts(h, ctx, d, workflow, st, reasons, stop, acts) {
+    const line = ctx.text.fill(h('span'), `${d ? d.workflow : fileOf(workflow) || 'The workflow'} · ${d ? `${d.running ? 'running on ' : ''}${d.sha}` : st.none}`);
+    line.dataset.figure = 'deploy';
+    if (!d) return { line, extra: [reasons] };
+    if (d.running && num(d.started)) line.append(' · ', ctx.since(new Date(d.started).toISOString(), ' so far'));
+    else if (num(d.secs)) line.append(` · ${ctx.dur(d.secs)}`);
+    if (d.runId) line.append(` · run ${d.runId}`);
+    const count = d.of ? h('strong', 'num', `${d.done} of ${d.of} jobs`) : null;
+    const bar = d.running && d.of ? progressBar(h, (d.done / d.of) * 100, 'var(--accent)') : null;
+    const at = d.job ? h(d.running ? 'p' : 'ul', d.running ? 'row-meta' : 'release-reasons') : null;
+    if (at) {
+      const said = d.running ? ` runs${d.step ? ` "${d.step}"` : ''}` : ` ${d.status === 'failed' ? 'failed' : 'stopped'}${d.step ? ` at "${d.step}"` : ''}`;
+      const box = d.running ? at : h('li');
+      box.append(h('code', 'why-code', d.job), said);
+      if (box !== at) at.append(box);
+    }
+    const tools = h('div', 'release-tools'), gh = openLink(h, d.url);
+    tools.append(...acts);
+    if (gh) tools.append(gh);
+    if (stop) tools.append(stop);
+    // A failed job with its step says all that the reason of the refusal says.
+    return { line, extra: [count, bar, at, d.status === 'failed' && at ? null : reasons, tools.childElementCount ? tools : null] };
+  }
+
+  // The buttons of a test that did not pass (st: deployState()), each on a second click. v: {repo, version, release: the
+  // release run of the test shown, so a page drawn before a retry files no card for the retry's failure, closing: the
+  // ended run still holds the release lock, which refuses another run}.
+  function deployActs(h, ctx, st, v, send) {
+    const button = (act, cls, label, title, ask, args, said) => {
+      const b = h('button', cls, label);
+      b.type = 'button'; b.dataset.act = act; b.dataset.focus = `release:${v.repo}:${act}`; b.title = title;
+      return ctx.twice(b, 'spend', ask, () => send(ctx, v.repo, args, said, { btn: b, focus: b.dataset.focus }));
+    };
+    const out = [];
+    if (st.fix) {
+      out.push(button('deploy-fixcard', 'btn btn-primary', 'File a fix card', 'File a release fix card with the GitHub run and the failure. The test does not run again by itself.',
+        'Click again to file a fix card', ['fixcards', v.version, 'deploy', v.release], `The deployment test of ${v.version} has a fix card.`));
+    }
+    if (st.retry) {
+      const again = button('deploy-again', 'btn btn-quiet', 'Run it again', 'Run the release again with one new deployment test on GitHub. If main has moved, the full test suite runs first.',
+        `Click again to run the deployment test. Release ${v.version} goes out if it passes`, ['deploy', 'again', v.version], `Release ${v.version} started again.`);
+      again.disabled = v.closing;
+      out.push(again);
+    }
+    return out;
+  }
+
   function startFb(ctx, repo, args, opts, onRetry) {
     const af = window.ACT_FEEDBACK;
     if (!af) return null;
@@ -114,5 +198,5 @@
     return handle ? { handle, done } : null;
   }
 
-  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, sha7, startFb }));
+  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, deployOf, deployState, deployParts, deployActs, sha7, startFb }));
 })();

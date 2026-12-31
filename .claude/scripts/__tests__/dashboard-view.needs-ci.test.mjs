@@ -80,6 +80,21 @@ test('Needs You omits remote check warning when checks are green, off, unconfigu
   }
 });
 
+// Bug caught: the row of a check still red after two landed fixes gave the address of its run as plain text, not a link.
+test('Needs You links the run of a check that stayed red after its fix cards', () => {
+  const d = full();
+  d.panels.needs.data.entries = {
+    ...d.panels.needs.data.entries,
+    remoteCi: [{ repo: 'sample', check: 'ci-gate', title: 'Remote check ci-gate is still red after 2 landed fixes', reason: `No third fix card was filed. Failed run: ${RUN_URL}`, url: RUN_URL, sha: SHA, card: 'c1', since: '2026-12-30T10:00:00Z', landedInRow: 2 }],
+  };
+  d.panels.needs.data.kinds = [...(d.panels.needs.data.kinds || []).filter((k) => k.kind !== 'remoteCi'), { kind: 'remoteCi', title: 'Remote checks failing' }];
+  const w = v2({ query: '?tab=overview', open: ['needs'] });
+  deliver(w, d);
+  const reason = w.document.querySelector('[data-group="remoteCi"] li .reason');
+  assert.equal(reason?.textContent, `No third fix card was filed. Failed run: ${RUN_URL}`);
+  assert.equal(reason.querySelector('a')?.getAttribute('href'), RUN_URL, reason.outerHTML);
+});
+
 // Bug caught: after the 60s feed refresh runs with a new snapshot, Push & Checks, Release, or Needs You kept stale remote check state.
 test('60s refresh redraws Push & Checks, Release, and Needs You with updated remote check state', () => {
   const mkSnap = (state, url, runName) => {

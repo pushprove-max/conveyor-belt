@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh plugin-issue <owner/name | -> < <text>`: the path check of an issue to file in <owner/name> (- for the
 # repository of this project's remote), as gh_write() runs it (pluginissue(), lib/issueform.sh): exit 1, saying why,
-# when the text names a file of the plugin that this project's checkout does not have.
+# when the text names a file of the plugin, by a path with a folder in it, that this project's checkout does not have.
 # `conveyor.sh plugin-issue --judge < <text>`: the Judge seat's answer to whether the issue on stdin (its title and
 # body) is about Conveyor itself, for the Foreman's filing in a host project (judge(), pylib/foreman/plugin_issue.py,
 # which reads the answer): pluginjudge(), lib/issueform.sh. Sourced by conveyor.sh.

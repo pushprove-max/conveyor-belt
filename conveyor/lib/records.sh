@@ -109,7 +109,7 @@ PYMOD='import sys
 if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
 # The daemon's answer (stdb_rpc -m <module> <sock> <folder> [args], pylib/daemon.py) for stdb(), pyview(), ctlrun()
-# (lib/control.sh), claimpy() (lib/claim.sh) and snappy() (commands/snapshot.sh). If no daemon listens on <sock> or
+# (lib/control.sh), claimpy() (lib/claim.sh), stepswork() (lib/spend.sh) and snappy() (commands/snapshot.sh). If no daemon listens on <sock> or
 # its user cannot be verified as ours, stdb_rpc returns 69 having sent nothing and read no stdin, and
 # the caller's own command (its <n> words: a python3 of its own) runs on <folder> and the args, as with no socket named
 # (views, fastfit and fences take no folder; claimstate takes <cmd> before <folder>). So the call still answers while
@@ -147,7 +147,7 @@ stdb() {
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
-    case $2 in lines|issue|tail) t=${3:-} ;; failedtests|pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard|splitparts|landedrefs) t='' ;; *) t=cards ;; esac
+    case $2 in lines|issue|tail) t=${3:-} ;; failedtests|pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard|splitparts|usdsplits|issue0picked|landedrefs) t='' ;; *) t=cards ;; esac
     for t in $t; do
       [[ $t =~ ^(cards|retried|declined|samples|limit)$ ]] || { k=''; break; }
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'

@@ -175,10 +175,11 @@ planspecsettle() {
 
 # <id> <name> <validated tmp file> <meta json>: store spec bytes, for plan spec and plan artifact, on an idle plan that has
 # not started filing. Only spec.md, which read-spec reads, has metadata in the record. The caller holds the plan's lock.
-# Byte-identical content leaves planRev, batchFresh and review status untouched; spec.md changed by hand since it was stored
-# counts as a change. The new bytes are staged first and renamed into place last. So a write that fails before the record is
-# saved changes nothing. One that fails after it leaves the old bytes, which planspecsettle() gives their metadata again, and
-# the draft stale (batchStale, in the same write), and the same command again finishes the update.
+# Byte-identical content leaves batchFresh and review status untouched, and planRev too, unless a new source is given with it:
+# that replaces the name and source in the record, one planRev more. spec.md changed by hand since it was stored counts as a change. The new bytes are staged first and
+# renamed into place last. So a write that fails before the record is saved changes nothing. One that fails after it leaves
+# the old bytes, which planspecsettle() gives their metadata again, and the draft stale (batchStale, in the same write), and
+# the same command again finishes the update.
 planspecstore() {
   local id=$1 name=$2 tmp=$3 meta=$4 d=$PLANS/$1 f t rev sha bytes filt='.batchStale = true' saved old=''
   f=$d/artifacts/spec/$name
@@ -195,6 +196,15 @@ planspecstore() {
     filt+=' | .specWas = .spec | .spec = ($m + {sha256: $sha, bytes: $bytes, updatedAt: $now})'
   else saved=$sha; fi
   if [ "$old" = "$sha" ] && [ "$saved" = "$sha" ]; then
+    # Bug: the same text sent with a source was "unchanged" and its source was lost, so a later sync had no file to read.
+    # Bug: a new source kept planRev, so an update based on the plan as it was before replaced that source with no refusal.
+    if [ "$name" = spec.md ] && jq -e --argjson m "$meta" '($m | has("sourcePath") or has("sourceSessionId"))
+      and $m != (.spec | del(.sha256, .bytes, .updatedAt))' "$d/plan.json" > /dev/null; then
+      plansave "$id" '.spec = ($m + (.spec | {sha256, bytes, updatedAt}))' --argjson m "$meta" \
+        || { plandie "the source of the spec of plan $id could not be saved; nothing changed" 1; return; }
+      echo "Spec source updated · rev $((rev + 1))"
+      return 0
+    fi
     echo "Spec unchanged · rev $rev"
     return 0
   fi

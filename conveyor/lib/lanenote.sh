@@ -15,7 +15,7 @@
 _LANENOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$_LANENOTE_DIR/hostlocal.sh" || return 1
 lanenote_remote_match() { # <host file> <main checkout>
-  local host=$1 main=$2 target r u out match_i='' match_m='' n
+  local host=$1 main=$2 target r u cmd out match_i='' match_m='' n
   local -a recs=()
   local -A by_idx=()
   target=$(host_ssh_target "$host" 2>/dev/null) || return 3
@@ -28,14 +28,13 @@ lanenote_remote_match() { # <host file> <main checkout>
   for ((n = 0; n < ${#recs[@]}; n += 2)); do
     by_idx[${recs[n]}]=${recs[n+1]}
   done
-  out=$(for ((n = 0; n < ${#recs[@]}; n += 2)); do printf '%s\n%s\n' "${recs[n]}" "${recs[n+1]}"; done \
-    | timeout -k 2 10 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$target" \
-        'sh -c '\''while IFS= read -r i && IFS= read -r m; do
-          r=$(jq -r ".remote // \"origin\" | strings" "$m/.conveyor/project.json" 2>/dev/null)
-          case $r in "" | -* | *[[:cntrl:]]*) r=origin ;; esac
-          u=$(git -C "$m" remote get-url -- "$r" 2>/dev/null) || continue
-          printf "%s\t%s\n" "$i" "$u"
-        done'\''' 2>/dev/null) || return 3
+  cmd=$(python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib import local_checkout
+print(local_checkout.remote_urls_command(zip(sys.argv[2::2], sys.argv[3::2])))
+' "$_HOSTLOCAL_ENGINE" "${recs[@]}") || return 3
+  out=$(timeout -k 2 10 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$target" "$cmd" </dev/null 2>/dev/null) || return 3
   match_i=$(host_match_remote "$u" <<<"$out") || return 3
   [ -n "${by_idx[$match_i]+x}" ] || return 3
   match_m=${by_idx[$match_i]}
@@ -64,7 +63,7 @@ lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder>
     [ -n "$i" ] || exit 3
     if [ -n "$choice" ]; then
       jq --argjson i "$i" --arg k "$key" --arg w "$lane" --argjson c "$choice" \
-        '.records[$i].lanes[$k] = ((.records[$i].lanes[$k] // {}) + {worktree: $w} + $c | if .effort == null then del(.effort) else . end)' \
+        '.records[$i].lanes[$k] = ((.records[$i].lanes[$k] // {}) + {worktree: $w} + $c | if .model == null then del(.model) else . end | if .effort == null then del(.effort) else . end)' \
         "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"
     else
       jq --argjson i "$i" --arg k "$key" --arg w "$lane" '.records[$i].lanes[$k].worktree = $w' "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"

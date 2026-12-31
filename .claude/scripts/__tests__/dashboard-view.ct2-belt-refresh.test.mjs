@@ -446,6 +446,28 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   assert.match(row.textContent, /Merged/);
 });
 
+// Bugs it catches (#4788): a waiting, running or failed push took the pull request and its link off the row, or drew it
+// in the facts list, which does not look like Starts.
+test('Live Floor links the pull request to merge in the last row before the folds', () => {
+  const d = two(), part = d.panels.belt, url = 'https://example.com/pull/4701';
+  const push = { repo: 'sample', unpushed: [{ card: 'c1', since: iso(T0) }], control: {},
+    packLandAs: 'pr', packPrMerge: 'idle', landingPr: { number: 4701, cards: 58, url } };
+  part.data.pushes = [push];
+  const w = live({ query: '?tab=overview', open: ['belt'] }, d);
+  const cards = [{ card: 'c1' }], states = [{}, { pushing: { stage: 'hook', started: iso(T0), cards } },
+    { pushing: null, pushError: { kind: 'check', time: iso(T0), cards } }];
+  for (const [i, state] of states.entries()) {
+    Object.assign(push, state);
+    w.sources[0].emit('panel', { id: 'belt', rev: 2 + i, part, updatedAt: d.updatedAt });
+    const card = shown(w, 'belt').querySelector('.pb-card'), last = card.querySelector('details').previousElementSibling;
+    const measures = [...card.querySelectorAll('.row-meta > .fact-measure')];
+    assert.deepEqual(measures.map(el => el.firstElementChild.textContent), i ? ['To merge'] : ['Starts', 'To merge']);
+    assert.equal(last, measures.at(-1).parentElement);
+    assert.equal(last.querySelector('.fact-value').textContent, '#4701, 58 cards · Idle');
+    assert.equal(last.querySelector('a').href, url);
+  }
+});
+
 test('Live Floor Next push must follow timezone and clock changes instead of keeping Pulse UTC', () => {
   const d = full(), w = v2({ query: '?tab=live&view=active' });
   d.panels.belt.data.pushes = [{

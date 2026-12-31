@@ -76,7 +76,7 @@ t_helpheals() {
 t_helpcommand() {
   local HP_NOGIT HP_HOME HP_DATA HP_CFG HP_OUT HP_ERR HP_RC want setup_out
   hp_iso
-  want='usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] | retry <issue | card id> --land | retry <issue> --usd <dollars>'
+  want='usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] [--notes - [--patch <sha>]] | retry <issue | card id> --land | retry <issue> --usd <dollars>'
   hp_run_src help retry
   [ "$HP_RC" = 0 ] && [ -z "$HP_ERR" ] && grep -qxF -- "$want" <<<"$HP_OUT" && grep -qF 'docs/commands.md' <<<"$HP_OUT" \
     || fail "help retry output wrong: rc=$HP_RC err=$HP_ERR out=$HP_OUT"
@@ -219,7 +219,7 @@ t_helpproject() {
     'usage: conveyor.sh project inspect <folder | address> --json' \
     'usage: conveyor.sh project options --json' \
     'usage: conveyor.sh project add <folder | address> --answers <file> [--token-stdin]' \
-    'usage: conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]' \
+    'usage: conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--about <text>] [--public] [--token-stdin]' \
     'usage: conveyor.sh project status <job id> --json' \
     'usage: conveyor.sh project retry <job id> [--token-stdin]'; do
     grep -qxF -- "$project_line" <<<"$HP_OUT" \

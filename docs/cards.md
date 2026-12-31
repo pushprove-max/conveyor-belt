@@ -1896,8 +1896,11 @@ An empty project starts with `test.command` set to `""`. A card that changes onl
 `.conveyor/` or files such as `.gitignore` and a license can land without tests. Its Test step says that no test
 ran because the project has no tests yet.
 
-The first card that adds product code also adds a test. It sets `test.command`, `test.fileCommand` and
-`productPaths` in `.conveyor/project.json`. It sets `tests.patterns` if the default patterns miss the test.
+The first card that adds product code also adds a test. It sets `test.command`, `productPaths` and `test.full`, the full
+test command, in `.conveyor/project.json`. It sets `test.fileCommand` only when Conveyor has no runner for the test file
+([Which tests a card runs](configuration.md#which-tests-a-card-runs)). If it is missing then, the reason names the file.
+It sets `tests.patterns` if the default patterns miss the test. A Rust unit test inside a file under `src/` counts as a
+test of this card and needs no pattern. If the unit tests of its crate run no case, the step fails.
 The Test step reads these settings from the card's worktree, even for a card that adds only tests and settings.
 It uses them for the card's tests and any hidden tests. The usual rules for skipping tests apply. If the command
 is missing or the test cannot run or fails, Conveyor sends the reason to the builder. After the card lands,
@@ -2276,7 +2279,12 @@ on the same commit. It still runs files that failed in the last merge attempt.
 After all searches finish, Conveyor files one main-fix card that names the failed tests and the landings
 it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
 If the search stops early, the next push tests the files again.
-After it files the card, Conveyor holds the push until main changes. With Push after a combined test run on,
+Before Conveyor starts a fix card for a failed push, it checks main again. It makes no new card for a test file that
+a later commit changed, or that a fix card landed for after the failed commit. The next push runs that file again.
+While another fix card for the file runs, Conveyor starts no second one. If that card closes or blocks and the file
+is still not repaired, the failure gets its own fix card.
+After it files the card, Conveyor holds the push until main changes. If a fix card for a failed check or test file is
+running then, the push also waits for that card to land, close or block. With Push after a combined test run on,
 the batch also waits while any fix card for a failed check or test file is open. A blocked fix card stops
 holding the batch if a later landing changes a failed test file or a file that the failure record links to it.
 An unrelated landing leaves the hold in place.

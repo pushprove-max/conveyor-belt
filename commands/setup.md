@@ -20,10 +20,17 @@ starts, the option to add and the script it goes in. Setup never changes that sc
 `test.report`. Step 3 commits the reporters with the pack. `docs/configuration.md`, Test progress, tells how to
 take a reporter out.
 
-When `.conveyor/project.json` is not there, or has no `lint` field, ask the user "Which command lints the project, and
-which files does it read?" (a command and its git pathspecs / none) before step 1. With a command, add
-`--lint <command>` and `--lint-files <pathspec>`, once per pathspec, each quoted for the shell, to each run of step 1's
-setup command. Show setup's line for it: setup tries the command and writes it only when the result is `ok` or
+Just before the first run of step 1's setup command, run it once with `--questions --json` added and no `--survey` (it
+writes nothing), and ask the user each of the `--lint`, `--no-tests` and `--rule-files` rows it prints, with the row's
+`text`. Offer the row's `detected` answer first, but do not take it without the user's answer. A row that is not printed is not asked. Add the answers to each run of step 1's
+setup command:
+
+- `--lint <command>`, or `--lint no` for no lint. With a command, step 1's setup command asks for its `--lint-files`.
+- `--no-tests` on a yes, and then no `--product` and no `--test`. On a no, add nothing. Leave it out of a run after
+  setup wrote the pack.
+- `--rule-files yes` or `--rule-files no`.
+
+Show setup's line for the lint command: setup tries the command and writes it only when the result is `ok` or
 `findings: <n>`. For `missing`, `error` or `empty` the line says why it was not written; for `error`, it says the command
 needs a wrapper script. Show setup's lines for the ready lint entries too: the entries and the `lint.policy` it wrote,
 the one line that names the complexity rules, and the line for a language with no ready entry.
@@ -86,11 +93,12 @@ First install the requirements, then sign in, before step 1:
      list the user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
      and whether the rule Run the Test step is on, which setup does not change. After later, doctor in step 2 shows
      the line "No Card Spine is set: see tests spine" one time.
-   - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
+   - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--lint-files`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
      `--research-lane`, `--link`, `--lint-ready`, `--lint-shared`, `--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`,
      `--codex-proxy`, `--claude-key`, `--codex-key`, `--claude-proxy-key`, `--codex-proxy-key`), ask
      the user for exactly those, and nothing else: whose yes a change customers or staff will
-     see needs; the path prefixes of product code; the command that runs a change's tests; "Write these test-file patterns in the pack?" (yes / no), with the patterns and the count
+     see needs; the path prefixes of product code and the command that runs a change's tests, each with the answers
+     that setup found offered first; the git pathspecs of the files the lint command reads; "Write these test-file patterns in the pack?" (yes / no), with the patterns and the count
      of tracked files that setup named; "Set the pack's test.fileCommand to the test command, so a card runs each of
      its test files alone through it?" (yes / no), with the runner that setup named; "Run the whole suite once under coverage to make the test map?" (yes / no), with
      the tool and the time that setup named; "Make a fast lane (your own worktree for changes made by hand)?" (yes / no); "Make a
@@ -110,7 +118,7 @@ First install the requirements, then sign in, before step 1:
      `mkdir -p -m 700 "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/keys"`, write the key as the one line of the file
      `anthropic.key` (or `openai.key`, `claude-proxy.key`, `codex-proxy.key`) in it with the Write tool, then run `chmod 600` on that file. Never put the key
      in a command, and never show it. Then run it again
-     with the answers, each `--product` once per path, `--test-patterns yes` or
+     with the answers, each `--product` once per path, `--lint-files` once per pathspec, `--test-patterns yes` or
      `--test-patterns no`, `--file-command yes` or `--file-command no`, `--test-map yes` or `--test-map no`, `--fast-lane yes` or
      `--fast-lane no`, `--research-lane yes` or `--research-lane no`, `--link yes`, `--link no` or
      `--worktree-setup <command>`, `--lint-ready yes` or `--lint-ready no`, `--lint-shared yes` or `--lint-shared no`,
@@ -151,7 +159,7 @@ First install the requirements, then sign in, before step 1:
    what the project is, its layout, its languages, how and where its tests run (the pack's `test.command` and
    `test.full`), its conventions, and where its deeper docs live. Keep only what a session cannot learn from the code,
    give each rule its reason, use plain statements, and copy no other file's text: name the file instead.
-   `CLAUDE.md` is read by the Foreman and the lanes (card sessions, the builder and the fixer, do not read it: they read
+   `CLAUDE.md` is read by the Foreman and the lanes (card sessions, the builder and the fixer, do not read it unless the pack's `ruleFiles` name it: they read
    the card rules instead, Conveyor's core rules and `.conveyor/card-rules.md` when the project has one); `AGENTS.md` is
    read by the Codex reviewer and names `CLAUDE.md` for the project's content (read it first) rather than repeating it,
    adding only what a reviewer needs beyond it. If you wrote no files, go to step 6. Otherwise, show each file you wrote and ask once

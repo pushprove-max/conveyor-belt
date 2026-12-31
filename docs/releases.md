@@ -240,6 +240,8 @@ in chat. The release suite runs on the machine set by `control suite-machine` (t
      mod on the oldest Claude Code version (step 4). When that check fails, the command stops with the validate
      output and does not run the suite. To release over a failed suite,
      see [A release over a failed suite](#a-release-over-a-failed-suite).
+   - a deployment test is set and it does not pass on the commit
+     ([The deployment test](#the-deployment-test)).
    - the commit has only one of `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. A Claude Code
      plugin has both, and a project that is not a plugin has neither.
 
@@ -441,6 +443,57 @@ failed file runs again alone in one more dispatch, and flaky results and fix car
 posts the commit status itself. `release-run stop`, reaching `testTimeout`, and 6 failed GitHub reads in a row cancel
 the run on GitHub. A coverage map is not made on GitHub Actions; when the pack names one, the output says so.
 
+## The deployment test
+
+When `deployChecksWorkflow` names a workflow ([Commands](commands.md): `control deploy-checks workflow`), `release`
+runs that workflow on GitHub after the suite passes and before it merges or tags anything. When no workflow is set,
+the release starts nothing on GitHub here.
+
+- Conveyor starts the workflow once on the commit to release. The workflow gets the id of the release run as
+  `conveyor_run`.
+- GitHub starts a workflow on a branch. If the branch moved on GitHub during the suite, Conveyor starts nothing and stops
+  the release. Run the release again to test the new commit.
+- Conveyor follows only the run that it started. Runs that a person starts on the same commit do not count.
+- The release waits until the GitHub run ends. The limit is `testTimeout`, the time limit of a test run. At the limit,
+  Conveyor cancels the GitHub run and stops the release.
+- The release goes on only when the run passes. A failure, a cancelled run or the time limit stops it, with nothing
+  tagged. The output names the job and step, when GitHub gives them, and has the link to the run.
+- A passed run that skipped a job or step does not count, because the skipped part can be the deployment. An example is
+  a deploy step with `if: runner.os == 'Windows'` in a job on Linux. A skipped job or step is accepted only when its
+  `if:` asks for `failure()` or `cancelled()`, as a step that reports a failure does. Put a deployment that runs only
+  sometimes in a workflow of its own.
+- Conveyor keeps the pass for the commit. The next release of the same commit uses it and starts no new run. A new
+  commit needs a new run.
+- `release --anyway` goes over a failed suite only. The deployment test must still pass.
+
+The Board's Release panel shows the workflow, the GitHub run with its link, the jobs done and the result in the step
+**Deployment test**, before **Release**. The
+record of the release (`release/run.json` in the cards folder) has the same facts in `deploy`.
+
+### After a failed deployment test
+
+A release that its deployment test stopped waits for you. Conveyor does not run the test again by itself, also not when a
+fix card lands.
+
+- `conveyor.sh release-run deploy again <version>`, or **Run it again** on the Board, runs that release again with one new
+  GitHub run. When the test passes, the release goes out. Without `<version>`, the command takes the last release run.
+- If `main` is still at the tested commit, the test suite does not run again. A release over a failed suite
+  (`release --anyway`) stays one, under the same name. If `main` has moved, for example because a fix landed, the suite
+  runs first on the new commit, then the deployment test. The commits that you named with `--allow-commit` stay allowed
+  in both cases.
+- The command starts nothing when a release run is under way, when the last release run was not stopped by its deployment
+  test, or when `deployChecksWorkflow` names no workflow. If you clear the workflow while the suite of the retry runs, the
+  release stops and tags nothing.
+- `conveyor.sh release-run fixcards <version> deploy`, or **File a fix card** on the Board, files one release fix card.
+  The card has the link of the GitHub run, the workflow, the job, the step and the reason. While that card is open, the
+  command files no second card for the same test. After the card lands, run the test again yourself.
+- To file the card only for one test, add its release run (`deploy.conveyorRun` in the record) to that command. The Board
+  always does this. If the release ran again after that test, the command files no card and says so.
+
+`release-run stop` cancels the GitHub run too. If GitHub does not cancel it, the command says so and exits with 3. The
+release run is stopped all the same. The next release cancels that GitHub run, or goes on with it when the commit is
+the same.
+
 ## Cards during a release
 
 From the start of `release-prep` to the end of `release`, no card lands on `main`, and Conveyor holds the pushes of
@@ -453,6 +506,10 @@ their tests. A card that gets to its land step waits there, and the Board shows 
 branch that you land with `conveyor.sh land-branch` waits in the same way. With Merge PR `idle`, only
 `release-prep` can merge the pull request during the run. On the Board, **Push now** and **Push anyway** push nothing and say that a release run is under way.
 When **Push landed** finds the commit green, Conveyor does not push it, and the result gives the same reason. A run that starts while a card lands or a push runs waits until that card or push is done.
+
+The wait for [the deployment test](#the-deployment-test) is the exception: cards land and pushes run while GitHub
+runs it. If a card lands in that time, `main` has a commit that the test did not check. The release then stops with
+nothing tagged, and says to run it again on the new `main`.
 
 When the run ends, the waiting cards land in their usual order. This is true when the release goes out, and also when
 the run fails, when a check stops it, and when you stop it (`conveyor.sh release-run stop`, or **Stop** on the Board).
@@ -610,7 +667,7 @@ person who decided. Add `--allow-commit <sha>` for each pushed commit whose priv
 [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds) says. It stops, and changes nothing, when there are no notes (the state folder has no
 `release/<version>.md` with text, and `main` on GitHub has no `docs/releases/<version>.md`), or when the tag
 `v<version>` exists. Then it stops the release run of that version, as `release-run stop <version>`
-does, and runs `release` with no suite and no remote CI checks. All the other checks of step 5 apply, and so do the
+does, and runs `release` with no suite, no remote CI checks and no deployment test. All the other checks of step 5 apply, and so do the
 release hold and the pause. `release-run anyway` overrides only a failed local suite, never failed remote CI checks. It writes the notes into the release commit as step 6 does, tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
 also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
 

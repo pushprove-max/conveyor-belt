@@ -139,7 +139,7 @@ def init():
     """What sourcing lib.sh sets: CONVEYOR_MAIN (the launcher's, else this checkout's main, exported), HOSTF, FD (the
     Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names; when
     pylib.local_checkout.is_remote_host() is true, resolved via common_local.local_checkout(), which delegates to
-    pylib.local_checkout.local_checkout() with remote-checkouts.json slug caching; otherwise its main when that folder
+    pylib.local_checkout.local_checkout() with remote-identities.json caching; otherwise its main when that folder
     exists here; else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when the state folder is not named."""
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
@@ -302,11 +302,12 @@ def has_heading(text, title):
 def ledger(repo, main):
     """The checkout whose .claude/metrics/decisions.jsonl is the record's ledger: main when it is a checkout here (it
     has .git: an empty folder at a path of the belt's host is none), else this one when the record is named for its
-    repository (mine matched it by repo_name: the Foreman writes and answers its decisions here); None when neither
-    is: its ledger is not on this machine."""
+    repository or its saved identity is this one's (as mine matches it: the Foreman writes and answers its decisions
+    here); None when neither is: its ledger is not on this machine."""
     if os.path.lexists(os.path.join(main, ".git")):
         return main
-    if repo and repo == repo_name() and os.path.isdir(CONVEYOR_MAIN):
+    from . import common_local
+    if repo and os.path.isdir(CONVEYOR_MAIN) and (repo == repo_name() or repo in common_local.saved_here([(repo, main)])):
         return CONVEYOR_MAIN
     return None
 
@@ -316,21 +317,13 @@ def _real(p):
     return os.path.realpath(p) if p and os.path.isdir(p) and os.access(p, os.X_OK) else p
 
 
-def _remote_record_ok(own, repo):
-    """Whether a remote-SSH host record matched by repo name may stand for this local checkout."""
-    if not (host_ssh() and repo and own["repo"] == repo and not os.path.lexists(os.path.join(own["main"], ".git"))):
-        return False
-    local = repo_slug(CONVEYOR_MAIN)
-    remote = host_slug(own["main"]) if local else None
-    return not (local and remote and local != remote)
-
-
 def mine(quiet=False, own_only=False, *, require_record=False):
     """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; with own_only, this
     checkout's own record alone, never its group (lib.sh mine own). None, with the reason on stderr, when the records
     or foreman.groups are not understood. With require_record, launch requires a host record for this exact checkout,
-    or on a remote-SSH setup, the record matching its repository whose main is not a local checkout here and does not
-    disagree on remote slug."""
+    or on a remote-SSH setup, the record matching its repository, by name or by the git identity saved for the record,
+    whose main is not a local checkout here and does not disagree on that identity."""
+    from . import common_local
     recs = records(quiet, require_record=require_record)
     if recs is None:
         return None
@@ -352,9 +345,13 @@ def mine(quiet=False, own_only=False, *, require_record=False):
             print(f"the Foreman's records in {HOSTF} are not understood (foreman.groups must name each project once at most)",
                   file=sys.stderr)
         return None
-    own = next((r for r in rs if r["main"] == CONVEYOR_MAIN or r["real"] == real), None) \
-        or next((r for r in rs if n and r["repo"] == n), None)
-    if require_record and (own is None or (own["real"] != real and not _remote_record_ok(own, n))):
+    own = next((r for r in rs if r["main"] == CONVEYOR_MAIN or r["real"] == real), None)
+    if own is None:
+        # A saved identity names the Git host and the owner too, so it goes before the name alone.
+        saved = common_local.saved_here(recs)
+        own = min((r for r in rs if r["repo"] in saved), key=lambda r: r["repo"] != n, default=None) \
+            or next((r for r in rs if n and r["repo"] == n), None)
+    if require_record and (own is None or (own["real"] != real and not common_local.remote_record_ok(own))):
         return []
     if own is None:
         return [(CONVEYOR_MAIN.split("/")[-1], CONVEYOR_MAIN)]
@@ -812,8 +809,7 @@ def host_slug(main):
     t = host_ssh()
     if not t:
         return None
-    c = (f"cd {shlex.quote(main)} || exit 1; r=$(jq -r {shlex.quote('.remote // \"origin\" | strings')} "
-         '.conveyor/project.json 2>/dev/null); git remote get-url -- "${r:-origin}"')
+    c = _local_checkout.remote_url_command(main)
     rc, u = _limited(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, c], 10)
     return slug_of(u.rstrip("\n")) if rc == 0 else None
 

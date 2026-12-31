@@ -402,6 +402,33 @@ class ProjectUnitTests(unittest.TestCase):
                     ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", bad_ans]
                 )
 
+    def test_validate_create_about(self):
+        # Bug caught: _validate-create changed the --about text, dropped it in silence for a template, or accepted text
+        # that the job or the tracker cannot take once the project exists.
+        with tempfile.TemporaryDirectory() as tmp:
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({}, fh)
+
+            def about(*args, starter="empty"):
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    project._cmd_validate_create([
+                        "--name", "demo", "--folder", os.path.join(tmp, "app"), "--starter", starter,
+                        "--home", "local", "--answers", ans, *args,
+                    ])
+                return json.loads(out.getvalue())["about"]
+
+            text = " --about $(x) `y`\r\n\t\"é\"\n"
+            self.assertEqual(about("--about", text), text)
+            self.assertEqual(about(), "")
+            self.assertEqual(about("--about", " \n"), "")
+            self.assertEqual(len(about("--about", "x" * 10000)), 10000)
+            for bad, why in (("x" * 10001, "10001 characters"), ("a\x1bb", "control"), ("a\rb", "control"), ("a\udcff", "UTF-8")):
+                with self.subTest(bad=bad[:5]), self.assertRaisesRegex(project._UsageError, why):
+                    about("--about", bad)
+            with self.assertRaisesRegex(project._UsageError, "--starter empty"):
+                about("--about", "an app", starter="https://github.com/example/template.git")
+
     def test_validate_create_main_module_usage_error(self):
         # Bug caught: projectcreate.py imported a second copy of pylib.project when run as __main__, so main() missed
         # _UsageError from both projectcreate.py and delegated project.py helpers and printed a traceback with exit 1.

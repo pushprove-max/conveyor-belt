@@ -68,18 +68,23 @@ case "$1 $2" in
     ! grep -qixF -- "$n" "$G/labels" && echo "$n" >> "$G/labels" && echo "$n" >> "$G/created" ;;
   "auth status") [ ! -e "$G/out" ] ;;
   "release list") cat "$G/releases" ;;
-  "issue list") # $G/issues: the repo's issues, a JSON list of {number, state} (none: no issues); --state all: the newest
+  "issue list") # $G/issues: the repo's issues, a JSON list of {number, state} (none: no issues); --state all: the newest, or
+    # each as it stands when the call asks for the author
     i=$(cat "$G/issues" 2>/dev/null || echo '[]')
     if [[ " $* " == *" --state all --limit 1 "* ]]; then jq -c 'sort_by(-.number) | .[:1] | map({number})' <<<"$i"
-    elif [[ " $* " == *" --state open "* ]]; then jq -c 'map(select(.state == "open") | {number})' <<<"$i"; else exit 1; fi ;;
+    elif [[ " $* " == *" --state open "* ]]; then jq -c 'map(select(.state == "open") | {number})' <<<"$i"
+    elif [[ " $* " == *" --state all "*" --json number,body,url,author "* ]]; then echo "$i"; else exit 1; fi ;;
   "api graphql") # who opened each open issue of $G/issues (openissues() asks it after the list, as `control release` reads
     # them): OWNER for each; any other question fails, as before
     [[ $* == *'authorAssociation author { login }'* ]] || exit 1
     jq -c '{data: {repository: {nameWithOwner: "example/sample", issues: {pageInfo: {hasNextPage: false, endCursor: null},
       nodes: map(select(.state == "open") | {number, authorAssociation: "OWNER", author: {login: "o"}, editor: null, parent: null, subIssues: {nodes: []}})}}}}' \
       <<<"$(cat "$G/issues" 2>/dev/null || echo '[]')" ;;
-  "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101
-    printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" && echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;
+  "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101;
+    # with $G/create-lost, the issue is filed but the answer does not arrive
+    printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" || exit 1
+    [ ! -e "$G/create-lost" ] || { echo "HTTP 504: Gateway Timeout" >&2; exit 1; }
+    echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;
   "repo view") # the repository's visibility (privmode()): $G/visibility, else PUBLIC; any other question fails, as before
     [[ $* == *' --json visibility'* ]] && echo "{\"visibility\": \"$(cat "$G/visibility" 2>/dev/null || echo PUBLIC)\"}" ;;
   *) exit 1 ;;
@@ -104,6 +109,10 @@ EOF
   # Board's check (hostclis), and can take its whole 20 s timeout to answer.
   # stub: setup's host opencode, in $G and not $STUB, that lists no models
   printf '#!/bin/sh\nexit 1\n' > "$G/opencode"
+  # stub: `t`, the test command the setups here give the sample, which doctor looks for on the PATH
+  printf '#!/bin/sh\n' > "$G/t"
+  # stub: ssh, which doctor asks a build machine with: no machine answers, so no case reaches the network
+  printf '#!/bin/sh\nexit 255\n' > "$G/ssh"
   # Keep setup's conveyor-term service install hermetic: never touch the host's systemd or launchd.
   printf '#!/bin/sh\necho "systemctl $*" >> "$G/svc"\ncase "$*" in *"is-active"*) exit 1;; esac\n' > "$G/systemctl"
   printf '#!/bin/sh\necho "launchctl $*" >> "$G/svc"\ncase "$*" in "print "*) exit 1;; esac\n' > "$G/launchctl"
@@ -118,7 +127,7 @@ esac
 [ "${4:-}" != display-message ] || { echo 4242; exit 0; }
 exit 0
 EOF
-  chmod +x "$G/gh" "$G/claude" "$G/codex" "$G/opencode" "$G/systemctl" "$G/launchctl" "$G/tmux" || return 1
+  chmod +x "$G/gh" "$G/claude" "$G/codex" "$G/opencode" "$G/systemctl" "$G/launchctl" "$G/tmux" "$G/t" "$G/ssh" || return 1
   # The Board's virtualenv, already made: its python3 records each pip call in $G/pip and, as pip with
   # --require-hashes does, fails unless the file it is given pins each package the Board imports, with a hash; it
   # fails to import the package $G/nopkg names. Bug: the file did not pin ast-grep-cli, so setup installed no ast-grep

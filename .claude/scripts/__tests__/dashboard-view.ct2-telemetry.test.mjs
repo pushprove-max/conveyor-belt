@@ -202,7 +202,7 @@ test('a failed refresh of a fresh login cannot add a Health warning or hide a st
   assert.doesNotMatch(p.textContent, /main: Not read/);
 });
 
-test('the shared Health panel does not keep the previous Telemetry heading when switching views', () => {
+test('the shared Health panel does not keep the previous System heading when switching views', () => {
   const w = v2({ query: '?tab=overview&view=health' });
   deliver(w, full());
   const heading = () => panel(w, 'health').querySelector('.panel-title').textContent;
@@ -371,9 +371,9 @@ test('Health redraws the weekly guard mark when a machine panel event changes th
   assert.deepEqual(ticks(), ['90%']);
 });
 
-// Bug it catches (#4580): the Telemetry badge showed red for warning-only checks and said "faults", and failed to
+// Bug it catches (#4580): the System badge showed red for warning-only checks and said "faults", and failed to
 // update aria-label when the fault/warning split changed at the same total count.
-test('Telemetry badge is amber for warnings only, red with a fault, hidden with none, and updates spoken counts', () => {
+test('System badge is amber for warnings only, red with a fault, hidden with none, and updates spoken counts', () => {
   const w = telemetryPage('health'), d = full();
   deliver(w, d);
   const btn = w.document.querySelector('#nav-telemetry'), badge = btn.querySelector('.nav-badge');
@@ -387,7 +387,7 @@ test('Telemetry badge is amber for warnings only, red with a fault, hidden with 
   assert.equal(badge.textContent, '2');
   assert.ok(badge.classList.contains('warn'));
   assert.ok(!badge.classList.contains('bad'));
-  assert.equal(btn.getAttribute('aria-label'), 'Telemetry: 2 Health warnings');
+  assert.equal(btn.getAttribute('aria-label'), 'System: 2 Health warnings');
   // 1 fault, 1 warning: host unreachable and low disk.
   const mixed = structuredClone(d);
   mixed.panels.health.data.host.reachable = false;
@@ -396,7 +396,7 @@ test('Telemetry badge is amber for warnings only, red with a fault, hidden with 
   assert.equal(badge.textContent, '2');
   assert.ok(badge.classList.contains('bad'));
   assert.ok(!badge.classList.contains('warn'));
-  assert.equal(btn.getAttribute('aria-label'), 'Telemetry: 1 Health fault, 1 warning');
+  assert.equal(btn.getAttribute('aria-label'), 'System: 1 Health fault, 1 warning');
   // 2 faults, 0 warnings (same total and tone): aria-label still updates.
   const twoFaults = structuredClone(d);
   twoFaults.panels.health.data.host.reachable = false;
@@ -405,7 +405,7 @@ test('Telemetry badge is amber for warnings only, red with a fault, hidden with 
   next(w, twoFaults);
   assert.equal(badge.textContent, '2');
   assert.ok(badge.classList.contains('bad'));
-  assert.equal(btn.getAttribute('aria-label'), 'Telemetry: 2 Health faults');
+  assert.equal(btn.getAttribute('aria-label'), 'System: 2 Health faults');
   // Clear all warnings and faults.
   next(w, d);
   assert.equal(badge.hidden, true);

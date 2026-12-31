@@ -79,10 +79,12 @@ urgent() {
 # of that commit (redpick(): REDONLY) in one slot beyond it (issue 612): with every slot held by cards that wait for that fix, nothing would move. One at a time, but for one that ends such a wait; its slot ends with it. The machine's cap applies.
 # Below the cap, the loop's picks take that commit's card too (REDONLY, turnpick()), not the oldest entry's: a free slot given to a fix that ends no wait left the one that does to wait for a slot (self-heals entry hec2744eafce5).
 redfix() { # <the loop's own cards in progress, card ids one a line>
-  local lv
+  local lv reds held
   [ -z "${ONLY:-}" ] && [ -s "$MAINRED" ] || return 0
+  held=$(redprune) || return 1 # else it names a commit redpick() starts no card for
+  reds=$(jq -c --argjson h "$held" '.reds |= map(select(.sha | IN($h[]) | not))' "$MAINRED") || return 1
   lv=$(live) || return 1
-  recordask redfix "$1" <<<"[$(<"$MAINRED"),$lv]"
+  recordask redfix "$1" <<<"[$reds,$lv]"
 }
 . "$HERE/lib/speedretry.sh" || return 1 # speedretry(): retries cards blocked by an older speed check at loop start
 # The cards with an open record whose process is gone, at the loop's start and at each look: the machine or the loop

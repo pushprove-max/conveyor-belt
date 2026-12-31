@@ -297,8 +297,8 @@ issuedata() {
 }
 # pluginissue <owner/name | -> <text file>: the path check of an issue gh_write() files (pylib/foreman/plugin_issue.py,
 # the one check the Foreman's filings run too). In a project that runs Conveyor and is not the plugin's repository, an
-# issue whose text (the write's every argument and body file, in <text file>) names a tracked file of the plugin that
-# MAIN's checkout does not have is about Conveyor itself: refused, said with the path on stderr and on the engine's own
+# issue whose text (the write's every argument and body file, in <text file>) names a tracked file of the plugin, by a
+# path with a folder in it, that MAIN's checkout does not have is about Conveyor itself: refused, said with the path on stderr and on the engine's own
 # stderr (LOGFD, its log), and returns 1. <owner/name> is the write's --repo, - for the repository of MAIN's remote; in
 # the plugin's own repository nothing is refused. The plugin's files and its plugin.json are read from the engine
 # install HERE is in (an install or a checkout, a git checkout of its own), not from the Python it runs: a card's copy

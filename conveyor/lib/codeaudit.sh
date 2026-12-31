@@ -190,10 +190,63 @@ FOR: <pairId>
 END CARD"
 }
 
+ca_perfspec() {
+  CA_SUB=perf
+  CA_STORE=$CA_SUB/findings.json
+  CA_LOCK=$CA_SUB/findings.lock
+  # perfaudit.py checks the form of each pair ID before the store keeps it. The commands look an ID up in the store.
+  CA_PAIRRX='^[^[:space:]]+$'
+  CA_CARDCHECK=true
+  CA_TOOL=perfaudit.py # closure: load
+  CA_LABEL='Performance'
+  CA_TOPIC='Performance finding'
+  CA_PRIORITY='{"Repeated work":2,"Startup work":2,"Large input":3}'
+  CA_SIDES='["site","context"]' CA_SIDE_LABELS='{"site":"Costly site","context":"Loop or caller"}' CA_FORCE_HELD=false
+  CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
+  CA_PROMPT="Judge bounded but wasteful execution at the pinned commit. Read only. Never edit files, file issues or change state.
+Ignore handled pairIds. A real finding has a costly operation, an input that makes it grow and no protection. If one of them is missing, give one line with an allowlisted code:
+SKIP: <pairId> | <BOUNDED | BATCHED | INDEXED | PREFILTERED | INCREMENTAL | REQUIRED_ORDER | REQUIRED_FRESHNESS | REQUIRED_ISOLATION | COLD_PATH | SMALL_INPUT | NO_SAFE_FIX | WRONG_OWNER | INSUFFICIENT_PROOF | DUPLICATE> | <one-line reason>
+
+For each real finding quote every line of the listed SITE location, exact and pinned, with its symbol. Start SITE at the first listed line. Do the same for CONTEXT. Copy RESOURCE, KIND and CONDITION from the dossier.
+Include CONTEXT and CONTEXT QUOTE when the dossier lists a context location on other lines than the site.
+Name no person, email address, link, handle or home path.
+
+FINDING: <pairId>
+RESOURCE: <CPU | RAM | Disk I/O | Responsiveness>
+KIND: <Lookup | Allocation | Query loop | Full read | Materialization | Process spawn | Startup load>
+CONDITION: <Repeated work | Startup work | Large input>
+FIX: <INDEX | BATCH | STREAM | LIMIT-EARLY | REUSE | DEFER | ACCUMULATE>
+AMPLIFIER: <what makes the cost grow, one line, up to 300 characters>
+COMPLEXITY: <before> -> <after>
+INVARIANT: <the behavior the fix must keep, one line, up to 300 characters>
+SITE: <path>:<startLine>-<endLine> | <symbol>
+SITE QUOTE:
+<exact lines>
+END QUOTE
+CONTEXT: <path>:<startLine>-<endLine> | <symbol>
+CONTEXT QUOTE:
+<exact lines>
+END QUOTE
+END FINDING
+
+Each card needs the two bullets that the candidate has in doneWhen of the dossier. Copy each one exactly, on one line. A test counts operations and never measures time.
+In the Operation count bullet, replace only <size> and <limit>, each with a whole number. <size> is 10 or more. Both <limit> places get the same number, at most half of <size>. For Startup work it is 0.
+The code without the fix must do more operations than the limit.
+
+CARD: <one-line title>
+FOR: <pairId>
+<issue body with ## Cause and ## Design>
+## Done when
+<the two doneWhen bullets>
+END CARD"
+}
+
 ca_spec() { # <action>
   CA_PUBLIC_NOCARD=false
   CA_REDACT_WT=false
+  CA_CARDCHECK=false # true: ca_cardcheck() gives each edited card to `$CA_TOOL --check-card`
   case ${1:-} in
+    perf-audit) ca_perfspec ;;
     concurrency-audit) ca_concurrencyspec ;;
     leak-audit) ca_leakspec ;;
     guard-audit) ca_guardspec ;;
@@ -793,6 +846,14 @@ ca_mark() { # <scan id> <pairId> filed <ref>
     --arg p "$2" --arg v "$4" --argjson rec "$p" --arg t "$(clock)"
 }
 
+# Prints why the audit's tool refuses the text of the card for its finding (exit 2); called by spfilecheck() for an edited card.
+ca_cardcheck() { # <card json> <record json>
+  [ "${CA_CARDCHECK:-false}" = true ] || return 0
+  local given
+  given=$(printf '%s\n%s\n' "$1" "$2" | jq -cse '.[0] as $k | {body: $k.body, finding: first(.[1].findings[] | select(.pairId == $k.pairId))}') || return 1
+  python3 "$CODE/tools/$CA_TOOL" --check-card <<<"$given"
+}
+
 # `conveyor.sh $CA_ACT file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`:
 # reuses spfile(), which delegates to ca_filebatch() when --batch is given with 2+ unfiled cards.
 # shellcheck disable=SC2034 # spact: read by spfile() in lib/suiteplan.sh
@@ -884,11 +945,14 @@ ca_verify() { # verify [<pairId>]
   elif [ $# = 2 ] && [ "$1" = verify ] && [[ $2 =~ $CA_PAIRRX ]]; then target=$2
   else echo "usage: conveyor.sh $CA_ACT verify [<pair id>]" >&2; return 2; fi
   [ -e "$f" ] || { [ -z "$target" ] && { echo "No landed $CA_LABEL findings to verify."; return 0; }; echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
+  cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
+  # ca_land writes the store, so refuse an unknown pair ID first. The store never drops a finding.
+  [ -z "$target" ] || jq -e --arg p "$target" 'any(.findings[]; .pairId == $p)' <<<"$cur" > /dev/null \
+    || { echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
   ca_land
   cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || { echo "conveyor: $f does not read; nothing verified" >&2; return 1; }
   if [ -n "$target" ]; then
-    item=$(jq -c --arg p "$target" 'first(.findings[] | select(.pairId == $p)) // empty' <<<"$cur")
-    [ -n "$item" ] || { echo "conveyor: there is no $CA_LABEL finding $target; nothing verified" >&2; return 2; }
+    item=$(jq -c --arg p "$target" 'first(.findings[] | select(.pairId == $p))' <<<"$cur")
     jq -e '.status | IN("Landed", "Verified", "Still present", "Could not verify")' <<<"$item" > /dev/null \
       || { echo "conveyor: $CA_LABEL finding $target is $(jq -r .status <<<"$item"), not Landed; nothing verified" >&2; return 2; }
     items=("$item")

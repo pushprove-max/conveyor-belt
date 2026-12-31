@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// jsdom view tests for Rules -> Issue tracker (parts/rules-tracker.js, parts/rules-rows.js) and Telemetry -> Health
+// jsdom view tests for Rules -> Issue tracker (parts/rules-tracker.js, parts/rules-rows.js) and System -> Health
 // (panels/health.js): provider picker, auto-detect banner, progressive forms & ADO presets, 4-point test checklist,
 // schema-valid split file preview, non-admin read-only state, 2-click switch confirmation, active-cards block, and
 // Health "Issue tracker (<provider>)" row with Configure navigation.

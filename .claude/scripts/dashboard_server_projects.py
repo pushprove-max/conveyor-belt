@@ -8,8 +8,8 @@
 #   POST /api/projects/folders       admin, own_page: list folders on the build machine
 #   POST /api/projects/test          admin, own_page: `pylib.project _check-tracker` for authOnly, else `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
-#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered`)
-#   POST /api/projects/retry         admin, own_page: `conveyor.sh project retry <id>` (202 with job id)
+#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered` and the `board-copy` step)
+#   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, or copy its project to the Board's machine (202)
 # Answers and tokens go on stdin only; tokens are never written to files, command arguments, logs, or responses.
 import json
 import os
@@ -39,7 +39,7 @@ HOST_PATH_RE = _pending.HOST_PATH_RE
 RUNNING_JOB_RE = re.compile(r'project job ([A-Za-z0-9][A-Za-z0-9._-]{0,80}) is already running')
 
 _ADD_KEYS = frozenset({'kind', 'target', 'answers', 'token'})
-_CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public', 'answers', 'token'})
+_CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public', 'about', 'answers', 'token'})
 _ADD_ANSWER_KEYS = frozenset({'name', 'targetDir', 'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl', 'authOnly'})
@@ -603,10 +603,16 @@ def _validate_start_create(body, token):
     is_public, flerr = _validate_create_flags(body, home, token)
     if flerr:
         return None, flerr
+    about = body.get('about', '')
+    # Only what no command argument can hold: the engine's _validate_about() checks the rest.
+    if not isinstance(about, str) or re.search('[\0\ud800-\udfff]', about):
+        return None, 'about must be UTF-8 text with no NUL character'
     answers, aerr = _validate_answers(body.get('answers'), _CREATE_ANSWER_KEYS, token is not None)
     if aerr:
         return None, aerr
     cli_args = ['create', '--name', name, '--folder', folder, '--starter', starter, '--home', home]
+    if about:
+        cli_args.extend(['--about', about])
     if is_public:
         cli_args.append('--public')
     return {'kind': 'create', 'cliArgs': cli_args, 'answers': answers, 'token': token, 'ruling': f'{name} (home={safe_home}, starter={safe_starter})'}, None
@@ -792,10 +798,9 @@ class Projects:
         if info is None:
             return None
         host, target, engine = info
-        data, err = _pending.run_project_status(host, target, engine, job_id, exec_fn=self._tracker_exec)
+        data, err = _pending.read_job(host, target, engine, job_id, self._tracker_exec)
         if err:
             return self._projects_reply_err(*err)
-        _pending.annotate_registered(data, job_id=job_id)
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 
     def _projects_post_folders(self, path, _user):
@@ -973,13 +978,14 @@ class Projects:
         return self.send_error(404)
 
     def projects_post(self, path):
-        """Handle POST /api/projects/{folders,inspect,test,start,retry}."""
+        """Handle POST /api/projects/{folders,inspect,test,start,retry,copy}."""
         routes = {
             '/api/projects/folders': (_validate_folders_body, self._projects_post_folders),
             '/api/projects/inspect': (_validate_inspect_body, lambda d, _u: self._projects_post_inspect(d)),
             '/api/projects/test': (_validate_test_body, lambda d, _u: self._projects_post_test(d)),
             '/api/projects/start': (_validate_start_body, self._projects_post_start),
             '/api/projects/retry': (_validate_retry_body, self._projects_post_retry),
+            '/api/projects/copy': (_pending.validate_copy_body, lambda d, u: _pending.handle_copy(self, d, u)),
         }
         entry = routes.get(path)
         if entry is None:

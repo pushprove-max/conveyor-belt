@@ -57,7 +57,7 @@ print(got)
 }
 
 # host_foreman_main <repo> <main>: print the verified local main checkout path for a Foreman record via
-# pylib.foreman.common_local.local_checkout (honoring remote-checkouts.json and calling common.host_slug once when
+# pylib.foreman.common_local.local_checkout (honoring remote-identities.json and calling host_identity once when
 # fork siblings are ambiguous), exit 1 if unresolved, or exit 2 (with an error on stderr) when host.json is invalid.
 host_foreman_main() {
   local repo=${1:-} main=${2:-} cfg

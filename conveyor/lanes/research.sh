@@ -4,7 +4,8 @@
 # 11b). The lane is a worktree of the project where a session researches and reports; it changes nothing
 # tracked, and work it wants built becomes an issue that starts held until the owner says yes.
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
-#   the state folder): checks the model and refuses root. Then makes the worktree when
+#   the state folder): checks the model (--default-model names none, so the CLI uses its own) and refuses root. Then
+#   makes the worktree when
 #   it is not there (detached at the pack's defaultBranch), or detaches an existing one that is on a clean branch
 #   (when a registered folder is on a branch with tracked changes, refuses and reports the branch name and changed file
 #   count without touching it; --new-folder leaves that folder untouched, creates a new detached worktree beside the
@@ -96,7 +97,7 @@ if err == "invalid-pack":
     sys.exit(2)
 print("" if err == "missing" or cfg is None else json.dumps(cfg))
 ' "${HERE%/lanes}" "$HOSTF" "$main" "$pack_lane" "$host_repo") || return 1
-  if [ -z "$lane" ] && [ -z "$want_cli$want_model$want_effort" ]; then
+  if [ -z "$lane" ] && [ -z "$want_cli$want_model$want_effort$want_default" ]; then
     echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2
     return 1
   fi
@@ -106,6 +107,20 @@ print("" if err == "missing" or cfg is None else json.dumps(cfg))
     lane_cli=''
   fi
   cli=${want_cli:-${lane_cli:-claude}}
+  if [ -n "$want_default" ]; then
+    model='' effort='' agy_effort=''
+  else
+    resolve_lane_model "$mode" "$want_cli" "$want_model" "$want_effort" || return $?
+  fi
+  if [ "$mode" = create ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
+    echo "conveyor: research lane (claude) skipped: Claude Code is not installed"
+    skipped=1
+    return 0
+  fi
+}
+
+resolve_lane_model() { # <create|exec> <want_cli> <want_model> <want_effort>; sets model, effort and agy_effort
+  local mode=$1 want_cli=$2 want_model=$3 want_effort=$4
   if [ -n "$want_model" ]; then
     model=$want_model
   elif [ -n "$lane_cli" ] && [ "$cli" = "$lane_cli" ]; then
@@ -131,11 +146,6 @@ print("" if err == "missing" or cfg is None else json.dumps(cfg))
   research_check_model "$cli" "$model" || return 1
   if [ "$mode" = create ] && [ -n "$want_cli$want_model$want_effort" ]; then
     research_check_listed_model "$cli" "$model" "${agy_effort:-}" || return 1
-  fi
-  if [ "$mode" = create ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
-    echo "conveyor: research lane (claude) skipped: Claude Code is not installed"
-    skipped=1
-    return 0
   fi
 }
 
@@ -294,6 +304,9 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
       --model)
         [ -z "$seen_model" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
         seen_model=1; want_model=$2; shift 2 ;;
+      --default-model)
+        [ -z "$seen_model" ] || { echo "$usage" >&2; return 2; }
+        seen_model=1; want_default=1; shift ;;
       --effort)
         [ -z "$seen_effort" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
         seen_effort=1; want_effort=$2; shift 2 ;;
@@ -308,6 +321,7 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
     esac
   done
   if [ "$mode" = exec ] && [ -z "$seen_cli" ]; then echo "$usage" >&2; return 2; fi
+  if [ -n "$want_default" ] && [ -n "$seen_effort" ]; then echo "$usage" >&2; return 2; fi
   if [ -n "$seen_cli" ]; then
     case $want_cli in
       claude | codex | opencode | antigravity) ;;
@@ -329,9 +343,9 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
   fi
 }
 
-create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
-  local usage="usage: research.sh create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]"
-  local want_cli='' want_model='' want_effort='' new_folder='' perm_mode=auto choice='' created_w='' rc=0
+create() { # [--cli <cli>] [--model <model> | --default-model] [--effort <effort>] [--new-folder]
+  local usage="usage: research.sh create [--cli <claude|codex|opencode|antigravity>] [--model <model> | --default-model] [--effort <effort>] [--new-folder]"
+  local want_cli='' want_model='' want_default='' want_effort='' new_folder='' perm_mode=auto choice='' created_w='' rc=0
   local main lane w ld cli model effort agy_effort='' settings='' launch=() skipped='' shim
   parse_lane_flags create "$usage" "$@" || return 2
   prepare create "$want_cli" "$want_model" "$want_effort" "$new_folder" || rc=$?
@@ -340,9 +354,10 @@ create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
     return "$rc"
   fi
   [ -z "$skipped" ] || return 0
-  if [ -n "$want_cli$want_model$want_effort" ]; then
+  if [ -n "$want_cli$want_model$want_effort$want_default" ]; then
+    # lanenote takes out a null, so no earlier model stays saved when the CLI's own is chosen.
     choice=$(jq -cn --arg cli "$cli" --arg model "$model" --arg effort "${agy_effort:-}" \
-      '{cli: $cli, model: $model} + {effort: (if $effort != "" then $effort else null end)}') || {
+      '{cli: $cli} + ({model: $model, effort: $effort} | map_values(if . == "" then null else . end))') || {
       [ -z "$created_w" ] || tadrop "$created_w"
       return 1
     }
@@ -351,14 +366,15 @@ create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
     [ -z "$created_w" ] || tadrop "$created_w"
     return 1
   }
-  printf 'conveyor: start the research lane with: cd %q && CONVEYOR_PROJECT_DIR=%q CONVEYOR_RESEARCH_WORKTREE=%q %q conveyor/conveyor.sh lane research exec --cli %q --model %q' "$main" "$main" "$w" "$shim" "$cli" "$model"
+  printf 'conveyor: start the research lane with: cd %q && CONVEYOR_PROJECT_DIR=%q CONVEYOR_RESEARCH_WORKTREE=%q %q conveyor/conveyor.sh lane research exec --cli %q' "$main" "$main" "$w" "$shim" "$cli"
+  if [ -n "$model" ]; then printf ' --model %q' "$model"; else printf ' --default-model'; fi
   [ -z "$agy_effort" ] || printf ' --effort %q' "$agy_effort"
   printf '\n'
 }
 
-execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]
-  local usage="usage: research.sh exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]"
-  local want_cli='' want_model='' want_effort='' perm_mode=auto
+execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model> | --default-model] [--effort <effort>] [--mode <auto|yolo>]
+  local usage="usage: research.sh exec --cli <claude|codex|opencode|antigravity> [--model <model> | --default-model] [--effort <effort>] [--mode <auto|yolo>]"
+  local want_cli='' want_model='' want_default='' want_effort='' perm_mode=auto
   local main lane w ld cli model effort agy_effort='' settings='' launch=() shim
   parse_lane_flags exec "$usage" "$@" || return 2
   prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
@@ -410,8 +426,9 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       h=$(jq -rn --arg c "node $(sq "$cxguard") $(sq "$cfg/research.settings") $(sq "$w")" \
         '"[{matcher = \"*\", hooks = [{type = \"command\", command = \($c | @json), timeout = 600}]}]"') || return 1
       settings=$cfg/research.settings
-      launch=(env CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access --model "$model"
-        -c "model_reasoning_effort=$effort" --enable hooks --dangerously-bypass-hook-trust
+      launch=(env CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access)
+      [ -z "$model" ] || launch+=(--model "$model" -c "model_reasoning_effort=$effort")
+      launch+=(--enable hooks --dangerously-bypass-hook-trust
         --disable unified_exec_tty -c "hooks.PreToolUse=$h" "${mode_args[@]}") ;;
     opencode)
       opencodesettings || return 1
@@ -427,11 +444,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       [ -L "$w/.agents" ] || [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
       AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" --settings "$cfg/research.settings" || return 1
       settings=$w/.agents/hooks.json
-      if [ -n "${agy_effort:-}" ]; then
-        launch=(agy --model "$model" --effort "$agy_effort" "${mode_args[@]}")
-      else
-        launch=(agy --model "$model" "${mode_args[@]}")
-      fi ;;
+      launch=(agy ${model:+--model "$model"} ${agy_effort:+--effort "$agy_effort"} "${mode_args[@]}") ;;
   esac
 }
 
@@ -453,7 +466,7 @@ claudesettings() {
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
     '"$RESEARCH_PRETOOLUSE"'
-    {model: $model, effortLevel: $effort, enableAllProjectMcpServers: true,
+    ({model: $model, effortLevel: $effort} | with_entries(select(.value != ""))) + {enableAllProjectMcpServers: true,
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
        PreToolUse: research_pretooluse,
@@ -470,7 +483,7 @@ opencodesettings() {
     || { echo "conveyor: XDG_CONFIG_HOME ($u) is the research lane's own OpenCode config folder; unset it and run create again" >&2; return 1; }
   researchsettings opencode || return 1
   err=$(OC_PLUGIN=${jail%/lanes/*}/opencode/v2 ocready "$cfg/research" "$w") || { echo "conveyor: $err" >&2; return 1; }
-  (umask 077; jq --arg model "$(ocmodel "$model" "$effort")" '. + {model: $model}' \
+  (umask 077; jq --arg model "$(ocmodel "$model" "$effort")" 'del(.model) + if $model == "" then {} else {model: $model} end' \
     "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
     && mv "$cfg/research.opencode.json.new" "$cfg/research.opencode.json" \
     || { rm -f "$cfg/research.opencode.json.new"; return 1; }

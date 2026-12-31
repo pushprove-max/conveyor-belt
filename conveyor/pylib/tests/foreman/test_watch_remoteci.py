@@ -185,6 +185,52 @@ class RemoteCiWatchTest(unittest.TestCase):
         self.assertEqual(len(ws2), 1)
         self.assertNotIn("javascript:", ws2[0])
 
+    def test_repair_status_in_wake_and_no_double_wake_on_needsyou(self):
+        # Bug caught: Foreman wake omitted whether a fix card was filed (or why none was), or truncated repair status
+        # behind a long reason, or emitted a duplicate wake from needsYou.remoteCi.
+        def snap_with_needs(rci):
+            s = snap(rci)
+            s["needsYou"] = {
+                "remoteCi": [{
+                    "name": "ci-gate",
+                    "title": "Remote check ci-gate is still red after 2 landed fixes",
+                    "reason": "2 landed fixes failed",
+                    "url": URL,
+                    "sha": SHA1,
+                    "card": "c1",
+                    "since": "2026-12-03T22:48:00Z",
+                    "landedInRow": 2,
+                }]
+            }
+            return s
+
+        cases = [
+            (SHA1, {"enabled": True, "checks": {"ci-gate": {"status": "filed", "card": "c-fix-1", "landedInRow": 0, "needsYou": False, "url": URL, "reason": "fix card c-fix-1 filed"}}}, "fix card c-fix-1 filed for ci-gate"),
+            (SHA2, {"enabled": False, "checks": {"ci-gate": {"status": "off", "card": None, "landedInRow": 0, "needsYou": False, "url": URL, "reason": "automatic check repair is off"}}}, "no fix card filed: automatic check repair is off"),
+            ("c" * 40, {"enabled": True, "checks": {"ci-gate": {"status": "limit", "card": None, "landedInRow": 2, "needsYou": True, "url": URL, "reason": "2 landed fixes in a row failed (Needs you)"}}}, "2 landed fixes in a row failed (Needs you)"),
+            ("d" * 40, {"enabled": True, "checks": {"ci-gate": {"status": "error", "card": None, "landedInRow": 0, "needsYou": False, "url": URL, "reason": "cannot read card records"}}}, "no fix card filed for ci-gate: cannot read card records"),
+            ("e" * 40, {"enabled": True, "checks": {"ci-gate": {"status": "error", "card": "c-fix-9", "landedInRow": 0, "needsYou": False, "url": URL, "reason": "cannot write ci-repair.json; state was not saved"}}}, "fix card c-fix-9 filed for ci-gate (cannot write ci-repair.json; state was not saved)"),
+        ]
+        for sha, rep, expect in cases:
+            payload = ci("red", sha, url=URL)
+            payload["reason"] = "x" * 350
+            payload["repair"] = rep
+
+            def fake_ask(_repo, _main, *args, _p=payload, **_kw):
+                if args[0] == "snapshot":
+                    return 0, json.dumps(snap_with_needs(_p))
+                if args[0] == "health":
+                    return 0, json.dumps({"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "remoteCi": _p})
+                return 1, ""
+
+            with mock.patch.object(R, "ask", side_effect=fake_ask), mock.patch.object(watch_conveyor, "ended", return_value=False):
+                self.assertEqual(watch_conveyor.Poll(NOW).run(), 0)
+            ws = self.wakes()
+            self.assertEqual(len(ws), 1, f"expected single wake for {sha}: {ws}")
+            self.assertEqual(len(ws[0].strip().splitlines()), 2, f"expected header + 1 row for {sha}: {ws[0]}")
+            self.assertIn(expect, ws[0])
+            self.assertIn(URL, ws[0])
+
 
 if __name__ == "__main__":
     unittest.main()

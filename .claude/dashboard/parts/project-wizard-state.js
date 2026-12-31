@@ -93,6 +93,7 @@
       createFolderTouched: Boolean(W.createFolderTouched),
       folderBase: strOr(W.folderBase),
       starterChoice: W.starterChoice,
+      about: W.about,
       templateUrl: W.templateUrl,
       homeChoice: W.homeChoice,
       homeUrl: W.homeUrl,
@@ -168,6 +169,7 @@
     W.createFolderTouched = Boolean(data.createFolderTouched);
     W.folderBase = W.createFolderTouched && W.createFolder ? parentFolder(W.createFolder) : strOr(data.folderBase);
     W.starterChoice = ['node', 'python'].includes(data.starterChoice) ? 'empty' : strOr(data.starterChoice);
+    W.about = strOr(data.about);
     W.templateUrl = strOr(data.templateUrl);
     W.homeChoice = ['url', 'local'].includes(data.homeChoice) ? data.homeChoice : 'github';
     W.homeUrl = strOr(data.homeUrl);
@@ -327,10 +329,17 @@
     return true;
   }
 
+  // The rows that a yes to --no-tests answers, as in setup_q_eval() (conveyor/lib/setupquestions.sh).
+  const TEST_FLAGS = new Set(['--product', '--test', '--test-patterns', '--file-command', '--spine', '--spine-files', '--test-map']);
+
   function questionsOf(inspectResult, answers) {
     const qs = inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
-    if (!answers || answers['--spine'] === 'yes') return qs;
-    return qs.filter((q) => q?.flag !== '--spine-files');
+    if (!answers) return qs;
+    const noTests = answers['--no-tests'] === 'yes';
+    const noLint = ['', 'no'].includes(strOr(answers['--lint']).trim());
+    return qs.filter((q) => !(noTests && TEST_FLAGS.has(q?.flag))
+      && !(q?.flag === '--spine-files' && answers['--spine'] !== 'yes')
+      && !(q?.flag === '--lint-files' && noLint));
   }
 
   function inspectCommands(inspectResult) {
@@ -401,6 +410,8 @@
       folder: W.createFolder.trim(),
       starter,
       home,
+      // As typed: the text goes in the first issue unchanged. Only an empty project gets that issue.
+      ...(W.starterChoice === 'empty' && strOr(W.about).trim() ? { about: W.about } : {}),
       ...(W.homeChoice === 'github' ? { public: Boolean(W.repoPublic) } : {}),
       answers,
       ...(token ? { token } : {}),
@@ -451,6 +462,21 @@
     return job && Array.isArray(job.steps) ? job.steps.find((s) => s && s.name === name) || null : null;
   }
 
+  // The state of the copy to the Board's machine. The server adds this step when the build host is another machine.
+  function copyState(job) {
+    return stepByName(job, 'board-copy')?.state || '';
+  }
+
+  // The project has no checked copy on the Board's machine yet: the copy runs, also after Try again, or it failed.
+  function copyMissing(job) {
+    return !['', 'done'].includes(copyState(job));
+  }
+
+  // The Set up stage is complete: the job ended well, the project is on the Board, and no copy is left to make.
+  function setupComplete(job) {
+    return Boolean(job && job.state === 'done' && job.registered !== false && !copyMissing(job));
+  }
+
   // The job has a login step that did not finish yet: a retry can still need the token.
   function credentialPending(job) {
     const cred = stepByName(job, 'credential');
@@ -458,10 +484,11 @@
   }
 
   function heldCountOf(job) {
-    const doc = stepByName(job, 'doctor');
-    if (doc && Number.isInteger(doc.heldCount) && doc.heldCount >= 0) return doc.heldCount;
-    const setup = stepByName(job, 'setup');
-    if (setup && Number.isInteger(setup.heldCount) && setup.heldCount >= 0) return setup.heldCount;
+    // The newest count first: the skeleton step holds one more issue after doctor counted.
+    for (const name of ['skeleton', 'doctor', 'setup']) {
+      const step = stepByName(job, name);
+      if (step && Number.isInteger(step.heldCount) && step.heldCount >= 0) return step.heldCount;
+    }
     return null;
   }
 
@@ -490,33 +517,61 @@
     return Boolean(name && repos.includes(name));
   }
 
+  // The lines of a step's list (`faults` or `todo`), each with its text and its fix.
+  function stepLines(step, key) {
+    return step && Array.isArray(step[key])
+      ? step[key]
+        .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
+        .map((f) => ({ ...f, issue: f.issue.trim(), fix: typeof f.fix === 'string' ? f.fix.trim() : '' }))
+      : [];
+  }
+
+  const LINE_KINDS = ['missing', 'warning', 'note'];
+
+  // What is still to do for the project: what is missing, then the warnings, then the notes. A line that setup and doctor
+  // both print is there once. The Verify project step shows its reason, so a line that is that reason is left out.
+  function stillToDo(job, faults, doctorReason) {
+    const lines = [
+      ...faults.map((f) => ({ ...f, kind: 'missing' })),
+      ...stepLines(stepByName(job, 'doctor'), 'todo'),
+      ...stepLines(stepByName(job, 'setup'), 'todo'),
+    ];
+    const seen = new Set([doctorReason]);
+    const once = lines.filter((l) => {
+      const line = `${l.kind}: ${l.issue}${l.fix ? `; fix: ${l.fix}` : ''}`;
+      return !seen.has(line) && seen.add(line);
+    });
+    return LINE_KINDS.flatMap((kind) => once.filter((l) => l.kind === kind));
+  }
+
   function finishSummary(job, tf) {
     const doc = stepByName(job, 'doctor');
     const commit = stepByName(job, 'commit');
-    const faults = doc && Array.isArray(doc.faults)
-      ? doc.faults
-        .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
-        .map((f) => ({ issue: f.issue.trim(), fix: typeof f.fix === 'string' ? f.fix.trim() : '' }))
-      : [];
+    const faults = stepLines(doc, 'faults');
+    const doctorReason = doc && typeof doc.reason === 'string' ? doc.reason.trim() : '';
     const readiness = doc && typeof doc.buildReadiness === 'string' ? doc.buildReadiness.trim() : '';
     const doctorFailed = Boolean(doc && doc.state === 'failed');
     const notReady = doctorFailed || (readiness ? readiness !== 'ready' : faults.length > 0);
     const repo = strOr(job && job.repository).trim() || strOr(job && job.source).trim();
+    const skeleton = objOrNull(job && job.skeletonIssue);
     return {
       name: strOr(job && job.name).trim(),
       folder: strOr(job && job.targetDir).trim(),
       repo,
       tracker: trackerSummary(job && job.tracker, tf),
       faults,
+      todo: stillToDo(job, faults, doctorReason),
       readiness,
       doctorFailed,
-      doctorReason: doc && typeof doc.reason === 'string' ? doc.reason.trim() : '',
       notReady,
       heldCount: heldCountOf(job),
+      // The first issue of an empty project. An issue of a Local Markdown tracker has no address of its own.
+      skeleton: skeleton && { ...skeleton, local: job.tracker?.type === 'local' },
       commandsNotRun: Boolean(doc && doc.commandsNotRun === true),
       commitMessage: commit && commit.state === 'done' ? strOr(commit.lastLine).trim() : '',
       registrationError: strOr(job && job.registrationError).trim(),
       pendingRegistration: isPendingRegistration(job),
+      copyMissing: copyMissing(job),
     };
   }
 
@@ -543,6 +598,10 @@
     usesAuthPayload,
     trackerSummary,
     heldCountOf,
+    stepByName,
+    copyState,
+    copyMissing,
+    setupComplete,
     credentialPending,
     showFinishPage,
     isPendingRegistration,

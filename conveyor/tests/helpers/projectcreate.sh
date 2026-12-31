@@ -25,6 +25,10 @@ for ((i = 0; i < \${#args[@]}; i++)); do
         fi
         exec "\$REAL_GIT" ls-remote -- "\$BARE"
       fi
+      # The commit step asks for a branch on origin after its push.
+      if [ -n "\$dir" ] && [ "\${args[i+3]:-}" = origin ]; then
+        exec "\$REAL_GIT" ls-remote --exit-code -- "\$BARE" "\${args[i+4]}"
+      fi
       break ;;
     push)
       if [ -n "\$dir" ] && [ "\$(\$REAL_GIT -C "\$dir" remote get-url origin 2>/dev/null || :)" = "\$REMOTE_URL" ]; then
@@ -122,7 +126,7 @@ for ((i = 0; i < \${#args[@]}; i++)); do
         url=\$("\$REAL_GIT" -C "\$dir" remote get-url origin 2>/dev/null || :)
         if [[ \$url == https://github.com/*.git ]] || [[ \$url == git@github.com:*.git ]]; then
           require_gh_auth "\$@"
-          if [ "\${args[i+1]}" = -- ] && [ -f "\$ST_DIR/reject-settings" ]; then
+          if [[ " \$* " == *" -- "* ]] && [ -f "\$ST_DIR/reject-settings" ]; then
             echo "settings rejected" >&2; exit 128
           fi
           if [ -f "\$ST_DIR/fail-push-once" ]; then
@@ -296,6 +300,44 @@ pc_validate_create() { # <project create args...> -> sets PA_SPEC
   pa_load_check_libs
   PA_SPEC=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-create "$@" 2>&1) \
     || fail "could not validate project create ($*): $PA_SPEC"
+}
+
+# Read the control record and every issue of the new project <dir>, whose tracker is local. waits is what the pick
+# reads in an issue's body as its dependencies (DEPS, lib/prompts.sh).
+pc_skeleton() { # <dir> -> sets PC_CTL, PC_ISSUES
+  PC_CTL=$(cd "$1" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN=$1 bash "$X" control) || fail "could not read the control record of $1"
+  PC_ISSUES=$(pc_local "$1" '. "$1/lib/prompts.sh" && tracker_call list_issues "{\"state\":\"all\"}" | jq -c "$DEPS"'\''map(. + {waits: (needs + farneeds + baddeps)})'\') \
+    || fail "could not read the issues of $1"
+}
+
+# Run <code> with the engine loaded for the new project <dir>; $1 there is the engine's folder.
+pc_local() { # <dir> <code>
+  (cd "$1" && CONVEYOR_MAIN=$1 bash -c '. "$1/conveyor.sh" state-dir >/dev/null && . "$1/lib/tracker.sh" && '"$2" _ "$SRC")
+}
+
+# Forget the issue in the job's state, as when the tracker filed it but the job stopped before it recorded it.
+pc_forget_skeleton() { # <job_id>
+  local st=$PA_JOBS/$1.state.json
+  jq 'del(.skeletonIssue)' "$st" > "$st.new" && mv "$st.new" "$st" || fail "could not drop the issue from $st"
+}
+
+# Run the real steps of an empty `--home local` create up to the skeleton step, with no --about. Only doctor is marked done
+# without a run: it fails on a host whose temp folder has a path too long for the conveyor-term socket.
+pc_local_ready() { # -> sets PC_DST, PA_JOB_ID, PA_ST and what pa_fresh_sample sets
+  local step st
+  pa_fresh_sample "$CASE"
+  PC_DST=$T/$CASE/app
+  jq -n '{setupArgs: ["--owner", "Dana", "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]}' \
+    > "$T/$CASE/answers.json" || fail "could not write answers"
+  pc_validate_create --name app --folder "$PC_DST" --starter empty --home local --answers "$T/$CASE/answers.json"
+  pa_init_job "$PA_SPEC" pc-local
+  for step in check mkdir copy first-commit repository push setup commit; do
+    pa_run_step "$step"
+    [ "$PA_STEP_RC" = 0 ] || fail "local create $step step failed (rc=$PA_STEP_RC): $PA_ST"
+  done
+  st=$PA_JOBS/$PA_JOB_ID.state.json
+  jq '.steps |= map(if .name == "doctor" then .state = "done" else . end)' "$st" > "$st.new" && mv "$st.new" "$st" \
+    || fail "could not mark doctor done in $st"
 }
 
 # Build the saved pre-push GitHub `project create` stage once per runner into <folder>.

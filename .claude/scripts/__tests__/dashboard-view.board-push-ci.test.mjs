@@ -209,11 +209,11 @@ test('Push & Checks: merge button disarms after timeout, another guarded click, 
   });
   const mergeBtn = () => el.querySelector('[data-push="merge"] button[data-act="merge-pr"]');
   const pushNowBtn = () => el.querySelector('button[data-act="push-now"]');
-  const assertDisarmed = (why) => {
+  const assertDisarmed = (why, label = 'Merge the pull request') => {
     const b = mergeBtn();
     assert.equal(b.hasAttribute('data-armed'), false, `data-armed must clear after ${why}`);
     assert.equal(b.getAttribute('aria-pressed'), 'false', `aria-pressed must reset after ${why}`);
-    assert.equal(b.textContent, 'Merge the pull request', `label must reset after ${why}`);
+    assert.equal(b.textContent, label, `label must reset after ${why}`);
     assert.equal(el.querySelector('[data-push="merge"] .warn-note'), null, `warning must hide after ${why}`);
   };
   const armMerge = async () => {
@@ -238,12 +238,13 @@ test('Push & Checks: merge button disarms after timeout, another guarded click, 
   assert.equal(pushNowBtn().hasAttribute('data-armed'), true);
   assertDisarmed('clicking Push now');
 
-  // 3. 409 merge refusal (PR stays open)
+  // 3. 409 merge refusal (PR stays open): the shared action feedback shows "Try again" with the reason beside it
   w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('required check failed') } };
   await armMerge();
   mergeBtn().click();
   await settle();
   assert.equal(w.posts.length, 1);
   assert.equal(w.posts[0].body.action, 'merge-pr');
-  assertDisarmed('409 merge refusal');
+  assertDisarmed('409 merge refusal', 'Try again');
+  assert.match(el.querySelector('[data-push="merge"] .af-why')?.textContent || '', /required check failed/);
 });

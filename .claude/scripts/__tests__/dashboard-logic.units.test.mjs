@@ -425,6 +425,38 @@ test('Pulse and Live Floor cannot report an idle push while the merge waits', ()
   assert.equal(floor(), undefined);
 });
 
+// Bug it catches (#4788): a waiting, running or failed push hid the open pull request and its card count.
+test('Pulse and Live Floor keep the pull request that waits for its merge beside each push state', () => {
+  const url = 'https://example.com/pull/4701', one = [{ card: 'c1', title: 'One' }];
+  const states = [
+    ['Waiting', { unpushed: one }],
+    ['Testing', { unpushed: one, pushing: { cards: one, stage: 'tests', files: { chosen: ['a'], done: [], failed: [] } } }],
+    ['Push stopped', { unpushed: one, pushing: { cards: one, stage: 'tests', stale: true } }],
+    ['Push failed', { unpushed: one, pushError: { cards: one, kind: 'check' } }],
+  ];
+  for (const [tag, state] of states) {
+    const board = { repo: 'one', control: {}, packLandAs: 'pr', packPrMerge: 'idle', landed: [],
+      landingPr: { number: 4701, url, cards: 58 }, ...state };
+    const both = () => [window.UNITS.read({ board: { data: board }, health: { data: { records: [board] } } }).groups[0].push,
+      window.UNITS.beltRows({ cards: [], pushes: [board] })[0]?.batchPush.push];
+    for (const push of both()) {
+      assert.equal(push?.tag, tag);
+      assert.deepEqual({ ...push.merge }, { text: '#4701, 58 cards', url, auto: 'Idle' }, tag);
+    }
+    board.landingPr.cards = null;
+    for (const push of both()) assert.equal(push.merge.text, '#4701, not known cards');
+    board.control.landAs = 'main';
+    for (const push of both()) assert.equal(push?.merge ?? null, null, tag + ' straight to main');
+    board.control.landAs = 'pr';
+    board.landingPr = null;
+    for (const push of both()) assert.equal(push?.merge ?? null, null, tag + ' with no pull request');
+  }
+  const idle = { repo: 'one', unpushed: [], packLandAs: 'pr', landingPr: { number: 4701, url, cards: 58 } };
+  const push = window.UNITS.read({ board: { data: idle } }).groups[0].push;
+  assert.equal(push.tag, 'Waits for merge');
+  assert.equal(push.merge, null, 'the idle state already shows the pull request: no second row');
+});
+
 test('Pulse never dates a successful push from a refusal or failure', () => {
   const pushLast = { started: false, ok: false, sha: null, time: '2026-01-01T00:00:00Z' };
   const board = { repo: 'one', unpushed: [], pushLast };

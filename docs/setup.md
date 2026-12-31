@@ -479,9 +479,24 @@ The question names the lockfiles it finds. In that case, give the install comman
 the build and the tests. Setup asks again on each run until the pack has `linkFromMain` or `worktree.setup`. It never
 changes them after that, so your own edits stay.
 
-When the pack has no `lint` field, setup asks for your project's own lint command and the files it reads
-([Lint](configuration.md#lint)). The answer is `--lint <command>` with `--lint-files <pathspec>`, one for each git
-pathspec. Setup tries the command once, as `conveyor.sh doctor` does, and shows the result:
+For a project with no pack, setup reads your files and proposes the first answers. It shows where it found each one,
+and you confirm or change it:
+
+- The test command: the `test` script in `package.json`, `cargo test` for `Cargo.toml`, `go test ./...` for `go.mod`,
+  or `pytest` when its settings or its tests are there. When two fit, setup names both and picks none.
+- The product paths: the top folders with code that git tracks, without the test, docs and hidden folders.
+- **No tests yet**: answer **yes** when your project has no tests. Setup then asks for no test command and no product
+  paths. In a shell the flag is `--no-tests`.
+
+When the pack has no `ruleFiles` and git tracks a `CLAUDE.md` or an `AGENTS.md` at the top of your project, setup asks
+if it should give the files to each card (`--rule-files yes` or `--rule-files no`). On yes, it writes them in the pack's
+[`ruleFiles`](configuration.md#the-pack), and each card then uses tokens to read them. When the files are over
+the `ruleFiles` size limit, the question says so and starts at no. Setup refuses a yes until the files fit.
+
+When the pack has no `lint` field and none of the ready entries below fits, setup asks for your project's own lint
+command and the files it reads ([Lint](configuration.md#lint)). It proposes the `lint` script in `package.json`, or
+`cargo clippy` for `Cargo.toml`. The answer is `--lint <command>` with `--lint-files <pathspec>`, one for each git
+pathspec, or `--lint no` for no lint. Setup tries the command once, as `conveyor.sh doctor` does, and shows the result:
 
 - `ok` or `findings: <n>`: setup writes the command in the pack's `lint.commands`.
 - `missing: <tool>`: the tool is not installed. Setup writes nothing. Install the tool, then run setup again.
@@ -659,7 +674,8 @@ Setup and `doctor` also check the root of your main checkout for the two files t
 project's context. When you run setup from a linked worktree, that is the main checkout, not the worktree.
 `conveyor.sh setup` only reports a missing file. `/conveyor-belt:setup` writes it in the main checkout when you say
 yes (below). `CLAUDE.md` is read by the Foreman and the lanes. The builder and the fixer do not read it: they read
-the card rules: Conveyor's core rules, and your `.conveyor/card-rules.md` when you have one. `AGENTS.md` is read by the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
+the card rules: Conveyor's core rules, and your `.conveyor/card-rules.md` when you have one. When the pack's `ruleFiles`
+name `CLAUDE.md` or `AGENTS.md`, each card reads that file too. `AGENTS.md` is read by the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
 does not stop Conveyor, but its sessions then know your project only from the card rules. For each missing one,
 `/conveyor-belt:setup` asks if it should write an optimized one. On yes, it writes the file from your project: what
 the project is, its layout, its languages, how its tests run, its conventions and where its other docs are. It keeps
@@ -685,11 +701,22 @@ the issue asks for that change.
 - `board readiness: ready` or `board readiness: not ready`
 - `build readiness: ready`, `build readiness: not ready`, `build readiness: not ready (Board-only hold; seats are not configured yet)`, or `build readiness: not checked (jq and git are required)`
 
+`conveyor.sh doctor` also looks for the programs that your project's cards need: the program that each command in
+`.conveyor/project.json` starts (`test.command`, `test.fileCommand`, `test.full`, `worktree.setup` and the lint
+commands), `cargo` when the project's root has a `Cargo.toml`, and `go` when it has a `go.mod`. It does not start
+them. It looks on the `PATH` that the `conveyor-machine` service runs with, not on your shell's, and it looks for a
+path such as `./gradlew` in the project. For each program it cannot find, it prints a `missing:` line with the
+program, what needs it and the fix, and build readiness is `not ready`. If your login shell finds the program, the
+line names the folder. When the machine has no service, `doctor` looks on your shell's `PATH` and says so. When the
+host file names a separate build machine, `doctor` makes this check there over ssh, and each line names that machine. If
+the build machine does not answer, build readiness is `not ready`. When `doctor` cannot tell which program a command
+starts, for example `cd app && npm test`, it prints a `not checked:` line.
+
 When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, route, and live
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]`,
+`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint no | --lint <command> --lint-files <pathspec>...] [--rule-files yes|no] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`).
 When a key is missing, setup asks for `--claude-key`, `--codex-key` or both and leaves out all other route questions.
 Run `conveyor.sh setup --questions --json` again with the key answers to see the other route questions.
@@ -715,7 +742,7 @@ To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup deskt
 ### Adding a project from the Board
 
 Set up the first project on a machine with `conveyor setup` (or `/conveyor-belt:setup`). Once the Board is running, an
-admin can open **Add project** from the **Show** menu in the top bar or from **Telemetry › Projects & Foremen**
+admin can open **Add project** from the **Show** menu in the top bar or from **System › Projects & Foremen**
 (`?tab=rules&view=add-project`).
 
 The wizard has six steps. Nothing changes on the build machine, in Git, or on your issue tracker until you confirm
@@ -727,7 +754,10 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder, records
    the commit SHA and each runnable command in `.conveyor/project.json` without running any command, and removes the
    copy when done. For a new project, choose a name and a folder on the build machine. **Empty project** is
-   selected by default and starts with a short README. To copy files without their history, choose
+   selected by default and starts with a short README. Under it, you can write what you will build and with which
+   language or tools. The text goes unchanged into the first issue, which asks for the project skeleton: the folders, a
+   small working feature, a test, the lint command, the test settings with the full test command (`test.full`),
+   `.gitignore`, `.conveyor/card-rules.md`, `CLAUDE.md` and `AGENTS.md`. If you leave the field empty, add this to the issue before you release it. To copy files without their history, choose
    **Copy another repository** and enter its address. **Next** inspects that repository for setup questions.
    Choose where the new repository lives (**Create on GitHub**,
    **Use an empty repository**, or **Keep on this machine only**). If project options fail to load, you can
@@ -737,8 +767,10 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the repository.
    You can choose any tracker and use a separate login for it. If the tracker uses the GitHub repository you
    plan to create, **Test connection** checks the login only.
-4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
-   detects. For a new project, enter the owner's name.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in the answers it
+   detects, such as the test command, the product paths and the lint command, and shows where it found them. Check each
+   one. If the project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`. For a new project, enter
+   the owner's name.
    Open **Advanced** to change the defaults. If you enter a test command, you can choose whether Conveyor uses it
    for individual files when the command accepts file names. You can also use the test file patterns that setup finds.
    If you select **yes** for the Card Spine, enter the test file paths separated by commas.
@@ -756,25 +788,63 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    - Adding an existing project runs `check` (verifies the record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before changing anything), `clone` (for a repository address), `credential` (saves
      the tracker `authRef` in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and
-     registers the project in `host.json`), `commit` (commits the pack), and `doctor` (checks readiness, faults, and
-     held open issues).
+     registers the project in `host.json`), `commit` (commits the pack and pushes that commit), and `doctor` (checks
+     readiness, faults, and held open issues).
    - Creating a new project runs `check`, `mkdir` (creates the target folder), `copy` (writes `README.md` or copies
      validated files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`. For **Empty project**, it then runs
+     `skeleton` (files the first issue and holds it).
 
 The Board wizard has no control for a starting preset or skipping the pack commit. Only the `--answers` file of
 `conveyor.sh project add` and `conveyor.sh project create` can set `preset` (adding a `preset` step) or
 `commitPack: false` (skipping the commit in `commit`).
 
+`commit` pushes the pack to the project's remote even when the rule **Push when a card lands** is off, so a clone of the
+project has the pack. The rule does not change. If the remote refuses the push, the step fails with git's reason and
+keeps the commit. Click **Try again** to push the same commit. In these cases the step ends without a push, and its last
+line says why:
+
+- The project has no remote.
+- You add an existing project, and its default branch has other commits that the remote does not have. The line names
+  each of them. Push the branch yourself.
+
+If you add an existing project and do not approve its commands, the job does not run the project's `pre-push` hook. If
+the project has this hook and the pack is not on the remote, the step fails and keeps the commit. Push the branch
+yourself, then click **Try again**.
+
+Without that approval, the job also does not run a command that the project's own Git config names, such as
+`core.sshCommand` or a credential helper. It pushes with your own Git settings and the project's remote address. If the
+remote then refuses the login, the step fails with git's reason. Add the login to your own Git config, then click
+**Try again**.
+
+Without that approval, the job does not push to a folder on the build machine, because a push can run a hook in that
+folder. The step fails and keeps the commit. Push the branch yourself, then click **Try again**. The job does use a Git
+remote helper that you installed, such as `git-remote-codecommit`. It refuses an `ext::` address, because that address
+is a command.
+
 On a remote build machine, the Board server tracks the job and adds the finished project to its own `host.json`, even
 when the page is closed or the Board restarts. The finish page shows **Adding it to the Board** until `host.json` has
-the project, or shows the conflict reason if that name already points to another folder. If a step fails, the
-folder and any files or repository created so far stay in place. Click **Try again** to resume from the first
-unfinished step. The finish page lists what was created, any `doctor` faults with their fixes (marking the project not
-ready to build when faults exist), how many open issues are held with a link to **Queue**, and links to
-**Set up rules** (the Setup Wizard in Rules) and **Open Plan**.
+the project, or shows the conflict reason if that name already points to another folder.
+
+The Board then copies the project to its own machine, so that a Foreman can start there from **+ New terminal**. The
+last step, **Copy to this machine**, shows this. If the machine already has a checkout of the project, the Board uses
+it. Until the copy succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not marked as done.
+If the copy fails, the project stays on the Board and builds cards, and the step shows the reason. Correct the cause and
+click **Try again** in that step. This repeats only the copy, not the job. If you open the job again and a new check of
+the checkout fails too, the step shows both reasons. If the Board restarts before the copy succeeds, it makes the copy
+again without a click. When the Board runs on the build machine, there is no such step.
+
+If a step of the job fails, the folder and any files or repository created so far stay in place. Click **Try again** to
+resume from the first unfinished step.
+
+The finish page lists what was created, what is **Still to do**, how many open issues are held with a link to
+**Queue**, and links to **Set up rules** (the Setup Wizard in Rules) and **Open Plan**. **Still to do** shows
+what is missing, then the warnings and the notes of `setup` and `doctor`, each with its fix when it has one. Only a
+`doctor` fault or a Board-only hold marks the project not ready to build. A missing `CLAUDE.md` or `AGENTS.md`, a
+warning, or a note does not. For **Empty project**, the finish page also links the skeleton issue. Release that issue
+first, and let it land before you release other issues.
 
 A machine-only project (**Keep on this machine only**, or `--home local`) needs no remote account, and it lacks
 these features:
@@ -973,7 +1043,9 @@ no unit file, and prints foreground commands instead ([WSL2](#wsl2)). Install it
 When the service already runs, `install-service` writes its file on the project's commit. It leaves out of the
 service's `PATH` every folder under `~/.claude/` and every folder that does not exist. When the unit file already
 exists, `install-service` starts from its `PATH` and appends only existing folders outside `~/.claude/` that hold a
-tool Conveyor needs and that the old `PATH` lacks. If a folder under `~/.claude/` is the only place that holds a tool
+tool Conveyor needs and that the old `PATH` lacks. At the end of the `PATH`, it adds the standard folders of language
+tools that exist: `$CARGO_HOME/bin` (or `~/.cargo/bin`), `$GOPATH/bin` (or `~/go/bin`) and `/usr/local/go/bin`. A
+service that already runs uses a new `PATH` only after it starts again. If a folder under `~/.claude/` is the only place that holds a tool
 Conveyor needs, `install-service` still leaves it out and prints a warning naming the missing tool. If the running service is
 on an older commit, or runs with no commit (for example from a checkout), `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
 bootout` and `launchctl bootstrap` on macOS. For an older commit, the restart stops every project's loop and the cards the service runs. Conveyor

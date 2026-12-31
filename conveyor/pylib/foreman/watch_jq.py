@@ -282,8 +282,20 @@ PROBLEMS_BODY = r'''
       | .sha as $sha
       | ([.names | arrays | .[] | strings | select(. != "")] | join(", ") | if . == "" then "check" else . end) as $names
       | ((.url | strings | select(test("^https://"))) // "") as $url
+      | ((if (.repair | type) == "object" then .repair else null end) as $rep
+          | if $rep == null then ""
+            elif $rep.enabled == false then "no fix card filed: automatic check repair is off"
+            else ([$rep.checks | objects | to_entries[] | select(.value | objects)
+              | .key as $cn | .value as $v
+              | (($v.card | type) == "string" and ($v.card | length) > 0) as $hascard
+              | if $v.status == "filed" and $hascard then "fix card \($v.card) filed for \($cn)"
+                elif $v.status == "error" and $hascard then "fix card \($v.card) filed for \($cn) (\(($v.reason | strings | select(. != "")) // "state write failed"))"
+                elif $v.status == "green" or $v.status == "pending" then empty
+                elif $v.status == "off" then "no fix card filed for \($cn): automatic check repair is off"
+                else "no fix card filed for \($cn): \(($v.reason | strings | select(. != "")) // $v.status)" end] | join("; ")) end) as $rnote
       | ["remoteci:\($sha)", "remote checks failed", "",
          ("remote checks failed on \($sha) (\($names)): \((.reason | strings | select(. != "")) // "check failed")" | one)
+         + (if $rnote == "" then "" else "; \($rnote)" end)
          + (if $url == "" then "" else " (\($url))" end)]),
     # A card records line the check set aside (health quarantined, conveyor/lib/views.sh check()).
     (.quarantined | arrays | .[] | objects | ["quarantined:\(.line):\(.time)", "record set aside", "",
@@ -321,7 +333,7 @@ PROBLEMS_BODY = r'''
     # read from the snapshot field the list names: waiting, before, blocked and stopped (the stopped engine) are read
     # from health, above (the push the Board lists under blocked wakes as "push failing"). A kind added to the list
     # later wakes under its name. Each line is cut alone (one). An item of issue 0 names none: a card asking is named by who.
-    ($kinds[0][] | objects | select(.kind | IN("waiting", "before", "blocked", "stopped") | not) | (.kind | one) as $k | .from as $from
+    ($kinds[0][] | objects | select(.kind | IN("waiting", "before", "blocked", "stopped", "remoteCi") | not) | (.kind | one) as $k | .from as $from
       | $snap | (try getpath($from) catch null) | (if type == "array" then .[] else . end) | objects
       | ((.issue | numbers | select(. > 0) | "#\(.)") // "") as $n
       | ([.issue, .ref, .commit, .time, .card] | map(select(. != null) | one) | join(":") | if . == "" then "" else ":" + . end) as $id

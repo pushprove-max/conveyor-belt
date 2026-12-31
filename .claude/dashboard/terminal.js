@@ -197,7 +197,7 @@
 
   function applyCapability(data, opts) {
     state.unauth = false;
-    Object.assign(state, window.DASH_TERM_CHROME.parseCapability(data));
+    Object.assign(state, window.DASH_TERM_CHROME.parseCapability(data), window.DASH_TERM_RESEARCH_SETUP.parseRemoteFields(data));
     if (!state.unlocked) {
       closeAllTabs();
       return;
@@ -504,6 +504,7 @@
     state.researchSetupDirty = null;
     state.models = {};
     state.efforts = {};
+    Object.assign(state, window.DASH_TERM_RESEARCH_SETUP.parseRemoteFields({}));
     if (termHistorySearch) termHistorySearch.reset();
     if (termPage && termPage.reset) termPage.reset();
     closeAllTabs();
@@ -538,7 +539,7 @@
     const model = els.newModel.value;
     const effort = els.newEffort.value;
     const mode = els.newMode.value;
-    if (kind === 'lane-research' && !model) {
+    if (kind === 'lane-research' && els.newModel.options.length === 0) {
       setErr(els.newError, 'No models are listed for the selected CLI on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.');
       termModals.syncNewSubmit();
       return;
@@ -550,16 +551,20 @@
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
       kind, repo, cli, mode, model, effort,
     );
-    els.newSubmit.disabled = true;
+    const startDone = termModals.beginStart(kind, repo);
     let session;
     try {
       session = await postJson('/api/terms', payload);
     } catch (err) {
-      setErr(els.newError, err && err.message ? err.message : 'Could not start terminal.');
-      termModals.syncNewSubmit();
+      startDone();
+      if (!state.unlocked || state.unloading) return;
+      const reason = err && err.message ? err.message : 'Could not start terminal.';
+      setErr(els.newError, reason);
+      if (state.openModal !== els.modalNew) showNotice(reason);
       return;
     }
-    termModals.syncNewSubmit();
+    startDone();
+    if (!state.unlocked || state.unloading) return;
     if (!session || !session.id) {
       setErr(els.newError, 'Server returned no terminal session.');
       return;

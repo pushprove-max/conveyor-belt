@@ -13,6 +13,18 @@ load('project-wizard-state');
 load('project-wizard-finish');
 load('ct-shell-rules');
 
+// Bug caught: a finished job alone marked the Set up stage done, before the project was on the Board or copied here.
+test('Set up is complete only for a registered project with no copy left to make', () => {
+  const job = (registered, copy) => ({ state: 'done', registered, steps: copy ? [{ name: 'board-copy', state: copy }] : [] });
+  assert.equal(state.setupComplete(job(true)), true, 'the Board on the build host has no copy step');
+  assert.equal(state.setupComplete(job(true, 'done')), true);
+  assert.equal(state.setupComplete(job(true, 'running')), false);
+  assert.equal(state.setupComplete(job(true, 'failed')), false);
+  assert.equal(state.setupComplete(job(false)), false, 'the copy step is not there before the registration');
+  assert.equal(state.setupComplete({ ...job(true), state: 'running' }), false);
+  assert.equal(state.setupComplete(null), false);
+});
+
 test('Next must not claim GitHub is signed out while initial options load', () => {
   const errors = new Map();
   const draft = { createName: 'demo', createFolder: '/repos/demo', starters: ['empty'], starterChoice: 'empty', homeChoice: 'github', optionsLoading: true };
@@ -58,6 +70,19 @@ test('Card Spine requires actual files only for yes and drops stale files after 
   assert.equal(state.validateProject('app', answers, inspect, errors), true);
   answers['--spine-files'] = 'a_test.go';
   assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--spine', 'later']);
+});
+
+test('No tests yet must drop the test and product answers, and no lint must drop its files', () => {
+  const q = (flag, required) => ({ flag, kind: ['--product', '--lint-files'].includes(flag) ? 'list' : 'text', required });
+  const inspect = { questions: [q('--lint', false), q('--lint-files', true), q('--rule-files', false),
+    q('--no-tests', false), q('--product', true), q('--test', true)] };
+  const answers = { '--lint': 'no', '--lint-files': '*.rs', '--rule-files': 'yes', '--no-tests': 'yes', '--product': 'src/', '--test': '' };
+  const errors = new Map();
+  assert.equal(state.validateProject('demo', answers, inspect, errors), true, [...errors.keys()].join());
+  assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--lint', 'no', '--rule-files', 'yes', '--no-tests', 'yes']);
+  Object.assign(answers, { '--lint': 'cargo clippy', '--no-tests': 'no', '--test': 'cargo test' });
+  assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--lint', 'cargo clippy', '--lint-files', '*.rs',
+    '--rule-files', 'yes', '--no-tests', 'no', '--product', 'src/', '--test', 'cargo test']);
 });
 
 test('folder spaces cannot leave a login name that setup will reject', () => {
@@ -113,6 +138,12 @@ test('heldCountOf prefers doctor heldCount and falls back to setup heldCount', (
   assert.equal(state.heldCountOf({ steps: [{ name: 'setup', heldCount: 3 }, { name: 'doctor', heldCount: null }] }), 3);
   assert.equal(state.heldCountOf({ steps: [{ name: 'setup' }, { name: 'doctor', heldCount: 0 }] }), 0);
   assert.equal(state.heldCountOf({ steps: [{ name: 'setup', heldCount: -1 }, { name: 'doctor', heldCount: '3' }] }), null);
+});
+
+// Bug caught: the finish page kept doctor's count of 0 after the skeleton step held the first issue.
+test('heldCountOf prefers the skeleton count, which is newer than doctor', () => {
+  assert.equal(state.heldCountOf({ steps: [{ name: 'doctor', heldCount: 0 }, { name: 'skeleton', heldCount: 1 }] }), 1);
+  assert.equal(state.heldCountOf({ steps: [{ name: 'doctor', heldCount: 2 }, { name: 'skeleton', state: 'waiting' }] }), 2);
 });
 
 // Bug caught: doctor failure hid the finish summary, or an earlier setup failure showed the finish summary prematurely.

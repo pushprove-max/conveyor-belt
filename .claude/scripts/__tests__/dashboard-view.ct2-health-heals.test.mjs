@@ -578,7 +578,7 @@ test('the rebuilding note ages between stream writes', () => {
   assert.equal(behind(), '5m', 'Behind kept the lag of the last write');
 });
 
-// Bug it catches (#3871): Health kept the opaque Dashboard code row when conveyorUpdate was present, broke checkout Dashboard code when absent, showed raw ISO pin timestamps, inflated Telemetry faults for Up to date/Pinned states, or exposed mutating buttons to non-admins.
+// Bug it catches (#3871): Health kept the opaque Dashboard code row when conveyorUpdate was present, broke checkout Dashboard code when absent, showed raw ISO pin timestamps, inflated System faults for Up to date/Pinned states, or exposed mutating buttons to non-admins.
 test('Health renders Conveyor version checks when conveyorUpdate is present and preserves checkout Dashboard code when absent', () => {
   const SHA_OLD = 'a'.repeat(40);
   const SHA_NEW = 'b'.repeat(40);
@@ -649,7 +649,7 @@ test('Health renders Conveyor version checks when conveyorUpdate is present and 
   const memCmdk = searchCmdk(wDrift, 'conveyor');
   assert.match(memCmdk, /Open Conveyor Update details.*Pinned at v1\.60\.0/);
   assert.doesNotMatch(memCmdk, /Rollback Conveyor|Pin Conveyor|Unpin Conveyor|Check for Conveyor updates|Sync Board/);
-  assert.match(searchCmdk(wDrift, 'open telemetry'), /Open Telemetry › Health/);
+  assert.match(searchCmdk(wDrift, 'open system'), /Open System › Health/);
   wDrift.CT_OVERLAYS.close(false);
   wDrift.DASH_APP.update.setMe({ user: 'owner', role: 'admin' });
   const admCmdk = searchCmdk(wDrift, 'conveyor');

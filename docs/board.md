@@ -27,7 +27,8 @@ If you use SSH and the host's checkout is absent from this machine, the Board lo
 of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
 the checkout that holds the decision ledger and the folders beside the Board's checkout. For Fast and Research
 lanes, it also checks the main checkout of a lane worktree recorded in `records[].lanes.research.worktree` or
-`records[].lanes.fast.worktree`.
+`records[].lanes.fast.worktree`. If there is no local checkout, you can still start a **Foreman**, a **Fast lane** or a
+**Research lane** from **+ New terminal**. The Board then copies the project to this machine first.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
 waiting, landed but not pushed, and in need of your help. In the Claude Code side pane
@@ -71,10 +72,12 @@ When it can read the records again, it skips alerts it already sent for the same
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
-If **Send landed cards to** is **Pull request**, the Push row on Pulse and Live Floor says **1 pull request waits**
-and **Waits for merge**. The pull request number and card count link to the pull request. If Conveyor merges it
-automatically, the row names the **Merge pull request** rule, **Release** or **Idle**. After the merge, the row
-shows **Merged** and the time of the merge.
+If **Send landed cards to** is **Pull request**, no landing waits and no push runs, the Push row on Pulse and Live
+Floor says **1 pull request waits** and **Waits for merge**. The pull request number and card count link to the pull
+request. If Conveyor merges it automatically, the row names the **Merge pull request** rule, **Release** or **Idle**.
+After the merge, the row shows **Merged** and the time of the merge.
+While landings wait, a push runs or a push has failed, the **To merge** row shows the same link, card count and rule.
+Its count leaves out the landings that wait for the next push.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
@@ -185,13 +188,18 @@ CLIs (**Claude Code**, **Codex**, **OpenCode** and **Antigravity**). For **Shell
 **Where** with **This machine** and **Build host (SSH)** (non-multiplexed SSH: `ControlMaster=no`, `ControlPath=none`),
 each shown only when the project allows it. **Research lane** enables all four agent CLIs and selects
 `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
-from the models the selected CLI reported on this host (`clis.json`). OpenCode models keep
-their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
+from the models the selected CLI reported on this host (`clis.json`). If the build machine is another host, the list
+comes from the CLIs on the Board's machine, so it is there before the project has a local checkout. The Board reads
+the list again when you open the dialog and the list is more than ten minutes old. If the Board cannot read a CLI's
+models, the reason shows under **Model**. You can still start with **CLI default**, also in **Research lane**. If a new
+list no longer has the model or effort you picked, your choice stays. For a model, a note asks you to select another
+one, and the note goes when you do.
+OpenCode models keep their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
 **Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**
-omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
-the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
-terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
+omits **CLI default** for **Model** when the Board could read the CLI's list, and selects `lanes.research.model` first when it is in the selected CLI's list, or
+the first model in that list. When the selected CLI lists no models in **Research lane** and the build machine is this
+host, **Model** and **Start terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
 disabled for **Shell** (**This machine** and **Build host (SSH)**) and unconfigured **Research lane** projects that offer no
 setup option. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
@@ -219,9 +227,20 @@ chosen CLI and model. If a registered folder is on a branch with tracked changes
 number of changed files with **Use a new folder** and **Cancel**. **Cancel** closes the dialog and leaves the folder
 and host file unchanged. **Use a new folder** leaves the old folder untouched, registers the lane at a new folder in the
 host file, and starts the terminal. If setup fails, the dialog shows the command's own reason with **Try again**, and a
-failed first setup saves no choice in the host file. A project with no main checkout on this machine shows no setup option and
-says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
+failed first setup saves no choice in the host file. If the build machine is another host, setup copies a project that
+has no main checkout on this machine first. Otherwise a project with no main checkout shows no setup option and says so.
+A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
 permission check, origin check, session lock and model validation as starting a terminal.
+
+If the build machine is another host and the project has no checkout on this machine, the first start of a **Foreman**,
+a **Fast lane** or a **Research lane** copies it. The dialog shows "Copying the project to this machine…", and you
+cannot select **Start** again until the copy ends. The copy comes from the project's Git remote and goes in a folder
+beside the Board's checkout, with the name of the project. Later starts use the same folder. If the folder of a **Fast
+lane** or a configured **Research lane** is missing on this machine, a start of that lane makes it. Git uses this
+machine's saved sign-in and asks no questions, so make sure this machine can clone the project. If the copy fails, the
+dialog shows the reason and leaves no checkout. If the folder already holds something else, the dialog shows its path
+and the Board does not change it. A project with no remote that this machine can reach shows "This project is only on
+the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text.
 
 For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
 and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active
@@ -553,12 +572,12 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   count (for example, `246k tokens`) with no bar and no percentage. On screens
   960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
   sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
-- Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
-  paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
-  sends them through `/api/terms/<id>/chat/send`. Each picture path is pasted by itself with a trailing space
-  before your text so the CLI attaches it as a picture, and other file paths stay in the text. Between two pastes,
-  Conveyor waits until the pane screen changes, for up to 1 second, before it continues. Uploads in **Terminal** mode
-  still paste paths directly into the prompt.
+- Attach files with the paper clip button (**Attach a file**, or **Attach a photo or file** on phones), drag-and-drop
+  onto the Chat pane, or clipboard image paste. Chat stages attachments as removable pills (with whole previews
+  up to 96 px high for images and videos) and sends them through `/api/terms/<id>/chat/send`. Each picture path is
+  pasted by itself with a trailing space before your text so the CLI attaches it as a picture, and other file paths
+  stay in the text. Between two pastes, Conveyor waits until the pane screen changes, for up to 1 second, before it
+  continues. Uploads in **Terminal** mode still paste paths directly into the prompt.
 - On **Send**, your message appears at once in a dimmer bubble with its files, placed before transcript messages dated
   after its send, and the text box clears right away so you can keep typing. A message that starts with a slash command
   (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears
@@ -782,12 +801,22 @@ UI disables handoff or displays the refusal text inline.
   sending the message. Type `/` or select **/ Skills** to search discovered commands and skills through
   `GET /api/terms/<id>/suggest?kind=command&q=`. Verified native entries insert their `/cmd` or `$skill` trigger;
   unverified entries insert plain prose text instead, without sending synthetic `Escape` keys. Use `ArrowUp`,
-  `ArrowDown`, `Enter`, `Tab`, and `Escape` to move through and close the picker.
+  `ArrowDown`, `Enter`, `Tab`, and `Escape` to move through and close the picker. The list includes the CLI's own
+  commands after **/ Commands** has read them for the installed CLI.
+- **/ Commands:** Select **/ Commands** to list the commands of the CLI in this session, such as `/model` or
+  `/compact`, through `GET /api/terms/<id>/suggest?kind=builtin&q=`. Select a command to put it in the composer
+  without sending it. Select **/ Commands** again to close the picker. The first time for each CLI version, the Board
+  starts that CLI in the background, in an empty folder that it tells the CLI to trust, and reads its `/` menu. This
+  usually takes less than 30 seconds and uses no tokens. Later requests use the saved list. The picker leaves out
+  skills and command files that **/ Skills** finds. Commands from other CLI plugins can still show. In a Codex,
+  OpenCode or Antigravity Foreman session, the Board starts the CLI with the Foreman's private profile. If the read
+  fails, the picker shows the reason and **Try again**.
 - **Quick Commands:** Select **Quick Commands** to open a popover on desktop or a bottom sheet above the keyboard on
   narrow phones (390 px). Commands sync per user through `GET` and `PUT /api/terms/commands`, split into **Global**
   and **Project** lists. Select **Insert** to add the text to the composer without sending. Select **Run** to send
   it immediately without overwriting your unsent draft. **Run** is disabled while a turn is active or the terminal is
-  locked. Select **Manage** to add, edit, or delete commands inline.
+  locked. Select **Manage** to add, edit, or delete commands inline. The form keeps your text and the keyboard stays
+  open while the page updates.
 - **Session History:** Select **Session History** in the rail footer to search past Claude, Codex, OpenCode, and
   Antigravity sessions through `GET /api/terms/history/search`. Admins and single-owner local users can switch between
   **Managed** and **All repo**; non-admin multi-user members see only **Managed**. Each result shows a CLI and lane
@@ -945,9 +974,9 @@ the Cost panel's **Cost by card group and builder model** table.
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are **Terminal**
-(first, when terminals are enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and
-Benchmarks. On this page, a tab is the destination of the same name, and the live, queue and telemetry panels are on
-Live Floor, Queue and Telemetry. Live Floor is the live page: you see a thing and act on it there. Rules holds each
+(first, when terminals are enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and
+Benchmarks. On this page, a tab is the destination of the same name, and the live, queue and system panels are on
+Live Floor, Queue and System. Live Floor is the live page: you see a thing and act on it there. Rules holds each
 thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
@@ -1007,7 +1036,7 @@ project host before it draws the page.
 A help line under a part of a panel says what that part means. In **On the Belt**, press **?** beside the
 controls to read about the steps, the count and the pause buttons.
 
-- **Live Floor, Queue and Telemetry**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
+- **Live Floor, Queue and System**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
   **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push & Checks**, **Metrics**, **Cost**,
   **Landed Today**, **Release**, **Declined Findings** and **Queue forecast** (see [Control Tower v2](#control-tower-v2)
   for which view holds each panel). The browser tab's title shows the count of items that need you, "(4) Conveyor Board",
@@ -1324,7 +1353,7 @@ controls to read about the steps, the count and the pause buttons.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**, **Model prices** and
   **Schedules**, one at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects),
   [Rules presets](#rules-presets), [Schedules & Automations](#schedules--automations)).
-  **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
+  **System › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
   The model chip takes the color of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
@@ -1357,7 +1386,7 @@ An address with `?tab=control` opens Live Floor.
 
 Keys on the page:
 
-- `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
+- `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and Benchmarks.
 - `n` shows or hides the Needs you dock.
 - On **Tests**, `/` goes to the search field of the open view (**File Explorer**, **Diff Scan**, **Edits, Removed &
   Actions** or **Suite Reset**).
@@ -1365,7 +1394,7 @@ Keys on the page:
   In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
   Elsewhere, `/` goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
-  **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
+  **Auto-update settings (Rules › All projects)**, and **Open System › Health** for all users. Admins also get
   rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
   Conveyor Update modal on its **Overview & Status** tab. The rollback and pin entries open the modal on its
   **Versions, Pin & Rollback** tab. Both tabs have **Auto-update settings →** to jump to **Rules › All projects**.
@@ -1679,6 +1708,11 @@ When you come back to the Board's browser tab, the new data shows in the same wa
 - When the status mark says **Stale**, **No data** or **Feed stopped**, the button is next to the mark. On a phone,
   it is in **Menu**.
 
+After an update, Conveyor can build its card summaries again. If the data gets old during that build, the notice says
+`Conveyor is building the card summaries again after an update. The data is <n> min old and updates by itself.` The
+button is not next to the mark then, because a restart does not help. If the build fails, the usual notice and the
+button come back.
+
 Click the button, then click it again. The text next to the button shows that the feed restarts, and then the result.
 
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are
@@ -1731,7 +1765,7 @@ stays on **Show 100 more**. When that press shows the last rows, the button goes
 time. With **Show** at **All projects** and two or more projects on the machine, click the project name in the
 page heading. Pick a project for this view. On **Live Floor**, **Push & Checks** also shows controls for each
 project that has something to push or check. Click **Filter whole Board to <project>** in the same menu to set
-**Show** to that project. **Projects & Foremen** on **Telemetry** lists every project's rows, so it stays as it is.
+**Show** to that project. **Projects & Foremen** on **System** lists every project's rows, so it stays as it is.
 
 ## Control Tower v2
 
@@ -1743,7 +1777,7 @@ to open **Live Floor**. On a small phone (420 pixels wide or less), only the nam
 stands still.
 
 The top strip shows **Terminal** first (when terminals are enabled), followed by **Live Floor**, **Queue**, **3D View**,
-**Plan**, **Rules**, **Tests**, **Self-heals**, **Telemetry** and **Benchmarks**. The keys `1` to `9` open **Live
+**Plan**, **Rules**, **Tests**, **Self-heals**, **System** and **Benchmarks**. The keys `1` to `9` open **Live
 Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
 Board shortcuts. A badge on a destination counts what to look at there:
 
@@ -1755,7 +1789,7 @@ Board shortcuts. A badge on a destination counts what to look at there:
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at
   **All projects**.
-- **Telemetry**: the Health checks that show a fault or a warning. The badge is red when at least one check is a
+- **System**: the Health checks that show a fault or a warning. The badge is red when at least one check is a
   fault, and amber when there are only warnings. These checks do not go into **Needs you**.
 - **Rules**: what the Rules panels say needs you.
 
@@ -1764,8 +1798,8 @@ Checks** counts the commits that landed and are not pushed. **Lanes** counts the
 **Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has seven views: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**,
 **Model Prices** and **Schedules**. Its **Lanes** view
 says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
-names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
-panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
+names the projects on the machine and the machine. **Projects & Foremen** is a view of System, and it opens its
+panel. System's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
 panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
@@ -2549,7 +2583,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
-  Foremen** on Telemetry shows the same count in its "cards building now" as On the belt.
+  Foremen** on System shows the same count in its "cards building now" as On the belt.
 - **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
   shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
   code, with an **N more** button that shows the other names in the line); the first finding of its
@@ -2817,7 +2851,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
-- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project, or `Issue tracker`
+- **Issue tracker** in **System → Health** shows `Issue tracker (<provider>)` for each project, or `Issue tracker`
   when the snapshot does not name a known tracker. It reports whether
   the build machine is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time
   reported by the tracker. Status chips are **Reachable**, **Offline** (for Local Markdown), **Not signed in**,
@@ -2937,9 +2971,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   processes shows a yellow **closed: left over** chip. **Copy command** copies the command that stops those processes.
   **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
+- **System › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
   a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
-  The **Health Status** tab counts faults and warnings. With none, the tab has no count. The **Telemetry** badge shows
+  The **Health Status** tab counts faults and warnings. With none, the tab has no count. The **System** badge shows
   faults plus warnings: red when at least one check is a fault, amber when there are only warnings, and none when there
   are neither. Open **N checks fine** to see the folded checks.
   **Accounts & API Billing Pace** shows one card for each Claude account, even when more than one machine signs in to
@@ -2951,7 +2985,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   and shows the error when that login's reading is missing or old, so a good reading on another machine does not hide
   it. The bar mark shows the weekly guard you set in Rules on Claude only, even when the five-hour guard pauses picks.
   Reset times use your clock. A reading that needs attention appears with the faults or warnings above.
-- Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
+- Open **System › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
   and `antigravity`. Each card has a colored CLI chip. A long path shows its start and end. Hold the pointer
   over it to read the full path. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift across hosts** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
@@ -3062,7 +3096,7 @@ Board admin can add existing projects or create new projects on the Board. Non-a
 needed to add a project.
 
 To open the wizard, click **Rules › + Add project**, or click **Add project** in the **Show** scope menu or in
-**Telemetry › Projects & Foremen** (`?tab=rules&view=add-project`).
+**System › Projects & Foremen** (`?tab=rules&view=add-project`).
 
 The wizard walks through six steps. Nothing changes on the build machine, in Git, or on the tracker until you confirm
 **Review** and click **Set up project**.
@@ -3085,7 +3119,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    - For **Create a new project**, enter the project name. To change where Conveyor creates the project,
      click **Browse…**. Conveyor adds the project name to the folder you choose.
      **Empty project** is selected by default. It starts with a short README. Conveyor adds tests with the first
-     code it builds. To copy files without their history, choose **Copy another repository** and enter its address.
+     code it builds. Under it, you can write what you will build and with which language or tools. The text goes
+     unchanged into the first issue, which asks for the project skeleton.
+     To copy files without their history, choose **Copy another repository** and enter its address.
      **Next** inspects that repository for setup questions. Choose where the new repository will live:
      **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
      signed out plus **Open Terminal** when standalone terminals are on), **Use an empty repository**, or
@@ -3100,8 +3136,10 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the
    repository. You can choose any tracker and use a separate login for it. If the tracker uses the GitHub
    repository you plan to create, **Test connection** checks the login only.
-4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
-   detects. For a new project, enter the owner's name.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in the answers it
+   detects, such as the test command, the product paths and the lint command, and shows where it found them. If the
+   project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`. You can also choose to give the
+   project's `CLAUDE.md` and `AGENTS.md` to each card. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults, including whether to make fast and research lanes.
    You can use the test file patterns that setup finds. If you select **yes** for the Card Spine, enter the test file
    paths separated by commas.
@@ -3125,12 +3163,14 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
-     `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
+     `host.json`), `commit` (commits the pack and pushes that commit; [Setup](setup.md#setup) says when it does not
+     push), and `doctor` (checks faults, readiness, and held open issues).
    - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (writes `README.md` or copies validated
      files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`. For **Empty project**, it then runs
+     `skeleton` (files the first issue and holds it).
 
 The Board wizard has no control for a starting preset or skipping the pack commit. When you run
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
@@ -3152,16 +3192,25 @@ To change your answers after a failure, click **Add project** to start again. **
 When the job finishes (or when `doctor` fails), the finish page shows:
 
 - The project name, folder, repository, and tracker.
-- Each fault that `doctor` found with its fix, plus a banner saying the project is not ready to build (non-failing
-  `CLAUDE.md` and `AGENTS.md` notes are excluded). A fault that the failed step already shows as its reason is not
-  repeated here. When there are no faults, no warning banner shows.
+- A banner that says the project is not ready to build, when `doctor` found a fault or the project has a Board-only hold.
+  In all other cases, no warning banner shows.
+- **Still to do**: what is missing, then the warnings, then the notes that `setup` and `doctor` printed, each with its
+  fix when it has one. A missing `CLAUDE.md` or `AGENTS.md`, a warning, or a note does not make the project not ready. A
+  line that both steps print shows once. **Try again** updates the lines that `doctor` checks. A warning that only
+  `setup` gives, such as a terminal service that it could not install, stays as `setup` printed it. A line that the
+  failed step already shows as its reason is not repeated here. When nothing is left to do, there is no list.
 - The notice "The project's own commands were not run." when the project had runnable commands before setup and they were
   not approved.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.
+- For **Empty project**, a link to the skeleton issue. Release that issue first, and let it land before you release
+  other issues.
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
   project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
   jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until
   registration finishes, or shows the conflict reason if the name already points to another folder.
+- On a remote build machine, a last step, **Copy to this machine**. It copies the project to the Board's machine, so
+  that a Foreman can start there. Until the copy succeeds, the page says that a Foreman cannot start here. If the copy
+  fails, the step shows the reason and **Try again** ([details](setup.md#adding-a-project-from-the-board)).
 - **Add another project** to start the wizard again.
 
 A machine-only project (**Keep on this machine only**) needs no remote account, and it lacks:
@@ -3984,7 +4033,7 @@ If one session cannot be read, only its own part shows a warning and the known s
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan, self-heal or test action call.
 If you stop a Self-heals check, Conveyor counts the calls that reported usage. Calls with no record stay out of these rows.
 
-In **Telemetry › Cost & Judge Replay**, **Cost today** and **Cost, last 7 days** show the full Conveyor total with a split by kind on hover.
+In **System › Cost & Judge Replay**, **Cost today** and **Cost, last 7 days** show the full Conveyor total with a split by kind on hover.
 **Cost today** also shows what Claude and Codex sessions cost across all projects on the machine that runs the Board. The line names the machine.
 It includes requests outside project folders. If there were no requests today, the Board hides the line.
 If the Board cannot read all requests, it shows a warning. An unused CLI needs no session folder.
@@ -4639,7 +4688,8 @@ notes, Setting up the suite while `release-prep` sets up the machine of its suit
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
 notes card, Released, Notes missing, Suite not run, Ready to release.
 
-Below the version box and any Diff Scan warnings, three numbered steps each have a status chip.
+Below the version box and any Diff Scan warnings, three numbered steps each have a status chip. A project with a
+[deployment test](releases.md#the-deployment-test) has four: **Deployment test** is step 3, and **Release** is step 4.
 
 1. **Release notes** has **Preview & Edit Notes** when notes exist and **Show N changes** when there are changes.
    The step shows the notes draft `<version>.md` in the state folder, "drafted", or
@@ -4675,7 +4725,16 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, Step 3 shows
    the **Remote checks** strip for the candidate commit, including an identical-tree landing parent match on a merge
    commit. Running or failed remote checks refuse the release with a run or commit checks link. **Release without
-   tests** skips both the local full suite and remote checks.
+   tests** skips the local full suite, remote checks and the deployment test.
+
+The step **Deployment test** shows the workflow, the commit, the time it takes, the GitHub run and the jobs done.
+**Open on GitHub** opens that run. While the test runs, **Stop** cancels it on GitHub and ends the release run. After a
+failure, the step names the job and the step that failed, and **Release** waits. **Run it again** runs the release again
+with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
+When the card lands, the test does not start by itself: click **Run it again**
+([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set,
+**Run it again** does not show, and the failed test does not block **Release**. When the suite failed, the second click
+of **Release anyway** says that the deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**
@@ -4795,7 +4854,7 @@ found no warnings, when the scan failed or when the project has no release tag.
   Release anyway and Release without tests, below, also start a release.
 - **Release without tests** sits in step 3 beside **Release** (and in the version box after a failed suite). It acts
   on the version of the last release run while that run is not released. Otherwise it acts on the version in the box.
-  It skips both the local full suite and remote checks, and a line below it says so. It does not show when that version
+  It skips the local full suite, remote checks and the deployment test, and a line below it says so. It does not show when that version
   is not higher than the newest tag, or when it is the version of the last release run and that run is released. It is
   off while its request is sent, while the release step of that version runs, and while the last run still gives back
   its box. The first click reads `Release <version> without tests: click again`. A second click within 5 seconds runs
@@ -6567,7 +6626,7 @@ that had none. An entry still shows "not read" when the judge gave it no clear w
 
 Conveyor manages CLI accounts inside existing Board tabs with no new top-level tab.
 
-- **Telemetry › Health:** Shows a four-tile summary strip (Claude pool, Codex pool, Antigravity & OpenCode status, and build-host credential boundary) and grouped rows for all four CLIs on the active build host. Each row shows the label, status chip (`In use`, `At guard`, `Ready`, `Limit until HH:MM`, `Sign in needed`, or `Standby`), weekly and five-hour usage bars with guard ticks, and admin-only actions (`+ Add Claude account`, `+ Add Codex account`, `Sign in` / `Re-sign in`, and two-click `Remove` for named accounts). If removal fails because a project references the account, Health shows the affected projects and leaves other projects' rules untouched. Non-admin members see usage and status only, with no sign-in controls, OAuth links, or email addresses.
+- **System › Health:** Shows a four-tile summary strip (Claude pool, Codex pool, Antigravity & OpenCode status, and build-host credential boundary) and grouped rows for all four CLIs on the active build host. Each row shows the label, status chip (`In use`, `At guard`, `Ready`, `Limit until HH:MM`, `Sign in needed`, or `Standby`), weekly and five-hour usage bars with guard ticks, and admin-only actions (`+ Add Claude account`, `+ Add Codex account`, `Sign in` / `Re-sign in`, and two-click `Remove` for named accounts). If removal fails because a project references the account, Health shows the affected projects and leaves other projects' rules untouched. Non-admin members see usage and status only, with no sign-in controls, OAuth links, or email addresses.
 - **Rules › Models & AI › Accounts:** Shows one reorderable account list for Claude and one for Codex with `↑`, `↓`, and `On` / `Off` controls. Newly added accounts start `Off` (standby) and do not spend on a project until an admin turns them `On` and saves. The **Claude review preferred first account** menu distinguishes **Follow Claude order**, **Default (native `~/.claude`)** (only when the default login is included), and each included named account. Turning off the selected review account resets it to **Follow Claude order** and shows a notice. Both Claude and Codex have weekly and five-hour usage guard buttons; Codex guards default to `Off`. **Save rules** sends one compare-and-swap `account-policy` update, refuses empty pools, and rejects stale saves (HTTP 412) without overwriting newer saves. **Cancel** restores the last saved policy.
 - **Needs You:** Shows scoped pool alerts when one CLI has no usable account (including earliest recovery across mixed login and limit states), names the CLIs that keep running, and gives admins direct **Sign in to `<CLI>`** and **+ Add backup `<CLI>` account** buttons.
 - **Sign-In Modal:** Supports Claude (stdout link and one-time pasted code, rejecting localhost redirects), Codex (empty-stage device code with host/account confirmation banner), Antigravity (Google OAuth link, `https://antigravity.google/oauth-callback`, and restartable verification handling), and OpenCode (ephemeral non-tmux PTY at `/ws/accounts/login`, or a copyable `conveyor.sh login opencode` command when terminals are unavailable). Account names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, reserving `default` for both CLIs and `review` for Codex. Pasted codes clear on submit, close, and tab switch, and switching tabs or closing cancels the active host worker.

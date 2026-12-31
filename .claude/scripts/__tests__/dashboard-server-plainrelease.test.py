@@ -130,6 +130,33 @@ class PlainRelease(unittest.TestCase):
         self.assertIn('CONVEYOR_RELSKIP_WAIT=30 ', script, f'release-run skip script lacked wait bound: {script!r}')
         self.assertIn('release-run skip 1.2.3', script, f'release-run skip script wrong: {script!r}')
 
+    def test_deploy_again_is_sent_and_a_malformed_one_refused(self):
+        # Bug it catches: Run it again of a failed deployment test was refused as no release-run action; or a retry with no
+        # version, or with a flag of the suite (which the other forms take off before the check), reached the host.
+        fresh_control()
+        out = dh.ctl(act('release-run', 'deploy', 'again', '1.2.3'), self.ct)
+        self.assertEqual((out.status, calls()), (200, f'CONVEYOR_MAIN={HM} release-run deploy again 1.2.3'), f'deploy_again_sent: {out!r}')
+        for args in (['deploy'], ['deploy', '1.2.3'], ['deploy', 'again'], ['deploy', 'again', '1.2'], ['deploy', 'again', '1.2.3; id'],
+                     ['deploy', 'now', '1.2.3'], ['again', '1.2.3'], ['deploy', 'again', '1.2.3', '1.2.4'],
+                     ['deploy', 'again', '1.2.3', '--serial'], ['deploy', 'again', '1.2.3', '--machine', 'local']):
+            with self.subTest(args=args):
+                fresh_control()
+                out = dh.ctl(act('release-run', *args), self.ct)
+                self.assertEqual((out.status, calls()), (400, ''), f'deploy_again_malformed: release-run {args} answered {out!r}')
+
+    def test_the_fix_card_of_a_deployment_test_names_its_release_run(self):
+        # Bug it catches: the server refused the release run that File a fix card names, or sent a malformed one to the host.
+        fresh_control()
+        run = 'release-1.2.3-4242-20261230T100000Z'
+        out = dh.ctl(act('release-run', 'fixcards', '1.2.3', 'deploy', run), self.ct)
+        self.assertEqual((out.status, calls()), (200, f'CONVEYOR_MAIN={HM} release-run fixcards 1.2.3 deploy {run}'), f'deploy_fixcard_sent: {out!r}')
+        for args in (['fixcards', '1.2.3', 'deploy'], ['fixcards', '1.2.3', 'deploy', '1002'], ['fixcards', '1.2.3', 'suite', run],
+                     ['fixcards', '1.2', 'deploy', run], ['fixcards', '1.2.3', 'deploy', run + '; id'], ['fixcards', '1.2.3', 'deploy', run, '--serial']):
+            with self.subTest(args=args):
+                fresh_control()
+                out = dh.ctl(act('release-run', *args), self.ct)
+                self.assertEqual((out.status, calls()), (400, ''), f'deploy_fixcard_malformed: release-run {args} answered {out!r}')
+
     def test_run_script_timeout_does_not_block_on_escaped_child_pipes(self):
         # Bug it catches (self-heals h33ace5c12547): run_script() called unbounded p.communicate() after killpg(),
         # blocking until a grandchild in its own process group (like GNU timeout) closed stdout/stderr.

@@ -83,18 +83,61 @@ firstcode() { # <worktree>
   grep -Ev "^$|$TESTDOCRX" <<<"$paths" >/dev/null
 }
 
+# The product files whose staged change adds or changes a test inside them (bugproof.sh inlinekinds(), inlinesplit(): the
+# pack's tests.inline), one a line, of the kinds that <test.fileCommand>, or with none a runner of lib/filerun.sh, runs
+# so. A Python file is one only where doctestrun() says so, and an Elixir file never is: mix runs its doctests from a
+# test file. A src/ file of Rust is listed even when filerun.sh refuses it, so the run stops and says why, but not when
+# it holds no test case (exit 3).
+inlinetests() { # <worktree> <test.fileCommand>
+  local f k rc
+  while IFS= read -r -d '' f && IFS= read -r -d '' k; do
+    inlinesplit "$1" "$f" "$k" > /dev/null; rc=$?
+    [ $rc = 0 ] || [ $rc = 3 ] || continue # 3: a line holds both a test and code
+    case $f in
+      *.py) doctestrun "$1" "$f" "$2" || continue ;;
+      *.ex|*.exs) continue ;;
+      *) (cd "$1" && bash "$HERE/lib/filerun.sh" --which "$f") > /dev/null 2>&1; rc=$?
+        [ $rc != 3 ] || continue
+        [ $rc = 0 ] || [ -n "$2" ] || [[ /$f == */src/*.rs ]] || continue ;;
+    esac
+    printf '%s\n' "$f"
+  done < <(inlinekinds "$1")
+  wait $!
+}
+# Whether the run of the product file <file> runs its doctests. pytest, which is also Conveyor's own runner, does so only
+# with --doctest-modules, in <test.fileCommand> or in the settings file it reads: the nearest one with a pytest part. Without
+# it, pytest fails as it finds no test. Any other <test.fileCommand> is the project's way to run a file.
+doctestrun() { # <worktree> <file> <test.fileCommand>
+  local d=$2 c
+  if [ -n "$3" ]; then
+    [[ $3 == *pytest* || $3 == *py.test* ]] || return 0
+    [[ $3 != *--doctest-modules* ]] || return 0
+  fi
+  while :; do
+    case $d in */*) d=${d%/*} ;; *) d=. ;; esac
+    for c in 'pytest.ini:[pytest]' '.pytest.ini:[pytest]' 'pyproject.toml:[tool.pytest' 'tox.ini:[pytest]' 'setup.cfg:[tool:pytest]'; do
+      grep -qsF -- "${c#*:}" "$1/$d/${c%%:*}" || continue
+      grep -qE '^[^#;]*--doctest-modules' "$1/$d/${c%%:*}"; return
+    done
+    [ "$d" != . ] || return 1
+  done
+}
+# A project's first tests: the files owntests() gives, with those of inlinetests() (INLINETESTS, which owntests() and
+# nocounts() read; unset for each later card).
 # The caller restores main's names before landing or fixing.
 firsttests() { # <worktree>
-  local PACK=$1/.conveyor/project.json tc fc
+  local PACK=$1/.conveyor/project.json tc fc INLINETESTS='' firstfiles=() norunner=''
   norun "$1" ""
   if ! packget test.command tc test.fileCommand fc 2>"$1.test" || ! names 2>>"$1.test"; then
     echo "Could not read the test settings in $PACK." >> "$1.test"
   elif [ -z "$tc" ]; then
     echo "The first change with code or tests must set test.command in .conveyor/project.json." > "$1.test"
-  elif [ -z "$fc" ]; then
-    echo "Set test.fileCommand in .conveyor/project.json to run the first test." > "$1.test"
-  elif [ -z "$(owntests "$1")" ]; then
+  elif ! INLINETESTS=$(inlinetests "$1" "$fc" 2>"$1.test"); then
+    echo "Could not read the changed product files for tests inside them (tests.inline in $PACK)." >> "$1.test"
+  elif mapfile -t firstfiles < <(owntests "$1"); [ ${#firstfiles[@]} = 0 ]; then
     echo "No changed test file matches tests.patterns. Add a test and check tests.patterns in .conveyor/project.json." > "$1.test"
+  elif [ -z "$fc" ] && ! norunner=$(ownrunner "$1" "${firstfiles[@]}"); then
+    echo "Set test.fileCommand in .conveyor/project.json to run the first test. Reason: $norunner" > "$1.test"
   else
     tests "$1" || return $?
     [ -n "$TEST_NONE" ] || return 0
@@ -108,11 +151,19 @@ firsttests() { # <worktree>
 # given it: the check of lib/filerun.sh reads it so too) is no case, and comes off its pass count. Python unittest's
 # `Ran <n> test(s) in` line, less the `skipped=<k>` of its `OK` or `FAILED` line. Bugs: node's line counted as one
 # case run, and a Python file whose every case was skipped counted nothing, so neither was named.
+# In a project's first tests alone (firsttests(): INLINETESTS set), cargo's `test result: ok. <n> passed; <n> failed;`
+# lines too, their ignored cases in neither count; go's `ok <package> <time> [no tests to run]` and `? <package> [no
+# test files]`, which are no case run; and pytest's last line (`== 1 passed, 2 skipped in 0.1s ==`), less its skipped
+# cases. Go says nothing of a skipped test, so a Go file with skipped tests alone is not named.
 # Prints `<file><TAB><cases run>` for each file with such a line; any other line counts nothing (nocases()).
 nocounts() { # <worktree>
-  awk '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next } f == "" { next }
+  awk -v first="${INLINETESTS+1}" '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next } f == "" { next }
     NF == 3 && ($1 == "#" || $1 == "ℹ") && ($2 == "pass" || $2 == "fail") && $3 ~ /^[0-9]+$/ { n[f, $2] = $3; k[f] = 1; next }
     /^Ran [0-9]+ tests? in / { r[f] = $2; k[f] = 1; next }
+    first && /^test result: / && $5 == "passed;" && $7 == "failed;" { r[f] += $4 + $6; k[f] = 1; next }
+    first && (/^ok[ \t].*\[no tests to run\]$/ || /^\?[ \t].*\[no test files\]$/) { r[f] += 0; k[f] = 1; next }
+    first && /^(=+ )?[0-9]+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?)(, .*)? in [0-9.]+s/ {
+      t = $0; k[f] = 1; while (match(t, /[0-9]+ (passed|failed|error|xfailed|xpassed)/)) { r[f] += substr(t, RSTART) + 0; t = substr(t, RSTART + RLENGTH) }; next }
     /^(OK|FAILED)( \(.*\))?$/ { s[f] = match($0, /skipped=[0-9]+/) ? substr($0, RSTART + 8, RLENGTH - 8) : 0; next }
     /^ok [0-9]+ - / || /^✔ / { t = $0; sub(/^ok [0-9]+ - /, "", t); sub(/^✔ /, "", t); sub(/ \([0-9.]+m?s\)$/, "", t)
       if (t == f || substr(t, length(t) - length(f)) == "/" f || substr(f, length(f) - length(t)) == "/" t) z[f]++ }

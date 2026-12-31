@@ -364,6 +364,7 @@
         out.append(line('row pb-bar', bar));
       }
       for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(window.UNITS.pushFileLabel(key) ? 'mono' : 'grow', value)));
+      if (p.merge) out.append(line('row pb-fact', dim('To merge'), line('grow', window.UNITS.pushMerge(h, p.merge))));
       for (const [name, cards] of [['In this push', p.current], ['Waiting for the next push', p.waiting]]) {
         if (!cards.length) continue;
         const fold = h('details', 'pb-fold'), key = repo + '/' + name;

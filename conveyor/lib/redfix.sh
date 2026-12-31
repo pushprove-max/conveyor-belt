@@ -87,6 +87,83 @@ redlive() { # <card id, or "">
   [ -n "$1" ] || return 0
   cardall "$1" 2>/dev/null | jq -se 'any(.step | IN("landed", "closed", "blocked")) | not' >/dev/null
 }
+# An entry that lost a case or its push block goes when it holds nothing more. One a card landed cases of (fixed:
+# redpending(), lib/cardred.sh) stays under that card, so redcovered() still finds the landing.
+REDKEEP='def redkeep: if .cases != [] or .push != null or .post != null then . elif .fixed then .card = .fixed[-1].card else empty end;'
+# An engine before issue 4793 filed a push's failed file with no push: true. The push line of the card that filed it
+# names the file and the commit, so rec's case takes the mark from there.
+redpushmark() {
+  local s by f lines
+  while IFS=$'\t' read -r s by f; do
+    lines=$(cardall "$by" < /dev/null) \
+      || { echo "conveyor: the records of card $by could not be read, so $f was not checked for a failed push" >&2; return 1; }
+    jq -se --arg s "$s" --arg f "$f" "$PUSHMATCH"'any(.[] | select(.step == "push" and .result == "fail" and .kind == "check" and .sha == $s);
+      . as $p | {cases: [{file: $f}]} | pushmatch($p))' <<<"$lines" >/dev/null || continue
+    rec=$(jq -c --arg s "$s" --arg f "$f" 'map(if .sha == $s then .cases |= map(if .case == $f and .file == $f then .push = true else . end) else . end)' <<<"$rec") || return 1
+  done < <(jq -r '.[] | select((.card // "") == "") | .sha as $s | .cases[]?
+    | select(.push == null and .case == .file and (.by | strings) != "") | [$s, .by, .file] | @tsv' <<<"$rec")
+}
+# Under MAINRED.lock, takes out of rec (the reds array) each push failure that needs no fix card of its own (issue 4793:
+# main moved after the failed head, and a second card was made for a file a landed card had repaired). Only an entry
+# with no card, and of it only a file the push found failing (its case has push: true, mainredbatch(); or a hook's check
+# that is a file of that commit): each goes when redcovered() says main dealt with it (redkeep: what stays of the
+# entry). The next push runs the file again (pushtests()), so a file that still fails gets an entry at the new head.
+# While a fix card for the file runs, the failure stays, and redheld names its commit: no card is picked for that entry
+# yet. The card can close as already done, or block, with the file still red, and main does not move then.
+redpushdrop() {
+  local main='' s f why rc
+  redheld=()
+  redpushmark || return 1
+  while IFS=$'\t' read -r s f; do
+    [ -n "$main" ] || main=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") \
+      || { echo "conveyor: main's commit could not be read, so the failed files of the push were not checked against it" >&2; return 1; }
+    rc=0; why=$(redcovered "$s" "$f" "$main" < /dev/null) || rc=$?
+    [ "$rc" != 3 ] || redheld+=("$s")
+    [ "$rc" = 0 ] || continue
+    rec=$(jq -c --arg s "$s" --arg f "$f" "$REDKEEP"'map(if .sha != $s then . else
+      .cases |= map(select((.push == true and .file == $f) | not))
+      | if .push.check? == $f then del(.push) else . end | redkeep end)' <<<"$rec") || return 1
+    echo "conveyor: $f failed before the push of ${s:0:12} and gets no fix card of its own: $why" >&2
+  done < <(jq -r '.[] | select((.card // "") == "") | .sha as $s
+    | [(.cases[]? | select(.push == true) | .file), (.push.check? // empty)] | unique[] | [$s, .] | @tsv' <<<"$rec")
+}
+# Whether main already dealt with <file>, which failed on <commit>: a commit of main after it changed the file, or a fix
+# card for the file landed after it (an entry of rec names the card; was: the cards an entry had before; fixed: the
+# cards that landed a case of it). Prints which. Exit 3 when none did but such a card is on the belt, 1 when none is.
+# A card that waits for main (mainwait()) on a case of <commit>'s entry holds nothing back: that entry's own card ends
+# its wait. A commit main does not hold says nothing of main now, so it fails.
+redcovered() { # <commit> <file> <main's commit>
+  local c at got own on=1
+  git merge-base --is-ancestor "$1" "$3" && [ "$(git cat-file -t "$1:$2" 2>/dev/null)" = blob ] || return 1
+  at=$(git --literal-pathspecs rev-list -n 1 "$1..$3" -- "$2") || return 1
+  [ -z "$at" ] || { echo "${at:0:12} changed it on main since"; return 0; }
+  while IFS=$'\t' read -r c own; do
+    # A card in was that `retry` gave back has no lines, which redlive() reads as one that runs: only its landing counts.
+    if [ "$own" = true ] && redlive "$c" < /dev/null; then
+      [ -e "$CARDS/$c.live" ] && jq -e --arg s "$1" --slurpfile l "$CARDS/$c.live" \
+        'any(.[] | select(.sha == $s) | .cases[]?; .case | IN($l[0].mainWait.cases[]?))' <<<"$rec" >/dev/null || on=3
+    fi
+    got=$(cardall "$c" < /dev/null | jq -r 'select(.step == "landed") | .sha // empty') || return 1
+    for at in $got; do
+      ! git merge-base --is-ancestor "$at" "$3" || git merge-base --is-ancestor "$at" "$1" \
+        || { echo "its fix card $c landed since as ${at:0:12}"; return 0; }
+    done
+  done < <(jq -r --arg f "$2" '.[] | (select(any(.cases[]?; .file == $f) or .push.check? == $f)
+      | (.card // "" | select(. != "") | [., true]), (.was[]? | [., false])),
+    (.fixed[]? | select(.file == $f) | [.card, false]) | @tsv' <<<"$rec")
+  return "$on"
+}
+# redpushdrop() on the record itself, for a reader that picks nothing: the loop's look for a fix card to start (redfix(),
+# lib/run.sh), the pick's order (pickrequest(), lib/pickserver.sh) and the push's look for a card to wait for
+# (checkheld(), lib/push.sh). Prints redheld, the commits redpick() starts no card for now, as a JSON array.
+redprune() (
+  local commit="the failed files of the push" lock rec redheld=()
+  [ -s "$MAINRED" ] || { echo '[]'; return 0; }
+  mainredread || return 1
+  [ "$rec" = "$(jq -c .reds "$MAINRED")" ] || { jq -c '{reds: .}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED"; } \
+    || { echo "conveyor: the main-is-red record could not be written" >&2; return 1; }
+  jq -cn '$ARGS.positional' --args "${redheld[@]}"
+)
 # An entry's title (mainred()): "Main is red: <cases>"; a push block's (pushred()): "Push blocked: <check> fails on main", its cases after it.
 REDTITLE='def redtitle: ((if .push then "Push blocked: \(.push.check) fails on main" + ([.cases[].case] | if . == [] then "" else "; main is red: " + join(", ") end)
   elif .post then "Main is red: checks after landing"

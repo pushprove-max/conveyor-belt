@@ -315,3 +315,11 @@ tracker_openissues() { # [<fields>] [--label <name>]...
   done
   _tracker_py openissues "${args[@]}"
 }
+
+# How many open issues the control record <json> holds; fails if the list cannot be read.
+heldopen() { # <control record>
+  local raw
+  if [ "$(_tracker_type)" = github ]; then raw=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number)
+  else raw=$(TRACKER_TIMEOUT=60 tracker_openissues); fi \
+    && jq -e --argjson c "$1" '[.[].number | select(IN($c.held[]))] | length' <<<"$raw"
+}

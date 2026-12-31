@@ -461,7 +461,7 @@ test('Rules -> Issue tracker summary banner includes failed visibility and label
 });
 
 // Bug caught (E5): Health tNames omitted jira and rendered lowercase "Issue tracker (jira)".
-test('Telemetry -> Health displays capitalized Jira provider name', async () => {
+test('System -> Health displays capitalized Jira provider name', async () => {
   const d = full();
   d.panels.health.data.records = [{
     ...d.panels.health.data.records[0],

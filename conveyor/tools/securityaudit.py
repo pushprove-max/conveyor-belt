@@ -29,28 +29,7 @@ SKIP_CODES = frozenset({'guarded', 'trusted-input', 'unreachable', 'not-producti
 _SKIP_FIX_LABEL = 'PARAMETERIZE, CONTAIN-PATH, ALLOWLIST, ADD-CHECK or SAFE-API (optionally with ", LINT-GUARD")'
 
 
-def parse_security_skip(text):
-    """Allow only `<pairId> | <allowlisted code> | <one-line reason>` and reject refusal prose."""
-    if not isinstance(text, str):
-        raise TypeError('SKIP must be a string')
-    parts = text.split('|', 2)
-    if len(parts) != 3:
-        raise ValueError(
-            f'expected <pairId> | <{"|".join(sorted(SKIP_CODES))}> | <one-line reason>'
-        )
-    pid = auditcommon._unquote_val(parts[0])
-    code = auditcommon._unquote_val(parts[1]).lower()
-    reason = parts[2].strip()
-    if not PAIR_ID_RE.fullmatch(pid):
-        raise ValueError(f'invalid security pairId "{pid}"')
-    if code not in SKIP_CODES:
-        raise ValueError(f'SKIP code "{code}" is not one of {", ".join(sorted(SKIP_CODES))}')
-    if not reason or any(c in reason for c in '\r\x00\n'):
-        raise ValueError('SKIP reason must be a single non-empty line')
-    if auditcommon.is_refusal_prose(reason) or auditcommon.is_refusal_prose(text):
-        raise ValueError('SKIP reason contains refusal prose')
-    return {'pairId': pid, 'why': f'{code}: {reason}', 'skipCode': code}
-
+parse_security_skip = partial(gate.parse_coded_skip, name='security', pair_re=PAIR_ID_RE, codes=SKIP_CODES)
 
 SPEC = auditcommon.AuditSpec(
     name='security',
@@ -230,24 +209,10 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', context_path='
     def result(status, reason):
         return json.dumps({'status': status, 'sha': sha, 'reason': f'{reason} at {sha[:12]}'}) + '\n'
 
-    if not PAIR_ID_RE.fullmatch(pair_id):
-        return result('Could not verify', f'invalid pair ID {pair_id}')
-    raw_in = sys.stdin.read()
-    if not raw_in.strip():
-        return result('Could not verify', 'missing stored finding JSON on stdin')
     try:
-        finding = json.loads(raw_in)
-    except json.JSONDecodeError as exc:
-        return result('Could not verify', f'invalid finding JSON on stdin: {exc.msg}')
-    if not isinstance(finding, dict) or finding.get('pairId') != pair_id:
-        return result('Could not verify', 'missing or mismatched stored security finding')
-    scan_sha_ref = finding.get('scanSha')
-    if not isinstance(scan_sha_ref, str) or not scan_sha_ref.strip():
-        return result('Could not verify', 'missing scanSha on stored finding')
-    try:
-        scan_sha = ca.revision(root, scan_sha_ref, '--sha')
+        finding, scan_sha = gate.read_stored_finding(root, pair_id, PAIR_ID_RE, 'security')
     except ValueError as exc:
-        return result('Could not verify', f'invalid scanSha: {exc}')
+        return result('Could not verify', str(exc))
 
     f_site = finding.get('site') if isinstance(finding.get('site'), dict) else {}
     f_ctx = finding.get('context') if isinstance(finding.get('context'), dict) else {}
