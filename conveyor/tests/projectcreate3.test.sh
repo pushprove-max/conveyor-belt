@@ -414,7 +414,7 @@ t_projectcreategithublegacypush() {
 t_projectcreateskeleton() {
   # shellcheck disable=SC2034 # set by helpers/projectadd.sh and helpers/projectcreate.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PC_DST PC_CTL PC_ISSUES
-  local PATH=$PATH control pack group why='claude is not installed on this host (not on PATH)'
+  local PATH=$PATH control pack group bare why='claude is not installed on this host (not on PATH)'
   pc_local_ready
   PATH=$(without claude) || fail "without claude gave no PATH"
   pack=$PC_DST/.conveyor/project.json
@@ -461,9 +461,17 @@ t_projectcreateskeleton() {
   jq -e '.[] | select(.number == 2) | .body | split("\n## ")
     | (map(select(startswith("What to build\n")))[0]) as $build
     | (map(select(startswith("Done when\n")))[0] | split("\n")) as $done
-    | [".gitignore", "test.full", "CLAUDE.md", "AGENTS.md"] | map("`" + . + "`")
+    | ["./.gitignore", "test.full", "./CLAUDE.md", "./AGENTS.md"] | map("`" + . + "`")
     | all(.[]; . as $n | ($build | contains($n)) and any($done[]; startswith("- " + $n)))' <<<"$PC_ISSUES" >/dev/null \
     || fail "the skeleton issue does not ask for .gitignore, test.full, CLAUDE.md and AGENTS.md, each with a Done-when line: $PC_ISSUES"
+  # Bug caught: one bare name, such as the target of the AGENTS.md link, made release 1.68.0 refuse the whole issue.
+  # The filing check's own parser reads the names; its named() now drops a name with no folder, which that release did not.
+  bare=$(PYTHONPATH=$SRC python3 -S -c 'import json, sys
+from pylib.foreman import plugin_issue
+body = next(i["body"] for i in json.load(sys.stdin) if i["number"] == 2)
+names = {p.rstrip(".") for p in plugin_issue.PATH.findall(body)}
+print(*sorted(names & {".gitignore", "CLAUDE.md", "AGENTS.md"}))' <<<"$PC_ISSUES") || fail "could not read the file names in the skeleton issue"
+  [ -z "$bare" ] || fail "the skeleton issue names a file without ./ before it: $bare: $PC_ISSUES"
   # Bug caught: the issue reached a default split threshold, so the split judge could turn the first card into several.
   jq -c '.[] | select(.number == 2)' <<<"$PC_ISSUES" > "$T/$CASE/skeleton.json" || fail "could not save the skeleton issue"
   group=$(pc_local "$PC_DST" 'for f in prompts issues slices modelpick followups; do . "$1/lib/$f.sh" || exit 1; done

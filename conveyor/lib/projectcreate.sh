@@ -694,6 +694,8 @@ PA_SKELETON_NOBUILDER='This issue has no builder of its own: '
 
 # At the default split.doneWhen (6 items) the split judge could turn the skeleton into several cards, so the issue has at
 # most 5 Done-when items. Each is one line, as the reader of the items (SPLITSIZE, lib/slices.sh) drops a wrapped line.
+# A file in the top folder is written ./<name>: the filing check of release 1.68.0 (plugin_issue.py) refuses an issue that
+# names a file of the plugin with no folder, such as .gitignore, and a new project can follow that release.
 _pa_skeleton_body() { # <name> <about> <why no builder> <job_id>
   local name=$1 about=$2 why=$3 id=$4 fence=''
   if [ -n "$about" ]; then
@@ -706,7 +708,7 @@ This is the first card of $name, which has no code yet. Later cards copy from wh
 and let it land before other issues.
 
 ## What to build
-- \`.gitignore\`, before the first build or install runs: the build and dependency folders of the language. A card commits
+- \`./.gitignore\`, before the first build or install runs: the build and dependency folders of the language. A card commits
   each changed file that git does not ignore.
 - The folder layout for the product code and its tests.
 - One small feature that works from end to end.
@@ -716,16 +718,16 @@ and let it land before other issues.
   the command that runs each test of the project.
 - \`.conveyor/card-rules.md\`, at most 60 lines: the language and its versions, what goes in which folder, the test and
   lint commands, how to name things, and the path of the feature to copy as the example. It says only what the skeleton has.
-- \`CLAUDE.md\`, at most 40 lines: what the project is, its layout, and a pointer to \`.conveyor/card-rules.md\` for the
+- \`./CLAUDE.md\`, at most 40 lines: what the project is, its layout, and a pointer to \`.conveyor/card-rules.md\` for the
   rules. It does not repeat the rules.
-- \`AGENTS.md\`, a symbolic link to \`CLAUDE.md\`.
+- \`./AGENTS.md\`, a symbolic link to \`./CLAUDE.md\`.
 
 ## Done when
 - The feature works from end to end, its test passes with \`test.command\` and with \`test.fileCommand\`, the lint command in \`.conveyor/project.json\` passes, \`productPaths\` names the folders of the product code, and \`.conveyor/card-rules.md\` has at most 60 lines and describes only what the skeleton has.
-- \`.gitignore\` covers the build and dependency folders of the language, and the commit holds no file from them.
+- \`./.gitignore\` covers the build and dependency folders of the language, and the commit holds no file from them.
 - \`test.full\` in \`.conveyor/project.json\` is the command that runs each test of the project.
-- \`CLAUDE.md\` has at most 40 lines, says what the project is and its layout, and points to \`.conveyor/card-rules.md\` without repeating the rules.
-- \`AGENTS.md\` is a symbolic link to \`CLAUDE.md\`.
+- \`./CLAUDE.md\` has at most 40 lines, says what the project is and its layout, and points to \`.conveyor/card-rules.md\` without repeating the rules.
+- \`./AGENTS.md\` is a symbolic link to \`./CLAUDE.md\`.
 
 EOF
   [ -z "$why" ] || printf '%s%s. The builder of the project builds it.\n\n' "$PA_SKELETON_NOBUILDER" "$why"
