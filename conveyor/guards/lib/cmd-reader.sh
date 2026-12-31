@@ -19,6 +19,7 @@
 # unquoted here-document substitutions are extracted and parsed as commands.
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
 # cmd_read <command> paths <search flags JSON> prints NUL-separated taint:, var:, path:, subpath:, pattern: and code: records, including redirects.
+# cmd_read <command> shells prints NUL-separated <cwd>\0<body>\0 pairs for heredoc and written-script bodies run by a shell.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
@@ -51,6 +52,7 @@ sub is_interp {
 my %DATA_PRODUCERS = map { $_ => 1 } qw(echo printf);
 
 my $paths = ($ARGV[0] // "") eq "paths";
+my $shells = ($ARGV[0] // "") eq "shells";
 my $search_flags;
 if ($paths) {
   require JSON::PP;
@@ -68,9 +70,10 @@ sub taint_var {
 my %WRITTEN;
 our $CWD = "";
 
-our $shell_depth;
+our ($shell_depth, $spec_mode);
 sub emit {
   my ($kind, @args) = @_;
+  return if $spec_mode && $kind eq "raw" && $args[0] =~ /^(?:unclosed |trailing backslash )/;
   if ($paths && $kind eq "code") {
     # Keep the expression intact too. A quoted path can be only a suffix of a computed filename.
     push @PATH_OUT, "code:$args[1]";

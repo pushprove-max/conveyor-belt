@@ -31,12 +31,26 @@ sub split_env_s {
 }
 
 my %active;
+my @SHELL_BODIES;
+our (%spec_pipe, %exact_pipe);
+sub run_shell_body {
+  my ($body, $depth, $spec) = @_;
+  return if !defined $body || $body eq "" || $active{$body};
+  $spec = ($spec_pipe{$body} && !$exact_pipe{$body}) ? 1 : 0 unless defined $spec;
+  local $CWD = $CWD;
+  local (%spec_pipe, %exact_pipe);
+  local $in_nested = 1;
+  push @SHELL_BODIES, [$CWD, $body] if $shells;
+  run_text($body, $depth, 1, undef, $spec);
+}
+
 sub run_text {
-  my ($text, $depth, $line_no, $stdin) = @_;
+  my ($text, $depth, $line_no, $stdin, $spec) = @_;
   # Scripts can reach the shell again through stdin, ssh or eval.
   return if $active{$text};
   local $active{$text} = 1;
   local $shell_depth = $depth;
+  local $spec_mode = $spec_mode || ($spec ? 1 : 0);
   my ($pipes) = parse_shell($text, $depth, $line_no);
   return analyze_pipelines($pipes, $depth, $stdin);
 }
@@ -54,19 +68,27 @@ sub subst_outputs {
 }
 
 sub analyze_shell_args {
-  my ($words, $sub_lists, $depth, $stdin) = @_;
+  my ($words, $sub_lists, $depth, $stdin, $same_shell) = @_;
   local $in_nested = 1;
   my @expanded;
+  my $has_sub_out = 0;
   for my $idx (0 .. $#$words) {
-    push @expanded, subst_outputs($words->[$idx], $sub_lists->[$idx]);
+    my $w = subst_outputs($words->[$idx], $sub_lists->[$idx]);
+    $has_sub_out = 1 if $w ne $words->[$idx];
+    push @expanded, $w;
   }
-  run_text(join(" ", @expanded), $depth + 1, 1, $stdin);
+  my $joined = join(" ", @expanded);
+  local $CWD = $CWD unless $same_shell;
+  push @SHELL_BODIES, [$CWD, $joined] if $shells && $has_sub_out;
+  run_text($joined, $depth + 1, 1, $stdin);
 }
 
 sub analyze_pipelines {
   my ($pipes, $depth, $stdin, $in_group) = @_;
   my @outputs;
   for my $pipe (@$pipes) {
+    local %spec_pipe = %spec_pipe;
+    local %exact_pipe = %exact_pipe;
     my $cmds = $pipe->{cmds};
     my $in_pipe = (@$cmds > 1) ? 1 : 0;
     my $pipe_cond = $pipe->{cond} || 0;
@@ -116,6 +138,7 @@ sub analyze_cmd {
 
   # First, process command substitutions inside this command (they run first).
   for my $sub (@{$cmd->{subs}}) {
+    local $CWD = $CWD;
     if ($sub->{is_arith}) {
       # Inside $((...)), << is a shift operator, not a heredoc: scan only for nested substitutions.
       my @nested = scan_heredoc_body($sub->{text}, $depth + 1, $sub->{line} // 1);
@@ -133,14 +156,17 @@ sub analyze_cmd {
   my @hd_bodies;
   for my $hd (@{$cmd->{heredocs}}) {
     if (!$hd->{quoted}) {
+      local $CWD = $CWD;
       my @subs = scan_heredoc_body($hd->{body}, $depth + 1, $hd->{line});
       run_text($_, $depth + 1, $hd->{line}) for @subs;
     }
+    $exact_pipe{$hd->{body}} = 1; delete $spec_pipe{$hd->{body}};
     push @hd_bodies, $hd->{body};
   }
 
   # Collect here-strings as stdin data too.
   my @hs_bodies = @{$cmd->{herestrings}};
+  for (@hs_bodies) { $exact_pipe{$_} = 1; delete $spec_pipe{$_} }
 
   my @argv = @{$cmd->{argv}};
   my $head = @argv ? basename_of($argv[0]) : "";
@@ -149,7 +175,12 @@ sub analyze_cmd {
   local %shell_text;
   my @arg_subs = @{$cmd->{arg_subs}};
   for my $file (@{$cmd->{in_files}}) {
-    push @hd_bodies, written_inputs($file, $cmd->{subs});
+    my $is_spec = 0;
+    for my $b (written_inputs($file, $cmd->{subs}, \$is_spec)) {
+      if ($is_spec) { $spec_pipe{$b} = 1 unless $exact_pipe{$b} }
+      else { $exact_pipe{$b} = 1; delete $spec_pipe{$b} }
+      push @hd_bodies, $b;
+    }
   }
 
   # Collect output text this command produces (heredocs, here-strings, echo/printf args).
@@ -164,7 +195,14 @@ sub analyze_cmd {
   if ($head eq "cat" || $head eq "tee") {
     my @files = grep { $argv[$_] !~ /^-/ } 1..$#argv;
     if ($head eq "cat") {
-      push @produced, written_inputs($argv[$_], $arg_subs[$_]) for @files;
+      for (@files) {
+        my $is_spec = 0;
+        for my $b (written_inputs($argv[$_], $arg_subs[$_], \$is_spec)) {
+          if ($is_spec) { $spec_pipe{$b} = 1 unless $exact_pipe{$b} }
+          else { $exact_pipe{$b} = 1; delete $spec_pipe{$b} }
+          push @produced, $b;
+        }
+      }
     }
     # Move the input so the pipeline does not accumulate a second copy at every cat.
     if ($head eq "tee" || !@files || @{$cmd->{out_files}} || grep { $_ eq "-" } @argv) {
@@ -178,7 +216,11 @@ sub analyze_cmd {
     my $start = 1;
     $start = 2 if $head eq "printf" && $argv[1] =~ /%/;
     while ($start < @argv && $head eq "echo" && $argv[$start] =~ /^-[neE]+$/) { $start++ }
-    push @produced, join(" ", @argv[$start..$#argv]) if $start < @argv;
+    if ($start < @argv) {
+      my $out = join(" ", @argv[$start..$#argv]);
+      $exact_pipe{$out} = 1; delete $spec_pipe{$out};
+      push @produced, $out;
+    }
   }
   if (@{$cmd->{out_files}} && @produced) {
     record_output($_, @produced) for @{$cmd->{out_files}};
@@ -439,7 +481,7 @@ sub analyze_argv {
           emit("code", $prog, $_) for @$stdin;
           last;
         }
-        run_text($_, $depth + 1, 1) for @$stdin;
+        run_shell_body($_, $depth + 1) for @$stdin;
         return;
       }
       if ($o =~ /^-/) { shift @rest; shift @rsubs; next }
@@ -470,8 +512,7 @@ sub analyze_argv {
     if (@rest) {
       analyze_argv(\@rest, \@rsubs, $depth, $head eq "xargs" ? [] : $stdin);
     } elsif ($sudo_shell) {
-      local $in_nested = 1;
-      run_text($_, $depth + 1, 1) for @$stdin;
+      run_shell_body($_, $depth + 1) for @$stdin;
     }
     return;
   }
@@ -500,7 +541,7 @@ sub analyze_argv {
   if ($head eq "eval") {
     return unless @rest;
     local $in_nested = 1;
-    analyze_shell_args(\@rest, \@rsubs, $depth);
+    analyze_shell_args(\@rest, \@rsubs, $depth, undef, 1);
     return;
   }
 
@@ -532,7 +573,7 @@ sub analyze_argv {
     if (@rest) {
       analyze_shell_args(\@rest, \@rsubs, $depth, $stdin);
     } else {
-      run_text($_, $depth + 1, 1) for @$stdin;
+      run_shell_body($_, $depth + 1) for @$stdin;
     }
     return;
   }
@@ -551,7 +592,7 @@ sub analyze_argv {
       }
       $i++;
     }
-    run_text($_, $depth + 1, 1) for @$stdin;
+    run_shell_body($_, $depth + 1) for @$stdin;
     emit("cmd", @argv);
     return;
   }
@@ -606,8 +647,7 @@ sub analyze_argv {
       run_script_if_written($rest[$i], "shell", $depth, $rsubs[$i]);
       analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
     } else {
-      local $in_nested = 1;
-      run_text($_, $depth + 1, 1) for @$stdin;
+      run_shell_body($_, $depth + 1) for @$stdin;
     }
     emit("cmd", @argv);
     return;
@@ -666,6 +706,7 @@ sub analyze_argv {
       elsif ($rest[$i] =~ /^-c(.+)$/) { $val = $1 }
       elsif ($rest[$i] eq "--") { last }
       if (defined $val && $val =~ /^alias\.[^=]+=!(.*)$/s) {
+        local $CWD = $CWD;
         local $in_nested = 1;
         run_text($1, $depth + 1, 1);
       }
@@ -691,25 +732,38 @@ sub analyze_argv {
 }
 
 sub written_inputs {
-  my ($path, $subs) = @_;
+  my ($path, $subs, $is_spec_ref) = @_;
   for my $sub (@{$subs // []}) {
     return @{$sub->{outputs}} if defined $sub->{raw} && $path eq $sub->{raw} && $path =~ /^<\(/;
   }
   return unless %WRITTEN && defined $path && $path ne "";
-  return values %WRITTEN if $path =~ /[\$`]/;
+  if ($path =~ /[\$`]/) {
+    # Variable paths can be reassigned after an earlier write under the same name,
+    # so scan all written files; callers suppress prose-only unclosed/trailing-backslash
+    # diagnostics while keeping every parsed command and non-prose raw error.
+    $$is_spec_ref = 1 if $is_spec_ref;
+    return values %WRITTEN;
+  }
   my $np = norm_path($path);
   return exists $WRITTEN{$np} ? ($WRITTEN{$np}) : ();
 }
 
 sub run_script_if_written {
   my ($path, $role, $depth, $subs) = @_;
-  for my $body (written_inputs($path, $subs)) {
-    if ($role eq "shell") { local $in_nested = 1; run_text($body, $depth + 1, 1) }
+  my $is_spec = 0;
+  for my $body (written_inputs($path, $subs, \$is_spec)) {
+    if ($role eq "shell") { run_shell_body($body, $depth + 1, $is_spec) }
     else { emit("code", $role, $body) }
   }
 }
 
 run_text($INPUT, 0, 1);
+if ($shells) {
+  for my $b (@SHELL_BODIES) {
+    print $b->[0], "\0", $b->[1], "\0";
+  }
+  exit 0;
+}
 for my $rec (@RECORDS) {
   my $kind = shift @$rec;
   if ($paths) {

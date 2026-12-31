@@ -125,24 +125,42 @@ search_bounded() {
 # The search rule reads its own text: the command with every live
 # `$( )` and backtick span lifted out to a line of its own after the command
 # that holds it (a `$()` stays in its place), so a search inside one is judged
-# as the command it is; and with a note's text taken out, so prose that names
-# a search is not. A note is a here-document cat or tee reads, alone on its
-# line, with nothing after its end word; under an end word with no quote its
-# substitutions still run and are judged. Any other here-document is read as
-# commands, since a shell may be fed it or a later line may run the file. So a
-# note whose text names a search, followed by another command in the same
-# call, is still refused: write the note in its own call or with the Write tool.
+# as the command it is; and with every here-document body skipped as data
+# (quoted bodies completely, unquoted bodies keeping only their `$( )` and
+# backtick substitutions). When a command contains `<<`, the bodies that a
+# shell actually runs in that command (direct stdin, ssh shell stdin, or a
+# written script run later) are fetched from `cmd_read "$CMD" shells` and
+# appended inside `$SUB_OPEN`/`$SUB_CLOSE` markers so no guard treats data
+# written to a file or non-shell program as commands.
 # A substitution inside another is lifted the same way inside the outer one's
 # own lines, so it is judged after the outer commands before it and its state
 # ends where it closes.
 # A seat belt against an honest mistake, not a wall. Not followed: `eval`, a
 # command held in a variable, `bash -c '...'` text, process substitution, and
 # nesting deeper than the self-test covers.
-_st_open() { BUF+=("$OUT"); RET+=("$MODE"); DEP+=("$D"); KIND+=("$1"); HELD+=("$PEND"); OUT=""; PEND=""; D=0; MODE=code; }
+_st_open() {
+  BUF+=("$OUT"); RET+=("$MODE"); DEP+=("$D"); KIND+=("$1"); HELD+=("$PEND")
+  ST_TAG+=("$TAG"); ST_TQ+=("$TQ"); ST_DASH+=("$DASH"); ST_BASE+=("$BASE")
+  ST_HDN+=("${#HD_TAGS[@]}")
+  ST_HD_TAGS+=("${HD_TAGS[@]}"); ST_HD_TQS+=("${HD_TQS[@]}"); ST_HD_DASHS+=("${HD_DASHS[@]}")
+  OUT=""; PEND=""; D=0; TAG=""; TQ=""; DASH=""; BASE=0; HD_TAGS=(); HD_TQS=(); HD_DASHS=(); MODE=code
+}
 _st_close() {
   case "$MODE" in sq|asq) OUT+="'" ;; dq) OUT+='"' ;; esac
   PEND=${HELD[-1]}$SUB_OPEN$NL$OUT$NL$PEND$SUB_CLOSE$NL; OUT=${BUF[-1]}'$()'; MODE=${RET[-1]}; D=${DEP[-1]}
-  unset 'BUF[-1]' 'RET[-1]' 'DEP[-1]' 'KIND[-1]' 'HELD[-1]'
+  TAG=${ST_TAG[-1]}; TQ=${ST_TQ[-1]}; DASH=${ST_DASH[-1]}; BASE=${ST_BASE[-1]}
+  local _n=${ST_HDN[-1]} _len=${#ST_HD_TAGS[@]}
+  if (( _n > 0 )); then
+    HD_TAGS=("${ST_HD_TAGS[@]:_len-_n:_n}")
+    HD_TQS=("${ST_HD_TQS[@]:_len-_n:_n}")
+    HD_DASHS=("${ST_HD_DASHS[@]:_len-_n:_n}")
+    ST_HD_TAGS=("${ST_HD_TAGS[@]:0:_len-_n}")
+    ST_HD_TQS=("${ST_HD_TQS[@]:0:_len-_n}")
+    ST_HD_DASHS=("${ST_HD_DASHS[@]:0:_len-_n}")
+  else
+    HD_TAGS=(); HD_TQS=(); HD_DASHS=()
+  fi
+  unset 'BUF[-1]' 'RET[-1]' 'DEP[-1]' 'KIND[-1]' 'HELD[-1]' 'ST_TAG[-1]' 'ST_TQ[-1]' 'ST_DASH[-1]' 'ST_BASE[-1]' 'ST_HDN[-1]'
 }
 _st_sub() { # opens or closes a substitution at I; fails when none starts or ends there
   if [ "$C$N" = '$(' ]; then I=$((I+1)); _st_open p
@@ -150,30 +168,46 @@ _st_sub() { # opens or closes a substitution at I; fails when none starts or end
   elif [ ${#KIND[@]} -gt 0 ] && [ "${KIND[-1]}" = b ]; then _st_close
   else _st_open b; fi
 }
-NOTE_RE='(^|[;&|])[[:space:]]*(cat|tee)([[:space:]][^;&|]*)?$'
 search_text() {
   # Plain arithmetic goes first, as for the end-word check: its `<<` is a shift.
   local TEXT=$1
   [[ $TEXT != *'$(('* ]] || TEXT=$(sed -E 's/\$\(\([A-Za-z0-9_ +*\/%()<>-]*\)\)/0/g' <<<"$TEXT")
-  local OUT="" PEND="" MODE=code NL=$'\n' C N I T R D=0 LS=0 TAG="" TQ="" DASH="" NOTE=0 BODY="" BQ="" BASE=0 BD=0 RUN
-  local -a BUF=() RET=() DEP=() KIND=() HELD=()
+  local OUT="" PEND="" MODE=code NL=$'\n' C N I T R D=0 LS=0 TAG="" TQ="" DASH="" BASE=0 BD=0 RUN HTAG="" HTQ="" HDASH="" CONT="" BS="" _HL _CMP _POS
+  local -a BUF=() RET=() DEP=() KIND=() HELD=() ST_TAG=() ST_TQ=() ST_DASH=() ST_BASE=() HD_TAGS=() HD_TQS=() HD_DASHS=() ST_HDN=() ST_HD_TAGS=() ST_HD_TQS=() ST_HD_DASHS=()
   for ((I=0; I<${#TEXT}; I++)); do
     # Text up to the next character its mode acts on (a line end in each) is one step, as in strip_quoted.
     RUN=""; [ "$MODE" = code ] || RUN=${TEXT:I}
     case "$MODE" in
       sq) RUN=${RUN%%[\'$NL]*} ;; asq) RUN=${RUN%%[\\\'$NL]*} ;; dq) RUN=${RUN%%[\\\"\$\`$NL]*} ;;
-      sbody) RUN=${RUN%%[\\\'\"\$\`$NL]*} ;; nbody) RUN=${RUN%%[\\\$\`$NL]*} ;; comment) RUN=${RUN%%$NL*} ;; *) RUN="" ;;
+      nbody) RUN=${RUN%%[\\\$\`$NL]*} ;; comment) RUN=${RUN%%$NL*} ;; *) RUN="" ;;
     esac
     case "$MODE" in nbody|comment) ;; *) OUT+=$RUN ;; esac; I=$((I+${#RUN}))
     C=${TEXT:I:1}; N=${TEXT:I+1:1}
     if [ "$C" = "$NL" ]; then
-      # A body ends where bash ends it, whatever its text left open.
-      if [ -n "$BODY" ]; then
-        T=${TEXT:LS:I-LS}; [ -z "$DASH" ] || T=${T#"${T%%[!	]*}"}
+      if [ "$MODE" = nbody ]; then
+        T=${TEXT:LS:I-LS}
+        LS=$((I+1))
+        # Bash joins lines ending in an odd number of backslashes before matching an unquoted end word.
+        BS=${T##*[^\\]}
+        if (( ${#BS} % 2 == 1 )); then
+          CONT+=${T%\\}
+          continue
+        fi
+        T=${CONT}${T}; CONT=""
+        [ -z "$DASH" ] || T=${T#"${T%%[!	]*}"}
         if [ "$T" = "$TAG" ]; then
           while [ ${#BUF[@]} -gt "$BASE" ]; do _st_close; done
-          OUT+=$BQ; BQ="" BODY="" TAG="" MODE=code D=$BD
+          if [ ${#HD_TAGS[@]} -gt 0 ]; then
+            TAG=${HD_TAGS[0]} TQ=${HD_TQS[0]} DASH=${HD_DASHS[0]} BASE=${#BUF[@]} BD=$D
+            HD_TAGS=("${HD_TAGS[@]:1}") HD_TQS=("${HD_TQS[@]:1}") HD_DASHS=("${HD_DASHS[@]:1}")
+            [ -n "$TQ" ] && MODE=qbody || MODE=nbody
+          else
+            if [ -n "$PEND" ]; then OUT+=$NL$PEND; PEND=""; fi
+            [ -z "$OUT" ] || [ "${OUT: -1}" = "$NL" ] || OUT+=$NL
+            TAG="" TQ="" DASH="" MODE=code D=$BD
+          fi
         fi
+        continue
       fi
       LS=$((I+1))
     fi
@@ -188,18 +222,29 @@ search_text() {
         if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=$C$N; I=$((I+1))
         elif _st_sub; then :
         else OUT+=$C; [ "$C" = '"' ] && MODE=code; fi ;;
-      # A note under an end word with no quote: only what it runs is kept.
-      nbody) if [ "$C" = '\' ]; then [ "$N" = "$NL" ] || I=$((I+1)); else _st_sub; fi ;;
-      # Any other body is commands: BQ follows its quotes as the segment split
-      # will, to close an open one at the end word. With no quote on the end
-      # word bash runs every substitution in it, single quotes or not.
-      sbody)
-        if [ "$C" = '\' ] && [ "$N" != "$NL" ] && { [ "$BQ" != "'" ] || { [ -z "$TQ" ] && [[ $N == [\$\`\\] ]]; }; }; then OUT+=$C$N; I=$((I+1))
-        elif { [ -z "$TQ" ] || [ "$BQ" != "'" ]; } && _st_sub; then :
+      # Quoted heredoc body is pure data; scan lines once with read to stay O(N) on large bodies.
+      qbody)
+        _POS=0
+        while IFS= read -r _HL; do
+          _POS=$((_POS + ${#_HL} + 1))
+          _CMP=$_HL
+          [ -z "$DASH" ] || _CMP=${_CMP#"${_CMP%%[!	]*}"}
+          [ "$_CMP" != "$TAG" ] || break
+        done <<<"${TEXT:I}"
+        I=$((I + _POS - 1))
+        LS=$((I + 1))
+        if [ ${#HD_TAGS[@]} -gt 0 ]; then
+          TAG=${HD_TAGS[0]} TQ=${HD_TQS[0]} DASH=${HD_DASHS[0]} BASE=${#BUF[@]} BD=$D CONT=""
+          HD_TAGS=("${HD_TAGS[@]:1}") HD_TQS=("${HD_TQS[@]:1}") HD_DASHS=("${HD_DASHS[@]:1}")
+          [ -n "$TQ" ] && MODE=qbody || MODE=nbody
         else
-          OUT+=$C
-          if [ -n "$BQ" ]; then [ "$C" = "$BQ" ] && BQ=""; else case "$C" in "'"|'"') BQ=$C ;; esac; fi
-        fi ;;
+          if [ -n "$PEND" ]; then OUT+=$NL$PEND; PEND=""; fi
+          [ -z "$OUT" ] || [ "${OUT: -1}" = "$NL" ] || OUT+=$NL
+          TAG="" TQ="" DASH="" MODE=code D=$BD
+        fi
+        continue ;;
+      # Unquoted heredoc body: only substitutions run.
+      nbody) if [ "$C" = '\' ]; then [ "$N" = "$NL" ] || I=$((I+1)); else _st_sub; fi ;;
       code)
         case "$C" in
           '\') I=$((I+1)); [ "$N" = "$NL" ] || OUT+=$C$N ;;
@@ -217,24 +262,21 @@ search_text() {
                else
                  if [[ ${TEXT:I} =~ $_STRIP_PLAIN_END ]]; then
                    T=${BASH_REMATCH[1]}
-                   TAG=${T//[\'\"\\]/} DASH="" TQ="" NOTE=0
-                   [[ ${TEXT:I:3} == '<<-' ]] && DASH=1
-                   [ "$T" = "$TAG" ] || TQ=1
-                   [ ${#BUF[@]} -eq 0 ] && [ -z "$DASH" ] && [[ ${TEXT:LS:I-LS} =~ $NOTE_RE ]] && NOTE=1
+                   HTAG=${T//[\'\"\\]/} HDASH="" HTQ=""
+                   [[ ${TEXT:I:3} == '<<-' ]] && HDASH=1
+                   [ "$T" = "$HTAG" ] || HTQ=1
+                   HD_TAGS+=("$HTAG") HD_TQS+=("$HTQ") HD_DASHS+=("$HDASH")
                  fi
                  OUT+='<<'; I=$((I+1))
                fi ;;
           ';'|'|'|'&'|"$NL")
-            [ "$C" = "$NL" ] || NOTE=0
             # A lifted span is judged where it ran: after the command that holds it.
             if [ -n "$PEND" ] && [ "$C$N" != '&>' ] && [[ $C != '&' || $N == '&' || ${OUT: -1} != [\<\>] ]]; then OUT+=$NL$PEND; PEND=""; fi
             OUT+=$C
-            if [ "$C" = "$NL" ] && [ -n "$TAG" ]; then
-              R=${TEXT:I+1}; R=${R%"${R##*[![:space:]]}"}; T=${R##*"$NL"}
-              if [ "$NOTE" = 1 ] && [ "$T" = "$TAG" ] && [[ $NL${R%"$T"} != *"$NL$TAG$NL"* ]]; then
-                [ -z "$TQ" ] || break
-                MODE=nbody TAG=""
-              else BODY=1 MODE=sbody BASE=${#BUF[@]} BD=$D BQ=""; fi
+            if [ "$C" = "$NL" ] && [ ${#HD_TAGS[@]} -gt 0 ]; then
+              TAG=${HD_TAGS[0]} TQ=${HD_TQS[0]} DASH=${HD_DASHS[0]} BASE=${#BUF[@]} BD=$D CONT=""
+              HD_TAGS=("${HD_TAGS[@]:1}") HD_TQS=("${HD_TQS[@]:1}") HD_DASHS=("${HD_DASHS[@]:1}")
+              [ -n "$TQ" ] && MODE=qbody || MODE=nbody
             fi ;;
           *) OUT+=$C ;;
         esac ;;
@@ -248,6 +290,23 @@ search_text() {
 # Keep quoted newlines inside their words for all three checks.
 hook_fire_leg split
 mapfile -d '' -t COMMAND_SEGS < <(split_search_segments "$(search_text "$CMD")" '\0')
+if [[ $CMD == *'<<'* ]]; then
+  if ! declare -F cmd_read >/dev/null 2>&1; then
+    . "${BASH_SOURCE[0]%/*}/cmd-reader.sh" 2>/dev/null || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/cmd-reader.sh, so it cannot screen here-documents in this command." >&2; guard_refuse cmd-reader; }
+  fi
+  mapfile -d '' -t _SHELL_BODIES < <(cmd_read "$CMD" shells)
+  _INIT_CWD=${WR_CWD:-$PWD}
+  [ -d "$_INIT_CWD" ] || _INIT_CWD=$PWD
+  for ((_SI=0; _SI + 1 < ${#_SHELL_BODIES[@]}; _SI+=2)); do
+    _SCWD=${_SHELL_BODIES[_SI]} _SBODY=${_SHELL_BODIES[_SI+1]}
+    COMMAND_SEGS+=("0$SUB_OPEN" "0cd $(shq "$_INIT_CWD")")
+    [ -z "$_SCWD" ] || COMMAND_SEGS+=("0cd $(shq "$_SCWD")")
+    mapfile -d '' -t _SSEGS < <(split_search_segments "$(search_text "$_SBODY")" '\0')
+    COMMAND_SEGS+=("${_SSEGS[@]}")
+    COMMAND_SEGS+=("0$SUB_CLOSE")
+  done
+  unset _SHELL_BODIES _INIT_CWD _SI _SCWD _SBODY _SSEGS
+fi
 hook_fire_leg paths
 declare -A ALIAS=() FORLIST=() READVAR=()
 KEPT=()

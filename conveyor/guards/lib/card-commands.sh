@@ -211,7 +211,12 @@ if [ -n "$WR_PACK" ]; then
     done
   done
   WR_KEEP=$WR_CWD
+  WR_STACK=()
   for WR_SEG in "${COMMAND_SEGS[@]}"; do
+    case "${WR_SEG:1}" in
+      "$SUB_OPEN") WR_STACK+=("$WR_KEEP"); continue ;;
+      "$SUB_CLOSE") [ ${#WR_STACK[@]} = 0 ] || { WR_KEEP=${WR_STACK[-1]}; unset 'WR_STACK[-1]'; }; continue ;;
+    esac
     # Only cd and pushd move the directory of later segments; env -C moves its own segment's alone.
     WR_CWD=$WR_KEEP
     load_words "${WR_SEG:1}"

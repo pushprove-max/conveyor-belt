@@ -317,4 +317,62 @@ for f in hooks/hooks.json:"$T/proj" conveyor/card-settings.json:"$SRC"; do
     "$(via "${cmds[0]}" "${f#*:}" "systemctl --user is-active conveyor-machine.service" | tail -n 1)"
 done
 
+# Bug (#4687, D3): written_inputs() returned every %WRITTEN file (including a notes file with an apostrophe on
+# line 13) when a script run over ssh contained a dynamic read/exec (cat "$F" | bash) or ssh used a variable path.
+NOTES_13=$(printf 'line %d\n' $(seq 1 12))$'\ndon\x27t break\n'
+THREE_PART_OK="cat > /tmp/d/notes.md <<'EOF'
+${NOTES_13}EOF
+cat > /tmp/d/script.sh <<'EOF'
+systemctl status conveyor-machine.service
+cat \"\$F\" | bash
+EOF
+cd /tmp/d; scp script.sh devhost:/tmp/ && ssh devhost 'bash -s' < script.sh; echo ok"
+THREE_PART_BAD="cat > /tmp/d/notes.md <<'EOF'
+${NOTES_13}EOF
+cat > /tmp/d/script.sh <<'EOF'
+systemctl restart conveyor-machine.service
+cat \"\$F\" | bash
+EOF
+cd /tmp/d; scp script.sh devhost:/tmp/ && ssh devhost 'bash -s' < script.sh; echo ok"
+THREE_PART_VAR_OK="cat > /tmp/d/notes.md <<'EOF'
+${NOTES_13}EOF
+cat > /tmp/d/script.sh <<'EOF'
+systemctl status conveyor-machine.service
+EOF
+cd /tmp/d; scp script.sh devhost:/tmp/ && ssh devhost 'bash -s' < \"\$REL\"; echo ok"
+THREE_PART_VAR_BAD="cat > /tmp/d/notes.md <<'EOF'
+${NOTES_13}EOF
+cat > /tmp/d/script.sh <<'EOF'
+systemctl restart conveyor-machine.service
+EOF
+cd /tmp/d; scp script.sh devhost:/tmp/ && ssh devhost 'bash -s' < \"\$REL\"; echo ok"
+check "three-part script passes bash -n" 0 "$(bash -n <<<"$THREE_PART_OK" 2>&1; echo $?)"
+check "three-part script with apostrophe in notes heredoc passes" rc=0 "$(run "$THREE_PART_OK")"
+check "three-part script with restart in ssh script is refused" rc=2 "$(run "$THREE_PART_BAD" | tail -n 1)"
+check "three-part script with variable ssh redirect and apostrophe in notes passes" rc=0 "$(run "$THREE_PART_VAR_OK")"
+check "three-part script with variable ssh redirect and restart is refused" rc=2 "$(run "$THREE_PART_VAR_BAD" | tail -n 1)"
+# Bug (E1): a script run via a variable path must still be refused when it runs restart before a trailing unclosed quote or heredoc.
+E1_QUOTE="cat > /tmp/run.sh <<'EOF'
+systemctl restart conveyor-machine.service
+exit 0
+'
+EOF
+F=/tmp/run.sh; bash \"\$F\""
+E1_HEREDOC="cat > /tmp/run.sh <<'EOF'
+systemctl restart conveyor-machine.service
+cat <<END
+EOF
+F=/tmp/run.sh; bash \"\$F\""
+check "E1 restart before unclosed quote via variable path is refused" rc=2 "$(run "$E1_QUOTE" | tail -n 1)"
+check "E1 restart before unclosed heredoc via variable path is refused" rc=2 "$(run "$E1_HEREDOC" | tail -n 1)"
+# Bug (E2): reassigning a variable path must not hide a restart written to another file.
+E2_REASSIGN="S=/tmp/a.sh; cat > \"\$S\" <<'EOF'
+echo safe
+EOF
+cat > /tmp/b.sh <<'EOF'
+systemctl restart conveyor-machine.service
+EOF
+S=/tmp/b.sh; bash \"\$S\""
+check "E2 reassigned variable path running restart is refused" rc=2 "$(run "$E2_REASSIGN" | tail -n 1)"
+
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
