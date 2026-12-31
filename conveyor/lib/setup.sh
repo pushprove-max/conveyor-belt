@@ -2289,9 +2289,7 @@ doctor() {
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
   elif ! c=$(ctl); then
     no "cannot read the control record $CONTROL" "correct the record and run conveyor.sh doctor again"
-  elif { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number)
-         else e=$(TRACKER_TIMEOUT=60 tracker_openissues); fi; } \
-    && e=$(jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length' <<<"$e"); then
+  elif e=$(heldopen "$c"); then
     ok "$(heldline "$e")"
   else
     no_build "open issues not checked (cannot read the list)" "check access to the issue tracker and run conveyor.sh doctor again"

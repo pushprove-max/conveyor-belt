@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -14,6 +15,8 @@ from .tracker.base import TrackerError
 
 _CREATE_KEYS = frozenset({"setupArgs", "tracker", "authRef", "preset", "commitPack", "reviewed"})
 STARTERS = ("empty",)
+# The job spec is one argument of jq, which Linux limits to 128 KiB; a character takes at most 12 bytes there.
+ABOUT_MAX = 10000
 
 
 class _ReadAnswers(Protocol):
@@ -24,11 +27,13 @@ class _ValidateAuthRef(Protocol):
     def __call__(self, raw: Any, *, has_token: bool) -> dict[str, Any]: ...
 
 
-def _parse_create_args(args: list[str], usage_error: type[Exception]) -> tuple[str, str, str, str, str, bool, bool]:
+def _parse_create_args(
+    args: list[str], usage_error: type[Exception]
+) -> tuple[str, str, str, str, str, str, bool, bool]:
     opts: dict[str, str] = {}
     has_token = False
     is_public = False
-    flag_set = {"--name", "--folder", "--starter", "--home", "--answers"}
+    flag_set = {"--name", "--folder", "--starter", "--home", "--answers", "--about"}
     idx = 0
     while idx < len(args):
         arg = args[idx]
@@ -54,7 +59,24 @@ def _parse_create_args(args: list[str], usage_error: type[Exception]) -> tuple[s
     missing = [f for f in ("--name", "--folder", "--starter", "--home", "--answers") if f not in opts]
     if missing:
         raise usage_error(f"missing required option(s): {', '.join(missing)}")
-    return opts["--name"], opts["--folder"], opts["--starter"], opts["--home"], opts["--answers"], has_token, is_public
+    return (
+        opts["--name"], opts["--folder"], opts["--starter"], opts["--home"], opts["--answers"],
+        opts.get("--about", ""), has_token, is_public,
+    )
+
+
+def _validate_about(about: str, starter_kind: str, usage_error: type[Exception]) -> str:
+    """The text for the body of the first issue, unchanged; "" when it is blank."""
+    if not about.strip():
+        return ""
+    if starter_kind != "builtin":
+        raise usage_error("--about is only supported with --starter empty")
+    if len(about) > ABOUT_MAX:
+        raise usage_error(f"--about has {len(about)} characters; the most is {ABOUT_MAX}")
+    # Cs: bytes of the argument that are not UTF-8 (surrogateescape).
+    if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\t" for c in about.replace("\r\n", "\n")):
+        raise usage_error("--about must be UTF-8 text with no control characters")
+    return about
 
 
 def _validate_create_starter(
@@ -159,10 +181,13 @@ def cmd_validate_create(
     ],
 ) -> int:
     """Validate `project create` arguments and write the normalized job spec JSON to stdout."""
-    raw_name, raw_folder, starter, home, answers_path, has_token, is_public = _parse_create_args(args, usage_error)
+    raw_name, raw_folder, starter, home, answers_path, raw_about, has_token, is_public = _parse_create_args(
+        args, usage_error
+    )
     if not name_re.fullmatch(raw_name) or raw_name in (".", ".."):
         raise usage_error("name must match ^[A-Za-z0-9._-]+$ and not be '.' or '..'")
     starter_kind, starter_val, safe_starter = _validate_create_starter(starter, usage_error, validate_starter_url)
+    about = _validate_about(raw_about, starter_kind, usage_error)
     home_kind, url = _validate_create_home(home, has_token, is_public, usage_error, validate_url)
     target_dir = validate_target_dir(raw_folder, "--folder")
     data = read_answers_file(answers_path, allowed_keys=_CREATE_KEYS)
@@ -188,6 +213,7 @@ def cmd_validate_create(
         "starterKind": starter_kind,
         "starter": starter_val,
         "safeStarter": safe_starter,
+        "about": about,
         "source": source,
         "safeSource": safe_source,
         "name": raw_name,

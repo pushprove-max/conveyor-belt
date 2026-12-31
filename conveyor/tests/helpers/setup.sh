@@ -68,18 +68,23 @@ case "$1 $2" in
     ! grep -qixF -- "$n" "$G/labels" && echo "$n" >> "$G/labels" && echo "$n" >> "$G/created" ;;
   "auth status") [ ! -e "$G/out" ] ;;
   "release list") cat "$G/releases" ;;
-  "issue list") # $G/issues: the repo's issues, a JSON list of {number, state} (none: no issues); --state all: the newest
+  "issue list") # $G/issues: the repo's issues, a JSON list of {number, state} (none: no issues); --state all: the newest, or
+    # each as it stands when the call asks for the author
     i=$(cat "$G/issues" 2>/dev/null || echo '[]')
     if [[ " $* " == *" --state all --limit 1 "* ]]; then jq -c 'sort_by(-.number) | .[:1] | map({number})' <<<"$i"
-    elif [[ " $* " == *" --state open "* ]]; then jq -c 'map(select(.state == "open") | {number})' <<<"$i"; else exit 1; fi ;;
+    elif [[ " $* " == *" --state open "* ]]; then jq -c 'map(select(.state == "open") | {number})' <<<"$i"
+    elif [[ " $* " == *" --state all "*" --json number,body,url,author "* ]]; then echo "$i"; else exit 1; fi ;;
   "api graphql") # who opened each open issue of $G/issues (openissues() asks it after the list, as `control release` reads
     # them): OWNER for each; any other question fails, as before
     [[ $* == *'authorAssociation author { login }'* ]] || exit 1
     jq -c '{data: {repository: {nameWithOwner: "example/sample", issues: {pageInfo: {hasNextPage: false, endCursor: null},
       nodes: map(select(.state == "open") | {number, authorAssociation: "OWNER", author: {login: "o"}, editor: null, parent: null, subIssues: {nodes: []}})}}}}' \
       <<<"$(cat "$G/issues" 2>/dev/null || echo '[]')" ;;
-  "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101
-    printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" && echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;
+  "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101;
+    # with $G/create-lost, the issue is filed but the answer does not arrive
+    printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" || exit 1
+    [ ! -e "$G/create-lost" ] || { echo "HTTP 504: Gateway Timeout" >&2; exit 1; }
+    echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;
   "repo view") # the repository's visibility (privmode()): $G/visibility, else PUBLIC; any other question fails, as before
     [[ $* == *' --json visibility'* ]] && echo "{\"visibility\": \"$(cat "$G/visibility" 2>/dev/null || echo PUBLIC)\"}" ;;
   *) exit 1 ;;

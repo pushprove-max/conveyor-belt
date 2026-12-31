@@ -88,7 +88,10 @@ EOF
 t_projectcreatelocal() {
   # shellcheck disable=SC2034 # PA_URL, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local ghlog dst bare first_sha ans id rc wt land_out bye_src options doctor
+  local ghlog dst bare first_sha ans id rc wt land_out bye_src options doctor PC_CTL PC_ISSUES PA_STEP_RC
+  # Text that a shell, the fence of the body, the reader of dependencies or a retry would take for its own,
+  # and two line breaks at its end that $() drops.
+  local about=$'A "recipe" app in $(TypeScript)\n```\nDepends on: #1\n## Done when\n- \'x\'\nThis issue has no builder of its own: y\n\n'
   pa_fresh_sample "$CASE"
   ghlog=$T/$CASE/gh.log
   # stub: fail and log every gh call to prove machine-only project creation and landing never invoke gh.
@@ -111,14 +114,27 @@ EOF
      elif $flag == "--claude-key" or $flag == "--codex-key" then "none"
      else error("unexpected question: " + $flag) end)]}' <<<"$options" > "$ans" || fail "wrong questions: $options"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-local-app --folder "$dst" --starter empty --home local --answers "$ans"); rc=$?
+    --name my-local-app --folder "$dst" --starter empty --home local --answers "$ans" --about "$about"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create local failed: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
     .state == "done"
-    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor"])
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor", "skeleton"])
     and all(.steps[]; .state == "done" and .reason == null)
+    and .skeletonIssue == {number: 1, ref: "#1", url: null, held: true, noBuilder: null}
+    and ([.steps[-2:][].heldCount] == [0, 1])
   ' <<<"$PA_ST" >/dev/null || fail "local create job did not finish cleanly: $PA_ST"
+  # A retry that finds the issue takes no line of the owner's text for the reason of a missing builder.
+  pc_forget_skeleton "$id"
+  pa_run_step skeleton "$id"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.skeletonIssue | .number == 1 and .noBuilder == null' <<<"$PA_ST" >/dev/null \
+    || fail "wrong issue on retry (rc=$PA_STEP_RC): $PA_ST"
+  # The skeleton issue: held, on the default builder, waiting on no issue, each line of the owner's text kept.
+  pc_skeleton "$dst"
+  jq -e --slurpfile d "$SRC/lib/control-defaults.json" '.held == [1]
+    and .cards == {"1": {builder: ($d[0].model + {cli: "claude"})}}' <<<"$PC_CTL" >/dev/null || fail "wrong hold or builder: $PC_CTL"
+  jq -e --arg a "$about" 'length == 1 and .[0].title == "Set up the project skeleton" and .[0].waits == []
+    and (.[0].body | endswith("\n````text\n> " + ($a | gsub("\n"; "\n> ")) + "\n````"))' <<<"$PC_ISSUES" >/dev/null || fail "wrong skeleton issue: $PC_ISSUES"
   [ ! -e "$ghlog" ] || fail "local project create invoked gh: $(cat "$ghlog")"
   [ "$(git -C "$bare" rev-parse --is-bare-repository 2>/dev/null)" = true ] \
     || fail "origin repository is missing or not bare: $bare"
@@ -195,7 +211,7 @@ t_projectcreateurl() {
   pa_wait_terminal "$id"
   jq -e '
     .state == "done"
-    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "credential", "setup", "commit", "doctor"])
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "credential", "setup", "commit", "doctor", "skeleton"])
     and all(.steps[]; .state == "done" and .reason == null)
   ' <<<"$PA_ST" >/dev/null || fail "url create job did not finish cleanly: $PA_ST"
   [ "$(git -C "$dst" remote get-url origin)" = "$PA_URL" ] \
@@ -277,7 +293,8 @@ t_projectcreategithub() {
   pa_wait_terminal "$id"
   jq -e '
     .state == "done" and .repository == "octocat/gh-priv-app" and .repositoryHost == "github.com"
-    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor"])
+    and .skeletonIssue.ref == "#101" and .skeletonIssue.url == "https://github.com/octocat/gh-priv-app/issues/101"
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor", "skeleton"])
     and all(.steps[]; .state == "done" and .reason == null)
   ' <<<"$PA_ST" >/dev/null || fail "private github create did not finish cleanly: $PA_ST"
   jq -e '.isPrivate == true and .nameWithOwner == "octocat/gh-priv-app"' "$gh_st/repos/octocat__gh-priv-app/meta.json" >/dev/null \

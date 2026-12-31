@@ -298,6 +298,53 @@ pc_validate_create() { # <project create args...> -> sets PA_SPEC
     || fail "could not validate project create ($*): $PA_SPEC"
 }
 
+# Read the control record and every issue of the new project <dir>, whose tracker is local. waits is what the pick
+# reads in an issue's body as its dependencies (DEPS, lib/prompts.sh).
+pc_skeleton() { # <dir> -> sets PC_CTL, PC_ISSUES
+  PC_CTL=$(cd "$1" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN=$1 bash "$X" control) || fail "could not read the control record of $1"
+  PC_ISSUES=$(pc_local "$1" '. "$1/lib/prompts.sh" && tracker_call list_issues "{\"state\":\"all\"}" | jq -c "$DEPS"'\''map(. + {waits: (needs + farneeds + baddeps)})'\') \
+    || fail "could not read the issues of $1"
+}
+
+# Run <code> with the engine loaded for the new project <dir>; $1 there is the engine's folder.
+pc_local() { # <dir> <code>
+  (cd "$1" && CONVEYOR_MAIN=$1 bash -c '. "$1/conveyor.sh" state-dir >/dev/null && . "$1/lib/tracker.sh" && '"$2" _ "$SRC")
+}
+
+# Forget the issue in the job's state, as when the tracker filed it but the job stopped before it recorded it.
+pc_forget_skeleton() { # <job_id>
+  local st=$PA_JOBS/$1.state.json
+  jq 'del(.skeletonIssue)' "$st" > "$st.new" && mv "$st.new" "$st" || fail "could not drop the issue from $st"
+}
+
+# Run the real steps of an empty `--home local` create up to the pack, with no --about.
+pc_local_ready() { # -> sets PC_DST, PA_JOB_ID, PA_ST and what pa_fresh_sample sets
+  local step
+  pa_fresh_sample "$CASE"
+  PC_DST=$T/$CASE/app
+  jq -n '{setupArgs: ["--owner", "Dana", "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]}' \
+    > "$T/$CASE/answers.json" || fail "could not write answers"
+  pc_validate_create --name app --folder "$PC_DST" --starter empty --home local --answers "$T/$CASE/answers.json"
+  pa_init_job "$PA_SPEC" pc-local
+  for step in mkdir copy first-commit repository push setup; do
+    pa_run_step "$step"
+    [ "$PA_STEP_RC" = 0 ] || fail "local create $step step failed (rc=$PA_STEP_RC): $PA_ST"
+  done
+}
+
+# PATH without the folders that hold <cli>. A folder of links to the other programs of $G stands in for $G.
+pc_path_without() { # <cli>
+  local d f out=$T/$CASE/without-$1
+  mkdir -p "$out" || fail "could not create $out"
+  for f in "$G"/*; do
+    [ ! -x "$f" ] || [ "${f##*/}" = "$1" ] || ln -s "$f" "$out/" || fail "could not link $f"
+  done
+  while IFS= read -r -d : d; do
+    [ -x "$d/$1" ] || out+=:$d
+  done <<<"$PATH:"
+  printf '%s\n' "$out"
+}
+
 # Build the saved pre-push GitHub `project create` stage once per runner into <folder>.
 pc_before_push_make() ( # <folder>
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC gh_st ans dst

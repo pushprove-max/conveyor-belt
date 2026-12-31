@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Tests for `conveyor.sh project create --home github` tracker checks (Linear pairing and non-target GitHub trackers).
+# Tests for `conveyor.sh project create`: the tracker checks of `--home github` (Linear pairing and non-target GitHub
+# trackers), and the skeleton issue on a failure and a retry.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
@@ -403,4 +404,77 @@ t_projectcreategithublegacypush() {
     .state == "done" and has("repositoryState") == false and has("repositoryId") == false
     and all(.steps[]; .state == "done" and .reason == null)
   ' <<<"$PA_ST" >/dev/null || fail "legacy retry after push is done must skip repository and finish: $PA_ST"
+}
+
+# Bugs caught: the step filed the issue on a tracker that the pack got after setup, a failure after the filing lost its
+# reason, a retry filed a second issue when the owner had closed and renamed the first, a retry took an older issue with
+# a copied job id on a tracker that does not name the job's login, or a missing CLI of the default builder left the issue
+# on that builder, or on the project's with no word of it.
+t_projectcreateskeleton() {
+  # shellcheck disable=SC2034 # set by helpers/projectadd.sh and helpers/projectcreate.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PC_DST PC_CTL PC_ISSUES
+  local PATH=$PATH control pack why='claude is not installed on this host (not on PATH)'
+  pc_local_ready
+  PATH=$(pc_path_without claude)
+  pack=$PC_DST/.conveyor/project.json
+  cp "$pack" "$T/$CASE/pack.kept" && jq '.tracker = {type: "github"}' "$T/$CASE/pack.kept" > "$pack" || fail "could not change the tracker"
+  pa_run_step skeleton
+  [ "$PA_STEP_RC" != 0 ] && jq -e --arg m "$PA_CHANGED_MSG" '.steps[-1] | .state == "failed" and (.reason | startswith($m))' <<<"$PA_ST" >/dev/null \
+    || fail "took the changed tracker (rc=$PA_STEP_RC): $PA_ST"
+  [ ! -e "$G/filed" ] || fail "filed on the changed tracker: $(cat "$G/filed")"
+  cp "$T/$CASE/pack.kept" "$pack" || fail "could not restore the pack"
+  pc_local "$PC_DST" 'tracker_call create_issue "{\"title\":\"older\"}"' >/dev/null || fail "could not file the older issue"
+  control=$(CONVEYOR_MAIN=$PC_DST bash "$X" state-dir)/control.json
+  cp "$control" "$T/$CASE/control.kept" && echo '{' > "$control" || fail "could not damage the control record"
+  pa_run_step skeleton
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and .skeletonIssue.ref == "#2" and .skeletonIssue.held == false
+    and (.steps[-1] | .name == "skeleton" and .state == "failed" and (.reason | startswith("could not hold issue #2: conveyor: ")))' \
+    <<<"$PA_ST" >/dev/null || fail "the failed hold is not in the job status (rc=$PA_STEP_RC): $PA_ST"
+  # The worst moment for a retry: the issue is filed but not recorded, the owner closed and renamed it, and another
+  # member copied its job id to their older issue.
+  cp "$T/$CASE/control.kept" "$control" || fail "could not restore the control record"
+  pc_forget_skeleton "$PA_JOB_ID"
+  pc_local "$PC_DST" 'tracker_call close_issue "{\"number\":2}" && tracker_call edit_issue "{\"number\":2,\"title\":\"Skeleton\"}"
+    tracker_call edit_issue "{\"number\":1,\"title\":\"Set up the project skeleton\",\"body\":\"Filed by Conveyor project job '"$PA_JOB_ID"'.\"}"' \
+    >/dev/null || fail "could not change the issues"
+  pa_run_step skeleton
+  [ "$PA_STEP_RC" = 0 ] && jq -e --arg w "$why" '.skeletonIssue == {number: 2, ref: "#2", url: null, held: true, noBuilder: $w}
+    and (.steps[-1] | .heldCount == 0 and (.lastLine | endswith("with no builder of its own: " + $w)))' <<<"$PA_ST" >/dev/null \
+    || fail "retry (rc=$PA_STEP_RC): $PA_ST"
+  pc_skeleton "$PC_DST"
+  jq -e '.held == [2] and .cards == {}' <<<"$PC_CTL" >/dev/null || fail "wrong hold or builder: $PC_CTL"
+  jq -e --arg w "$why" 'length == 2 and (.[] | select(.number == 2) | .body | startswith("Owner: before you release this issue, add what to build")
+    and contains("This issue has no builder of its own: " + $w))' <<<"$PC_ISSUES" >/dev/null || fail "wrong issues: $PC_ISSUES"
+}
+
+# Bugs caught: after the answer to the filing was lost, a retry filed a second issue or took a copy of the issue (its job
+# id is public) for its own: an older issue under the job's login, or an outsider's. Or the step changed the builder of
+# a project that does not use the default one.
+t_projectcreateskeletoncopy() {
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pc_before_push
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PC_GH_ST PC_DST PC_ANS PC_CTL step
+  pc_before_push "$CASE"
+  for step in repository push setup; do
+    pa_run_step "$step"
+    [ "$PA_STEP_RC" = 0 ] || fail "$step step failed (rc=$PA_STEP_RC): $PA_ST"
+  done
+  (cd "$PC_DST" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN=$PC_DST bash "$X" control model claude claude-haiku-5-5 low) >/dev/null \
+    || fail "could not set the project's builder"
+  # GitHub files the job's issue, #101, but the answer is lost.
+  printf '[{"number":90,"state":"open","body":"","author":{"login":"octocat"}}]\n' > "$G/issues"
+  : > "$G/create-lost"
+  pa_run_step skeleton
+  [ "$PA_STEP_RC" != 0 ] && [ "$(wc -l < "$G/filed")" -eq 1 ] && jq -e '(has("skeletonIssue") | not) and (.steps[-1].reason | contains("504"))' \
+    <<<"$PA_ST" >/dev/null || fail "the lost answer is not in the job status (rc=$PA_STEP_RC): $PA_ST"
+  rm "$G/create-lost" || fail "could not let gh answer again"
+  # Before the retry each other issue gets the job id: #150 is newer, #100 was filed just before #101, #90 was there
+  # before the job listed the issues. The owner renamed #101.
+  jq -n --arg b "Filed by Conveyor project job $PA_JOB_ID." '[[150, "mallory"], [101, "octocat"], [100, "mallory"], [90, "octocat"]]
+    | map({number: .[0], title: (if .[0] == 101 then "Skeleton" else "Set up the project skeleton" end), body: $b, state: "open", author: {login: .[1]}})' > "$G/issues"
+  pa_run_step skeleton
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.skeletonIssue.number == 101' <<<"$PA_ST" >/dev/null || fail "retry (rc=$PA_STEP_RC): $PA_ST"
+  [ "$(wc -l < "$G/filed")" -eq 1 ] || fail "the retry filed again: $(cat "$G/filed")"
+  PC_CTL=$(cd "$PC_DST" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN=$PC_DST bash "$X" control) || fail "could not read the control record"
+  jq -e --slurpfile d "$SRC/lib/control-defaults.json" '(.held | index(101)) and (.held - [90, 100, 150] == .held) and .model.model == "claude-haiku-5-5" and .model.effort == "low"
+    and .cards == {"101": {builder: ($d[0].model + {cli: "claude"})}}' <<<"$PC_CTL" >/dev/null || fail "wrong hold or builder: $PC_CTL"
 }

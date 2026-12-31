@@ -114,7 +114,8 @@ t_projectcreatecopyro() {
 }
 
 # Bug caught: non-clone marketplace copy could not create a machine-only local project with failing gh because
-# headof() did not fall back to _su_release_git() when gh was unavailable or unauthenticated.
+# headof() did not fall back to _su_release_git() when gh was unavailable or unauthenticated; or its skeleton step
+# failed as the release that the project follows has no lib/automations.sh and no heldopen().
 t_projectcreatenoclone() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
@@ -132,6 +133,12 @@ t_projectcreatenoclone() {
   cp "$SRC/../.claude/scripts/requirements.txt" "$copy/.claude/scripts/requirements.txt" \
     && cp "$SRC/../.claude/scripts/requirements.txt" "$plugin_src/.claude/scripts/requirements.txt" \
     || fail "could not copy Board requirements.txt"
+  # The release as one from before both: doctor has the count under another name.
+  rm "$plugin_src/conveyor/lib/automations.sh" \
+    && perl -ni -e 'print unless m{/automations\.sh"}' "$plugin_src/conveyor/lib/runjobs.sh" \
+    && perl -pi -e 's/\bheldopen\b/oldheld/' "$plugin_src/conveyor/lib/tracker.sh" "$plugin_src/conveyor/lib/setup.sh" \
+    && ! grep -rqw heldopen "$plugin_src/conveyor/lib/tracker.sh" "$plugin_src/conveyor/lib/setup.sh" \
+    || fail "could not make the older release"
   jq -n '{name: "conveyor-belt", repository: "https://github.com/example/conveyor-belt"}' \
     > "$copy/.claude-plugin/plugin.json" || fail "could not write plugin manifest"
   cp "$copy/.claude-plugin/plugin.json" "$plugin_src/.claude-plugin/plugin.json" || fail "could not copy manifest"
@@ -169,7 +176,7 @@ EOF
   pa_wait_terminal "$id"
   jq -e '
     .state == "done"
-    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor"])
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor", "skeleton"])
     and all(.steps[]; .state == "done" and .reason == null)
   ' <<<"$PA_ST" >/dev/null || fail "non-clone create should finish with failing gh via git tag fallback: $PA_ST"
   grep -Fq "release v1.0.0, the newest release" "$PA_JOBS/$id.log" || fail "doctor missed the release found from tags"

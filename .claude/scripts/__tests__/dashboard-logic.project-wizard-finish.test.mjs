@@ -115,6 +115,12 @@ test('heldCountOf prefers doctor heldCount and falls back to setup heldCount', (
   assert.equal(state.heldCountOf({ steps: [{ name: 'setup', heldCount: -1 }, { name: 'doctor', heldCount: '3' }] }), null);
 });
 
+// Bug caught: the finish page kept doctor's count of 0 after the skeleton step held the first issue.
+test('heldCountOf prefers the skeleton count, which is newer than doctor', () => {
+  assert.equal(state.heldCountOf({ steps: [{ name: 'doctor', heldCount: 0 }, { name: 'skeleton', heldCount: 1 }] }), 1);
+  assert.equal(state.heldCountOf({ steps: [{ name: 'doctor', heldCount: 2 }, { name: 'skeleton', state: 'waiting' }] }), 2);
+});
+
 // Bug caught: doctor failure hid the finish summary, or an earlier setup failure showed the finish summary prematurely.
 test('showFinishPage only shows for done jobs or jobs failing at doctor', () => {
   assert.equal(state.showFinishPage({ state: 'done', steps: [] }), true);

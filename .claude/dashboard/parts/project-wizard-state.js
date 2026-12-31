@@ -458,10 +458,11 @@
   }
 
   function heldCountOf(job) {
-    const doc = stepByName(job, 'doctor');
-    if (doc && Number.isInteger(doc.heldCount) && doc.heldCount >= 0) return doc.heldCount;
-    const setup = stepByName(job, 'setup');
-    if (setup && Number.isInteger(setup.heldCount) && setup.heldCount >= 0) return setup.heldCount;
+    // The newest count first: the skeleton step holds one more issue after doctor counted.
+    for (const name of ['skeleton', 'doctor', 'setup']) {
+      const step = stepByName(job, name);
+      if (step && Number.isInteger(step.heldCount) && step.heldCount >= 0) return step.heldCount;
+    }
     return null;
   }
 

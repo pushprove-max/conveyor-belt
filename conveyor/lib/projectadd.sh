@@ -112,6 +112,8 @@ _pa_step_meta() { # <step_name> <out_file> -> JSON patch for step
         | ([.[] | capture("; (?<n>[0-9]+) open issues? held;") | (.n | tonumber)] | last // null) as $h
         | {todo: (todo | map(select(rechecked | not)))}
         + if $h != null then {heldCount: $h} else {} end' <<<"$text" ;;
+    skeleton)
+      jq -Rsc '[split("\n")[] | capture("^open issues held: (?<n>[0-9]+)$") | {heldCount: (.n | tonumber)}] | last // {}' "$f" ;;
     *) printf '{}\n' ;;
   esac
 }
@@ -181,7 +183,8 @@ _pa_initial_state() { # <job_id> <spec_json>
       {name: "setup", state: "waiting", lastLine: "", reason: null},
       (if .preset != null then {name: "preset", state: "waiting", lastLine: "", reason: null} else empty end),
       {name: "commit", state: "waiting", lastLine: "", reason: null},
-      {name: "doctor", state: "waiting", lastLine: "", reason: null}
+      {name: "doctor", state: "waiting", lastLine: "", reason: null},
+      (if .starter == "empty" then {name: "skeleton", state: "waiting", lastLine: "", reason: null} else empty end)
     ] else [
       {name: "check", state: "waiting", lastLine: "", reason: null},
       (if .kind == "url" then {name: "clone", state: "waiting", lastLine: "", reason: null} else empty end),
@@ -661,6 +664,7 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
     doctor)
       doc_skip=$(mktemp "$PA_DIR/docskip.XXXXXX") && chmod 600 "$doc_skip" || { rm -f "$out"; return 1; }
       ( _pa_close_lock; PA_DOCTOR_SKIP_FILE=$doc_skip _pa_step_doctor "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    skeleton) ( _pa_close_lock; _pa_step_skeleton "$spec" ) >"$out" 2>&1 || rc=$? ;;
     *) echo "unknown step: $step" >"$out"; rc=1 ;;
   esac
   if [ -s "$out" ]; then
