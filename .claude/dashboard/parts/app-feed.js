@@ -330,7 +330,7 @@
   // once, at the page's first draw of Customize as it loads. On until then, and when the server keeps none. The read
   // does not hold a reload to a new copy (uncounted): the new page reads it again, and an answer that is late or never
   // comes would keep the page on the old copy.
-  let openAtStart = true, openRead = false, openPending = null, openError = '', openSaved = false;
+  let openAtStart = true, openRead = false, openPending = null, openSaved = false;
   function readOpenAtStart() {
     openRead = true;
     uncounted('open.json').then((r) => (r && r.ok ? r.json() : null)).then((o) => {
@@ -338,21 +338,41 @@
     }).catch(() => {});
   }
   async function pickOpenAtStart(v) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    const anchor = doc.querySelector('[data-focus="prefs:open-at-start"]');
+    if (af?.isRunning?.('prefs:open-at-start')) return;
     openPending = v === 'on';
-    openError = '';
+    const ctrl = af ? af.start({
+      key: 'prefs:open-at-start', focus: 'prefs:open-at-start', btn: anchor, inline: true,
+      repo: '', page: 'Preferences', dest: '', sub: '', running: 'Saving', done: 'Saved',
+      onShow: () => { const s = byId('customize'), o = byId('customize-open'); if (s?.hidden && o) o.click(); },
+      onDraw: drawCustomize,
+    }) : null;
     drawCustomize();
     try {
       const r = await post('open-at-start', { openAtStart: openPending });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) {
+        const body = typeof r.text === 'function' ? await Promise.resolve(r.text()).then((t) => String(t || '').trim(), () => '') : '';
+        throw new Error(body || `HTTP ${r.status}`);
+      }
       openAtStart = openPending;
       openSaved = true;
-    } catch (err) {
-      openError = `Open at start was not saved. ${err.message}`;
-      say(openError);
-    } finally {
       openPending = null;
+      ctrl?.ok();
+      drawCustomize();
+    } catch (err) {
+      const msg = `Open at start was not saved: ${err.message}`;
+      openPending = null;
+      ctrl?.fail({ reason: msg });
+      say(msg);
       drawCustomize();
     }
+  }
+  function addAnchor(set, focus) {
+    const anchor = h('span', 'af-anchor');
+    anchor.dataset.focus = focus;
+    set.append(anchor);
+    return set;
   }
   // Preferences: the Density, Theme, Time, Date, Open at start and Notifications choices.
   function drawCustomize() {
@@ -364,15 +384,15 @@
     const items = [
       choice('Density', DENSITIES, app.prefs.density, (v) => change(() => { app.prefs.density = v; })),
       choice('Theme', THEMES, app.prefs.theme, (v) => change(() => { app.prefs.theme = v; })),
-      choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
+      addAnchor(choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })), 'prefs:time'),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
     ];
-    const start = choice('Open at start', ['on', 'off'], (openPending ?? openAtStart) ? 'on' : 'off', pickOpenAtStart);
+    const start = addAnchor(choice('Open at start', ['on', 'off'], (openPending ?? openAtStart) ? 'on' : 'off', pickOpenAtStart), 'prefs:open-at-start');
     if (openPending !== null) start.querySelector('input:not(:checked)').disabled = true;
-    if (openError) start.append(chip(openError, 'bad'));
     items.push(start);
     if (window.CT_NOTIFY && typeof window.CT_NOTIFY.renderPrefs === 'function') items.push(window.CT_NOTIFY.renderPrefs(app));
     box.replaceChildren(...items);
+    window.ACT_FEEDBACK?.sync?.(box);
     if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }
     const n = l.hidden.length;
     open.querySelector('.label').textContent = n ? `Customize (${n} hidden)` : 'Customize';

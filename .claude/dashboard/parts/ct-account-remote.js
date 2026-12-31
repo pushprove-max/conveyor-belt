@@ -20,7 +20,7 @@
   };
 
   function create(ctx) {
-    const { st, app, OV, rules, byId, h, btn, twice, card, labelled, field, say, at, devName, devSaid, listOf, sentAs, act, draw, load } = ctx;
+    const { st, app, OV, rules, byId, h, btn, twice, card, labelled, field, say, at, devName, devSaid, listOf, sentAs, act, draw, load, fbStart, fbApi } = ctx;
     const { nameOk, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, installFailedLabel, trustedRowsOf } = rules;
 
     function stopTimer() {
@@ -260,25 +260,36 @@
         loadRemote();
       });
     }
-    function cancelPair() {
+    function cancelPair(b, key = 'account:remote:pair-cancel') {
       st.pairErr = '';
-      return runRemote('DELETE', '/api/remote/pair', undefined, (r) => {
+      const ctrl = fbStart ? fbStart(key, b, { running: 'Cancelling', done: 'Cancelled', onRetry: () => cancelPair(b, key) }) : null;
+      if (b && !ctrl) return Promise.resolve();
+      const opened = st.opened, mine = sentAs();
+      return remoteReq('DELETE', '/api/remote/pair').then((r) => {
+        if (opened !== st.opened || !mine()) { fbApi?.()?.clear(key); return; }
         if (!r.ok) {
-          st.pairErr = r.text || `Could not cancel pairing code (${r.status}).`;
-          OV.toast(st.pairErr, 'bad');
-          draw();
+          const msg = r.text || `Could not cancel pairing code (${r.status}).`;
+          if (ctrl) ctrl.fail({ reason: msg });
+          else { st.pairErr = msg; OV.toast(msg, 'bad'); draw(); }
           return;
         }
         stopTimer();
         Object.assign(st, { pair: null, pairMode: '', pairNeedMfa: false });
-        OV.toast('Pairing code cancelled.');
+        if (ctrl) ctrl.ok({ detail: 'Pairing code cancelled.' });
+        else OV.toast('Pairing code cancelled.');
         loadRemote();
       });
     }
-    function requestPair(body) {
+    function requestPair(body, fb) {
       st.pairErr = '';
-      return runRemote('POST', '/api/remote/pair', body, (r, d) => {
+      const ctrl = fb && fbStart ? fbStart(fb.key, fb.btn, fb) : null;
+      if (fb && !ctrl) return Promise.resolve();
+      const opened = st.opened, mine = sentAs();
+      return remoteReq('POST', '/api/remote/pair', body).then((r) => {
+        if (opened !== st.opened || !mine()) { if (fb) fbApi?.()?.clear(fb.key); return; }
+        const d = r.data || {};
         if (r.ok && d.code && d.qr && Array.isArray(d.qr.matrix)) {
+          if (fb) fbApi?.()?.clear(fb.key);
           st.pair = d; st.pairMode = 'qr'; st.pairNeedMfa = false; st.showAppQrs = false;
           startPairTimer(d.expiresAt);
           // Refresh /users after inline first-admin creation so New code and Trusted devices see the new account.
@@ -287,23 +298,29 @@
           return;
         }
         if (r.status === 401 && d.mfaRequired) {
+          if (fb) fbApi?.()?.clear(fb.key);
           st.pairNeedMfa = true; st.pairMode = 'setup';
           draw();
           DASH_FOCUS.focusInto(byId('acc-pair-mfa'));
           return;
         }
         if (r.status === 409 && (d.funnelActive || d.tcpForwardAlert)) {
+          if (fb) fbApi?.()?.clear(fb.key);
           stopTimer();
           st.pair = null; st.pairMode = ''; st.remoteActionErr = d.error || 'Public exposure detected.';
           loadRemote();
           return;
         }
-        st.pairErr = r.text || `Could not create pairing code (${r.status}).`;
-        if (st.pairMode !== 'qr') st.pairMode = 'setup';
-        draw();
+        const msg = r.text || `Could not create pairing code (${r.status}).`;
+        if (ctrl) ctrl.fail({ reason: msg });
+        else {
+          st.pairErr = msg;
+          if (st.pairMode !== 'qr') st.pairMode = 'setup';
+          draw();
+        }
       });
     }
-    function openPairFlow() {
+    function openPairFlow(b) {
       const users = listOf(st.list && st.list.users), isLocal = st.me && st.me.local === true;
       st.pairErr = ''; st.pairNeedMfa = false; st.showAppQrs = false;
       if (isLocal && !users.length) { st.pairMode = 'setup'; draw(); return; }
@@ -314,7 +331,7 @@
       }
       const target = isLocal ? users[0] : st.me;
       if (target && target.mfa) { st.pairNeedMfa = true; st.pairMode = 'setup'; draw(); DASH_FOCUS.focusInto(byId('acc-pair-mfa')); return; }
-      requestPair({});
+      requestPair({}, { key: 'account:remote:pair-open', btn: b, running: 'Creating', done: 'Created', keepDom: true, onRetry: () => openPairFlow(null) });
     }
     function removalCommands(r) {
       const cmds = [];
@@ -514,8 +531,8 @@
       const managedActs = managed ? h('div', 'ct-row tk-row') : null;
       if (managedActs) {
         if (!suspended) {
-          const pairBtn = btn('Pair a phone', 'btn-sm btn-primary', openPairFlow);
-          pairBtn.id = 'acc-pair-open'; pairBtn.disabled = st.remoteBusy;
+          const pairBtn = btn('Pair a phone', 'btn-sm btn-primary', () => openPairFlow(pairBtn));
+          pairBtn.id = 'acc-pair-open'; pairBtn.dataset.focus = 'account:remote:pair-open'; pairBtn.disabled = st.remoteBusy;
           managedActs.append(pairBtn);
         }
         const off = btn('Turn off', 'btn-sm btn-quiet', disableRemote);
@@ -529,8 +546,8 @@
       const devHead = h('div', 'ct-between');
       devHead.append(h('h3', 'acc-card-title', 'Paired & trusted devices'));
       if (!suspended && !managed) {
-        const pairBtn = btn('+ Pair a device', 'btn-sm btn-primary', openPairFlow);
-        pairBtn.id = 'acc-pair-open'; pairBtn.disabled = st.remoteBusy;
+        const pairBtn = btn('+ Pair a device', 'btn-sm btn-primary', () => openPairFlow(pairBtn));
+        pairBtn.id = 'acc-pair-open'; pairBtn.dataset.focus = 'account:remote:pair-open'; pairBtn.disabled = st.remoteBusy;
         devHead.append(pairBtn);
       }
       const activeNote = !suspended && r.activePairing ? activePairNotice(r.activePairing) : null;
@@ -543,8 +560,10 @@
         const meta = h('div', 'ct-muted acc-when');
         meta.append(`${user} · `, h('span', 'ct-mono', d.id), ` · Last used ${d.used ? at(d.used) : 'not recorded'}`);
         info.append(name, meta);
-        const rev = twice('Revoke', `Revoke the device ${devSaid(d)} of ${user}`, 'final', say(h('span'), `Click again: revoke the device ${devSaid(d)} of ${user}`),
-          () => act({ action: 'revoke', user, device: d.id }, () => say(h('span'), `The device ${devSaid(d)} of ${user} is revoked.`)));
+        const key = `account:users:${user}:revoke:${d.id}`;
+        const run = () => act({ action: 'revoke', user, device: d.id }, () => `The device ${devSaid(d)} of ${user} is revoked.`, { key, btn: rev, running: 'Revoking', done: 'Revoked', keepDom: true, onRetry: run });
+        const rev = twice('Revoke', `Revoke the device ${devSaid(d)} of ${user}`, 'final', say(h('span'), `Click again: revoke the device ${devSaid(d)} of ${user}`), run);
+        rev.dataset.focus = key;
         line.append(info, rev); devBox.append(line);
       });
       return card(null, head, managedNote, r.origin ? copyBox(r.origin) : null, managedActs, activeNote, devHead, devBox);
@@ -552,14 +571,20 @@
     function activePairNotice(ap) {
       const row = h('div', 'acc-verdict ct-between'), msg = h('span', 'acc-when');
       msg.append('Active pairing code for ', h('strong', null, ap.user), ` (expires ${at(ap.expiresAt)}).`);
-      row.append(msg, btn('Cancel code', 'btn-xs btn-quiet', cancelPair));
+      const cancel = btn('Cancel code', 'btn-xs btn-quiet', () => cancelPair(cancel, 'account:remote:pair-cancel-active'));
+      cancel.dataset.focus = 'account:remote:pair-cancel-active';
+      row.append(msg, cancel);
       return row;
     }
     function pairSetupCard() {
       const users = listOf(st.list && st.list.users), isLocal = st.me && st.me.local === true;
       const err = st.pairErr ? say(h('p', 'acc-err'), st.pairErr) : null;
       if (err) err.setAttribute('role', 'alert');
-      const cancel = btn('Cancel', 'btn-sm btn-quiet', () => { st.pairMode = ''; st.pairErr = ''; st.pairNeedMfa = false; draw(); });
+      const cancel = btn('Cancel', 'btn-sm btn-quiet', () => {
+        const af = fbApi?.();
+        if (af) { af.clear('account:remote:pair-create'); af.clear('account:remote:pair-show'); }
+        st.pairMode = ''; st.pairErr = ''; st.pairNeedMfa = false; draw();
+      });
       if (isLocal && !users.length) {
         const form = h('form', 'acc-pane');
         const u = field('acc-pair-new-user', 'text', 'off', 'admin');
@@ -567,15 +592,17 @@
         const p2 = field('acc-pair-new-pw2', 'password', 'new-password', 'Repeat password');
         u.classList.add('ct-mono'); u.maxLength = 40;
         const go = h('button', 'btn btn-sm btn-primary', 'Create account & show QR');
-        go.type = 'submit'; go.disabled = st.remoteBusy;
+        const key = 'account:remote:pair-create';
+        go.type = 'submit'; go.dataset.focus = key; go.disabled = st.remoteBusy;
         form.append(labelled('Username', u), labelled('Password (min 8 chars)', p), labelled('Confirm password', p2), err || '', row(go, cancel));
         form.addEventListener('submit', (e) => {
           e.preventDefault();
           const who = u.value.trim();
-          if (!nameOk(who)) { st.pairErr = 'A user name has 1 to 40 characters: letters, digits, ., _ or -.'; draw(); return; }
-          if (p.value.length < 8) { st.pairErr = 'The password needs at least 8 characters.'; draw(); return; }
-          if (p.value !== p2.value) { st.pairErr = 'The password and its confirmation differ.'; draw(); return; }
-          requestPair({ createAdmin: { user: who, password: p.value } });
+          const fail = (msg) => { fbStart?.(key, go, { running: 'Creating', done: 'Created', keepDom: true })?.fail({ reason: msg }); };
+          if (!nameOk(who)) { fail('A user name has 1 to 40 characters: letters, digits, ., _ or -.'); return; }
+          if (p.value.length < 8) { fail('The password needs at least 8 characters.'); return; }
+          if (p.value !== p2.value) { fail('The password and its confirmation differ.'); return; }
+          requestPair({ createAdmin: { user: who, password: p.value } }, { key, btn: go, running: 'Creating', done: 'Created', keepDom: true });
         });
         return card('Create your first admin account', h('p', 'ct-muted acc-when', 'No Board user exists yet. Create the first admin account to pair this device.'), form);
       }
@@ -589,7 +616,7 @@
           o.value = x.user; o.selected = x.user === st.pairAs; o.disabled = !x.password;
           sel.append(o);
         });
-        sel.addEventListener('change', () => { st.pairAs = sel.value; st.pairErr = ''; st.pairNeedMfa = false; draw(); });
+        sel.addEventListener('change', () => { fbApi?.()?.clear('account:remote:pair-show'); st.pairAs = sel.value; st.pairErr = ''; st.pairNeedMfa = false; draw(); });
         form.append(labelled('Pair as', sel));
       }
       const needMfa = st.pairNeedMfa || Boolean(picked && picked.mfa);
@@ -600,7 +627,8 @@
         form.append(labelled('Authenticator or recovery code', mfaInput));
       }
       const go = h('button', 'btn btn-sm btn-primary', 'Show pairing QR');
-      go.type = 'submit'; go.id = 'acc-pair-show'; go.disabled = st.remoteBusy;
+      const key = 'account:remote:pair-show';
+      go.type = 'submit'; go.id = 'acc-pair-show'; go.dataset.focus = key; go.disabled = st.remoteBusy;
       form.append(err || '', row(go, cancel));
       form.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -608,10 +636,14 @@
         if (isLocal && users.length > 1) body.asUser = st.pairAs;
         if (needMfa) {
           const c = mfaInput.value.replace(/\s+/g, '');
-          if (!c) { st.pairErr = 'Enter your authenticator or recovery code.'; draw(); DASH_FOCUS.focusInto(byId('acc-pair-mfa')); return; }
+          if (!c) {
+            fbStart?.(key, go, { running: 'Creating', done: 'Created', keepDom: true })?.fail({ reason: 'Enter your authenticator or recovery code.' });
+            DASH_FOCUS.focusInto(mfaInput);
+            return;
+          }
           body.code = c;
         }
-        requestPair(body);
+        requestPair(body, { key, btn: go, running: 'Creating', done: 'Created', keepDom: true });
       });
       return card('Pair a device', form);
     }
@@ -619,7 +651,11 @@
       const head = h('div', 'ct-between'), left = h('div', 'ct-row-wrap'), badge = h('span', 'chip chip-ok');
       badge.append(h('span', 'acc-dot'), 'Connected');
       left.append(badge, r.fqdn ? h('span', 'ct-mono acc-when ct-muted', r.fqdn) : null);
-      const done = btn('Done', 'btn-xs btn-quiet', () => { stopTimer(); st.pairMode = ''; st.pair = null; st.showAppQrs = false; loadRemote(); });
+      const done = btn('Done', 'btn-xs btn-quiet', () => {
+        const af = fbApi?.();
+        if (af) { af.clear('account:remote:pair-new'); af.clear('account:remote:pair-cancel'); }
+        stopTimer(); st.pairMode = ''; st.pair = null; st.showAppQrs = false; loadRemote();
+      });
       done.id = 'acc-pair-done'; head.append(left, done);
       const steps = h('div', 'acc-step-list');
       // Step 1: plain download/sign-in/Connect steps with zero URLs or tailnet jargon in prose.
@@ -647,11 +683,11 @@
         const users = listOf(st.list && st.list.users);
         const u = users.find((x) => x && x.user === pair.user) || (st.me && st.me.user === pair.user ? st.me : null);
         if (u && u.mfa) { stopTimer(); st.pair = null; st.pairAs = pair.user; st.pairNeedMfa = true; st.pairMode = 'setup'; draw(); DASH_FOCUS.focusInto(byId('acc-pair-mfa')); }
-        else requestPair(st.me && st.me.local === true && users.length > 1 ? { asUser: pair.user } : {});
+        else requestPair(st.me && st.me.local === true && users.length > 1 ? { asUser: pair.user } : {}, { key: 'account:remote:pair-new', btn: newBtn, running: 'Creating', done: 'Created', keepDom: true });
       });
-      newBtn.id = 'acc-pair-new'; newBtn.disabled = st.remoteBusy;
-      const cancel = btn('Cancel', 'btn-xs btn-quiet', cancelPair);
-      cancel.id = 'acc-pair-cancel'; cancel.disabled = st.remoteBusy;
+      newBtn.id = 'acc-pair-new'; newBtn.dataset.focus = 'account:remote:pair-new'; newBtn.disabled = st.remoteBusy;
+      const cancel = btn('Cancel', 'btn-xs btn-quiet', () => cancelPair(cancel, 'account:remote:pair-cancel'));
+      cancel.id = 'acc-pair-cancel'; cancel.dataset.focus = 'account:remote:pair-cancel'; cancel.disabled = st.remoteBusy;
       acts.append(app.rawButton(pair.url, 'Copy pairing link', 'btn-xs'), newBtn, cancel);
       col.append(h('span', 'ct-muted acc-when', 'One-time pairing code (single use):'), codeBox, whoLine, acts);
       if (st.pairErr) col.append(say(h('p', 'acc-err'), st.pairErr));

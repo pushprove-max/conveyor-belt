@@ -147,6 +147,46 @@
     pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false, showAppQrs: false, pairTimer: null, installTimer: null, showManualInstall: false };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
+  const fbKeys = new Set();
+  const fbApi = () => (typeof window !== 'undefined' ? window.ACT_FEEDBACK : null);
+  function fbClearAll() {
+    const af = fbApi();
+    if (af) for (const k of fbKeys) af.clear(k);
+    fbKeys.clear();
+  }
+  function fbStart(key, el, { running = 'Saving', done = 'Saved', inline = false, onRetry = null, keepDom = false } = {}) {
+    const af = fbApi();
+    if (!af || !key) return null;
+    const live = (el && el.isConnected ? el : null) || byId('account-body')?.querySelector(`[data-focus="${key}"]`) || null;
+    const prev = af.stateOf?.(key);
+    const origLabel = (prev && prev.focus === key && prev.origLabel) || (live ? live.textContent : '');
+    const tab = st.tab;
+    if (live) live.dataset.focus = key;
+    const onShow = () => {
+      const dlg = byId('account');
+      if (dlg && dlg.hidden) {
+        open(null, tab).then(() => {
+          const b = byId('account-body')?.querySelector(`[data-focus="${key}"]`);
+          if (!b) return;
+          const motion = document.documentElement.dataset.motion !== 'off';
+          if (typeof b.scrollIntoView === 'function') b.scrollIntoView({ block: 'center', behavior: motion ? 'smooth' : 'auto' });
+          DASH_FOCUS.focusQuiet(b);
+        });
+      } else if (st.tab !== tab) {
+        st.tab = tab; st.armed = false;
+        if (remote && tab === 'remote' && !st.remoteLoaded) remote.load();
+        else draw();
+      }
+    };
+    const onDraw = keepDom ? () => {
+      const cur = byId('account-body')?.querySelector(`[data-focus="${key}"]`) || live;
+      if (!cur || !cur.isConnected) return;
+      if (!af.apply(cur, key) && !inline) { cur.textContent = origLabel; cur.disabled = false; }
+    } : draw;
+    const ctrl = af.start({ key, focus: key, btn: live, inline, repo: '', page: 'Account & Security', dest: '', sub: '', running, done, onRetry, onShow, onDraw });
+    if (ctrl) fbKeys.add(key);
+    return ctrl;
+  }
   const at = (t) => (t ? app.when(t) : 'never');
   const roleChip = (role) => (role === 'admin' ? app.chip('Admin', 'info') : app.chip('Member', 'quiet'));
   function btn(text, cls, fn) {
@@ -209,6 +249,7 @@
         if (!now()) return;
         if (st.me && whoOf(me) !== whoOf(st.me)) {
           if (remote) remote.reset();
+          fbClearAll();
           Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
         }
         st.me = me; st.list = list; st.err = ''; st.read = true;
@@ -227,12 +268,21 @@
     return () => who === whoOf(st.me);
   }
   // A change to a user (POST /users); done(data): what it did. Whether it was done.
-  function act(body, done) {
+  function act(body, done, fb) {
     const mine = sentAs();
+    const ctrl = fb ? fbStart(fb.key, fb.btn, fb) : null;
+    if (fb && !ctrl) return Promise.resolve(false);
     return send('users', body).then((r) => {
-      if (!mine()) return false;
-      if (!r.ok) { OV.toast(`Not done: ${r.text || 'refused'}`, 'bad'); return false; }
-      OV.toast(done(r.data));
+      if (!mine()) { if (fb) { fbApi()?.clear(fb.key); fbKeys.delete(fb.key); } return false; }
+      if (!r.ok) {
+        const msg = `Not done: ${r.text || 'refused'}`;
+        if (ctrl) ctrl.fail({ reason: msg });
+        else OV.toast(msg, 'bad');
+        return false;
+      }
+      const res = done(r.data);
+      if (ctrl) ctrl.ok({ note: typeof res === 'string' ? res : (res?.textContent || '') });
+      else OV.toast(res);
       // Your own reset ended your sessions: a read goes to /login and loses the only copy of your setup link. Your row is
       // marked as the server now has it, with no password and this link live, so the link shows.
       if (body.action === 'reset' && st.list && body.user === st.list.me) {
@@ -250,6 +300,7 @@
     if (!body) return;
     const had = body.contains(document.activeElement) ? document.activeElement.id : '';
     body.replaceChildren(...content());
+    fbApi()?.sync?.(body);
     const back = had ? byId(had) : null;
     DASH_FOCUS.focusQuiet(back);
   }
@@ -298,12 +349,19 @@
     time.id = 'acct-local';
     line.append('Browser reported ', h('code', 'rt-code', z.detected), ' · current time ', time, ` (${z.offset})`);
     info.append(h('strong', null, 'Detect timezone automatically'), line);
+    const seg = h('div', 'seg');
+    seg.dataset.focus = 'account:timezone';
     const choose = (id) => {
       app.change(() => { app.prefs.timezone = id; });
+      if (app.stored().timezone !== id) {
+        fbStart('account:timezone', seg, { inline: true, running: 'Saving', done: 'Saved' })
+          ?.fail({ reason: 'Browser storage did not save the timezone. It applies to this visit only.' });
+      } else {
+        fbApi()?.clear('account:timezone');
+        fbKeys.delete('account:timezone');
+      }
       draw();
-      if (app.stored().timezone !== id) byId('account-body').append(h('p', 'warn-note', 'Browser storage did not save the timezone. It applies to this visit only.'));
     };
-    const seg = h('div', 'seg');
     for (const label of ['Auto', 'Manual']) {
       const b = btn(label, '', () => choose(label === 'Auto' ? '' : z.id));
       b.id = 'acct-tz-' + label;
@@ -335,12 +393,19 @@
     row('Timezone', zone);
     row('MFA', me.mfa ? app.chip('Authenticator on', 'ok') : app.chip('Off', 'warn'));
     const foot = h('div', 'acc-foot');
-    foot.append(btn('Log out', 'btn-sm btn-final', logout));
+    const out = btn('Log out', 'btn-sm btn-final', () => logout(out));
+    out.dataset.focus = 'account:me:logout';
+    foot.append(out);
     return card('Account details', dl, foot);
   }
   // POST /logout ends this browser's login; the login page follows.
-  function logout() {
-    send('logout', {}).then((r) => { if (r.ok) window.location.assign('/login'); else OV.toast(`Not logged out: ${r.text || 'refused'}`, 'bad'); });
+  function logout(b) {
+    const ctrl = fbStart('account:me:logout', b, { running: 'Logging out', done: 'Logged out', keepDom: true, onRetry: () => logout(b) });
+    if (!ctrl) return;
+    send('logout', {}).then((r) => {
+      if (r.ok) { ctrl.ok(); window.location.assign('/login'); }
+      else ctrl.fail({ reason: `Not logged out: ${r.text || 'refused'}` });
+    });
   }
   // Your trusted devices, one a line, each with its own Revoke (one click: it is your own).
   function ownDevices(devs) {
@@ -352,10 +417,17 @@
       if (d.current) name.append(app.chip('This device', 'info'));
       name.append(h('code', 'ct-mono ct-muted', d.id));
       left.append(name, h('div', 'ct-muted acc-when', `trusted ${at(d.created)}, last used ${d.used ? at(d.used) : 'not recorded'}`));
-      const b = btn('Revoke', 'btn-xs btn-quiet', () => send('me', { action: 'revoke', device: d.id }).then((r) => {
-        OV.toast(r.ok ? 'Device revoked.' : `Not revoked: ${r.text || 'refused'}`, r.ok ? 'ok' : 'bad');
-        load();
-      }));
+      const key = `account:me:revoke:${d.id}`;
+      const run = () => {
+        const ctrl = fbStart(key, b, { running: 'Revoking', done: 'Revoked', keepDom: true, onRetry: run });
+        if (!ctrl) return;
+        send('me', { action: 'revoke', device: d.id }).then((r) => {
+          if (r.ok) { ctrl.ok({ detail: `The device ${devSaid(d)} is revoked.` }); load(); }
+          else ctrl.fail({ reason: `Not revoked: ${r.text || 'refused'}` });
+        });
+      };
+      const b = btn('Revoke', 'btn-xs btn-quiet', run);
+      b.dataset.focus = key;
       b.setAttribute('aria-label', `Revoke the device ${devSaid(d)}`);
       line.append(left, b);
       box.append(line);
@@ -366,12 +438,15 @@
     const head = h('div', 'ct-between'), words = h('div'), acts = h('div', 'ct-row-wrap');
     words.append(h('h3', 'acc-card-title', 'Authenticator codes (MFA)'), h('p', 'ct-muted', 'TOTP 6-digit codes plus 10 one-time recovery codes.'));
     if (me.mfa) {
-      const re = twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: start a new setup; your codes work until it is verified', mfaStart);
-      const off = twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', mfaOff);
+      const re = twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: start a new setup; your codes work until it is verified', () => mfaStart(re));
+      const off = twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', () => mfaOff(off));
+      re.dataset.focus = 'account:me:mfa-start';
+      off.dataset.focus = 'account:me:mfa-off';
       re.disabled = off.disabled = st.mfaOff > 0;
       acts.append(re, off);
     } else if (!st.wiz) {
-      const b = btn('Set up authenticator', 'btn-xs', mfaStart);
+      const b = btn('Set up authenticator', 'btn-xs', () => mfaStart(b));
+      b.dataset.focus = 'account:me:mfa-start';
       b.disabled = st.mfaOff > 0;
       acts.append(b);
     }
@@ -382,27 +457,32 @@
   // The server drops a setup under way with the codes (its pending secret), so the dialog drops it too: its QR and
   // Verify & enable would be refused. st.offs counts the Turn offs sent and st.mfaOff tracks one in flight, so
   // Re-enroll cannot overlap an in-flight Turn off and a setup started before one is dropped.
-  function mfaOff() {
+  function mfaOff(b) {
     if (st.mfaOff) return;
+    const ctrl = fbStart('account:me:mfa-off', b, { running: 'Turning off', done: 'Turned off', onRetry: () => mfaOff(null) });
+    if (!ctrl) return;
     st.offs += 1;
     st.mfaOff += 1;
     draw();
     send('me', { action: 'mfa-off' }).then((r) => {
       st.mfaOff -= 1;
-      if (r.ok) st.wiz = null;
-      OV.toast(r.ok ? 'Authenticator codes are off.' : `Authenticator codes not changed: ${r.text || 'refused'}`, r.ok ? 'warn' : 'bad');
+      if (r.ok) { st.wiz = null; ctrl.ok({ detail: 'Authenticator codes are off.' }); }
+      else ctrl.fail({ reason: `Authenticator codes not changed: ${r.text || 'refused'}` });
       load();
     });
   }
   // Set up authenticator, and Re-enroll authenticator with the codes on: the server keeps the codes in use until mfa-on
   // verifies the new secret, so Cancel leaves them as they were. Blocked while a Turn off is in flight; a Turn off
   // sent after it may have dropped its secret on the server, so its answer is not shown.
-  function mfaStart() {
+  function mfaStart(b) {
     if (st.mfaOff) return Promise.resolve();
     const mine = sentAs(), offs = st.offs;
+    const ctrl = fbStart('account:me:mfa-start', b, { running: 'Starting', done: 'Started', keepDom: true, onRetry: () => mfaStart(b) });
+    if (!ctrl) return Promise.resolve();
     return send('me', { action: 'mfa-setup' }).then((r) => {
-      if (!mine() || offs !== st.offs) return;
-      if (!r.ok || !r.data || typeof r.data.secret !== 'string') { OV.toast(`Authenticator codes not set up: ${r.text || 'no key came back'}`, 'bad'); return; }
+      if (!mine() || offs !== st.offs) { fbApi()?.clear('account:me:mfa-start'); fbKeys.delete('account:me:mfa-start'); return; }
+      if (!r.ok || !r.data || typeof r.data.secret !== 'string') { ctrl.fail({ reason: `Authenticator codes not set up: ${r.text || 'no key came back'}` }); return; }
+      fbApi()?.clear('account:me:mfa-start'); fbKeys.delete('account:me:mfa-start');
       st.wiz = { el: qrStep(r.data.secret) };
       draw();
       // Not drawn while the dialog, opened again, waits for /me.
@@ -420,24 +500,32 @@
     code.classList.add('ct-mono', 'acc-code'); code.inputMode = 'numeric'; code.maxLength = 6;
     code.setAttribute('aria-label', 'Code from the app');
     const ok = h('button', 'btn btn-xs btn-primary', 'Verify & enable');
-    ok.type = 'submit';
-    form.append(code, ok, btn('Cancel', 'btn-xs btn-quiet', () => { st.wiz = null; draw(); }));
-    form.addEventListener('submit', (e) => { e.preventDefault(); mfaOn(code); });
+    ok.type = 'submit'; ok.dataset.focus = 'account:me:mfa-on';
+    form.append(code, ok, btn('Cancel', 'btn-xs btn-quiet', () => { fbApi()?.clear('account:me:mfa-on'); fbKeys.delete('account:me:mfa-on'); st.wiz = null; draw(); }));
+    form.addEventListener('submit', (e) => { e.preventDefault(); mfaOn(code, ok); });
     col.append(h('p', 'acc-step', '1. Scan the QR code or enter this secret key:'), key, h('p', 'acc-step', '2. Enter the 6-digit code from your app:'), form);
     box.append(qr, col);
     return box;
   }
-  function mfaOn(code) {
+  function mfaOn(code, okBtn) {
+    const key = 'account:me:mfa-on';
     const v = code.value.replace(/\s+/g, '');
-    if (!/^\d{6}$/.test(v)) { OV.toast('Enter the 6-digit code from your app.', 'bad'); DASH_FOCUS.focusInto(code); return; }
+    if (!/^\d{6}$/.test(v)) {
+      fbStart(key, okBtn, { running: 'Verifying', done: 'Enabled', keepDom: true })?.fail({ reason: 'Enter the 6-digit code from your app.' });
+      DASH_FOCUS.focusInto(code);
+      return;
+    }
     const mine = sentAs();
+    const ctrl = fbStart(key, okBtn, { running: 'Verifying', done: 'Enabled', keepDom: true });
+    if (!ctrl) return;
     send('me', { action: 'mfa-on', code: v }).then((r) => {
-      if (!mine()) return;
+      if (!mine()) { fbApi()?.clear(key); fbKeys.delete(key); return; }
       if (!r.ok || !r.data || !Array.isArray(r.data.recovery)) {
-        OV.toast(`Authenticator codes not turned on: ${r.text || 'no recovery codes came back'}`, 'bad');
-        code.value = ''; DASH_FOCUS.focusInto(code);
+        ctrl.fail({ reason: `Authenticator codes not turned on: ${r.text || 'no recovery codes came back'}` });
+        DASH_FOCUS.focusInto(code);
         return;
       }
+      fbApi()?.clear(key); fbKeys.delete(key);
       st.wiz = { el: codesStep(r.data.recovery.map(String)) };
       load();
     });
@@ -454,13 +542,13 @@
     return box;
   }
   function passwordCard() {
-    const form = h('form', 'acc-pw'), err = h('p', 'acc-err'), save = h('button', 'btn btn-sm btn-primary', 'Update password');
+    const form = h('form', 'acc-pw'), save = h('button', 'btn btn-sm btn-primary', 'Update password');
     const cur = field('acc-pw-cur', 'password', 'current-password', '••••••••');
     const nw = field('acc-pw-new', 'password', 'new-password', 'Min 8 characters');
     const again = field('acc-pw-cfm', 'password', 'new-password', 'Repeat new password');
-    err.setAttribute('role', 'alert'); err.hidden = true; save.type = 'submit';
-    form.append(labelled('Current password', cur), labelled('New password (min 8 chars)', nw), labelled('Confirm new password', again), err, save);
-    form.addEventListener('submit', (e) => { e.preventDefault(); changePassword(cur, nw, again, err); });
+    save.type = 'submit'; save.dataset.focus = 'account:me:password';
+    form.append(labelled('Current password', cur), labelled('New password (min 8 chars)', nw), labelled('Confirm new password', again), save);
+    form.addEventListener('submit', (e) => { e.preventDefault(); changePassword(cur, nw, again, save); });
     const notes = h('div', 'acc-notes');
     notes.append(h('strong', null, 'Password notes'), h('span', null, '• Minimum 8 characters; passphrases work well.'),
       h('span', null, '• Kept as a salted hash on the machine the Board runs on.'),
@@ -469,15 +557,20 @@
     row.append(form, notes);
     return card('Change password', row);
   }
-  function changePassword(cur, nw, again, err) {
-    const fail = (t) => { err.textContent = t; err.hidden = false; };
+  function changePassword(cur, nw, again, save) {
+    const key = 'account:me:password';
+    const fail = (t) => { fbStart(key, save, { running: 'Updating', done: 'Updated', keepDom: true })?.fail({ reason: t }); };
     if (!cur.value) fail('Enter your current password.');
     else if (nw.value.length < 8) fail('The new password needs at least 8 characters.');
     else if (nw.value !== again.value) fail('The new password and its confirmation differ.');
     else {
-      err.hidden = true;
+      const ctrl = fbStart(key, save, { running: 'Updating', done: 'Updated', keepDom: true });
+      if (!ctrl) return;
       // A new password ends this user's sessions, this one too: /login asks for it, or, on a trusted device, opens the Board.
-      send('me', { action: 'password', old: cur.value, new: nw.value }).then((r) => { if (r.ok) window.location.assign('/login'); else fail(`Password not changed: ${r.text || 'refused'}`); });
+      send('me', { action: 'password', old: cur.value, new: nw.value }).then((r) => {
+        if (r.ok) { ctrl.ok(); window.location.assign('/login'); }
+        else ctrl.fail({ reason: `Password not changed: ${r.text || 'refused'}` });
+      });
     }
   }
 
@@ -493,9 +586,9 @@
     name.classList.add('ct-mono'); name.maxLength = 40; name.pattern = '[A-Za-z0-9._\\-]{1,40}';
     [['member', 'Member'], ['admin', 'Admin']].forEach(([v, t]) => { const o = h('option', null, t); o.value = v; role.append(o); });
     const go = h('button', 'btn btn-sm btn-primary', 'Create user & 24h setup link');
-    go.type = 'submit';
+    go.type = 'submit'; go.dataset.focus = 'account:users:add';
     form.append(labelled('Username', name), labelled('Role', role), go);
-    form.addEventListener('submit', (e) => { e.preventDefault(); addUser(name, role); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); addUser(name, role, go); });
     return card('Add user', form, st.fresh && linkFor(st.fresh) ? freshBox(st.fresh) : null,
       h('p', 'ct-muted', 'They get a one-time setup link, for 24 hours, to set their own password.'));
   }
@@ -515,10 +608,14 @@
   }
   // A setup link given this visit that is still good (rules.linkOf).
   const linkFor = (who) => linkOf(st.list && st.list.users, st.links, who);
-  function addUser(name, role) {
-    const who = name.value.trim();
-    if (!nameOk(who)) { OV.toast('A user name has 1 to 40 characters: letters, digits, ., _ or -.', 'bad'); DASH_FOCUS.focusInto(name); return; }
-    act({ action: 'add', user: who, role: role.value }, linkMade(who));
+  function addUser(name, role, go) {
+    const who = name.value.trim(), key = 'account:users:add';
+    if (!nameOk(who)) {
+      fbStart(key, go, { running: 'Creating', done: 'Created', keepDom: true })?.fail({ reason: 'A user name has 1 to 40 characters: letters, digits, ., _ or -.' });
+      DASH_FOCUS.focusInto(name);
+      return;
+    }
+    act({ action: 'add', user: who, role: role.value }, linkMade(who), { key, btn: go, running: 'Creating', done: 'Created', keepDom: true });
   }
   const linkMade = (who) => (d) => {
     if (d && typeof d.link === 'string') { st.links[who] = { url: `${window.location.origin}${d.link}`, exp: d.expires }; st.fresh = who; }
@@ -545,23 +642,30 @@
   function userTools(u, g, devs) {
     const out = [], who = u.user, other = u.role === 'admin' ? 'member' : 'admin';
     const own = (b) => { if (g.self) { b.disabled = true; b.title = 'Not on your own account: it can shut you out.'; } return b; };
-    if (!g.last) out.push(own(twice(`Make ${other}`, `Make ${who} ${other}`, 'spend', `Click again: make ${who} ${other}; their sessions end`, () => act({ action: 'role', user: who, role: other }, () => `${who} is now ${other}.`))));
-    out.push(twice('Reset password', `Reset the password of ${who}`, 'final', `Click again: reset the password of ${who}; their sessions end`, () => act({ action: 'reset', user: who }, linkMade(who))));
-    if (u.mfa) out.push(twice('Turn off authenticator codes', `Turn off the authenticator codes of ${who}`, 'final', `Click again: turn off the authenticator codes of ${who}`, () => act({ action: 'mfa-off', user: who }, () => `Authenticator codes are off for ${who}.`)));
-    if (devs.length) out.push(twice(`Revoke devices (${devs.length})`, `Revoke every device of ${who}`, 'final', `Click again: revoke every trusted device of ${who}`, () => act({ action: 'revoke', user: who, device: 'all' }, () => `Every device of ${who} is revoked.`)));
-    if (!g.last) out.push(own(twice('Remove', `Remove ${who}`, 'final', `Click again: remove ${who}; their sessions and devices end at once`, () => act({ action: 'remove', user: who }, () => `${who} is removed.`))));
+    const mk = (text, label, tier, ask, key, running, done, body, msg) => {
+      const run = () => act(body, msg, { key, btn: b, running, done, keepDom: true, onRetry: run });
+      const b = twice(text, label, tier, ask, run);
+      b.dataset.focus = key;
+      return b;
+    };
+    if (!g.last) out.push(own(mk(`Make ${other}`, `Make ${who} ${other}`, 'spend', `Click again: make ${who} ${other}; their sessions end`, `account:users:${who}:role`, 'Updating', 'Updated', { action: 'role', user: who, role: other }, () => `${who} is now ${other}.`)));
+    out.push(mk('Reset password', `Reset the password of ${who}`, 'final', `Click again: reset the password of ${who}; their sessions end`, `account:users:${who}:reset`, 'Resetting', 'Reset', { action: 'reset', user: who }, linkMade(who)));
+    if (u.mfa) out.push(mk('Turn off authenticator codes', `Turn off the authenticator codes of ${who}`, 'final', `Click again: turn off the authenticator codes of ${who}`, `account:users:${who}:mfa-off`, 'Turning off', 'Turned off', { action: 'mfa-off', user: who }, () => `Authenticator codes are off for ${who}.`));
+    if (devs.length) out.push(mk(`Revoke devices (${devs.length})`, `Revoke every device of ${who}`, 'final', `Click again: revoke every trusted device of ${who}`, `account:users:${who}:revoke:all`, 'Revoking', 'Revoked', { action: 'revoke', user: who, device: 'all' }, () => `Every device of ${who} is revoked.`));
+    if (!g.last) out.push(own(mk('Remove', `Remove ${who}`, 'final', `Click again: remove ${who}; their sessions and devices end at once`, `account:users:${who}:remove`, 'Removing', 'Removed', { action: 'remove', user: who }, () => `${who} is removed.`)));
     return out;
   }
   // A user's trusted devices: each its name, hex id, "This device" and its own Revoke, on a second click.
   function userDevices(u, devs) {
     const box = h('div', 'acc-pane acc-devs'), row = h('div', 'ct-row-wrap');
     devs.forEach((d) => {
-      const one = h('span', 'acc-dev'), said = devSaid(d);
+      const one = h('span', 'acc-dev'), said = devSaid(d), key = `account:users:${u.user}:revoke:${d.id}`;
       one.append(say(h('span'), devName(d)), h('code', 'ct-mono ct-muted', d.id));
       if (d.current) one.append(app.chip('This device', 'info'));
-      // Its confirmation and success message are drawn by text.fill: a name in backticks shows as code.
-      one.append(twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', say(h('span'), `Click again: revoke the device ${said} of ${u.user}`),
-        () => act({ action: 'revoke', user: u.user, device: d.id }, () => say(h('span'), `The device ${said} of ${u.user} is revoked.`))));
+      const run = () => act({ action: 'revoke', user: u.user, device: d.id }, () => `The device ${said} of ${u.user} is revoked.`, { key, btn: rev, running: 'Revoking', done: 'Revoked', keepDom: true, onRetry: run });
+      const rev = twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', say(h('span'), `Click again: revoke the device ${said} of ${u.user}`), run);
+      rev.dataset.focus = key;
+      one.append(rev);
       row.append(one);
     });
     box.append(h('span', 'ct-muted acc-when', 'Trusted devices:'), row);
@@ -583,7 +687,7 @@
   // On unless the server says false. Turning it off takes a second click: the first snaps it back on with a warning.
   function paneNoLogin() {
     const on = !(st.list && st.list.noLoginHere === false), sw = h('input', 'ct-switch'), label = h('label', 'acc-switch-name', 'No login on this device');
-    sw.type = 'checkbox'; sw.id = 'acc-nologin'; sw.checked = on; sw.dataset.guard = 'final';
+    sw.type = 'checkbox'; sw.id = 'acc-nologin'; sw.checked = on; sw.dataset.guard = 'final'; sw.dataset.focus = 'account:nologin';
     sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(on));
     if (st.armed) sw.dataset.armed = '';
     label.htmlFor = 'acc-nologin';
@@ -608,7 +712,8 @@
     st.armed = false;
     const to = sw.checked;
     // Turned off from this device, the read that follows is a 401, and the page goes to /login.
-    act({ action: 'no-login-here', on: to }, () => (to ? 'This device opens the Board with no login.' : 'This device now logs in like any other.'))
+    act({ action: 'no-login-here', on: to }, () => (to ? 'This device opens the Board with no login.' : 'This device now logs in like any other.'),
+      { key: 'account:nologin', btn: sw, inline: true, running: 'Saving', done: 'Saved' })
       .then((done) => { if (!done) draw(); });
   }
 
@@ -627,7 +732,7 @@
     app = a; OV = overlays;
     remote = window.CT_ACCOUNT_REMOTE ? window.CT_ACCOUNT_REMOTE.create({
       st, app, OV, rules, byId, h, btn, twice, card, labelled, field, say, at,
-      devName, devSaid, listOf, sentAs, act, draw, load,
+      devName, devSaid, listOf, sentAs, act, draw, load, fbStart, fbApi,
     }) : null;
     if (app.zoneError) OV.toast(app.zoneError, 'bad');
     const b = byId('btn-account');

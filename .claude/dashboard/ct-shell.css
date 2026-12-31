@@ -611,7 +611,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 .acc-facts { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin: 0; font-size: var(--fs-sm); }
 .acc-facts dt { color: var(--muted); }
 .acc-facts dd { margin: 0; overflow-wrap: anywhere; }
-.acc-foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border); }
+.acc-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .acc-dev-row { padding: 7px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); }
 .acc-dev-name { font-size: var(--fs-sm); font-weight: 600; }
 .acc-when, .acc-dev { font-size: var(--fs-xs); }

@@ -26,6 +26,45 @@
 
   const rules = () => window.CT_NOTIFY_RULES;
   const push = () => window.CT_PUSH;
+  const fbApi = () => (typeof window !== 'undefined' ? window.ACT_FEEDBACK : null);
+  const fbKeys = new Set();
+
+  function fbStart(key, anchor, { running = 'Saving', done = 'Saved', inline = true, onRetry = null } = {}) {
+    const af = fbApi();
+    if (!af || !key) return null;
+    const prev = af.stateOf?.(key);
+    if (af.isRunning?.(key)) af.clear(key);
+    const el = (anchor && anchor.isConnected ? anchor : null) || document.querySelector(`[data-focus="${key}"]`);
+    const origLabel = (prev && prev.focus === key && prev.origLabel) || (el ? el.textContent : '');
+    if (el) el.dataset.focus = key;
+    const onShow = () => {
+      const sheet = document.getElementById('customize'), open = document.getElementById('customize-open');
+      if (sheet?.hidden && open) open.click();
+    };
+    const ctrl = af.start({
+      key, focus: key, btn: el, inline, repo: '', page: 'Preferences', dest: '', sub: '',
+      running, done, onRetry, onShow,
+      onDraw: () => {
+        const cur = document.querySelector(`[data-focus="${key}"]`);
+        if (cur && !af.apply(cur, key) && !inline) { cur.textContent = origLabel; cur.disabled = false; }
+        updateHint();
+      },
+    });
+    if (ctrl) fbKeys.add(key);
+    return ctrl;
+  }
+
+  function fbShows(msg) {
+    const af = fbApi();
+    if (!af || !msg) return false;
+    for (const k of fbKeys) {
+      const s = af.stateOf?.(k);
+      if (!s) { fbKeys.delete(k); continue; }
+      if (s.phase === 'bad' && s.reason === msg) return true;
+      if (s.phase === 'ok' && s.okMsg === msg) return true;
+    }
+    return false;
+  }
 
   function setPushStatus(msg) {
     pushStatus = msg || '';
@@ -52,83 +91,97 @@
     }
   }
 
-  async function subscribePush(prefs, permPromise, commit) {
-    const finish = (msg) => {
+  async function subscribePush(prefs, permPromise, commit, fb) {
+    const finish = (msg, ok = !msg) => {
       pushStatus = msg || '';
+      if (fb) {
+        if (ok) fb.ok(msg ? { note: msg } : undefined);
+        else fb.fail({ reason: msg });
+      }
       commit?.();
       updateHint();
     };
-    if (!push().hasPushManager()) { commit?.(); return; }
+    if (!push().hasPushManager()) { commit?.(); fb?.ok(); return; }
     try {
       const perm = permPromise ? await permPromise : permissionState();
       if (perm !== 'granted') {
         finish(perm === 'denied'
           ? 'Notification permission failed: notifications are blocked by your browser. In-Board alerts still show.'
-          : 'Notification permission was not granted. In-Board alerts still show.');
+          : 'Notification permission was not granted. In-Board alerts still show.', false);
         return;
       }
     } catch (err) {
-      finish(`Notification permission failed: ${err?.message || 'request failed'}`);
+      finish(`Notification permission failed: ${err?.message || 'request failed'}`, false);
       return;
     }
     const key = push().keyBytes() || await push().loadPushKey();
     if (!key) {
-      finish(`Could not read push key from the Board: ${push().keyError() || 'unavailable'}`);
+      finish(`Could not read push key from the Board: ${push().keyError() || 'unavailable'}`, false);
       return;
     }
     let sub;
     try {
       sub = await window.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     } catch (err) {
-      finish(`Could not subscribe to push notifications: ${err?.message || 'subscribe failed'}`);
+      finish(`Could not subscribe to push notifications: ${err?.message || 'subscribe failed'}`, false);
       return;
     }
     const json = typeof sub?.toJSON === 'function' ? sub.toJSON() : null;
     if (!json?.endpoint || !json?.keys) {
-      finish('Could not subscribe to push notifications: browser returned an invalid subscription.');
+      finish('Could not subscribe to push notifications: browser returned an invalid subscription.', false);
       return;
     }
     try {
       const reply = await push().post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
       if (!reply.ok) {
-        finish(`Could not save push subscription on the Board: ${push().replyReason(reply)}`);
+        finish(`Could not save push subscription on the Board: ${push().replyReason(reply)}`, false);
         return;
       }
     } catch (err) {
-      finish(`Could not save push subscription on the Board: ${err?.message || 'request failed'}`);
+      finish(`Could not save push subscription on the Board: ${err?.message || 'request failed'}`, false);
       return;
     }
     pushSub = sub;
     push().resetViewing();
-    finish('');
+    finish('', true);
   }
 
-  async function syncPushPrefs(prefs) {
-    if (!push().hasPushManager()) return;
+  async function syncPushPrefs(prefs, fb) {
+    if (!push().hasPushManager()) { fb?.ok(); return; }
     const sub = pushSub || await hydratePushSub();
-    if (!sub?.endpoint) return;
+    if (!sub?.endpoint) { fb?.ok(); return; }
     try {
       const reply = await push().post('/api/push/prefs', { endpoint: sub.endpoint, prefs });
       if (reply.status === 404) {
         const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null;
         if (json?.keys) {
           const again = await push().post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
-          if (again.ok) { setPushStatus(''); return; }
-          setPushStatus(`Could not update push settings: ${push().replyReason(again)}`);
+          if (again.ok) { setPushStatus(''); fb?.ok(); return; }
+          const msg = `Could not update push settings: ${push().replyReason(again)}`;
+          fb?.fail({ reason: msg });
+          setPushStatus(msg);
           return;
         }
       }
-      if (!reply.ok) setPushStatus(`Could not update push settings: ${push().replyReason(reply)}`);
-      else setPushStatus('');
+      if (!reply.ok) {
+        const msg = `Could not update push settings: ${push().replyReason(reply)}`;
+        fb?.fail({ reason: msg });
+        setPushStatus(msg);
+      } else {
+        setPushStatus('');
+        fb?.ok();
+      }
     } catch (err) {
-      setPushStatus(`Could not update push settings: ${err?.message || 'request failed'}`);
+      const msg = `Could not update push settings: ${err?.message || 'request failed'}`;
+      fb?.fail({ reason: msg });
+      setPushStatus(msg);
     }
   }
 
-  async function unsubscribePush(commit) {
-    if (!push().hasPushManager()) { commit?.(); return; }
+  async function unsubscribePush(commit, fb) {
+    if (!push().hasPushManager()) { commit?.(); fb?.ok(); return; }
     const sub = pushSub || await hydratePushSub();
-    if (!sub) { commit?.(); return; }
+    if (!sub) { commit?.(); fb?.ok(); return; }
     const errors = [];
     const browserErr = await unsubscribeBrowser(sub);
     if (browserErr) errors.push(browserErr);
@@ -143,6 +196,10 @@
     pushSub = null;
     push().resetViewing();
     pushStatus = errors.join(' ');
+    if (fb) {
+      if (pushStatus) fb.fail({ reason: pushStatus });
+      else fb.ok();
+    }
     commit?.();
     updateHint();
   }
@@ -313,9 +370,10 @@
     if (prefs.sound) playChime();
   }
 
-  async function sendTest() {
+  async function sendTest(btn) {
     if (!env) return;
     const prefs = prefsNow();
+    const ctrl = fbStart('prefs:notify-test', btn || document.getElementById('notify-test'), { running: 'Sending', done: 'Sent', inline: false });
     const ev = {
       key: `test:alert:${Date.now()}:info`,
       category: 'needs',
@@ -326,14 +384,16 @@
     };
     deliver(ev, prefs);
     if (prefs.sound) playChime();
-    if (!push().hasPushManager()) return;
+    if (!push().hasPushManager()) { ctrl?.ok({ doneText: 'Sent' }); return; }
     const sub = pushSub || await hydratePushSub();
-    if (!sub?.endpoint) return;
+    if (!sub?.endpoint) { ctrl?.ok({ doneText: 'Sent' }); return; }
     try {
       const reply = await push().post('/api/push/test', { endpoint: sub.endpoint });
       const fromService = reply.data !== null && typeof reply.data?.status === 'number';
       if (!fromService) {
-        setPushStatus(`Could not send test push (${reply.status || 'error'}): ${push().replyReason(reply)}`);
+        const msg = `Could not send test push (${reply.status || 'error'}): ${push().replyReason(reply)}`;
+        ctrl?.fail({ reason: msg });
+        setPushStatus(msg);
         return;
       }
       const status = reply.data.status;
@@ -342,27 +402,36 @@
         const browserErr = await unsubscribeBrowser(sub);
         pushSub = null;
         push().resetViewing();
-        setPushStatus(`Push service answered ${status}${msg ? `: ${msg}` : ''}. ${browserErr || 'Subscription removed.'}`);
+        const text = `Push service answered ${status}${msg ? `: ${msg}` : ''}. ${browserErr || 'Subscription removed.'}`;
+        ctrl?.fail({ reason: text });
+        setPushStatus(text);
         return;
       }
       if (reply.ok && reply.data.ok) {
-        setPushStatus(`Push service answered ${status}${msg ? `: ${msg}` : ''}.`);
+        const text = `Push service answered ${status}${msg ? `: ${msg}` : ''}.`;
+        ctrl?.ok({ doneText: 'Sent', note: text });
+        setPushStatus(text);
       } else {
-        setPushStatus(`Push test failed (${status || 'error'})${msg ? `: ${msg}` : ''}.`);
+        const text = `Push test failed (${status || 'error'})${msg ? `: ${msg}` : ''}.`;
+        ctrl?.fail({ reason: text });
+        setPushStatus(text);
       }
     } catch (err) {
-      setPushStatus(`Could not send test push: ${err?.message || 'request failed'}`);
+      const text = `Could not send test push: ${err?.message || 'request failed'}`;
+      ctrl?.fail({ reason: text });
+      setPushStatus(text);
     }
   }
 
   function checkRow(h, id, labelText, checked, disabled, onChange) {
     const label = h('label', 'choice-item');
+    label.dataset.focus = `prefs:${id}`;
     const input = h('input');
     input.type = 'checkbox';
     input.id = id;
     input.checked = checked;
     input.disabled = disabled;
-    input.addEventListener('change', () => onChange(input.checked));
+    input.addEventListener('change', () => onChange(input.checked, label));
     label.append(input, h('span', null, labelText));
     return label;
   }
@@ -459,18 +528,20 @@
     const prefs = rules().normalizePrefs(app.prefs?.notify);
     const set = h('fieldset', 'choice notify-prefs');
     set.append(h('legend', null, 'Notifications'));
-    set.append(checkRow(h, 'notify-enabled', 'Browser notifications', prefs.enabled, false, (on) => {
+    set.append(checkRow(h, 'notify-enabled', 'Browser notifications', prefs.enabled, false, (on, row) => {
       const patch = { enabled: on };
       const next = mergeNotify(patch);
       if (on) {
         const permPromise = requestPermission();
         if (push().hasPushManager()) {
-          subscribePush(next, permPromise, () => setNotify(patch));
+          const fb = fbStart('prefs:notify-enabled', row, { running: 'Turning on', done: 'On' });
+          subscribePush(next, permPromise, () => setNotify(patch), fb);
           return;
         }
         setNotify(patch);
       } else if (push().hasPushManager()) {
-        unsubscribePush(() => setNotify(patch));
+        const fb = fbStart('prefs:notify-enabled', row, { running: 'Turning off', done: 'Off' });
+        unsubscribePush(() => setNotify(patch), fb);
       } else {
         setNotify(patch);
       }
@@ -479,35 +550,41 @@
       setNotify({ sound: on });
     }));
     for (const [key, label] of CATEGORIES) {
-      set.append(checkRow(h, `notify-${key}`, label, prefs.events[key], !prefs.enabled, (on) => {
+      set.append(checkRow(h, `notify-${key}`, label, prefs.events[key], !prefs.enabled, (on, row) => {
         const patch = { events: { [key]: on } };
         const next = mergeNotify(patch);
         if (key === 'terminal' && on) {
           const permPromise = requestPermission();
           if (push().hasPushManager() && !pushSub) {
-            subscribePush(next, permPromise, () => setNotify(patch));
+            const fb = fbStart(`prefs:notify-${key}`, row, { running: 'Turning on', done: 'On' });
+            subscribePush(next, permPromise, () => setNotify(patch), fb);
             return;
           }
         }
         setNotify(patch);
-        if (push().hasPushManager()) syncPushPrefs(next);
+        if (push().hasPushManager()) {
+          const fb = fbStart(`prefs:notify-${key}`, row, { running: 'Saving', done: 'Saved' });
+          syncPushPrefs(next, fb);
+        }
       }));
     }
     const acts = h('div', 'notify-actions');
     const testBtn = h('button', 'btn btn-quiet', 'Test alert');
     testBtn.type = 'button';
     testBtn.id = 'notify-test';
-    testBtn.addEventListener('click', sendTest);
+    testBtn.dataset.focus = 'prefs:notify-test';
+    testBtn.addEventListener('click', () => sendTest(testBtn));
     acts.append(testBtn);
     set.append(acts);
     const hint = hintText(prefs);
-    if (hint) {
+    if (hint && !fbShows(hint)) {
       const p = h('p', 'sheet-note notify-hint', hint);
       p.id = 'notify-hint';
       p.setAttribute('role', 'status');
       set.append(p);
     }
     set.append(iphoneSetup(h));
+    fbApi()?.sync?.(set);
     return set;
   }
 
@@ -515,7 +592,8 @@
     const el = document.getElementById('notify-hint');
     const set = document.querySelector('.notify-prefs');
     if (!env || !set) return;
-    const text = hintText(prefsNow());
+    const raw = hintText(prefsNow());
+    const text = raw && !fbShows(raw) ? raw : '';
     if (!text) { if (el) el.remove(); return; }
     if (el) { el.textContent = text; return; }
     const p = env.app.h('p', 'sheet-note notify-hint', text);

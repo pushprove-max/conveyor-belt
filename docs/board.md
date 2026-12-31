@@ -763,8 +763,9 @@ conveyor.sh board
 
 It installs the Board from the release of Conveyor that setup installed, with the virtualenv that setup filled. It
 asks for no password, because **No login on this device** (below) lets you in from this machine. To log in from other
-devices, click **Account** in the top strip and add an admin with **Add user** in **Account & Security**. The new user
-sets their password from a one-time link. **Account & Security** lists your trusted devices. Each device shows its
+devices, click **Account** in the top strip and add an admin with **Add user** in **Account & Security**. The new user sets their password from a one-time link. Each action button in **Account & Security** shows its progress
+and result in place. On a failure, the dialog stays open, keeps your typed text, and shows the reason beside the
+button. **Account & Security** lists your trusted devices. Each device shows its
 name and its id, so two devices with the same name do not look the same. A device with no name shows only its id. The
 device you use now has the **This device** mark, so you do not revoke it by mistake. Text in backticks in a device
 name shows as code, as on the Board. If another user logs in in a different tab, Account refuses any change for
@@ -1426,13 +1427,15 @@ The Board converts update windows, quiet hours and batch push times to UTC when 
 These schedules keep the same UTC times when daylight saving time starts or ends. Their local times can change.
 
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
-once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
-**Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
-open, a change in one tab does not undo a choice that you made in the other.
+once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. **Time** shows a ring while it saves
+to the Board's host and a check once saved. When the Board cannot send a **Time** change to its machine, it shows the
+reason and sends it again the next time you open the Board in this browser. With two Board tabs open, a change in one tab
+does not undo a choice that you made in the other.
 
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
-If the save fails, the Board shows the error and selects the previous choice again.
+It shows a ring while it saves and a check once saved. If the save fails, the Board shows the reason beside the control
+and selects the previous choice again.
 
 Preferences also has **Notifications**. It is off by default and saved in this browser. Turn on **Browser notifications**
 to get alerts across all tabs, including when the Board tab is in the background:
@@ -1446,7 +1449,9 @@ to get alerts across all tabs, including when the Board tab is in the background
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
   browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
-- **Test alert**: sends one sample alert so you can check your browser settings and sound. On a device with a push subscription, it also sends a push through Apple's push service and shows the service's answer.
+- **Test alert**: sends one sample alert so you can check your browser settings and sound. The button shows **Sending**
+  and then **Sent**, or **Try again** with the reason if it fails. On a device with a push subscription, it also sends
+  a push through Apple's push service and shows the service's answer.
 
 If more than five alerts arrive in one Board update, the fifth says how many more there are.
 

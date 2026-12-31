@@ -566,6 +566,271 @@ test('Remote access: managed certificate wait shows in step 4 and Turn on remote
   w.close();
 });
 
+// Bug it catches: Account actions missing shared button feedback, wiping typed passwords/codes/usernames on failure,
+// leaking secrets into feedback messages/state, closing dialogs on failure, dropping twice() confirmation, or rendering
+// raw backticks in a revoked device message.
+test('Account actions use shared button feedback, retain typed inputs on failure, keep secrets out of state, and preserve confirmations', async () => {
+  const w = v2({ query: '?tab=overview' }), base = w.fetch;
+  let me = { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', mfa: false, devices: [{ id: 'd1', label: '`laptop`', created: '2026-01-01T00:00:00Z', used: '2026-01-02T00:00:00Z', current: true }] };
+  let users = {
+    me: 'admin',
+    noLoginHere: true,
+    users: [
+      { user: 'admin', role: 'admin', password: true, mfa: false, devices: [] },
+      { user: 'bob', role: 'member', password: true, mfa: false, devices: [] },
+    ],
+  };
+  let resolveRm;
+  const userCalls = [];
+  const textRes = (status, text) => Promise.resolve({ ok: status >= 200 && status < 300, status, headers: { get: () => 'text/plain' }, text: () => Promise.resolve(text) });
+  w.fetch = (url, opt) => {
+    if (url === 'me' && !opt) return resJson(200, me);
+    if (url === 'users' && !opt) return resJson(200, users);
+    if (url === 'logout') return textRes(500, 'logout refused');
+    if (url === 'me' && opt) {
+      const b = JSON.parse(opt.body);
+      if (b.action === 'password') return textRes(400, 'wrong current password');
+      if (b.action === 'mfa-setup') return resJson(200, { secret: 'ABCDEFGHIJKLMNOP' });
+      if (b.action === 'mfa-on') return textRes(400, 'bad code');
+      if (b.action === 'revoke') {
+        me = { ...me, devices: [] };
+        return resJson(200, {});
+      }
+    }
+    if (url === 'users' && opt) {
+      const b = JSON.parse(opt.body);
+      userCalls.push(b);
+      if (b.action === 'add') return textRes(409, 'user already exists');
+      if (b.action === 'no-login-here') return textRes(500, 'cannot save setting');
+      if (b.action === 'remove') return new Promise((res) => { resolveRm = () => res(textRes(500, 'remove blocked')); });
+    }
+    return base(url, opt);
+  };
+  w.CT_ACCOUNT.open();
+  await flush();
+
+  // Change password: no .acc-err line, retains typed passwords, keeps secret out of feedback and storage.
+  assert.equal($(w, '.acc-err'), null, 'superseded .acc-err removed from password card');
+  $(w, '#acc-pw-cur').value = 'old-secret-pw';
+  $(w, '#acc-pw-new').value = 'new-secret-pw';
+  $(w, '#acc-pw-cfm').value = 'new-secret-pw';
+  const pwBtn = $(w, '[data-focus="account:me:password"]');
+  pwBtn.closest('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal($(w, '#account').hidden, false, 'dialog stays open on failed password change');
+  assert.equal(pwBtn.textContent, 'Try again');
+  assert.match($(w, '.af-why[data-for-focus="account:me:password"]').textContent, /wrong current password/);
+  assert.equal($(w, '#acc-pw-cur').value, 'old-secret-pw', 'retains current password input');
+  assert.equal($(w, '#acc-pw-new').value, 'new-secret-pw', 'retains new password input');
+  assert.equal($(w, '#acc-pw-cfm').value, 'new-secret-pw', 'retains confirm password input');
+  const pwState = JSON.stringify(w.ACT_FEEDBACK.stateOf('account:me:password'));
+  assert.doesNotMatch(pwState + $(w, '.af-why[data-for-focus="account:me:password"]').textContent, /old-secret-pw|new-secret-pw/);
+
+  // Logout failure uses shared button feedback and keeps dialog open.
+  const outBtn = $(w, '[data-focus="account:me:logout"]');
+  outBtn.click();
+  await flush();
+  assert.equal(outBtn.textContent, 'Try again');
+  assert.match($(w, '.af-why[data-for-focus="account:me:logout"]').textContent, /logout refused/);
+
+  // MFA verify failure retains typed code and keeps code out of feedback state.
+  $(w, '[data-focus="account:me:mfa-start"]').click();
+  await flush();
+  $(w, '#acc-mfa-code').value = '654321';
+  const mfaBtn = $(w, '[data-focus="account:me:mfa-on"]');
+  mfaBtn.closest('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal($(w, '#acc-mfa-code').value, '654321', 'retains typed MFA code on failure');
+  assert.equal(mfaBtn.textContent, 'Try again');
+  assert.match($(w, '.af-why[data-for-focus="account:me:mfa-on"]').textContent, /bad code/);
+  assert.doesNotMatch(JSON.stringify(w.ACT_FEEDBACK.stateOf('account:me:mfa-on')) + $(w, '.af-why[data-for-focus="account:me:mfa-on"]').textContent, /654321/);
+
+  // Own-device revoke removes the row and renders backtick name as <code> in the shared toast.
+  $(w, '[data-focus="account:me:revoke:d1"]').click();
+  await flush();
+  const revToast = [...$(w, '#toast-stack').querySelectorAll('.toast.ok')].find((el) => /Revoked/.test(el.textContent));
+  assert.ok(revToast, 'shows Revoked toast after device row leaves');
+  assert.equal(revToast.querySelector('code')?.textContent, 'laptop', 'backtick device name renders as code span');
+  assert.doesNotMatch(revToast.textContent, /`/);
+
+  // Users tab: Add user failure retains typed name and role; Remove keeps twice() confirmation and shows Removing -> Try again.
+  $(w, '#acc-tab-users').click();
+  await flush();
+  $(w, '#acc-new-user').value = 'alice';
+  const addBtn = $(w, '[data-focus="account:users:add"]');
+  addBtn.closest('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal($(w, '#acc-new-user').value, 'alice', 'retains typed username on failure');
+  assert.equal(addBtn.textContent, 'Try again');
+  assert.match($(w, '.af-why[data-for-focus="account:users:add"]').textContent, /user already exists/);
+
+  const rmBtn = $(w, '[data-focus="account:users:bob:remove"]');
+  rmBtn.click();
+  assert.equal(userCalls.some((c) => c.action === 'remove'), false, 'first click only arms confirmation');
+  rmBtn.click();
+  assert.match(rmBtn.textContent, /Removing/);
+  assert.equal(rmBtn.disabled, true);
+  resolveRm();
+  await flush();
+  assert.equal(rmBtn.textContent, 'Try again');
+  assert.match($(w, '.af-why[data-for-focus="account:users:bob:remove"]').textContent, /remove blocked/);
+
+  // No login on this device: first click snaps back with warning; second click fails inline and snaps back.
+  $(w, '#acc-tab-nologin').click();
+  await flush();
+  const sw = $(w, '#acc-nologin');
+  sw.checked = false;
+  sw.dispatchEvent(new w.Event('change'));
+  assert.equal($(w, '#acc-nologin').checked, true, 'first click snaps back on with warning');
+  assert.match($(w, '#account-body').textContent, /Lockout warning/);
+  const sw2 = $(w, '#acc-nologin');
+  sw2.checked = false;
+  sw2.dispatchEvent(new w.Event('change'));
+  await flush();
+  assert.equal($(w, '#acc-nologin').checked, true, 'failed save snaps switch back on');
+  assert.match($(w, '.af-why[data-for-focus="account:nologin"]').textContent, /cannot save setting/);
+  w.close();
+});
+
+// Bug it catches: clicking Try again on a twice() button arming twice() instead of retrying cleanly, single non-MFA
+// admin pairing omitting shared feedback on #acc-pair-open, Show on an Account toast doing nothing across tabs or when
+// #account is closed, Cancel on pairSetupCard leaving a stale error toast, and remote Revoke omitting keepDom.
+test('Account retry skips twice(), remote pair open uses shared feedback, Show navigates back, and Cancel clears stale pairing errors', async () => {
+  const w = v2({ query: '?tab=overview' }), base = w.fetch;
+  const me = { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', mfa: false, devices: [] };
+  const users = {
+    me: 'admin',
+    noLoginHere: true,
+    users: [
+      { user: 'admin', role: 'admin', password: true, mfa: false, devices: [] },
+      { user: 'bob', role: 'member', password: true, mfa: false, devices: [{ id: 'b1', label: 'phone', created: '2026-01-01T00:00:00Z', used: '2026-01-02T00:00:00Z' }] },
+    ],
+  };
+  const remoteState = { installed: true, running: true, magicDns: true, certReady: true, fqdn: 'box.tail.ts.net', enabled: true, origin: 'https://box.tail.ts.net', managed: false };
+  let pairResolve, pairCalls = 0, rmCalls = 0, revCalls = 0;
+  const textRes = (status, text) => Promise.resolve({ ok: status >= 200 && status < 300, status, headers: { get: () => 'text/plain' }, text: () => Promise.resolve(text) });
+  w.fetch = (url, opt) => {
+    const method = (opt && opt.method) || 'GET';
+    if (url === 'me' && method === 'GET') return resJson(200, me);
+    if (url === 'users' && method === 'GET') return resJson(200, users);
+    if (url === '/api/remote' && method === 'GET') return resJson(200, remoteState);
+    if (url === '/api/remote/pair' && method === 'POST') {
+      pairCalls += 1;
+      if (pairCalls === 1) return new Promise((res) => { pairResolve = () => res(textRes(500, 'pair failed')); });
+      return textRes(500, 'pair failed again');
+    }
+    if (url === 'me' && method === 'POST') return textRes(400, 'wrong password');
+    if (url === 'users' && method === 'POST') {
+      const b = JSON.parse(opt.body);
+      if (b.action === 'remove') { rmCalls += 1; return textRes(500, 'remove blocked'); }
+      if (b.action === 'revoke') { revCalls += 1; return textRes(500, 'revoke blocked'); }
+    }
+    return base(url, opt);
+  };
+
+  w.CT_ACCOUNT.open();
+  await flush();
+
+  // E5: fail password update on Your account, switch to Users tab, click Show -> returns to Your account.
+  $(w, '#acc-pw-cur').value = 'old-pw';
+  $(w, '#acc-pw-new').value = 'new-pw-123';
+  $(w, '#acc-pw-cfm').value = 'new-pw-123';
+  $(w, '[data-focus="account:me:password"]').closest('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  $(w, '#acc-tab-users').click();
+  const pwToast = Array.from($(w, '#toast-stack').querySelectorAll('.toast.bad')).find((el) => /wrong password/.test(el.textContent));
+  assert.ok(pwToast, 'switching tabs after password failure spawns a bad toast');
+  Array.from(pwToast.querySelectorAll('button')).find((b) => b.textContent === 'Show').click();
+  assert.equal($(w, '#acc-tab-me').getAttribute('aria-selected'), 'true', 'Show switches back to Your account tab');
+  assert.ok($(w, '[data-focus="account:me:password"]'), 'Show reveals password submit button');
+
+  // E5: closing #account and clicking Show reopens #account on the action's tab.
+  w.CT_OVERLAYS.close(false);
+  assert.equal($(w, '#account').hidden, true);
+  w.ACT_FEEDBACK.onSnapshot();
+  const pwToast2 = Array.from($(w, '#toast-stack').querySelectorAll('.toast.bad')).find((el) => /wrong password/.test(el.textContent));
+  assert.ok(pwToast2, 'closing Account after failure shows a bad toast');
+  Array.from(pwToast2.querySelectorAll('button')).find((b) => b.textContent === 'Show').click();
+  await flush();
+  assert.equal($(w, '#account').hidden, false, 'Show reopens Account dialog');
+  assert.equal($(w, '#acc-tab-me').getAttribute('aria-selected'), 'true', 'Show opens the original tab');
+
+  // E2: clicking Try again on a twice() Remove button does not arm twice().
+  $(w, '#acc-tab-users').click();
+  await flush();
+  const rmBtn = $(w, '[data-focus="account:users:bob:remove"]');
+  rmBtn.click();
+  rmBtn.click();
+  await flush();
+  assert.equal(rmCalls, 1);
+  assert.equal(rmBtn.textContent, 'Try again');
+  rmBtn.click();
+  assert.equal(rmBtn.hasAttribute('data-armed'), false, 'Try again must not arm twice()');
+  assert.equal(rmBtn.getAttribute('aria-pressed'), 'false', 'Try again must not set aria-pressed=true');
+  assert.equal(rmBtn.getAttribute('aria-label'), 'Remove bob', 'Try again must not overwrite aria-label');
+  await flush();
+  assert.equal(rmCalls, 2, 'Try again sends the retry request');
+  assert.equal(rmBtn.textContent, 'Try again');
+
+  // E2 + E3: Remote access tab — Revoke keeps live button on failure and retries without arming; #acc-pair-open uses shared feedback.
+  $(w, '#acc-tab-remote').click();
+  await flush();
+  const revBtn = $(w, '[data-focus="account:users:bob:revoke:b1"]');
+  revBtn.click();
+  revBtn.click();
+  await flush();
+  assert.equal(revCalls, 1);
+  assert.equal(revBtn.isConnected, true, 'remote Revoke keeps live button on failure (keepDom)');
+  assert.equal(revBtn.textContent, 'Try again');
+  revBtn.click();
+  assert.equal(revBtn.hasAttribute('data-armed'), false, 'remote Revoke Try again must not arm twice()');
+  await flush();
+  assert.equal(revCalls, 2, 'remote Revoke Try again retries on the live button');
+
+  const pairBtn = $(w, '#acc-pair-open');
+  pairBtn.click();
+  assert.equal(pairBtn.disabled, true, '#acc-pair-open disables while creating pairing code');
+  assert.match(pairBtn.textContent, /Creating/);
+  pairBtn.click();
+  assert.equal(pairCalls, 1, 'double-click on #acc-pair-open sends only one POST');
+  pairResolve();
+  await flush();
+  assert.equal(pairBtn.textContent, 'Try again');
+  assert.match($(w, '.af-why[data-for-focus="account:remote:pair-open"]').textContent, /pair failed/);
+  assert.equal($(w, '.acc-err'), null, 'no superseded .acc-err shown for #acc-pair-open failure');
+  w.close();
+});
+
+// Bug it catches: clicking Cancel on pairSetupCard after a failed pairing submit spawning a persistent error toast.
+test('Remote access: Cancel on pairSetupCard clears stale pairing feedback', async () => {
+  const w = v2({ query: '?tab=overview' }), base = w.fetch;
+  const me = { user: 'local', role: 'admin', local: true, created: '2026-01-01T00:00:00Z', mfa: false, devices: [] };
+  const users = { me: 'local', noLoginHere: true, users: [] };
+  const remoteState = { installed: true, running: true, magicDns: true, certReady: true, fqdn: 'box.tail.ts.net', enabled: true, origin: 'https://box.tail.ts.net', managed: false };
+  w.fetch = (url, opt) => {
+    const method = (opt && opt.method) || 'GET';
+    if (url === 'me' && method === 'GET') return resJson(200, me);
+    if (url === 'users' && method === 'GET') return resJson(200, users);
+    if (url === '/api/remote' && method === 'GET') return resJson(200, remoteState);
+    return base(url, opt);
+  };
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  $(w, '#acc-pair-open').click();
+  await flush();
+  const createBtn = $(w, '[data-focus="account:remote:pair-create"]');
+  $(w, '#acc-pair-new-user').value = 'bad user!';
+  createBtn.closest('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal(w.ACT_FEEDBACK.isActive('account:remote:pair-create'), true);
+  const cancelBtn = Array.from($(w, '#account-body').querySelectorAll('button')).find((b) => b.textContent === 'Cancel');
+  cancelBtn.click();
+  assert.equal(w.ACT_FEEDBACK.isActive('account:remote:pair-create'), false, 'Cancel clears pair-create feedback');
+  const stale = Array.from($(w, '#toast-stack').querySelectorAll('.toast.bad')).find((el) => /user name/.test(el.textContent));
+  assert.equal(stale, undefined, 'Cancel does not leave an error toast for the cancelled form');
+  w.close();
+});
+
 // Bug it catches: ct-account.js or ct-account-remote.js exceeding the 1000-line file limit.
 test('Account scripts stay within the 1000-line limit', () => {
   for (const name of ['ct-account.js', 'ct-account-remote.js']) {

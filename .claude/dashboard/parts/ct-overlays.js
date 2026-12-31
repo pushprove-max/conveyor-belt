@@ -183,8 +183,8 @@
   }
   // Persistent/updatable toast for ACT_FEEDBACK (parts/act-feedback.js): updates count/bar in place when tone matches.
   function actionToast(opts) {
-    const stack = byId('toast-stack'), h = env.app.h;
-    if (!stack) return null;
+    const stack = byId('toast-stack'), h = env?.app?.h;
+    if (!stack || !h) return null;
     const tone = opts.tone || 'ok';
     const reuse = opts.el && opts.el.isConnected && opts.el.dataset.afTone === tone && tone === 'run';
     let el = reuse ? opts.el : (opts.el && opts.el.isConnected ? opts.el : h('div'));

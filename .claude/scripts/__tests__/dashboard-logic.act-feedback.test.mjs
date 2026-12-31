@@ -8,6 +8,7 @@ import vm from 'node:vm';
 
 const win = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: win });
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-dom.js', import.meta.url), 'utf8'), { window: win });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: win });
 const R = win.ACT_FEEDBACK.rules;
 
@@ -206,6 +207,7 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
   };
   w.window = w;
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: w });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-dom.js', import.meta.url), 'utf8'), { window: w, document: doc });
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: w, document: doc });
 
   // fail({ summary, reason }) repaints immediately with no onDraw callback.
