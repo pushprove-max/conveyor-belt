@@ -91,3 +91,160 @@ t_redmixedlate() {
     jq -e '.reds[0] | .card == "" and [.cases[].by] == ["later"]' "$ST/mainred.json" >/dev/null ||
     fail "missed confirmation or lost the new failure: $(cat "$STUB/runs" "$ST/mainred.json")"
 }
+
+# Fixture for gone-case redproof()/redgreen() checks: a .test.mjs runner that records each invocation in
+# $STUB/runs, returns exit 0 with no case result when a named case is absent from the file, and passes/fails
+# whole-file runs according to $STUB/whole-rc (default 0).
+gonesetup() { # <file path> <file contents> [whole-rc] [case-rc]; sets s to HEAD
+  local f=$1 body=$2 wrc=${3:-0} crc=${4:-0}
+  setup "[$(issue 7 2026-01-01)]"
+  if [ "$f" != absent ]; then
+    printf '%s\n' "$body" > "$R/$f" && git -C "$R" add "$f" && git -C "$R" commit -qm "add $f" || fail "commit $f"
+  fi
+  echo "$wrc" > "$STUB/whole-rc"; echo "$crc" > "$STUB/case-rc"
+  printf '%s\n' 'L=$CONVEYOR_TEST_LOG/r; rc=0' \
+    'while IFS=$'"'"'\t'"'"' read -r k f c; do' \
+    '  [ "$k" = fail ] && { [ -z "${CONVEYOR_TEST_FILE:-}" ] || [ "$f" = "$CONVEYOR_TEST_FILE" ]; } || continue' \
+    '  echo "${f}${c:+	$c}" >> "$STUB/runs"; echo "== $f" | tee -a "$L"' \
+    '  if [ -z "$c" ]; then' \
+    '    wrc=$(cat "$STUB/whole-rc")' \
+    '    if [ "$wrc" = 0 ]; then echo "-- ok $f" >> "$L"; else echo "FAIL [whole]: broken"; echo "-- FAIL $f" >> "$L"; rc=1; fi' \
+    '  else' \
+    '    crc=$(cat "$STUB/case-rc")' \
+    '    if [ "$crc" = 0 ]; then echo "-- ok $f" >> "$L"; else echo "-- FAIL $f" >> "$L"; rc=$crc; fi' \
+    '  fi' \
+    'done < "$CONVEYOR_TEST_RERUN"' 'exit $rc' > "$STUB/mainrun-cmd"
+  s=$(git -C "$R" rev-parse HEAD)
+}
+
+# Bug it catches (#4720): a main-red card whose case(s) another landing removed (leaving the old name in a comment)
+# blocked with "gave no result" even though the whole file passed on main. Both redproof() and redgreen() (via
+# cardbuild()) close it as already done naming the case, file and commit, run the whole file once for two gone cases
+# in the same file, and keep REDPASS empty so redflaky() never records removed cases as flaky.
+t_redgonecloses() {
+  local s out
+  gonesetup a.test.mjs $'// test(\x27old one\x27, () => {});\n// old two\ntest(\x27kept\x27, () => {});' 0 0
+  eng 'mainred c1 "a.test.mjs: old one" a.test.mjs '"$s"' && mainred c1 "a.test.mjs: old two" a.test.mjs '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; echo "REDPASS=$REDPASS"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 3' ] && [ "$(sed -n 2p <<<"$out")" = 'REDPASS=[]' ] \
+    && grep -qF "a.test.mjs: old one" <<<"$out" && grep -qF "a.test.mjs: old two" <<<"$out" \
+    && grep -qF "a.test.mjs" <<<"$out" && grep -qF "$s" <<<"$out" \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 1 ] \
+    || fail "redproof did not close removed cases or ran whole file more than once: $out; runs=$(cat "$STUB/runs")"
+  : > "$STUB/runs"; git -C "$R" worktree remove --force "$T/$CASE/cards/cfix" 2>/dev/null; rm -f "$T/$CASE/cards/cfix.unfixed"
+  out=$(redbuild)
+  [ ! -e "$STUB/sessions" ] && [ -n "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
+    && [ -z "$(st 'select(.card == "cfix" and .step == "blocked")')" ] && [ ! -e "$ST/flaky.json" ] \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 1 ] \
+    || fail "cardbuild/redgreen did not close before starting a build session: $out; runs=$(cat "$STUB/runs"); $(st 'select(.card == "cfix")')"
+}
+
+# Bug it catches (#4720): when a removed case's file fails on main, neither redproof() nor redgreen() may close it.
+t_redgonefilefails() {
+  local s out
+  gonesetup a.test.mjs $'// test(\x27old one\x27, () => {});\ntest(\x27kept\x27, () => {});' 1 0
+  eng 'mainred c1 "a.test.mjs: old one" a.test.mjs '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 2' ] && grep -qF 'gave no result' <<<"$out" \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 1 ] \
+    && [ -s "$ST/kept/cfix/cfix.redrun-without.out" ] \
+    && ! grep -qF 'FAIL [whole]: broken' "$ST/kept/cfix/cfix.redrun-without.out" \
+    || fail "redproof closed a removed case whose file failed or replaced its kept per-case output: $out; runs=$(cat "$STUB/runs"); kept=$(cat "$ST/kept/cfix/cfix.redrun-without.out" 2>/dev/null)"
+  git -C "$R" worktree remove --force "$T/$CASE/cards/cfix" 2>/dev/null; rm -f "$T/$CASE/cards/cfix.unfixed"
+  out=$(redbuild)
+  [ "$(wc -l < "$STUB/sessions" 2>/dev/null)" = 1 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
+    || fail "cardbuild/redgreen closed when the whole file failed: $out"
+}
+
+# Bug it catches (#4720): a case still defined in the file that gives verdict "none" with exit 0 must block as now
+# without running the whole file.
+t_redstillthere() {
+  local s out
+  gonesetup a.test.mjs $'test(\x27still here\x27, () => {});' 0 0
+  eng 'mainred c1 "a.test.mjs: still here" a.test.mjs '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 2' ] && grep -qF 'gave no result' <<<"$out" \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 0 ] \
+    || fail "redproof ran whole file or closed a live case: $out; runs=$(cat "$STUB/runs")"
+}
+
+# Bug it catches (#4720): a file removed from main with exit 0 and verdict "none" counts as gone with no whole-file run.
+t_redgonefilemissing() {
+  local s out
+  gonesetup absent '' 0 0
+  eng 'mainred c1 "gone.test.mjs: old one" gone.test.mjs '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; echo "REDPASS=$REDPASS"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 3' ] && [ "$(sed -n 2p <<<"$out")" = 'REDPASS=[]' ] \
+    && grep -qF 'gone.test.mjs: old one' <<<"$out" && grep -qF 'no longer on main' <<<"$out" && grep -qF "$s" <<<"$out" \
+    && [ "$(grep -cxF 'gone.test.mjs' "$STUB/runs")" = 0 ] \
+    || fail "missing file did not close without running whole file: $out; runs=$(cat "$STUB/runs")"
+}
+
+# Bug it catches (#4720): unknown test-file language (casenames() fails) must block as now with no whole-file run.
+t_redgoneunknown() {
+  local s out
+  gonesetup a.test $'t_other() { :; }' 0 0
+  eng 'mainred c1 "a.test: old" a.test '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 2' ] && grep -qF 'gave no result' <<<"$out" \
+    && [ "$(grep -cxF 'a.test' "$STUB/runs")" = 0 ] \
+    || fail "unknown file type did not block without running whole file: $out; runs=$(cat "$STUB/runs")"
+}
+
+# Bug it catches (#4720): a non-zero run exit with verdict "none" must block as now with no whole-file run.
+t_redgonenonzero() {
+  local s out
+  gonesetup a.test.mjs $'// old one\ntest(\x27kept\x27, () => {});' 0 1
+  eng 'mainred c1 "a.test.mjs: old one" a.test.mjs '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 2' ] && grep -qF 'gave no result' <<<"$out" \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 0 ] \
+    || fail "non-zero exit did not block without running whole file: $out; runs=$(cat "$STUB/runs")"
+}
+
+# Bug it catches (#4720 E1): redcasein() must share casedef() with tadebug(), so a .bats helper t_bats() does not count as a test case.
+t_redgonebats() {
+  local s out
+  gonesetup a.test.bats $'@test "kept" {\n  :\n}\nt_bats() { :; }' 0 0
+  eng 'mainred c1 "a.test.bats: t_bats" a.test.bats '"$s" || fail "record"
+  redworktree
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 3' ] && grep -qF 'a.test.bats: t_bats' <<<"$out" \
+    && [ "$(grep -cxF 'a.test.bats' "$STUB/runs")" = 1 ] \
+    || fail ".bats helper counted as live case: $out; runs=$(cat "$STUB/runs")"
+}
+
+# Bug it catches (#4720 E2): when a card has both a removed case and a real failure it fixes, landing must drop the removed case instead of re-assigning it.
+t_redmixedgone() {
+  local s out
+  gonesetup a.test.mjs $'// test(\x27old one\x27, () => {});\ntest(\x27kept\x27, () => {});' 0 0
+  printf '%s\n' 'test("x", () => {});' > "$R/b.test.mjs" && echo bad > "$R/b.txt"
+  git -C "$R" add b.test.mjs b.txt && git -C "$R" commit -qm "add b" || fail "commit b"
+  s=$(git -C "$R" rev-parse HEAD)
+  printf '%s\n' 'L=$CONVEYOR_TEST_LOG/r; rc=0' \
+    'while IFS=$'"'"'\t'"'"' read -r k f c; do' \
+    '  [ "$k" = fail ] && { [ -z "${CONVEYOR_TEST_FILE:-}" ] || [ "$f" = "$CONVEYOR_TEST_FILE" ]; } || continue' \
+    '  echo "${f}${c:+	$c}" >> "$STUB/runs"; echo "== $f" | tee -a "$L"' \
+    '  if [ "$f" = b.test.mjs ]; then' \
+    '    if grep -qx good b.txt; then echo "ok x"; echo "-- ok $f" >> "$L"; else echo "FAIL [x]: broken"; echo "-- FAIL $f" >> "$L"; rc=1; fi' \
+    '  else echo "-- ok $f" >> "$L"; fi' \
+    'done < "$CONVEYOR_TEST_RERUN"' 'exit $rc' > "$STUB/mainrun-cmd"
+  eng 'mainred c1 "a.test.mjs: old one" a.test.mjs '"$s"' && mainred c1 "b.test.mjs: x" b.test.mjs '"$s" || fail "record"
+  redworktree
+  echo good > "$T/$CASE/cards/cfix/b.txt" && git -C "$T/$CASE/cards/cfix" add b.txt || fail "stage fix"
+  out=$(eng '
+    c=cfix n=0 wt=$CONVEYOR_CARDS/cfix notesctl="" extra="{}"
+    redproof "$c" "$wt" "$(redissue "$c")" || { cat "$wt.unfixed"; exit 1; }
+    mainred later "c.test.mjs: later" c.test.mjs "$(git rev-parse HEAD)" || exit 1
+    landfile() { :; }
+    landfinish
+    [ "$go" = landed ]' 2>&1) || fail "mixed gone landing: $out"
+  jq -e '.reds[0] | .card == "" and [.cases[].case] == ["c.test.mjs: later"] and ((.repaired // []) == [])' "$ST/mainred.json" >/dev/null \
+    || fail "removed case stayed in mainred.json after landing: $(cat "$ST/mainred.json")"
+}

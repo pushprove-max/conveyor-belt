@@ -1804,8 +1804,14 @@ Each failure gets a verdict:
   that session's brief again. If they pass, the card goes to review. If a case still fails, the card blocks before
   review. Cases added after the last brief go to a new card when this one lands. When every case passes without the
   change, main is no longer red for them: the card closes as already done, with no review, and its change does not
-  land. Its `closed` line names the cases. When some cases pass without the change and others fail, or a run gives
-  no result for a case, the card is blocked, and the reason names the case. The output of each run is kept with the
+  land. Its `closed` line names the cases. When a run without the change exits 0 (or that case's file passes while
+  another case fails) and gives no result for a case whose file is no longer on main, or whose name is no longer a test
+  in its file (comments do not count) and the whole file passes on main, that case counts as gone. When every case
+  passes or is gone, the card closes as already done, and its `closed` line names each case, its file and the commit.
+  The same rule applies before the build session runs, so such a card closes before a session starts. When some cases
+  pass without the change and others fail, or a run gives no result for any other case (a file that fails, a case
+  still in its file, a file whose test names cannot be read, or a run that exits non-zero), the card is blocked, and
+  the reason names the case. The output of each run is kept with the
   card's kept work, as `<card>.redrun-without.out` and `<card>.redrun-with.out`. When a run gives no result, or its
   worktree cannot be made (then the file is `<card>.redrun-setup.out`), the reason names that file and quotes its
   last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
