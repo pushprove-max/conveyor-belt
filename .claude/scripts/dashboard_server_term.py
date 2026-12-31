@@ -19,6 +19,7 @@ from collections import deque
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_term_browser as _term_browser
 import dashboard_server_term_chat as _term_chat
 import dashboard_server_term_chat_io as _term_chat_io
 import dashboard_server_term_create as _term_create
@@ -138,14 +139,14 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
-    parts = line.split('\t', 27)
-    parts += [''] * (28 - len(parts))
+    parts = line.split('\t', 28)
+    parts += [''] * (29 - len(parts))
     item, sock_path = term_parse_session_fields(
-        '\t'.join(parts[:23]), panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
+        '\t'.join(parts[:24]), panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
     )
     if item is None:
         return None
-    pane_id, agent_sid, fm_sid, fm_cli, fm_dir = parts[23:28]
+    pane_id, agent_sid, fm_sid, fm_cli, fm_dir = parts[24:29]
     item['attachedCount'] = item['attached']
     item['chatSupported'] = _term_chat._resolve_chat_source(
         {'kind': item['kind'], 'cli': item.get('cli', ''), 'foremanCli': fm_cli, 'foremanDir': fm_dir}
@@ -239,10 +240,24 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         command = _term_create.term_prepend_path_cmd(
             _term_create.term_engine_bin_dir(engine_main or cwd), command,
         )
+        sock_path = ''
+        try:
+            sr = term_tmux_run(action='socket-path')
+        except _auth.Refused as e:
+            print(f'dashboard: term socket-path failed: {e}', file=sys.stderr, flush=True)
+        else:
+            if sr.returncode == 0:
+                sock_path = sr.stdout.strip()
+            else:
+                print(f'dashboard: term socket-path failed: {(sr.stderr or "").strip()}',
+                      file=sys.stderr, flush=True)
+        browser_url = _term_browser.reserve_local_browser(sid, repo, tmux_socket=sock_path)
         args = _term_host._term_new_session_args(sid, cwd, kind, repo, owner, label, command=command,
-                                           extra_options=extra_options)
+                                                 extra_options=extra_options, browser_url=browser_url)
         run = term_tmux_run(*args)
     if run.returncode != 0:
+        if browser_url:
+            _term_browser.release_local_browser(sid)
         if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
             raise refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
         raise refuse('could not create terminal session', 502, 'tmux-failed')
@@ -258,19 +273,13 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         'attached': 0,
         'attachedCount': 0,
     }
+    if browser_url:
+        session['browserUrl'] = browser_url
     session.update({'host': _term_file.term_local_host(), **extra})
-    try:
-        sock_run = term_tmux_run(action='socket-path')
-    except _auth.Refused as e:
-        print(f'dashboard: term socket-path failed: {e}', file=sys.stderr, flush=True)
-    else:
-        if sock_run.returncode == 0:
-            attach_cmd = term_attach_command(sock_run.stdout.strip(), sid)
-            if attach_cmd:
-                session['attachCommand'] = attach_cmd
-        else:
-            print(f'dashboard: term socket-path failed: {(sock_run.stderr or "").strip()}',
-                  file=sys.stderr, flush=True)
+    if sock_path:
+        attach_cmd = term_attach_command(sock_path, sid)
+        if attach_cmd:
+            session['attachCommand'] = attach_cmd
     return session
 
 
@@ -300,6 +309,7 @@ def term_kill_session(session_id):
     with TERM_LOCAL_SESSIONS_LOCK:
         run = term_tmux_run('kill-session', '-t', f'={session_id}')
     _term_check_tmux_rc(run, session_id, 'could not end terminal session')
+    _term_browser.release_local_browser(session_id)
     _term_grants._term_drop_tickets_for_session(session_id)
     return {'killed': True, 'sessionId': session_id}
 

@@ -172,9 +172,16 @@ def term_ssh_tmux_argv(target, remote_sock, tmux_args, *, tty=False, poll=False)
     return term_ssh_argv(target, f'{_TERM_REMOTE_TMUX_RESOLVE} && exec "$t" {shlex.join(cmd)}', tty=tty, poll=poll)
 
 
-def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, extra_options=()):
+def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, extra_options=(), browser_url=None):
     """Shared tmux new-session + @conveyor_* option argv builder for local and remote sessions."""
-    args = ['new-session', '-d', '-P', '-F', '#{session_created}', '-s', sid, '-c', cwd]
+    args = ['new-session', '-d', '-P', '-F', '#{session_created}']
+    if browser_url:
+        # Keep -e flags before -s/-c so tmux callers and wrappers still see <command> right after -c <cwd>.
+        args.extend([
+            '-e', f'CB_BROWSER_URL={browser_url}',
+            '-e', f'PLAYWRIGHT_MCP_CDP_ENDPOINT={browser_url}',
+        ])
+    args.extend(['-s', sid, '-c', cwd])
     if command is not None:
         args.append(command)
     args.extend([
@@ -183,6 +190,8 @@ def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, ext
         ';', 'set-option', '-t', f'={sid}:', '@conveyor_owner', owner,
         ';', 'set-option', '-t', f'={sid}:', '@conveyor_label', label,
     ])
+    if browser_url:
+        args.extend([';', 'set-option', '-t', f'={sid}:', '@conveyor_browser', browser_url])
     for opt_name, opt_val in extra_options:
         args.extend([';', 'set-option', '-t', f'={sid}:', opt_name, opt_val])
     return args
@@ -621,15 +630,19 @@ def term_create_host_shell(repo, owner):
         raise refuse(f'remote checkout path for {repo} in conveyor/host.json is invalid', 409, 'invalid-repo')
     remote_sock = term_host_socket_path(target)
     label = f'{repo} ({host} shell)'
+    import dashboard_server_term_browser as _term_browser
     with TERM_HOST_SESSIONS_LOCK:
         existing = term_host_list_sessions(target=target, host=host, remote_sock=remote_sock, require_service=True)
         existing_raw = {s['id'][len(TERM_HOST_SESSION_PREFIX):] for s in existing}
         raw_sid = f'ct-{secrets.token_hex(6)}'
         while raw_sid in existing_raw:
             raw_sid = f'ct-{secrets.token_hex(6)}'
+        browser_url = _term_browser.reserve_remote_browser(target, remote_sock, raw_sid, repo, cwd, engine)
         args = _term_new_session_args(raw_sid, cwd, 'shell-host', repo, owner, label,
-                                      command=_term_host_shell_cmd(cwd, engine))
+                                      command=_term_host_shell_cmd(cwd, engine), browser_url=browser_url)
         run = term_tmux_host_run(target, remote_sock, args)
+    if run.returncode != 0 and browser_url:
+        _term_browser.release_remote_browser(target, remote_sock, raw_sid, cwd, engine)
     _term_host_check_rc(run, None, target, f'could not create remote terminal session on {target}', cached_sock=remote_sock)
     created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
     created_at = _auth.stamp(int(created_s)) if created_s.isdigit() else _auth.stamp(time.time())
@@ -644,6 +657,8 @@ def term_create_host_shell(repo, owner):
         'attached': 0,
         'attachedCount': 0,
     }
+    if browser_url:
+        session['browserUrl'] = browser_url
     attach_cmd = term_host_attach_command(target, remote_sock, raw_sid)
     if attach_cmd:
         session['attachCommand'] = attach_cmd
@@ -656,11 +671,13 @@ def term_host_kill_session(session_id):
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
         raise refuse('invalid terminal session id', 400, 'bad-body')
-    _, target, _, _ = _term_require_remote_host()
+    _, target, engine, _ = _term_require_remote_host()
     remote_sock = term_host_socket_path(target)
     with TERM_HOST_SESSIONS_LOCK:
         run = term_tmux_host_run(target, remote_sock, ['kill-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}', cached_sock=remote_sock)
+    import dashboard_server_term_browser as _term_browser
+    _term_browser.release_remote_browser(target, remote_sock, raw_sid, '', engine)
     _term_grants._term_drop_tickets_for_session(session_id)
     return {'killed': True, 'sessionId': session_id}
 

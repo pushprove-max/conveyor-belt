@@ -147,13 +147,14 @@ t_machineaccel() {
     machineloop' || fail "machine did not build and reload jq and stdb_rpc"
 }
 
-# An engine test must exercise the worktree's Python even when its card uses the loop server.
+# An engine test must exercise the worktree's Python even when its card uses the loop server,
+# and must not inherit per-terminal CB_BROWSER_* variables from the caller.
 t_cardtestsocket() {
   setup '[]'
-  fx_wt : probe.sh '! printenv CONVEYOR_STDB_SOCK'
-  fx_in 'export CONVEYOR_STDB_SOCK=$STUB/loop
-    testonce "$FXWT" "bash probe.sh" && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ]'
-  [ "$RC" = 0 ] || fail "testonce leaked the loop socket or removed it from the card: $(cat "$T/$CASE/run.out" "$FXWT.test")"
+  fx_wt : probe.sh '! printenv CONVEYOR_STDB_SOCK && ! printenv CB_BROWSER_URL && ! printenv CB_BROWSER_STATE_DIR && ! printenv CB_BROWSER_PROFILES_DIR && ! printenv CB_BROWSER_BIN'
+  fx_in 'export CONVEYOR_STDB_SOCK=$STUB/loop CB_BROWSER_URL=http://127.0.0.1:20999 CB_BROWSER_STATE_DIR=/tmp/cb-s CB_BROWSER_PROFILES_DIR=/tmp/cb-p CB_BROWSER_BIN=/bin/true
+    testonce "$FXWT" "bash probe.sh" && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ] && [ "$CB_BROWSER_URL" = "http://127.0.0.1:20999" ]'
+  [ "$RC" = 0 ] || fail "testonce leaked loop socket or CB_BROWSER_* vars, or removed them from caller: $(cat "$T/$CASE/run.out" "$FXWT.test")"
 }
 
 # Post-landing and project checks must run the worktree's Python, not the loop's record server.

@@ -2,6 +2,7 @@
 # Part of dashboard_server.py: fail-closed POST /api/terms/prune bulk removal of wholly dead tmux sessions.
 import dashboard_server_auth as _auth
 import dashboard_server_term as _term
+import dashboard_server_term_browser as _term_browser
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 
@@ -59,6 +60,7 @@ def _prune_one_local(session_id):
             return False, verdict
         run = _term.term_tmux_run('kill-session', '-t', f'={session_id}')
         _term._term_check_tmux_rc(run, session_id, 'could not end terminal session')
+    _term_browser.release_local_browser(session_id)
     _term_grants._term_drop_tickets_for_session(session_id)
     return True, None
 
@@ -67,7 +69,7 @@ def _prune_one_remote(session_id):
     raw_sid = _term_host.term_strip_remote_session_id(session_id)
     if raw_sid is None:
         return False, 'bad-body'
-    _, target, _, _ = _term_host._term_require_remote_host()
+    _, target, engine, _ = _term_host._term_require_remote_host()
     remote_sock = _term_host.term_host_socket_path(target)
     with _term_host.TERM_HOST_SESSIONS_LOCK:
         chk = _term_host.term_tmux_host_run(
@@ -83,6 +85,7 @@ def _prune_one_remote(session_id):
         _term_host._term_host_check_rc(
             run, session_id, target, f'could not end remote terminal session on {target}', cached_sock=remote_sock,
         )
+    _term_browser.release_remote_browser(target, remote_sock, raw_sid, '', engine)
     _term_grants._term_drop_tickets_for_session(session_id)
     return True, None
 

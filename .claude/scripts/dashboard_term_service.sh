@@ -9,7 +9,7 @@ TERM_SYSTEMD_UNIT=conveyor-term.service
 # Twin of LABEL_PREFIX (com.conveyor.) in dashboard_service.sh: a change to one is made to both.
 TERM_LAUNCHD_LABEL=com.conveyor.term
 # Optional environment variables forwarded into generated systemd and launchd units.
-TERM_FORWARD_ENV=(XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME CODEX_HOME CLAUDE_CONFIG_DIR ANTIGRAVITY_APP_DATA_DIR ORCA_CLI_COMMAND TERMINFO TERMINFO_DIRS LANG LC_CTYPE LC_ALL SHELL)
+TERM_FORWARD_ENV=(XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME CODEX_HOME CLAUDE_CONFIG_DIR ANTIGRAVITY_APP_DATA_DIR ORCA_CLI_COMMAND TERMINFO TERMINFO_DIRS LANG LC_CTYPE LC_ALL SHELL CB_BROWSER_STATE_DIR CB_BROWSER_PROFILES_DIR)
 # macOS sockaddr_un.sun_path is 104 bytes including the trailing NUL terminator.
 TERM_SOCKET_MAX_BYTES=103
 
@@ -628,11 +628,62 @@ term_launchd_apply() {
   return 1
 }
 
+# term_browser_start -- starts browserd.py as a direct child of the caller (never in $(...)) and sets browser_pid.
+term_browser_start() {
+  browser_pid=''
+  local self script py='' cand rc=0
+  self=$(term_script_path 2>/dev/null) || return 1
+  script=${self%/*}/../../conveyor/browser/browserd.py
+  [ -f "$script" ] || return 1
+  for cand in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    command -v "$cand" >/dev/null 2>&1 || continue
+    "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || continue
+    py=$cand; break
+  done
+  [ -n "$py" ] || return 1
+  "$py" -B -c 'import json, os, sys
+script = os.path.abspath(sys.argv[1])
+root = os.path.dirname(os.path.dirname(os.path.dirname(script)))
+if root not in sys.path: sys.path.insert(0, root)
+from conveyor.browser import browserd, cli, slots
+sock = browserd.default_control_socket()
+if len(os.fsencode(str(sock))) > slots.MAX_SOCKET_BYTES:
+    print(f"conveyor-term: browser socket path exceeds {slots.MAX_SOCKET_BYTES} bytes: {sock}", file=sys.stderr)
+    sys.exit(2)
+try:
+    present = slots.check_private_socket(sock)
+except OSError as exc:
+    print(f"conveyor-term: unsafe browser socket path {sock}: {exc}", file=sys.stderr)
+    sys.exit(2)
+if present:
+    conn = cli.UnixHTTPConnection(str(sock), timeout=1.0)
+    try:
+        conn.request("GET", "/health", headers={"X-Conveyor-Browser": "1"})
+        resp = conn.getresponse()
+        raw = resp.read()
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+        if resp.status == 200 and data.get("ok"):
+            sys.exit(1)
+    except (OSError, ValueError):
+        pass
+    finally:
+        conn.close()
+try:
+    slots.ensure_private_dir(sock.parent)
+except OSError as exc:
+    print(f"conveyor-term: unsafe browser runtime dir {sock.parent}: {exc}", file=sys.stderr)
+    sys.exit(2)
+sys.exit(0)' "$script" </dev/null >/dev/null || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  "$py" -B "$script" </dev/null >/dev/null 2>&1 &
+  browser_pid=$!
+}
+
 # term_run [--service] -- prepares verified 0700 socket dir and config under lock, runs tmux in foreground (-D)
 # while holding the lock until the socket answers (so ensure/install cannot race startup), then releases it.
 # With --service (used by systemd/launchd), exits 0 if a server is already active so service managers do not loop.
 term_run() {
-  local service_mode=0 bin sock sock_dir cfg tmux_pid='' locked=0 rc=0 tries=0
+  local service_mode=0 bin sock sock_dir cfg tmux_pid='' browser_pid='' locked=0 rc=0 tries=0
   local prev_exit prev_int prev_term prev_hup
   if [ "$#" -gt 0 ]; then
     if [ "$#" -eq 1 ] && [ "$1" = --service ]; then
@@ -652,10 +703,10 @@ term_run() {
   prev_int=$(trap -p INT)
   prev_term=$(trap -p TERM)
   prev_hup=$(trap -p HUP)
-  trap '[ -n "${tmux_pid:-}" ] && { kill -TERM "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; [ "${locked:-0}" -eq 1 ] && { term_lock_release "$sock_dir"; locked=0; }' EXIT
-  trap '[ -n "${tmux_pid:-}" ] && { kill -INT "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 130' INT
-  trap '[ -n "${tmux_pid:-}" ] && { kill -TERM "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 143' TERM
-  trap '[ -n "${tmux_pid:-}" ] && { kill -HUP "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 129' HUP
+  trap '[ -n "${browser_pid:-}" ] && { kill -TERM "$browser_pid" 2>/dev/null || true; wait "$browser_pid" 2>/dev/null || true; browser_pid=""; }; [ -n "${tmux_pid:-}" ] && { kill -TERM "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; [ "${locked:-0}" -eq 1 ] && { term_lock_release "$sock_dir"; locked=0; }' EXIT
+  trap '[ -n "${browser_pid:-}" ] && { kill -TERM "$browser_pid" 2>/dev/null || true; wait "$browser_pid" 2>/dev/null || true; browser_pid=""; }; [ -n "${tmux_pid:-}" ] && { kill -INT "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 130' INT
+  trap '[ -n "${browser_pid:-}" ] && { kill -TERM "$browser_pid" 2>/dev/null || true; wait "$browser_pid" 2>/dev/null || true; browser_pid=""; }; [ -n "${tmux_pid:-}" ] && { kill -TERM "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 143' TERM
+  trap '[ -n "${browser_pid:-}" ] && { kill -TERM "$browser_pid" 2>/dev/null || true; wait "$browser_pid" 2>/dev/null || true; browser_pid=""; }; [ -n "${tmux_pid:-}" ] && { kill -HUP "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 129' HUP
   term_lock_acquire "$sock_dir" || rc=1
   if [ "$rc" -eq 0 ]; then
     locked=1
@@ -696,8 +747,14 @@ term_run() {
     term_lock_release "$sock_dir"
     locked=0
     if [ -n "$tmux_pid" ]; then
+      term_browser_start || browser_pid=''
       wait "$tmux_pid" || rc=$?
       tmux_pid=''
+      if [ -n "$browser_pid" ]; then
+        kill -TERM "$browser_pid" 2>/dev/null || true
+        wait "$browser_pid" 2>/dev/null || true
+        browser_pid=''
+      fi
     fi
   fi
   if [ "$locked" -eq 1 ]; then

@@ -22,6 +22,7 @@ else:
     import cdp as _cdp
 
 _REPO_SAFE_RE = re.compile(r'[^a-z0-9_-]+')
+MAX_SOCKET_BYTES = 103
 
 
 def ensure_private_dir(path: Path) -> None:
@@ -46,6 +47,61 @@ def ensure_private_dir(path: Path) -> None:
             raise PermissionError(f'unsafe runtime directory {path}: mode is not 0700')
     finally:
         os.close(fd)
+
+
+def check_private_socket(path: Path) -> bool:
+    """Verify parent dir (non-symlink, owned by uid, mode 0700) and socket (non-symlink S_ISSOCK, owned by uid).
+
+    Returns False when path or its parent does not lexist, True when present and safe, and raises
+    OSError/PermissionError on any symlink, wrong owner, loose mode, or non-socket entry.
+    """
+    parent = path.parent
+    if not os.path.lexists(parent):
+        return False
+    pfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        pst = os.fstat(pfd)
+        if not stat.S_ISDIR(pst.st_mode):
+            raise NotADirectoryError(f'unsafe runtime directory {parent}: not a directory')
+        if pst.st_uid != os.getuid():
+            raise PermissionError(
+                f'unsafe runtime directory {parent}: owned by uid {pst.st_uid}, expected {os.getuid()}'
+            )
+        if stat.S_IMODE(pst.st_mode) & 0o077:
+            raise PermissionError(f'unsafe runtime directory {parent}: mode is not 0700')
+    finally:
+        os.close(pfd)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        raise PermissionError(f'unsafe browser socket {path}: not a Unix socket')
+    if st.st_uid != os.getuid():
+        raise PermissionError(
+            f'unsafe browser socket {path}: owned by uid {st.st_uid}, expected {os.getuid()}'
+        )
+    return True
+
+
+def open_private_log(path: Path) -> int:
+    """Open path for append without following symlinks and verify it is a regular file owned by this user."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, 'O_NOFOLLOW'):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f'unsafe browser log {path}: not a regular file')
+        if st.st_uid != os.getuid():
+            raise PermissionError(
+                f'unsafe browser log {path}: owned by uid {st.st_uid}, expected {os.getuid()}'
+            )
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def repo_key(repo: str) -> str:

@@ -702,6 +702,35 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 `termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
 `termaid` or `uvx`.
 
+### Terminal browser
+
+Each `/terminal` session (local shells, Foremen, Fast lanes, Research lanes, and remote SSH shells) reserves its own
+loopback browser endpoint on the host where that terminal runs. Conveyor sets `CB_BROWSER_URL` and
+`PLAYWRIGHT_MCP_CDP_ENDPOINT` in the session environment via `tmux new-session -e` and stores the URL in the
+`@conveyor_browser` tmux option.
+
+The browser manager runs in the lifetime of `conveyor-term`, so it survives Board restarts and Research lane shell
+exits. Terminal creation never starts a browser binary. A terminal gets its endpoint even when no supported browser is
+installed; the browser starts lazily on the first HTTP request to that endpoint. Browsers use persistent per-repo
+profile slots across restarts, and they stay open while idle until you close them or all panes of the terminal end.
+
+Run `cb-browser` inside `/terminal` to drive the session's browser:
+
+```sh
+cb-browser open http://127.0.0.1:3000
+cb-browser snapshot
+cb-browser click @e1
+cb-browser status
+cb-browser cdp-url
+```
+
+If `CB_BROWSER_URL` is unset inside a terminal pane, `cb-browser` looks up the endpoint through `$TMUX_PANE` and the
+daemon's Unix control socket. Scripts using Playwright, Puppeteer, or MCP tools can connect straight to
+`$PLAYWRIGHT_MCP_CDP_ENDPOINT`.
+
+`conveyor.sh doctor` reports the detected browser binary (or the install hint) and whether the browser daemon socket
+answers `/health`, without starting a daemon or browser.
+
 ### Browser policy
 
 No automated test starts a real or headless browser. The Board uses jsdom for page behavior tests, and checks fail

@@ -2262,6 +2262,7 @@ doctor() {
   else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || { bad=1; board_bad=1; }
   { declare -F termaiddoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termaiddoctor
+  { declare -F browserdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && browserdoctor
   ! p_wsl || { { declare -F wsldoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && wsldoctor; }
   agentfiles
   if ! type -P jq >/dev/null || ! type -P git >/dev/null; then

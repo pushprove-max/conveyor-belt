@@ -51,6 +51,8 @@ t_researcholdreports() {
   out=$(jq -cn --arg d "$w/reports" '{cwd:$d,source:"compact"}' | bash "$SRC/lanes/research.sh" start)
   [[ $out == *"reports/research/INDEX.md"*"reports/INDEX.md"* && $out == *"An MCP server runs outside the sandbox"* ]] ||
     fail "old lane start omits an index or MCP warning: $out"
+  [[ $out == *'$CB_BROWSER_URL'* && $out == *'$PLAYWRIGHT_MCP_CDP_ENDPOINT'* ]] ||
+    fail "research start omits browser discovery line: $out"
 }
 
 savedreports() {

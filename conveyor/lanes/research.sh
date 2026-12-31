@@ -616,6 +616,7 @@ start() {
   a=$(printf %q "$HERE/research-ask")
   echo "# To ask another CLI or model for a read-only review (outside the sandbox): $a --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file> (or conveyor.sh lane ask)."
   echo "# You can run several research-ask requests in parallel. Give each one its own prompt file."
+  echo "# Live virtual browser: run cb-browser (or use \$CB_BROWSER_URL / \$PLAYWRIGHT_MCP_CDP_ENDPOINT when set; starts lazily on first request)."
   [ -z "$at" ] || printf '%s\n' "$at"
 }
 

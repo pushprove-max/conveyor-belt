@@ -780,6 +780,193 @@ class ActionsCLIScreencastTest(unittest.TestCase):
 
         h.call_async(_run())
 
+    def test_endpoint_reservation_lifecycle_and_no_binary_creation(self):
+        # Bug (#4665): endpoint reservation launched Chromium or failed when no browser binary existed,
+        # skipped Linux scope isolation when spawning browserd, or accepted non-loopback URLs.
+        from term_browser_lifecycle_helpers import (
+            load_term_browser_module,
+            start_one_shot_unix_release_server,
+        )
+
+        from conveyor.browser import slots as cb_slots
+
+        tb, state_mod = load_term_browser_module(ROOT)
+
+        # Canonical helpers are reused, not copied (E5).
+        self.assertIs(tb.valid_browser_url, state_mod.valid_browser_url)
+        self.assertEqual(tb.browser_runtime_dir(), str(browserd.default_runtime_dir()))
+        self.assertEqual(tb.browser_control_socket(), str(browserd.default_control_socket()))
+
+        self.assertEqual(tb.valid_browser_url('http://127.0.0.1:20001'), 'http://127.0.0.1:20001')
+        for bad in ('', 'http://localhost:20001', 'http://0.0.0.0:20001', 'https://127.0.0.1:20001',
+                    'http://127.0.0.1:0', 'http://127.0.0.1:70000', 'http://127.0.0.1:20001/extra',
+                    'javascript:alert(1)'):
+            self.assertIsNone(tb.valid_browser_url(bad), bad)
+
+        # Remote script resolves browserd.py without touching CONVEYOR_TERM_SOCKET and includes Homebrew/local PATH (E7).
+        rscript = tb._remote_browser_script('reserve', '/srv/api', '/srv/engine', 'ct-r1', 'api', '/run/tmux.sock')
+        self.assertIn('browserd.py', rscript)
+        self.assertIn('/srv/engine', rscript)
+        self.assertIn('/opt/homebrew/bin:/usr/local/bin', rscript)
+        self.assertIn('MAX_SOCKET_BYTES', rscript)
+        self.assertIn('wrap_linux_scope', rscript)
+        self.assertNotIn('CONVEYOR_TERM_SOCKET', rscript)
+
+        # E1: symlink runtime dir, loose-mode dir, non-socket entry, and symlink browserd.log are rejected.
+        with tempfile.TemporaryDirectory(prefix='cbs-', dir='/tmp') as td:
+            target_dir = Path(td) / 'target'
+            target_dir.mkdir(mode=0o700)
+            link_dir = Path(td) / 'link'
+            link_dir.symlink_to(target_dir)
+            with self.assertRaises(OSError):
+                cb_slots.check_private_socket(link_dir / 'browserd.sock')
+            loose_dir = Path(td) / 'loose'
+            loose_dir.mkdir(mode=0o755)
+            os.chmod(loose_dir, 0o755)
+            with self.assertRaises(PermissionError):
+                cb_slots.check_private_socket(loose_dir / 'browserd.sock')
+            reg_sock = target_dir / 'browserd.sock'
+            reg_sock.write_text('not a socket', encoding='utf-8')
+            with self.assertRaises(PermissionError):
+                cb_slots.check_private_socket(reg_sock)
+            victim = Path(td) / 'victim.txt'
+            victim.write_text('orig', encoding='utf-8')
+            (target_dir / 'browserd.log').symlink_to(victim)
+            with self.assertRaises(OSError):
+                cb_slots.open_private_log(target_dir / 'browserd.log')
+            spawned = []
+            self.assertIsNone(tb._ensure_local_daemon(str(link_dir / 'browserd.sock'), daemon_script=__file__,
+                                                      popen=lambda *a, **k: spawned.append(a)))
+            self.assertIsNone(tb._ensure_local_daemon(str(target_dir / 'browserd.sock'), daemon_script=__file__,
+                                                      popen=lambda *a, **k: spawned.append(a)))
+            self.assertEqual(spawned, [])
+            self.assertEqual(victim.read_text(encoding='utf-8'), 'orig')
+
+        # Reserve and release succeed without any browser binary installed; launcher is never called.
+        h = _DaemonHarness(self)
+        called_launch = []
+
+        def missing_launcher(_profile_dir):
+            called_launch.append(True)
+            raise launch.BrowserNotFoundError(launch.missing_browser_hint())
+
+        h.daemon._launcher = missing_launcher
+        url = tb.reserve_local_browser('ct-nobin', 'api', tmux_socket='/tmp/ct.sock', sock_path=str(h.daemon.sock_path))
+        self.assertIsNotNone(url)
+        self.assertTrue(url.startswith('http://127.0.0.1:'))
+        self.assertEqual(called_launch, [], 'reserve must never discover or launch Chromium')
+        self.assertTrue(tb.release_local_browser('ct-nobin', sock_path=str(h.daemon.sock_path)))
+        self.assertNotIn('ct-nobin', h.daemon.terminals)
+
+        # E6: remote release still posts /release when cwd is pinned to an old checkout without browserd.py.
+        with tempfile.TemporaryDirectory(prefix='cbr-', dir='/tmp') as td:
+            old_cwd = Path(td) / 'old-repo'
+            (old_cwd / '.conveyor').mkdir(parents=True)
+            (old_cwd / '.conveyor' / 'project.json').write_text('{}', encoding='utf-8')
+            fake_sock_dir = Path(td) / 'rt'
+            fake_sock_dir.mkdir(mode=0o700)
+            ready = Path(td) / 'ready'
+            os.mkfifo(ready)
+            received = Path(td) / 'rel.json'
+            srv = start_one_shot_unix_release_server(fake_sock_dir / 'browserd.sock', ready, received)
+            try:
+                with open(ready, encoding='utf-8') as f:
+                    f.read()
+                rel_script = tb._remote_browser_script('release', str(old_cwd), None, 'ct-old-pin', '', '/run/tmux.sock')
+                env_rel = {**os.environ, 'CB_BROWSER_STATE_DIR': str(fake_sock_dir)}
+                res = subprocess.run(['bash', '-c', rel_script], env=env_rel, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                srv.wait(timeout=5)
+                self.assertEqual(json.loads(received.read_text(encoding='utf-8')), {'sessionId': 'ct-old-pin'})
+            finally:
+                if srv.poll() is None:
+                    srv.kill()
+                    srv.wait(timeout=5)
+
+        # Spawning daemon on Linux wraps in systemd-run --user --scope and start_new_session=True.
+        captured = {}
+
+        def fake_popen(cmd, **kw):
+            captured['cmd'] = cmd
+            captured['kw'] = kw
+            return mock.Mock(pid=4242)
+
+        with tempfile.TemporaryDirectory(prefix='cbd-', dir='/tmp') as td:
+            sock = os.path.join(td, 'browserd.sock')
+            env_clean = {k: v for k, v in os.environ.items() if k != 'CB_BROWSER_STATE_DIR'}
+            env_clean['XDG_RUNTIME_DIR'] = td
+            with mock.patch.dict(os.environ, env_clean, clear=True), \
+                    mock.patch.object(tb, '_daemon_healthy', side_effect=[False, False, True]), \
+                    mock.patch.object(tb, '_find_python39', return_value=sys.executable), \
+                    mock.patch.object(tb.sys, 'platform', 'linux'):
+                got = tb._ensure_local_daemon(sock, daemon_script=__file__, popen=fake_popen, scope_check=lambda: True)
+            self.assertEqual(got, sock)
+            self.assertTrue(captured['kw'].get('start_new_session'))
+            self.assertEqual(captured['cmd'][:4], ['systemd-run', '--user', '--scope', '--quiet'])
+            captured.clear()
+            with mock.patch.object(tb, '_daemon_healthy', return_value=False):
+                self.assertIsNone(tb._ensure_local_daemon('/tmp/' + 'x' * 110 + '/browserd.sock', popen=fake_popen))
+            self.assertEqual(captured, {})
+
+    def test_term_run_browser_lifecycle_direct_child_and_cleanup(self):
+        # Bug (E3/E4, #4665): term_run ran term_browser_start inside $(...) so browserd was reparented
+        # out of term_run and wait "$browser_pid" failed with 127 instead of waiting for clean exit;
+        # also verifies unsafe symlink runtime dirs are refused before spawning browserd.
+        from term_browser_lifecycle_helpers import build_term_run_fixture
+
+        with tempfile.TemporaryDirectory(prefix='ctlife-', dir='/tmp') as td:
+            base = Path(td)
+            service_sh, tmux_stub, ready_fifo, ppid_file, stopped_file = build_term_run_fixture(
+                ROOT, base, daemon_name='browserd.py', helper_mods=('slots.py', 'cli.py'),
+            )
+            real_br = base / 'real-br'
+            real_br.mkdir(mode=0o700)
+            link_br = base / 'link-br'
+            link_br.symlink_to(real_br)
+            env_bad = {
+                **os.environ,
+                'CONVEYOR_TERM_SOCKET_DIR': str(base / 'sock'),
+                'CONVEYOR_TERM_CONFIG': str(base / 'term.conf'),
+                'CONVEYOR_TERM_TMUX_BIN': str(tmux_stub),
+                'CB_BROWSER_STATE_DIR': str(link_br),
+                'CB_BROWSER_PROFILES_DIR': str(base / 'prof'),
+            }
+            bad_proc = subprocess.run(
+                ['bash', '-c', '. "$1"; term_browser_start', '_', str(service_sh)],
+                env=env_bad, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_proc.returncode, 0)
+            self.assertIn('unsafe browser', bad_proc.stderr)
+            self.assertFalse(ppid_file.exists(), 'unsafe runtime dir must not spawn browserd')
+
+            env_ok = {**env_bad, 'CB_BROWSER_STATE_DIR': str(base / 'br')}
+            rfd = os.open(ready_fifo, os.O_RDWR | os.O_NONBLOCK)
+            term_proc = subprocess.Popen(
+                ['bash', str(service_sh), 'run'],
+                env=env_ok, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                import select
+                ready, _, _ = select.select([rfd], [], [], 10.0)
+                if not ready:
+                    term_proc.terminate()
+                    out, err = term_proc.communicate(timeout=5)
+                    self.fail(f'browserd did not signal ready (rc={term_proc.returncode}, out={out!r}, err={err!r})')
+                self.assertEqual(os.read(rfd, 64).decode('utf-8').strip(), 'ready')
+                self.assertEqual(int(ppid_file.read_text(encoding='utf-8')), term_proc.pid,
+                                 'browserd must be a direct child of term_run, not reparented by $(...)')
+                subprocess.run(['bash', '-c', 'exit 0'], env=env_ok, check=True)
+                self.assertIsNone(term_proc.poll())
+                self.assertFalse(stopped_file.exists())
+                term_proc.terminate()
+                term_proc.communicate(timeout=10)
+                self.assertTrue(stopped_file.exists(), 'term_run exited before browserd finished cleanup')
+            finally:
+                os.close(rfd)
+                if term_proc.poll() is None:
+                    term_proc.kill()
+                    term_proc.communicate(timeout=5)
+
 
 if __name__ == '__main__':
     unittest.main()
