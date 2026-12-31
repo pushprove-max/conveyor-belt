@@ -779,6 +779,10 @@
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
     }
+    const needsPanel = app.panels.get('needs');
+    if (needsPanel?.ctx && !needsPanel.body.hidden && !needsPanel.el.hasAttribute('data-ct-off') && (needsPanel.state === 'ready' || needsPanel.state === 'empty')) {
+      DA.needsPoolAlerts?.(needsPanel.body, needsPanel.ctx);
+    }
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
     if (DA.rulesAutomations && typeof DA.rulesAutomations.redraw === 'function') DA.rulesAutomations.redraw();
   } });

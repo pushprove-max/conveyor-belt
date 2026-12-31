@@ -197,12 +197,26 @@ function needsWalkRow(ctx, btn, again, g) {
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
+const drawPoolAlerts = (el, ctx) => {
+  const isAdmin = Boolean(window.DASH_APP.update?.isAdmin?.());
+  const snap = window.DASH_APP.use('health-snap', {});
+  const healthData = window.DASH_APP.partData?.('health');
+  const alerts = typeof snap.poolAlerts === 'function' ? snap.poolAlerts(healthData, { isAdmin, projects: window.DASH_APP.partData?.('machine')?.projects }) : [];
+  let alertWrap = el.querySelector(':scope > .needs-pool-alerts');
+  if (alerts.length) {
+    if (!alertWrap) { alertWrap = ctx.h('div', 'needs-pool-alerts'); el.prepend(alertWrap); }
+    alertWrap.replaceChildren(...alerts.map((a) => window.DASH_APP.needActions.poolAlertRow(a, ctx, isAdmin)));
+  } else if (alertWrap) {
+    alertWrap.remove();
+  }
+};
 const needsPanel = {
   id: 'needs',
   title: 'Needs you',
   size: 'wide', help: [['.behind', 'afterend', 'This list can be older than the belt. The Health panel shows the age of the data.']],  // app.js, panel(): under ctx.behind's lines
   tab: 'overview', order: 2,
   projects: true,
+  reads: ['health'],
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
   rows: 5, // the step of its blocked list (ctx.more)
@@ -223,13 +237,14 @@ const needsPanel = {
   foremanCount(d) {
     return itemsOf(d).foremanHas.length;
   },
-  // The same part drawn again: the walk-through still reads the address (its walk).
-  same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
+  // The same part drawn again: the walk-through still reads the address (its walk), and pool alerts follow Health/me.
+  same(el, d, ctx) { drawPoolAlerts(el, ctx); needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && !itemsOf(d).pushes.length && !itemsOf(d).foremanHas.length && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
   emptyInPlace: true,
   empty(el, ctx, d) {
+    drawPoolAlerts(el, ctx);
     el.append(ctx.state('empty', 'Nothing needs you', 'Nothing blocks a card, and no test fails on main. No project refused a Conveyor update, and no visible change waits for your yes. No pipeline change waits for you, and no decision is open.'));
     // Each project whose snapshot is behind its card records (ctx.behind): its cards here are the records' own.
     ctx.behind(el, d && d.behind);
@@ -251,6 +266,7 @@ const needsPanel = {
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Needs you', message)); },
   render(el, d, ctx) {
     const h = ctx.h;
+    drawPoolAlerts(el, ctx);
     const groupOf = (key) => Array.from(el.children).find((g) => g.dataset.group === key);
     for (const { kind: key, title } of [...deckKinds(d), { kind: 'decisions', title: 'Open decisions' }]) {
       if (groupOf(key)) continue;
@@ -841,4 +857,5 @@ const needsPanel = {
   },
 };
 window.DASH_APP.needsCount = (d) => needsPanel.count(d);
+window.DASH_APP.needsPoolAlerts = (el, ctx) => { if (el && ctx) drawPoolAlerts(el, ctx); };
 window.DASH_APP.panel(needsPanel);

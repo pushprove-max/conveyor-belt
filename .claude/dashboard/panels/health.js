@@ -425,6 +425,7 @@ window.DASH_APP.panel({
     };
     const OLD_NEXT = 'The Board keeps the last reading and tries again automatically.';
     const snap = window.DASH_APP.use('health-snap', {});
+    const isAdmin = Boolean(window.DASH_APP.update?.isAdmin?.());
     const accounts = snap.accounts(d, window.DASH_APP.partData('machine')?.projects, ctx.text.oldReading);
     const hasLimits = accounts.some((a) => a.hasLimit);
     const AGAIN = 'Conveyor reads it again before its next pick.';
@@ -464,8 +465,8 @@ window.DASH_APP.panel({
         : idle ? ctx.chip('Idle', 'quiet') : a.usedPct >= 90 ? ctx.chip('Nearly used up', 'bad')
           : age ? ctx.chip('Old reading', 'warn') : ctx.chip('Active', 'ok');
       const seats = [...a.seats].join(' · ') || (a.usedFor == null ? 'the Board does not know its use: it did not read the records' : '');
-      const row = check(snap.accountTitle(a, shownAccounts.length > 1, here), chip,
-        [a.email || 'no email recorded', seats].filter(Boolean).join(' · '), age, why);
+      const row = check(snap.accountTitle(a, shownAccounts.length > 1, here, isAdmin), chip,
+        [isAdmin ? (a.email || 'no email recorded') : null, seats].filter(Boolean).join(' · '), age, why);
       if (used) {
         const pct = Math.round(a.usedPct), meter = bar(a.usedPct, `${pct} percent of the 7-day limit used`);
         for (const at of a.guards) {
@@ -489,7 +490,7 @@ window.DASH_APP.panel({
     });
     // Codex and Antigravity quotas follow Claude, from the shared usageRows() source (parts/belt-rules.js).
     const cliRows = window.BELT_RULES.usageRows(window.DASH_APP.partData('machine'), window.DASH_APP.partData('board'), d, window.DASH_APP.partData('belt')?.cards, null, window.DASH_APP.use('seat-menus', {}));
-    snap.cliCards(cliRows).forEach((c) => {
+    snap.cliCards(cliRows, isAdmin).forEach((c) => {
       const failed = Boolean(c.error), age = c.pct !== null || Number.isFinite(c.fiveHourPct) ? old(c.readAt, failed) : null;
       const v = snap.cliCardView(c, Boolean(age), failed, ctx.when, OLD_NEXT);
       const row = check(c.title, ctx.chip(...v.chip), c.detail || null, age, c.error ? error(c.error) : null);
@@ -617,6 +618,7 @@ window.DASH_APP.panel({
       det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), ...fine.map(card));
       section.append(keyed(det, 'fine'));
     }
+    out.push(keyed(window.DASH_APP.use('health-clis', {}).accountsSection(ctx, d, snap, { isAdmin }), 'cli-accounts'));
     if (pace.length) {
       const box = h('section', 'health-section'), title = h('h3', 'group-title', 'Accounts & API Billing Pace');
       title.append(h('span', 'detail', name));

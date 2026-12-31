@@ -38,6 +38,7 @@
     if (!s) return;
     slot = null;
     s.el.hidden = true;
+    s.el.dispatchEvent(new window.Event('ct-overlay-close'));
     env?.app?.pruneStale?.(null);
     if (s.button) s.button.setAttribute('aria-expanded', 'false');
     if (s.kind === 'drawer') s.button?.classList.remove('active');
