@@ -98,6 +98,76 @@ test('Card Inspector Stop, keep work keeps its own data-focus from the Belt list
   w.reply = undefined;
 });
 
+// Bug it catches (E1): onRetry captured detached button handles from the first cardActs() call, leaving rebuilt
+// sibling buttons enabled while a retried Stop, keep work ran and after it succeeded.
+test('Card Inspector Try again disables rebuilt sibling buttons during retry and after success', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut'];
+  deliver(w, d);
+  shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] [data-act="inspect"]`).click();
+  $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+  const actBtn = (act) => $(w, `#card-inspect .card-acts [data-act="${act}"]`);
+
+  let resolveFirst;
+  w.reply = new Promise((resolve) => { resolveFirst = resolve; });
+  actBtn('stop-card').click();
+  actBtn('stop-card').click();
+  resolveFirst(new Response('busy', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  assert.equal(actBtn('stop-card').textContent, 'Try again');
+
+  const d2 = structuredClone(d);
+  d2.panels.belt.data.cards[0].acts = ['shut', 'land'];
+  next(w, d2);
+  assert.equal(actBtn('stop-card').textContent, 'Try again');
+  assert.equal(actBtn('start-over').disabled, false);
+  assert.equal(actBtn('skip-tests-land').disabled, false);
+
+  let resolveRetryFail;
+  w.reply = new Promise((resolve) => { resolveRetryFail = resolve; });
+  actBtn('stop-card').click();
+  assert.equal(actBtn('stop-card').textContent, 'Stopping');
+  assert.equal(actBtn('stop-card').disabled, true);
+  assert.equal(actBtn('start-over').disabled, true);
+  assert.equal(actBtn('skip-tests-land').disabled, true);
+
+  // Rebuild again while retry is in flight: new sibling stays disabled, and stop-card can still return to Try again.
+  const d3 = structuredClone(d);
+  d3.panels.belt.data.cards[0].acts = ['shut', 'land', 'fix'];
+  next(w, d3);
+  assert.equal(actBtn('stop-card').textContent, 'Stopping');
+  assert.equal(actBtn('start-over').disabled, true);
+  assert.equal(actBtn('skip-tests-land').disabled, true);
+  assert.equal(actBtn('skip-tests-fix').disabled, true);
+
+  resolveRetryFail(new Response('still busy', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  assert.equal(actBtn('stop-card').textContent, 'Try again');
+  assert.equal(actBtn('stop-card').disabled, false);
+  assert.equal(actBtn('start-over').disabled, false);
+  assert.equal(actBtn('skip-tests-land').disabled, false);
+  assert.equal(actBtn('skip-tests-fix').disabled, false);
+
+  let resolveOk;
+  w.reply = new Promise((resolve) => { resolveOk = resolve; });
+  actBtn('stop-card').click();
+  assert.equal(actBtn('stop-card').textContent, 'Stopping');
+  assert.equal(actBtn('start-over').disabled, true);
+  assert.equal(actBtn('skip-tests-land').disabled, true);
+  assert.equal(actBtn('skip-tests-fix').disabled, true);
+  resolveOk(new Response('stopped and kept', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  assert.equal(actBtn('stop-card').textContent, '✓ Stopped');
+  assert.equal(actBtn('stop-card').disabled, true);
+  assert.equal(actBtn('start-over').disabled, true);
+  assert.equal(actBtn('skip-tests-land').disabled, true);
+  assert.equal(actBtn('skip-tests-fix').disabled, true);
+  w.reply = undefined;
+});
+
 test('List activity shows the session pulse and opens the same card, even after the worker changed tasks', () => {
   const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
   c.live = { action: 'Read: app.js', turns: 1 };

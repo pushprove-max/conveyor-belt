@@ -168,11 +168,21 @@
     line.append(...liveParts(ctx, c));
     return [step, line];
   }
+  function liveCardAct(focus) {
+    const btn = Array.from(document.querySelectorAll('.card-acts button[data-act]')).find((x) => x.dataset.focus === focus) || null;
+    const box = btn ? btn.closest('.card-acts') : null;
+    const siblings = box ? Array.from(box.querySelectorAll('button[data-act]:not([data-act="inspect"])')).filter((x) => x !== btn) : [];
+    return { btn, siblings };
+  }
   // inspect: v2's Inspect button, put before the card's buttons (Inspect, Stop & keep), or null.
   function cardActs(box, c, ctx, acts, inspect = null, surface = 'list') {
     const h = ctx.h, af = window.ACT_FEEDBACK, buttons = [];
     const all = acts.flatMap((a) => ACTS[a]).filter(([action]) => !inspect || action === 'stop-card');
-    const busy = (on, skip = null) => buttons.forEach((b) => { if (b !== skip) b.disabled = on; });
+    const lockedBy = all.find(([action]) => {
+      const fbKey = `belt:${c.repo}:${c.card}:${action}`;
+      const st = af?.stateOf?.(fbKey);
+      return st && st.focus === `${fbKey}:${surface}` && (st.phase === 'run' || st.phase === 'ok' || (st.phase === 'bad' && st.taken));
+    })?.[0] || null;
     for (const [action, label, tier, again] of all) {
       const fbKey = `belt:${c.repo}:${c.card}:${action}`;
       const focus = `${fbKey}:${surface}`;
@@ -180,20 +190,23 @@
       b.type = 'button';
       b.dataset.act = action;
       b.dataset.focus = focus;
-      ctx.twice(b, tier, again, () => {
+      if (lockedBy && lockedBy !== action) b.disabled = true;
+      const run = () => {
+        const live = liveCardAct(focus);
         const [running, doneVerb] = af?.verbs(action) || ['Working', 'Done'];
-        const ctrl = af?.start({ key: fbKey, focus, btn: b, repo: c.repo, page: 'On the belt', dest: 'live', sub: 'active', multiRepo: true, running, done: doneVerb });
+        const ctrl = af?.start({ key: fbKey, focus, btn: live.btn, repo: c.repo, page: 'On the belt', dest: 'live', sub: 'active', multiRepo: true, running, done: doneVerb, onRetry: run });
         if (af && !ctrl) return;
-        busy(true, b);
+        live.siblings.forEach((x) => { x.disabled = true; });
         window.DASH_APP.controlSaid(ctx, { action, args: [c.card], repo: c.repo }).then((r) => {
           if (r.ok) {
             ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
           } else {
-            if (!r.taken) busy(false);
+            if (!r.taken) liveCardAct(focus).siblings.forEach((x) => { x.disabled = false; });
             ctrl?.fail({ reason: r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
           }
         });
-      });
+      };
+      ctx.twice(b, tier, again, run);
       buttons.push(b);
       af?.apply(b, fbKey);
     }
