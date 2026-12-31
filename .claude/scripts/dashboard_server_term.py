@@ -46,7 +46,7 @@ from dashboard_term_state import (
 )
 from dashboard_term_state import TERM_TMUX_LIST_FMT as _BASE_TERM_TMUX_LIST_FMT
 
-TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
+TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}; POST /api/terms/models: {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, model?, effort?, takeover?, new?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
@@ -555,6 +555,7 @@ _TERM_POST_ROUTES = {
     '/api/terms/lock': ('term-lock', lambda s, u, _st: s.terms_lock(u)),
     '/api/terms/ticket': ('term-ticket', lambda s, u, _st: s.terms_ticket(u)),
     '/api/terms/policy': ('term-policy', lambda s, u, st: s.terms_policy(u, st)),
+    '/api/terms/models': ('term-models', lambda s, u, st: _term_foreman.handle_models(s, u, st, TERM_LOCK_BODY)),
     '/api/terms/research/setup': ('term-research-setup', lambda s, u, st: s.terms_research_setup(u, st)),
 }
 
@@ -669,7 +670,6 @@ class Terms:
             self._term_audit('term-status', user, result='refused', status=e.code,
                              reason=_term_refusal_reason(e))
             return self.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        repo_models, cli_efforts = _term_lane.term_repo_catalog()
         return self.json_reply(200, {
             'mode': state['mode'],
             'enrolled': True,
@@ -680,9 +680,7 @@ class Terms:
             **({'hostError': host_error} if host_error else {}),
             'researchClis': _term_lane.term_research_clis(),
             'researchModels': _term_lane.term_research_models(),
-            'researchSetup': _term_lane.term_research_setup(),
-            'models': repo_models,
-            'efforts': cli_efforts,
+            **_term_foreman.term_models_fields(),
         }, {'Cache-Control': 'no-store'})
 
     def _terms_check_read_auth(self, action, user, store, session_id):
@@ -748,7 +746,7 @@ class Terms:
         return (action, self.own_page(), 'own-page', run_fn)
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,research/setup}] and /api/terms/<id>/{image,upload,chat/{send,stop,reply}}:
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,models,research/setup}] and /api/terms/<id>/{image,upload,chat/{send,stop,reply}}:
         requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
         refusal."""
         upload_sid = _term_subpath_session_id(path, '/upload')

@@ -104,7 +104,7 @@ if sys.argv[2] == "opencode":
     row = limit._requests.outside_cost([], host, os.getcwd(), 86400, 86401, [], None)["Lanes"]
     assert row["tokens"] == 0 and row["usd"] == 0.0 and not row.get("unmetered"), row
   with open(os.environ["OPENCODE_CONFIG"], encoding="utf-8") as config:
-    out["model"] = json.load(config)["model"]
+    out["model"] = json.load(config).get("model")
 with open(sys.argv[1], "w", encoding="utf-8") as f:
   json.dump(out, f)
 ' "$STUB/exec-$name.json" "$name" "$@"

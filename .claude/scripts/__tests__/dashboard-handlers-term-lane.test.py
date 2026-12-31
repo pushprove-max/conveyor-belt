@@ -691,6 +691,8 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         # researchClis.
         log = self._start_tmux_fixture()
         parent = os.path.dirname(dh.M)
+        # A start saves the matched repository's slug under XDG_DATA_HOME: keep it out of this machine's own folder.
+        self.enterContext(mock.patch.dict(os.environ, {'XDG_DATA_HOME': os.path.join(dh.M, 'xdg-data')}))
         evil = self._init_remote_repo(os.path.join(parent, 'a-evil-app'), 'https://github.com/evil/app.git')
         other_host = self._init_remote_repo(os.path.join(parent, 'b-other-app'), 'https://gitlab.example.com/org/app.git')
         good = self._init_remote_repo(os.path.join(parent, 'c-good-app'), 'git@github.com:org/app.git', 'codex')

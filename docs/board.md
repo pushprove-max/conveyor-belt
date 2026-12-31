@@ -27,7 +27,8 @@ If you use SSH and the host's checkout is absent from this machine, the Board lo
 of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
 the checkout that holds the decision ledger and the folders beside the Board's checkout. For Fast and Research
 lanes, it also checks the main checkout of a lane worktree recorded in `records[].lanes.research.worktree` or
-`records[].lanes.fast.worktree`.
+`records[].lanes.fast.worktree`. If there is no local checkout, you can still start a **Foreman**, a **Fast lane** or a
+**Research lane** from **+ New terminal**. The Board then copies the project to this machine first.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
 waiting, landed but not pushed, and in need of your help. In the Claude Code side pane
@@ -187,13 +188,17 @@ CLIs (**Claude Code**, **Codex**, **OpenCode** and **Antigravity**). For **Shell
 **Where** with **This machine** and **Build host (SSH)** (non-multiplexed SSH: `ControlMaster=no`, `ControlPath=none`),
 each shown only when the project allows it. **Research lane** enables all four agent CLIs and selects
 `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
-from the models the selected CLI reported on this host (`clis.json`). OpenCode models keep
-their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
+from the models the selected CLI reported on this host (`clis.json`). If the build machine is another host, the list
+comes from the CLIs on the Board's machine, so it is there before the project has a local checkout. The Board reads
+the list again when you open the dialog and the list is more than ten minutes old. If the Board cannot read a CLI's
+models, the reason shows under **Model**. You can still start with **CLI default**, also in **Research lane**. If a new
+list no longer has the model or effort you picked, your choice stays and a note asks you to select another model.
+OpenCode models keep their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
 **Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**
-omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
-the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
-terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
+omits **CLI default** for **Model** when the CLI has a list, and selects `lanes.research.model` first when it is in the selected CLI's list, or
+the first model in that list. When the selected CLI lists no models in **Research lane** and the build machine is this
+host, **Model** and **Start terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
 disabled for **Shell** (**This machine** and **Build host (SSH)**) and unconfigured **Research lane** projects that offer no
 setup option. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
@@ -221,9 +226,20 @@ chosen CLI and model. If a registered folder is on a branch with tracked changes
 number of changed files with **Use a new folder** and **Cancel**. **Cancel** closes the dialog and leaves the folder
 and host file unchanged. **Use a new folder** leaves the old folder untouched, registers the lane at a new folder in the
 host file, and starts the terminal. If setup fails, the dialog shows the command's own reason with **Try again**, and a
-failed first setup saves no choice in the host file. A project with no main checkout on this machine shows no setup option and
-says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
+failed first setup saves no choice in the host file. If the build machine is another host, setup copies a project that
+has no main checkout on this machine first. Otherwise a project with no main checkout shows no setup option and says so.
+A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
 permission check, origin check, session lock and model validation as starting a terminal.
+
+If the build machine is another host and the project has no checkout on this machine, the first start of a **Foreman**,
+a **Fast lane** or a **Research lane** copies it. The dialog shows "Copying the project to this machine…", and you
+cannot select **Start** again until the copy ends. The copy comes from the project's Git remote and goes in a folder
+beside the Board's checkout, with the name of the project. Later starts use the same folder. If the folder of a **Fast
+lane** or a configured **Research lane** is missing on this machine, a start of that lane makes it. Git uses this
+machine's saved sign-in and asks no questions, so make sure this machine can clone the project. If the copy fails, the
+dialog shows the reason and leaves no checkout. If the folder already holds something else, the dialog shows its path
+and the Board does not change it. A project with no remote that this machine can reach shows "This project is only on
+the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text.
 
 For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
 and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active

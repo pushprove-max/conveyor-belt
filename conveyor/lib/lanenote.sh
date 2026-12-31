@@ -64,7 +64,7 @@ lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder>
     [ -n "$i" ] || exit 3
     if [ -n "$choice" ]; then
       jq --argjson i "$i" --arg k "$key" --arg w "$lane" --argjson c "$choice" \
-        '.records[$i].lanes[$k] = ((.records[$i].lanes[$k] // {}) + {worktree: $w} + $c | if .effort == null then del(.effort) else . end)' \
+        '.records[$i].lanes[$k] = ((.records[$i].lanes[$k] // {}) + {worktree: $w} + $c | if .model == null then del(.model) else . end | if .effort == null then del(.effort) else . end)' \
         "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"
     else
       jq --argjson i "$i" --arg k "$key" --arg w "$lane" '.records[$i].lanes[$k].worktree = $w' "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"

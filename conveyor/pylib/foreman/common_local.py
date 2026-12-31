@@ -67,6 +67,15 @@ def _remember_slug(target, repo, main, slug):
         os.close(dir_fd)
 
 
+def saved_here(recs):
+    """The names of recs, [(repo, main)], whose saved slug is the repository of the checkout this runs for. A project of
+    the build host can have another name than its repository, and common.repo_name() finds only the repository's."""
+    target = common.host_ssh()
+    saved = {repo: _cached_slug(target, repo, main) for repo, main in recs} if target else {}
+    here = _local_checkout.checkout_remote(common.CONVEYOR_MAIN) if any(saved.values()) else None
+    return set() if here is None else {r for r, slug in saved.items() if slug == _local_checkout.remote_slug(here)}
+
+
 def _host_cfg():
     try:
         cfg = common._hostjson()

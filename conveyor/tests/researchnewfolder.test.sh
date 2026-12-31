@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: dirty registered Research lane folder reporting and --new-folder (#4011 slice 3).
+# Engine cases: dirty registered Research lane folder reporting and --new-folder (#4011 slice 3), and --default-model.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -253,5 +253,35 @@ EOF
     || fail "host.json did not update to $new_w2: $(cat "$host")"
   [ "$(git -C "$new_w" symbolic-ref -q --short HEAD)" = other-dirty ] && [ "$(cat "$new_w/a.txt")" = x ] \
     || fail "second --new-folder touched $new_w"
+  return 0
+}
+
+# Bug caught: a CLI whose model list could not be read had no Research lane, as create and exec both needed a model.
+t_researchdefaultmodel() {
+  local pin=9234567890123456789012345678901234567892 host out cli rec
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor/lanes" "${host%/*}"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "$XDG_DATA_HOME/conveyor/versions/$pin"
+  researchtimeout
+  researchexec_stubs
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
+  # An earlier choice's model and effort must not stay beside the new CLI.
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m,lanes:{research:{cli:"codex",model:"m",effort:"high"}}}]}' > "$host"
+  for cli in claude codex opencode antigravity; do
+    rec=$STUB/exec-${cli/antigravity/agy}.json
+    out=$(loop lane research create --cli "$cli" --default-model 2>&1) || fail "$cli create failed: $out"
+    [[ $out == *"exec --cli $cli --default-model"* ]] || fail "$cli create printed another start command: $out"
+    jq -e --arg c "$cli" --arg w "$R-research" '.records[0].lanes.research == {worktree:$w,cli:$c}' "$host" >/dev/null \
+      || fail "$cli create saved a model: $(cat "$host")"
+    loop lane research exec --cli "$cli" --default-model > "$STUB/dm.out" 2>&1 || fail "$cli exec failed: $(cat "$STUB/dm.out")"
+    jq -e '(.args | all(test("^--(model|effort)$|model_reasoning_effort") | not)) and .model == null' "$rec" >/dev/null \
+      || fail "$cli got a model: $(cat "$rec")"
+  done
+  jq -e 'has("model") or has("effortLevel") | not' "$R-research/.claude/settings.local.json" >/dev/null \
+    || fail "the Claude settings name a model or effort"
+  out=$(loop lane research create --cli codex --default-model --effort high 2>&1) && fail "create took an effort with no model: $out"
   return 0
 }

@@ -10,15 +10,23 @@ import shlex
 import stat
 import subprocess
 import sys
+import threading
+import time
 
+import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_patterns as _patterns
+import dashboard_server_project_checkout as _project_checkout
 import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
 
 TERM_FOREMAN_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
 TERM_FOREMAN_TIMEOUT = 10
+TERM_CATALOG_TTL = 600      # seconds the Board's model list is used before New terminal reads it again
+TERM_CATALOG_TIMEOUT = 120  # seconds for `conveyor.sh clis`: it gives each of four CLIs 20
+_TERM_CATALOG_LOCK = threading.Lock()
+_TERM_CATALOG_RUN = {'ended': float('-inf'), 'error': ''}  # the last `conveyor.sh clis` of this server
 _TERM_FOREMAN_RUNNING_CODE = (
     'import sys; '
     'sys.path.insert(0, sys.argv[1]); '
@@ -62,12 +70,92 @@ def term_fold_agy_model(slug, agy_efforts=None):
     return re.sub(r'-(' + '|'.join(re.escape(e) for e in efforts) + r')$', '', slug)
 
 
+def _term_is_remote(meta):
+    return _term_local_checkout_mod().is_remote_host(meta['raw'])
+
+
+def _term_clis_path(checkout, meta):
+    return os.path.join(os.path.dirname(_term_foreman_dir_for(checkout, meta)), 'clis.json')
+
+
+def _term_board_report(meta):
+    """Return (clis.json of the Board's own checkout, whether it is under TERM_CATALOG_TTL old)."""
+    doc = _term_read_json_nofollow(_term_clis_path(_control.board_main(), meta))
+    if not (isinstance(doc, dict) and isinstance(doc.get('clis'), dict)):
+        return None, False
+    at = doc.get('at')
+    return doc, isinstance(at, (int, float)) and 0 <= time.time() - at < TERM_CATALOG_TTL
+
+
+def _term_run_clis(meta):
+    """Run `conveyor.sh clis` in the Board's own checkout. Return why it gave no report, or ''."""
+    conv_sh = _term_foreman_script()
+    if conv_sh is None:
+        return 'conveyor.sh not found: run /conveyor-belt:setup'
+    main = _control.board_main()
+    try:
+        run = _control.run_script(['bash', conv_sh, 'clis'], TERM_CATALOG_TIMEOUT,
+                                  env={**os.environ, 'CONVEYOR_MAIN': main}, stdin='')
+    except subprocess.TimeoutExpired:
+        return f'conveyor.sh clis did not finish in {TERM_CATALOG_TIMEOUT} seconds'
+    except OSError as e:
+        return f'conveyor.sh clis could not run: {e.strerror}'
+    if run.returncode != 0:
+        last = (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1]
+        return f'conveyor.sh clis failed: {last}'
+    if _term_board_report(meta)[0] is None:
+        return f'conveyor.sh clis wrote no report at {_term_clis_path(main, meta)}'
+    return ''
+
+
+def term_refresh_board_catalog(meta, *, first_use=False):
+    """With a remote build host, read the models of this machine's CLIs again when the Board's report is
+    TERM_CATALOG_TTL old, or with first_use only when there is none. One read runs at a time."""
+    if not _term_is_remote(meta):
+        return
+    asked = time.monotonic()
+
+    def usable():
+        doc, fresh = _term_board_report(meta)
+        return doc is not None if first_use else fresh
+
+    if usable():
+        return
+    with _TERM_CATALOG_LOCK:
+        # The read this call waited for answers it too, also when it failed.
+        if _TERM_CATALOG_RUN['ended'] >= asked or usable():
+            return
+        error = _term_run_clis(meta)
+        _TERM_CATALOG_RUN.update(ended=time.monotonic(), error=error)
+
+
+def term_catalog_faults(meta):
+    """Return {cli: why its models could not be read on this machine} from the Board's report and its last read."""
+    clis = _term_seats_mod().CLIS
+    doc, fresh = _term_board_report(meta)
+    if _TERM_CATALOG_RUN['error'] and not fresh:
+        return dict.fromkeys(clis, _TERM_CATALOG_RUN['error'])
+    if doc is None:
+        return {}
+    faults = doc.get('faults') if isinstance(doc.get('faults'), dict) else {}
+    out = {}
+    for cli in clis:
+        if faults.get(cli):
+            out[cli] = str(faults[cli])
+        elif cli not in doc['clis']:
+            out[cli] = f'{cli} is not installed on this machine (not on PATH)'
+        elif not doc['clis'][cli]:
+            out[cli] = f'{cli} gave no models'
+    return out
+
+
 def term_cli_catalog(main_real, meta):
-    """Return models, efforts and raw Antigravity slugs from the checkout's host report."""
+    """Return models, efforts and raw Antigravity slugs from the host report: the Board's own with a remote build
+    host, else the one of the checkout main_real."""
     seats_mod = _term_seats_mod()
     efforts_map = _patterns.PS_EFFORTS_LIST
-    state_dir = os.path.dirname(_term_foreman_dir_for(main_real, meta))
-    clis_doc = _term_read_json_nofollow(os.path.join(state_dir, 'clis.json'))
+    clis_doc = _term_read_json_nofollow(
+        _term_clis_path(_control.board_main() if _term_is_remote(meta) else main_real, meta))
     report = clis_doc.get('clis') if isinstance(clis_doc, dict) and isinstance(clis_doc.get('clis'), dict) else {}
     raw_agy = seats_mod._norm_models('antigravity', report.get('antigravity'))
     agy_efforts = efforts_map.get('antigravity', [])
@@ -111,6 +199,7 @@ def term_validate_model(repo, cli, model, main_real, meta, effort=None):
     refuse = _term_grants._term_refuse
     if effort and not model:
         raise refuse('Effort requires a selected model.', 400, 'bad-body')
+    term_refresh_board_catalog(meta, first_use=True)
     models, efforts, raw_agy = term_cli_catalog(main_real, meta)
     choices = models.get(cli, [])
     if model not in choices:
@@ -266,27 +355,36 @@ def _term_foreman_dir_for(checkout, meta):
 
 
 def _term_expected_remote(primary_main, target):
-    """Read the build host checkout's remote URL via run_script SSH and parse with local_checkout.parse_git_remote."""
-    cmd = (
-        f'cd {shlex.quote(primary_main)} || exit 1; '
-        'r=$(jq -r \'.remote // "origin" | strings\' .conveyor/project.json 2>/dev/null); '
-        'git remote get-url -- "${r:-origin}"'
-    )
+    """Read the build host checkout's remote URL via run_script SSH and parse with local_checkout.parse_git_remote.
+    Returns (identity, url, ''), or (None, '', why)."""
+    cmd = _term_local_checkout_mod().remote_url_command(primary_main)
     try:
         run = _control.run_script(
             ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '--', target, cmd],
             TERM_FOREMAN_TIMEOUT,
             stdin='',
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        why = 'it did not answer in time' if isinstance(e, subprocess.TimeoutExpired) else e.strerror
+        return None, '', f"Could not read the project's git address on the build machine: {why}"
+    # `git remote get-url` exits 2 when there is no such remote.
+    if run.returncode == 2:
+        return None, '', _project_checkout.ONLY_BUILD_MACHINE
     if run.returncode != 0:
-        return None
-    return _term_local_checkout_mod().parse_git_remote(run.stdout.strip())
+        last = (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1]
+        return None, '', f"Could not read the project's git address on the build machine: {last}"
+    url = run.stdout.strip()
+    identity = _term_local_checkout_mod().parse_git_remote(url)
+    if identity is not None:
+        return identity, url, ''
+    if not url or url.startswith(('/', '.', '~', 'file:')):
+        return None, '', _project_checkout.ONLY_BUILD_MACHINE
+    return None, '', "The project's git address on the build machine is not one Conveyor can read, so it cannot be copied here."
 
 
-def _term_resolve_foreman_checkout(repo):
-    """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py."""
+def _term_resolve_foreman_checkout(repo, *, copy=False):
+    """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py.
+    With a remote build host, copy makes the checkout when this machine has none."""
     refuse = _term_grants._term_refuse
     lc = _term_local_checkout_mod()
     try:
@@ -297,12 +395,9 @@ def _term_resolve_foreman_checkout(repo):
         raise refuse(f'conveyor/host.json has no record {repo}; nothing changed', 409, 'invalid-repo')
     projects = _term_group_for_repo(meta, repo)
     primary = projects[0]
-    primary_main = meta['recordsMap'][primary]
     is_group = len(projects) > 1
-    host_cfg = meta['raw']
-    recs = _term_host_records(meta)
-    if not lc.is_remote_host(host_cfg):
-        real = lc.local_checkout(primary, recs, host_cfg)
+    if not _term_is_remote(meta):
+        real = lc.local_checkout(primary, _term_host_records(meta), meta['raw'])
         if real is None:
             raise refuse(f'verified local checkout for {primary} is missing or not owned by this user',
                          409, 'invalid-repo')
@@ -315,16 +410,7 @@ def _term_resolve_foreman_checkout(repo):
             'engine': meta['engine'],
             'remote': lc.checkout_remote(real),
         }
-    expected = _term_expected_remote(primary_main, meta['target'])
-    if expected is None:
-        raise refuse(f'could not verify git remote identity for {primary}', 409, 'invalid-repo')
-    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=_control.board_main(), expected=expected)
-    if real is None:
-        raise refuse(
-            f'no verified local checkout for {primary} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
-            409,
-            'invalid-repo',
-        )
+    real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy)
     return {
         'primaryRepo': primary,
         'projects': projects,
@@ -417,6 +503,42 @@ def term_foreman_status_fields(sessions):
         return {'foremen': [], 'foremenError': str(e)}
 
 
+def term_models_fields():
+    """The model lists and what depends on them, as GET /api/terms and POST /api/terms/models give them."""
+    import dashboard_server_term_lane as _term_lane
+    models, efforts = _term_lane.term_repo_catalog()
+    return {
+        'researchSetup': _term_lane.term_research_setup(),
+        'models': models,
+        'efforts': efforts,
+        **_project_checkout.term_remote_fields(),
+    }
+
+
+def handle_models(handler, user, store, max_bytes):
+    """POST /api/terms/models {}: New terminal opened. Refresh the Board's model list when it is old and return it."""
+    body = handler._term_read_json(max_bytes, 'term-models', user)
+    if body is None:
+        return None
+    if body != {}:
+        handler._term_audit('term-models', user, result='refused', status=400, reason='bad-body')
+        return handler.send_error(400)
+    try:
+        _, grant = handler._term_post_grant(store)
+        meta = _term_host_meta()
+        _project_checkout.save_project_slugs(meta)
+        term_refresh_board_catalog(meta)
+    except _auth.Refused as e:
+        handler._term_audit('term-models', user, result='refused', status=e.code,
+                            reason=getattr(e, 'reason', None) or 'refused')
+        return handler.reply(e.code, str(e))
+    except ValueError as e:
+        handler._term_audit('term-models', user, result='refused', status=503, reason='invalid-repo')
+        return handler.reply(503, str(e))
+    handler._term_audit('term-models', user, grant['user'], result='ok')
+    return handler.json_reply(200, term_models_fields(), {'Cache-Control': 'no-store'})
+
+
 def _term_foreman_script():
     plugin_conv = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
     if os.path.isfile(plugin_conv):
@@ -466,7 +588,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
-    info = _term_resolve_foreman_checkout(repo)
+    info = _term_resolve_foreman_checkout(repo, copy=True)
     conv_sh = _term_foreman_script()
     if conv_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')

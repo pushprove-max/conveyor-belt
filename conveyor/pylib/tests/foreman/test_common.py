@@ -234,6 +234,18 @@ class Mine(Base):
         with mock.patch.object(common, "host_slug") as slug:
             self.assertEqual(common.mine(require_record=True), [("alpha", remote)])
             slug.assert_not_called()
+        # Bug caught: a project whose name is not its repository's had no Foreman and no ledger here. Its saved slug
+        # names the repository's owner too, so it goes before another record that has the repository's name.
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "remote", "set-url", "origin", "git@example.com:owner/alpha.git"], check=True)
+        os.makedirs(common.CONVEYOR_MAIN + "/.conveyor")
+        with open(common.CONVEYOR_MAIN + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.environ["XDG_DATA_HOME"] = self.t + "/data"
+        self.host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": "/mnt/build/fork"}, {"repo": "web", "main": remote}]})
+        common_local._remember_slug("buildhost", "web", remote, "owner/alpha")
+        with mock.patch.object(common, "host_slug", return_value="owner/alpha"):
+            self.assertEqual(common.mine(require_record=True), [("web", remote)])
+        self.assertEqual(common.ledger("web", remote), common.CONVEYOR_MAIN)
         # Missing records key still fails closed under require_record=True.
         self.host({"ssh": "buildhost"})
         self.assertEqual(common.mine(require_record=True), [])

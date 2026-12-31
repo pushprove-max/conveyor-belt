@@ -346,17 +346,26 @@ def checkout_remote(path):
     return parse_git_remote(url) if url is not None else None
 
 
+def remote_url_command(main):
+    """The shell command that prints, on the build host, the address of the remote that main's pack names.
+
+    A Mac's SSH shell has no Homebrew folder on its PATH. A pack that jq cannot read fails the command: with origin in
+    its place, a fork's address would pass for the project's."""
+    return (
+        f'cd {shlex.quote(main)} || exit 1; PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; r=; '
+        "if [ -e .conveyor/project.json ]; then "
+        "r=$(jq -r '.remote // \"origin\" | strings' .conveyor/project.json) || exit 1; fi; "
+        'git remote get-url -- "${r:-origin}"'
+    )
+
+
 def expected_remote(primary_main, target):
     """Read remote checkout's canonical git remote identity over SSH, or None."""
     if not (isinstance(target, str) and SSH_RE.fullmatch(target)):
         return None
     if _clean_abs_dir(primary_main) is None:
         return None
-    cmd = (
-        f"cd {shlex.quote(primary_main)} || exit 1; "
-        "r=$(jq -r '.remote // \"origin\" | strings' .conveyor/project.json 2>/dev/null); "
-        'git remote get-url -- "${r:-origin}"'
-    )
+    cmd = remote_url_command(primary_main)
     url = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", target, cmd])
     return parse_git_remote(url) if url is not None else None
 
@@ -510,7 +519,8 @@ def _find_checkout_match(repo_low, candidates, want, *, want_slug=None):
                 return real
             continue
         if want_slug is not None:
-            if remote[2] == repo_low and remote_slug(remote) == want_slug:
+            # The slug was read from the project itself, whose name can differ from its repository's.
+            if remote_slug(remote) == want_slug:
                 return real
             continue
         if remote[2] == repo_low:

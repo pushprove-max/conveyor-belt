@@ -16,6 +16,7 @@ import threading
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_project_checkout as _project_checkout
 import dashboard_server_term as _term
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
@@ -23,6 +24,7 @@ import dashboard_server_term_grants as _term_grants
 TERM_LANE_FAST_CLIS = _term_foreman.TERM_FOREMAN_CLIS | frozenset({'shell-local'})
 TERM_LANE_RESEARCH_CLIS = _term_foreman.TERM_FOREMAN_CLIS
 TERM_RESEARCH_SETUP_TIMEOUT = 120
+RESEARCH_MODEL_NEEDED = 'Select a valid model for the Research lane.'
 _TERM_RESEARCH_SETUP_LOCK = threading.Lock()
 _TERM_LANE_UNSET_ENV = (
     'CONVEYOR_FOREMAN',
@@ -203,7 +205,9 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
     return lane_real
 
 
-def _term_resolve_host_main(repo):
+def _term_resolve_host_main(repo, *, copy=False):
+    """Return (host file, its path, repo's verified local main checkout, whether the build host is another machine).
+    With a remote build host, copy makes the checkout when this machine has none."""
     refuse = _term_grants._term_refuse
     lc = _term_foreman._term_local_checkout_mod()
     try:
@@ -214,37 +218,51 @@ def _term_resolve_host_main(repo):
         raise refuse(str(e), 503, 'invalid-repo') from None
     if repo not in meta['recordsMap']:
         raise refuse(f'No project named {repo} is in conveyor/host.json.', 409, 'invalid-repo')
-    primary_main = meta['recordsMap'][repo]
-    host_cfg = meta['raw']
-    recs = _term_foreman._term_host_records(meta)
-    if not lc.is_remote_host(host_cfg):
-        main_real = lc.local_checkout(repo, recs, host_cfg)
+    if not _term_foreman._term_is_remote(meta):
+        main_real = lc.local_checkout(repo, _term_foreman._term_host_records(meta), meta['raw'])
         if main_real is None:
             raise refuse(
                 f'Local checkout for {repo} is missing, a symlink, or not owned by this user.',
                 409, 'invalid-repo',
             )
-        return raw_host, host_json, main_real
-    expected = _term_foreman._term_expected_remote(primary_main, meta['target'])
-    if expected is None:
-        raise refuse(f'could not verify git remote identity for {repo}', 409, 'invalid-repo')
-    main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=_control.board_main(), expected=expected)
-    if main_real is None:
-        raise refuse(
-            f'no verified local checkout for {repo} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
-            409, 'invalid-repo',
-        )
-    return raw_host, host_json, main_real
+        return raw_host, host_json, main_real, False
+    main_real, _ = _project_checkout.remote_project_checkout(repo, meta, copy=copy)
+    return raw_host, host_json, main_real, True
 
 
-def _term_resolve_fast_lane(repo):
-    """Look up repo's Fast lane worktree from local host config and verify it with conveyor/lib/lane.sh."""
+def _term_make_lane(main_real, repo, lane, args, lane_label):
+    """Run `conveyor.sh lane <lane> create`. A copied project has no lanes, and no step but a start makes them here."""
+    refuse = _term_grants._term_refuse
+    conveyor_sh = _term_foreman._term_foreman_script()
+    if conveyor_sh is None:
+        raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
+    try:
+        run = _control.run_script(['bash', conveyor_sh, 'lane', lane, 'create', *args],
+                                  TERM_RESEARCH_SETUP_TIMEOUT, env=_term_lane_create_env(main_real), stdin='')
+    except subprocess.TimeoutExpired:
+        raise refuse(f'{lane_label} setup for {repo} timed out.', 504, 'timeout') from None
+    except OSError as e:
+        raise refuse(f'Could not run conveyor.sh lane {lane} create: {e}', 503, 'service-unavailable') from None
+    if run.returncode != 0:
+        last = (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1]
+        raise refuse(f'{lane_label} setup for {repo} failed: {last}', 409, 'setup-failed')
+
+
+def _term_resolve_fast_lane(repo, *, copy_cli=None):
+    """Look up repo's Fast lane worktree from local host config and verify it with conveyor/lib/lane.sh.
+    copy_cli is the CLI of a start: with a remote build host, it copies a missing project and makes a missing lane."""
     lane_sh = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'lib', 'lane.sh')
     if not os.path.isfile(lane_sh):
         raise _term_grants._term_refuse('conveyor/lib/lane.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    raw_host, host_json, main_real = _term_resolve_host_main(repo)
+    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=copy_cli is not None)
     explicit = _term_lane_override(raw_host, repo, 'fast', 'Fast lane')
-    candidate = explicit if explicit is not None else _term_default_fast_lane_path(lane_sh, main_real, host_json, repo)
+    candidate = explicit
+    if explicit is None or (remote and copy_cli is not None):
+        default = _term_default_fast_lane_path(lane_sh, main_real, host_json, repo)
+        candidate = default if explicit is None else explicit
+        # `lane fast create` makes the lane at its default path only: another path in the host file is not replaced.
+        if remote and copy_cli is not None and candidate == default and not os.path.lexists(default):
+            _term_make_lane(main_real, repo, 'fast', ['--cli', copy_cli], 'Fast lane')
     clean = _term_check_lane_dir(candidate, repo)
     return main_real, _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explicit, repo)
 
@@ -271,11 +289,31 @@ def _term_verify_research_lane_worktree(main_real, clean, repo):
     return lane_real
 
 
-def _term_resolve_research_lane(repo):
-    """Look up repo's Research lane worktree from local host config and verify it as a detached linked worktree."""
-    raw_host, _, main_real = _term_resolve_host_main(repo)
+def _term_research_create_args(cli, model, effort, raw_agy):
+    """The `lane research create` flags that save this choice: no model means the CLI's own."""
+    if not model:
+        return ['--cli', cli, '--default-model']
+    m_flag, e_flag = _term_research_exec_flags(cli, model, effort, raw_agy)
+    return ['--cli', cli, '--model', m_flag, *(['--effort', e_flag] if e_flag else [])]
+
+
+def _term_resolve_research_lane(repo, cli=None, model=None, effort=None):
+    """Look up repo's Research lane worktree from local host config and verify it as a detached linked worktree.
+    cli, model and effort are those of a start: with a remote build host, it makes the missing worktree of a
+    configured lane. The lane keeps the model it names, and one that names none saves the start's."""
+    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=True)
     explicit = _term_lane_override(raw_host, repo, 'research', 'Research lane')
     candidate = explicit if explicit is not None else f'{main_real}-research'
+    if remote and cli is not None:
+        candidate, _ = _term_research_folder(raw_host, host_json, main_real, repo)
+        research, err = _term_read_research(main_real, repo=repo)
+        if err is None and not os.path.lexists(candidate):
+            args = []
+            if not research.get('model'):
+                raw_agy = _term_foreman.term_validate_model(
+                    repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort)
+                args = _term_research_create_args(cli, model, effort, raw_agy)
+            _term_make_lane(main_real, repo, 'research', args, 'Research lane')
     clean = _term_check_lane_dir(
         candidate, repo, lane_label='Research lane', create_cmd='conveyor.sh lane research create',
     )
@@ -311,7 +349,7 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
             'Invalid Fast lane CLI: expected claude, codex, opencode, antigravity, or shell-local.',
             400, 'bad-body',
         )
-    main_real, lane_real = _term_resolve_fast_lane(repo)
+    main_real, lane_real = _term_resolve_fast_lane(repo, copy_cli=cli)
     raw_agy = _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort)
     label_cli = 'shell' if cli == 'shell-local' else cli
     label = f'{repo} fast lane ({label_cli})'
@@ -469,7 +507,11 @@ def _term_local_repo_checkouts():
     out = []
     for repo in sorted(meta['recordsMap']):
         wt_mains = lc.lane_worktree_mains(recs_by_repo.get(repo)) if remote else []
-        main_real = wt_mains[0] if wt_mains else lc.local_checkout(repo, recs, host_cfg, fallback_main=fb)
+        # local_checkout() reads the lanes' checkouts too, and takes only the saved repository's.
+        if wt_mains and lc.cached_slug(meta['target'], repo, meta['recordsMap'][repo]) is None:
+            main_real = wt_mains[0]
+        else:
+            main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=fb)
         if main_real is not None:
             out.append((repo, main_real))
     return meta, out
@@ -503,14 +545,37 @@ def term_research_setup():
     if meta is None:
         return {}
     by_repo = dict(checkouts)
+    remote = _term_foreman._term_is_remote(meta)
     try:
         raw_host = _control.host_file()
         host_path = _control.host_path()
     except ValueError:
         raw_host, host_path = {}, ''
+
+    def choices(main_real, repo):
+        folder, registered = _term_research_folder(raw_host, host_path, main_real, repo)
+        models, efforts, _ = _term_foreman.term_cli_catalog(main_real, meta)
+        def_cli, def_model, def_effort = _term_research_defaults(models, efforts)
+        return {
+            'folder': folder,
+            'registered': registered,
+            'defaultCli': def_cli,
+            'defaultModel': def_model,
+            'defaultEffort': def_effort,
+        }
+
     out = {}
     for repo in sorted(meta['recordsMap']):
         main_real = by_repo.get(repo)
+        if main_real is None and remote:
+            # Setup copies the project beside the Board's checkout first.
+            out[repo] = {
+                'status': 'no-checkout',
+                'copy': True,
+                'error': f'{repo} has no main checkout on this machine.',
+                **choices(_project_checkout.copy_path(repo, _control.board_main()), repo),
+            }
+            continue
         if main_real is None:
             out[repo] = {
                 'status': 'no-checkout',
@@ -526,25 +591,19 @@ def term_research_setup():
                 'error': _term_research_error_msg(repo, err),
             }
             continue
-        folder, registered = _term_research_folder(raw_host, host_path, main_real, repo)
-        models, efforts, _ = _term_foreman.term_cli_catalog(main_real, meta)
-        def_cli, def_model, def_effort = _term_research_defaults(models, efforts)
-        out[repo] = {
-            'status': 'setup',
-            'folder': folder,
-            'registered': registered,
-            'defaultCli': def_cli,
-            'defaultModel': def_model,
-            'defaultEffort': def_effort,
-        }
+        out[repo] = {'status': 'setup', **choices(main_real, repo)}
     return out
 
 
 def term_repo_catalog():
-    """Return (models_by_repo, efforts_by_cli) from clis.json and efforts.json for owned checkouts."""
+    """Return (models_by_repo, efforts_by_cli) from clis.json and efforts.json: for owned checkouts, or with a remote
+    build host for every project from the Board's own report, also before its checkout is here."""
     meta, checkouts = _term_local_repo_checkouts()
     if meta is None:
         return {}, {}
+    if _term_foreman._term_is_remote(meta):
+        models, efforts, _ = _term_foreman.term_cli_catalog(None, meta)
+        return dict.fromkeys(meta['recordsMap'], models), efforts
     models_out = {}
     efforts_out = {}
     for repo, main_real in checkouts:
@@ -568,8 +627,9 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
             'Invalid Research lane CLI: expected claude, codex, opencode, or antigravity.',
             400, 'bad-body',
         )
-    main_real, lane_real = _term_resolve_research_lane(repo)
-    raw_agy = _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort)
+    main_real, lane_real = _term_resolve_research_lane(repo, cli, model, effort)
+    meta = _term_foreman._term_host_meta()
+    raw_agy = _term_foreman.term_validate_model(repo, cli, model, main_real, meta, effort=effort)
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
@@ -590,6 +650,8 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
         if effort:
             extra_options += (('@conveyor_effort', effort),)
             extra_fields['effort'] = effort
+    elif _term_foreman._term_is_remote(meta):
+        exec_args.append('--default-model')
     exec_args.extend(['--mode', mode])
     command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, *exec_args])
     return _term._term_create_session(
@@ -641,8 +703,8 @@ def parse_research_setup_body(body):
         return None, 'Invalid Research lane CLI: expected claude, codex, opencode, or antigravity.'
     tc = _term_create_mod()
     model_ok, model = tc._parse_model(body)
-    if not model_ok or not model:
-        return None, 'Select a valid model for the Research lane.'
+    if not model_ok:
+        return None, RESEARCH_MODEL_NEEDED
     effort_ok, effort = tc._parse_effort(body)
     if not effort_ok:
         return None, 'Select a valid effort for the Research lane.'
@@ -731,9 +793,14 @@ def _term_stream_research_create(handler, argv, env, timeout=TERM_RESEARCH_SETUP
 def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
     """Validate checkout, config state, model/effort, and conveyor.sh path under the research setup lock."""
     refuse = _term_grants._term_refuse
-    raw_host, host_json, main_real = _term_resolve_host_main(repo)
+    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=True)
+    # No model is CLI default, which the menu has only with a remote build host.
+    if not model and not remote:
+        raise refuse(RESEARCH_MODEL_NEEDED, 400, 'bad-body')
     _, cli_err = _term_read_research_cli(main_real, repo=repo)
-    if cli_err is None:
+    folder, _ = _term_research_folder(raw_host, host_json, main_real, repo)
+    # A copied project can name its lane, but the lane's folder is not made yet.
+    if cli_err is None and not (remote and not os.path.lexists(folder)):
         raise refuse(f'Research lane for {repo} is already configured.', 409, 'already-configured')
     if cli_err in ('invalid-host', 'invalid-pack'):
         raise refuse(_term_research_error_msg(repo, cli_err), 409, 'invalid-repo')
@@ -743,11 +810,7 @@ def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    folder, _ = _term_research_folder(raw_host, host_json, main_real, repo)
-    m_flag, e_flag = _term_research_exec_flags(cli, model, effort, raw_agy)
-    argv = ['bash', conveyor_sh, 'lane', 'research', 'create', '--cli', cli, '--model', m_flag]
-    if e_flag:
-        argv.extend(['--effort', e_flag])
+    argv = ['bash', conveyor_sh, 'lane', 'research', 'create', *_term_research_create_args(cli, model, effort, raw_agy)]
     if new_folder:
         argv.append('--new-folder')
     return main_real, folder, argv
@@ -777,7 +840,8 @@ def _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcom
     else:
         handler._term_audit('term-research-setup', user, grant['user'], result='ok', mode=grant['mode'], repo=repo, **more)
         _term_try_ndjson(handler, client_gone, {
-            'type': 'done', 'repo': repo, 'cli': parsed['cli'], 'model': parsed['model'],
+            'type': 'done', 'repo': repo, 'cli': parsed['cli'],
+            **({'model': parsed['model']} if parsed['model'] else {}),
             **({'effort': parsed['effort']} if parsed['effort'] else {}),
         })
         return
@@ -798,7 +862,8 @@ def handle_research_setup(handler, user, store, max_bytes):
         parsed['repo'], parsed['cli'], parsed['model'], parsed['effort'], parsed['newFolder'],
     )
     more = {
-        'cli': cli, 'model': model,
+        'cli': cli,
+        **({'model': model} if model else {}),
         **({'effort': effort} if effort else {}),
         **({'newFolder': True} if new_folder else {}),
     }
