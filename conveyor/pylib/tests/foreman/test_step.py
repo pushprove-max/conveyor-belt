@@ -234,7 +234,7 @@ class Turn(unittest.TestCase):
         ask = """
         unset EPOCHSECONDS
         EPOCHSECONDS=$NOW
-        ST=$CONVEYOR_FOREMAN_DIR MAIN=$CONVEYOR_MAIN STATE=$ST/state
+        ST=$CONVEYOR_FOREMAN_DIR MAIN=$CONVEYOR_MAIN STATE=$ST/state HERE=$ENGINE_DIR
         locked() { "$@"; }
         read -r _ _ holder card kind text <<< "$CONVEYOR_CMD"
         set -- "$holder" "$card"
@@ -273,15 +273,15 @@ class Turn(unittest.TestCase):
             put.assert_any_call("project", common.CONVEYOR_MAIN, "foreman", "note", common_claim.terminal_sid,
                                 value["card"], "--does", value["text"], limit=20, merge=True)
             with mock.patch.object(common_wake, "ask") as renew:
-                renew.side_effect = lambda *a, **kw: self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0))
+                renew.side_effect = lambda *a, **kw: (self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0)) or 0, "")
                 common_wake.renewnotes(common.mine())
-                renew.assert_called_once()
+                self.assertEqual([c.args[0] for c in renew.call_args_list], ["project", "beta"])
                 put.reset_mock()
                 with mock.patch.object(step, "_run", side_effect=takeover):
                     self.assertIsNone(step.turn(self.driver, "again", self.reader))
                 put.assert_not_called()
                 common_wake.renewnotes(common.mine())
-                renew.assert_called_once()
+                self.assertEqual(renew.call_count, 2)
 
     def test_claude_note_process(self):
         """A Claude session file cannot impersonate a terminal or renew after a different session resumes."""
@@ -292,17 +292,17 @@ class Turn(unittest.TestCase):
         args = ["c20261212T063917-project-7", "Checking"]
         with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=common.FD), mock.patch.object(common, "init"), \
                 mock.patch.object(common, "cc_pid", return_value=pid), mock.patch.object(common, "ask", return_value=(0, "")), \
-                mock.patch.object(common_wake, "ask") as renew:
+                mock.patch.object(common_wake, "ask", return_value=(0, "")) as renew:
             session.write_text(json.dumps({"sessionId": common_claim.terminal_sid}))
             self.assertEqual(note.main(args), 1)
             self.assertEqual(common_claim.claim("claude"), 0)
             session.write_text('{"sessionId":"claude"}')
             self.assertEqual(note.main(args), 0)
             common_wake.renewnotes(common.mine())
-            renew.assert_called_once()
+            self.assertEqual(renew.call_count, 2)
             session.write_text('{"sessionId":"other"}')
             common_wake.renewnotes(common.mine())
-            renew.assert_called_once()
+            self.assertEqual(renew.call_count, 2)
 
     def open_plan(self, name="work.md"):
         self.group()

@@ -294,7 +294,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   in the same folder, and posts no public comment. The payload
   is limited to 65,536 bytes. Non-`text` notes require `--patch <sha>`, and `retry` refuses a stale patch or a wrong
   card without changing state. Sending identical notes again returns success without changing state or releasing a
-  hold. You cannot combine `--notes` with `--fresh` or `--land`. When notes are present, the next card skips `land`,
+  hold. You cannot combine `--notes` with `--land`. With `--fresh`, leave out the patch: the next card
+  starts over with the notes. When notes are present, the next card skips `land`,
   `review` and `merge` resume shortcuts, runs a build session with the notes quoted as data, and then runs a normal
   review. Those notes do not approve a visible change, a lint policy change or a pipeline change.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
@@ -1824,6 +1825,10 @@ Lanes and the Foreman:
   An eligible retry under [Standing yes](foreman.md#standing-yes) runs without a question.
   For a retry outside that rule, select **Approve** or **Decline**.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
+- `foreman.sh note <card> <text>` is how the Foreman says what it does about a blocked card. `--ask <question> --options
+  <file>` asks you a question with two to four answers, and Conveyor runs the step of the answer. `--answer <answer>`
+  sends the answer that you gave in the Foreman's picker. See
+  [A blocked card that the Foreman takes](foreman.md#a-blocked-card-that-the-foreman-takes).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not
   an error.

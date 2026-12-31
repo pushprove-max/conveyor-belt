@@ -7,13 +7,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 
 from ..rowsview import reviewblock
 from ..snapshot import wakes
 from ..snapshot.acts import Bad, values
-from ..snapshot.facts import readtext
+from ..snapshot.facts import readtext, writeatomic
 from ..snapshot.jqv import (
     capture,
     each,
@@ -519,23 +520,44 @@ def _renew(sid, repo, main):
             return
         if note.session_of(pid) != sid:
             return
-    ask(repo, main, "foreman", "note", sid, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+    rc, out = ask(repo, main, "foreman", "note", sid, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+    if rc == 0:
+        _answers(sid, repo, out)
+
+
+def _answers(sid, repo, out):
+    """The owner's answers on the blocked cards of repo that go to the Foreman (foremanback(), lib/foremanfirst.sh), one
+    wake each for this holder: ANSWERED in its folder has the session on line 1, then "<repo> <card> <time>" for each
+    one sent. The wake is written first: a stop between the two sends it again, and never loses it."""
+    path = common.FD + "/answered"
+    sent = _read(path).split("\n")
+    if sent[0] != sid:
+        sent = [sid]
+    for line in out.split("\n"):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        key = f"{repo} {row['card']} {row['at']}"
+        if key in sent:
+            continue
+        if not common.pending_put(f"The owner answered on the blocked card {row['card']} ({repo}) at {row['at']}. The question: "
+                                  f"{json.dumps(row['question'], ensure_ascii=False)}. The answer, in the owner's words: "
+                                  f"{json.dumps(row['answer'], ensure_ascii=False)}. Do what it says, or ask again with "
+                                  f"foreman.sh note {row['card']} --ask <question> --options <file>.\n"):
+            print(f"watch-conveyor: the owner's answer on {row['card']} could not be put in {common.PENDING}", file=sys.stderr)
+            return
+        sent.append(key)
+        if not writeatomic(path, "\n".join(sent) + "\n"):
+            print(f"watch-conveyor: {path} cannot be written", file=sys.stderr)
+            return
 
 
 def renewnotes(recs):
-    """Renew only the records the holder wrote a note in."""
-    try:
-        with open(common.FD + "/noted", encoding="utf-8", errors="surrogateescape") as f:
-            noted = f.read()
-    except OSError:
-        return
-    s, nl, rest = noted.partition("\n")
-    if not nl or not s:
-        return
-    for repo in rest.split("\n")[:-1]:
-        main = next((x for r, x in recs if r == repo), "")
-        if main:
-            common.locked(_renew, s, repo, main)
+    """Each record of the holder's learns that a Foreman runs, and its notes stand (commands/foreman-note.sh)."""
+    sid = common.marked()
+    if sid:
+        for repo, main in recs:
+            common.locked(_renew, sid, repo, main)
 
 
 def _cut(line, pat):

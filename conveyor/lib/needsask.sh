@@ -25,9 +25,13 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #     but for the hold of its card's question once the owner answered it in the issue (askhold(), lib/control.sh).
 #   - A decision answered RLCLOSED (lib/standing.sh) whose card is still blocked is reopened (rlreopen()): the retry by
 #     review-land that closed it ended before it moved the card's lines, leaving the card blocked with no one asked.
+#   - The Foreman gets each blocked card first (lib/foremanfirst.sh): while it has the card, the engine asks nothing, but
+#     for the first question while auto is on, which auto decide takes or leaves; one it left is closed as
+#     NEEDSASK_FOREMAN, and asked again once the Foreman no longer has the card. The Foreman's own question takes the
+#     place of the engine's under the same id, on any blocked card, and foremanstep() runs the step of its answer. An
+#     answer of the owner's own words to the engine's question goes to the Foreman (foremanback()).
 # Test seam: CONVEYOR_LEDGER (decision.sh's).
-NEEDSASK_RETRY='Retry keeping the work' NEEDSASK_FRESH='Fresh retry' NEEDSASK_HELD='Leave it held'
-NEEDSASK_GONE='Closed: the card is no longer blocked with its work kept'
+. "${BASH_SOURCE[0]%/*}/foremanfirst.sh" || return 1 # NEEDSASK_*, askput()
 # askcut <id> <text>: the text's first 300 characters, as the question of decision <id> to the owner gives it. auto
 # decide holds a question that holds a word of the pack's auto.reserved or an item of the owner's profile (lib/standing.sh
 # heldlist), so each such word or item of a longer text is named after the cut, where the cut would hide it; with the
@@ -55,19 +59,6 @@ askkeep() {
 # review-retry gave back: <reason>"), kept in $ST/auto/asked/<id>.this.txt, where auto decide reads it (bkey): when
 # either reason quotes that separator, the question's text does not say where "this block:" ends.
 askthis() { askput "$1.this.txt" "$2"; }
-# askput <file name> <text>: the text in $ST/auto/asked/<file name>, written to a new file, then renamed (askkeep).
-askput() {
-  local f=$ST/auto/asked/$1
-  mkdir -p "$ST/auto/asked" && printf %s "$2" > "$f.$$.new" && mv "$f.$$.new" "$f" || { rm -f "$f.$$.new"; return 1; }
-}
-# askedby <ledger> <rows: decision.sh list's array>: the rows, each with _by "owner" when decision.sh marked that row as
-# the owner's answer (answer --by owner, the Board's) in the mark file beside the ledger, else "decision" (auto decide's,
-# a Foreman's), the one owner check of needsask() and askcards(). jq reads the mark file itself (--slurpfile): as one
-# argument, a long history of marks passes the length an argument may have. Fails when either cannot be read.
-askedby() {
-  local mk=${1%.jsonl}.answeredby.jsonl; [ -e "$mk" ] || mk=/dev/null
-  jq -c --slurpfile m "$mk" '[$m[] | select(.by == "owner") | .row] as $o | map(. as $r | . + {_by: (if any($o[]; . == $r) then "owner" else "decision" end)})' <<<"$2"
-}
 # recsboth <name> <name>: the card records into the first variable and the retried lines into the second, both read
 # under a shared lock on $STATE.checked.lock, the lock a retry moves a card's lines under (moveout(), lib/issues.sh), as
 # willcheck() reads them (lib/willcheck.sh): the move never falls between the two reads. The lock is freed before the
@@ -86,16 +77,26 @@ recsboth() {
 # the action failed before it could change the ledger or the records.
 needsask() {
   local led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} key f=$ST/needsask.key needs_pending=0
-  key=$(p_filekeys "$STATE" "$RETRIED" "$led" "${led%.jsonl}.answeredby.jsonl") || return 1
+  # Whether a Foreman runs counts too: it can start or stop with no change of a file.
+  foremanstate || return 1
+  key=$(p_filekeys "$STATE" "$RETRIED" "$led" "${led%.jsonl}.answeredby.jsonl" "$NOTES") && key+=$'\n'${FOREMANNOW%%,*} || return 1
   [ ! -f "$f" ] || [ "$key" != "$(<"$f")" ] || return 0
   needsaskpass || return 1
   [ "$needs_pending" = 0 ] || return 0
   printf '%s\n' "$key" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"
 }
+# autoleft <id>: whether auto mode is off, or a pass of auto decide left this open decision to the owner as it stands
+# (its line in the log's .seen, hold() in commands/auto.sh).
+autoleft() {
+  local led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} log n
+  log=$(automode "$ST/auto/mode.json" | jq -r .log) && [ -n "$log" ] || return 0
+  n=$(jq -s --arg id "$1" 'map(select(.id == $id)) | length' "$led") || return 1
+  grep -qxF -e "$1 $n" -e "$1 $n kept" -- "$log.seen" 2>/dev/null
+}
 needsaskpass() {
   local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-  local cs old candidates rows='[]' c n k r r1 e id ans asked by opts q h lines
-  local -A issue=()
+  local cs old candidates rows='[]' c n k r r1 e id ans asked by at opts q h lines row f
+  local -A issue=() blocked=() fore=() # blocked: the issue of each blocked card; fore: a card the Foreman has or asks about
   # The cards blocked now: a card's last closing line is a blocked one, so a card retried (its lines moved to the
   # retried file), shut or landed is not here. Not a card of a main-red fix (issue 0), nor one stopped for the owner's yes,
   # nor one blocked to be shut for a privacy hit (PRIVSHUT, privshut()) or by a shut (OWNSHUT, ENGSHUT): this job can read it before the closed line, and nothing waits for the owner there.
@@ -109,9 +110,36 @@ needsaskpass() {
       and ((.reason // "") | startswith($yes) or startswith($lintyes) | not) and (tobeshut([$priv, $ownshut, $engshut]) | not))
     | [.card, .issue, .kept, ((.reason // "") | gsub("\\s+"; " ")),
        (if (.reason // "" | test($rb)) then reviewretried(.issue; $all).reason // "" | gsub("\\s+"; " ") else "" end)] | join("\t")' <<<"$cs") || return 1
+  # Every blocked card but one stopped for the owner's yes or to be shut: the Foreman can ask about any of them.
+  lines=$(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --argjson f "$FOREMANNOW" "$FOREMANJQ"'group_by(.card)[] | select(all(.step != "pushed"))
+    | map(select(.step | IN("landed", "closed", "blocked"))) | last | select(. != null and .step == "blocked"
+      and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($priv) | not))
+    | .issue as $n | {card, since: .time} | foremanhas($f) | "\(.card) \($n) \(if .foreman then "foreman" else "owner" end)"' <<<"$cs") || return 1
+  while read -r c n k; do
+    [ -n "$c" ] || continue
+    blocked[$c]=$n
+    # The Foreman's time runs out, or its session ends, with no change of a file this pass reads.
+    [ "$k" != foreman ] || { fore[$c]=1; needs_pending=1; }
+  done <<<"$lines"
+  for f in "$ASKED"/blocked-*.back.json; do
+    [ ! -e "$f" ] || { c=${f##*/blocked-}; c=${c%.back.json}; [ -n "${blocked[$c]+1}" ] || rm -f "$f"; }
+  done
   while IFS=$'\t' read -r c n k r r1; do
     [ -n "$c" ] || continue
     [ -s "$ST/$k/$c.patch" ] && issue[$c]=$n || continue
+    [ ! -e "$ASKED/blocked-$c.ask.json" ] || continue # the Foreman's question: its answer is read below
+    row=$(jq -c --arg id "blocked-$c" 'first(.[] | select(.id == $id)) // null' <<<"$rows") || return 1
+    if [ -n "${fore[$c]:-}" ]; then
+      if [ "$row" = null ]; then
+        # Auto mode gets the question first, and the Foreman the card it leaves.
+        automode "$ST/auto/mode.json" >/dev/null || continue
+      elif jq -e '.answer == null' <<<"$row" >/dev/null && autoleft "blocked-$c"; then
+        e=$(foremandec answer "blocked-$c" "$NEEDSASK_FOREMAN" --asked-at "$(jq -r .askedAt <<<"$row")" --by engine 2>&1 >/dev/null) \
+          && echo "conveyor: decision blocked-$c is closed: the Foreman has card $c (#$n)" >&2 \
+          || echo "conveyor: decision blocked-$c could not be closed for the Foreman: ${e//$'\n'/ }" >&2
+        continue
+      fi
+    fi
     # r1: the block review-retry gave back, when this card came after that retry: both reasons are asked. The row is
     # joined with tabs, not @tsv: the reasons hold no tab or line break (gsub below), and @tsv doubles each backslash.
     h="Card $c (#$n) is blocked with its work kept:"
@@ -119,7 +147,9 @@ needsaskpass() {
     [ -z "$r1" ] || { h="Card $c (#$n) $RRAGAIN, its work kept in $ST/$k/$c.patch:"
       askthis "blocked-$c" "$r" || { needs_pending=1; echo "conveyor: the block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2; }
       r="this block: $r; the block review-retry gave back: $r1"; }
-    if jq -e --arg id "blocked-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null; then
+    # Asked once, but again when the Foreman had the card since, or the owner's answer, and has it no longer.
+    if [ "$row" != null ] && { [ -n "${fore[$c]:-}" ] || ! jq -e --arg g "$NEEDSASK_FOREMAN" --argjson b "$(jq -c --arg c "$c" '.back[$c]' <<<"$FOREMANNOW")" \
+      '.answer == $g or (.answer != null and .answeredAt == $b)' <<<"$row" >/dev/null; }; then
       askkeep "blocked-$c" "$r" || { needs_pending=1; echo "conveyor: the whole block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2; }
       continue
     fi
@@ -132,7 +162,7 @@ needsaskpass() {
     if [ -n "$r1" ]; then askkeep "blocked-$c" "$r" && q=$r; else q=$(askcut "blocked-$c" "$r"); fi \
       || { echo "conveyor: decision blocked-$c was not put to the owner: the whole block reason could not be kept in $ST/auto/asked" >&2; continue; }
     e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "blocked-$c" "$h $q. What should the engine do with it?" \
-      "$NEEDSASK_RETRY" "conveyor engine: card $c blocked" --options "$opts" --reask "a new card, $c, is blocked" 2>&1 >/dev/null) \
+      "$NEEDSASK_RETRY" "conveyor engine: card $c blocked" --options "$opts" --reask "a new card, $c, is blocked" --prev "$row" 2>&1 >/dev/null) \
       && echo "conveyor: card $c (#$n) is blocked with its work kept: put to the owner as decision blocked-$c" >&2 \
       || echo "conveyor: decision blocked-$c could not be put to the owner: ${e//$'\n'/ }" >&2
   done <<<"$candidates"
@@ -145,22 +175,30 @@ needsaskpass() {
   # owner held, and so did an answer that named no one to a question asked as RRAGAIN says (auto decide holds those,
   # but a Foreman can answer one).
   rows=$(askedby "$led" "$rows") && lines=$(jq -r '.[] | select(.id | startswith("blocked-"))
-    | [.id, (.answer // ""), .askedAt, ._by] | join("\u001f")' <<<"$rows") \
+    | [.id, ((.answer // "") | gsub("[\r\n\u001f]+"; " ")), .askedAt, ._by, (.answeredAt // ""), (.question | gsub("[\r\n\u001f]+"; " "))] | join("\u001f")' <<<"$rows") \
     || { echo "conveyor: the decision ledger $led or its mark file could not be read; no blocked decision is read in this pass" >&2; return 1; }
-  while IFS=$'\x1f' read -r id ans asked by; do
+  while IFS=$'\x1f' read -r id ans asked by at q; do
     [ -n "$id" ] || continue # no decision: the one empty line of an empty list
-    c=${id#blocked-}
-    if [ -z "$ans" ] && [ -z "${issue[$c]:-}" ]; then
+    c=${id#blocked-} f=$ASKED/$id.ask.json
+    if [ -e "$f" ] && [ -n "${blocked[$c]+1}" ]; then
+      [ -z "$ans" ] || { needs_pending=1; foremanstep "$c" "${blocked[$c]}" "$ans" "$by" "$at"; }
+    elif [ -z "$ans" ] && [ -z "${issue[$c]:-}" ]; then
       needs_pending=1
       CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_GONE" --asked-at "$asked" >/dev/null 2>&1 \
+        && { [ ! -e "$f" ] || foremanclear "$c"; } \
         && echo "conveyor: decision $id is closed: card $c is no longer blocked with its work kept" >&2
-    elif [ -n "${issue[$c]:-}" ]; then
-      case $ans in
+    elif [ -e "$f" ]; then foremanclear "$c"
+    # An answer that went to the Foreman, kept with the time it was given, is taken: its words are never a choice here too.
+    elif [ -n "$ans" ] && [ -n "${issue[$c]:-}" ] && [ "$(jq -r --arg c "$c" '.back[$c] // ""' <<<"$FOREMANNOW")" != "$at" ]; then
+      foremansaid "$ans" "$by"
+      case $FSAID in
         "$NEEDSASK_RETRY") needs_pending=1; echo "conveyor: decision $id is answered \"$ans\": retry ${issue[$c]}" >&2
-          CONVEYOR_RETRYBY=$by bash "$HERE/conveyor.sh" retry "${issue[$c]}" < /dev/null ;;
+          CONVEYOR_RETRYBY=$FSAIDBY bash "$HERE/conveyor.sh" retry "${issue[$c]}" < /dev/null ;;
         "$NEEDSASK_FRESH") needs_pending=1; echo "conveyor: decision $id is answered \"$ans\": retry ${issue[$c]} --fresh" >&2
-          CONVEYOR_RETRYBY=$by bash "$HERE/conveyor.sh" retry "${issue[$c]}" --fresh < /dev/null ;;
-        "$RLCLOSED") needs_pending=1; locked rlreopen "$id" "$c" "${issue[$c]}" ;;
+          CONVEYOR_RETRYBY=$FSAIDBY bash "$HERE/conveyor.sh" retry "${issue[$c]}" --fresh < /dev/null ;;
+        "$NEEDSASK_HELD") ;;
+        *) if [ "$FSAIDBY:$ans" = "decision:$RLCLOSED" ]; then needs_pending=1; locked rlreopen "$id" "$c" "${issue[$c]}"
+          elif ! foremanended; then needs_pending=1; foremanback "$c" "$ans" "$at" "$q"; fi ;; # the owner's own words
       esac
     fi
   done <<<"$lines"

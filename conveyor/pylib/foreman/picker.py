@@ -8,7 +8,7 @@ import sys
 import termios
 import tty
 
-from . import common, run, step
+from . import common, common_claim, note, run, step
 
 DECIDE = ".claude/scripts/decision.sh"
 MARK = "(Recommended)"
@@ -67,6 +67,13 @@ def pending(history):
     data = history.active[-1]["data"]
     if data["root"] != common._real(run.MAIN):
         raise step.Pause("Answer the pending question in its original project.")
+    if "card" in data:
+        # The card's record says whether the question is still open, once the owner answers here (_card_answer).
+        if note.posted(data["ask"]["question"]) == (data["card"], data["askedAt"]):
+            return history
+        history._put("accepted", {"interrupted": True})
+        print("The card's question changed. Check the card.", flush=True)
+        return None
     for row in json.loads(_call(DECIDE, "list")):
         if (row["id"] == data["decisionId"] and row["question"] == data["ask"]["question"]
                 and row["askedAt"] == data["askedAt"] and row["answeredAt"] is None):
@@ -83,6 +90,11 @@ def open_question(history, ask, proposal=None):
         raise step.Pause("Check the question and its options.")
     event = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [ask]}}
     _call("conveyor/guards/worker-ask-guard.sh", **event)
+    # The Foreman's question on a blocked card has its one decision in the card's own ledger, which can be another
+    # project's or on the build host: the picker opens no second one, and sends the answer there (_card_answer).
+    if proposal is None and (card := note.posted(ask["question"])):
+        return history._put("ask", {"ask": ask, "decisionId": f"blocked-{card[0]}", "askedAt": card[1],
+                                    "root": common._real(run.MAIN), "card": card[0]})
     if os.path.exists(common.FD + "/rulings.jsonl"):
         previous = _call(DECIDE, "rulings", ask["question"])
         if previous:
@@ -194,7 +206,9 @@ def _finish(history, call, choice, decline):
     q = ask["question"]
     args = ("--asked-at", data["askedAt"], "--question", q)
     if choice is None:
-        _call(DECIDE, "answer", data["decisionId"], decline, *args)
+        # A card's question stays open on the Board: only an answer ends it.
+        if "card" not in data:
+            _call(DECIDE, "answer", data["decisionId"], decline, *args)
         history._put("accepted", {"interrupted": True})
         return None
     labels, text = choice
@@ -203,14 +217,26 @@ def _finish(history, call, choice, decline):
         raise step.Pause("Remove credentials from the answer.")
     response = {"answers": {q: answer}, "selected": labels or None,
                 "annotations": {q: {"notes": text} if labels and text else None}}
-    row = json.loads(_call(DECIDE, "answer", data["decisionId"], answer, *args, "--picker",
-                           hook_event_name="PostToolUse", tool_name="AskUserQuestion",
-                           tool_input={"questions": [ask]}, tool_response=response))
+    event = {"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
+             "tool_input": {"questions": [ask]}, "tool_response": response}
+    if "card" in data:
+        row = json.loads(_call(".claude/hooks/ruling-log.sh", "--terminal", **event))
+    else:
+        row = json.loads(_call(DECIDE, "answer", data["decisionId"], answer, *args, "--picker", **event))
     pick = {"call": call["seq"], "answer": row["answer"], "annotations": row["annotations"],
             "rulingId": row["id"], "decisionId": data["decisionId"]}
     history._put("pick", pick)
     print("Ruling", row["id"], flush=True)
-    return json.dumps({"pick": pick})
+    return json.dumps({"pick": pick, **(_card_answer(data["card"], answer) if "card" in data else {})})
+
+
+def _card_answer(card, answer):
+    """The owner's answer goes to the card's own decision at once, not at the model's next step: the first answer counts.
+    Under claim.lock. Gives the model what became of it: taken, or why not, with who answered first and when."""
+    refused = []
+    if note.write(common_claim.terminal_sid, card, "--answer", answer, None, refused):
+        return {"notTaken": refused[0]}
+    return {"taken": "The engine takes the step of this answer. Do nothing else on this question."}
 
 
 def answer(history, call):

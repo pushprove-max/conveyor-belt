@@ -1154,6 +1154,53 @@ leaves the count on each device. A plain note means the Foreman is working on th
 back in the count, the Foreman uses `foreman.sh note <card> --ask <question>`. While you wait, you can choose
 **Retry the fix** to keep the work or **Start the fix over** to drop it. While the fix runs, see **Push & Checks**.
 
+The Foreman gets each blocked card first. While it has the card, the card leaves the **Needs you** count. The card
+needs you in these cases:
+
+- The Foreman asks you a question about it.
+- No Foreman runs. The snapshot gives the reason `no Foreman runs`.
+- The Foreman writes no note and no question in 10 minutes. The snapshot gives the reason `the Foreman did not
+  respond`.
+
+The automatic steps come before the Foreman: a review retry, the one retry of a card with no issue, and the answers
+that auto mode gives.
+
+The Foreman asks with `foreman.sh note <card> --ask <question> --options <file>`. The file is one JSON object:
+
+```json
+{
+  "does": "Adds the export button.",
+  "wrong": "The build changed nothing: the issue names a table that is gone.",
+  "answers": [
+    {"label": "Use the orders table", "does": "Builds again on the orders table.", "step": "retry",
+     "instruction": "Read from the orders table.", "recommended": true},
+    {"label": "Stop the card", "does": "Closes the card.", "step": "stop"}
+  ]
+}
+```
+
+Give two to four answers, with one recommended. The command refuses a file that breaks a rule, names the rule and
+changes nothing. Conveyor runs the step of the answer that you choose:
+
+| Step | What Conveyor does |
+| --- | --- |
+| `retry` | Gives the card back with its work, and gives the instruction to the next build. |
+| `fresh` | Starts the card over, and gives the instruction to the next build. |
+| `land` | Lands the kept work. The open findings become follow-ups. |
+| `stop` | Closes the card. |
+| `foreman` | Sends the answer to the Foreman. |
+
+`retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman.
+
+The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
+other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
+card that is no longer blocked. If a step fails, the question stays open and shows the reason. An answer in the
+Foreman's own picker goes to the card at once. If the card's host did not answer, the Foreman sends it again with
+`foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
+count. If you answer on the Board while terminals are unlocked there, the Board also answers the picker in the
+Foreman's session. In other cases the picker stays open. Your answer there changes nothing, and tells you and the
+Foreman who answered first and when.
+
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
 writes one line about it with `foreman.sh note <card> <what it does>`. The start text names the
 `foreman.sh procedures "<section>"` form for taking a blocked card, and this step uses the `"A blocked card you take"`
@@ -1177,7 +1224,8 @@ replaces the one before.
 The note is kept with the card's project, on the machine where the belt runs (`foreman-notes` in that project's state
 folder), so /pulse and the Board show it also when the Foreman runs on your own machine. A note shows only while its
 card stays blocked and the Foreman keeps the note alive. The Foreman's Conveyor watcher does this at each poll, while
-the terminal holds the role or the Claude process runs the session that holds it. The watcher also renews
+the terminal holds the role or the Claude process runs the session that holds it. The same poll tells each project that
+a Foreman runs. The watcher also renews
 the note once a minute while the Board is idle. When the card is retried or held, lands or is
 shut, the note goes away at once. When the session ends, another session takes the role, or you open another session in the
 Foreman's Claude process with `/resume`, the note goes away within five minutes. While the watcher is down, the notes

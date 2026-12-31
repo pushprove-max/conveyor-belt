@@ -483,6 +483,8 @@ partdone() { # <card id> [moved]
   fi
   exec {lock}>&-
   [ "$rc" = 0 ] || return $rc
+  # The Foreman's question on it ends now, as at a shut; the loop's next pass ends one left open here.
+  foremanclosed "$1" 'Closed: the card was shut' || :
   if [ "${2:-}" = moved ]; then echo "conveyor: card $1 was dropped as moved out of its issue: it is closed, not landed, and each part that depends on it can be picked"
   else echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"; fi
 }

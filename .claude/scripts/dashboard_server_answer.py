@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 
+import dashboard_server_auth as _auth
 import dashboard_server_control as _control
 from dashboard_server_base import HERE, MAX_ANSWER_BODY
 from dashboard_server_control import (
@@ -16,9 +17,10 @@ from dashboard_server_control import (
 )
 
 
-def record_answer(user, body, *, via=None, resend_fn=None):
+def record_answer(user, body, *, via=None, resend_fn=None, recorded_fn=None):
     """Record a validated decision answer via decision.sh --asked-at and log its ruling (with optional `via`).
-    Returns (http_status, message) so both HTTP POST /answer and outbound connectors share one path."""
+    Returns (http_status, message) so both HTTP POST /answer and outbound connectors share one path. recorded_fn, given
+    the question once the answer is recorded, returns what to add to the message."""
     try:  # the ledger of the decision's record, as the Board read it, never the Board's own checkout's
         env = dict(os.environ, CONVEYOR_LEDGER=record_ledger(body['repo']))
     except ValueError as e:
@@ -45,6 +47,8 @@ def record_answer(user, body, *, via=None, resend_fn=None):
         # Loud like ruling-log.sh: the answer is in the ledger, and nothing can cite it until it is logged.
         return 500, 'answer recorded, ruling NOT logged'
     suffix = f' (Answered by {user} via {via})' if via else ''
+    if recorded_fn is not None:
+        suffix += recorded_fn(question)
     return 200, f'recorded, ruling {rid} logged{suffix}'
 
 
@@ -74,11 +78,33 @@ class Answers:
         def _resend(kept, env):
             return True if self.resend(kept, env) else None
 
-        res = record_answer(user, body, via=via, resend_fn=_resend)
+        res = record_answer(user, body, via=via, resend_fn=_resend,
+                            recorded_fn=lambda question: self._answer_picker(user, body, question))
         if res is True:
             return None
         code, msg = res
         return self.reply(code, msg)
+
+    def _answer_picker(self, user, body, question):
+        """The Foreman's question on a blocked card can be open in its session's picker too: that picker gets the same
+        answer, as chat/reply gives one, under the owner's terminal grant. With no grant the picker stays open, and the
+        card's record tells an answer there who answered first and when."""
+        if not body['id'].startswith('blocked-'):
+            return ''
+        import dashboard_server_term_chat_io as _term_chat_io
+        try:
+            _, grant = self._term_post_grant(_auth.read_store())
+        except _auth.Refused:
+            return ''
+        try:
+            done, errors = _term_chat_io.term_chat_answer_question(grant['user'], question, body['answer'])
+        except _auth.Refused as e:
+            done, errors = [], [str(e)]
+        for res in done:
+            self._term_audit('term-chat-reply', user, grant['user'], result='ok', mode=grant['mode'],
+                             sessionId=res['sessionId'], paneId=res['paneId'], promptId=res['promptId'],
+                             rev=res['rev'], replyAction=res['action'], keys=len(res['keys']))
+        return f"; a session's picker could not be answered: {'; '.join(errors)}" if errors else ''
 
     def resend(self, rec, env):
         """The page sent an answer again for a record an earlier version kept when its message to main never went. The

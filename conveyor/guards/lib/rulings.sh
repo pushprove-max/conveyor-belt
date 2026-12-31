@@ -16,6 +16,14 @@ rulings_prefix() {
   [[ $p =~ ^[A-Za-z0-9]+$ ]] && printf '%s\n' "$p"
 }
 
+# The blocked card that the Foreman's question with this text is about, or nothing: its questions are beside the log.
+# Twin of posted(), conveyor/pylib/foreman/note.py, which writes them. Fails when they cannot be read.
+card_asked() { # <the log's path> <question>
+  local f=${1%/*}/cards-asked.json
+  [ ! -s "$f" ] || jq -r --arg q "$2" '($q | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")) as $q
+    | [to_entries[] | select(.value.question == $q) | .key] | last // empty' "$f"
+}
+
 # True in the project's main checkout, the owner's and the Foreman's session. A linked worktree (a card, a worker or a
 # reviewer) is never the owner's: a question asked there draws in that session only.
 owner_session() { # <dir>

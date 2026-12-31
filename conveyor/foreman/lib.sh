@@ -375,7 +375,7 @@ engine_at() {
 }
 # Idle ticks use the same holder check and claim lock as a full poll.
 renewnotes() {
-  [ -s "$FD/noted" ] || return 0
+  [ -s "$FD/session" ] || return 0
   CONVEYOR_FOREMAN_DIR="$FD" python3 -IS -c '
 import sys
 sys.path.insert(0, sys.argv[1])

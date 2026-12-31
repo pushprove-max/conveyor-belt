@@ -19,7 +19,15 @@ MAX_STEPS = 32
 INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
 act for an owner action, note for a blocked card, ask for a question or reply for the final answer. Do not run commands.
 reply takes an object with one nonempty string field, text.
-note takes card (ID), ask (true only while waiting for the owner's answer), text (current action or question).
+note takes card (ID), ask (true only while waiting for the owner's answer), answer (boolean), text (current action or
+question), options.
+You get each blocked card first. Look at each one at once. Fix what the owner's standing yes allows, else note it with ask
+true and options: does (what the card does), wrong (what is wrong), answers (2-4 objects with label, does, step,
+instruction, recommended). One answer is recommended. step is retry, fresh, land, stop or foreman. retry and fresh
+need an instruction that names what removes the block. A plain retry is no answer. Then ask the same question with the
+same labels. The owner's answer goes to the card at once, and the engine runs the step of the first answer. The pick
+says taken, or notTaken with the reason. When the question was answered already, do nothing else on it. When the host
+did not answer, send a note with answer true and the answer as text. Else set answer to false and options to null.
 Follow the waiting, blocked-push and follow-up procedures. Diagnose before retrying. Never run the build.
 act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
 Ask status separately for each project. status, health, pitfalls and pack-commit take no args. procedures takes

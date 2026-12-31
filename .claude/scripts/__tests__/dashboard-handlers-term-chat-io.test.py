@@ -496,6 +496,40 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmd)
         self.assertIn('pick:r1', send_cmd)
 
+    def test_board_answer_answers_the_same_question_in_the_foremans_picker(self):
+        # Bug: a Board answer on a blocked card left the picker of the same question open in the Foreman's session.
+        # The other session's picker asks something else, and a Board user with no terminal grant sends no key.
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
+        _, jar = dh.login()
+        _, ana = dh.login(user='ana', password=PW2)
+        dh.ledgers()
+        rows = [{'id': f'ct-{n}', 'kind': 'foreman', 'agentState': 'waiting', 'chatSupported': True} for n in (1, 2)]
+
+        def fake_tmux(*args, stdin=None):
+            if args[0] == 'send-keys':
+                keys.append(args[2:])
+            if args[0] != 'display-message':
+                return _ok_tmux('')
+            asked = 'Which table?' if '=ct-1:' in args else 'Which branch?'
+            pobj = {'id': 'pick:blocked-c7', 'rev': 1, 'kind': 'pick', 'cli': 'foreman', 'title': 'Card', 'command': '',
+                    'body': asked, 'multiSelect': False, 'allowOther': True, 'choices': [
+                        {'id': '1', 'label': 'Try (Recommended)', 'description': ''}, {'id': '2', 'label': 'Stop', 'description': ''}]}
+            pane = self._pane_line(kind='foreman', command='python3', fm_dir='/tmp/fm', fm_cli='codex')
+            return _ok_tmux(f'{pane}waiting\tquestion\t100\t100\tpython3\t1\t{json.dumps(pobj)}\n')
+
+        for who, answer, want in ((jar, 'Try', [('%1', '-l', '--', '1'), ('%1', 'Enter')]),
+                                  (jar, 'Mine', [('%1', 'Tab'), ('%1', '-l', '--', 'Mine'), ('%1', 'Enter')]), (ana, 'Stop', [])):
+            keys = []
+            ds._term_chat_io._CHAT_IO_STATES.clear()
+            dh.write(dh.L, dh.dec('blocked-c7', dh.ASKED, 'Which table?'))
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
+                    mock.patch.object(ds, 'term_list_sessions', return_value=rows), \
+                    mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps('33049 1 33049 33049 Ss+ python3\n')):
+                r = dh.post('/answer', dh.ans('blocked-c7', answer), who)
+            self.assertEqual((r.status, keys), (200, want), (answer, r.text))
+            self.assertNotIn('could not be answered', r.text)
+            self.assertEqual(dh.last_row(dh.L)['answer'], answer)
+
     def test_chat_allows_launcher_bash_with_foreground_cli_and_refuses_ended(self):
         # Bug (#4640): research.sh keeps bash as pane_current_command for antigravity (agy) and opencode;
         # send, stop, and reply must succeed when the session's own CLI runs in the foreground group under

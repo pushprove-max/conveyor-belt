@@ -68,8 +68,10 @@ else
     esac
     ai=$((ai + 1))
   done
-  if [ -n "$NOTESARG$NOTESPATCH" ] && { [ -z "$NOTESARG" ] || [ -n "$FRESH" ]; }; then
-    echo "usage: conveyor.sh retry <issue | card id> --notes - [--patch <sha>]; --notes cannot be combined with --fresh or --land, and --patch requires --notes -; nothing changed" >&2
+  # --fresh drops the patch that --patch names, so only notes with no patch go with it (the Foreman's question's answer
+  # "start over with an instruction", foremanstep() in lib/foremanfirst.sh).
+  if [ -n "$NOTESPATCH" ] && { [ -z "$NOTESARG" ] || [ -n "$FRESH" ]; }; then
+    echo "usage: conveyor.sh retry <issue | card id> --notes - [--patch <sha>]; --notes cannot be combined with --land, --patch requires --notes -, and --patch cannot be combined with --fresh, which drops the patch; nothing changed" >&2
     exit 2
   fi
   [ -n "$argok" ] || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] [--notes - [--patch <sha>]] | retry <issue | card id> --land | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
@@ -88,6 +90,9 @@ if len(data) > cap:
 with open(sys.argv[1], "wb") as f:
     f.write(data)
 ' "$NOTESFILE" || exit 2
+    # A payload that is no JSON is refused where it is read (retrynotes_check(), lib/retrynotes.sh).
+    [ -z "$FRESH" ] || ! jq -e '(.patch? // "") != ""' "$NOTESFILE" >/dev/null 2>&1 \
+      || { echo "conveyor: the notes name a kept patch, which --fresh drops: leave patch out; nothing changed" >&2; exit 2; }
   fi
 fi
 # A card whose last blocked line's reason (after its "<step>: ") starts with ASKSOWNER or NEEDSOWNER (lib/records.sh):

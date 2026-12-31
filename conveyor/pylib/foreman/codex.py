@@ -28,7 +28,9 @@ _SCHEMA = _object(request={"anyOf": [
     _object(read=_object(root=_TEXT, path=_TEXT, offset=_INT, length=_INT)),
     _object(edit=_object(path=_TEXT, old=_TEXT, new=_TEXT)),
     _object(act=_object(project=_TEXT, verb=_TEXT, args=_array({"anyOf": [_TEXT, _INT, _FILE]}), rulingId=_OPTIONAL)),
-    _object(note=_object(card=_TEXT, ask=_BOOL, text=_TEXT)),
+    _object(note=_object(card=_TEXT, ask=_BOOL, answer=_BOOL, text=_TEXT, options={"anyOf": [{"type": "null"}, _object(
+        does=_TEXT, wrong=_TEXT, answers=_array(_object(label=_TEXT, does=_TEXT, step=_TEXT, instruction=_OPTIONAL,
+                                                        recommended=_BOOL)))]})),
     _object(ask=_object(header=_TEXT, question=_TEXT, options=_array(_object(label=_TEXT, description=_TEXT)),
                         multiple=_BOOL)),
     _object(reply=_object(text=_TEXT)),

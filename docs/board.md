@@ -2764,7 +2764,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
     price.
   - Any other block names its reason, then what Retry does: "Blocked because: ... Retry starts a new card, from the
     kept work if there is any."
-- **The Foreman has it.** When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
+- **The Foreman has it.** The Foreman gets each blocked card first, for 10 minutes. The card is in this group from its
+  block while a Foreman runs. When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
   [The Foreman](foreman.md)). The card then shows "Foreman has it" in place of Blocked, and the note and its age
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
   wait for you. A card that waits for your answer to the Foreman's picker

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> [<argument>...]
-| note <card> [--ask] <what you do> | off [session id] | start | rules | state | words | live | filing | filed
+| note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | state | words | live | filing | filed
 | procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
@@ -110,7 +110,7 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   that started new issues held before the filing began, filed then holds every open issue opened since (conveyor.sh
   control adopt since). The research lane (lanes/research.sh) runs these two as well, with CONVEYOR_LANE=research and
   its own folder as $FD, so an issue it files starts held too.
-note <card> [--ask] <what you do> (the Foreman, by Bash, when it takes a blocked card): note.sh, which says what it
+note <card> [--ask | --answer] <text> [--options <file>] (the Foreman, by Bash, on a blocked card): note.sh, which says what it
   keeps and what shows it. `ask <repo> note ...` names it in one line (conveyor.sh has no note command).
 ask <repo> <command> [<argument>...]: one engine command of that record of this Foreman's (common.mine), run where the
   record is (common_filing.ask: over ssh when the host file names a host); the standing kinds' rules name it
@@ -148,7 +148,7 @@ from . import (
 )
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--effort <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
+         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
