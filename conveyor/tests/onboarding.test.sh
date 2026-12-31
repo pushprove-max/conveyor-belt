@@ -270,7 +270,7 @@ t_setupexit2needs() {
   sp='--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>'
   # 1. Fresh checkout with no flags -> exit 2 naming project and lane flags verbatim, writing nothing.
   ob_run bash -c 'cd "$1" && bash "$2" setup' _ "$S" "$X"
-  [ "$RC" = 2 ] && [ "$OUT" = "conveyor: $S has no pack; setup needs: $fl; $rl; $sp; --owner <whose yes a visible change needs>; --product <a path prefix of product code> (one for each); --test <the command that runs a change's tests>;" ] \
+  [ "$RC" = 2 ] && [ "$OUT" = "conveyor: $S has no pack; setup needs: $fl; $rl; $sp; --product <a path prefix of product code> (one for each); --test <the command that runs a change's tests>;" ] \
     || fail "setup with no pack and no flags mismatch (rc=$RC): $OUT"
   # 2. Missing dependent --lint-files and --size-files -> exit 2 naming them verbatim.
   ob_run bash -c 'cd "$1" && bash "$2" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --lint true --size 500' _ "$S" "$X"
@@ -434,7 +434,7 @@ t_setupboardonlymode() {
   # 1. Fresh checkout with --board-only skips build-only prompts and still requires pack fields (no dummy pack values).
   ob_run env PATH="$b:$cleanpath" bash -c 'cd "$1" && bash "$2" setup --board-only --pin' _ "$S" "$X"
   [ "$RC" = 2 ] \
-    && grep -qF -- '--owner <' <<<"$OUT" \
+    && ! grep -qF -- '--owner <' <<<"$OUT" \
     && grep -qF -- '--product <' <<<"$OUT" \
     && grep -qF -- '--test <' <<<"$OUT" \
     && ! grep -qE -- '--(fast-lane|research-lane|spine|builder-route|reviewer-route) ' <<<"$OUT" \

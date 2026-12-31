@@ -217,16 +217,17 @@ t_helpproject() {
     || fail "help project output wrong: rc=$HP_RC err=$HP_ERR out=$HP_OUT"
   for project_line in \
     'usage: conveyor.sh project inspect <folder | address> --json' \
+    'usage: conveyor.sh project inspect --job <job id> --json' \
     'usage: conveyor.sh project options --json' \
     'usage: conveyor.sh project add <folder | address> --answers <file> [--token-stdin]' \
     'usage: conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--about <text>] [--public] [--token-stdin]' \
     'usage: conveyor.sh project status <job id> --json' \
-    'usage: conveyor.sh project retry <job id> [--token-stdin]'; do
+    'usage: conveyor.sh project retry <job id> [--answers <file>] [--token-stdin]'; do
     grep -qxF -- "$project_line" <<<"$HP_OUT" \
       || fail "help project missing usage line '$project_line': out=$HP_OUT"
   done
-  [ "$(grep -c '^usage: conveyor\.sh project ' <<<"$HP_OUT")" = 6 ] \
-    || fail "help project should print exactly 6 usage lines: out=$HP_OUT"
+  [ "$(grep -c '^usage: conveyor\.sh project ' <<<"$HP_OUT")" = 7 ] \
+    || fail "help project should print exactly 7 usage lines: out=$HP_OUT"
   project_out=$HP_OUT
   hp_run_src project --help
   [ "$HP_RC" = 0 ] && [ -z "$HP_ERR" ] && [ "$HP_OUT" = "$project_out" ] \

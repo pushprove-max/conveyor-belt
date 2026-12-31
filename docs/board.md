@@ -3223,8 +3223,11 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 4. **Project**: confirm the project name and answer the required setup questions. The Board fills in the answers it
    detects, such as the test command, the product paths and the lint command, and shows where it found them. If the
    project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`. You can also choose to give the
-   project's `CLAUDE.md` and `AGENTS.md` to each card. For a new project, enter the owner's name.
-   Open **Advanced** to change the defaults, including whether to make fast and research lanes.
+   project's `CLAUDE.md` and `AGENTS.md` to each card. Open **Advanced** to change the defaults, including the owner's name (`owner`) and whether to make fast
+   and research lanes. **Advanced** also asks where your API keys are kept. You need a key only to pay through an API
+   and not with your login. For each key, choose **No key** (the default), **From the settings** (the `env` of Claude
+   Code's settings file on the build machine) or **A key file**, and then enter the path of the file. When you name a
+   key, the page also asks which route each role uses with it. When setup finds a key by itself, the page does not ask for it. The page never asks for the key itself.
    You can use the test file patterns that setup finds. If you select **yes** for the Card Spine, enter the test file
    paths separated by commas.
 5. **Review**: check the summary of what the job will do. A banner states that nothing has changed yet (and for
@@ -3260,7 +3263,7 @@ The Board wizard has no control for a starting preset or skipping the pack commi
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
 adds a `preset` step) and `commitPack: false` (which skips the commit in `commit`).
 
-Action buttons in the wizard (**Next**, **Test connection**, **Set up project**, and **Try again** on a failed job)
+Action buttons in the wizard (**Next**, **Test connection**, **Set up project**, and **Try again** and **Set up again** on a failed job)
 show a spinner ring and **Checking**, **Testing**, **Starting**, or **Retrying** while a request runs. On success,
 the button turns green with **Checked**, **Tested**, or **Started** for 2.5 seconds. On failure, the wizard keeps your
 entered values and changes the button to **Try again** with the reason beside it. When the control leaves view, the
@@ -3271,7 +3274,11 @@ stay in place. Click **Try again** to resume from the first unfinished step with
 keeps the token you entered until the `credential` step is done, and you can change it before you retry. If another
 tab already saved the login, **Try again** uses the saved login, not the token in this tab, and a notice above the
 steps tells you so. If you reloaded the page, enter the token again.
-To change your answers after a failure, click **Add project** to start again. **Back** returns to the failed job.
+When the setup step fails, or the project's name is taken, **Change the answers** shows beside **Try again**. It opens
+the step **Project** with the answers of the job, also in another browser tab. Change them, then click **Set up again**:
+the same job goes on from the failed step. **Back** returns to the failed job. You can change the name of a new project
+only while its `check` step is not done. You cannot change an answer that setup already saved. To change other answers,
+click **Add project** to start again.
 
 When the job finishes (or when `doctor` fails), the finish page shows:
 

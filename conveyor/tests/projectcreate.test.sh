@@ -108,7 +108,8 @@ EOF
   options=$(PATH="$PA_BIN:$PATH" bash "$X" project options --json) || fail "could not read setup questions"
   rm -f "$ghlog"
   # Catch questions that need test settings or cannot create the advertised empty project.
-  jq -e '{setupArgs: [.questions[].flag as $flag | $flag,
+  # A row with ifKey counts only when the user names an API key.
+  jq -e '{setupArgs: [.questions[] | select(.ifKey == null) | .flag as $flag | $flag,
     (if $flag == "--owner" then "example"
      elif $flag == "--fast-lane" or $flag == "--research-lane" then "no"
      elif $flag == "--claude-key" or $flag == "--codex-key" then "none"

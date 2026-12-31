@@ -226,7 +226,7 @@ t_questionsmatch() {
   json_f=$(jq -c 'map(select(.required) | .flag)' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "fresh flags mismatch: json=$json_f need=$need_f"
   jq -e '
-    (map(select(.flag == "--owner"))[0] | .kind == "text" and .required == true and .safeDefault == false)
+    (map(select(.flag == "--owner"))[0] | .kind == "text" and .detected == "owner" and .required == false and .safeDefault == true)
     and (map(select(.flag == "--product"))[0] | .kind == "list" and .required == true and .safeDefault == false)
     and (map(select(.flag == "--test"))[0] | .kind == "text" and .required == true and .safeDefault == false)
     and (map(select(.flag == "--fast-lane"))[0] | .kind == "choice" and .choices == ["yes","no"] and .safeDefault == true)
@@ -237,18 +237,20 @@ t_questionsmatch() {
     && [ "$(cat "$XDG_CONFIG_HOME/conveyor/host.json")" = "$h0" ] && [ ! -s "$log" ] \
     || fail "setup --questions --json wrote state or called an AI CLI (log=$(cat "$log"))"
 
-  # 1b. Host file without claudeProxy and no Anthropic key: both setup and JSON ask --claude-key with no model call (E1).
+  # 1b. Host file without claudeProxy and no Anthropic key: setup does not ask for the key's place, and JSON shows it
+  # with its default and no model call (E1).
   jq 'del(.claudeProxy)' <<<"$h0" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "could not strip claudeProxy"
   local early=(--fast-lane no --research-lane no)
   sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup "${early[@]}"
-  [ "$RC" = 2 ] && [[ $ERR == *"--claude-key"* ]] || fail "missing claudeProxy setup did not ask --claude-key (rc=$RC): err=$ERR"
   need_f=$(sq_need_flags "$ERR")
+  [ "$RC" = 2 ] && [[ $need_f != *"--claude-key"* && $need_f != *"--owner"* ]] || fail "setup asked for an answer that has a default (rc=$RC): err=$ERR"
+  : > "$log" # setup checked Claude's own login
   sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup --questions --json "${early[@]}"
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "missing claudeProxy --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
   json_f=$(jq -c 'map(select(.required) | .flag | select(IN("--fast-lane","--research-lane") | not))' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "missing claudeProxy flags mismatch: json=$json_f need=$need_f"
-  jq -e 'map(select(.flag == "--claude-key"))[0] | .kind == "text" and .required == true and .safeDefault == false' \
+  jq -e 'map(select(.flag == "--claude-key"))[0] | .kind == "text" and .detected == "none" and .required == false and .safeDefault == true' \
     <<<"$OUT" >/dev/null || fail "--claude-key missing or wrong metadata in JSON: $OUT"
   [ ! -s "$log" ] || fail "missing claudeProxy --questions --json called an AI CLI: $(cat "$log")"
   printf '%s\n' "$h0" > "$XDG_CONFIG_HOME/conveyor/host.json"
@@ -460,6 +462,57 @@ s.handle_request()')
   [ "$RC" = 0 ] && jq -e '(map(select(.flag == "--builder-route"))[0].detected == "subscription") and (map(select(.flag == "--reviewer-route"))[0].detected == "subscription") and (all(["--fallback-route","--claude-proxy","--codex-proxy","--claude-key","--codex-key","--claude-proxy-key","--codex-proxy-key"][]; . as $f | all($json[]; .flag != $f)))' \
     --argjson json "$OUT" <<<"$OUT" >/dev/null || fail "subscription answers emitted extra route flags (rc=$RC): out=$OUT err=$ERR"
   [ ! -s "$log" ] || fail "nomodel route --questions --json called an AI CLI: $(cat "$log")"
+}
+
+# Bugs caught: setup exited 2 for the owner and the key's place, asked for a route when a proxy stood beside a working
+# login, called that proxy for nothing, wrote a route for a login that fails, and read None as the path of a key file.
+t_setupkeydefaults() {
+  local b=$T/$CASE/nocli okb=$T/$CASE/okcli log=$T/$CASE/cli.log host=$XDG_CONFIG_HOME/conveyor/host.json PXPORT PXPID
+  doctor_sample
+  sq_nocli "$b" "$log"
+  jq 'del(.claudeProxy)' "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not strip claudeProxy"
+  sq_okcli "$okb"
+  sq_proxy
+  sq_run env PATH="$okb:$b:$PATH" CONVEYOR_PROXY_PORTS="$PXPORT" bash "$X" setup --product src/ --test t --fast-lane no --research-lane no --spine no --survey no --pin
+  kill "$PXPID" 2>/dev/null || :; wait "$PXPID" 2>/dev/null || :
+  [ "$RC" = 0 ] && [[ $ERR == *"Claude: its own login works."* && $ERR != *"a local API proxy at http"* ]] \
+    && [[ $OUT == *"--owner: took the default, owner"* && $OUT == *"--claude-key: took the default, none"* ]] \
+    && [ "$(jq -r .owner.name "$S/.conveyor/project.json")" = owner ] && [ "$(jq -c .claudeProxy "$host")" = '{"kind":"subscription"}' ] \
+    || fail "setup with no key and owner answer (rc=$RC): out=$OUT err=$ERR host=$(cat "$host")"
+
+  # The pack is there now; the login fails, with no key and no proxy.
+  jq 'del(.claudeProxy)' "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not strip claudeProxy"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --fast-lane no --research-lane no --spine no --claude-key ' None '
+  [ "$RC" = 0 ] && [[ $ERR == *"no route Claude can take works now, so none is written"*"Claude: its own login fails"* ]] \
+    && jq -e '.claudeProxy == null' "$host" >/dev/null || fail "setup with a login that fails (rc=$RC): err=$ERR host=$(cat "$host")"
+
+  printf '{"env":{"ANTHROPIC_API_KEY":"sk-fake"}}\n' > "$T/$CASE/settings.json"
+  sq_run env PATH="$b:$PATH" CONVEYOR_CLAUDE_SETTINGS="$T/$CASE/settings.json" bash "$X" setup --questions --json --claude-key Settings
+  [ "$RC" = 0 ] && jq -e 'any(.[]; .flag == "--fallback-route") and all(.[]; .flag != "--claude-key")' <<<"$OUT" >/dev/null \
+    || fail "--claude-key Settings was not read as settings (rc=$RC): out=$OUT err=$ERR"
+  sq_run env PATH="$b:$PATH" bash "$X" setup --questions --json --claude-key none --claude-proxy-key Settings
+  [ "$RC" = 1 ] && [[ $ERR == *"/Settings"* ]] || fail "--claude-proxy-key Settings was not read as a path (rc=$RC): err=$ERR"
+}
+
+# Bugs caught: a machine on its own logins got no key question, and setup ignored a key named there; setup asked where the
+# key it had just found in the settings is; and the wizard got no route question for a key that the user names.
+t_setupkeyrows() {
+  local b=$T/$CASE/nocli log=$T/$CASE/cli.log set=$T/$CASE/settings.json host=$XDG_CONFIG_HOME/conveyor/host.json q
+  doctor_sample
+  sq_nocli "$b" "$log"
+  jq '.claudeProxy = {kind: "subscription"}' "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not set the login route"
+  q=(setup --questions --json --no-tests)
+  sq_run env PATH="$b:$PATH" CONVEYOR_PROJECT_INSPECT=1 bash "$X" "${q[@]}"
+  jq -e 'any(.[]; .flag == "--claude-key" and .detected == "none" and .safeDefault) and any(.[]; .flag == "--builder-route" and .ifKey == "claude")
+    and all(.[] | select(.flag | test("route|proxy")); has("ifKey"))' <<<"$OUT" >/dev/null || fail "wrong rows on a login route (rc=$RC): $OUT $ERR"
+  printf '{"env":{"ANTHROPIC_API_KEY":"sk-fake"}}\n' > "$set"
+  sq_run env PATH="$b:$PATH" CONVEYOR_CLAUDE_SETTINGS="$set" bash "$X" "${q[@]}" --claude-key settings
+  jq -e 'any(.[]; .flag == "--builder-route")' <<<"$OUT" >/dev/null || fail "setup ignored a key on a login route (rc=$RC): $OUT $ERR"
+  jq 'del(.claudeProxy)' "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not strip claudeProxy"
+  sq_run env PATH="$b:$PATH" CONVEYOR_CLAUDE_SETTINGS="$set" bash "$X" "${q[@]}"
+  jq -e 'any(.[]; .flag == "--builder-route" and (has("ifKey") | not)) and all(.[]; .flag != "--claude-key")' <<<"$OUT" >/dev/null \
+    || fail "wrong rows with the key in the settings (rc=$RC): $OUT $ERR"
+  [ ! -s "$log" ] || fail "the questions called an AI CLI: $(cat "$log")"
 }
 
 # Bug caught: setup offered .github/workflows protection without both push.ci and workflow files,

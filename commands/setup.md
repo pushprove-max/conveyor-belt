@@ -93,11 +93,10 @@ First install the requirements, then sign in, before step 1:
      list the user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
      and whether the rule Run the Test step is on, which setup does not change. After later, doctor in step 2 shows
      the line "No Card Spine is set: see tests spine" one time.
-   - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--lint-files`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
+   - When it exits 2 naming what setup needs (`--product`, `--test`, `--lint-files`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
      `--research-lane`, `--link`, `--lint-ready`, `--lint-shared`, `--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`,
      `--codex-proxy`, `--claude-key`, `--codex-key`, `--claude-proxy-key`, `--codex-proxy-key`), ask
-     the user for exactly those, and nothing else: whose yes a change customers or staff will
-     see needs; the path prefixes of product code and the command that runs a change's tests, each with the answers
+     the user for exactly those, and nothing else: the path prefixes of product code and the command that runs a change's tests, each with the answers
      that setup found offered first; the git pathspecs of the files the lint command reads; "Write these test-file patterns in the pack?" (yes / no), with the patterns and the count
      of tracked files that setup named; "Set the pack's test.fileCommand to the test command, so a card runs each of
      its test files alone through it?" (yes / no), with the runner that setup named; "Run the whole suite once under coverage to make the test map?" (yes / no), with
@@ -111,7 +110,7 @@ First install the requirements, then sign in, before step 1:
      named (fallback: the CLI's own login first, the second route when it fails / proxy: always the local proxy / api:
      always the provider's API with your own key / subscription: the CLI's own login only); "Which second route does
      a fallback take?" (proxy / api); "Which local proxy does Claude (or Codex) go through?" (each base URL that setup
-     named); "Where is your Anthropic (or OpenAI) API key kept?" (nowhere, I use no API key, when setup offers none /
+     named); "Where is your Anthropic (or OpenAI) API key kept?" (nowhere, I use no API key /
      in the env of Claude Code's settings file, as setup named it / in a key file); "Where is the key of Claude's (or Codex's)
      local proxy kept?" (in the env of Claude Code's settings file / in a key file). For a key file, ask the user for the key with
      AskUserQuestion (they type it as their own answer). Make the folder with
@@ -127,6 +126,10 @@ First install the requirements, then sign in, before step 1:
      `--claude-proxy` or `--codex-proxy` each the base URL chosen, and `--claude-key` or `--codex-key` each `none`,
      `settings` or the key file's path, `--claude-proxy-key` or `--codex-proxy-key` each `settings` or the key
      file's path, every value quoted for the shell.
+   - Setup takes a default for `--owner` (`owner`), `--claude-key` (`none`) and `--codex-key` (`none`), and prints
+     `took the default` with each one. Do not ask about them. Show these lines to the user, and say that they can
+     give another answer: run setup again with `--claude-key` or `--codex-key`, or change `owner.name` in
+     `.conveyor/project.json`. Setup asks where a key is kept only when it finds the key in this shell alone.
    - When it exits 1 naming a key file (a mode that lets others read it, no file there, or another key in the env of
      the settings file than the file's), or a key that is not in the settings file, show its message and ask the same question again.
    - When it ends 0 and says the project has no `.conveyor/test-machine.sh`, ask the user "Write a

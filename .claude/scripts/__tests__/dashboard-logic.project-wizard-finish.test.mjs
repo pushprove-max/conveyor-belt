@@ -354,6 +354,73 @@ test('inspectCommands, buildReviewedAnswer, buildStartPayload, and commandsNotRu
   assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done' }] }, tf).commandsNotRun, false);
 });
 
+// Bugs caught: None went to setup as the path of a key file, and A key file with no path went as no answer at all.
+test('a key answer is none, settings or a path, and a key file needs its path', () => {
+  const q = { flag: '--claude-key', kind: 'text', required: false, safeDefault: true };
+  const args = (v) => [...state.buildSetupArgs({ [q.flag]: v }, { questions: [q] })];
+  assert.deepEqual(args(' None '), [q.flag, 'none']);
+  assert.deepEqual(args('SETTINGS'), [q.flag, 'settings']);
+  assert.deepEqual(args('/Keys/None '), [q.flag, '/Keys/None '], 'the name of a file can end in a space');
+  assert.deepEqual(['None', ' settings', '/k', ''].map((v) => state.keyKind(v)), ['none', 'settings', 'file', 'file']);
+  const errors = new Map();
+  assert.equal(state.validateProject('demo', { [q.flag]: ' ' }, { questions: [q] }, errors), false);
+  assert.equal(errors.get(`q:${q.flag}`), 'Enter the path of the key file.');
+  assert.equal(state.validateProject('demo', { [q.flag]: 'none' }, { questions: [q] }, errors), true);
+});
+
+const keyRow = { flag: '--claude-key', kind: 'text', detected: 'none', required: false, safeDefault: true };
+const ownerRow = { flag: '--owner', kind: 'text', detected: 'owner', required: false, safeDefault: true };
+const routeRow = (flag) => ({ flag, kind: 'choice', detected: null, required: true, safeDefault: false, ifKey: 'claude' });
+
+// Bug caught: a default that the user did not touch went to setup as an answer, so setup did not say that it took it.
+test('setup gets no answer for a default that the user did not touch', () => {
+  const questions = [keyRow, ownerRow];
+  assert.deepEqual([...state.buildSetupArgs({ '--claude-key': 'none', '--owner': 'owner' }, { questions })], []);
+  assert.deepEqual([...state.buildSetupArgs({ '--claude-key': '/k', '--owner': 'Dana' }, { questions })], ['--claude-key', '/k', '--owner', 'Dana']);
+});
+
+// Bug caught: a valid key file made setup ask for a route, and the wizard had no field for it.
+test('the route questions of a CLI show once the user names its key', () => {
+  const questions = [keyRow, ...['--builder-route', '--fallback-route', '--claude-proxy'].map(routeRow)];
+  const shown = (answers) => state.questionsOf({ questions }, answers).map((q) => q.flag).slice(1);
+  assert.deepEqual(shown({ '--claude-key': 'None', '--builder-route': 'fallback' }), []);
+  assert.deepEqual(shown({ '--claude-key': '/k' }), ['--builder-route']);
+  assert.deepEqual(shown({ '--claude-key': '/k', '--builder-route': 'fallback' }), ['--builder-route', '--fallback-route']);
+  assert.deepEqual(shown({ '--claude-key': '/k', '--builder-route': 'proxy' }), ['--builder-route', '--claude-proxy']);
+});
+
+// Bugs caught: a retry dropped the answers that the step does not show; a route that setup asked for had no field; and a
+// route of a key file that is not there stayed after the user chose No key.
+test('Change the answers gives the answers of the job, and the fields that setup asked for', () => {
+  const questions = [keyRow, routeRow('--builder-route'), ownerRow];
+  const open = (answers, reason) => ({ flow: 'add', projectName: 'demo', ...state.jobAnswers({ questions, answers }, reason) });
+  const W = open({ '--claude-key': ['/gone'], '--builder-route': ['api'], '--owner': ['--team'], '--pin': [] }, 'conveyor: --claude-key: the key file /gone is not there');
+  assert.deepEqual({ ...W.qAnswers }, { '--claude-key': '/gone', '--builder-route': 'api', '--owner': '--team' });
+  W.qAnswers['--claude-key'] = 'none';
+  assert.deepEqual([...state.buildRetryAnswers(W).setupArgs], ['--owner', '--team', '--pin']);
+  const asked = open({}, 'setup needs: --builder-route <proxy, for builds, fixes and rebases, which run on claude>;');
+  assert.deepEqual(state.questionsOf(asked.inspectResult, asked.qAnswers).map((q) => q.flag), ['--claude-key', '--builder-route', '--owner']);
+});
+
+// Bugs caught: the button showed for a failure that no answer of the step Project can end, or was missing for the name of
+// a new project that the first check refuses.
+test('Change the answers is only for a failure that an answer of the step Project can end', () => {
+  const taken = "record name 'demo' is already taken in ~/.config/conveyor/host.json";
+  const can = (name, reason, kind = 'add', jobState = 'failed') => finish.canChangeAnswers({
+    kind, state: jobState, steps: [{ name: 'clone', state: 'done' }, { name, state: 'failed', reason }, { name: 'doctor', state: 'waiting' }],
+  });
+  assert.equal(can('setup', 'the key file /k is not there'), true);
+  assert.equal(can('setup', 'the key file /k is not there', 'create'), true);
+  assert.equal(can('check', taken), true);
+  assert.equal(can('check', taken, 'create'), true);
+  assert.equal(can('check', 'repository me/demo already exists on github.com; choose another --name', 'create'), true);
+  assert.equal(can('check', 'repository /data/repos/demo.git already exists', 'create'), true);
+  assert.equal(can('check', 'gh is not signed in'), false);
+  assert.equal(can('commit', 'push refused'), false);
+  assert.equal(can('setup', 'the Board runs commit e5ac78b, older than 39458ca: update Conveyor first'), false);
+  assert.equal(can('setup', 'x', 'add', 'running'), false);
+});
+
 // Bug caught: mirrored lastLine caused duplicate failure text, and non-compatibility refusals could show Update Conveyor.
 test('stepViewModel dedupes mirrored failure reasons and flags only compatibility refusals for Update Conveyor', () => {
   // The refusals as _pa_check_machine() (conveyor/lib/projectreview.sh) prints them.

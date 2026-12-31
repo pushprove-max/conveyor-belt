@@ -88,8 +88,9 @@ researchdefault() {
 # (autoallow(), lib/lean.sh). With no answer, nothing changes.
 # The questions "Which route does the builder use?" and "Which route does the reviewer use?" (docs/setup.md): asked
 # (exit 2, nothing written) on every run while the role's CLI has no route set in the host file and has a second
-# route: a local API proxy (findproxy()) or the provider's own API with a key (routeask()); before them, where that
-# key is kept (--claude-key, --codex-key), while none is found. Each route is checked with one real call first, and
+# route: a local API proxy (findproxy()) or the provider's own API with a key (routeask()). With no key found and no
+# --claude-key or --codex-key, setup takes none; with none, a CLI whose own login works takes subscription and is not
+# asked about. Each route is checked with one real call first, and
 # one that fails is named with why and not offered. --builder-route and --reviewer-route are each fallback (the CLI's
 # own login, and the second route when that login fails), proxy or api (always that route) or subscription (the CLI's
 # own login only). Once the project is in the host file, each such CLI's route is written there (routewrite()):
@@ -118,6 +119,13 @@ setup_trim() {
   _sa_v=${_sa_v#"${_sa_v%%[![:space:]]*}"}
   _sa_v=${_sa_v%"${_sa_v##*[![:space:]]}"}
   printf '%s' "$_sa_v"
+}
+# The answer to where a key is kept: the words none and settings in any letter case and with spaces around them, else the
+# path of a key file, as it is.
+setup_key_answer() { # <answer>
+  local v
+  v=$(setup_trim "$1")
+  case ${v,,} in none|settings) printf '%s' "${v,,}" ;; *) printf '%s' "$1" ;; esac
 }
 setup_ask_text() { # <var> <prompt> [required] [default]
   local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_def=${4:-} _sa_ans
@@ -230,7 +238,7 @@ setup() { # as SETUP_USAGE
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() rfa='' rfs='' rfx='' lra='' lsa='' lwa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_lwo_ok=''
-  local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
+  local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=() _sq_route_if=(); local clis=() took=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
   # no project question.
@@ -243,7 +251,8 @@ setup() { # as SETUP_USAGE
     [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts)" || :
     return 0
   fi
-  # Bare `conveyor setup` on an interactive terminal prompts for unanswered values and skips live route checks.
+  # Bare `conveyor setup` on an interactive terminal prompts for unanswered values. It sets the route of a CLI
+  # whose own login works, and skips the route checks of a CLI with an API key.
   # Any argument or non-TTY stream keeps scripted behavior and exact exit codes (including exit 2).
   [ $# = 0 ] && [ -t 0 ] && [ -t 1 ] && interactive=1
   while [ $# -gt 0 ]; do
@@ -283,8 +292,8 @@ setup() { # as SETUP_USAGE
       --builder-route) br=${2-}; [[ $br =~ ^(subscription|fallback|proxy|api)$ ]] || { set -- x; break; } ;;
       --reviewer-route) rr=${2-}; [[ $rr =~ ^(subscription|fallback|proxy|api)$ ]] || { set -- x; break; } ;;
       --fallback-route) fr=${2-}; [[ $fr == proxy || $fr == api ]] || { set -- x; break; } ;;
-      --claude-key) keyarg[claude]=${2-}; [ -n "${keyarg[claude]}" ] || { set -- x; break; } ;;
-      --codex-key) keyarg[codex]=${2-}; [ -n "${keyarg[codex]}" ] || { set -- x; break; } ;;
+      --claude-key) keyarg[claude]=$(setup_key_answer "${2-}"); [ -n "${keyarg[claude]}" ] || { set -- x; break; } ;;
+      --codex-key) keyarg[codex]=$(setup_key_answer "${2-}"); [ -n "${keyarg[codex]}" ] || { set -- x; break; } ;;
       --claude-proxy) pxarg[claude]=${2-}; [ -n "${pxarg[claude]}" ] || { set -- x; break; } ;;
       --codex-proxy) pxarg[codex]=${2-}; [ -n "${pxarg[codex]}" ] || { set -- x; break; } ;;
       --claude-proxy-key) pkarg[claude]=${2-}; [ -n "${pkarg[claude]}" ] || { set -- x; break; } ;;
@@ -341,7 +350,7 @@ setup() { # as SETUP_USAGE
       setup_q_run interactive project || return 1
     fi
     setup_q_run interactive early || return 1
-    echo "conveyor: skipping live route checks in interactive setup (no model calls)"
+    routeask interactive || return
     setup_q_run interactive late || return 1
   else
     setup_q_run need early || return 1
@@ -368,6 +377,7 @@ setup() { # as SETUP_USAGE
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
     p='' f=''
   fi
+  for x in "${took[@]}"; do echo "conveyor: ${x%%: *}: took the default, ${x#*: }"; done
   # Before any write: each card stops on a rules file it cannot read.
   if [ "$rfa" = yes ] && [ -n "$rfx" ]; then
     echo "conveyor: --rule-files yes cannot be done: $rfx; correct that, or run setup again with --rule-files no" >&2; return 2
@@ -1864,12 +1874,19 @@ keyfileask() { # <variable> <key file> <option>
 # pack's seat, or with no pack yet the first model in force for the role. Each of those CLIs, Claude or Codex, with no route set
 # (Claude: no claudeProxy in the host file or the pack; Codex: installed, no codexProxy in the host file) is checked:
 # first where its provider's API key is kept (ak, the key; akf, where: settings, a key file's path or none, as
-# --claude-key or --codex-key answers it, empty while a key is found and not answered). With no key found and no
-# answer, that question is asked and no route is checked yet. Then each route it can take, each with one real call:
+# --claude-key or --codex-key answers it, empty while a key is found in this shell alone and not answered). With no key
+# found and no answer, the question's default is taken (setup_q_take()); with nomodel the question is shown and no route
+# is checked. A CLI set to its own login only is checked again when the user names a key; for a new project with no key
+# found, its key question is shown and its default taken, and no route is checked. A new project shows and takes these for
+# the other CLIs too, and setup says when it does not use a key that the user names. With interactive, no route is asked:
+# a CLI with an API key is left out, and a role with more than its CLI's own login to choose from is named.
+# Then each route it can take, each with one real call:
 # its own login (routecall()), in lg; each local API proxy found (findproxy()), through the CLI with the key of its
-# proxy variable, the ones that work in pxok; the provider's own API with the key (apicheck()), in as. Each check, a
+# proxy variable, the ones that work in pxok (not looked for when the login works, the key is none and no second route is
+# named); the provider's own API with the key (apicheck()), in as. Each check, a
 # failing one with why, is printed, and named in the CLI's text (desc). Each role is offered the routes of its own CLI that work
-# (off); its route is asked when that is more than the CLI's own login, and an answer naming a route not offered is
+# (off); its route is asked when that is more than the CLI's own login, but not when that login works and the key is
+# none (the role takes subscription), and an answer naming a route not offered is
 # refused (exit 2). Records each unanswered question for setup_q_run(): the roles' routes; --fallback-route, when a role takes
 # the fallback and its CLI has both a proxy and the API; --claude-proxy or --codex-proxy, when more than one proxy
 # works for the CLI a role goes through; --claude-key or --codex-key, where the key of a CLI going to its API is kept;
@@ -1899,14 +1916,20 @@ proxykeyread() { # <claude|codex>
 }
 # Records static route questions for setup --questions --json without running routecall, findproxy or apicheck.
 # Uses empty need values so setup_q_eval() keeps the table's static prompts and choices.
+# A row that counts only once the user names a key (ifk) has its CLI in _sq_route_if.
 routeask_nomodel() {
   local c r u a o has_empty need_fb need_proxy need_api
+  route_row() { # <flag>
+    if [ -z "${ifk[$c]:-}" ]; then _sq_route_if[$1]=''
+    elif [[ -z "${_sq_route_need[$1]+x}" ]]; then _sq_route_if[$1]=$c; fi
+    route_need_add "$1" ""
+  }
   for c in "${cs[@]}"; do
     proxykeyread "$c" || return 1
     a='' o='' has_empty='' need_fb='' need_proxy='' need_api=''
     for r in builder reviewer; do
       [ "${rcli[$r]}" = "$c" ] || continue
-      route_need_add "--$r-route" ""
+      route_row "--$r-route"
       u=$([ "$r" = builder ] && echo "$br" || echo "$rr")
       if [ -z "$u" ]; then has_empty=1
       elif [ "$u" = fallback ]; then o=1
@@ -1924,15 +1947,16 @@ routeask_nomodel() {
       elif [ -n "${ak[$c]}" ] && [ "$fr" = proxy ]; then need_proxy=1
       else need_proxy=1; [ -z "${ak[$c]}" ] || need_api=1; fi
     fi
-    [ -z "$need_fb" ] || route_need_add "--fallback-route" ""
-    [ -z "$need_proxy" ] || route_need_add "--$c-proxy" ""
-    [ -z "$need_api" ] || [ -n "${akf[$c]}" ] || route_need_add "--$c-key" ""
-    [ -z "$need_proxy" ] || [ -n "${pkf[$c]}" ] || [ -z "${pk[$c]}" ] || route_need_add "--$c-proxy-key" ""
+    [ -z "$need_fb" ] || route_row "--fallback-route"
+    [ -z "$need_proxy" ] || route_row "--$c-proxy"
+    [ -z "$need_api" ] || [ -n "${akf[$c]}" ] || route_row "--$c-key"
+    [ -z "$need_proxy" ] || [ -n "${pkf[$c]}" ] || [ -z "${pk[$c]}" ] || route_row "--$c-proxy-key"
   done
 }
-routeask() { # [nomodel]
-  local c a r o t u k s cs=() asked='' installed='' nomodel=${1:-}
-  local -A off=() pxok=() desc=()
+routeask() { # [nomodel|interactive]
+  local c a r o t u k s x cs=() asked='' installed='' nomodel='' inter='' now fb look
+  local -A off=() pxok=() desc=() ifk=() open=()
+  case ${1:-} in nomodel) nomodel=1 ;; interactive) inter=1 ;; esac
   # First setup needs the installed CLIs in seat order before any model probe.
   if [ ! -e "$PACK" ]; then installed=$(hostclis) || return 1; fi
   for r in builder reviewer; do
@@ -1944,12 +1968,46 @@ routeask() { # [nomodel]
     fi
   done
   for c in claude codex; do
-    [ "${rcli[builder]}" = $c ] || [ "${rcli[reviewer]}" = $c ] || continue
-    if [ $c = claude ]; then ! jq -e '.claudeProxy | objects' "$HOST" >/dev/null 2>&1 && [ -z "$(claudeproxy)" ] || continue
-    else command -v codex >/dev/null && ! jq -e '.codexProxy | objects' "$HOST" >/dev/null 2>&1 || continue; fi
     k=${APIKEY[$c]}; a=${keyarg[$c]:-}
-    if [ -z "$a" ]; then routekey "{\"keyEnv\": \"$k\"}"; akf[$c]=''
-      [ -n "$KEY_V" ] || { asked=1; route_need_add "--$c-key" "--$c-key <none, settings or the path of a key file that only you can read (mode 600): where your ${APINAME[$c]} API key is kept, for a route through the ${APINAME[$c]} API (none: you use no API key; settings: the $k in the env of $CLAUDE_SETTINGS); now $KEY_FROM, and none is in this shell>"; continue; }
+    # The route set now. One through a proxy or the API stays. The CLI's own login only stays too, until the user names a
+    # key; a new project still shows where its key is kept.
+    now=$(jq -ce --arg n "${c}Proxy" '.[$n] | objects' "$HOST" 2>/dev/null) || { now=''; [ $c = codex ] || now=$(claudeproxy); }
+    # Why setup sets no route for this CLI, whatever its key.
+    u=''
+    if [ "${rcli[builder]}" != $c ] && [ "${rcli[reviewer]}" != $c ]; then u="neither the builder nor the reviewer runs on $c"
+    elif [ $c = codex ] && ! command -v codex >/dev/null; then u="codex is not installed"
+    elif [ -n "$now" ] && [[ $now != *'"kind":"subscription"'* ]]; then u="$c has a route already, which stays"; fi
+    if [ -n "$u" ]; then
+      if [ -n "$a" ]; then [ "$a" = none ] || [ -n "$nomodel" ] || echo "conveyor: --$c-key is not used: $u" >&2
+      # A new project shows both key questions on each machine, but for a key that setup finds. A route to the API has one.
+      elif [ ! -e "$PACK" ] && [[ $now != *'"kind":"api"'* ]]; then
+        routekey "{\"keyEnv\": \"$k\"}" service; [ -n "$KEY_V" ] || routekey "{\"keyEnv\": \"$k\"}"
+        if [ -n "$KEY_V" ]; then :
+        elif [ -n "$nomodel" ]; then route_need_add "--$c-key" ""
+        else a=$(setup_q_default "--$c-key") && setup_q_take "--$c-key" "$a" || return 1; fi
+      fi
+      continue
+    fi
+    if [ -n "$now" ] && { [ "$a" = none ] || { [ -z "$a" ] && [ -e "$PACK" ]; }; }; then continue; fi
+    if [ -z "$a" ]; then
+      # A key in the settings, else one in this shell alone, which the service cannot read there.
+      routekey "{\"keyEnv\": \"$k\"}" service; akf[$c]=${KEY_V:+settings}
+      [ -n "$KEY_V" ] || routekey "{\"keyEnv\": \"$k\"}"
+      if [ -n "$KEY_V" ]; then
+        [ -z "$inter" ] || echo "conveyor: skipping live route checks in interactive setup (no model calls): setup found $k, so to set the route of $c, run setup again with --builder-route or --reviewer-route"
+        [ -z "$now$inter" ] || continue
+      elif [ -n "$nomodel" ]; then
+        route_need_add "--$c-key" ""
+        [ -n "$now" ] || asked=1
+        # The Board shows the further questions as soon as the user names a key.
+        [ "${CONVEYOR_PROJECT_INSPECT:-}" != 1 ] || { ifk[$c]=1; ak[$c]=named; akf[$c]=named; cs+=("$c"); }
+        continue
+      else
+        a=$(setup_q_default "--$c-key") && setup_q_take "--$c-key" "$a" || return 1
+        [ -z "$now" ] || continue
+      fi
+    fi
+    if [ -z "$a" ]; then : # the key that setup found
     elif [ "$a" = none ]; then KEY_V=''; akf[$c]=none
     elif [ "$a" = settings ]; then routekey "{\"keyEnv\": \"$k\"}" service
       [ -n "$KEY_V" ] || { echo "conveyor: --$c-key settings: $KEY_FROM; add it there, or answer the path of a key file" >&2; return 1; }
@@ -1960,20 +2018,35 @@ routeask() { # [nomodel]
     fi
     ak[$c]=$KEY_V; cs+=("$c")
   done
-  # A key question unanswered: stop before probing or listing further route questions.
-  [ -z "$asked" ] || return 0
+  # A key question to show (nomodel): leave out the further route questions.
+  [ -z "$asked" ] || [ "${CONVEYOR_PROJECT_INSPECT:-}" = 1 ] || return 0
   # In nomodel mode (setup --questions --json), record static route questions without routecall/findproxy/apicheck.
   if [ -n "$nomodel" ]; then routeask_nomodel; return; fi
+  # --fallback-route belongs to the role that takes the fallback; with none, it names a second route for each role with no answer.
+  fb=$fr; [ "$br" != fallback ] && [ "$rr" != fallback ] || fb=''
   for c in "${cs[@]}"; do
     t=$([ $c = claude ] && echo Claude || echo Codex)
     lg[$c]=$(routecall $c ""); s="$t: its own login ${lg[$c]}"; pxok[$c]=''
     k=${PROXYKEY[$c]}
     proxykeyread "$c" || return 1
+    # A call through a proxy can cost money: none while the login works, the user has no API key and named no second route.
+    look=1
+    if [ "${lg[$c]}" = works ] && [ "${akf[$c]}" = none ]; then
+      look=''
+      for r in builder reviewer; do
+        [ "${rcli[$r]}" = "$c" ] || continue
+        case $([ $r = builder ] && echo "$br" || echo "$rr") in
+          subscription) ;;
+          '') look+=$fb${pxarg[$c]:-}${pkarg[$c]:-} ;;
+          *) look+=1 ;;
+        esac
+      done
+    fi
     while IFS= read -r u; do
       [ -n "$u" ] || continue
       o=$(routecall $c "" "$(jq -cn --arg b "$u" --arg k "$k" '{kind: "proxy", baseUrl: $b, keyEnv: $k}')" "${pk[$c]}")
       s+=", a local API proxy at $u $o"; [ "$o" != works ] || pxok[$c]+="$u "
-    done < <(findproxy "$([ $c = claude ] && echo messages || echo responses)")
+    done < <([ -z "$look" ] || findproxy "$([ $c = claude ] && echo messages || echo responses)")
     as[$c]=''
     [ -z "${ak[$c]}" ] || { as[$c]=$(apicheck "$([ $c = claude ] && echo anthropic || echo openai)" "$([ $c = claude ] && echo "$ANTHROPIC_API" || echo "$OPENAI_API")" "${ak[$c]}")
       s+=", the ${APINAME[$c]} API with the key in ${APIKEY[$c]} ${as[$c]}"; }
@@ -1989,12 +2062,22 @@ routeask() { # [nomodel]
   for r in builder reviewer; do
     c=${rcli[$r]}; [ -n "$c" ] && [[ -v off[$c] ]] && [ -n "${off[$c]}" ] || continue
     u=$([ $r = builder ] && echo "$br" || echo "$rr")
-    # The CLI's own login is its only route: nothing to ask.
-    [ -n "$u" ] || [ "${off[$c]}" != subscription ] || { u=subscription; if [ $r = builder ]; then br=$u; else rr=$u; fi; }
-    if [ -z "$u" ]; then asked=1; route_need_add "--$r-route" "--$r-route <${off[$c]}, for $([ $r = builder ] && echo "builds, fixes and rebases" || echo reviews), which run on $c: ${desc[$c]}>" "$(jq -cn --arg s "${off[$c]}" '$s | split(", ")')"
+    # Nothing to ask while the CLI's own login is its only route, or it works and the user has no API key and named no
+    # second route.
+    if [ -z "$u" ] && [ "${lg[$c]}" = works ] \
+      && { [ "${off[$c]}" = subscription ] || { [ "${akf[$c]}" = none ] && [ -z "$fb${pxarg[$c]:-}${pkarg[$c]:-}" ]; }; }; then
+      u=subscription; if [ $r = builder ]; then br=$u; else rr=$u; fi
+    fi
+    if [ -z "$u" ] && [ -n "$inter" ]; then open[$c]=1
+      echo "conveyor: the $r's route on $c is not set; to set it, run setup again with --$r-route (${off[$c]}): ${desc[$c]}"
+    elif [ -z "$u" ]; then asked=1; route_need_add "--$r-route" "--$r-route <${off[$c]}, for $([ $r = builder ] && echo "builds, fixes and rebases" || echo reviews), which run on $c: ${desc[$c]}>" "$(jq -cn --arg s "${off[$c]}" '$s | split(", ")')"
     elif [[ ", ${off[$c]}, " != *", $u, "* ]]; then echo "conveyor: --$r-route $u is not offered for the $r, which runs on $c (the routes offered: ${off[$c]}): ${desc[$c]}" >&2; return 2; fi
   done
   [ -z "$asked" ] || return 0
+  [ -z "$fr" ] || [ "$br" = fallback ] || [ "$rr" = fallback ] \
+    || echo "conveyor: --fallback-route $fr is not used: neither the builder nor the reviewer takes the fallback" >&2
+  s=("${clis[@]}") clis=()
+  for c in "${s[@]}"; do [ -n "${open[$c]:-}" ] || clis+=("$c"); done
   for c in "${clis[@]}"; do
     # The second routes this CLI can take, those its roles name, and whether one of them takes the fallback.
     u=''; [ -z "${pxok[$c]}" ] || u+=' proxy'; [ "${as[$c]}" != works ] || u+=' api'
@@ -2006,22 +2089,45 @@ routeask() { # [nomodel]
     done
     if [ "$a" = " proxy api" ] || [ "$a" = " api proxy" ]; then
       echo "conveyor: each CLI takes one second route: the builder and the reviewer cannot take the proxy and the API both on $c; answer the same of the two" >&2; return 2
-    elif [ -n "$a" ]; then kd[$c]=${a# }
+    elif [ -n "$a" ]; then
+      kd[$c]=${a# }
+      # The one role takes the fallback, so the other named this route: both roles run on this CLI, and no other CLI can
+      # take the answer.
+      if [ -n "$o" ] && [ -n "$fr" ] && [ "$fr" != "${kd[$c]}" ]; then
+        r=$([ "$br" = fallback ] && echo reviewer || echo builder)
+        echo "conveyor: each CLI takes one second route: --fallback-route $fr does not go with --$r-route ${kd[$c]}, both on $c; answer the same of the two" >&2; return 2
+      fi
     elif [ -n "$o" ]; then
       if [ "$u" = ' proxy api' ]; then
         [ -n "$fr" ] && kd[$c]=$fr || route_need_add "--fallback-route" "--fallback-route <proxy or api: the second route a role that takes the fallback goes to when its login fails, for $c: ${desc[$c]}>"
-      else kd[$c]=${u# }; fi
+      else
+        kd[$c]=${u# }
+        if [ -n "$fr" ] && [ "$fr" != "${kd[$c]}" ]; then
+          # One answer for both CLIs: it is good when the other CLI's fallback can take it.
+          o=''
+          for r in builder reviewer; do
+            k=$([ $r = builder ] && echo "$br" || echo "$rr"); x=${rcli[$r]}
+            [ "$k" = fallback ] && [ "$x" != $c ] && [ -n "$x" ] || continue
+            if [ "$fr" = proxy ]; then o+=${pxok[$x]:-}; elif [ "${as[$x]:-}" = works ]; then o+=1; fi
+          done
+          if [ -z "$o" ] || [ -n "${pxarg[$c]:-}" ]; then
+            echo "conveyor: --fallback-route $fr is not offered for $c (the second route that works: ${kd[$c]}): ${desc[$c]}" >&2; return 2
+          fi
+          echo "conveyor: --fallback-route $fr does not work for $c, so its second route is ${kd[$c]}" >&2
+        fi
+      fi
     else kd[$c]=''; fi
     # Which proxy, when more than one works.
     if [ "${kd[$c]:-}" = proxy ]; then
       read -ra s <<<"${pxok[$c]}"
-      if [ ${#s[@]} = 1 ]; then pxu[$c]=${s[0]}
+      if [ -z "${pxarg[$c]:-}" ] && [ ${#s[@]} = 1 ]; then pxu[$c]=${s[0]}
       elif [ -z "${pxarg[$c]:-}" ]; then route_need_add "--$c-proxy" "--$c-proxy <$(printf '%s or ' "${s[@]}" | sed 's/ or $//'): the local API proxy $c goes through: ${desc[$c]}>"
       elif [[ " ${pxok[$c]}" == *" ${pxarg[$c]} "* ]]; then pxu[$c]=${pxarg[$c]}
       else echo "conveyor: --$c-proxy ${pxarg[$c]} is not a local API proxy that works for $c (those that do: ${pxok[$c]% })" >&2; return 2; fi
+    elif [ -n "${pxarg[$c]:-}" ]; then echo "conveyor: --$c-proxy is not used: no route of $c goes through a proxy" >&2
     fi
     [ "${kd[$c]:-}" != api ] || [ -n "${akf[$c]}" ] \
-      || route_need_add "--$c-key" "--$c-key <settings, the ${APIKEY[$c]} in the env of $CLAUDE_SETTINGS ($( [ -n "$(jq -r --arg k "${APIKEY[$c]}" '.env[$k] // empty' "$CLAUDE_SETTINGS" 2>/dev/null)" ] && echo "it is there" || echo "it is not there now")), or the path of a key file that only you can read (mode 600): where the ${APINAME[$c]} API key is kept, so the service's sessions can read it>"
+      || route_need_add "--$c-key" "--$c-key <settings, the ${APIKEY[$c]} in the env of $CLAUDE_SETTINGS (it is not there now), or the path of a key file that only you can read (mode 600): where the ${APINAME[$c]} API key is kept, so the service's sessions can read it>"
     [ "${kd[$c]:-}" != proxy ] || [ -n "${pkf[$c]}" ] || [ -z "${pk[$c]}" ] \
       || route_need_add "--$c-proxy-key" "--$c-proxy-key <settings, the ${PROXYKEY[$c]} in the env of $CLAUDE_SETTINGS, or the path of a key file that only you can read (mode 600): where the local API proxy's key is kept, so the service's sessions can read it; now it is only in this shell>"
   done

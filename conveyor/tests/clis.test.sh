@@ -284,8 +284,9 @@ t_clisfirstseat() {
   [ "$(cat "$STUB/eng.out")" = 'claude claude codex gpt-a' ] || fail "first setup chose the wrong reviewer: $(cat "$STUB/eng.out")"
 }
 firstseat() {
-  local PACK=$STUB/missing HOST=$STUB/routes
-  local -A rcli=()
+  # The locals of setup() that routeask() reads: no answer is given.
+  local PACK=$STUB/missing HOST=$STUB/routes br='' rr='' fr=''
+  local -A rcli=() keyarg=()
   . "$HERE/lib/setup.sh"
   echo '{"claudeProxy":{},"codexProxy":{}}' > "$HOST"
   # First setup skipped route questions when Claude had not yet listed its models.

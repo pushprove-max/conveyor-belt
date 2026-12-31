@@ -113,3 +113,55 @@ t_detecttty() {
       and .lint.commands == [{files: ["*.rs"], run: "true"}]' "$S/.conveyor/project.json" >/dev/null \
     || fail "the terminal's answers did not reach the pack (rc=$RC): $(cat "$S/.conveyor/project.json") $OUT $ERR"
 }
+
+# Bugs caught: a machine with only Claude showed one key question and not both; setup used a second route or a proxy that
+# the user did not choose, also when one role names the API and the other takes the fallback; and it dropped a key, a
+# second route or a proxy that it cannot use with no word.
+t_setupsecondroute() {
+  local okb=$T/$CASE/okcli key=$T/$CASE/api.key host=$XDG_CONFIG_HOME/conveyor/host.json PXPORT PXPID d p=() a=(--fast-lane no --research-lane no --claude-key none --reviewer-route subscription)
+  doctor_sample
+  sq_okcli "$okb"
+  mapfile -d : -t p < <(printf '%s' "$PATH")
+  for d in "${!p[@]}"; do [ ! -x "${p[$d]}/codex" ] || unset 'p[d]'; done
+  d=$okb:$(IFS=:; printf '%s' "${p[*]}")
+  jq 'del(.claudeProxy, .codexProxy)' "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not strip the routes"
+  sq_run env PATH="$d" CONVEYOR_PROJECT_INSPECT=1 bash "$X" setup --questions --json --no-tests
+  jq -e '[.[] | select(.flag | IN("--owner", "--claude-key", "--codex-key")) | select(.safeDefault) | .detected] | sort == ["none", "none", "owner"]' \
+    <<<"$OUT" >/dev/null || fail "wrong default rows with only Claude (rc=$RC): $OUT $ERR"
+
+  sq_proxy
+  sq_run env PATH="$d" CONVEYOR_PROXY_PORTS="$PXPORT" bash "$X" setup --no-tests "${a[@]}" --builder-route fallback --fallback-route api --codex-key /gone
+  [ "$RC" = 2 ] && [[ $ERR == *"--codex-key is not used: neither the builder nor the reviewer runs on codex"* \
+    && $ERR == *"--fallback-route api is not offered for claude (the second route that works: proxy)"* ]] || fail "setup took another second route (rc=$RC): $OUT $ERR"
+  sq_run env PATH="$d" CONVEYOR_PROXY_PORTS="$PXPORT" bash "$X" setup --no-tests "${a[@]}" --builder-route proxy --claude-proxy http://127.0.0.1:1
+  [ "$RC" = 2 ] && [[ $ERR == *"--claude-proxy http://127.0.0.1:1 is not a local API proxy that works for claude"* ]] || fail "setup took another proxy (rc=$RC): $OUT $ERR"
+
+  # Both roles on Claude, with the login, the proxy and the API all working: one role names the API, the fallback the proxy.
+  printf 'sk-fake\n' > "$key" && chmod 600 "$key" || fail "could not write the key file"
+  a=(--fast-lane no --research-lane no --claude-key "$key" --fallback-route proxy --claude-proxy "http://127.0.0.1:$PXPORT")
+  sq_run env PATH="$d" CONVEYOR_PROXY_PORTS="$PXPORT" CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$PXPORT" \
+    bash "$X" setup --no-tests "${a[@]}" --builder-route fallback --reviewer-route api
+  [ "$RC" = 2 ] && [[ $ERR == *"--fallback-route proxy does not go with --reviewer-route api, both on claude"* ]] \
+    || fail "setup dropped the fallback for the reviewer's API (rc=$RC): $OUT $ERR"
+  jq -e '.claudeProxy == null' "$host" >/dev/null || fail "a refused answer set a route: $(cat "$host")"
+  # With no role on the fallback, setup says that it uses neither answer.
+  sq_run env PATH="$d" CONVEYOR_PROXY_PORTS="$PXPORT" CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$PXPORT" \
+    bash "$X" setup --no-tests "${a[@]}" --builder-route api --reviewer-route api
+  kill "$PXPID" 2>/dev/null || :; wait "$PXPID" 2>/dev/null || :
+  [[ $ERR == *"--fallback-route proxy is not used: neither the builder nor the reviewer takes the fallback"* \
+    && $ERR == *"--claude-proxy is not used: no route of claude goes through a proxy"* ]] \
+    && jq -e '.claudeProxy.kind == "api"' "$host" >/dev/null || fail "setup dropped an answer with no word (rc=$RC): $OUT $ERR $(cat "$host")"
+}
+
+# Bug caught: setup at the terminal printed no key default and left a CLI whose login works with no route.
+t_setupttylogin() {
+  local b=$T/$CASE/nocli okb=$T/$CASE/okcli host=$XDG_CONFIG_HOME/conveyor/host.json
+  doctor_sample
+  sq_nocli "$b" "$T/$CASE/cli.log"
+  sq_okcli "$okb"
+  jq 'del(.claudeProxy)' "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not strip claudeProxy"
+  sq_run pty_run "$S" pty '[["Owner name",""],["No tests yet","yes"],["Lint command","no"],["Make a fast lane","no"],["Make a research lane","no"],["to each card?",""]]' \
+    env PATH="$okb:$b:$PATH" CONVEYOR_PROXY_PORTS=1 bash "$X" setup
+  [[ $OUT == *"--claude-key: took the default, none"* ]] && [ "$(jq -c .claudeProxy "$host")" = '{"kind":"subscription"}' ] \
+    || fail "setup at the terminal set no login route (rc=$RC): $OUT $ERR host=$(cat "$host")"
+}
