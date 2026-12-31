@@ -34,7 +34,8 @@ cardrulesout() { # <rules>
   packget test.command tc || { echo "the project pack $PACK could not be read"; return 1; }
   if [ -z "$tc" ]; then
     r+=$'\n\n''The project has no tests yet. A change that adds product code must add at least one test with the usual test tool
-of its language. Set test.command and productPaths in .conveyor/project.json. Conveyor runs the test files of pytest,
+of its language. Set test.command and productPaths in .conveyor/project.json, and test.full to the command that runs
+each test of the project. Conveyor runs the test files of pytest,
 go test, cargo test (unit tests inside src/ too), node --test, Bun, Vitest, Jest, Mocha, RSpec, Gradle, Maven, dotnet,
 swift, PHPUnit, mix, CTest, Dart and Flutter itself. For any other test tool, also set test.fileCommand to a command
 that runs one test file. Set tests.patterns there too if the default patterns miss the test files. Changes

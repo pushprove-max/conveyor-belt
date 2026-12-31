@@ -414,7 +414,7 @@ t_projectcreategithublegacypush() {
 t_projectcreateskeleton() {
   # shellcheck disable=SC2034 # set by helpers/projectadd.sh and helpers/projectcreate.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PC_DST PC_CTL PC_ISSUES
-  local PATH=$PATH control pack why='claude is not installed on this host (not on PATH)'
+  local PATH=$PATH control pack group why='claude is not installed on this host (not on PATH)'
   pc_local_ready
   PATH=$(without claude) || fail "without claude gave no PATH"
   pack=$PC_DST/.conveyor/project.json
@@ -457,6 +457,19 @@ t_projectcreateskeleton() {
   jq -e '.held == [2] and .cards == {}' <<<"$PC_CTL" >/dev/null || fail "wrong hold or builder: $PC_CTL"
   jq -e --arg w "$why" 'length == 2 and (.[] | select(.number == 2) | .body | startswith("Owner: before you release this issue, add what to build")
     and contains("This issue has no builder of its own: " + $w))' <<<"$PC_ISSUES" >/dev/null || fail "wrong issues: $PC_ISSUES"
+  # Bug caught: the issue left out a file or setting that a later step needs, or asked for it with no Done-when line.
+  jq -e '.[] | select(.number == 2) | .body | split("\n## ")
+    | (map(select(startswith("What to build\n")))[0]) as $build
+    | (map(select(startswith("Done when\n")))[0] | split("\n")) as $done
+    | [".gitignore", "test.full", "CLAUDE.md", "AGENTS.md"] | map("`" + . + "`")
+    | all(.[]; . as $n | ($build | contains($n)) and any($done[]; startswith("- " + $n)))' <<<"$PC_ISSUES" >/dev/null \
+    || fail "the skeleton issue does not ask for .gitignore, test.full, CLAUDE.md and AGENTS.md, each with a Done-when line: $PC_ISSUES"
+  # Bug caught: the issue reached a default split threshold, so the split judge could turn the first card into several.
+  jq -c '.[] | select(.number == 2)' <<<"$PC_ISSUES" > "$T/$CASE/skeleton.json" || fail "could not save the skeleton issue"
+  group=$(pc_local "$PC_DST" 'for f in prompts issues slices modelpick followups; do . "$1/lib/$f.sh" || exit 1; done
+    names && cardgroup "$(cat "'"$T/$CASE/skeleton.json"'")"') \
+    || fail "could not read the size of the skeleton issue: $group"
+  [[ $group == small\ * ]] || fail "the skeleton issue is not under the split thresholds: $group"
 }
 
 # Bugs caught: after the answer to the filing was lost, a retry filed a second issue or took a copy of the issue (its job

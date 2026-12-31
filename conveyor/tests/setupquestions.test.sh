@@ -102,6 +102,8 @@ t_firstcoderules() {
   [ "$RC" = 0 ] || fail "first test prompts: $(tail "$T/$CASE/run.out")"
   for prompt in "$STUB/review-rules" "$STUB/build-rules"; do
     grep -q "at least one test" "$prompt" && grep -q "test.command and productPaths" "$prompt" && grep -q "any other test tool, also set test.fileCommand" "$prompt" && grep -q tests.patterns "$prompt" || fail "missing rule in $prompt"
+    # Bug caught: the first card set no test.full, so Push landed had no full suite to run.
+    grep -qF "test.full" "$prompt" || fail "$prompt does not tell the first card to set test.full"
   done
   tune '.test.command = "bash suite" | .productPaths = ["src/"]' || fail "configured pack"
   fx_in 'cardrules "{}"'

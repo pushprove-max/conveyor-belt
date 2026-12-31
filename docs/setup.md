@@ -756,8 +756,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    copy when done. For a new project, choose a name and a folder on the build machine. **Empty project** is
    selected by default and starts with a short README. Under it, you can write what you will build and with which
    language or tools. The text goes unchanged into the first issue, which asks for the project skeleton: the folders, a
-   small working feature, a test, the lint command, the test settings and `.conveyor/card-rules.md`. If you leave the
-   field empty, add this to the issue before you release it. To copy files without their history, choose
+   small working feature, a test, the lint command, the test settings with the full test command (`test.full`),
+   `.gitignore`, `.conveyor/card-rules.md`, `CLAUDE.md` and `AGENTS.md`. If you leave the field empty, add this to the issue before you release it. To copy files without their history, choose
    **Copy another repository** and enter its address. **Next** inspects that repository for setup questions.
    Choose where the new repository lives (**Create on GitHub**,
    **Use an empty repository**, or **Keep on this machine only**). If project options fail to load, you can
