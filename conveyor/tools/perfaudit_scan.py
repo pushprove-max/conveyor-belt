@@ -57,6 +57,7 @@ from perfaudit_rules import (
     TreeFacts,
     int_constants,
     is_small_py_literal,
+    unsaved_stamp,
     walk_own_stmts,
 )
 from perfaudit_shell import scan_shell
@@ -282,9 +283,22 @@ def _py_is_file_read(call, imports):
     return cname in PY_READ_CALLS or method in PY_READ_METHODS or (method == 'read' and not call.args and not call.keywords)
 
 
-def _py_read_guarded(stmts, call):
+def _py_leaves(loop, call):
+    """Whether a return or break that always runs with the call ends the loop."""
+    for node in ast.walk(loop):
+        for field in ('body', 'orelse', 'finalbody'):
+            block = getattr(node, field, None)
+            if isinstance(block, list):
+                k = next((i for i, st in enumerate(block) if any(n is call for n in ast.walk(st))), len(block))
+                if any(isinstance(st, (ast.Return, ast.Break)) for st in block[k:]):
+                    return True
+    return False
+
+
+def _py_read_guarded(stmts, call, loop=None):
     """Whether something in stmts keeps the read from taking the whole file each time: a seek on its handle, or a test on
-    a saved revision or on the earlier result that decides whether the read runs. A guard that is only mentioned does not."""
+    a saved revision or on the earlier result that decides whether the read runs. A guard that is only mentioned does not,
+    nor a test on a saved time that the loop never updates."""
     values, targets, source = defaultdict(list), set(), '|'.join(map(re.escape, _names(call)))
     handle = call.func.value if isinstance(call.func, ast.Attribute) and call.func.attr in ('read', 'readlines') else (
         call.args[0] if call.args else None)
@@ -303,7 +317,20 @@ def _py_read_guarded(stmts, call):
                 and not (len(n.args) == 1 and isinstance(n.args[0], ast.Constant) and n.args[0].value == 0)):
             return True
 
+    given = None
+    if loop and not _py_leaves(loop, call):
+        given = {}
+        for n in ast.walk(loop):
+            if isinstance(n, (ast.Name, ast.Attribute)) and isinstance(n.ctx, ast.Store):
+                given.setdefault(ast.unparse(n), [])
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ('update', 'setdefault', 'set', 'put'):
+                given.setdefault(ast.unparse(n.func.value), [])
+        for name, texts in values.items():
+            given.setdefault(name.split('[')[0], []).extend(texts)
+
     def says(node):
+        if given is not None and unsaved_stamp(ast.unparse(node), given):
+            return False
         # The path of the read itself is no guard, whatever its name.
         text = re.sub(rf'(?<![\w.])(?:{source})(?!\w)', '', ast.unparse(node)) if source else ast.unparse(node)
         return bool(GUARD_RE.search(text)) or any(
@@ -558,7 +585,7 @@ def _scan_python_loop(sf, owner, loop_node, scope_stmts, imports, bounds, hints,
                 if not SQL_SET_QUERY_RE.search(sql) and not (SQL_WRITE_RE.search(sql) and _py_in_transaction(scope_stmts, loop_node)):
                     report('db-n-plus-one', f'DB call {cname} inside loop')
             if ((_py_is_file_read(node, imports) or cname in PY_DECODE_CALLS) and not _names(node) & loop.varying
-                    and not _py_read_guarded(loop_node.body, node)):
+                    and not _py_read_guarded(loop_node.body, node, loop_node)):
                 report('repeated-full-read', f'repeated full read {cname or node.func.attr} in loop')
             if (cname in PY_SUBPROC and (cmd := _py_cmd_exec(node)) in FANOUT_CMDS and not (unbounded and says(BACKOFF_RE))
                     and not probe and not _py_is_early_return_probe(loop_node.body, node)):

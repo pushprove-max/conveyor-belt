@@ -30,6 +30,12 @@ SQL_SET_QUERY_RE = re.compile(r'\b(?:IN\s*\(|JOIN\b|ANY\s*\()', re.IGNORECASE)
 # A saved revision, position or result. It protects a read only where a test on it decides whether the read runs.
 GUARD_RE = re.compile(
     r'mtime|mod_?time|offset|cursor|etag|cache|memo(?!r)|modified|revision|last_?(?:pos|rev|sha)', re.IGNORECASE)
+# A comparison of two values that are not literals. A saved time or revision (STAMP_RE) on one side must change in the loop.
+STAMP_RE = re.compile(r'mtime|mod_?time|modified|etag|revision|last_?(?:rev|sha)|%Y', re.IGNORECASE)
+VALUE = r'[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*|\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\])*'
+STAMP_TEST_RE = re.compile(
+    rf'({VALUE})\??\s*(?:[!=]==?|[<>]=?|-(?:eq|ne|[gl][te])\b)\s*[+*&(]*({VALUE})|({VALUE})\.(?:Equal|After|Before|Compare)\s*\(\s*({VALUE})\s*\)')
+NO_VALUES = frozenset({'nil', 'null', 'undefined', 'None', 'true', 'false', 'True', 'False'})
 BACKOFF_RE = re.compile(r'\b(?:sleep|Sleep|setTimeout|backoff|retry|attempt|reconnect)\b', re.IGNORECASE)
 FANOUT_CMDS = frozenset({
     'jq', 'sed', 'awk', 'grep', 'egrep', 'fgrep', 'rg', 'stat', 'cat', 'wc', 'head', 'tail',
@@ -66,6 +72,25 @@ def count_literal_list(raw):
 def is_small_py_literal(node):
     return (isinstance(node, (ast.List, ast.Tuple, ast.Set)) and len(node.elts) <= SMALL_LIMIT
             and all(isinstance(e, ast.Constant) for e in node.elts))
+
+
+def unsaved_stamp(test, given):
+    """Whether test compares a file's time or revision with a value that no iteration changes: once the two differ, every
+    iteration passes the test. given holds the texts the loop gives each name ([] for a name it changes in another way)."""
+    def texts(value):
+        held = [given[p] for p in (value[:m.start()] for m in re.finditer(r'[.\[(?]|$', value)) if p in given]
+        return [t for part in held for t in part] if held else None
+
+    for m in STAMP_TEST_RE.finditer(test):
+        sides = [re.sub(r'\.(?:getTime|valueOf|Unix\w*)\(\)$', '', side) for side in m.groups() if side]
+        if NO_VALUES & set(sides) or not any(STAMP_RE.search(t) for side in sides for t in (side, *(texts(side) or ()))):
+            continue
+        for side, other in (sides, sides[::-1]):
+            # A call gives a new value each time. A value read before the loop is safe where the loop saves it in the other side.
+            if '(' not in side and texts(side) is None and not any(
+                    re.search(rf'(?<![\w$]){re.escape(side)}(?![\w$])', t) for t in texts(other) or ()):
+                return True
+    return False
 
 
 def walk_own_stmts(stmts, stop=lambda node: isinstance(node, PY_DEFS)):

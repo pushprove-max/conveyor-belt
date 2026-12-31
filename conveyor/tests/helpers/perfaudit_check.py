@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, os.environ['PERFAUDIT_TOOLS'])
 import auditcommon
 import perfaudit_scan as ps
+from perfaudit_latelimit import check_late_limit
 
 # Warm Python 3.14's lazy _ast_unparse import before enabling the scan audit hook.
 ast.unparse(ast.parse('0'))
@@ -111,6 +112,12 @@ def bad_other_module(items):
             'web/modes.ts': "export const MODES = ['a', 'b'];\n",
             # Bug: the shared import resolver did not find a folder's index.jsx.
             'web/ui/index.jsx': "export const SIZES = ['s', 'm'];\n",
+            # Bug: './modes/' names the folder, but the resolver took the file beside it and lost the fixed enum.
+            'dir/modes.js': "export const MODES = loadModes();\n",
+            'dir/modes/index.js': "export const MODES = ['fast', 'slow'];\n",
+            'dir/modes/own.cjs': "const { MODES } = require('.');\nfunction goodDot(items) { return items.map(x => MODES.includes(x)); }\n",
+            'dir/check.cjs': "const { MODES } = require('./modes/');\nfunction goodSlash(items) { return items.map(x => MODES.includes(x)); }\n",
+            'dir/file.cjs': "const { MODES } = require('./modes');\nfunction badFile(items) { return items.map(x => MODES.includes(x)); }\n",
             'web/links.ts': """
 import { MODES as M } from './modes';
 import * as modes from './modes.js';
@@ -277,6 +284,7 @@ fn good_rs(items: &[i32], seen: &HashSet<i32>) -> bool {
         assert {c['symbol'] for c in hits(res, 'quadratic-lookup', 'app/q.tsx')} == {'findBad', 'badSameNameAsSet', 'badSome', 'badFind'}, res
         linked = [c['symbol'] for c in hits(res, 'quadratic-lookup') if 'linked' in c['path'] or 'links' in c['path']]
         assert sorted(linked) == ['badUnlinked', 'bad_other_module', 'bad_unlinked'], res
+        assert [c['symbol'] for c in hits(res, 'quadratic-lookup') if c['path'].startswith('dir/')] == ['badFile'], res
         assert {c['symbol'] for c in hits(res, 'quadratic-lookup', 'app/q.go')} == {'badGo', 'badGoOneLine'}, res
         assert {c['symbol'] for c in hits(res, 'quadratic-lookup', 'app/q.rs')} == {'bad_rs', 'bad_rs_any'}, res
         assert all(c['resource'] == 'CPU' and c['fix'] == 'INDEX' for c in hits(res, 'quadratic-lookup'))
@@ -590,6 +598,17 @@ def good_mtime(items, cfg_path):
             continue
         seen = now
         data = Path(cfg_path).read_text()
+def bad_mtime_stale(items, cfg_path, seen):
+    for x in items:
+        now = Path(cfg_path).stat().st_mtime
+        if now == seen:
+            continue
+        data = Path(cfg_path).read_text()
+def good_wait(cfg_path, seen):
+    while True:
+        if Path(cfg_path).stat().st_mtime != seen:
+            data = Path(cfg_path).read_text()
+            return data
 def good_lazy(items, cfg_path):
     data = None
     for x in items:
@@ -643,6 +662,27 @@ good_sh_mtime() {
     jq -r .a "$cfg"
   done
 }
+bad_sh_mtime_stale() {
+  for x in "${items[@]}"; do
+    now=$(stat -c %Y "$cfg")
+    [ "$now" = "$seen" ] && continue
+    jq -r .a "$cfg"
+  done
+}
+bad_sh_inline_stale() {
+  for x in "${items[@]}"; do
+    if [ "$(stat -c %Y "$cfg")" -gt "$seen" ]; then jq -r .a "$cfg"; fi
+  done
+}
+good_sh_wait() {
+  while sleep 1; do
+    now=$(stat -c %Y "$cfg")
+    if [ "$now" != "$seen" ]; then
+      jq -r .a "$cfg"
+      break
+    fi
+  done
+}
 good_sh_lazy() {
   for x in "${items[@]}"; do
     if [ -z "$data" ]; then
@@ -690,6 +730,20 @@ export function goodJsMtime(items: string[], cfg: string) {
     fs.readFileSync(cfg, 'utf8');
   }
 }
+export function badJsMtimeStale(items: string[], cfg: string, seen: number) {
+  for (const x of items) {
+    const now = fs.statSync(cfg).mtimeMs;
+    if (now === seen) continue;
+    fs.readFileSync(cfg, 'utf8');
+  }
+}
+export function goodJsStampMap(items: string[], cfg: string) {
+  for (const x of items) {
+    const st = fs.statSync(cfg), hit = stamps.get(cfg);
+    if (hit && hit.mtimeMs === st.mtimeMs) continue;
+    stamps.set(cfg, { mtimeMs: st.mtimeMs, text: fs.readFileSync(cfg, 'utf8') });
+  }
+}
 export function goodJsLazy(items: string[], cfg: string) {
   let data;
   for (const x of items) { data ??= fs.readFileSync(cfg, 'utf8'); }
@@ -706,11 +760,36 @@ func badGo(items []string, cfg string) {
     os.ReadFile(cfg)
   }
 }
-func goodGoMtime(items []string, cfg string) {
+func badGoMtimeStale(items []string, cfg string) {
   for _, x := range items {
     info, _ := os.Stat(cfg)
     if info.ModTime() != lastModified {
       os.ReadFile(cfg)
+    }
+  }
+}
+func badGoEqualStale(items []string, cfg string) {
+  for _, x := range items {
+    info, _ := os.Stat(cfg)
+    if info.ModTime().Equal(lastModified) { continue }
+    os.ReadFile(cfg)
+  }
+}
+func goodGoMtime(items []string, cfg string) {
+  for _, x := range items {
+    info, _ := os.Stat(cfg)
+    if info.ModTime() != lastModified {
+      lastModified = info.ModTime()
+      os.ReadFile(cfg)
+    }
+  }
+}
+func goodGoWait(cfg string) []byte {
+  for {
+    info, _ := os.Stat(cfg)
+    if info.ModTime() != lastModified {
+      data, _ := os.ReadFile(cfg)
+      return data
     }
   }
 }
@@ -735,93 +814,18 @@ fn bad_rs(items: &[&str], cfg: &str) {
         })
         # refresh_all matches the loop rule and the refresh rule: one site gives one candidate.
         assert sorted(c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.py')) == [
-            'bad_cache_path', 'bad_loop', 'bad_mtime_unused', 'bad_refresh', 'bad_rewind', 'refresh_all'], res
-        assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.sh')} == {'bad_sh', 'bad_sh_mtime_unused'}, res
-        assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.ts')} == {'badJs', 'badJsOffsetUnused', 'refreshBad'}, res
-        assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.go')} == {'badGo', 'badGoWalk'}, res
+            'bad_cache_path', 'bad_loop', 'bad_mtime_stale', 'bad_mtime_unused', 'bad_refresh', 'bad_rewind', 'refresh_all'], res
+        # Bug the *stale cases catch: a test on a saved time that the loop never updates was taken as a guard.
+        assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.sh')} == {
+            'bad_sh', 'bad_sh_mtime_unused', 'bad_sh_mtime_stale', 'bad_sh_inline_stale'}, res
+        assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.ts')} == {
+            'badJs', 'badJsOffsetUnused', 'badJsMtimeStale', 'refreshBad'}, res
+        assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.go')} == {'badGo', 'badGoMtimeStale', 'badGoEqualStale', 'badGoWalk'}, res
         assert {c['symbol'] for c in hits(res, 'repeated-full-read', 'app/r.rs')} == {'bad_rs'}, res
         assert all(c['resource'] == 'Disk I/O' and c['fix'] == 'REUSE' for c in hits(res, 'repeated-full-read'))
 
     elif mode == 'latelimit':
-        res = scan_files({
-            'app/caps.py': "SCAN_CANDIDATES = 60\n",
-            'app/l.py': """
-import itertools
-from caps import SCAN_CANDIDATES
-KEEP, WEEKLY_TOP = 5, 500
-def bad_named_cap(items):
-    return sorted(items)[:WEEKLY_TOP]
-def bad_imported_cap(items):
-    return sorted(items)[:SCAN_CANDIDATES]
-def good_unknown_end(items, WEEKLY_TOP):
-    return sorted(items)[:WEEKLY_TOP]
-def bad_slice(items):
-    return sorted(items)[:5]
-def bad_len(items):
-    return len([x for x in items if x > 0])
-def bad_var(stream):
-    rows = list(stream)
-    return rows[0]
-def good_gen(items):
-    return sum(1 for x in items if x > 0)
-def good_islice(stream):
-    return list(itertools.islice(stream, 5))
-def good_whole(stream):
-    rows = list(stream)
-    use(rows)
-    return rows[0]
-""",
-            'app/l.ts': """
-export function badJs(items: number[]) {
-  return items.filter(x => x > 0).slice(0, 10);
-}
-export function badNamedTail(items: number[]) {
-  return items.filter(x => x > 0).slice(-UNREAD_KEPT);
-}
-export function goodJs(items: number[]) {
-  return items.find(x => x > 0);
-}
-export function goodInnerIndex(items: string[]) {
-  return items.map(x => { const k = x.split('=')[0]; return k; });
-}
-export async function goodAll(jobs: any[]) {
-  return (await Promise.all(jobs))[0];
-}
-""",
-            'app/l.go': """
-package app
-func badGo() string {
-  rows := loadAll()
-  return rows[0]
-}
-func goodGoWhole() string {
-  rows := loadAll()
-  use(rows)
-  return rows[0]
-}
-""",
-            'app/l.rs': """
-fn bad_rs(iter: impl Iterator<Item = i32>) -> Option<i32> {
-  let items: Vec<_> = iter.collect();
-  items.first().copied()
-}
-fn good_rs(iter: impl Iterator<Item = i32>) -> Option<i32> {
-  iter.take(1).next()
-}
-""",
-            'app/l.sql': """
-SELECT * FROM (SELECT id, ts FROM events ORDER BY ts DESC) s LIMIT 10;
-SELECT * FROM events;
-SELECT * FROM (SELECT id, ts FROM events ORDER BY ts DESC LIMIT 10) s LIMIT 10;
-""",
-        })
-        assert {c['symbol'] for c in hits(res, 'late-limit', 'app/l.py')} == {
-            'bad_slice', 'bad_len', 'bad_var', 'bad_named_cap', 'bad_imported_cap'}, res
-        assert {c['symbol'] for c in hits(res, 'late-limit', 'app/l.ts')} == {'badJs', 'badNamedTail'}, res
-        assert {c['symbol'] for c in hits(res, 'late-limit', 'app/l.go')} == {'badGo'}, res
-        assert {c['symbol'] for c in hits(res, 'late-limit', 'app/l.rs')} == {'bad_rs'}, res
-        assert len(hits(res, 'late-limit', 'app/l.sql')) == 1, res
-        assert all(c['resource'] == 'RAM' and c['fix'] == 'LIMIT-EARLY' for c in hits(res, 'late-limit'))
+        check_late_limit(scan_files, hits)
 
     elif mode == 'fanout':
         res = scan_files({

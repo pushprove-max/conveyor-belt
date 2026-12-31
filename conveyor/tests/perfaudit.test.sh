@@ -9,7 +9,7 @@ perf_py() {
 }
 
 # Bug it catches: quadratic-lookup missing linear scans/growing-prefix rescans (one-line loops, comprehensions and some/find callbacks too), hiding them behind another file's or function's
-# Set of the same name, or flagging Set/Map/enums/paginated slices/strings/chained calls/loop item self-searches.
+# Set of the same name, taking modes.js for the folder import './modes/', or flagging Set/Map/enums/paginated slices/strings/chained calls/loop item self-searches.
 t_perfquadratic() { perf_py quadratic || fail "quadratic-lookup checks failed"; }
 
 # Bug it catches: growing-copy missing repeated copy/spread/rebuild in loops or flagging in-place append/push/fixed-base/non-loop copies.
@@ -18,10 +18,10 @@ t_perfgrowingcopy() { perf_py growingcopy || fail "growing-copy checks failed"; 
 # Bug it catches: db-n-plus-one missing loop DB queries (a closed transaction above the loop too) or flagging open transactions, double-emitting nested loops, executemany/batch, dirty worklists, or await-in-loop.
 t_perfdbnplusone() { perf_py dbnplusone || fail "db-n-plus-one checks failed"; }
 
-# Bug it catches: repeated-full-read missing invariant-source/refresh reads (an offset or mtime that no test uses too) or flagging per-item reads or reads that a seek, an mtime test or a lazy load guards.
+# Bug it catches: repeated-full-read missing invariant-source/refresh reads (an offset or mtime that no test uses, or a saved mtime that the loop never updates, too) or flagging per-item reads or reads that a seek, an mtime test or a lazy load guards.
 t_perfrepeatedread() { perf_py repeatedread || fail "repeated-full-read checks failed"; }
 
-# Bug it catches: late-limit missing full materialization with bounded escape (a cap held in a constant of any name too) or flagging generators, LIMIT, or bare SELECT *.
+# Bug it catches: late-limit missing full materialization with bounded escape (a cap held in a constant of any name too) or flagging generators, LIMIT, bare SELECT *, or a stored array that each write already cuts to the same limit.
 t_perflatelimit() { perf_py latelimit || fail "late-limit checks failed"; }
 
 # Bug it catches: process-fanout missing per-item spawns or flagging Go/Rust commands that never start, commands after a one-line loop, regex exec(), builtins, small lists, early-return probes, backoff loops, or user commands.

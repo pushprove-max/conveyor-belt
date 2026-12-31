@@ -15,6 +15,7 @@ from perfaudit_rules import (
     REFRESH_NAME_RE,
     SMALL_LIMIT,
     STARTUP_NAME_RE,
+    unsaved_stamp,
 )
 
 Loop = namedtuple('Loop', 'start body end small')
@@ -138,16 +139,39 @@ class _Script:
         used = {w for part in re.findall(r'\$\{[^}]*\}|\$\w+', args) for w in re.findall(r'[A-Za-z_]\w*', part)}
         return not used & self.bound(loop)
 
-    def _read_guarded(self, cmd, lo, hi):
+    def _given(self, loop):
+        """The texts the loop gives each name, [] for a name it only binds."""
+        out = {name: [] for name in self.bound(loop)}
+        for m in re.finditer(r'(?:^|[\s;])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?=([^\n;]*)', self.raw[loop.body:loop.end], re.MULTILINE):
+            out.setdefault(m.group(1), []).append(self._plain(m.group(2)))
+        return out
+
+    @staticmethod
+    def _plain(text):
+        """Shell text in the form unsaved_stamp reads: bare names, cmd(args) for $(cmd args), and == for the = of a test."""
+        text = re.sub(r'\$\(\s*(\w+)([^()]*)\)', r'\1(\2)', text)
+        return re.sub(r'\s=\s', ' == ', re.sub(r'["{}$]', '', text))
+
+    def _leaves(self, cmd, loop):
+        """Whether a return, break or exit that always runs after the command ends the loop."""
+        end = re.compile(r'(?<![\w$./-])(?:fi|elif|else|done)(?![\w=./-])').search(self.code, cmd.pos, loop.end)
+        return bool(re.search(r'(?:^|[;\n{])\s*(?:return|break|exit)\b', self.code[cmd.pos:end.start() if end else loop.end]))
+
+    def _read_guarded(self, cmd, lo, hi, loop=None):
         """Whether the command's own arguments filter the read, or a test on a saved revision or on the earlier result
-        decides whether it runs. A guard that the code only mentions does not count."""
+        decides whether it runs. A guard that the code only mentions does not count, nor a test on a saved time that the
+        loop never updates."""
         if (rx := READ_FILTER_RES.get(cmd.name)) and rx.search(cmd.args):
             return True
         line = self.raw[max(lo, self.raw.rfind('\n', 0, cmd.pos) + 1):cmd.pos]
         held = re.search(r'([A-Za-z_]\w*)="?\$\(\s*$', line)
         source = set(re.findall(r'\$\{?([A-Za-z_]\w*)', cmd.args))
 
+        given = self._given(loop) if loop and not self._leaves(cmd, loop) else None
+
         def says(text):
+            if given is not None and unsaved_stamp(self._plain(text), given):
+                return False
             # The path of the read itself is no guard, whatever its name.
             text = re.sub(r'\$\{?([A-Za-z_]\w*)', lambda m: '' if m.group(1) in source else m.group(0), text)
             names = set(re.findall(r'\$\{?([A-Za-z_]\w*)', text))
@@ -201,7 +225,7 @@ class _Script:
             if not loop:
                 continue
             body = self.raw[loop.start:loop.end]
-            if self.reads_file(cmd) and self.same_source(cmd, loop) and not self._read_guarded(cmd, loop.body, loop.end):
+            if self.reads_file(cmd) and self.same_source(cmd, loop) and not self._read_guarded(cmd, loop.body, loop.end, loop):
                 self.report('repeated-full-read', cmd.pos, f'repeated {cmd.name} in loop', loop)
             backoff = re.match(r'while\s+(?:true|:)\s*(?:;|\n|$)', self.code[loop.start:loop.body]) and BACKOFF_RE.search(body)
             if cmd.name in FANOUT_CMDS and '--batch' not in cmd.args and not backoff and not self._probe(cmd):

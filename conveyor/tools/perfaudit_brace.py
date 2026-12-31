@@ -13,6 +13,7 @@ from perfaudit_rules import (
     BACKOFF_RE,
     FANOUT_CMDS,
     GUARD_RE,
+    MUTATED,
     PAGE_SLICE_RE,
     REFRESH_NAME_RE,
     SMALL_LIMIT,
@@ -25,6 +26,7 @@ from perfaudit_rules import (
     STR_NAME_RE,
     count_literal_list,
     lang_key,
+    unsaved_stamp,
 )
 
 Loop = namedtuple('Loop', 'start body end small callback')
@@ -105,6 +107,10 @@ IF_RES = {
 }
 ELSE_RE = re.compile(r'[};]?\s*else\b')
 ASSIGN_RE = re.compile(r'\s*(?:(?:const|let|var)\s+(?:mut\s+)?)?([A-Za-z_$][\w$.]*)(?:\[[^\]]*\])?(?:\s*,\s*\w+)*\s*(?::[^=]+)?(\?\?|\|\||:)?=(?![=>])')
+# A value given to a name, a member or an entry (`a, b = ...` names two), or saved with a method of a collection.
+SAVE_RE = re.compile(
+    r'([A-Za-z_$][\w$]*(?:\.[\w$]+)*)(?:\[[^\]\n]*\][\w$.]*)?(?:\s*,\s*([A-Za-z_$][\w$.]*))?\s*(?::[^=;,(){}\n]+)?(?:[:+]|\?\?|\|\|)?=(?![=>])|'
+    r'([A-Za-z_$][\w$]*(?:\.[\w$]+)*)\.(?:set|Set|insert|put|Store)\s*\(')
 LAZY_CALL_RE = re.compile(r'(?:cache|memo)\w*(?:\.\w+)*\([^;]*=>[^;]*$', re.IGNORECASE)
 INDEX_RES = {
     'js': re.compile(r'\b([A-Za-z_$][\w$]*)\s*(?::[^=;()\n]+)?=\s*(?:new\s+(?:Set|Map|WeakSet|WeakMap)\b|\{)|\b([A-Za-z_$][\w$]*)\??\s*:\s*(?:Readonly)?(?:Set|Map)\s*<'),
@@ -128,6 +134,8 @@ LATE_USES = {
     'rust': r'{}(?:\.(?:first|last|len|is_empty)\s*\(|\s*\[\s*(?:0|\.\.\s*\w+)\s*\])',
 }
 LATE_TAIL_RE = re.compile(r'\s*(?:\.\s*slice\s*\(\s*(?:-\s*[\w$]+|\d+\s*,)|\[\s*0\s*\]|\.\s*(?P<length>length)\b|\.\s*at\s*\(\s*(?:0|-\s*1)\s*\)|\.\s*(?:shift|pop)\s*\(\s*\))')
+LATE_CAP_RE = re.compile(r'\s*\.\s*slice\s*\(\s*-\s*([\w$]+)\s*\)')
+STORE_GET_RE = re.compile(r'(?:window\.|globalThis\.)?(localStorage|sessionStorage)\.getItem\s*\(\s*([\w$]+)\s*\)(?:\s*(?:\|\||\?\?)\s*([\'"])\[\]\3)?')
 DECL_RES = {
     'js': re.compile(r'^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?='),
     'go': re.compile(r'^\s*([A-Za-z_]\w*)(?:\s*,\s*\w+)?\s*:='),
@@ -274,12 +282,12 @@ class _Brace:
 
     def scoped(self, rx):
         """Names with a type the pattern proves, each with the function (or whole file) it holds in."""
-        out = []
-        for m in self.found(rx):
-            sc = _scope_for_line(self.scopes, self.line_no(m.start()))
-            span = (0, len(self.masked)) if sc[0] == '<module>' else (self.starts[sc[1] - 1], self.starts[min(sc[2], len(self.lines))])
-            out.append((next(g for g in m.groups() if g), *span))
-        return out
+        return [(next(g for g in m.groups() if g), *self.span(m.start())) for m in self.found(rx)]
+
+    def span(self, pos):
+        """The span of the innermost function around pos, or the whole file."""
+        sc = _scope_for_line(self.scopes, self.line_no(pos))
+        return (0, len(self.masked)) if sc[0] == '<module>' else (self.starts[sc[1] - 1], self.starts[min(sc[2], len(self.lines))])
 
     # Detectors
 
@@ -386,11 +394,31 @@ class _Brace:
                 arms.append(more)
             yield m.start(), (m.end(), end if self.key == 'js' else body[0] - 1), arms
 
-    def _read_guarded(self, m, end, lo, hi):
+    def _given(self, loop):
+        """The texts the loop gives each name, [] for a name it only binds."""
+        out = {name: [] for name in self.bound(loop)}
+        for m in SAVE_RE.finditer(self.masked, loop.body, loop.end):
+            for name in filter(None, m.groups()):
+                out.setdefault(name, []).append(self.clean[slice(*self._statement(m.end()))])
+        return out
+
+    def _leaves(self, start, pos, loop):
+        """Whether a return or break that always runs with the read at pos, in the statement from start, ends the loop."""
+        if loop.callback and loop.callback not in EARLY_EXIT_CALLBACKS:
+            return False
+        for m in re.compile(r'\b(?:return|break)\b').finditer(self.masked, start, loop.end):
+            line = self.masked[self.masked.rfind('\n', 0, m.start()) + 1:m.start()]
+            if (m.start() < pos or not re.search(r'\bif\b', line)) and all(
+                    a < pos < b for a, b in self.close.items() if loop.body <= a < m.start() < b and self.masked[a] == '{'):
+                return True
+        return False
+
+    def _read_guarded(self, m, end, lo, hi, loop=None):
         """Whether a test on a saved revision or on the earlier result decides whether the read runs. A guard that the
-        code only mentions does not."""
+        code only mentions does not, nor a test on a saved time that the loop never updates."""
         pos = m.start()
         start = max(lo, *(self.masked.rfind(c, lo, pos) + 1 for c in ';{}\n'))
+        given = self._given(loop) if loop and not self._leaves(start, pos, loop) else None
         prefix = self.clean[start:pos]
         assign = ASSIGN_RE.match(prefix)
         if assign and assign.group(2) in ('??', '||'):
@@ -399,6 +427,8 @@ class _Brace:
         source = set(re.findall(r'[A-Za-z_$][\w$]*', self.masked[m.end():end]))
 
         def says(text):
+            if given is not None and unsaved_stamp(text, given):
+                return False
             # The path of the read itself is no guard, whatever its name.
             text = re.sub(r'(?<![\w$.])[A-Za-z_$][\w$]*', lambda w: '' if w.group(0) in source else w.group(0), text)
             if GUARD_RE.search(text) or (target and re.search(rf'(?<![\w$.]){re.escape(target)}(?![\w$])', text)):
@@ -422,7 +452,7 @@ class _Brace:
     def reads(self):
         for m in READ_RES[self.key].finditer(self.masked):
             loop, end = self.loop_at(m.start()), self.close.get(m.end() - 1)
-            if not loop or end is None or self._read_guarded(m, end, loop.body, loop.end):
+            if not loop or end is None or self._read_guarded(m, end, loop.body, loop.end, loop):
                 continue
             # The source is the first argument; a walk's callback binds names of its own.
             cut = m.end()
@@ -493,12 +523,42 @@ class _Brace:
                 continue
             self.report('process-fanout', m.start(), f'spawns {cmd} per loop item', loop)
 
+    def _const_value(self, expr, pos):
+        """The value of the constant that expr names in the function around pos, '' when it is not certain; expr when it is no name."""
+        if not re.fullmatch(r'[A-Za-z_$][\w$]*', expr):
+            return expr
+        name, (lo, hi) = re.escape(expr), self.span(pos)
+        decls = list(re.compile(rf'\bconst\s+{name}\s*(?::[^=;\n]+)?=\s*').finditer(self.masked, lo, pos))
+        if len(decls) != 1 or re.search(MUTATED.format(name), self.masked[lo:hi]):
+            return ''
+        return self.clean[slice(*self._statement(decls[0].end()))].strip()
+
+    def _capped_store(self, dot, tail):
+        """Whether the array before dot, which .slice(-N) at tail cuts, comes from a browser store that already holds at
+        most N: each write under the same key in this file cuts its array to the same N."""
+        cut = LATE_CAP_RE.match(self.masked, tail)
+        name = re.search(r'(?<![\w$.])[A-Za-z_$][\w$]*$', self.masked[max(0, dot - 300):dot].rstrip())
+        parsed = re.fullmatch(r'JSON\.parse\s*\((.*)\)', self._const_value(name.group(0), dot), re.DOTALL) if cut and name else None
+        got = STORE_GET_RE.fullmatch(self._const_value(parsed.group(1).strip(), dot)) if parsed else None
+        # A name declared twice, or a parameter, can hold another key or limit in the function that writes.
+        if not got or any(not n.isdigit() and len(re.findall(rf'\bconst\s+{re.escape(n)}(?![\w$])', self.masked)) != 1
+                          for n in (cut.group(1), got.group(2))):
+            return False
+        writes = list(re.finditer(rf'\b{got.group(1)}\.setItem\s*(\()\s*{re.escape(got.group(2))}\s*,', self.masked))
+        for w in writes:
+            text = re.fullmatch(r'\s*JSON\.stringify\s*\((.*)\)\s*', self.clean[w.end():self.close.get(w.start(1), w.end())], re.DOTALL)
+            stored = self._const_value(text.group(1).strip(), w.start()) if text else ''
+            if not re.search(rf'\.\s*slice\s*\(\s*-\s*{re.escape(cut.group(1))}\s*\)$', stored):
+                return False
+        return bool(writes)
+
     def late(self):
         if self.key == 'js':
             for m in re.finditer(r'(?:\.\s*(filter|map|sort|all)|\bArray\.from)\s*\(', self.masked):
                 end = self.close.get(m.end() - 1)
                 tail = LATE_TAIL_RE.match(self.masked, end + 1) if end is not None else None
                 if (not tail or (tail.group('length') and m.group(1) in (None, 'map', 'sort')) or self._small_receiver(m.start())
+                        or self._capped_store(m.start(), end + 1)
                         or (m.group(1) == 'all' and (self.masked[:m.start()].endswith('Promise') or SQL_LIMIT_RE.search(
                             self.clean[self.clean.rfind('\n', 0, m.start()) + 1:m.start()])))):
                     continue
@@ -510,7 +570,8 @@ class _Brace:
                 continue
             uses = [u.start() for u in re.finditer(rf'(?<![\w$.]){var}\b', self.masked[stmt_end:hi])]
             part = {u.start() for u in re.finditer(rf'(?<![\w$.])(?:{LATE_USES[self.key].replace("{}", var)})', self.masked[stmt_end:hi])}
-            if uses and part.issuperset(uses):
+            dot = self.masked.rfind('.', m.start(), m.end())
+            if uses and part.issuperset(uses) and not all(self._capped_store(dot, stmt_end + u + len(m.group(1))) for u in uses):
                 self.report('late-limit', m.start(), f'{m.group(1)} materialized fully but only a bounded or scalar read escapes')
 
     def eager(self):

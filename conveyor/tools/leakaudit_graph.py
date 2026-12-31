@@ -91,9 +91,10 @@ def _resolve_js_mod(spec, cur_path, path_set):
     if not spec.startswith('.'):
         return None
     base = posixpath.normpath(posixpath.join(posixpath.dirname(cur_path), spec))
-    for ext in ('', '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx',
-                '/index.js', '/index.ts', '/index.tsx', '/index.jsx', '/index.mjs', '/index.cjs', '/index.mts', '/index.cts'):
-        if (cand := base + ext) in path_set:
+    # './modes/', '.' and '..' name a folder: Node never tries modes.js for them.
+    files = () if posixpath.basename(spec) in ('', '.', '..') else ('', '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx')
+    for ext in (*files, '/index.js', '/index.ts', '/index.tsx', '/index.jsx', '/index.mjs', '/index.cjs', '/index.mts', '/index.cts'):
+        if (cand := posixpath.normpath(base + ext)) in path_set:
             return cand
     return None
 
