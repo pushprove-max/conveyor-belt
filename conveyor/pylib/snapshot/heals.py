@@ -419,7 +419,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         do = [{**x, "heal": healof(x)} for x in _open(ds)]
         dropped = harmends(kept, en)
         acts = os.path.join(f.st, "testactions")
-        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks"}
+        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency"}
         records = {action: [] for action in audits}
         if actions is None:
             actions = actrecords(acts)

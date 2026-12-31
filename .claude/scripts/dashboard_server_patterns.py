@@ -67,6 +67,7 @@ CODE_AUDITS = {
     'contract': ('contract-audit', re.compile(r'(route-drift|payload-key-drift|cli-flag-drift|env-name-drift):[0-9a-f]{16}')),
     'security': ('security-audit', re.compile(r'(untrusted-command|untrusted-query|untrusted-markup|untrusted-path|untrusted-url|unsafe-decode|authz-parity|weak-verification|exposed-secret|ci-privilege):[0-9a-f]{16}')),
     'leak': ('leak-audit', re.compile(r'(undisposed-listener|unreleased-handle|unreaped-child-temp|unbounded-growth):[0-9a-f]{16}')),
+    'concurrency': ('concurrency-audit', re.compile(r'(missing-timeout|unsafe-write|blocking-lock|stale-async):[0-9a-f]{16}')),
 }
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it

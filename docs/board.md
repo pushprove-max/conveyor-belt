@@ -6113,7 +6113,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
   Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security` or `view=leaks` maps to `view=audits` with
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security`, `view=leaks` or `view=concurrency` maps to `view=audits` with
   `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
@@ -6338,6 +6338,15 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
   Filter by **Never released**, **Error path leaks** or **Grows forever**.
   Read **Trigger** and **Impact** above the verified **Acquire / growth site** quote. The **Lifecycle / teardown** quote appears when that evidence is present.
+  Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for witness verification results.
+
+- **Concurrency** (`audit=concurrency`, or legacy `view=concurrency`) checks a pinned commit for missing timeouts, torn writes, lost updates, blocking calls inside locks or event loops and stale async writes.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Concurrency audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Corrupts state**, **Hangs forever**, **Stale response** or **Stalls work**.
+  Read **Trigger** and **Impact** above the verified **Risky site** quote. The **Contender** quote appears when that evidence is present.
   Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for witness verification results.

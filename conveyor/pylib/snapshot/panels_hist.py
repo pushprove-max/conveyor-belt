@@ -408,6 +408,7 @@ def _panel_declined(records, cerr):
             "contracts": sh.get("contracts"),
             "security": sh.get("security"),
             "leaks": sh.get("leaks"),
+            "concurrency": sh.get("concurrency"),
             "patternScan": sh["patternScan"] if "patternScan" in sh else g(r, "snap", "tests", "patternScan"),
             "entries": [_heal_entry(x, r, True) for x in each(sh.get("entries"), True) if isinstance(x, dict)],
             "batched": batched if isinstance(batched, dict) else {},

@@ -495,6 +495,33 @@ printf '%s\0' "$@" > "$OUT/argv"
                 fresh_control()
                 self.assertEqual((self.ctl(bad), calls()), (400, ''), f'leak_refused: {bad} -> {self.out!r}')
 
+    def test_concurrency_audit_actions(self):
+        # Bug it catches: concurrency-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        prefixes = ('missing-timeout', 'unsafe-write', 'blocking-lock', 'stale-async')
+        pid = f'{prefixes[0]}:' + 'a' * 16
+        cases = [
+            (act('concurrency-audit'), ['testaction', 'concurrency-audit']),
+            (act('concurrency-audit', '--area', 'app'), ['testaction', 'concurrency-audit', '--area', 'app']),
+            (act('concurrency-audit-stop', ID), ['testaction', 'concurrency-audit', 'stop', ID]),
+            (act('concurrency-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['concurrency-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('concurrency-file', ID, '--cards', '2', '--prio', 'P2', '--queue'), ['concurrency-audit', 'file', ID, '--cards', '2', '--prio', 'P2', '--queue']),
+        ]
+        for idx, prefix in enumerate(prefixes):
+            det_pid = f'{prefix}:' + f'{idx + 1:x}' * 16
+            cases.append((act('concurrency-dismiss', det_pid, '--why', WHY), ['concurrency-audit', 'dismiss', det_pid, '--why', WHY]))
+            cases.append((act('concurrency-restore', det_pid), ['concurrency-audit', 'restore', det_pid]))
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'concurrency_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('concurrency-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('concurrency-restore', pid[:len('missing-timeout:') + 5]),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'concurrency_refused: {bad} -> {self.out!r}')
+
     def test_code_audit_fallbacks_and_control_audits_validation(self):
         # Bug it catches (#4680): AUDIT_FLAGS rejected 1-2 --fallback flags or colon-containing OpenCode default specs,
         # accepted >2 --fallback flags, or control-audits allowed malformed flags/scanners or non-admin writes.
