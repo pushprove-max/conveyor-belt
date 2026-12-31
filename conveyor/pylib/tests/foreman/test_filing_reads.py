@@ -114,9 +114,32 @@ class Verdict(unittest.TestCase):
         for line in ("- The card page says the reason when no log exists",
                      "- The cards say when no log exists"):
             self.assertEqual(self.body(GOOD + "\n" + line), (0, ""), line)
-        rule = "- A page in docs/ must always name a rule"
+        rule = "- A page in docs/ must always state a rule"
         self.assertEqual(self.body(GOOD + "\n" + rule),
                          (0, filing_exceptions.NO_EXCEPTIONS % rule + "\n"), rule)
+
+    def test_flat_doc_rule_requires_doc_outside_quotes_and_doc_verb(self):
+        # Bug caught (#4688): DOC and FLAT matched quoted example text (`# AGENTS.md instructions`) and lines with no
+        # verb asking a doc to state a rule (docs/board.md and no-actions.sh passing checks).
+        for line in (
+            "- A Codex user record that starts with `# AGENTS.md instructions` and a line break gives no bubble",
+            "- A Codex user record that starts with `# AGENTS.md instructions` and says no bubble",
+            "- Docs (docs/board.md) and narrowed `.conveyor/checks/no-actions.sh` pass `bash .conveyor/checks.sh`",
+            '- A line quoting "docs/board.md says that a card never waits" passes',
+            "- A line quoting 'docs/board.md says that a card never waits' passes",
+            "- A line quoting “docs/board.md says that a card never waits” passes",
+            "- A line quoting ‘docs/board.md says that a card never waits’ passes",
+        ):
+            self.assertEqual(self.body(GOOD + "\n" + line), (0, ""), line)
+        for rule in (
+            "- docs/board.md says that a card never waits",
+            "- `docs/board.md` says that a card never waits",
+            "- docs/board.md gives the rule that no card waits",
+            '- docs/board.md says "never wait"',
+            "- A line with ``unclosed and docs/board.md says no`",
+        ):
+            self.assertEqual(self.body(GOOD + "\n" + rule),
+                             (0, filing_exceptions.NO_EXCEPTIONS % rule + "\n"), rule)
 
     def test_indented_heading_in_done_when_ends_no_section(self):
         # Bug caught: an indented `## Done when` heading inside the real section ended it for the Exceptions check, so

@@ -6,10 +6,15 @@ alone, it checks the issue body on stdin: exit 0 when it passes, 1 with the refu
 
 issue_no_exceptions refuses a body that, with its fenced code left out, has a line in its `## Done when` section with
 a doc word (`docs/`, `README`, `.md`, `brief`, `guide`, `help text`, read in any case, also
-inside a longer word) and a flat word as a whole word in any case (`no`, `never`, `only`, `every`, `all`, `nothing`,
+inside a longer word) outside quoted example text, a verb that asks the doc to state something (`say`, `state`, `tell`,
+`describe`, `explain`, `document`, `give the rule`, with natural inflections, also outside quoted example text), and a
+flat word as a whole word in any case (`no`, `never`, `only`, `every`, `all`, `nothing`,
 `none`, `always`), when its `## Design` section has no line `Exceptions: <text>` or `- Exceptions: <text>` (blanks
 before it allowed: spaces, tabs, vertical tabs or form feeds; a `<text>` of Unicode whitespace alone, an em space too,
-does not count). The sections are read by common.sections(), the section names in any case; a section runs up to
+does not count). Straight or curly double quotes, straight or curly single quotes (outside word apostrophes) and
+multi-word backtick spans (filing_plan.QUOTED) count as quoted example text; single-token backtick spans (such as
+`` `docs/board.md` ``) stay. The sections are read by
+common.sections(), the section names in any case; a section runs up to
 the next `#` or `##` heading at the start of a line, so a `###` subheading is in it, and so is an indented heading
 (an example, as issueform and DONEWHEN read it: it neither starts nor ends a section). A line with a flat word and no
 doc word ("no card starts") is a test of behaviour, and does not count; nor does an issue with no `## Done when`
@@ -18,7 +23,7 @@ import re
 import sys
 
 from .. import fences
-from . import common
+from . import common, filing_plan
 
 NO_EXCEPTIONS = ('Not run: a "## Done when" line asks the docs or the brief to state a flat rule (a rule with no, never, '
                  'only, every, all, nothing, none or always), and the "## Design" section has no "Exceptions:" line. Each '
@@ -26,12 +31,32 @@ NO_EXCEPTIONS = ('Not run: a "## Done when" line asks the docs or the brief to s
                  'section that names each case the rule does not cover, or "Exceptions: none, checked in '
                  '<file:function>", and file the issue again. The line: "%s"')
 DOC = re.compile(r"docs/|readme|\.md|brief|guide|help text")
+DOC_VERB = re.compile(
+    r"\b(?:say(?:s|ing)?|stat(?:es?|ed|ing)|tell(?:s|ing)?|describ(?:es?|ed|ing)|"
+    r"explain(?:s|ed|ing)?|document(?:s|ed|ing)?|giv(?:es?|ing)\s+the\s+rule)\b"
+)
 FLAT = re.compile(r"(?:^|\W)(?:no|never|only|every|all|nothing|none|always)(?:\W|$)")
 # Before `Exceptions:` a blank is a space, a tab, \v or \f alone. After it, the text must hold a character that is not
 # Python's \s, Unicode whitespace: bash's [[:space:]] took an em space as a blank in a UTF-8 locale, so `Exceptions:`
 # and an em space alone names no exception. \s also takes a no-break space and \x1c-\x1f, which glibc's [[:space:]]
 # does not: after the colon that refuses more, never less.
 EXCEPTIONS = re.compile(r"[ \t\v\f]*(?:-[ \t\v\f]+)?Exceptions:\s*\S")
+
+
+def _outside_quotes(line):
+    """line with quoted example text (filing_plan.QUOTED) replaced by a space; single-token backtick spans stay."""
+    def _drop(m):
+        if m.group(1) is not None:
+            n = len(m.group(1))
+            if not any(c.isspace() for c in m.group(0)[n:-n]):
+                return m.group(0)
+        return " "
+    return filing_plan.QUOTED.sub(_drop, line)
+
+
+def _is_flat_doc_rule(line):
+    unq = _outside_quotes(line).lower()
+    return bool(DOC.search(unq) and DOC_VERB.search(unq) and FLAT.search(line.lower()))
 
 
 def issue_no_exceptions(text):
@@ -47,7 +72,7 @@ def issue_no_exceptions(text):
             secs.append(((name or "").lower(), list(lines)))
     for sec, lines in secs:
         if sec == "done when" and hit is None:
-            hit = next((ln.lstrip(" \t\v\f") for ln in lines if DOC.search(ln.lower()) and FLAT.search(ln.lower())), None)
+            hit = next((ln.lstrip(" \t\v\f") for ln in lines if _is_flat_doc_rule(ln)), None)
         elif sec == "design":
             ex = ex or any(EXCEPTIONS.match(ln) for ln in lines)
     return NO_EXCEPTIONS % hit[:200] if hit is not None and not ex else None
