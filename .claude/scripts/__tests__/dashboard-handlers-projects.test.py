@@ -587,6 +587,40 @@ exit 1
         self.assertEqual(dh.get('/api/projects/job?id=../etc/passwd', self.adm).status, 400)
         self.assertEqual(dh.post('/api/projects/retry', {'id': '../bad'}, self.adm).status, 400)
 
+    def test_retry_gives_the_worker_the_changed_answers(self):
+        # Bug caught: the Board dropped the new answers of a retry, so setup read the first, missing key file again. The
+        # engine and its worker are the real ones: only the worker shows which answers setup read.
+        repo, bin_dir = os.path.join(dh.F, 'retry-repo'), os.path.join(dh.F, 'retry-bin')
+        who = ['-c', 'user.name=Dana', '-c', 'user.email=dana@example.com']
+        # The project's origin is a folder, so that no step asks a network host. The -c after clone stays in its config.
+        for args in (['init', '-q', f'{repo}.origin'],
+                     ['-C', f'{repo}.origin', *who, 'commit', '-q', '--allow-empty', '-m', 'first'],
+                     ['clone', '-q', *who, f'{repo}.origin', repo]):
+            subprocess.run(['git', *args], check=True)
+        # stub: claude and codex, so no real CLI runs; systemctl, so the worker starts without the host's systemd.
+        for name in ('claude', 'codex', 'systemctl'):
+            dh.write(os.path.join(bin_dir, name), '#!/usr/bin/env bash\nexit 1\n', 0o755)
+        machine = os.path.join(os.environ['XDG_CONFIG_HOME'], 'conveyor', 'machine')
+        given = ['--owner', 'Dana', '--product', 'src/', '--test', 't', '--fast-lane', 'no', '--research-lane', 'no',
+                 '--spine', 'no', '--survey', 'no', '--pin', '--claude-key']
+
+        def setup_reason(path, key_file, **body):
+            reply = dh.post(path, {**body, 'answers': {'setupArgs': [*given, key_file]}}, self.adm)
+            self.assertEqual(reply.status, 202, reply.text)
+            job_id = reply.json()['id']
+            # The worker holds this lock from before the reply until its last write.
+            subprocess.run(['flock', '-w', '60', os.path.join(machine, 'project-add.lock'), 'true'], check=True)
+            with open(os.path.join(machine, 'project-jobs', f'{job_id}.state.json'), encoding='utf-8') as f:
+                steps = json.load(f)['steps']
+            return job_id, next(s['reason'] for s in steps if s['name'] == 'setup') or steps
+
+        with self._mock_host(target=None, engine=dh.ROOT), \
+                mock.patch.dict(os.environ, PATH=bin_dir + os.pathsep + os.environ['PATH']):
+            first, second = os.path.join(dh.F, 'no-such-key-1'), os.path.join(dh.F, 'no-such-key-2')
+            job_id, reason = setup_reason('/api/projects/start', first, kind='add', target=repo)
+            self.assertIn(first, reason)
+            self.assertIn(second, setup_reason('/api/projects/retry', second, id=job_id)[1])
+
     def test_validation_rejects_secrets_in_answers_and_mismatched_auth(self):
         # Bug caught: accepting secrets inside answers/tracker, mismatched auth/tracker types, or unsupported flags for local home.
         # Secret inside tracker
