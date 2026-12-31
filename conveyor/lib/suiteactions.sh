@@ -464,9 +464,10 @@ sa_stop() { # <gh_run_id>
 
 sa_api_pages() { # <endpoint with query> <array_key>
   local ep=$1 key=$2 page=1 sep='&' total=0 got=0 acc='[]' out len
+  [[ $ep == repos/* ]] || { printf 'expected repos/ endpoint, got %s\n' "$ep" >&2; return 1; }
   [[ $ep == *\?* ]] || sep='?'
   while :; do
-    out=$(</dev/null gh_run --timeout 20 api "${ep}${sep}page=${page}" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
+    out=$(</dev/null gh_run --timeout 20 api "repos/${ep#repos/}${sep}page=${page}" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
     total=$(jq -r '.total_count // 0' <<<"$out" 2>/dev/null) || { printf 'invalid JSON from %s\n' "$ep" >&2; return 1; }
     len=$(jq -r --arg k "$key" '(.[$k] // []) | length' <<<"$out" 2>/dev/null) || { printf 'invalid JSON from %s\n' "$ep" >&2; return 1; }
     acc=$(jq -cs --arg k "$key" '.[0] + (.[1][$k] // [])' <(printf '%s' "$acc") <(printf '%s' "$out")) || return 1
@@ -623,7 +624,10 @@ sa_fetch_artifacts() { # <slug> <gh_run_id> <run_id> <count> <wt> <fetched_ref> 
     zpath="$wt.shards/$idx.zip"
     odir="$wt.shards/$idx.out"
     rm -rf "$odir" "$zpath"
-    if </dev/null gh_run --timeout 60 api "repos/$slug/actions/artifacts/$aid/zip" > "$zpath" 2>/dev/null \
+    # Binary zip output goes directly to a file (not $(...)); keep the GET call alone on its line.
+    if {
+      </dev/null gh_run --timeout 60 api "repos/$slug/actions/artifacts/$aid/zip"
+    } > "$zpath" 2>/dev/null \
       && sa_extract_zip "$zpath" "$odir" 2>/dev/null \
       && src=$(sa_import_shard "$idx" "$odir" "$wt"); then
       _fetched[$idx]=1
