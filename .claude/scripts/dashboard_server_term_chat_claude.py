@@ -17,6 +17,7 @@ from dashboard_server_term_chat_msg import (
     _meta_ev,
     _origin_kind,
     _oversized_events,
+    _parse_claude_wrappers,
     _prompt_ev,
     _text_from_blocks,
     _tool_output_text,
@@ -207,7 +208,9 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
             if isinstance(text, dict):
                 text = _text_from_blocks(text.get('content'))
             text = str(text).strip()
-            if text:
+            if subtype == 'local_command' and _parse_claude_wrappers(text) is not None:
+                _append_user_text(events, f'{uid}:0', ts, text, source='claude')
+            elif text:
                 events.append(_meta_ev(f'{uid}:0', ts, rtype, text))
         _mark_new_origins(events, origins, start)
     _flush_oversized_events(events, over_pairs, over_idx, origins)

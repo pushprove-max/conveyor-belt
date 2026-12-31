@@ -124,6 +124,15 @@ class TerminalChatQueuedTests(unittest.TestCase):
              'message': {'content': '<bash-stdout>hit: </bash-stdout>\nmore\n</bash-stdout>'}},
             {'type': 'user', 'uuid': 'c12',
              'message': {'content': '<bash-input>echo "</bash-input>"</bash-input>\n<bash-stdout>echoed: </bash-input>\n</bash-stdout>'}},
+            # Bug (#4763): the same tags in a system local_command record showed raw in a meta line.
+            {'type': 'system', 'subtype': 'local_command', 'uuid': 's0', 'isMeta': False, 'level': 'info',
+             'content': '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>'},
+            {'type': 'system', 'subtype': 'local_command', 'uuid': 's1', 'isMeta': False, 'level': 'info',
+             'content': '<local-command-stdout></local-command-stdout>'},
+            {'type': 'system', 'subtype': 'local_command', 'uuid': 's2', 'content': '<local-command-stdout> \n</local-command-stdout>'},
+            {'type': 'system', 'subtype': 'local_command', 'uuid': 's3', 'content': '<local-command-stdout>Some text</local-command-stdout>'},
+            {'type': 'system', 'subtype': 'local_command', 'uuid': 's4', 'content': '<local-command-stdout>unclosed'},
+            {'type': 'system', 'subtype': 'informational', 'uuid': 's5', 'content': '<local-command-stdout>Other</local-command-stdout>'},
         ]), [])
         self.assertEqual([(e['kind'], e.get('metaType'), e['text'], e.get('detail')) for e in claude_evs], [
             ('user', None, '/clear', None),
@@ -139,6 +148,10 @@ class TerminalChatQueuedTests(unittest.TestCase):
             ('meta', 'command-output', 'Command output', 'hit: </bash-stdout>\nmore'),
             ('user', None, '! echo "</bash-input>"', None),
             ('meta', 'command-output', 'Command output', 'echoed: </bash-input>'),
+            ('user', None, '/clear', None),
+            ('meta', 'command-output', 'Command output', 'Some text'),
+            ('meta', 'system', '<local-command-stdout>unclosed', None),
+            ('meta', 'system', '<local-command-stdout>Other</local-command-stdout>', None),
         ])
         self.assertEqual(claude_evs[5]['id'], 'c6:0:out')
 
