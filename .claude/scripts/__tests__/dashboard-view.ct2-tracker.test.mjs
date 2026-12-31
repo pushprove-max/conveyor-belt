@@ -5,7 +5,7 @@
 // matching issue count & label space warning, 2-click Save with active-card 409 guard, and
 // non-admin read-only masking.
 import assert from 'node:assert/strict';
-import { cases, full, deliver, settle, act, rulesP, panel } from './dashboard-view.helpers.mjs';
+import { cases, full, deliver, settle, advance, act, rulesP, panel } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -330,6 +330,105 @@ test('Rules -> Issue tracker requires token re-entry when Jira email or deployme
   act(sec(), 'tracker-test').click();
   await settle();
   assert.equal(calls.filter((c) => c.url === '/api/tracker/test').length, 0, 'Server/DC toggle must not test stale Cloud profile');
+});
+
+// Bug caught (F2, E1): st.testError stayed visible or reappeared after re-entering a token, passing a test once OK_MS cleared feedback, discarding edits, or switching providers/auth method (including Use detected settings and Auto-detect from git remote).
+test('Rules -> Issue tracker clears stale Jira testError on token input, passing test after OK_MS, discard, auth method, and provider switch', async () => {
+  const detected = {
+    provider: 'github',
+    host: 'github.com',
+    slug: 'acme/sample',
+    remoteUrl: 'https://github.com/acme/sample.git',
+    tracker: { type: 'github', host: 'github.com', repo: 'acme/sample' },
+  };
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({
+      configured: true,
+      tracker: { type: 'jira', host: 'https://example.atlassian.net', project: 'CHK', forge: 'auto', authRef: 'jira-main' },
+      authRefs: [{ ref: 'jira-main', type: 'jira', method: 'token', host: 'https://example.atlassian.net', user: 'old@example.com', token: '****99aa' }],
+      detected,
+    })),
+    'POST /api/tracker/detect': () => jsonRes(200, detected),
+    'POST /api/tracker/test': () => jsonRes(200, {
+      ok: true,
+      type: 'jira',
+      checks: [{ name: 'auth', ok: true, detail: 'ok' }],
+    }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  const errBox = () => sec().querySelector('.tracker-test-box .tracker-banner-bad');
+
+  const triggerTestError = async () => {
+    const email = act(sec(), 'tracker-jira-email');
+    email.value = 'new@example.com';
+    email.dispatchEvent(new w.Event('input'));
+    act(sec(), 'tracker-test').click();
+    await settle();
+    assert.match(errBox()?.textContent || '', /Re-enter your token/i);
+  };
+
+  // 1. Typing a token clears the banner immediately in syncLive.
+  await triggerTestError();
+  const tok = act(sec(), 'tracker-token-input');
+  tok.value = 'fresh-token-1234';
+  tok.dispatchEvent(new w.Event('input'));
+  assert.equal(errBox(), null, 'typing a token must clear st.testError banner immediately');
+
+  // 2. Running a passing test clears st.testError so it does not reappear after ACT_FEEDBACK OK_MS expires.
+  tok.value = '';
+  tok.dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-test').click();
+  await settle();
+  assert.match(errBox()?.textContent || '', /Re-enter your token/i);
+  const email = act(sec(), 'tracker-jira-email');
+  email.value = 'old@example.com';
+  email.dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-test').click();
+  await settle(); await settle();
+  advance(w, 2600);
+  await settle();
+  assert.equal(errBox(), null, 'stale testError must not reappear above passing results after OK_MS');
+  assert.ok(sec().querySelector('.tracker-test-list'), 'passing test results must remain visible');
+
+  // 3. Discard clears st.testError.
+  await triggerTestError();
+  act(sec(), 'tracker-discard').click();
+  await settle();
+  assert.equal(errBox(), null, 'Discard must clear st.testError banner');
+
+  // 4. Switching provider cards clears st.testError.
+  await triggerTestError();
+  act(sec(), 'tracker-pick-gitlab').click();
+  await settle();
+  assert.equal(errBox(), null, 'switching provider must clear st.testError banner');
+  act(sec(), 'tracker-pick-jira').click();
+  await settle();
+  assert.equal(errBox(), null, 'returning to Jira must not restore stale testError');
+
+  // 5. Switching auth method clears st.testError.
+  await triggerTestError();
+  act(sec(), 'tracker-auth-env').click();
+  await settle();
+  assert.equal(errBox(), null, 'switching auth method must clear st.testError banner');
+
+  // 6. Switching via "Use detected settings" clears st.testError (E1).
+  act(sec(), 'tracker-discard').click();
+  await settle();
+  await triggerTestError();
+  act(sec(), 'tracker-apply-detect').click();
+  await settle();
+  assert.equal(errBox(), null, 'Use detected settings must clear st.testError banner');
+
+  // 7. Switching via "Auto-detect from git remote" clears st.testError (E1).
+  act(sec(), 'tracker-discard').click();
+  await settle();
+  await triggerTestError();
+  act(sec(), 'tracker-detect').click();
+  await settle(); await settle();
+  assert.equal(errBox(), null, 'Auto-detect from git remote must clear st.testError banner');
 });
 
 // Bug caught (E6): renderJiraTestBanner dropped failed visibility/labels check details when auth and access passed.

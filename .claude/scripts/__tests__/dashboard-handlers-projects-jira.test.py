@@ -127,6 +127,82 @@ class ProjectsJiraHandlerTests(unittest.TestCase):
         self.assertEqual(rbad.status, 400, rbad.text)
         spy_run.assert_not_called()
 
+    def test_jira_test_with_remote_url_and_default_forge(self):
+        # Bug caught (F1): _PROJECT_TEST_DRIVER only passed remoteUrl to forge_pairing_check for linear,
+        # leaving Jira with default forge='auto' to probe git inside a non-git temp directory.
+        fake_engine = os.path.join(dh.F, 'jira-forge-engine')
+        fake_conv = os.path.join(fake_engine, 'conveyor', 'conveyor.sh')
+        # stub: inspect the forge mode passed to conveyor.sh and run forge_pairing_check in non-git cwd like JiraTracker.reach_check.
+        dh.write(
+            fake_conv,
+            '#!/usr/bin/env bash\n'
+            'cfg=""\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  if [ "$1" = "--config" ]; then cfg="$2"; shift 2; else shift; fi\n'
+            'done\n'
+            'python3 - "$cfg" <<\'PY\'\n'
+            'import json, sys\n'
+            'from pylib.tracker.linear_config import forge_pairing_check\n'
+            'cfg = json.load(open(sys.argv[1]))\n'
+            'fc = forge_pairing_check(cfg.get("forge", "auto"), "origin", repo_root=None)\n'
+            'checks = [\n'
+            '    {"name": "auth", "ok": True, "detail": "ok"},\n'
+            '    {"name": "access", "ok": True, "detail": "project CHK; 2 open issues match"},\n'
+            '    {"name": "labels", "ok": True, "detail": "ok"},\n'
+            '    {"name": "visibility", "ok": True, "detail": "private"},\n'
+            '    fc,\n'
+            ']\n'
+            'print(json.dumps({"ok": all(c["ok"] for c in checks), "type": "jira", "host": cfg["host"], "project": cfg["project"], "visibility": "private", "checks": checks}))\n'
+            'PY\n',
+            0o755,
+        )
+
+        def run_driver(argv, timeout, env=None, stdin=None):
+            return subprocess.run(
+                ['bash', '-c', argv[-1]],
+                input=json.dumps({**json.loads(stdin), 'engine': fake_engine}),
+                env=dict(os.environ, PYTHONPATH=os.path.join(ds.PLUGIN_ROOT, 'conveyor')),
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+
+        with mock.patch.object(ds, 'run_script', side_effect=run_driver):
+            r_ok = dh.post('/api/projects/test', {
+                'tracker': {'type': 'jira', 'host': 'https://example.atlassian.net', 'project': 'CHK', 'forge': 'auto'},
+                'auth': {'ref': 'jira-chk', 'type': 'jira', 'method': 'token', 'user': 'dev@example.com', 'token': SECRET},
+                'remoteUrl': 'https://github.com/acme/app.git',
+            }, self.adm)
+            r_bad = dh.post('/api/projects/test', {
+                'tracker': {'type': 'jira', 'host': 'https://example.atlassian.net', 'project': 'CHK', 'forge': 'auto'},
+                'auth': {'ref': 'jira-chk', 'type': 'jira', 'method': 'token', 'user': 'dev@example.com', 'token': SECRET},
+                'remoteUrl': 'ssh://user@example.com/repo.git',
+            }, self.adm)
+            r_none = dh.post('/api/projects/test', {
+                'tracker': {'type': 'jira', 'host': 'https://example.atlassian.net', 'project': 'CHK', 'forge': 'none'},
+                'auth': {'ref': 'jira-chk', 'type': 'jira', 'method': 'token', 'user': 'dev@example.com', 'token': SECRET},
+                'remoteUrl': 'ssh://user@example.com/repo.git',
+            }, self.adm)
+
+        self.assertEqual(r_ok.status, 200, r_ok.text)
+        ok_body = r_ok.json()
+        self.assertTrue(ok_body['ok'], ok_body)
+        ok_by = {c['name']: c for c in ok_body['checks']}
+        self.assertTrue(ok_by['access']['ok'], ok_by['access'])
+        self.assertIn('paired github forge (github.com/acme/app) via remote origin', ok_by['access']['detail'])
+
+        self.assertEqual(r_bad.status, 200, r_bad.text)
+        bad_body = r_bad.json()
+        self.assertFalse(bad_body['ok'], bad_body)
+        bad_by = {c['name']: c for c in bad_body['checks']}
+        self.assertFalse(bad_by['access']['ok'], bad_by['access'])
+        self.assertIn('unsupported forge provider', bad_by['access']['detail'])
+
+        self.assertEqual(r_none.status, 200, r_none.text)
+        none_body = r_none.json()
+        self.assertTrue(none_body['ok'], none_body)
+        none_by = {c['name']: c for c in none_body['checks']}
+        self.assertTrue(none_by['access']['ok'], none_by['access'])
+        self.assertIn('forge disabled (tracker.forge=none)', none_by['access']['detail'])
+
 
 if __name__ == '__main__':
     unittest.main()

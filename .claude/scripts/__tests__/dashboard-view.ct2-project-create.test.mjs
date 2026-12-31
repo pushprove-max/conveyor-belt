@@ -827,11 +827,20 @@ test('Test connection must skip the uncreated GitHub repo for a token and pair L
   await click('tracker-pick-linear');
   setInput(w, 'tracker-auth-env', 'LINEAR_API_KEY');
   await click('tracker-test');
-  const [github, linear] = calls.filter((c) => c.url === '/api/projects/test').map((c) => c.body);
+  await click('tracker-pick-jira');
+  setInput(w, 'tracker-host', 'https://example.atlassian.net');
+  setInput(w, 'tracker-project', 'CHK');
+  setInput(w, 'tracker-auth-env', 'JIRA_API_TOKEN');
+  setInput(w, 'tracker-jira-email', 'dev@example.com');
+  await click('tracker-test');
+  const [github, linear, jira] = calls.filter((c) => c.url === '/api/projects/test').map((c) => c.body);
   assert.equal(github.auth.method, 'token');
   assert.equal(github.authOnly, true);
   assert.equal(linear.remoteUrl, 'https://github.com/octo-user/gh-app.git');
   assert.equal('authOnly' in linear, false);
+  // Bug caught (F1): Create on GitHub omitted remoteUrl for Jira, leaving forge='auto' without a repo URL.
+  assert.equal(jira.remoteUrl, 'https://github.com/octo-user/gh-app.git');
+  assert.equal('authOnly' in jira, false);
 });
 
 // Bug caught (E11, E12): Create on GitHub test did not send authOnly for planned repo, and Visibility hint was overwritten on start.

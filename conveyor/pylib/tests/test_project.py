@@ -136,6 +136,61 @@ class ProjectUnitTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertEqual([c["name"] for c in json.loads(out.getvalue())["checks"]], ["auth"])
 
+    def test_check_tracker_jira_remote_url_pairing(self):
+        # Bug caught (F1): _check-tracker only handled remoteUrl forge pairing for linear,
+        # leaving Jira with default forge=auto to fail outside a git checkout.
+        tracker = {"type": "jira", "host": "https://example.atlassian.net", "project": "CHK", "authRef": "jira"}
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = os.path.join(tmp, "spec.json")
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": tracker, "remoteUrl": "https://github.com/acme/app.git"}, fh)
+            seen: list[tuple[dict, str | None]] = []
+
+            def fake_run(t, root, *, remote=None, env=None):
+                seen.append((dict(t), root))
+                return "https://example.atlassian.net", "CHK", "private", [
+                    {"name": "auth", "ok": True, "detail": "ok"},
+                    {"name": "access", "ok": True, "detail": "ok"},
+                    {"name": "forge", "ok": True, "mode": "none", "detail": "skipped"},
+                ]
+
+            with (
+                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value="/tmp/config-repo"),
+                mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_run),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc = project._cmd_check_tracker(["--spec", spec])
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen[0][0]["forge"], "none")
+            self.assertIsNone(seen[0][1])
+            forge = next(c for c in json.loads(out.getvalue())["checks"] if c["name"] == "forge")
+            self.assertTrue(forge["ok"])
+            self.assertEqual(forge["provider"], "github")
+            self.assertEqual(forge["slug"], "acme/app")
+
+            # Unsupported remote URL still fails the forge check; explicit forge=none stays skipped.
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": tracker, "remoteUrl": "ssh://user@example.com/repo.git"}, fh)
+            with (
+                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value=None),
+                mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_run),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc_bad = project._cmd_check_tracker(["--spec", spec])
+            self.assertEqual(rc_bad, 1)
+            self.assertFalse(next(c for c in json.loads(out.getvalue())["checks"] if c["name"] == "forge")["ok"])
+
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": {**tracker, "forge": "none"}, "remoteUrl": "ssh://user@example.com/repo.git"}, fh)
+            with (
+                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value=None),
+                mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_run),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc_none = project._cmd_check_tracker(["--spec", spec])
+            self.assertEqual(rc_none, 0)
+            self.assertEqual(next(c for c in json.loads(out.getvalue())["checks"] if c["name"] == "forge")["mode"], "none")
+
     def test_check_tracker_fills_host_repo_from_remote_url(self):
         # Bug caught: E4/E5 _check-tracker ignored remoteUrl for github/gitlab (when cwd had no git root or was
         # inside an unrelated git repo like ~/.config), running `gh repo view` without or against the wrong repo.

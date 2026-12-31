@@ -274,6 +274,7 @@
         st.draft = defaultDraftFor(dt, st, repo);
         syncAuthFromSaved(st);
         clearArm(st);
+        clearTest(repo, st);
         st.notice = `Pre-filled ${provOf(dt).name} settings from git remote origin.`;
         fb?.ok({ doneText: 'Detected', doneDetail: st.notice });
       }
@@ -315,7 +316,7 @@
       redrawTracker(st);
       return;
     }
-    st.testing = true; st.error = null; st.notice = null;
+    st.testing = true; st.error = null; st.notice = null; st.testError = null;
     const fb = startFb(btn, testFbKey(repo, st), repo, 'Testing', 'Tested');
     redrawTracker();
     const body = { repo, tracker: toPackTracker(st.draft, st.saved) };
@@ -518,7 +519,7 @@
     if (!root) return;
     if (st.draft.type === 'jira') {
       const tKey = testFbKey(repo, st);
-      if (st.testResult || st.testTime || window.ACT_FEEDBACK?.stateOf?.(tKey)?.phase) {
+      if (st.testResult || st.testTime || st.testError || window.ACT_FEEDBACK?.stateOf?.(tKey)?.phase) {
         clearTest(repo, st);
         const testBtn = root.querySelector('[data-act="tracker-test"]');
         if (testBtn && !st.testing) {
@@ -527,6 +528,7 @@
           testBtn.textContent = 'Test connection';
         }
         root.querySelector('[data-act="tracker-jira-summary"]')?.remove();
+        root.querySelector('.tracker-test-box .tracker-banner-bad')?.remove();
         root.querySelector('.tracker-test-list')?.remove();
         const ts = root.querySelector('.tracker-ts');
         if (ts) ts.textContent = 'Not checked yet';
@@ -618,7 +620,8 @@
           if (!st.authRef) { st.authRef = d.authRef || p.defaultRef; st.draft.authRef = st.authRef; }
         }
         clearArm(st);
-        if (st.clearTestOnChange) { st.testResult = null; st.testTime = null; }
+        if (st.clearTestOnChange) clearTest(repo, st);
+        else st.testError = null;
         redrawTracker(st);
       });
       if (m === 'saved') b.disabled = !logins.saved.length;
@@ -822,7 +825,7 @@
       st.draft = clone(st.saved);
       syncAuthFromSaved(st);
       clearArm(st);
-      st.error = null; st.notice = null;
+      st.error = null; st.notice = null; clearTest(repo, st);
       window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
       redrawTracker();
     });
@@ -868,7 +871,7 @@
       if (!st.isAdmin || st.draft.type === p.id) return;
       if (repo) window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
       st.draft = st.saved && p.id === st.saved.type ? clone(st.saved) : defaultDraftFor(p.id, st, repo);
-      syncAuthFromSaved(st); clearArm(st); st.testResult = null; st.testTime = null; redrawTracker(st);
+      syncAuthFromSaved(st); clearArm(st); clearTest(repo, st); redrawTracker(st);
     });
     return card;
   }
@@ -895,7 +898,7 @@
         bar.append(button('Use detected settings', 'btn', 'tracker-apply-detect', 'Pre-fill detected tracker settings', () => {
           const dt = st.detected.tracker && st.detected.tracker.type ? st.detected.tracker.type : 'github';
           window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
-          st.draft = defaultDraftFor(dt, st, repo); syncAuthFromSaved(st); clearArm(st); redrawTracker();
+          st.draft = defaultDraftFor(dt, st, repo); syncAuthFromSaved(st); clearArm(st); clearTest(repo, st); redrawTracker();
         }));
       }
       s1.append(bar);

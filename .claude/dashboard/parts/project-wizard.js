@@ -179,7 +179,7 @@
   function currentRemoteUrl(st) {
     if (W.flow !== 'create') return W.inspectResult?.remoteUrl || null;
     if (W.homeChoice === 'url') return W.homeUrl.trim() || null;
-    if (W.homeChoice !== 'github' || st.draft.type !== 'linear') return null;
+    if (W.homeChoice !== 'github' || !['linear', 'jira'].includes(st.draft.type)) return null;
     const repo = plannedGithubRepo();
     return repo ? `https://github.com/${repo}.git` : null;
   }
