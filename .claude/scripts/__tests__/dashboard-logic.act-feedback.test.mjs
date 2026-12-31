@@ -282,3 +282,82 @@ test('showTarget calls onShow exactly once when Show is clicked on a toast', () 
   toast.show();
   assert.equal(showCalls, 1, 'Show calls onShow only once');
 });
+
+// Bug it catches (F7): start() captured origNodes on inline containers and clear()/resetButtonEl() replaced their
+// child buttons, detaching a focused child control (e.g. a segmented switch option) when okTimer fired.
+test('inline container controls never replace child nodes or apply keepDisabled on clear', () => {
+  const makeEl = (tag, cls = '', text = '') => {
+    const classes = new Set(cls ? cls.split(/\s+/) : []);
+    const attrs = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      textContent: text,
+      isConnected: true,
+      dataset: {},
+      style: {},
+      disabled: false,
+      onclick: null,
+      parentElement: null,
+      children,
+      get childNodes() { return children; },
+      cloneNode() { return makeEl(tag, [...classes].join(' '), el.textContent); },
+      classList: {
+        add: (...xs) => xs.forEach((x) => classes.add(x)),
+        remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+        contains: (x) => classes.has(x),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      replaceChildren: (...ns) => { children.length = 0; children.push(...ns); el.textContent = ns.map((n) => n?.textContent || '').join(''); },
+      append: (...ns) => { children.push(...ns); },
+      after: (n) => {
+        if (!el.parentElement) return;
+        n.parentElement = el.parentElement;
+        const i = el.parentElement.children.indexOf(el);
+        el.parentElement.children.splice(i + 1, 0, n);
+      },
+      remove: () => {
+        if (!el.parentElement) return;
+        const i = el.parentElement.children.indexOf(el);
+        if (i >= 0) el.parentElement.children.splice(i, 1);
+      },
+      closest: () => null,
+      querySelectorAll: (sel) => (sel.startsWith('.') ? children.filter((c) => c.classList.contains(sel.slice(1))) : []),
+      getBoundingClientRect: () => ({ width: 120 }),
+    };
+    return el;
+  };
+  const host = makeEl('div');
+  const seg = makeEl('div', 'rules-seg');
+  const child = makeEl('button', 'btn', 'Notify only');
+  seg.append(child);
+  host.append(seg);
+  seg.parentElement = host;
+  child.parentElement = seg;
+  const doc = {
+    documentElement: { dataset: { ctDest: 'rules' } },
+    createElement: (tag) => makeEl(tag),
+    querySelectorAll: (sel) => (sel === '[data-focus]' ? [seg] : []),
+  };
+  const w = {
+    document: doc,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    DASH_APP: { text: { fill: (el, t) => { el.textContent = t; return el; } } },
+  };
+  w.window = w;
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: w });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-dom.js', import.meta.url), 'utf8'), { window: w, document: doc });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: w, document: doc });
+
+  const ctrl = w.ACT_FEEDBACK.start({ key: 'seg-k', focus: 'seg-k', btn: seg, inline: true, running: 'Saving', done: 'Saved', keepDisabled: true });
+  seg.dataset.focus = 'seg-k';
+  seg.dataset.afPhase = 'ok'; // Simulate phase attribute being present on container.
+  ctrl.ok();
+  assert.equal(w.ACT_FEEDBACK.stateOf('seg-k').origNodes, null, 'inline container must not capture origNodes');
+  w.ACT_FEEDBACK.clear('seg-k');
+  assert.equal(seg.children[0], child, 'inline child button identity is preserved on clear');
+  assert.equal(seg.disabled, false, 'inline container must not get keepDisabled');
+});

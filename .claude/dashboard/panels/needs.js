@@ -171,7 +171,7 @@ function needsWalkRow(ctx, btn, again, g) {
       .then((r) => {
         if (needsWalk !== w) {
           if (r.ok) ctrl?.ok({ doneText: 'Queued', detail: done(), forceToast: true });
-          else ctrl?.fail({ reason: r.localError || `Not queued: ${r.said}`, taken: r.taken, forceToast: true });
+          else ctrl?.fail({ reason: r.taken ? r.said : (r.localError || `Not queued: ${r.said}`), taken: r.taken, forceToast: true });
           return;
         }
         if (r.ok) {
@@ -180,7 +180,7 @@ function needsWalkRow(ctx, btn, again, g) {
           w.note = msg;
           ctrl?.ok({ doneText: 'Queued', detail: msg, forceToast: true });
         } else {
-          const msg = r.localError || `Not queued: ${r.said}`;
+          const msg = r.taken ? r.said : (r.localError || `Not queued: ${r.said}`);
           w.note = msg;
           ctrl?.fail({ reason: msg, taken: r.taken, forceToast: true });
         }
@@ -189,8 +189,8 @@ function needsWalkRow(ctx, btn, again, g) {
       });
   });
   queue.dataset.focus = `needs:walk:${x.repo}:${x.issue}`;
-  window.ACT_FEEDBACK?.apply(queue, `needs:walk:${x.repo}:${x.issue}`);
   acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
+  window.ACT_FEEDBACK?.apply(queue, `needs:walk:${x.repo}:${x.issue}`);
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
 }
@@ -494,6 +494,11 @@ const needsPanel = {
         }
         box.querySelector('.answer-note')?.remove();
         const fbKey = keyFor(labelKey), focus = fbKey;
+        if (af?.isRunning(fbKey)) return;
+        buttons.forEach((b) => {
+          const otherKey = b.dataset.focus;
+          if (b !== btn && otherKey && !af?.isRunning(otherKey)) af?.clear(otherKey);
+        });
         const [running, doneVerb] = af?.verbs(action, more) || ['Working', word];
         const verb = labelKey === 'release' ? 'Queuing' : labelKey === 'fix' ? 'Fixing' : labelKey === 'fresh' ? 'Retrying' : running;
         const doneWord = word || doneVerb;
@@ -520,15 +525,24 @@ const needsPanel = {
             const uCtrl = af?.start({ key: uKey, focus: uKey, repo: c.repo, page: 'Needs you', running: 'Undoing', done: undoWord, forceToast: true });
             controlSaid(ctx, { action: undoAction, args: [target(c)], repo: c.repo }).then((u) => {
               if (!u.ok) {
-                uCtrl?.fail({ reason: u.localError || `Not undone: ${u.said}`, taken: u.taken, forceToast: true });
+                uCtrl?.fail({ reason: u.taken ? u.said : (u.localError || `Not undone: ${u.said}`), taken: u.taken, forceToast: true });
                 return;
               }
               if (undoAction === 'hold') {
                 af?.clear(fbKey);
-                const liveBtn = [...(row()?.querySelectorAll('button') || [])].find((b) => b.dataset.focus === fbKey) || btn;
+                // A refresh may replace box while the request or toast is open; find the live button and row globally.
+                const liveBtn = Array.from(document.querySelectorAll('button[data-focus]')).find((b) => b.dataset.focus === fbKey) || btn;
+                const liveRow = liveBtn.closest('li') || row();
                 liveBtn.textContent = origLabel;
-                if (row()) row().classList.remove('is-pending');
-                busy(false);
+                liveBtn.disabled = false;
+                liveBtn.hidden = false;
+                if (liveRow) {
+                  liveRow.classList.remove('is-pending', 'is-sending');
+                  liveRow.querySelectorAll('.answer button').forEach((b) => { b.disabled = false; b.hidden = false; });
+                  liveRow.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = false; }));
+                } else {
+                  busy(false);
+                }
               } else {
                 busy(true);
               }

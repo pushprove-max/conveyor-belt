@@ -275,6 +275,35 @@ test('belt3d: Retry shows Retrying after confirmation, then Retried and host fac
   } finally { w.close(); }
 });
 
+// Bug it catches (F3): 3D View prefixed a local timeout error with "Not done:".
+test('belt3d: Retry localError omits Not done prefix', async () => {
+  const { w } = await openPanel({ list: ['needs', 'belt3d'] });
+  try {
+    w.b3pick('sample:c2-13');
+    const retry = () => [...w.document.querySelectorAll('.b3-actions button')].find((b) => b.dataset.focus === 'belt3d:sample:c2-13:retry');
+    const timeoutErr = Object.assign(new Error('No answer from the Board.'), { localError: 'No answer from the Board.' });
+    w.fetch = async () => { throw timeoutErr; };
+    retry().click();
+    retry().click();
+    await settle(); await settle();
+    assert.equal(retry().parentElement.querySelector(`.af-why[data-for-focus="${retry().dataset.focus}"]`)?.textContent, 'No answer from the Board.');
+  } finally { w.close(); }
+});
+
+// Bug it catches (F3): 3D View prefixed a taken 500 response with "Not done:".
+test('belt3d: Retry taken 500 omits Not done prefix', async () => {
+  const { w } = await openPanel({ list: ['needs', 'belt3d'] });
+  try {
+    w.b3pick('sample:c2-13');
+    const retry = () => [...w.document.querySelectorAll('.b3-actions button')].find((b) => b.dataset.focus === 'belt3d:sample:c2-13:retry');
+    w.reply = new Response('retried #13; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    retry().click();
+    retry().click();
+    await settle(); await settle();
+    assert.equal(retry().parentElement.querySelector(`.af-why[data-for-focus="${retry().dataset.focus}"]`)?.textContent, 'retried #13; ruling NOT logged');
+  } finally { w.close(); }
+});
+
 test('belt3d: Test counts the stuck lane and inspector navigation follows the filter and focuses the crate', async () => {
   const { w, stage } = await openPanel();
   try {

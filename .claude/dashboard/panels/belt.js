@@ -207,7 +207,7 @@
             ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
           } else {
             if (!r.taken) liveCardAct(focus).siblings.forEach((x) => { x.disabled = false; delete x.dataset.afLock; });
-            ctrl?.fail({ reason: r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+            ctrl?.fail({ reason: r.taken || r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
           }
         });
       };

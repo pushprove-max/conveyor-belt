@@ -982,3 +982,38 @@ test('Belt waiting push Push now keeps Pushing, Try again, and Started across dr
   assert.equal(pushBtn().textContent, '✓ Started', 'Push now keeps Started after completion redraw');
   assert.ok(pushBtn().classList.contains('is-ok'), 'Push now keeps is-ok after completion redraw');
 });
+
+// Bug it catches (F1): ACT_FEEDBACK.apply() ran before inserting card action buttons into box, dropping .af-why on redraw.
+test('Belt card action refusal keeps .af-why beside Try again after switching List to Stages and back', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut', 'land'];
+  deliver(w, d);
+  const belt = shown(w, 'belt');
+  const stopBtn = () => belt.querySelector(`li[data-key*="${c.card}"] [data-act="stop-card"]`);
+  w.reply = new Response('busy now', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  stopBtn().click();
+  stopBtn().click();
+  await settle(); await settle();
+  assert.equal(stopBtn().textContent, 'Try again');
+  assert.match(stopBtn().parentElement.querySelector(`.af-why[data-for-focus="${stopBtn().dataset.focus}"]`)?.textContent || '', /Not done: busy now/);
+  belt.querySelector('[data-belt-view="stages"]').click();
+  const d2 = full();
+  d2.panels.belt.data.cards[0].acts = ['shut'];
+  next(w, d2);
+  belt.querySelector('[data-belt-view="list"]').click();
+  assert.equal(stopBtn().textContent, 'Try again');
+  assert.match(stopBtn().parentElement.querySelector(`.af-why[data-for-focus="${stopBtn().dataset.focus}"]`)?.textContent || '', /Not done: busy now/);
+});
+
+// Bug it catches (F3): a taken 500 response on a Belt card action was prefixed with "Not done:".
+test('Belt card action taken 500 omits Not done prefix', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut'];
+  deliver(w, d);
+  const stopBtn = shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] [data-act="stop-card"]`);
+  w.reply = new Response('stopped and kept; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  stopBtn.click();
+  stopBtn.click();
+  await settle(); await settle();
+  assert.equal(stopBtn.parentElement.querySelector(`.af-why[data-for-focus="${stopBtn.dataset.focus}"]`)?.textContent, 'stopped and kept; ruling NOT logged');
+});

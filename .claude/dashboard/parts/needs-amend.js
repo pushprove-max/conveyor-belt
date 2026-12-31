@@ -59,7 +59,7 @@
           if (r.ok) {
             ctrl?.ok({ doneText: 'Saved', detail: amendDone(t, fresh) });
           } else {
-            ctrl?.fail({ reason: r.localError || `Not done: ${r.said}`, taken: r.taken, takenTitle: 'Saved with warning' });
+            ctrl?.fail({ reason: r.taken ? r.said : (r.localError || `Not done: ${r.said}`), taken: r.taken, takenTitle: 'Saved with warning' });
           }
         });
     });

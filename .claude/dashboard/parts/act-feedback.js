@@ -203,6 +203,7 @@
 
   function resetButtonEl(btn, st) {
     if (!btn) return;
+    if (st.inline) { clearBtn(btn); return; }
     const hadPhase = Boolean(btn.dataset.afPhase);
     const afDisabled = btn.dataset.afDisabled === '1';
     const taken = st.phase === 'bad' && st.taken;
@@ -226,7 +227,7 @@
     unobserve(st);
     const btn = findByFocus(st.focus);
     resetButtonEl(btn, st);
-    if (btn && st.keepDisabled && st.phase === 'ok' && st.kind !== 'toggle') {
+    if (btn && !st.inline && st.keepDisabled && st.phase === 'ok' && st.kind !== 'toggle') {
       btn.disabled = true;
       if (btn.tagName !== 'SELECT') btn.textContent = st.doneText || st.origLabel || btn.textContent;
     }
@@ -513,8 +514,8 @@
       doneText: '',
       okMsg: '',
       width: opts.kind === 'toggle' ? 0 : width,
-      origLabel: (sameFocus && prev.origLabel) || (btn && btn.tagName !== 'SELECT' ? btn.textContent : ''),
-      origNodes: (sameFocus && prev.origNodes) || (btn && opts.kind !== 'toggle' && btn.tagName !== 'SELECT' && btn.childNodes ? Array.from(btn.childNodes, (n) => n.cloneNode(true)) : null),
+      origLabel: inline ? '' : ((sameFocus && prev.origLabel) || (btn && btn.tagName !== 'SELECT' ? btn.textContent : '')),
+      origNodes: inline ? null : ((sameFocus && prev.origNodes) || (btn && opts.kind !== 'toggle' && btn.tagName !== 'SELECT' && btn.childNodes ? Array.from(btn.childNodes, (n) => n.cloneNode(true)) : null)),
       origDisabled: sameFocus ? prev.origDisabled : Boolean(btn?.disabled),
       onRetry: opts.onRetry || null,
       onDraw: opts.onDraw || null,

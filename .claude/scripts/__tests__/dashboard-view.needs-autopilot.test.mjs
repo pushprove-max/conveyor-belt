@@ -377,3 +377,28 @@ test('Needs You and Autopilot show connector user and via provider badge only wh
   assert.equal(rows[5].querySelector('.ruling-via'), null);
   assert.doesNotMatch(rows[5].textContent, /Answered by|via /);
 });
+
+// Bug it catches (F1): keywordChip called ACT_FEEDBACK.apply(remove, fbKey) before chips.append(chip),
+// so adding another keyword (calling draw()) dropped .af-why beside Try again on the refused chip.
+test('Autopilot refused keyword Remove keeps .af-why after adding another keyword redraws chips', async () => {
+  const d = full(), part = d.panels.needs;
+  part.data.autopilot = { on: true, handledToday: 0, standing: [], reserved: ['billing'], recentRulings: [] };
+  const w = live({ open: ['needs'] }, d);
+  $(w, '#btn-autopilot-drawer').click();
+  const drawer = $(w, '#needs-autopilot');
+  const removeBtn = () => drawer.querySelector('[aria-label="Remove billing"]');
+  w.reply = { ok: false, status: 409, text: async () => 'Busy' };
+  removeBtn().click();
+  await settle();
+  assert.equal(removeBtn().textContent, 'Try again');
+  assert.equal(removeBtn().parentElement.querySelector(`.af-why[data-for-focus="${removeBtn().dataset.focus}"]`)?.textContent, 'Busy');
+
+  const input = drawer.querySelector('.keywords input');
+  input.value = 'security';
+  w.reply = { ok: true, status: 200, text: async () => 'Added' };
+  drawer.querySelector('.keywords form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+  await settle();
+  assert.equal(removeBtn().textContent, 'Try again');
+  assert.equal(removeBtn().parentElement.querySelector(`.af-why[data-for-focus="${removeBtn().dataset.focus}"]`)?.textContent, 'Busy');
+});
