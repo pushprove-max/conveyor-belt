@@ -43,7 +43,7 @@ class TerminalChatTests(unittest.TestCase):
         def row(sid, kind, cli='', pane='%1', agent_sid='', fm_sid='', fm_cli='', fm_dir=''):
             cols = [
                 sid, '1700000000', '0', kind, 'repo', 'max', sid, cli, '/tmp/ct-1/tmux.sock', '0', '', 'auto',
-                'idle', '', '1700000001', 'bash', '1700000001', '', '', '', '', '', '',
+                'idle', '', '1700000001', 'bash', '1700000001', '', '', '', '', '', '', '',
                 pane, agent_sid, fm_sid, fm_cli, fm_dir,
             ]
             return '\t'.join(cols)
