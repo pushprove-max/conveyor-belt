@@ -568,6 +568,9 @@ class RemoteProjects(unittest.TestCase):
             for answer, now in (
                 ((255, '', 'kex_exchange_identification: Connection closed by remote host'), 'Connection closed by remote host'),
                 ((0, 'git@git.example.com:new/shop.git\n', ''), 'matches remote git.example.com/new/shop'),
+                # Bug: with the folder moved on the build host, the check said only that it could not verify the project.
+                ((1, '', 'sh: 1: cd: /srv/shop: No such file or directory\n'),
+                 "Could not read the project's git address on the build machine: sh: 1: cd: /srv/shop: No such file"),
             ):
                 with self.subTest(now=now):
                     self.remote_answer = answer
@@ -694,6 +697,12 @@ class RemoteProjects(unittest.TestCase):
         with self.assertRaisesRegex(ds.Refused, 'no verified local checkout'):
             ds._term_resolve_foreman_checkout('shop')
         self.assertEqual(self._count('clone'), 0)
+
+    def test_message_to_a_foreman_does_not_say_that_one_cannot_start(self):
+        # Bug: with no Git remote on the build host, a message got the wizard's text "a Foreman cannot start here".
+        self.remote_answer = (2, '', "error: No such remote 'origin'")
+        self.assertEqual(ds._connectors._default_tell_fn('shop', 'hello'),
+                         (False, 'could not verify git remote identity for shop'))
 
     def _open(self):
         r = dh.post('/api/terms/models', {}, self.jar)

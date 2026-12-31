@@ -340,7 +340,7 @@ def _board_checkout(main, *, copy):
     repo = _repo_at(meta['recordsMap'], main)
     if repo is None:
         raise ValueError(f'conveyor/host.json has no record for {main}')
-    _project_checkout.remote_project_checkout(repo, meta, copy=copy)
+    _project_checkout.remote_project_checkout(repo, meta, copy=copy, wizard=True)
 
 
 def _copy_here(job_id, main):

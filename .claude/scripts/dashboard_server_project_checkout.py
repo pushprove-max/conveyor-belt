@@ -169,17 +169,20 @@ def save_project_identities(meta):
         list(pool.map(save, meta['recordsMap']))
 
 
-def remote_project_checkout(repo, meta, *, copy=False):
+def remote_project_checkout(repo, meta, *, copy=False, wizard=False):
     """Return (checkout, remote identity) for repo when the build host is another machine.
 
-    copy makes the checkout when this machine has none. Without it that is a refusal."""
+    copy makes the checkout when this machine has none. Without it that is a refusal. A copy, and each check of the Add
+    a project wizard, gives the reason that the address is not known. That reason can say that a Foreman cannot start
+    here, which is wrong for a message to a Foreman, so the other callers get a text without it."""
     refuse = _term_grants._term_refuse
     lc = _term_foreman._term_local_checkout_mod()
     main = meta['recordsMap'][repo]
     board = _control.board_main()
     expected, url, why = _term_foreman._term_expected_remote(main, meta['target'])
     if expected is None:
-        raise refuse(why if copy else f'could not verify git remote identity for {repo}', 409, 'invalid-repo')
+        text = why if copy or wizard else f'could not verify git remote identity for {repo}'
+        raise refuse(text, 409, 'invalid-repo')
 
     def find(identity=expected):
         return lc.local_checkout(repo, _term_foreman._term_host_records(meta), meta['raw'],
