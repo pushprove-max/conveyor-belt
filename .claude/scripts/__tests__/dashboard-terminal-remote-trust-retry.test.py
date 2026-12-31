@@ -5,9 +5,11 @@ import errno
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -124,7 +126,8 @@ class TrustRetry(RemoteProjectsCase):
             real_flushed(fd)
             if not temporary:
                 temporary.extend(glob.glob(os.path.join(os.path.dirname(path), '.claude.json.tmp-*')))
-                self._restore_snapshot()
+                if temporary:  # else another file of the Board is synced
+                    self._restore_snapshot()
 
         with mock.patch.object(tables, 'flushed', flushed):
             self.assertEqual(self._start().status, 201)
@@ -133,9 +136,9 @@ class TrustRetry(RemoteProjectsCase):
         self.assertEqual(self._json(path), {'projects': {}})
         self._assert_not_trusted(path)
 
-    def _publish_after_restore(self, path, undo_fault=None):
+    def _publish_after_restore(self, path, undo_fault=None, **more):
         """Restore a snapshot after the last check of the copy, just before the new settings take path's place. With
-        undo_fault, the next write of path fails with it. Returns the answer of the start."""
+        undo_fault, the next write of path fails with it. more goes to the start. Returns the answer of the start."""
         real_replace, writes = os.replace, []
 
         def replace(src, dst):
@@ -148,7 +151,7 @@ class TrustRetry(RemoteProjectsCase):
             real_replace(src, dst)
 
         with mock.patch.object(os, 'replace', replace):
-            r = self._start()
+            r = self._start(**more)
         self.assertEqual(len(writes), 2, 'the settings were not written and then put back')
         return r
 
@@ -168,6 +171,121 @@ class TrustRetry(RemoteProjectsCase):
         r = self._publish_after_restore(path, OSError(errno.ENOSPC, 'No space left on device'))
         self.assertEqual((r.status, self.sessions), (502, []), r.body)
         self.assertIn(f'No space left on device. Remove hasTrustDialogAccepted of that folder from {path}', r.body.decode())
+
+    def _trust_left(self):
+        """A snapshot took the copy's place, and the Board could not take its trust back. Returns the settings file."""
+        path = self._failed_trust()
+        self.assertEqual(self._publish_after_restore(path, OSError(errno.ENOSPC, 'No space left on device')).status, 502)
+        self._assert_trusted(path)
+        self.sessions.clear()
+        return path
+
+    def _full_disk(self, path):
+        """No new content can take path's place."""
+        real_replace = os.replace
+
+        def replace(src, dst):
+            if dst == os.path.realpath(path):
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            real_replace(src, dst)
+
+        return mock.patch.object(os, 'replace', replace)
+
+    def test_next_start_does_not_use_the_trust_that_was_not_taken_back(self):
+        # Bug it catches: the snapshot's mark is not the copy's, so the next start skipped the trust code and Claude Code
+        # started with the trust that was left. After a restart, the Board did not know of it.
+        path = self._trust_left()
+        with self._full_disk(path):
+            r = self._start()
+        self.assertEqual((r.status, self.sessions), (502, []), r.body)
+        self.assertIn(f'No space left on device. Remove hasTrustDialogAccepted of that folder from {path}', r.body.decode())
+        self._start_after_restart()
+        self.assertEqual(len(self.sessions), 1)
+        self.assertEqual(self._json(path), {'projects': {os.path.realpath(self.dest): {}}})
+
+    def test_resumed_session_does_not_use_the_trust_that_was_not_taken_back(self):
+        # Bug it catches: a resume of a saved session does not go through a start, and used the trust that was left.
+        path = self._trust_left()
+        ref = ds._term_history.record_session(
+            {'id': 'ct-old', 'kind': 'shell-local', 'repo': 'shop', 'cli': 'claude', 'agentSessionId': 'cl-old',
+             'label': 'Old'}, owner='max', worktree=self.dest, status='ended')
+        with mock.patch.object(ds._term_history, '_resolve_cli_binary', return_value='/usr/bin/claude'):
+            with self._full_disk(path):
+                r = dh.post(f'/api/terms/history/{ref}/resume', {}, self.jar)
+            self.assertEqual((r.status, self.sessions), (502, []), r.body)
+            r = dh.post(f'/api/terms/history/{ref}/resume', {}, self.jar)
+        self.assertEqual((r.status, len(self.sessions)), (201, 1), r.body)
+        self.assertEqual(self._json(path), {'projects': {os.path.realpath(self.dest): {}}})
+
+    def _assert_kept_while_away(self, path, away):
+        """With away (path or a folder that holds it) set aside, a start stops. With it back, a start removes the trust."""
+        os.rename(away, away + '-aside')
+        r = self._start()
+        self.assertEqual((r.status, self.sessions), (502, []), r.body)
+        self.assertIn('That file is not there now', r.body.decode())
+        os.rename(away + '-aside', away)
+        self.assertEqual(self._start().status, 201)
+        self.assertEqual(self._json(path), {'projects': {os.path.realpath(self.dest): {}}})
+
+    def test_trust_is_taken_back_from_settings_that_were_set_aside(self):
+        # Bug it catches: a start with the settings file away took it for one with no trust, and forgot the trust. The file
+        # came back, and the next start used it.
+        path = self._trust_left()
+        self._assert_kept_while_away(path, path)
+
+    def test_trust_is_taken_back_when_the_account_folder_was_away(self):
+        # Bug it catches: a start with the account's folder away took the account for a removed one, and forgot the trust.
+        path = self._trust_left()
+        self._assert_kept_while_away(path, os.path.dirname(path))
+
+    def test_trust_that_the_user_gave_after_the_failure_is_kept(self):
+        # Bug it catches: the user removed the Board's trust, as the message says, and then trusted the folder in Claude
+        # Code. The next start deleted that answer.
+        path = self._trust_left()
+        trusted = self._json(path)
+        dh.write(path, json.dumps({'projects': {}}))
+        dh.write(path, json.dumps(trusted))
+        r = self._start()
+        self.assertEqual((r.status, self.sessions), (502, []), r.body)
+        self.assertEqual(self._json(path), trusted)
+        # The step that the message names for the user's own answer.
+        os.remove(re.search(r'If it is, remove (\S+\.json)\.', r.body.decode())[1])
+        self.assertEqual(self._start().status, 201)
+        self.assertEqual(self._json(path), trusted)
+
+    def test_failed_undo_does_not_stop_a_codex_foreman(self):
+        # Bug it catches: a trust that only Claude Code uses stopped each CLI, in the start whose undo fails and in the
+        # next one.
+        path = self._failed_trust()
+        self.sessions.clear()
+        fault = OSError(errno.ENOSPC, 'No space left on device')
+        self.assertEqual(self._publish_after_restore(path, fault, cli='codex').status, 201)
+        with self._full_disk(path):
+            self.assertEqual(self._start(cli='codex').status, 201)
+            self.assertEqual(len(self.sessions), 2)
+            self.assertEqual(self._start().status, 502)
+
+    def test_failed_undo_does_not_stop_a_codex_fast_lane(self):
+        # Bug it catches: the lane start did not say which CLI it is for, so Claude Code's trust stopped Codex.
+        path = self._trust_left()
+        with self._full_disk(path):
+            r = self._start(kind='lane-fast', cli='codex')
+            self.assertEqual((r.status, len(self.sessions)), (201, 1), r.body)
+            self.assertEqual(self._start(kind='lane-fast').status, 502)
+
+    def test_trust_is_not_set_when_the_board_cannot_note_it(self):
+        # Bug it catches: the trust was set with no note of it, so a later start could not know that it must go.
+        path = self._failed_trust()
+        real_mkstemp = tempfile.mkstemp
+
+        def mkstemp(*a, **kw):
+            if 'open-trust' in (kw.get('prefix') or ''):
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return real_mkstemp(*a, **kw)
+
+        with mock.patch.object(tempfile, 'mkstemp', mkstemp):
+            self.assertIn('No space left on device', self._start().json()['trustFault'])
+        self.assertEqual(self._json(path), {'projects': {}})
 
     def _start_after_restart(self):
         """A start that uses a new load of the module. The module that this process loaded before must not run."""

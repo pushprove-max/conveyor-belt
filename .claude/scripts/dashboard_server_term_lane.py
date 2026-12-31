@@ -212,9 +212,9 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
     return lane_real
 
 
-def _term_resolve_host_main(repo, *, copy=False):
+def _term_resolve_host_main(repo, *, copy=False, cli=None):
     """Return (host file, its path, repo's verified local main checkout, whether the build host is another machine).
-    With a remote build host, copy makes the checkout when this machine has none."""
+    With a remote build host, copy makes the checkout when this machine has none, for a start of cli."""
     refuse = _term_grants._term_refuse
     lc = _term_foreman._term_local_checkout_mod()
     try:
@@ -233,7 +233,7 @@ def _term_resolve_host_main(repo, *, copy=False):
                 409, 'invalid-repo',
             )
         return raw_host, host_json, main_real, False
-    main_real, _ = _project_checkout.remote_project_checkout(repo, meta, copy=copy)
+    main_real, _ = _project_checkout.remote_project_checkout(repo, meta, copy=copy, cli=cli)
     return raw_host, host_json, main_real, True
 
 
@@ -263,7 +263,7 @@ def _term_resolve_fast_lane(repo, *, copy_cli=None):
     lane_sh = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'lib', 'lane.sh')
     if not os.path.isfile(lane_sh):
         raise _term_grants._term_refuse('conveyor/lib/lane.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=copy_cli is not None)
+    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=copy_cli is not None, cli=copy_cli)
     explicit = _term_lane_override(raw_host, repo, 'fast', 'Fast lane')
     candidate = explicit
     if explicit is None or (remote and copy_cli is not None):
@@ -310,7 +310,7 @@ def _term_resolve_research_lane(repo, cli=None, model=None, effort=None):
     """Look up repo's Research lane worktree from local host config and verify it as a detached linked worktree.
     cli, model and effort are those of a start: with a remote build host, it makes the missing worktree of a
     configured lane. The lane keeps the model it names, and one that names none saves the start's."""
-    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=True)
+    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=True, cli=cli)
     explicit = _term_lane_override(raw_host, repo, 'research', 'Research lane')
     candidate = explicit if explicit is not None else f'{main_real}-research'
     if remote and cli is not None:
@@ -802,7 +802,7 @@ def _term_stream_research_create(handler, argv, env, timeout=TERM_RESEARCH_SETUP
 def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
     """Validate checkout, config state, model/effort, and conveyor.sh path under the research setup lock."""
     refuse = _term_grants._term_refuse
-    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=True)
+    raw_host, host_json, main_real, remote = _term_resolve_host_main(repo, copy=True, cli=cli)
     # No model is CLI default, which the menu has only with a remote build host.
     if not model and not remote:
         raise refuse(RESEARCH_MODEL_NEEDED, 400, 'bad-body')

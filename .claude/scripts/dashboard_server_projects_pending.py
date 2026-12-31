@@ -77,6 +77,11 @@ def _host_records_list(doc):
     return []
 
 
+def _json_text(doc):
+    """The content of a file that _write_json_atomic() writes."""
+    return json.dumps(doc, indent=2) + '\n'
+
+
 def _write_json_atomic(path, doc, mode, prefix, check=None):
     """check() runs when the new file is complete, just before it takes path's place. If it raises, path stays as it is."""
     _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
@@ -84,8 +89,7 @@ def _write_json_atomic(path, doc, mode, prefix, check=None):
     tfd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=prefix)
     try:
         with os.fdopen(tfd, 'w', encoding='utf-8') as fh:
-            json.dump(doc, fh, indent=2)
-            fh.write('\n')
+            fh.write(_json_text(doc))
             fh.flush()
             flushed(fh.fileno())
         os.chmod(tmp, mode)

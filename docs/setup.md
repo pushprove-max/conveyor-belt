@@ -847,7 +847,10 @@ Claude account that it finds on its machine: the default login, the accounts in 
 folders, the Board runs your login shell, and starts the terminal service if terminals are on and the service is down.
 An answer that you gave for the folder does not change. A checkout that you put in place of the copy,
 for example from a backup, keeps its trust setting. If you replace the copy while the Board saves your trust, the Board
-takes the trust back. If it cannot, the start stops, and the message names the setting to remove.
+takes the trust back. If it cannot, the start stops, and the message names the setting to remove. The next start, or
+resume of a Claude Code session in that folder, tries again before Claude Code opens, also after the Board restarts. If
+the settings file is missing or changed since then, the Board does not change it: Claude Code does not start, and the
+message says what to do. The other CLIs start as usual.
 
 If the Board cannot save the setting, **Copy to this machine** shows the reason, also after the Board restarts, and
 setup continues. Claude Code then asks, and the terminal shows **Waiting for input**. Each later start of Claude Code in

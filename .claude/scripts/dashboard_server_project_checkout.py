@@ -6,6 +6,7 @@ import concurrent.futures
 import contextlib
 import ctypes
 import errno
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import time
 
 import dashboard_limit_usage as _limit_usage
 import dashboard_server_auth as _auth
+import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
@@ -273,11 +275,29 @@ def _claude_lock(path):
         os.rmdir(lock)
 
 
+def _claude_entry(path, checkout):
+    """(the file that path leads to, its content, its mode, checkout's entry in that content, the content's SHA-256 or
+    None when there is no file) of a Claude Code settings file. Call it under _claude_lock(path)."""
+    real = os.path.realpath(path)  # Claude Code also writes through a link
+    try:
+        with open(real, 'rb') as f:
+            raw, mode = f.read(), stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+        doc, digest = json.loads(raw.decode('utf-8')), hashlib.sha256(raw).hexdigest()
+    except FileNotFoundError:
+        doc, mode, digest = {}, 0o600, None
+    projects = doc.setdefault('projects', {}) if isinstance(doc, dict) else None
+    entry = projects.setdefault(checkout, {}) if isinstance(projects, dict) else None
+    if not isinstance(entry, dict):
+        raise TypeError('its content does not have the form that Claude Code writes')
+    return real, doc, mode, entry, digest
+
+
 def _trust_in(path, checkout, mark):
     """Set the user's trust for checkout in one Claude Code settings file. An entry that has an answer keeps it. mark is
     the copy's _copy_mark(). A folder that replaced the copy, also during the wait for the lock or the write of the new
     settings, is a ValueError. Nothing can hold the folder in place while the new settings take the file's place, so the
-    copy is checked again after that, and the trust is taken back, under the same lock, if the folder is not the copy."""
+    copy is checked again after that, and the trust is taken back, under the same lock, if the folder is not the copy.
+    The _open_trust() file is there from before the write until one of the two is done."""
     import dashboard_server_projects_pending as _pending
 
     def same_copy():
@@ -285,31 +305,105 @@ def _trust_in(path, checkout, mark):
             raise ValueError(f'another folder replaced the copy at {checkout}')
 
     with _claude_lock(path):
-        real = os.path.realpath(path)  # Claude Code also writes through a link
-        try:
-            with open(real, encoding='utf-8') as f:
-                doc, mode = json.load(f), stat.S_IMODE(os.fstat(f.fileno()).st_mode)
-        except FileNotFoundError:
-            doc, mode = {}, 0o600
-        projects = doc.setdefault('projects', {}) if isinstance(doc, dict) else None
-        entry = projects.setdefault(checkout, {}) if isinstance(projects, dict) else None
-        if not isinstance(entry, dict):
-            raise TypeError('its content does not have the form that Claude Code writes')
+        real, doc, mode, entry, _ = _claude_entry(path, checkout)
         if TRUST_KEY not in entry:
             entry[TRUST_KEY] = True
-            _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-', check=same_copy)
+            written = hashlib.sha256(_pending._json_text(doc).encode('utf-8')).hexdigest()
+            _pending._write_json_atomic(_open_trust(checkout), {'settings': path, 'written': written}, 0o600,
+                                        '.dashboard-open-trust.tmp-')
+            try:
+                _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-', check=same_copy)
+            except (OSError, ValueError):
+                _close_trust(checkout)  # the settings are as they were
+                raise
             try:
                 same_copy()
             except (OSError, ValueError):
-                del entry[TRUST_KEY]
-                try:
-                    _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-')
-                except (OSError, ValueError) as e:
-                    raise _term_grants._term_refuse(
-                        f'The Board cannot confirm that {checkout} is still its copy, but Claude Code now trusts that '
-                        f'folder. Could not take the trust back: {getattr(e, "strerror", None) or e}. Remove {TRUST_KEY} '
-                        f'of that folder from {real}, then try again.', 502, 'copy-failed') from None
+                _remove_trust(path, checkout, written)
                 raise
+            _close_trust(checkout)
+
+
+def _open_trust(checkout):
+    """The file that names the Claude Code settings file where the Board sets the trust of checkout and did not yet
+    confirm that the folder is its copy. It is not in the checkout, as a folder that replaces the copy does not have it.
+    It is {"settings": that file, "written": the SHA-256 of the content that the Board gives it}."""
+    name = hashlib.sha256(os.fsencode(checkout)).hexdigest()
+    return os.path.join(os.path.dirname(_base.AUTH), f'dashboard-open-trust-{name}.json')
+
+
+def _close_trust(checkout):
+    path = _open_trust(checkout)
+    try:
+        os.remove(path)
+    except OSError as e:
+        raise _term_grants._term_refuse(
+            f'Could not remove {path}, which says that the trust of {checkout} is not confirmed: {e.strerror}. '
+            'Correct the cause, then try again.', 502, 'copy-failed') from None
+
+
+def _trust_stays(checkout, path, why):
+    return _term_grants._term_refuse(
+        f'The Board cannot confirm that {checkout} is still its copy, but Claude Code now trusts that '
+        f'folder. Could not take the trust back: {getattr(why, "strerror", None) or why}. Remove {TRUST_KEY} '
+        f'of that folder from {os.path.realpath(path)}, then try again.', 502, 'copy-failed')
+
+
+def _trust_unclear(checkout, path, text):
+    return _term_grants._term_refuse(
+        f'The Board set the trust of {checkout} in {os.path.realpath(path)} and could not confirm that the folder is its '
+        f'copy. {text}, then try again.', 502, 'copy-failed')
+
+
+def _settings_missing(checkout, path):
+    return _trust_unclear(checkout, path, 'That file is not there now, and can come back with the trust. Put it back or, '
+                                          f'if it is gone for good, remove {_open_trust(checkout)}')
+
+
+def _remove_trust(path, checkout, written):
+    """Take back the trust that the Board set for checkout in path. written is the SHA-256 of the content that it gave the
+    file. Call it under _claude_lock(path). The trust in any other content can be a person's own answer, so it stays, and
+    the person says whose it is. A file with no trust closes the matter; a missing one does not, as it can come back."""
+    import dashboard_server_projects_pending as _pending
+    try:
+        real, doc, mode, entry, digest = _claude_entry(path, checkout)
+        if digest is None:
+            raise _settings_missing(checkout, path)
+        if entry.get(TRUST_KEY) is True:
+            if digest != written:
+                raise _trust_unclear(
+                    checkout, path, f'That file changed since then, so the trust can be your own answer. If it is, remove '
+                                    f'{_open_trust(checkout)}. If not, remove {TRUST_KEY} of that folder from {real}')
+            del entry[TRUST_KEY]
+            _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-')
+    except (OSError, TypeError, ValueError) as e:
+        raise _trust_stays(checkout, path, e) from None
+    _close_trust(checkout)
+
+
+def take_trust_back(checkout):
+    """Before Claude Code starts in checkout: take back a trust that the Board set there and could not confirm, as after a
+    failed write or a stop of the Board. Refused when it cannot: Claude Code must not start with that trust."""
+    record = _open_trust(checkout)
+    try:
+        with open(record, encoding='utf-8') as f:
+            doc = json.load(f)
+        path, written = os.fspath(doc['settings']), doc['written']
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, TypeError, KeyError) as e:
+        raise _term_grants._term_refuse(
+            f'Could not read in {record} which Claude Code settings file trusts {checkout}: '
+            f'{getattr(e, "strerror", None) or e}. Remove {TRUST_KEY} of that folder from the .claude.json of each Claude '
+            f'account, remove {record}, then try again.', 502, 'copy-failed') from None
+    if not os.path.isdir(os.path.dirname(path)):
+        raise _settings_missing(checkout, path)  # the lock is in that folder
+    try:
+        with _claude_lock(path):
+            if os.path.lexists(record):  # else the start that held the lock confirmed the copy
+                _remove_trust(path, checkout, written)
+    except (OSError, ValueError) as e:
+        raise _trust_stays(checkout, path, e) from None
 
 
 def _filesystem_id(path):
@@ -449,8 +543,10 @@ def save_project_identities(meta):
         list(pool.map(save, meta['recordsMap']))
 
 
-def remote_project_checkout(repo, meta, *, copy=False, wizard=False):
+def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude'):
     """Return (checkout, remote identity) for repo when the build host is another machine.
+
+    cli is the CLI that a copy is for. A fault with the trust that Claude Code has stops only a start of Claude Code.
 
     copy makes the checkout when this machine has none. Without it that is a refusal. A copy, and each check of the Add
     a project wizard, gives the reason that the address is not known. That reason can say that a Foreman cannot start
@@ -479,9 +575,16 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False):
     # A copy is in its place before Claude Code trusts it, so each start waits here until both are done.
     with _COPY_LOCKS.setdefault(repo, threading.Lock()):
         real = find() or _copy_project(repo, url, expected, board)
-        # A new copy, or one whose trust was not saved. A failed write is tried again, so a start shows a current reason.
-        if mark := _trust_record(real)[1]:
-            _trust_copy(real, meta['raw'], mark)
+        try:
+            take_trust_back(real)  # also for a folder that replaced the copy, which has no mark below
+            # A new copy, or one whose trust was not saved. A failed write is tried again, so a start shows a current
+            # reason.
+            if mark := _trust_record(real)[1]:
+                _trust_copy(real, meta['raw'], mark)
+        except _auth.Refused as e:
+            if cli == 'claude':
+                raise
+            print(f'dashboard: {real}: {e}', file=sys.stderr, flush=True)  # the next start of Claude Code gives it
     # GET /api/terms and the Foreman's own launcher look without ssh, by the repository's name. Where that misses this
     # checkout (the project has another name, or a fork is beside it), the saved identity finds it.
     if find(None) != real:
