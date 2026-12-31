@@ -71,6 +71,10 @@ EOF
 # stub: stand-in git intercepts remote clone URLs hermetically, counts clones, and optionally fails/blocks; also stubs ls-remote for release checks.
 pa_write_git_stub() { # <bin_dir> <bare_repo> <clone_url> <clone_count_file>
   local bin_dir=$1 bare=$2 clone_url=$3 clone_cnt=$4 real_git
+  # stub: the job's push must see a network remote, as it can refuse one that is a folder here. This ssh runs git's
+  # command for the remote, its last argument, on this machine.
+  printf '#!/usr/bin/env bash\n[ "$1" != -G ] || exit 0\nexec bash -c "${@: -1}"\n' > "$bin_dir/ssh" \
+    && chmod +x "$bin_dir/ssh" || fail "could not write the ssh stub"
   real_git=$(command -v git)
   cat > "$bin_dir/git" <<EOF
 #!/usr/bin/env bash
@@ -84,8 +88,9 @@ if [ -n "\${PA_RELEASE_SHA:-}" ] && [ "\${1:-}" = ls-remote ]; then
 fi
 if [ "\$1" = -c ] || [ "\$1" = -C ]; then
   # Approved jobs push settings and verify the tip against the same bare repository as clone.
-  if [ "\$1" = -C ] && [[ \${3:-} == push || \${3:-} == ls-remote ]]; then
-    exec "\$REAL_GIT" -c "url.\$BARE.insteadOf=\$CLONE_URL" "\$@"
+  sub=\${3:-}; [ "\$sub" != -c ] || sub=\${5:-}
+  if [ "\$1" = -C ] && [[ \$sub == push || \$sub == ls-remote || \$sub == fetch ]]; then
+    exec "\$REAL_GIT" -c "url.ssh://git@example.com\$BARE.insteadOf=\$CLONE_URL" "\$@"
   fi
   args=("\$@")
   for ((i = 0; i < \${#args[@]}; i++)); do

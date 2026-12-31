@@ -42,7 +42,8 @@ t_projectaddpushverify() {
   pa_after_setup "$CASE"
   ctl=$S/conveyor/state/control.json
   jq '.rules.push = true' "$ctl" > "$ctl.tmp" && mv "$ctl.tmp" "$ctl" || fail "could not enable rules.push"
-  git init -q --bare -b trunk "$other" && git -C "$S" config remote.origin.pushurl "$other" || fail "could not set push URL"
+  # The push URL has the project's earlier commits: with one that lacks them, the job does not push (projectaddpush.test.sh).
+  git clone -q --bare "$T/$CASE/origin.git" "$other" && git -C "$S" config remote.origin.pushurl "$other" || fail "could not set push URL"
   pa_run_step commit
   [ "$PA_STEP_RC" != 0 ] || fail "commit step succeeded with stale remote branch: $PA_ST"
   [ "$(git -C "$other" rev-parse trunk)" = "$(git -C "$S" rev-parse HEAD)" ] || fail "push did not reach the push URL"
@@ -78,17 +79,25 @@ t_projectadddetached() {
   [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "check changed the folder"
 }
 
-# With push off, the wizard must explain why the settings commit is only local.
+# Bug caught: with the rule "Push when a card lands" off, the job kept the pack local, so a clone had none. A refused
+# push must fail the step and keep the commit, and the retry must push that commit.
 t_projectaddpushoff() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC before
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC before sha bare=$T/$CASE/origin.git
   pa_after_setup "$CASE"
-  before=$(git -C "$T/$CASE/origin.git" rev-parse trunk)
+  jq -e '.rules.push == false' "$S/conveyor/state/control.json" >/dev/null || fail "the fixture's push rule is not off"
+  before=$(git -C "$bare" rev-parse trunk)
+  printf '%s\n' '#!/bin/sh' 'echo "trunk is protected" >&2' 'exit 1' > "$bare/hooks/pre-receive"
+  chmod +x "$bare/hooks/pre-receive" || fail "could not install rejecting hook"
   pa_run_step commit
-  [ "$PA_STEP_RC" = 0 ] || fail "push-off commit failed (rc=$PA_STEP_RC): $PA_ST"
-  jq -e 'any(.steps[]; .name == "commit" and .state == "done" and (.lastLine | contains("not pushed") and contains("next push")))' \
-    <<<"$PA_ST" >/dev/null || fail "missing deferred push message: $PA_ST"
-  [ "$(git -C "$S" rev-parse HEAD)" != "$before" ] && [ "$(git -C "$T/$CASE/origin.git" rev-parse trunk)" = "$before" ] \
-    || fail "push-off job did not keep the settings commit local"
+  sha=$(git -C "$S" rev-parse HEAD)
+  [ "$PA_STEP_RC" != 0 ] && [ "$sha" != "$before" ] && [ "$(git -C "$bare" rev-parse trunk)" = "$before" ] \
+    && jq -e 'any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("trunk is protected")))' \
+      <<<"$PA_ST" >/dev/null || fail "refused push did not fail the step and keep the commit (rc=$PA_STEP_RC): $PA_ST"
+  rm "$bare/hooks/pre-receive"
+  pa_run_step commit
+  [ "$PA_STEP_RC" = 0 ] && [ "$(git -C "$S" rev-parse HEAD)" = "$sha" ] && [ "$(git -C "$bare" rev-parse trunk)" = "$sha" ] \
+    && git -C "$bare" cat-file -e trunk:.conveyor/project.json || fail "retry did not push the same commit (rc=$PA_STEP_RC): $PA_ST"
+  jq -e '.rules.push == false' "$S/conveyor/state/control.json" >/dev/null || fail "the job changed the push rule"
 }
 
 # Saved post-setup copies must not share files, job records, or host records.

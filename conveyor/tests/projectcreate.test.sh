@@ -220,6 +220,10 @@ t_projectcreateurl() {
   first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
   [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
     || fail "first commit ($first_sha) is not on origin refs/heads/main"
+  # Bug caught: with the push rule off, the job finished but a clone of the new project had no pack.
+  jq -e '.rules.push == false' "$dst/conveyor/state/control.json" >/dev/null || fail "the new project's push rule is not off"
+  [ "$(git -C "$bare" rev-parse main:.conveyor/project.json)" = "$(git -C "$dst" rev-parse HEAD:.conveyor/project.json)" ] \
+    || fail "the remote's main does not have the pack: $PA_ST"
   jq -e '.defaultBranch == "main" and .tracker.type == "github" and .tracker.authRef == "gh-create"' \
     "$dst/.conveyor/project.json" >/dev/null \
     || fail "project.json missing expected branch or tracker: $(cat "$dst/.conveyor/project.json")"
@@ -416,7 +420,10 @@ t_projectcreategithubretry() {
   [ "$repo_cnt" = 2 ] && [ "$(cat "$gh_st/create.count")" = 2 ] \
     || fail "expected 2 repos and 2 create calls total, got repos=$repo_cnt creates=$(cat "$gh_st/create.count")"
 
-  # Direct call: retry also reuses a recorded repo that already holds this job's own first commit.
+  # Direct call: retry also reuses a recorded repo that already holds this job's own first commit. The finished job has
+  # pushed the pack too, so put the remote back to the first commit: a retry runs this step only before that push.
+  git -C "$gh_st/repos/octocat__retry-ok-app/bare.git" update-ref refs/heads/main \
+    "$(git -C "$ok_dst" rev-list --max-parents=0 HEAD)" || fail "could not put the remote back to the first commit"
   rc=0
   out=$(pc_step_repo_direct "$PA_BIN" "$PA_JOBS" "$ok_id") || rc=$?
   [ "$rc" = 0 ] && grep -qF "connected origin https://github.com/octocat/retry-ok-app.git" <<<"$out" \

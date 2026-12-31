@@ -3152,7 +3152,8 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
-     `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
+     `host.json`), `commit` (commits the pack and pushes that commit; [Setup](setup.md#setup) says when it does not
+     push), and `doctor` (checks faults, readiness, and held open issues).
    - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (writes `README.md` or copies validated
      files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for

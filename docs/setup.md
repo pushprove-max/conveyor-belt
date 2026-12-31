@@ -785,8 +785,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    - Adding an existing project runs `check` (verifies the record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before changing anything), `clone` (for a repository address), `credential` (saves
      the tracker `authRef` in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and
-     registers the project in `host.json`), `commit` (commits the pack), and `doctor` (checks readiness, faults, and
-     held open issues).
+     registers the project in `host.json`), `commit` (commits the pack and pushes that commit), and `doctor` (checks
+     readiness, faults, and held open issues).
    - Creating a new project runs `check`, `mkdir` (creates the target folder), `copy` (writes `README.md` or copies
      validated files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
@@ -796,6 +796,28 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
 The Board wizard has no control for a starting preset or skipping the pack commit. Only the `--answers` file of
 `conveyor.sh project add` and `conveyor.sh project create` can set `preset` (adding a `preset` step) or
 `commitPack: false` (skipping the commit in `commit`).
+
+`commit` pushes the pack to the project's remote even when the rule **Push when a card lands** is off, so a clone of the
+project has the pack. The rule does not change. If the remote refuses the push, the step fails with git's reason and
+keeps the commit. Click **Try again** to push the same commit. In these cases the step ends without a push, and its last
+line says why:
+
+- The project has no remote.
+- You add an existing project, and its default branch has other commits that the remote does not have. The line names
+  the first five. Push the branch yourself.
+
+If you add an existing project and do not approve its commands, the job does not run the project's `pre-push` hook. If
+the project has this hook and the pack is not on the remote, the step fails and keeps the commit. Push the branch
+yourself, then click **Try again**.
+
+Without that approval, the job also does not run a command that the project's own Git config names, such as
+`core.sshCommand` or a credential helper. It pushes with your own Git settings and the project's remote address. If the
+remote then refuses the login, the step fails with git's reason. Add the login to your own Git config, then click
+**Try again**.
+
+Without that approval, the job pushes only over HTTPS, HTTP, SSH or the `git://` protocol. If the remote is a folder on
+the build machine, a push can run a hook in that folder, so the step fails and keeps the commit. Push the branch
+yourself, then click **Try again**.
 
 On a remote build machine, the Board server tracks the job and adds the finished project to its own `host.json`, even
 when the page is closed or the Board restarts. The finish page shows **Adding it to the Board** until `host.json` has

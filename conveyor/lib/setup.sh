@@ -207,9 +207,15 @@ declare -F _origin_is_local_dir >/dev/null || . "${BASH_SOURCE[0]%/*}/pymod.sh" 
 # A worker can stop during install or label lookup before the parent sees setup return.
 setup_save_pack_state() (
   . "$HERE/lib/projectadd.sh" || return 1
-  local PA_W_ID=$1 spec
+  local PA_W_ID=$1 spec sha state
   _pa_valid_id "$PA_W_ID" || return 1
   spec=$(<"$(_pa_job_path "$PA_W_ID")") || return 1
+  if [ "${2:-}" = allow-head-move ]; then
+    # packcommit() just made this commit: a retry must know it from the user's own commits (packothers()).
+    sha=$(git -C "$MAIN" rev-parse HEAD) \
+      && state=$(jq -c --arg c "$sha" '.packCommit = $c' "$(_pa_state_path "$PA_W_ID")") \
+      && _pa_state_write "$PA_W_ID" "$state" || return 1
+  fi
   _pa_save_reviewed_state "$MAIN" "$spec" "${2:-}"
 )
 
@@ -664,15 +670,136 @@ desktopbundle() {
     echo "$d/conveyor-units.mcpb: open it in Claude Desktop to install it"
   fi
 }
+# What each place that the remote pushes to has at <ref> now, one `<ref>:<sha>` a line (no sha: no such branch), as
+# git push --force-with-lease takes it. It asks each place, with packpushwait()'s gitcmd: the tracking branch can be
+# old, and a push URL can name another repository than the one git fetches from. Fails (1) with git's reason on stderr.
+packleases() ( # <ref>
+  local tip rc url urls from
+  set -o pipefail
+  from=$(git -C "$MAIN" remote get-url "$REMOTE") && urls=$(git -C "$MAIN" remote get-url --push --all "$REMOTE") || return 1
+  while IFS= read -r url; do
+    # By name where it can be: the remote's other settings (a proxy) then apply.
+    [ "$url" != "$from" ] || url=$REMOTE
+    rc=0
+    tip=$("${gitcmd[@]}" ls-remote --exit-code -- "$url" "$1" </dev/null) || rc=$?
+    # 2: the remote answered and has no such branch, so it lacks every commit.
+    [ "$rc" = 0 ] || [ "$rc" = 2 ] || return 1
+    tip=${tip%%$'\t'*}
+    if [ -n "$tip" ] && ! "${gitcmd[@]}" cat-file -e "$tip^{commit}" 2>/dev/null; then
+      "${gitcmd[@]}" fetch -q --no-auto-gc --no-tags --no-recurse-submodules -- "$url" "$1" </dev/null >&2 || return 1
+    fi
+    printf '%s:%s\n' "$1" "$tip"
+  done <<<"$urls" | LC_ALL=C sort -u
+)
+
+# The commits up to <sha> that a place in <leases> (packleases()) lacks, one `<short sha> <subject>` a line, without the
+# pack's commit that project job <job> made.
+packothers() ( # <job> <sha> <leases>
+  local own lease tip
+  set -o pipefail
+  own=$(jq -r '.packCommit // ""' "$(_pa_state_path "$1")") || return 1
+  while IFS= read -r lease; do
+    tip=${lease##*:}
+    "${gitcmd[@]}" log --no-show-signature --format='%H %h %s' "$2" ${tip:+"^$tip"} -- || return 1
+  done <<<"$3" | awk -v own="$own" '$1 != own && !seen[$1]++ { sub(/^[^ ]+ /, ""); print }'
+)
+
+# Pushes <sha> only to a branch that still is where <leases> says: one that moved back since would take other commits
+# along. A push by name goes to each push URL, so with different leases there is one push for each: a place that has
+# <sha> already is up to date in each later push, and the last push is good only when every place has it.
+packpushleased() { # <sha> <ref> <leases>
+  local lease tip rc=0
+  # A push to a path on this machine runs the hooks of the repository there, which the project can supply, and git
+  # passes none of our settings on to it. So without the user's approval git pushes over the network only.
+  [ -z "$clean" ] || local -x GIT_ALLOW_PROTOCOL=https:http:ssh:git
+  while IFS= read -r lease; do
+    tip=${lease##*:}
+    # A lease lets git replace the branch, so the push must only add to it.
+    if [ -n "$tip" ] && ! "${gitcmd[@]}" merge-base --is-ancestor "$tip" "$1"; then
+      echo "rejected: $REMOTE has commits on $BRANCH that this checkout does not have. Pull them, then try again"
+      return 1
+    fi
+    rc=0
+    "${gitcmd[@]}" push "${only[@]}" --force-with-lease="$lease" -- "$REMOTE" "$1:$2" </dev/null || rc=$?
+  done <<<"$3"
+  return "$rc"
+}
+
+# Makes <dir> a bare repository with the project's objects and, of the project's own Git config, only the settings below:
+# where the remote is and how to reach it. None of them names a command, so git run with GIT_DIR=<dir> runs no command
+# that the project names, but an address can choose the transport: the caller limits those with GIT_ALLOW_PROTOCOL. The
+# user's own Git config applies as always.
+packcleangit() { # <dir>
+  local d=$1 fmt objects shallow scope kv key val sub
+  fmt=$(git -C "$MAIN" rev-parse --show-object-format) \
+    && objects=$(cd "$MAIN" && cd "$(git rev-parse --git-path objects)" && pwd -P) \
+    && shallow=$(cd "$MAIN" && git rev-parse --git-path shallow) \
+    && git init -q --bare --template= --object-format="$fmt" "$d" && mkdir -p "$d/objects/info" \
+    && printf '%s\n' "$objects" > "$d/objects/info/alternates" || return 1
+  [[ $shallow == /* ]] || shallow=$MAIN/$shallow
+  [ ! -e "$shallow" ] || cp "$shallow" "$d/shallow" || return 1
+  git -C "$MAIN" config --show-scope -z --list > "$d/project-config" || return 1
+  while IFS= read -r -d '' scope && IFS= read -r -d '' kv; do
+    key=${kv%%$'\n'*}
+    [[ $scope =~ ^(local|worktree)$ ]] \
+      && [[ $key =~ ^(http\..*|url\..*\.(insteadof|pushinsteadof)|remote\..*\.(url|pushurl|proxy|proxyauthmethod)|credential\.(.*\.)?(username|usehttppath))$ ]] \
+      || continue
+    # A key with no value means true.
+    val=true
+    [[ $kv != *$'\n'* ]] || val=${kv#*$'\n'}
+    val=${val//\\/\\\\} val=${val//\"/\\\"} val=${val//$'\n'/\\n}
+    sub=${key#*.}
+    if [[ $sub == *.* ]]; then
+      sub=${sub%.*} sub=${sub//\\/\\\\}
+      sub=" \"${sub//\"/\\\"}\""
+    else
+      sub=''
+    fi
+    # Written here, not with git config: a value can be a login, which must not be in a command's arguments.
+    printf '[%s%s]\n\t%s = "%s"\n' "${key%%.*}" "$sub" "${key##*.}" "$val" >> "$d/config" || return 1
+  done < "$d/project-config"
+}
+
+# Pushes the pack's commit to the remote and checks that the branch there has it. For project job <job>, a project with
+# no remote is not pushed. Neither is one that existed before the job when the push would take other commits along: the
+# last line says why, and the step is done. When the project's commands are not approved, git runs no command that an
+# existing project's own Git config names (packcleangit()). The project's pre-push hook is not run then either, and the
+# push is not made without it: the step fails until the user has pushed the branch. The same holds for a remote that is
+# a path on this machine (packpushleased()).
 packpushwait() (
-  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source spec urls PA_W_ID=$2
-  local -a gitcmd=(git -C "$MAIN")
+  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source spec urls hook='' rest='' leases='' clean='' made=yes PA_W_ID=$2
+  local -a gitcmd=(git -C "$MAIN") only=()
   local -x GIT_TERMINAL_PROMPT=0
+  # The project's Git config can make a push take tags along, or run a push in each submodule.
+  [ -z "$job" ] || only=(--no-follow-tags --no-recurse-submodules)
   sha=$("${gitcmd[@]}" rev-parse HEAD) || return 1
+  [ -z "${CONVEYOR_NO_REPO_EXEC:-}" ] || gitcmd+=(-c core.hooksPath=/dev/null)
   if [ -n "$job" ]; then
     . "$HERE/lib/projectadd.sh" || return 1
     _pa_valid_id "$job" || return 1
     spec=$(<"$(_pa_job_path "$job")") || return 1
+    row=$(git -C "$MAIN" remote) || return 1
+    if ! grep -qxF -- "$REMOTE" <<<"$row"; then
+      echo "conveyor: committed ${sha:0:7}, not pushed: the project has no remote $REMOTE"
+      return 0
+    fi
+    [ "$(jq -r '.kind // ""' <<<"$spec")" = create ] || made=''
+    if [ -z "$made" ] && [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+      # In the project's Git folder, so that the user's own includeIf "gitdir:" settings for it still apply.
+      clean=$(cd "$MAIN" && cd "$(git rev-parse --git-dir)" && mktemp -d "$(pwd -P)/conveyor-push.XXXXXX") || return 1
+      trap 'rm -rf -- "$clean"' EXIT
+      packcleangit "$clean" || return 1
+      gitcmd=(env GIT_DIR="$clean" "${gitcmd[@]}")
+      # To read from a path on this machine runs no hook there, so a retry can see a push that the user made.
+      export GIT_ALLOW_PROTOCOL=https:http:ssh:git:file
+      # The job's environment turns hooks off (project_worker(), lib/projectadd.sh): read the project's own hook path.
+      hook=$(cd "$MAIN" && env -u GIT_CONFIG_COUNT git rev-parse --git-path hooks/pre-push) || return 1
+      [[ $hook == /* ]] || hook=$MAIN/$hook
+      [ -x "$hook" ] || hook=''
+      # Newer git also takes a hook from its config.
+      row=$(git -C "$MAIN" config --show-scope --get-regexp '^hook\..*\.event$') || [ "$?" = 1 ] || return 1
+      ! grep -qE $'^(local|worktree)\t.* pre-push$' <<<"$row" || hook=config
+    fi
     if [ "$(jq -r .home <<<"$spec")" = github ]; then
       urls=$(git -C "$MAIN" remote get-url --push --all "$REMOTE") || return 1
       _pa_check_github_push_target "$spec" "$MAIN" "$urls" "$(jq -r '.public // false' <<<"$spec")" || return 1
@@ -683,13 +810,28 @@ packpushwait() (
       _pa_github_git_auth "$host" gitcmd
     fi
   fi
-  if ! "${gitcmd[@]}" push -- "$REMOTE" "$sha:$ref" >"$log" 2>&1 </dev/null; then
+  if [ -z "$made" ] && ! { leases=$(packleases "$ref") && rest=$(packothers "$job" "$sha" "$leases"); } 2>"$log"; then
+    why="could not compare $BRANCH with $REMOTE${clean:+ (project commands were not approved: no command in the Git config of the project was run)}"
+  elif [ -n "$rest" ]; then
+    rest=$(awk 'NR <= 5 { printf "%s%s", (NR > 1 ? "; " : ""), $0 } END { if (NR > 5) printf "; and %d more", NR - 5 }' <<<"$rest")
+    echo "conveyor: committed ${sha:0:7}, not pushed: $REMOTE does not have these other commits on $BRANCH: $rest. Push $BRANCH yourself${hook:+ (project commands were not approved: pre-push hook was not run)}"
+    return 0
+  elif [ -n "$hook" ] && [ "$leases" != "$ref:$sha" ]; then
+    echo "conveyor: committed ${sha:0:7}, not pushed: project commands were not approved, so the pre-push hook was not run. Push $BRANCH to $REMOTE yourself, then try again" >&2
+    return 1
+  elif [ -z "$made" ] && [ "$leases" != "$ref:$sha" ] && ! packpushleased "$sha" "$ref" "$leases" >"$log" 2>&1; then
+    why="could not push the pack to $BRANCH${clean:+ (project commands were not approved: the job pushes only over HTTPS, HTTP, SSH or git, and runs no command in the Git config of the project. Push $BRANCH yourself, then try again)}"
+  elif [ -n "$made" ] && ! "${gitcmd[@]}" push "${only[@]}" -- "$REMOTE" "$sha:$ref" >"$log" 2>&1 </dev/null; then
     why="could not push the pack to $BRANCH"
   elif ! tip=$("${gitcmd[@]}" ls-remote --exit-code -- "$REMOTE" "$ref" 2>>"$log" </dev/null); then
     why="git ls-remote could not verify $BRANCH"
   elif [ "$tip" != "$sha"$'\t'"$ref" ]; then
     why="the remote branch $BRANCH does not point to $sha"
   else
+    # A push from the clean repository, or no push as the remote has the pack, leaves the tracking branch where it was.
+    if [ -z "$made" ] && git -C "$MAIN" rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
+      git -C "$MAIN" -c core.hooksPath=/dev/null update-ref "refs/remotes/$REMOTE/$BRANCH" "$sha" || return 1
+    fi
     echo "conveyor: pushed the pack to $BRANCH ($sha)"
     return 0
   fi
@@ -715,7 +857,8 @@ print(" ".join(_redact_text(sys.stdin.read()).splitlines()))' "$HERE") || return
 # on, it is pushed to the pack's remote in the background, and pack-commit returns at once, naming the push's log
 # ($PUSHLOGS/<UTC time>-pack-<pid>.log); a push that fails leaves the commit, and main's next push takes it. no commits
 # nothing and says the pack stays on this machine. With the default branch not checked out, or a conflict in the
-# pack, it says so, asks nothing and commits nothing (exit 1). With yes --wait, verify the push even on retry.
+# pack, it says so, asks nothing and commits nothing (exit 1). With yes --wait, verify the push even on retry. A project
+# job (CONVEYOR_SETUP_JOB with --wait) pushes whatever the rule says: the rule is about landed cards (packpushwait()).
 packcommit() {
   local f=.conveyor/project.json st msg out o x push_rule wait='' setup_job=${CONVEYOR_SETUP_JOB:-}
   unset CONVEYOR_SETUP_JOB
@@ -774,14 +917,16 @@ packcommit() {
     git -C "$MAIN" cat-file -e "HEAD:$f" || { echo "conveyor: HEAD has no pack" >&2; return 1; }
     msg='the pack is already committed'
   fi
-  if [ -n "$wait" ]; then
+  if [ -n "$wait" ] && [ -n "$setup_job" ]; then
+    push_rule=true
+  elif [ -n "$wait" ]; then
     push_rule=$(ctl | jq -r '.rules.push | booleans') || return 1
     [ -n "$push_rule" ] || { echo "conveyor: could not read the push rule from the control record" >&2; return 1; }
   else
     push_rule=$(ctl 2>/dev/null | jq -r '.rules.push')
   fi
   if [ "$push_rule" = true ]; then
-    if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+    if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ] && { [ -z "$wait" ] || [ -z "$setup_job" ]; }; then
       echo "conveyor: committed ${fs[*]} on $BRANCH: $msg ($(git -C "$MAIN" rev-parse --short HEAD))"
       echo "conveyor: not pushed (project commands were not approved: pre-push hook was not run)"
       return 0

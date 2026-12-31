@@ -25,6 +25,10 @@ for ((i = 0; i < \${#args[@]}; i++)); do
         fi
         exec "\$REAL_GIT" ls-remote -- "\$BARE"
       fi
+      # The commit step asks for a branch on origin after its push.
+      if [ -n "\$dir" ] && [ "\${args[i+3]:-}" = origin ]; then
+        exec "\$REAL_GIT" ls-remote --exit-code -- "\$BARE" "\${args[i+4]}"
+      fi
       break ;;
     push)
       if [ -n "\$dir" ] && [ "\$(\$REAL_GIT -C "\$dir" remote get-url origin 2>/dev/null || :)" = "\$REMOTE_URL" ]; then
@@ -122,7 +126,7 @@ for ((i = 0; i < \${#args[@]}; i++)); do
         url=\$("\$REAL_GIT" -C "\$dir" remote get-url origin 2>/dev/null || :)
         if [[ \$url == https://github.com/*.git ]] || [[ \$url == git@github.com:*.git ]]; then
           require_gh_auth "\$@"
-          if [ "\${args[i+1]}" = -- ] && [ -f "\$ST_DIR/reject-settings" ]; then
+          if [[ " \$* " == *" -- "* ]] && [ -f "\$ST_DIR/reject-settings" ]; then
             echo "settings rejected" >&2; exit 128
           fi
           if [ -f "\$ST_DIR/fail-push-once" ]; then
