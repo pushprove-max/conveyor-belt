@@ -186,6 +186,34 @@ t_pushsearchhalves() {
   [ "$(jq -r 'select(.files.run) | "\(.files.run) \(.files.of <= 6) \(.files.commit)"' "$STUB/stages")" = "$(awk '{ print NR, "true", $0 }' "$STUB/search")" ] ||
     fail "wrong run numbers: $(cat "$STUB/stages")"
 }
+# Bug it catches: when the search of the first of two failed files ended, the record lost its run numbers, so the Board's
+# bar went back to files (1 of 2) until the next run. c3 adds a second test file and c4 breaks it, so each file has a run.
+t_pushsearchbetween() {
+  local tip
+  pushfix true
+  echo true > "$R/lib/other.test.js" && git -C "$R" add lib || fail "second test file"
+  batchlanding add 3
+  echo false > "$R/lib/other.test.js"
+  batchlanding break 4
+  pushnow 'pushstages; push break 4'
+  node -e '
+    const assert = require("node:assert/strict");
+    global.window = global;
+    global.document = {};
+    for (const f of ["app-shared.js", "app.js", "parts/units-data.js"]) require(process.argv[1] + "/" + f);
+    const search = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s)).filter(r => r.stage === "search");
+    const last = search.findIndex(r => r.files.done.length === 1) - 1, { run, of } = search[last].files;
+    assert.ok(run >= 1 && search[last].files.commit, "the first file had no run");
+    const next = search.findIndex((r, i) => i > last && r.files.commit);
+    assert.equal(next, last + 3, "want the end of one file and the start of the next between two runs");
+    assert.equal(search[next].files.run, run + 1);
+    for (const r of search.slice(last + 1, next)) {
+      const { bar } = UNITS.pushProgress(r);
+      assert.deepEqual([bar.done, bar.chosen], [run, of]);
+    }
+    assert.equal(UNITS.pushProgress(search.at(-1)).bar, null);
+  ' "$SRC/../.claude/dashboard" < "$STUB/stages" || fail "wrong bar between two files: $(cat "$STUB/stages" "$T/$CASE/push.out")"
+}
 # Bug it catches: the halving names a neighbour of the landing, or needs a 7th run, for some place of 21. The real push
 # above has one place; here each place has an answer from arithmetic in place of a test run.
 t_pushsearchany() {

@@ -824,6 +824,7 @@ pushside() { # <worktree> <test.fileCommand> <file>...
 # links: of each file that failed, the files linked to it (testlinked(), read once a file), as the Foreman's wake for a
 # slow push names the later commits that change one (slowpush(), pylib/snapshot/healthrun.py).
 # A run of the search has its number (run), the most runs the search can need (of) and its commit, and started is its own.
+# After a file's search, run and of stay without a commit until the next run: run is then the number of runs done.
 # Only update this push's record. An idle merge has none of its own.
 pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each> <running, a line each>
   pushupdate tests "$@"
@@ -848,7 +849,8 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running>
         if $new then {chosen: .failed, done: [], failed: (if $stage == "search" then .failed else [] end), links: (.links // {})} else . end |
         if $c != "" then .now = $c | .started = (now | todate)
           | if $at == "" then . else .run = ($d | tonumber) | .of = ($f | tonumber) | .commit = $at end
-        else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started, .run, .of, .commit) end)
+        else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started, .commit)
+          | if (.done | length) < (.chosen | length) then . else del(.run, .of) end end)
     elif $c == "" and $skipped == 0 then del(.files)
     elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
     else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), running: ($r | l), skipped: $skipped, links: ((.files.links // {}) + $links)} end |

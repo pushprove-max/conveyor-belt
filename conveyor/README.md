@@ -2124,7 +2124,8 @@ Each file runs in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. While
 Conveyor looks for the landing that broke a file, it also shows `run`, `of` (the most runs the search can need) and
-`commit`. It
+`commit`. After the search for one file, `run` and `of` stay without `commit` until the next run starts: `run` is then
+the number of runs done. The push
 skips a file when the pack sets `test.cache` to `"manifest"` and sets `test.fileCommand`, and a pass from a card,
 the full suite or a push still matches the command and inputs. A file with `noCache` always runs.
 With Push after a combined test run on and `pushbatchtests` set to `all`, every file runs.

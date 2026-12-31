@@ -311,6 +311,16 @@ test('a search shows the run, its commit and its time, and the first line the ti
   assert.deepEqual([p.tag, p.bar, p.at], ['Push stopped', null, pushing.started]);
 });
 
+// Bug it catches: between the searches of two files, the bar went back to files (1 of 2) from the runs done.
+test('a search between two files counts the runs done, not the files', () => {
+  const files = { chosen: ['a', 'b'], done: ['a'], failed: ['a', 'b'], run: 3, of: 8 };
+  for (const now of [undefined, 'b']) {
+    const p = window.UNITS.pushProgress({ stage: 'search', files: { ...files, now } });
+    assert.equal(p.text, 'Looking for the landing that broke 2 files: 3 of at most 8 runs done');
+    assert.deepEqual([p.bar.done, p.bar.chosen], [3, 8]);
+  }
+});
+
 test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
   const repo = 'one';
   const cards = ['todo', 'now'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,
