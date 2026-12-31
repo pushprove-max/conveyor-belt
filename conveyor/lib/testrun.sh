@@ -622,12 +622,13 @@ TESTSKIPPED=$TESTSKIPON TESTSKIPHEALS='heals fix lands comment and doc text that
 # records' test lines: FAILURE and failedrun, lib/testfiles.sh), newest first, then the rest in the order given (the
 # test map's; listcmd()'s, after selfirst()); with CAPFIRST <k>, the first k (those the changed-tests command selects: selfirst()) in the command's order before the rest, so ordered (the command lists first the files it ranks first: bug, a failure on record of the other files it selected put such a file past the cap; and #1723: bug, a file that failed most recently, of which the command runs no case, took the place of the file of the cases it selected). CAPLEFT is how many it left out, CAPNOTE says so (CAPPED), empty when none: the release's run covers them.
 testcap() { # <file>...
-  local n=${CAPMAX:-} fl ks=() defs refs
+  local n=${CAPMAX:-} fl ks=() defs refs m
   CAPFILES=("$@"); CAPLEFT=0; CAPNOTE=''
   [ -n "$n" ] || n=$(cardfiles) # lib/cardlist.sh
   [ $# -gt "$n" ] || return 0
   testowners
-  fl=$({ olds; recs; } 2>/dev/null | jq -cRn --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FAILURE"'
+  m=$(checkedunknown "$STATE.checked") || m='' # the card lines recs() would leave out (skipunknown(), lib/records.sh)
+  fl=$(stdb ask failedtests ${m:+"--unknown=$m"} 2>/dev/null | jq -cRn --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FAILURE"'
     [inputs | fromjson? | objects | select(.step == "test") | failedrun | (.time // "") as $t | failedfiles[] | {f: ., t: $t}]
     | group_by(.f) | map(max_by(.t)) | sort_by(.t) | reverse | map(.f)') || fl='[]'
   # A record that cannot be read leaves the given order: the first test.cardFiles files.

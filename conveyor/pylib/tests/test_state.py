@@ -8,6 +8,7 @@ unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/
 # unit: conveyor/pylib/hiddenrec.py
 # unit: conveyor/pylib/tables.py
 # unit: conveyor/pylib/tests/rpchelp.py
+# unit: conveyor/pylib/tests/statehelp.py
 import contextlib
 import importlib
 import io
@@ -16,7 +17,6 @@ import os
 import socket
 import struct
 import sys
-import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -28,15 +28,10 @@ schema = importlib.import_module("pylib.schema")
 state = importlib.import_module("pylib.state")
 daemon = importlib.import_module("pylib.daemon")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
+statehelp = importlib.import_module("pylib.tests.statehelp")
 
-T ="2026-03-01T00:00:00Z"
+T, line, Folder = statehelp.T, statehelp.line, statehelp.Folder
 ANSWER = {"decided": T, "read": T, "kept": None}  # a build start line's answerAt, a time not known as null
-
-
-def line(step, result="ok", **kw):
-    return {"card": "c1", "issue": 1, "step": step, "time": T, "tokens": {"claude": 0, "codex": 0}, "result": result,
-            "sha": "", "reason": "", **kw}
-
 
 # One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
@@ -55,16 +50,11 @@ GOOD = [
                     {"file": "b", "read": False, "removedAsserts": None, "changedExpected": None, "skipsAdded": None,
                      "timeoutsRaised": None, "casesDeleted": None}]),
     line("landed", done="main"),
-    line("split", "split", split={"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 2, "doneWhen": 3, "files": 4},
-                                  "verdict": "split", "why": "w", "filed": [5], "cards": ["c"], "held": True, "labels": {"c": ["l"]},
-                                  "slices": [{"title": "t", "covers": [1], "dependsOn": [], "doneWhen": ["d"], "files": ["a"]}],
-                                  "forced": True, "resumed": "c0", "answer": "a", "first": {"why": "w0", "answer": "a0"}}),
+    statehelp.SPLIT,
     line("lint", "findings", lint={"asInstalled": True, "gate": "review", "commands": [
         {"findings": 1, "n": 1, "result": "findings", "run": "ruff", "sec": 0.5, "why": None,
          "reported": [{"file": "a.py", "line": 3, "text": "E1"}]}]}),
-    line("grown", "kept", grown={"files": 9, "limit": 8, "mode": "shadow", "verdict": "keep", "why": "w", "core": ["a"], "after": 2,
-                                 "withdrawn": [], "filed": [], "cards": [], "answer": "",
-                                 "slices": [{"title": "t", "dependsOn": [], "doneWhen": [], "files": ["a"]}]}),
+    statehelp.GROWN,
     line("amend", amend={"card": None, "entry": "e", "old": ["a"], "new": ["b"]}),
     line("decision", decision={"question": "q", "options": ["a", "b"]}),
     line("build", wontfix="option 1: WONT-FIX: leave it"),
@@ -250,32 +240,6 @@ FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens"
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden",
             "timedOut", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection", "carriedSec"}
-
-
-class Folder(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.folder = self._tmp.name
-
-    def call(self, *args, data=b""):
-        """state.py <folder> <args> in this process, its stdin data: (exit, stdout, stderr). The database connections
-        the call opened are closed after it, as its process's end closes them."""
-        out, err, dbs, real = io.StringIO(), io.StringIO(), [], state.tables.connect
-        with mock.patch.object(state, "stdin", return_value=data), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(state.tables, "connect", side_effect=lambda f: dbs.append(real(f)) or dbs[-1]):
-            try:
-                rc = state.main(["state.py", self.folder, *args])
-            except SystemExit as e:
-                rc = e.code
-            finally:
-                for db in dbs:
-                    db.close()
-        return rc, out.getvalue(), err.getvalue()
-
-    def file(self, t):
-        with open(os.path.join(self.folder, state.TABLES[t]), "rb") as f:
-            return f.read()
 
 
 class Append(Folder):
@@ -878,104 +842,53 @@ class Daemon(Folder):
         self.assertFalse(os.path.exists(sock_path))
 
 
-class BriefQueries(Folder):
-    def _write_ended(self, rows):
-        os.makedirs(os.path.join(self.folder, "archive"), exist_ok=True)
-        with open(os.path.join(self.folder, "archive", "ended.jsonl"), "w", encoding="utf-8") as f:
-            f.writelines(state.dumps(r) + "\n" for r in rows)
+class FailedTests(Folder):
+    def write(self, t, lines):
+        with open(os.path.join(self.folder, state.TABLES[t]), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
-    def test_splitparts_reads_active_retried_archived_and_rejects_bad_parent(self):
-        """Bug caught: splitparts dropped archived grown/split events, included kept results, or broke (.split // .grown)
-        precedence when resolving split siblings across ended, retried, and active cards."""
-        self._write_ended([
-            line("split", "split", card="ce1", issue=9, split={"verdict": "split", "filed": [11], "cards": ["cE"]}),
-            line("split", "kept", card="ce2", issue=9, split={"verdict": "keep", "filed": [99]}),
-            line("grown", "split", card="ce3", issue=9, grown={"verdict": "split", "files": 9, "limit": 8, "mode": "on",
-                                                              "why": "w", "filed": [12], "cards": ["cG"]}),
-            line("grown", "kept", card="ce4", issue=9, grown={"verdict": "keep", "files": 9, "limit": 8, "mode": "on",
-                                                             "why": "w", "filed": [98]}),
-        ])
-        retried_rows = [
-            line("split", "split", card="cr1", issue=9, split={"verdict": "split", "filed": [13], "cards": ["cR"]}),
-            # Adopted/legacy row with both split and grown dicts: jq (.split // .grown) picks split alone.
-            {"issue": 9, "step": "split", "result": "split", "split": {"filed": [14]}, "grown": {"filed": [97]}},
-        ]
-        good_split = next(x for x in GOOD if x["step"] == "split")
-        good_grown = next(x for x in GOOD if x["step"] == "grown")
-        active_rows = [
-            {**good_grown, "card": "ca1", "issue": 9, "result": "split",
-             "grown": {**good_grown["grown"], "verdict": "split", "filed": [], "cards": ["cA"]}},
-            {**good_split, "card": "ca2", "issue": 10, "result": "split",
-             "split": {**good_split["split"], "filed": [96], "cards": []}},
-        ]
-        self.assertEqual(self.call("append", "retried", data="".join(state.dumps(r) + "\n" for r in retried_rows).encode())[0], 0)
-        rc, _, err = self.call("append", "cards", data="".join(state.dumps(r) + "\n" for r in active_rows).encode())
-        self.assertEqual(rc, 0, err)
-        rc, out, err = self.call("ask", "splitparts", "9")
-        self.assertEqual(rc, 0, err)
-        self.assertIn("rebuilt the ended pick index", err)
-        self.assertEqual([json.loads(x) for x in out.splitlines()], [11, "cE", 12, "cG", 13, "cR", 14, "cA"])
-        rc, out, err = self.call("ask", "splitparts", "9")
-        self.assertEqual((rc, err), (0, ""))
-        self.assertEqual([json.loads(x) for x in out.splitlines()], [11, "cE", 12, "cG", 13, "cR", 14, "cA"])
-        rc, _, err = self.call("ask", "splitparts", "bad")
-        self.assertEqual(rc, 2)
-        self.assertIn("bad", err)
+    def test_failedtests_uses_step_indexes_and_filters_eligible_rows(self):
+        """Bug caught: failedtests scanned non-test rows, reversed retried-then-cards order, changed a stored line (its
+        number format or the spaces around it), dropped pass rows with dict rerun.failures, or emitted malformed or
+        ineligible lines."""
+        r_fail = '  {"card":"r1","step":"test","result":"fail","sec":31.70} '
+        r_pass_rerun = '{"card":"r2","step":"test","result":"pass","rerun":{"failures":{"files":[]}}}'
+        c_fail = '{"card":"c2","step":"test","result":"fail","sec":2.50}'
+        c_pass_rerun = '{"card":"c3","step":"test","result":"pass","rerun":{"failures":{"files":[{"file":"b.test.sh"}]}}}'
+        self.write("retried", ["not json", "[]", json.dumps(line("build", "fail", card="r0")), r_fail, r_pass_rerun,
+                               json.dumps(line("test", "pass", card="r3", rerun={"failures": []})),
+                               json.dumps(line("test", "pass", card="r4", rerun="bad"))])
+        self.write("cards", ["bad json", json.dumps(line("review", "fail", card="c0")),
+                             json.dumps(line("test", "pass", card="c1")),
+                             json.dumps(line("test", "pass", card="c4", rerun=None)), c_fail, c_pass_rerun])
+        ran, real = [], state.tables.connect
 
-    def test_landedrefs_merges_sources_ties_and_validates_refs(self):
-        """Bug caught: landedrefs lost archived or retried landings, reversed equal-timestamp precedence, dropped
-        malformed SHAs before max_by(.time), scanned all landed rows, or accepted malformed refs JSON."""
-        s_end, s_ret, s_act, s_bad = "1" * 40, "2" * 40, "3" * 40, "not-hex"
-        self._write_ended([
-            line("landed", card="cE", issue=1, time="2026-11-01T00:00:00Z", sha=s_end),
-            {"issue": 5, "step": "landed", "time": "2026-11-02T00:00:00Z", "sha": s_end},
-            line("landed", card="cOther", issue=99, time="2026-11-05T00:00:00Z", sha=s_end),
-        ])
-        retried_rows = [
-            line("landed", card="cR", issue=1, time="2026-11-01T00:00:00Z", sha=s_ret),
-            line("landed", card="cCard", issue=0, time="2026-11-02T00:00:00Z", sha=s_ret),
-        ]
-        active_rows = [
-            line("landed", card="cA", issue=1, time="2026-11-01T00:00:00Z", sha=s_act),
-            line("landed", card="cBad", issue=2, time="2026-11-03T00:00:00Z", sha=s_bad),
-        ]
-        self.assertEqual(self.call("append", "retried", data="".join(state.dumps(r) + "\n" for r in retried_rows).encode())[0], 0)
-        rc, _, err = self.call("append", "cards", data="".join(state.dumps(r) + "\n" for r in active_rows).encode())
-        self.assertEqual(rc, 0, err)
-        refs = json.dumps([1, 2, 5, "cCard"])
-        rc, out, err = self.call("ask", "landedrefs", refs)
-        self.assertEqual(rc, 0, err)
-        self.assertIn("rebuilt the ended pick index", err)
-        got = [json.loads(x) for x in out.splitlines()]
-        self.assertEqual(got, [
-            {"card": "cE", "issue": 1, "sha": s_end, "time": "2026-11-01T00:00:00Z", "step": "landed"},
-            {"card": None, "issue": 5, "sha": s_end, "time": "2026-11-02T00:00:00Z", "step": "landed"},
-            {"card": "cR", "issue": 1, "sha": s_ret, "time": "2026-11-01T00:00:00Z", "step": "landed"},
-            {"card": "cCard", "issue": 0, "sha": s_ret, "time": "2026-11-02T00:00:00Z", "step": "landed"},
-            {"card": "cA", "issue": 1, "sha": s_act, "time": "2026-11-01T00:00:00Z", "step": "landed"},
-            {"card": "cBad", "issue": 2, "sha": s_bad, "time": "2026-11-03T00:00:00Z", "step": "landed"},
-        ])
-        rc, out, err = self.call("ask", "landedrefs", refs)
+        def traced(folder):
+            db = real(folder)
+            db.set_trace_callback(ran.append)
+            return db
+
+        with mock.patch.object(state.tables, "connect", side_effect=traced):
+            rc, out, err = self.call("ask", "failedtests")
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual([json.loads(x) for x in out.splitlines()], got)
-        self.assertEqual(self.call("ask", "landedrefs", "[]"), (0, "", ""))
-        for bad in ("{", "{}", "[true]", "[1.5]"):
-            rc, _, err = self.call("ask", "landedrefs", bad)
-            self.assertEqual(rc, 2, f"landedrefs {bad!r}")
-            self.assertTrue(err, f"landedrefs {bad!r} printed no error")
+        self.assertEqual(out.split("\n"), [r_fail, r_pass_rerun, c_fail, c_pass_rerun, ""])
+        # The plans of the statements the call itself ran: a copy of the SQL here would miss a change of the real query.
+        reads = [s for s in ran if s.startswith("SELECT") and "step = 'test'" in s]
+        self.assertEqual(len(reads), 2, reads)
         with contextlib.closing(state.connect(self.folder)) as db:
-            plan_c = " | ".join(r[3] for r in db.execute(
-                "EXPLAIN QUERY PLAN SELECT line FROM cards WHERE +step = 'landed' AND (issue IN (?, ?) OR card IN (?)) ORDER BY n",
-                (1, 2, "cCard")))
-            plan_p = " | ".join(r[3] for r in db.execute(
-                "EXPLAIN QUERY PLAN SELECT card, issue, extra FROM pickhist WHERE source = 'ended' AND issue IN (?, ?) AND extra IS NOT NULL "
-                "UNION SELECT card, issue, extra FROM pickhist WHERE source = 'ended' AND card IN (?) AND extra IS NOT NULL",
-                (1, 2, "cCard")))
-        self.assertIn("cards_issue", plan_c)
-        self.assertIn("cards_card", plan_c)
-        self.assertNotIn("cards_step", plan_c)
-        self.assertIn("sqlite_autoindex_pickhist_1", plan_p)
-        self.assertIn("pickhist_card", plan_p)
+            for t, sql in zip(("retried", "cards"), reads):
+                self.assertIn(f"{t}_step", " | ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql)))
+
+    def test_failedtests_leaves_out_marked_cards_lines_still_unknown(self):
+        """Bug caught: a failure line the record check marked unknown was answered, a marked line the check now accepts
+        or a retried line of a marked number was dropped, or marks that are not line numbers were taken."""
+        newer, good = json.dumps(line("test", "fail", zzzNew=1)), json.dumps(line("test", "fail"))
+        self.write("retried", [newer])
+        self.write("cards", [newer, good, newer])
+        rc, out, err = self.call("ask", "failedtests", "--unknown=1,2")
+        self.assertEqual((rc, out.splitlines(), err), (0, [newer, good, newer], ""))
+        for bad in ("extra", "--unknown=", "--unknown=1,x"):
+            self.assertEqual(self.call("ask", "failedtests", bad)[0], 2, f"failedtests {bad}")
 
 
 if __name__ == "__main__":

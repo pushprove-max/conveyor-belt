@@ -75,6 +75,8 @@ Questions (cards is the card records, retried the lines `retry` took out of them
                             and cards
   landedrefs <refs_json>    compact landed JSON lines ({card, issue, sha, time, step}) matching integer issue numbers
                             or string card IDs in <refs_json>, ordered ended, retried, then cards
+  failedtests [--unknown=<n,...>]  raw test lines eligible for failedrun, ordered retried then cards; less the cards
+                            lines of those line numbers that is_unknown() still refuses, as skipunknown() drops them
 
 state.py --daemon <sock>    serves the commands above on the Unix socket <sock>, as pylib/daemon.py does (see its
                             usage): the module state of that daemon, each call one connection in the stdb_rpc wire
@@ -103,7 +105,7 @@ TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tabl
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
              "samples": 0, "limit": 1, "issuecards": 2, "pickhist": 1, "hascard": 2, "pickcard": 2,
-             "splitparts": 1, "landedrefs": 1}
+             "splitparts": 1, "landedrefs": 1, "failedtests": 0}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
 
@@ -539,6 +541,18 @@ def answer(db, q, a):
         return [l for l, o in objects(rows, True)
                 if any(isinstance(o.get(k), (int, float)) and not isinstance(o.get(k), bool) for k in ("pct", "fiveHourPct"))
                 and isinstance(o.get("time"), str) and (o.get("account") or "") == a[0]]
+    if q == "failedtests":
+        marked = set(map(int, a[0].split(","))) if a else set()
+        out = []
+        for t in ("retried", "cards"):
+            for n, raw in db.execute(f"SELECT n, line FROM {t} WHERE step = 'test' ORDER BY n"):
+                for o in objects([(raw,)]):
+                    r = o.get("rerun")
+                    if (o.get("result") == "fail" or (
+                        o.get("result") == "pass" and isinstance(r, dict) and isinstance(r.get("failures"), dict)
+                    )) and not (t == "cards" and n in marked and is_unknown(raw)):
+                        out.append(raw)
+        return out
 
 
 def say(text):
@@ -562,9 +576,14 @@ def _parse_asks(argv):
             if len(cur) < 2:
                 fail("-o names no file")
             out, cur = mine(cur[1]), cur[2:]
+        marks = []
+        if cur[:1] == ["failedtests"] and len(cur) == 2 and cur[1].startswith("--unknown="):
+            marks = [cur.pop().split("=", 1)[1]]
+            if not all(m.isascii() and m.isdigit() for m in marks[0].split(",")):
+                fail(f"not line numbers: {marks[0]}")
         if not cur or cur[0] not in QUESTIONS or len(cur) - 1 != QUESTIONS[cur[0]]:
             fail(f"not a question: {' '.join(cur)}")
-        asks.append((out, cur[0], cur[1:]))
+        asks.append((out, cur[0], cur[1:] + marks))
         cur = []
     return asks
 
@@ -572,7 +591,7 @@ def _parse_asks(argv):
 def _needed_tables(asks):
     need = set()
     picks = set()
-    by_q = {"pushes": {"cards", "retried"}, "samples": {"samples"},
+    by_q = {"pushes": {"cards", "retried"}, "failedtests": {"cards", "retried"}, "samples": {"samples"},
             "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}
     for _, q, a in asks:
         if q in ("pickhist", "hascard", "pickcard"):
