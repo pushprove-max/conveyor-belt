@@ -713,7 +713,8 @@ lines are safe config directives (no `url`, `config` or `next` line), `foreman c
 substitution or here-document in its arguments), and a search such as `rg` or `grep` whose quoted pattern has
 `gh issue create` in it. Each of these calls can send its output to a file, as in `2>err` or `>out 2>&1`.
 The hook also lets you print `gh issue create` in quotes with `echo` or `printf`, or put it in a here-document
-for a command such as `tee`. You can write two drafts this way in one command or use a here-document
+for a command such as `tee`. A quoted here-document for a program that can run code, such as `python3`, passes unless
+its body names `gh`, `conveyor.sh`, `foreman.sh`, `research-file` or a tracker address. You can write two drafts this way in one command or use a here-document
 with `cat` in a `git commit -m` message. Inside an `if` or a loop, start `echo` or `printf` on a new line
 after `then` or `do` to print an example or write a draft. With `then echo` or `do echo` on one line,
 the hook still refuses the quoted `gh issue create` example.

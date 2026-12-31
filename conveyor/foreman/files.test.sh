@@ -300,12 +300,16 @@ allowed "for f in a b; do $ci; done"
 allowed "out=\"\$($ci)\""
 allowed 'out="$(foreman check-issue /tmp/iss/$f.md --kind fix)"'
 allowed 'conveyor.sh foreman check-issue /tmp/iss/$f.md --kind fix'
+allowed 'S=/tmp/x; bash conveyor/conveyor.sh foreman check-issue $S/a.md --kind fix'
+allowed 'S=/tmp/x; bash conveyor/foreman/foreman.sh ask alpha foreman check-issue $S/a.md --kind fix'
 allowed 'bash /opt/conveyor/foreman.sh ask alpha foreman check-issue "$f" --kind fix'
 allowed 'foreman check-issue /tmp/iss/$f.md --kind fix'
 # Bug caught (follow-ups of #3981: F1, F2, F3, F4): # comments and $'...' quotes broke quote pairing in qtokens/args_unsafe/scan,
 # bare ( inside ${...} pushed c above P so # hid the rest of the line, decoded %0a must not end a comment before qtokens,
 # and checkissue_ok ignored commands after the closing `)` of `out=$(...)` or `out="$(...)"`.
 for c in \
+  'S=/tmp/x; bash conveyor/conveyor.sh foreman check-issue $S/a.md --kind fix; gh issue create --title "$T"' \
+  'S=/tmp/x; bash conveyor/foreman/foreman.sh ask alpha foreman check-issue $S/a.md --kind fix; gh issue create --title "$T"' \
   'foreman.sh ask alpha foreman check-issue "$(gh issue create --title x --body-file b.md)"' \
   'foreman.sh ask alpha foreman check-issue <(gh issue create --title x --body-file b.md)' \
   $'foreman.sh ask alpha foreman check-issue <<EOF\n$(gh issue create --title x --body-file b.md)\nEOF' \
@@ -353,6 +357,8 @@ strict() { jq -cn --arg c "$1" '{tool_input: {command: $c}}' | jq -e --arg stric
 for c in "echo 'gh issue create'" 'printf "%s\n" "gh issue create" | cat' \
   $'if [ -f b.md ]; then\necho \'next: gh issue create\'\nfi' \
   $'for x in a; do\ncat > b.md <<\'EOF\'\ngh issue create\nEOF\ndone' \
+  $'for x in a; do cat > b.md <<\'EOF\'\ngh issue create --title x --body-file b.md\nEOF\ndone' \
+  $'if [ -f a ]; then cat > b.md <<\'EOF\'\ngh issue create --title x --body-file b.md\nEOF\nfi' \
   $'N=$(if [ -f a ]; then echo 1; else echo 2; fi)\ncat > b.md <<\'EOF\'\ngh issue create\nEOF' \
   $'cat > "$TMPDIR/b.md" <<\'EOF\'\ngh issue create\nEOF' \
   $'cd x && cat > b.md <<\'EOF\'\ngh issue create\nEOF' \
@@ -361,10 +367,39 @@ for c in "echo 'gh issue create'" 'printf "%s\n" "gh issue create" | cat' \
   $'git commit -m "$(cat <<\'EOF\'\nfix: stop gh issue create refusals\nEOF\n)"' \
   $'git commit -m "$(cat <<\'EOF\'\ngh issue create\nEOF\n)" && git status' \
   $'tee out <<\'EOF\'\n$(gh issue create)\nEOF' \
-  $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF'; do
+  $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF' \
+  $'python3 - <<\'PY\'\nwith open("a.txt") as f:\n    s = f.read()\ns = s.replace("issue $x", "y")\nPY' \
+  $'python3 - <<\"PY\"\ns = "issue $x"\nPY' \
+  $'python3 - <<\\PY\ns = "issue $x"\nPY' \
+  $'python3 - "$F" <<\'PY\'\ns = "issue $x"\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["gh", "issue", "list"])\nPY'; do
   allowed "$c"
   strict "$c"
   [ "$?" = 1 ] || fail "strict did not return false for text; command: $c"
+done
+# Bug caught (#4688): textdoc dropped every non-shell heredoc body, letting quoted python3 heredocs run gh issue create
+# (via os.system or subprocess.run argv lists) or hit a tracker endpoint without triggering the filing hook.
+for c in \
+  $'python3 - <<\'PY\'\nimport os\nos.system("gh issue create --title x")\nPY' \
+  $'G=gh\npython3 - <<PY\nimport os\nos.system("$G issue create --title x")\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["gh", "issue", "create", "--title", "x"])\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["gh", "-R", "o/n", "issue", "create", "--title", "x"])\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["gh", "issue", "-R", "o/n", "create", "--title", "x"])\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run([\n  "gh",\n  "issue",\n  "create",\n  "--title", "x",\n])\nPY' \
+  $'python3 - <<\'PY\'\nimport urllib.request\nurllib.request.urlopen("https://api.github.com/repos/o/n/issues")\nPY' \
+  $'python3 - <<\'PY\'\n# conveyor.sh\ns = "issue $x"\nPY' \
+  $'python3 - <<\'PY\'\n# foreman.sh\ns = "issue $x"\nPY' \
+  $'python3 - <<\'PY\'\n# research-file\ns = "issue $x"\nPY' \
+  $'python3 - <<\'PY\'\ns = "issue $x"\nPY\ngh issue create --title x'; do
+  filing "$c"
+done
+for c in \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["gh", "issue", "create", "--title", "x"])\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["gh", "issue", "-R", "o/n", "create", "--title", "x"])\nPY' \
+  $'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run([\n  "gh",\n  "issue",\n  "create",\n  "--title", "x",\n])\nPY' \
+  $'python3 - <<\'PY\'\nimport urllib.request\nurllib.request.urlopen("https://api.github.com/repos/o/n/issues")\nPY' \
+  $'python3 - <<\'PY\'\ns = "issue $x"\nPY\ngh issue create --title x'; do
+  strict "$c" || fail "strict missed a python3 heredoc filing; command: $c"
 done
 c="bash -c 'gh issue create'"
 strict "$c" || fail "strict missed a shell script; command: $c"

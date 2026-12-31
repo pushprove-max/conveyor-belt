@@ -365,7 +365,11 @@ def strip_quotes: gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "");
 # Match shell words even after env, a path or a pipe, but not a script name like foreman.sh.
 def shell_word: "(?<![\\w.-])(((ba|da|a|k|mk|z|tc|c|fi|s)?sh|eval|busybox|source|xargs)\\b|\\.(?=\\s))";
 # A variable in a file name changes where the text goes, not which command reads it.
-def doc_args: "(?>[ \\t]+\(redir_target)|[ \\t]*\(redir_op)[ \\t]*((\(lch)|\(dvar))+|\"([^\"$\\\\\u0060]|\(dvar))+\"|\(redir_target)))*";
+def doc_args: "(?>[ \\t]+(?:\(sval)|&?[0-9]+-?|&-)|[ \\t]*\(redir_op)[ \\t]*((\(lch)|\(dvar))+|&?[0-9]+-?|&-|\(sval)))*";
+# Text writers and filters never execute code in stdin; other non-shell heredocs are kept when unquoted, or when quoted and naming a filing tool or tracker.
+def text_writer: "\(checkissue_lead)(?:[\\w./-]+/)?(cat|tee|head|tail|wc|sort|uniq|tr|cut|grep|rg|jq)(?=[ \\t<>]|$)";
+def issues_re: "repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])";
+def doc_trigger_re: "(?<![\\w.-])(gh(-write)?|conveyor\\.sh|foreman\\.sh|research-file)(?![\\w.-])|\(issues_re)|(?i:\\bgithub\\.com\\b|\\bapi\\.github\\.)";
 # Only a simple filter ends the search for a runner safely. A loop or group can run input after a separator.
 def text_filter: "[ \\t]*(cat|tee|head|tail|wc|sort|uniq|tr|cut|grep|rg|jq|sed|awk)\(doc_args)[ \\t]*";
 def text_pipe: "([ \\t]*\\|\(text_filter))*[ \\t]*";
@@ -404,14 +408,20 @@ def textdoc:
     ($ts[:$n] | map(.c + .s) | join("")) as $before
     | ($ts[$n:] | map(.c + .s) | join("") | split("\n")) as $l
     | "(?<msg>git[ \\t]+commit[ \\t]+-m[ \\t]+\"\\$\\(cat)" as $message
-    | ($l[0] | capture("\\A[ \\t]*(?:\($message)|(?!(done|fi|esac)\\b)\(lch)+)\(doc_args)[ \\t]*<<(?<t>-?)[ \\t]*(?<q>['\"]?)(?<w>[\\w.-]+)\\k<q>\(doc_args)\(text_pipe)\\z") // null) as $h
+    | ($l[0] | capture("\\A[ \\t]*(?:\($message)|(?!(done|fi|esac)\\b)\(lch)+)\(doc_args)[ \\t]*<<(?<t>-?)[ \\t]*(?:\\\\(?<bw>[\\w.-]+)|(?<q>['\"]?)(?<w>[\\w.-]+)\\k<q>)\(doc_args)\(text_pipe)\\z") // null) as $h
     | if $h == null or $ts[$n].grouped or ($l[0] | strip_quotes | test(shell_word)) then . else
-      ($l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w])) as $i
+      ($h.bw // $h.w) as $w
+      | ($h.bw != null or $h.q != "") as $quoted
+      | ($l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$w])) as $i
       | if $i == null or ($h.msg != null and (($l[$i+2] // "") | test("^[ \\t]*\\)\"") | not))
-          or ($h.q == "" and ($l[1:$i+1] | any(test("\\$\\(|\u0060|\\\\$")))) then .
+          or (($quoted | not) and ($l[1:$i+1] | any(test("\\$\\(|\u0060|\\\\$")))) then .
         elif $h.msg then
           # A quote opened after the message can span later lines.
           $before + ((($l[0] | split("$(")[0]) + ($l[$i+2:] | join("\n") | sub("^[ \\t]*\\)"; ""))) | textdoc)
+        elif ($l[0] | (test(text_writer) or test(checkissue)) | not)
+          and (($quoted | not) or ($l[1:$i+1] | join("\n") | test(doc_trigger_re))) then
+          $before + ($l[0:$i+2] | join("\n"))
+            + (if $i+2 < ($l | length) then "\n" + ($l[$i+2:] | join("\n") | textdoc) else "" end)
         else $before + $l[0] + "\n" + $l[$i+1]
           + (if $i+2 < ($l | length) then "\n" + ($l[$i+2:] | join("\n") | textdoc) else "" end)
         end
@@ -436,9 +446,11 @@ def output_words($outer):
         else . end) + $t.s])
   | .out | reverse | join("");
 def issue_var_re: "\\bissue\(flags)\\s+\(vword)";
-def gh_filing_re: "\\b(issue\(flags)\\s+(create|new)\\b|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))";
+def gh_argv_sep: "\\s*,[\\s;]*";
+def gh_argv_flags: "(?:\(gh_argv_sep)-[^,\\s;]+(?:\(gh_argv_sep)[^,\\[\\];]+?)?)*";
+def gh_argv_re: "gh(-write)?\(gh_argv_flags)\(gh_argv_sep)issue\(gh_argv_flags)\(gh_argv_sep)(create|new)\\b";
+def gh_filing_re: "\\b(issue\(flags)\\s+(create|new)\\b|\(gh_argv_re)|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))";
 def filing_re: "(\(gh_filing_re)|\(issue_var_re))";
-def issues_re: "repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])";
 def curl_k_re: "\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)";
 def wget_cfg_re: "\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)";
 def expand_re: "\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])";
