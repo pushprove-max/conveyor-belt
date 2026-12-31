@@ -79,8 +79,11 @@ async def _emit_status(ws: _cdp.AsyncWebSocket, rec: Any, *, streaming: bool) ->
     await _safe_send(ws, st)
 
 
-async def _start_stream(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) -> bool:
+async def _start_stream(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], opts: dict[str, Any] | None = None) -> bool:
     if state['viewer'] is not None:
+        if opts is not None and rec.cdp is not None and opts != getattr(rec.cdp, '_screencast_opts', {}):
+            rec.cdp._screencast_opts = opts
+            await rec.cdp.screencast.restart_if_active()
         return True
     try:
         await rec.daemon_ensure(rec)
@@ -95,12 +98,136 @@ async def _start_stream(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
             await _safe_send(ws, {'type': 'error', 'message': str(exc)})
         return False
     assert rec.cdp is not None
+    if opts is not None:
+        rec.cdp._screencast_opts = opts
     _attach_cdp_hooks(ws, rec, state)
+    await _enable_file_chooser_on_active(rec, state)
     viewer = await rec.cdp.screencast.subscribe(ws.send_binary, with_meta=True)
     state['viewer'] = viewer
     await _emit_status(ws, rec, streaming=True)
     await _emit_tabs(ws, rec)
+    await _emit_downloads(ws, rec)
     return True
+
+
+def _parse_stream_opts(msg: dict[str, Any]) -> dict[str, Any]:
+    opts: dict[str, Any] = {}
+    q = msg.get('quality')
+    if isinstance(q, (int, float)) and not isinstance(q, bool):
+        opts['quality'] = max(20, min(95, int(q)))
+    for src_key, dst_key in (('maxWidth', 'maxWidth'), ('maxHeight', 'maxHeight')):
+        v = msg.get(src_key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            opts[dst_key] = max(160, min(3840, int(v)))
+    return opts
+
+
+def _format_download(entry: dict[str, Any], download_dir: str) -> dict[str, Any]:
+    import os
+    guid = str(entry.get('guid') or '')
+    fpath = str(entry.get('filePath') or '')
+    suggested = str(entry.get('suggestedFilename') or '')
+    fname = os.path.basename(fpath) if fpath else os.path.basename(suggested.replace('\\', '/'))
+    host_path = fpath or (os.path.join(download_dir, fname) if (download_dir and fname) else '')
+    return {
+        'dlId': guid,
+        'guid': guid,
+        'url': str(entry.get('url') or ''),
+        'filename': fname or suggested or 'download',
+        'suggestedFilename': suggested,
+        'hostPath': host_path,
+        'state': str(entry.get('state') or 'inProgress'),
+        'receivedBytes': int(entry.get('receivedBytes') or 0),
+        'totalBytes': int(entry.get('totalBytes') or 0),
+        'timestamp': entry.get('timestamp'),
+    }
+
+
+async def _emit_downloads(ws: _cdp.AsyncWebSocket, rec: Any) -> None:
+    if rec.cdp is None:
+        await _safe_send(ws, {'type': 'downloads', 'entries': []})
+        return
+    dl_dir = str(getattr(rec, 'download_dir', '') or '')
+    snap = rec.cdp.download_buf.snapshot()
+    entries = [_format_download(e, dl_dir) for e in snap.get('entries', []) if isinstance(e, dict)]
+    await _safe_send(ws, {'type': 'downloads', 'entries': entries})
+
+
+def _validate_chooser_files(raw_files: Any) -> list[str]:
+    if not isinstance(raw_files, list):
+        raise TypeError('files must be a list')
+    out: list[str] = []
+    for item in raw_files:
+        if not isinstance(item, str) or not item.startswith('/') or any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
+            raise ValueError(f'invalid chooser file path: {item!r}')
+        out.append(item)
+    return out
+
+
+async def _enable_file_chooser_on_active(rec: Any, state: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        return
+    try:
+        _, sid = await rec.cdp.ensure_session()
+    except _cdp.CDPError:
+        return
+    sids = state.setdefault('intercept_sids', set())
+    if sid in sids:
+        return
+    try:
+        await rec.cdp.send('Page.setInterceptFileChooserDialog', {'enabled': True}, session_id=sid)
+        sids.add(sid)
+    except _cdp.CDPError:
+        pass
+
+
+async def _disable_file_chooser_all(rec: Any, state: dict[str, Any]) -> None:
+    sids = list(state.get('intercept_sids') or ())
+    if state.get('intercept_sids') is not None:
+        state['intercept_sids'].clear()
+    if not sids or rec.cdp is None or not rec.cdp.connected:
+        return
+    for sid in sids:
+        try:
+            await rec.cdp.send('Page.setInterceptFileChooserDialog', {'enabled': False}, session_id=sid)
+        except _cdp.CDPError:
+            pass
+
+
+async def _handle_file_chooser_result(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        await _safe_send(ws, {'type': 'fileChooser', 'open': False, 'applied': False})
+        return
+    raw_files = msg.get('files') or []
+    if not raw_files:
+        await _safe_send(ws, {'type': 'fileChooser', 'open': False, 'applied': False})
+        return
+    files = _validate_chooser_files(raw_files)
+    bid = int(msg.get('backendNodeId') or 0)
+    if bid <= 0:
+        raise ValueError('backendNodeId must be a positive integer')
+    _, sid = await rec.cdp.ensure_session()
+    await rec.cdp.send('DOM.setFileInputFiles', {'files': files, 'backendNodeId': bid}, session_id=sid)
+    await _safe_send(ws, {'type': 'fileChooser', 'open': False, 'applied': True, 'count': len(files)})
+
+
+async def _handle_viewport(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) -> None:
+    if rec.cdp is None or not rec.cdp.connected:
+        return
+    _, sid = await rec.cdp.ensure_session()
+    mode = str(msg.get('mode') or 'fit')
+    if mode == 'responsive':
+        width = max(240, min(3840, int(msg.get('width') or 390)))
+        height = max(240, min(3840, int(msg.get('height') or 844)))
+        dpr = max(1.0, min(4.0, float(msg.get('deviceScaleFactor') or 1.0)))
+        mobile = bool(msg.get('mobile', width < 768))
+        await rec.cdp.send('Emulation.setDeviceMetricsOverride', {
+            'width': width, 'height': height, 'deviceScaleFactor': dpr, 'mobile': mobile,
+        }, session_id=sid)
+        await _safe_send(ws, {'type': 'viewport', 'mode': 'responsive', 'width': width, 'height': height})
+    else:
+        await rec.cdp.send('Emulation.clearDeviceMetricsOverride', session_id=sid)
+        await _safe_send(ws, {'type': 'viewport', 'mode': 'fit'})
 
 
 async def _stop_stream(rec: Any, state: dict[str, Any]) -> None:
@@ -164,7 +291,7 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
             if new_tid and new_tid in cdp.targets:
                 cdp.active_target_id = new_tid
                 try:
-                    await cdp.ensure_session(new_tid)
+                    await _enable_file_chooser_on_active(rec, state)
                     await cdp.screencast.restart_if_active()
                 except _cdp.CDPError:
                     pass
@@ -174,6 +301,7 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
             if opener and opener in cdp.targets:
                 cdp.active_target_id = opener
                 try:
+                    await _enable_file_chooser_on_active(rec, state)
                     await cdp.screencast.restart_if_active()
                 except _cdp.CDPError:
                     pass
@@ -250,6 +378,24 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
         else:
             await cdp.send('Fetch.continueWithAuth', {'requestId': req_id, 'authChallengeResponse': {'response': 'Default'}}, session_id=st.session_id)
 
+    async def _on_download_event(_method: str, params: dict[str, Any], _target_id: str | None) -> None:
+        guid = str(params.get('guid') or '')
+        if not guid:
+            return
+        entry = cdp.download_buf.find_by('guid', guid) or {'guid': guid, **params}
+        dl_dir = str(getattr(rec, 'download_dir', '') or '')
+        await _safe_send(ws, {'type': 'download', 'download': _format_download(entry, dl_dir)})
+
+    async def _on_file_chooser(_method: str, params: dict[str, Any], target_id: str | None) -> None:
+        await _safe_send(ws, {
+            'type': 'fileChooser',
+            'open': True,
+            'backendNodeId': int(params.get('backendNodeId') or 0),
+            'frameId': str(params.get('frameId') or ''),
+            'mode': str(params.get('mode') or 'selectSingle'),
+            'targetId': target_id or '',
+        })
+
     for ev_name, cb in (
         ('Target.targetCreated', _on_target_change),
         ('Target.targetInfoChanged', _on_target_change),
@@ -257,6 +403,9 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
         ('Page.frameNavigated', _on_nav),
         ('Page.javascriptDialogOpening', _on_dialog_open),
         ('Page.javascriptDialogClosed', _on_dialog_closed),
+        ('Page.fileChooserOpened', _on_file_chooser),
+        ('Browser.downloadWillBegin', _on_download_event),
+        ('Browser.downloadProgress', _on_download_event),
         ('Network.responseReceived', _on_response),
         ('Fetch.requestPaused', _on_request_paused),
         ('Fetch.authRequired', _on_auth_req),
@@ -330,10 +479,13 @@ async def _handle_nav(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], 
         await ctrl.reload()
     elif action == 'newTab':
         await ctrl.new_tab(str(msg.get('url') or 'about:blank'))
+        await _enable_file_chooser_on_active(rec, state)
     elif action == 'switchTab':
         await ctrl.switch_tab(str(msg.get('targetId') or ''))
+        await _enable_file_chooser_on_active(rec, state)
     elif action == 'closeTab':
         await ctrl.close_tab(msg.get('targetId'))
+        await _enable_file_chooser_on_active(rec, state)
     await _emit_tabs(ws, rec)
 
 
@@ -359,10 +511,19 @@ async def _handle_command(
         return
     if mtype == 'stream':
         if msg.get('active'):
-            await _start_stream(ws, rec, state)
+            await _start_stream(ws, rec, state, _parse_stream_opts(msg))
         else:
             await _stop_stream(rec, state)
             await _emit_status(ws, rec, streaming=False)
+        return
+    if mtype == 'downloads':
+        await _emit_downloads(ws, rec)
+        return
+    if mtype == 'fileChooserResult':
+        await _handle_file_chooser_result(ws, rec, msg)
+        return
+    if mtype == 'viewport':
+        await _handle_viewport(ws, rec, msg)
         return
     if mtype == 'mouse':
         await _handle_mouse(ws, rec, msg)
@@ -512,7 +673,7 @@ async def handle_viewer_ws(
     rec.daemon_ensure = daemon._ensure_browser
     client_ws = await _cdp.AsyncWebSocket.accept(reader, writer, ws_key)
     state: dict[str, Any] = {
-        'viewer': None, 'hooked_cdp': None, 'hook_entries': [],
+        'viewer': None, 'hooked_cdp': None, 'hook_entries': [], 'intercept_sids': set(),
         'openers': {}, 'pending_auth': None, 'fetch_sid': '', 'tasks': set(),
     }
     loop = asyncio.get_running_loop()
@@ -523,9 +684,10 @@ async def handle_viewer_ws(
         if event.get('type') == 'cdpAttached':
             # Attach synchronously so Page.frameNavigated hooks are live before open_url fires.
             _attach_cdp_hooks(client_ws, rec, state)
+            t0 = loop.create_task(_enable_file_chooser_on_active(rec, state))
             t1 = loop.create_task(_emit_status(client_ws, rec, streaming=state.get('viewer') is not None))
             t2 = loop.create_task(_emit_tabs(client_ws, rec))
-            for t in (t1, t2):
+            for t in (t0, t1, t2):
                 state['tasks'].add(t)
                 t.add_done_callback(state['tasks'].discard)
             return
@@ -540,6 +702,7 @@ async def handle_viewer_ws(
     await _emit_tabs(client_ws, rec)
     if rec.cdp is not None and rec.cdp.connected:
         _attach_cdp_hooks(client_ws, rec, state)
+        await _enable_file_chooser_on_active(rec, state)
     try:
         while not client_ws.closed:
             op, data = await client_ws.recv()
@@ -565,6 +728,8 @@ async def handle_viewer_ws(
         if listeners is not None:
             listeners.discard(_on_daemon_event)
         _detach_cdp_hooks(state)
+        if not listeners:
+            await _disable_file_chooser_all(rec, state)
         await _disable_fetch_if_active(rec, state)
         for t in list(state['tasks']):
             t.cancel()

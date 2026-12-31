@@ -20,6 +20,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term_browser as _term_browser
+import dashboard_server_term_browser_files as _term_browser_files
 import dashboard_server_term_browser_ws as _term_browser_ws
 import dashboard_server_term_chat as _term_chat
 import dashboard_server_term_chat_io as _term_chat_io
@@ -621,6 +622,8 @@ class Terms:
             return _term_frame.term_frame_check_get(self)
         if _term_file.term_is_file_path(path):
             return _term_file.term_file_get(self, path)
+        if _term_browser_files.parse_browser_download_path(path) is not None:
+            return _term_browser_files.term_browser_download_get(self, path)
         if _term_subpath_session_id(path, '/chat/media') is not None:
             return _term_chat.term_chat_media_get(self, path)
         chat_sid = _term_subpath_session_id(path, '/chat')

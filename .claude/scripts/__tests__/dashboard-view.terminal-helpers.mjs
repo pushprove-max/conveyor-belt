@@ -349,6 +349,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-chat.js'));
   w.eval(read('terminal-browser-input.js'));
   w.eval(read('terminal-browser-annot.js'));
+  w.eval(read('terminal-browser-touch.js'));
   w.eval(read('terminal-browser.js'));
   w.eval(read('terminal.js'));
   await settle();

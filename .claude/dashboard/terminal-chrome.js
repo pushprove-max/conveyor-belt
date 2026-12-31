@@ -177,7 +177,7 @@
       const beforeUpdatedAt = session.agentUpdatedAt;
       const beforeDoneAt = session.agentDoneAt;
       const row = rows.get(session.id);
-      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'mode', 'model', 'effort']) {
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'mode', 'model', 'effort', 'browserUrl']) {
         session[key] = row[key];
       }
       if (!sameProgramStatus(before, resolve(session, entry, status))) changed.push([session, entry]);

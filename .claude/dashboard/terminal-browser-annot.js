@@ -330,6 +330,7 @@
     }
 
     function enterAnnot(entry, b) {
+      if (typeof b.resetZoom === 'function') b.resetZoom();
       b.annotating = true;
       b.annotItems = [];
       b.annotPinSeq = 0;

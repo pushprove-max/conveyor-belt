@@ -307,6 +307,7 @@ class TerminalRecord:
             'profileIndex': None if self.fresh else self.slot_index,
             'profileLabel': self.profile_label(),
             'profileDir': self.profile_dir,
+            'downloadDir': self.download_dir,
             'fresh': self.fresh,
             'activeTargetId': self.cdp.active_target_id if running and self.cdp else None,
             'tabCount': len(pages),

@@ -58,6 +58,7 @@
 }
 
 @media (max-width: 700px) {
+  .tbar-right > #btn-browser { display: none; }
   .pane.has-browser { display: flex; flex-direction: column; }
   .pane.has-browser > .browser-resizer { display: none; }
   .pane-browser { position: absolute; inset: 0; z-index: 8; width: 100%; height: 100%; }
@@ -211,3 +212,64 @@
 .browser-menu-sep { height: 1px; background: var(--chrome-border, #262f40); margin: 2px 0; }
 .browser-mono { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
 .browser-muted { color: var(--chrome-muted, #8c97ac); font-size: 11.5px; }
+
+/* Mobile/tablet PWA chip, Downloads drawer, file chooser bar, hidden keyboard proxy, and bottom bar. */
+.browser-chipbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; background: var(--info-bg, #1a2547);
+  border-bottom: 1px solid var(--chrome-border, #262f40);
+  color: var(--chrome-text, #e6ebf4); font-size: 11.5px; flex-wrap: wrap;
+}
+.browser-chipbar[hidden] { display: none !important; }
+.browser-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-chip-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.browser-chip-close { padding: 3px 8px; }
+
+.browser-vp-btn { cursor: pointer; border: 0; }
+.browser-kbd-proxy {
+  position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0;
+  border: 0; padding: 0; margin: 0; font-size: 16px; pointer-events: none;
+}
+
+.browser-dlbar {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  background: var(--chrome-2, #171c27);
+  border-top: 1px solid var(--chrome-border, #262f40);
+  max-height: 180px; overflow-y: auto; font-size: 11.5px;
+}
+.browser-dlbar[hidden] { display: none !important; }
+.browser-dl-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.browser-dl-meta { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.browser-dl-ok { color: var(--ok, #74dfa3); }
+.browser-dl-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.browser-dl-save { text-decoration: none; }
+
+.browser-mobile-bar {
+  display: none; gap: 5px; padding: 7px 8px;
+  background: var(--chrome-bg, #11151d);
+  border-top: 1px solid var(--chrome-border, #262f40);
+}
+.browser-mbar-btn { flex: 1 1 0; justify-content: center; min-height: 44px; padding: 6px 4px; }
+
+.shell-app.active-browser-open .touch-bar,
+.shell-app.active-browser-open .mod-strip {
+  display: none;
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .browser-mobile-bar { display: flex; }
+  .browser-bar .browser-btn,
+  .browser-chip-open,
+  .browser-chip-close,
+  .browser-dl-save,
+  .browser-dl-copy,
+  .browser-chooser-btn,
+  .browser-chooser-cancel,
+  .browser-vp-btn { min-height: 44px; padding: 6px 10px; }
+  .browser-tabs-right .browser-btn { min-height: 44px; }
+  .browser-url-form { min-height: 44px; }
+  .browser-url-input { font-size: 16px; }
+  .tbar .mobile-view-toggle button { min-height: 44px; padding: 0 10px; }
+}

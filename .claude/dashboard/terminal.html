@@ -78,6 +78,7 @@
 <script defer src="/terminal-chat.js"></script>
 <script defer src="/terminal-browser-input.js"></script>
 <script defer src="/terminal-browser-annot.js"></script>
+<script defer src="/terminal-browser-touch.js"></script>
 <script defer src="/terminal-browser.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
@@ -120,8 +121,9 @@
         <button type="button" data-view-mode="terminal" class="active" aria-pressed="true">Terminal</button>
       </div>
       <div class="seg mobile-view-toggle" id="mobile-view-toggle" role="group" aria-label="Mobile view mode" hidden>
-        <button type="button" data-view-mode="chat" aria-pressed="false">Chat</button>
         <button type="button" data-view-mode="terminal" class="active" aria-pressed="true">Term</button>
+        <button type="button" data-view-mode="chat" aria-pressed="false">Chat</button>
+        <button type="button" data-view-mode="browser" aria-pressed="false">Browser</button>
       </div>
       <button type="button" class="tbtn btn-find" id="btn-find" aria-controls="find-bar" aria-expanded="false" disabled>Find</button>
       <button type="button" class="tbtn btn-upload" id="btn-upload" disabled>Upload</button>

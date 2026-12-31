@@ -756,14 +756,16 @@
       const activeSession = sessionOf(state.activeId);
       const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
       const showDesktop = Boolean(!state.splitIds && !state.phoneLayout && state.unlocked && isChatSupported(activeSession));
-      const showMobile = Boolean(state.phoneLayout && state.unlocked && isChatSupported(activeSession));
+      const showMobile = Boolean(state.phoneLayout && state.unlocked && activeSession);
       if (els.viewToggle) {
         els.viewToggle.hidden = !showDesktop;
         if (showDesktop) setToggleState(els.viewToggle, isChatOpen(activeEntry) ? 'chat' : 'terminal');
       }
       if (els.mobileViewToggle) {
         els.mobileViewToggle.hidden = !showMobile;
-        if (showMobile) setToggleState(els.mobileViewToggle, isChatOpen(activeEntry) ? 'chat' : 'terminal');
+        const chatBtn = els.mobileViewToggle.querySelector('button[data-view-mode="chat"]');
+        if (chatBtn) chatBtn.hidden = !isChatSupported(activeSession);
+        if (showMobile) setToggleState(els.mobileViewToggle, actions.isBrowserFullPane?.(activeEntry) ? 'browser' : (isChatOpen(activeEntry) ? 'chat' : 'terminal'));
       }
       for (const entry of state.tabs.values()) {
         const seg = ensurePaneToggle(entry);
@@ -783,8 +785,15 @@
     function setEntryMode(id, mode, opts = {}) {
       const session = sessionOf(id);
       const entry = state.tabs.get(id);
+      if (mode === 'browser') {
+        if (!entry || !actions.openBrowser) return false;
+        actions.openBrowser(entry);
+        syncToggles();
+        return true;
+      }
       const next = mode === 'chat' ? 'chat' : 'terminal';
       if (!entry || (next === 'chat' && !isChatSupported(session))) return false;
+      if (actions.isBrowserFullPane?.(entry)) actions.hideBrowser?.(entry);
       const changed = entry.viewMode !== next;
       entry.viewMode = next;
       syncEntrySurface(entry);

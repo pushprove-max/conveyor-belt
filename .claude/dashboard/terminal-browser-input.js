@@ -294,7 +294,7 @@
     );
 
     b.canvas.addEventListener('pointerdown', (ev) => {
-      if (b.annotating) return;
+      if (b.annotating || ev.pointerType === 'touch') return;
       markActive();
       if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') window.DASH_FOCUS.focusQuiet(b.canvas);
       const pt = coords(ev);
@@ -305,12 +305,12 @@
       });
     });
     b.canvas.addEventListener('pointermove', (ev) => {
-      if (b.annotating) return;
+      if (b.annotating || ev.pointerType === 'touch') return;
       const pt = coords(ev);
       send({ type: 'mouse', event: 'move', x: pt.x, y: pt.y, modifiers: keyModifiers(ev, isMac) });
     });
     b.canvas.addEventListener('pointerup', (ev) => {
-      if (b.annotating) return;
+      if (b.annotating || ev.pointerType === 'touch') return;
       const pt = coords(ev);
       send({
         type: 'mouse', event: 'up', x: pt.x, y: pt.y,

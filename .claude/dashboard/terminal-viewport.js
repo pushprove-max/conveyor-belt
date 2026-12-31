@@ -141,7 +141,7 @@
   let vvFitPending = false;
 
   function watchVisualViewport(opts) {
-    const { win, targetEl, heightVar, topVar, pinClass, onHeightChange, onVvResize } = opts;
+    const { win, targetEl, heightVar, topVar, pinClass, onHeightChange, onVvResize, isBrowserKbdFocused } = opts;
     const vv = win && win.visualViewport;
     if (!vv || !targetEl) return { sync: () => {}, dispose: () => {} };
     const vvState = { shrunkForKeyboard: false, lastHeight: null, lastVvH: null, lastWidth: null, baseHeight: null, minKbdHeight: null, pinned: false };
@@ -160,7 +160,8 @@
       const m = readVvMetrics(win, vv);
       if (!m) return;
       const heightChanged = vvState.lastHeight !== m.height;
-      const willSchedule = Boolean(heightChanged && notifyHeight && typeof onHeightChange === 'function');
+      const browserKbd = Boolean(isBrowserKbdFocused && isBrowserKbdFocused());
+      const willSchedule = Boolean(heightChanged && notifyHeight && !browserKbd && typeof onHeightChange === 'function');
       if (willSchedule) vvFitPending = true;
       try {
         applyVvState(opts, vvState, m, afterTurn);
@@ -349,7 +350,7 @@
   }
 
   function watchTerminalViewport(options) {
-    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, onVvResize, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = options;
+    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, onVvResize, isKeyboardOpen, isExternalInputFocused, isBrowserKbdFocused, onKeyboardDismissed } = options;
     const turns = watchTurns(options);
     let timer;
     const scheduleFit = () => {
@@ -373,6 +374,7 @@
         onVvResize,
         isKeyboardOpen,
         isExternalInputFocused,
+        isBrowserKbdFocused,
         onKeyboardDismissed,
       });
 

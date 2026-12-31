@@ -257,7 +257,7 @@ def term_status_read():
         import dashboard_server_term_history as _term_history
         _term_history.record_observed_sessions(all_rows)
         response = {'sessions': [{k: v for k, v in row.items()
-                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort')
+                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort', 'browserUrl')
                                  or (k.startswith('agent') and k != 'agentSessionId')}
                                  for row in ordered_sessions(all_rows)]}
         if error:

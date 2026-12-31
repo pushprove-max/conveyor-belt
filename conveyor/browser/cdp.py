@@ -566,6 +566,7 @@ class CDPClient:
         self.active_target_id: str | None = None
         self._screencast_target_id: str | None = None
         self._screencast_session_id: str | None = None
+        self._screencast_opts: dict[str, Any] = {}
         self.console_buf = RingBuffer(max_items=console_limit)
         self.network_buf = RingBuffer(max_items=network_limit)
         self.download_buf = RingBuffer(max_items=download_limit)
@@ -741,7 +742,7 @@ class CDPClient:
         try:
             await self.send(
                 'Page.startScreencast',
-                {'format': 'jpeg', 'quality': 75, 'everyNthFrame': 1},
+                {'format': 'jpeg', 'quality': 75, 'everyNthFrame': 1, **self._screencast_opts},
                 session_id=sid,
             )
         except Exception:
@@ -978,6 +979,8 @@ class CDPClient:
                 entry['state'] = params.get('state', entry['state'])
                 entry['receivedBytes'] = params.get('receivedBytes', entry['receivedBytes'])
                 entry['totalBytes'] = params.get('totalBytes', entry['totalBytes'])
+                if params.get('filePath'):
+                    entry['filePath'] = params['filePath']
 
         for cb in list(self._event_hooks.get(method, ())):
             res = cb(method, params, target_id or None)

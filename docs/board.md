@@ -390,6 +390,18 @@ drops or the Board restarts, the relay reconnects without closing remote Chromiu
   numbered **Pin** markers with editable notes. Pick a color swatch, or use **Undo**, **Clear**, and **Cancel**. Select
   **Attach to Chat** to add the screenshot thumbnail, page URL, and pin notes to the Chat draft without sending it, or
   **Insert in Terminal** to insert the saved file path.
+- **Mobile and tablet controls:** On phones and narrow windows, the mobile header switcher shows **Term | Chat | Browser**
+  (**Term | Browser** on plain shells) without closing the terminal connection. Touch tap, swipe scroll with momentum,
+  and local two-finger pinch zoom work on the canvas without resizing the desktop page. Use the **Fit** / **Responsive**
+  pill (also in **⋯**) to switch between scaled view and mobile reflow; phones and slow connections automatically request
+  lower JPEG quality and smaller frames. The bottom bar offers **Keyboard** (opens the soft keyboard and IME input without
+  resizing the remote page), **Snap**, **Annotate**, **Paste**, and **Downloads**. When an agent opens a page while the
+  browser is hidden on a phone, narrow window, or split pane, a chip shows **Agent opened** with **Open Browser**.
+- **Downloads and file uploads:** Completed downloads appear in the **Downloads** drawer with **Save to device**
+  (streams binary files as attachments through `GET /api/terms/<id>/browser/download/<dlId>` on local and remote SSH
+  sessions) and **Copy host path**. When a page opens an `<input type="file">` chooser, an inline bar shows
+  **Upload file to page** to pick local files, upload them with `POST /api/terms/<id>/upload`, and pass them to the
+  page.
 
 - Standard editing chords work inside the terminal: `Shift+Enter` (legacy, `modifyOtherKeys`, or Kitty encoding),
   `Ctrl+Enter` (`CSI 13;5u`), `Ctrl+Shift+C` (copy selection), and `Shift+Insert` (paste). On macOS, `Cmd+Backspace`

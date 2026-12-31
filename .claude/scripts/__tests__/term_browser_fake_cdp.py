@@ -351,8 +351,10 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
         def page_targets(self):
             return list(self.targets.values())
 
-        async def ensure_session(self, _tid=None):
-            return self.targets['t1'], 's1'
+        async def ensure_session(self, tid=None):
+            key = tid or self.active_target_id
+            st = self.targets[key]
+            return st, st.session_id
 
         async def send(self, method, params=None, session_id=None):
             self.calls.append((method, params, session_id))
@@ -368,6 +370,18 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
 
         async def reload(self):
             self.c.calls.append(('Page.reload', None, 's1'))
+
+        async def new_tab(self, url='about:blank'):
+            self.c.targets['t2'] = cb_cdp.TargetState(target_id='t2', target_type='page', session_id='s2', attached=True, url=url)
+            self.c.active_target_id = 't2'
+
+        async def switch_tab(self, tid):
+            self.c.active_target_id = tid
+
+        async def close_tab(self, tid=None):
+            target = tid or self.c.active_target_id
+            self.c.targets.pop(target, None)
+            self.c.active_target_id = next(iter(self.c.targets))
 
     class _FakeDaemon:
         async def _clear_browsing_data(self, r):
@@ -420,5 +434,54 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
         # E16: _detach_cdp_hooks removes every registered CDP hook.
         cb_viewer._detach_cdp_hooks(state)
         test.assertEqual(rec.cdp._event_hooks, {})
+
+        # #4668: fileChooserResult validates absolute paths and forwards to DOM.setFileInputFiles;
+        # viewport toggles Emulation device metrics override explicitly.
+        rec.cdp.calls.clear()
+        ws.sent.clear()
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {
+            'type': 'fileChooserResult',
+            'backendNodeId': 42,
+            'files': ['/tmp/conveyor-term-uploads/ct-v1/logo.png'],
+        })
+        test.assertEqual(rec.cdp.calls[-1], (
+            'DOM.setFileInputFiles',
+            {'files': ['/tmp/conveyor-term-uploads/ct-v1/logo.png'], 'backendNodeId': 42},
+            's1',
+        ))
+        test.assertEqual(ws.sent[-1], {'type': 'fileChooser', 'open': False, 'applied': True, 'count': 1})
+        with test.assertRaises(ValueError):
+            await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {
+                'type': 'fileChooserResult',
+                'backendNodeId': 42,
+                'files': ['relative/path.png'],
+            })
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {
+            'type': 'viewport', 'mode': 'responsive', 'width': 390, 'height': 844, 'mobile': True,
+        })
+        test.assertEqual(rec.cdp.calls[-1][0], 'Emulation.setDeviceMetricsOverride')
+        test.assertEqual(rec.cdp.calls[-1][1]['width'], 390)
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {'type': 'viewport', 'mode': 'fit'})
+        test.assertEqual(rec.cdp.calls[-1][0], 'Emulation.clearDeviceMetricsOverride')
+
+        # E4 (#4668): newTab, switchTab, and closeTab enable Page.setInterceptFileChooserDialog
+        # on the newly active target session so file inputs work in every tab.
+        state['viewer'] = object()
+        state['intercept_sids'] = {'s1'}
+        rec.cdp.calls.clear()
+        await cb_viewer._handle_nav(ws, rec, state, {'type': 'nav', 'action': 'newTab', 'url': 'http://localhost:3000/new'})
+        test.assertIn(('Page.setInterceptFileChooserDialog', {'enabled': True}, 's2'), rec.cdp.calls)
+        rec.cdp.targets['t3'] = cb_cdp.TargetState(target_id='t3', target_type='page', session_id='s3', attached=True, url='http://localhost:3000/three')
+        rec.cdp.calls.clear()
+        await cb_viewer._handle_nav(ws, rec, state, {'type': 'nav', 'action': 'switchTab', 'targetId': 't3'})
+        test.assertIn(('Page.setInterceptFileChooserDialog', {'enabled': True}, 's3'), rec.cdp.calls)
+        rec.cdp.targets = {
+            't2': cb_cdp.TargetState(target_id='t2', target_type='page', session_id='s2', attached=True, url='http://localhost:3000/two'),
+            't4': cb_cdp.TargetState(target_id='t4', target_type='page', session_id='s4', attached=True, url='http://localhost:3000/four'),
+        }
+        rec.cdp.active_target_id = 't2'
+        rec.cdp.calls.clear()
+        await cb_viewer._handle_nav(ws, rec, state, {'type': 'nav', 'action': 'closeTab', 'targetId': 't2'})
+        test.assertIn(('Page.setInterceptFileChooserDialog', {'enabled': True}, 's4'), rec.cdp.calls)
 
     asyncio.run(_run())

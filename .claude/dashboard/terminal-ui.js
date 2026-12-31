@@ -363,6 +363,7 @@
 
   function shouldFocusTerminal(ctx) {
     if (ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode()) return false;
+    if (ctx.actions && typeof ctx.actions.isActiveBrowserMode === 'function' && ctx.actions.isActiveBrowserMode()) return false;
     return !isTouchViewport(window) || ctx.ui.keyboardOpen;
   }
 
@@ -403,10 +404,14 @@
   function syncTouchBar(ctx) {
     const { els, state, ui } = ctx;
     const chatOpen = Boolean(ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode());
-    if (els.shell) els.shell.classList.toggle('active-chat-open', chatOpen);
+    const browserOpen = Boolean(ctx.actions && typeof ctx.actions.isActiveBrowserMode === 'function' && ctx.actions.isActiveBrowserMode());
+    if (els.shell) {
+      els.shell.classList.toggle('active-chat-open', chatOpen);
+      els.shell.classList.toggle('active-browser-open', browserOpen);
+    }
     const connected = isEntryConnected(activeEntryOf(state));
-    const enabled = connected && !isInputBlocked(ctx) && !chatOpen;
-    if (isInputBlocked(ctx) || chatOpen) clearTouchSelection(ctx);
+    const enabled = connected && !isInputBlocked(ctx) && !chatOpen && !browserOpen;
+    if (isInputBlocked(ctx) || chatOpen || browserOpen) clearTouchSelection(ctx);
     if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
     window.DASH_TERM_TOUCHBAR.renderTouchBar(ctx, enabled);
     if (window.DASH_TERM_VIEWPORT && typeof window.DASH_TERM_VIEWPORT.syncKeyboardChrome === 'function') {

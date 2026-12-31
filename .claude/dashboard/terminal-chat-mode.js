@@ -376,7 +376,17 @@
     btnTerm.setAttribute('aria-pressed', 'true');
     btnChat.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect('chat'); });
     btnTerm.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect('terminal'); });
-    seg.append(btnChat, btnTerm);
+    if (compact) {
+      const btnBrowser = document.createElement('button');
+      btnBrowser.type = 'button';
+      btnBrowser.dataset.viewMode = 'browser';
+      btnBrowser.textContent = 'Browser';
+      btnBrowser.setAttribute('aria-pressed', 'false');
+      btnBrowser.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect('browser'); });
+      seg.append(btnTerm, btnChat, btnBrowser);
+    } else {
+      seg.append(btnChat, btnTerm);
+    }
     return seg;
   }
 

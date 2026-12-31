@@ -83,6 +83,7 @@
     const { els, state, actions } = deps;
     const inputApi = window.DASH_TERM_BROWSER_INPUT;
     const annotApi = window.DASH_TERM_BROWSER_ANNOT;
+    const touchApi = window.DASH_TERM_BROWSER_TOUCH;
     const annot = annotApi ? annotApi.createAnnotController({
       state,
       actions: {
@@ -142,23 +143,34 @@
       const wantStream = Boolean(b.open && visible && !b.annotating);
       if (b.streamActive !== wantStream) {
         b.streamActive = wantStream;
-        send(b, { type: 'stream', active: wantStream });
+        const prof = wantStream && touchApi ? touchApi.streamQualityProfile(window, window.navigator) : null;
+        send(b, prof ? { type: 'stream', active: true, ...prof } : { type: 'stream', active: wantStream });
       }
+    }
+
+    function isFullPane(entry) {
+      const b = entry && entry.browser;
+      return Boolean(b && b.open && (b.maximized || state.splitIds || !isWideDesktop()));
     }
 
     function syncPaneLayout(entry) {
       const b = entry && entry.browser;
       if (!b || !entry.pane) return;
+      const wasFullPane = entry.pane.classList.contains('browser-fullpane');
       const fullPane = Boolean(b.maximized || state.splitIds || !isWideDesktop());
+      const nowFullPane = isFullPane(entry);
       entry.pane.classList.toggle('has-browser', b.open);
-      entry.pane.classList.toggle('browser-fullpane', b.open && fullPane);
-      b.root.classList.toggle('is-fullpane', b.open && fullPane);
+      entry.pane.classList.toggle('browser-fullpane', nowFullPane);
+      b.root.classList.toggle('is-fullpane', nowFullPane);
       b.root.hidden = !b.open;
       b.resizer.hidden = !b.open || fullPane;
       b.btnMax.textContent = b.maximized ? 'Restore' : 'Maximize';
       b.btnMax.setAttribute('aria-pressed', String(b.maximized));
       syncStreamState(entry);
       if (b.annotating && annot && typeof annot.syncOverlayBox === 'function') annot.syncOverlayBox(b);
+      if (wasFullPane !== nowFullPane && entry.id === state.activeId && typeof actions.syncTouchBar === 'function') {
+        actions.syncTouchBar();
+      }
     }
 
     function syncAllLayouts() {
@@ -300,8 +312,15 @@
           b.renderer.showAgentCursor(msg.x, msg.y, msg.action === 'click');
         }
         if (msg.action === 'navigate' && msg.url && msg.url !== 'about:blank' && !b.open) {
+          if (touchApi) touchApi.showAgentChip(entry, b, msg.url, state);
           scheduleAutoOpen(entry);
         }
+      } else if (msg.type === 'download' && touchApi) {
+        touchApi.applyDownloadEvent(entry, b, msg.download, sessionOf, actions);
+      } else if (msg.type === 'downloads' && touchApi) {
+        touchApi.setDownloads(entry, b, msg.entries, sessionOf, actions);
+      } else if (msg.type === 'fileChooser' && touchApi) {
+        touchApi.handleFileChooser(b, msg);
       } else if (msg.type === 'cursor' && b.renderer) {
         b.renderer.showAgentCursor(Number(msg.x) || 0, Number(msg.y) || 0, Boolean(msg.clicked));
       } else if (msg.type === 'clipboard' && typeof msg.text === 'string' && msg.text.length > 0) {
@@ -450,9 +469,12 @@
       const options = opts || {};
       b.open = true;
       b.hasBadge = false;
+      if (touchApi) touchApi.hideAgentChip(b, false);
       if (options.initialUrl) b.pendingOpenUrl = options.initialUrl;
       syncPaneLayout(entry);
       syncToolbar();
+      if (typeof actions.syncChatToggles === 'function') actions.syncChatToggles();
+      if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
       if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
       connectBrowserWs(entry, true);
       if (options.stealFocus && window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') {
@@ -475,6 +497,8 @@
       b.lastCloseCode = null;
       syncPaneLayout(entry);
       syncToolbar();
+      if (typeof actions.syncChatToggles === 'function') actions.syncChatToggles();
+      if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
       if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
       return true;
     }
@@ -715,6 +739,17 @@
       b.renderer = inputApi ? inputApi.createBrowserRenderer(canvas, cursorEl, rippleEl, (n) => send(b, { type: 'ack', count: n })) : null;
       if (inputApi) inputApi.bindBrowserInput(b, (p) => send(b, p), markActivity);
       if (annot) annot.bindAnnotEvents(entry, b);
+      if (touchApi) {
+        touchApi.buildTouchDom(b, { btnBack, btnReload });
+        entry.pane.insertBefore(b.chipBar, resizer);
+        bar.insertBefore(b.btnViewport, btnSnap);
+        menuPop.insertBefore(b.menuVpBtn, sep);
+        root.insertBefore(b.chooserBar, annotBar);
+        root.append(b.fileInput, b.kbdProxy, b.dlDrawer, b.mobileBar);
+        touchApi.bindTouchControls(entry, b, {
+          state, actions, send: (p) => send(b, p), markActive: markActivity, openBrowser, sessionOf,
+        });
+      }
 
       btnNewTab.addEventListener('click', () => send(b, { type: 'nav', action: 'newTab', url: 'about:blank' }));
       btnToTerm.addEventListener('click', () => hideBrowser(entry));
@@ -852,9 +887,26 @@
         b.ws = null;
       }
       if (b.renderer) b.renderer.dispose();
+      if (typeof b.stopTouchMomentum === 'function') b.stopTouchMomentum();
+      if (b.chipBar && b.chipBar.parentNode) b.chipBar.parentNode.removeChild(b.chipBar);
       if (b.resizer && b.resizer.parentNode) b.resizer.parentNode.removeChild(b.resizer);
       if (b.root && b.root.parentNode) b.root.parentNode.removeChild(b.root);
       entry.browser = null;
+    }
+
+    function onBrowserUrlChange(session) {
+      if (!session || !session.browserUrl || session.dead || !state.unlocked || state.unloading) return;
+      const entry = state.tabs.get(session.id);
+      const b = entry && entry.browser;
+      if (!b) return;
+      // @conveyor_browser is the internal loopback CDP endpoint, not a navigated page URL:
+      // only connect the idle viewer WS so real Page.frameNavigated events drive the chip/badge.
+      if (!b.ws && !b.connected) connectBrowserWs(entry, b.open);
+    }
+
+    function isKbdFocused() {
+      const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+      return Boolean(entry && entry.browser && entry.browser.kbdFocused);
     }
 
     const onActivity = () => markActivity();
@@ -874,7 +926,10 @@
       syncToolbar,
       syncPaneLayout,
       syncAllLayouts,
+      onBrowserUrlChange,
+      isKbdFocused,
       isOpen: (entry) => Boolean(entry && entry.browser && entry.browser.open),
+      isFullPane,
       handleEscape: () => {
         const entry = state.activeId ? state.tabs.get(state.activeId) : null;
         const b = entry && entry.browser;

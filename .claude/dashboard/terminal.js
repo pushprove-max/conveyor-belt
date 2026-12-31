@@ -72,6 +72,7 @@
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
     state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
     id => termChrome.refreshSession(id),
+    session => { if (termBrowser) termBrowser.onBrowserUrlChange(session); },
   );
   const wsCtx = {
     state,
@@ -753,6 +754,7 @@
       onVvResize: () => { if (termChat) termChat.syncInputHeights(); },
       isKeyboardOpen: () => Boolean(termUi && termUi.isKeyboardOpen()),
       isExternalInputFocused: () => window.DASH_TERM_UI.isEditableOutsidePanes({ els }, document.activeElement),
+      isBrowserKbdFocused: () => Boolean(termBrowser && termBrowser.isKbdFocused()),
       onKeyboardDismissed: () => { if (termUi) termUi.handleKeyboardDismissed(); },
     });
     termChrome.watchTheme();
@@ -867,6 +869,7 @@
       startFresh: (s) => termExited.startFresh(s),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       isActiveChatMode: () => Boolean(termChat && termChat.isActiveChatMode()),
+      isActiveBrowserMode: () => Boolean(termBrowser && termBrowser.isFullPane(state.activeId ? state.tabs.get(state.activeId) : null)),
       isChatEntryOpen: (entry) => Boolean(termChat && termChat.isChatOpen(entry)),
       getChatSearchState: (id) => (termChat ? termChat.getChatSearchState(id) : null),
       loadOlderChatPage: (id) => (termChat ? termChat.loadOlderPage(id) : Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null })),
@@ -955,6 +958,8 @@
       showNotice,
       fitAndResize,
       renderChatComposer: (entry) => { if (termChat) termChat.syncAgentState(entry); },
+      syncChatToggles: () => { if (termChat) termChat.syncToggles(); },
+      syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
     },
   }) : null;
   termChat = window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.createTermChat({
@@ -973,6 +978,9 @@
       onChatRender: (entry) => { if (termUi) termUi.onChatRender(entry); },
       onChatModeChange: () => { if (termUi) termUi.syncFindUi(); },
       onChatStatusChange: (entry) => { if (entry && entry.id === state.activeId && termChrome) termChrome.renderStatusBar(); },
+      openBrowser: (entry) => { if (termBrowser) termBrowser.openBrowser(entry, { stealFocus: false }); },
+      hideBrowser: (entry) => { if (termBrowser) termBrowser.hideBrowser(entry); },
+      isBrowserFullPane: (entry) => Boolean(termBrowser && termBrowser.isFullPane(entry)),
     },
   }) : null;
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });
