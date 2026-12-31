@@ -910,6 +910,60 @@ class TerminalUnlockAndGrants(unittest.TestCase):
             host=local_host, server_port=PORT, cookies=admin_jar.header(),
         ))
 
+    def test_managed_tailscaled_loopback_peer_requires_login_and_caches_per_connection(self):
+        # Bug: managed userspace-networking tailscaled forwards remote traffic from 127.0.0.1 with forged Host: localhost:<port>,
+        # letting remote callers bypass "No login on this device" for pages, API, and terminal unless the owning process is checked.
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
+        local_host = f'localhost:{PORT}'
+        local_origin = f'https://{local_host}'
+
+        with mock.patch.object(ds._remote_install, 'is_managed_running', return_value=True):
+            # 1. Connection from managed tailscaled gets login page / 401 and no terminal.
+            with mock.patch.object(ds._remote_install, 'identify_loopback_peer',
+                                   return_value={'pids': [4242], 'isTailscaled': True}) as look:
+                r_page = dh.call('GET', '/', headers=[('Host', local_host)], client='127.0.0.1')
+                self.assertEqual(r_page.status, 302, repr(r_page))
+                self.assertTrue(r_page.headers.get('Location', '').startswith('/login'), repr(r_page))
+                r_api = dh.call('GET', '/me', headers=[('Host', local_host)], client='127.0.0.1')
+                self.assertEqual(r_api.status, 401, repr(r_api))
+                r_term = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                                 dh.page(origin=local_origin, host=local_host), client='127.0.0.1')
+                self.assertEqual(r_term.status, 401, repr(r_term))
+                self.assertEqual(look.call_count, 3, 'each new connection performs its own lookup')
+
+            # 2. Unknown program (None) fails closed to login page / 401 and no terminal.
+            with mock.patch.object(ds._remote_install, 'identify_loopback_peer', return_value=None):
+                r_page = dh.call('GET', '/', headers=[('Host', local_host)], client='127.0.0.1')
+                self.assertEqual(r_page.status, 302, repr(r_page))
+                self.assertTrue(r_page.headers.get('Location', '').startswith('/login'), repr(r_page))
+                r_api = dh.call('GET', '/me', headers=[('Host', local_host)], client='127.0.0.1')
+                self.assertEqual(r_api.status, 401, repr(r_api))
+                r_term = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                                 dh.page(origin=local_origin, host=local_host), client='127.0.0.1')
+                self.assertEqual(r_term.status, 401, repr(r_term))
+
+            # 3. Another local program gets in as now.
+            with mock.patch.object(ds._remote_install, 'identify_loopback_peer',
+                                   return_value={'pids': [5151], 'isTailscaled': False}):
+                r_api = dh.call('GET', '/me', headers=[('Host', local_host)], client='127.0.0.1')
+                self.assertEqual(r_api.status, 200, repr(r_api))
+                self.assertEqual(r_api.json().get('local'), True)
+
+            # 4. Lookup answer is cached per handler connection only.
+            with mock.patch.object(ds._remote_install, 'identify_loopback_peer',
+                                   return_value={'pids': [4242], 'isTailscaled': True}) as look:
+                h = type('H', (), {'client_address': ('127.0.0.1', 50001), '_raw_peer': ('127.0.0.1', 50001),
+                                    'headers': {'Host': local_host},
+                                    'server': type('S', (), {'server_address': ('127.0.0.1', PORT)})()})()
+                self.assertFalse(ds.loopback_connection_trusted(h))
+                self.assertFalse(ds.loopback_connection_trusted(h))
+                self.assertEqual(look.call_count, 1)
+                h2 = type('H', (), {'client_address': ('127.0.0.1', 50002), '_raw_peer': ('127.0.0.1', 50002),
+                                     'headers': {'Host': local_host},
+                                     'server': type('S', (), {'server_address': ('127.0.0.1', PORT)})()})()
+                self.assertFalse(ds.loopback_connection_trusted(h2))
+                self.assertEqual(look.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

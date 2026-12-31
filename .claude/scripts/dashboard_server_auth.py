@@ -428,6 +428,40 @@ def proxied_peer_ip(socket_peer, headers):
     return '0.0.0.0'
 
 
+def loopback_connection_trusted(handler):
+    """Whether a loopback connection did NOT originate from Conveyor's managed tailscaled.
+    While managed tailscaled runs, unknown or tailscaled peers fail closed (False). Cached per connection only."""
+    raw_peer = getattr(handler, '_raw_peer', None) or getattr(handler, 'client_address', None)
+    if not raw_peer or not isinstance(raw_peer[0], str):
+        return False
+    try:
+        peer = ipaddress.ip_address(raw_peer[0])
+    except ValueError:
+        return False
+    peer = getattr(peer, 'ipv4_mapped', None) or peer
+    if not peer.is_loopback:
+        return True
+    import dashboard_server_remote_install as _remote_install
+    if not _remote_install.is_managed_running():
+        return True
+    if hasattr(handler, '_loopback_peer_trusted'):
+        return handler._loopback_peer_trusted
+    conn = getattr(handler, 'connection', None)
+    srv = conn.getsockname() if conn is not None else getattr(handler.server, 'server_address', (None, None))
+    info = _remote_install.identify_loopback_peer(raw_peer[0], raw_peer[1], srv[0], srv[1])
+    trusted = info is not None and not info.get('isTailscaled', True)
+    handler._loopback_peer_trusted = trusted
+    return trusted
+
+
+def request_peer_ip(handler):
+    """Return effective peer IP after stripping proxy/Tailscale-* headers and untrusted managed-tailscaled peers."""
+    ip = proxied_peer_ip(handler.client_address[0], handler.headers)
+    if ip == handler.client_address[0] and not loopback_connection_trusted(handler):
+        return '0.0.0.0'
+    return ip
+
+
 # The old Board's pages, which no request opens since Control Tower v2 took index.html's place: a signed-in request
 # gets a 404 too, while an installed folder still holds the file (Pages.send_head).
 RETIRED_PAGES = ('account.html',)

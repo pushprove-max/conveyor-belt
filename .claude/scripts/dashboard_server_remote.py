@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import re
-import shutil
 import ssl
 import subprocess
 import sys
@@ -102,20 +101,28 @@ def _validate_remote_record(raw):
     return {'origin': origin, 'port': port}
 
 
+def _tailscale_target():
+    """Single source of truth for tailscale CLI path, base socket args, and managed flag."""
+    import dashboard_server_remote_install as _install
+    return _install.tailscale_target(TAILSCALE_PATHS)
+
+
 def find_tailscale():
     """Return the first executable tailscale CLI path in PATH or known install locations, else None."""
-    found = shutil.which('tailscale')
-    if found:
-        return found
-    for path in TAILSCALE_PATHS:
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    return None
+    return _tailscale_target()[0]
+
+
+def _with_socket_args(args, base_args=None):
+    if args and isinstance(args[0], str) and args[0].startswith('--socket='):
+        return list(args)
+    if base_args is None:
+        _, base_args, _ = _tailscale_target()
+    return [*base_args, *args]
 
 
 def _run_ts(ts_path, args, timeout=TAILSCALE_TIMEOUT):
     return subprocess.run(
-        [ts_path, *args],
+        [ts_path, *_with_socket_args(args)],
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -123,24 +130,25 @@ def _run_ts(ts_path, args, timeout=TAILSCALE_TIMEOUT):
     )
 
 
-def _run_ts_json(ts_path, args, timeout=TAILSCALE_TIMEOUT, allow_empty=False):
+def _run_ts_json(ts_path, args, timeout=TAILSCALE_TIMEOUT, allow_empty=False, base_args=None):
     """Run a tailscale command expecting JSON output; return (dict_or_None, error_str_or_None)."""
+    full_args = _with_socket_args(args, base_args=base_args)
     try:
-        proc = _run_ts(ts_path, args, timeout=timeout)
+        proc = _run_ts(ts_path, full_args, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as e:
-        return None, f'tailscale {" ".join(args)} failed: {getattr(e, "strerror", None) or e}'
+        return None, f'tailscale {" ".join(full_args)} failed: {getattr(e, "strerror", None) or e}'
     if proc.returncode != 0:
         msg = (proc.stderr.strip() or proc.stdout.strip() or f'exit {proc.returncode}').splitlines()[-1]
-        return None, f'tailscale {" ".join(args)} failed: {msg}'
+        return None, f'tailscale {" ".join(full_args)} failed: {msg}'
     out = proc.stdout.strip()
     if not out:
-        return ({}, None) if allow_empty else (None, f'tailscale {" ".join(args)} returned empty output')
+        return ({}, None) if allow_empty else (None, f'tailscale {" ".join(full_args)} returned empty output')
     try:
         data = json.loads(out)
     except ValueError:
-        return None, f'tailscale {" ".join(args)} returned invalid JSON'
+        return None, f'tailscale {" ".join(full_args)} returned invalid JSON'
     if not isinstance(data, dict):
-        return None, f'tailscale {" ".join(args)} returned unexpected JSON shape'
+        return None, f'tailscale {" ".join(full_args)} returned unexpected JSON shape'
     return data, None
 
 
@@ -293,10 +301,11 @@ def _port_owned(serve_obj, port, board_port, expected_host=None):
     return bool(parsed['ports'].get(str(int(port)), {}).get('owned'))
 
 
-def _turn_serve_off(ts_path, port):
+def _turn_serve_off(ts_path, port, base_args=None):
     """Run `tailscale serve --https=<port> off`; return error string or None."""
+    full_args = _with_socket_args(['serve', f'--https={int(port)}', 'off'], base_args=base_args)
     try:
-        proc = _run_ts(ts_path, ['serve', f'--https={int(port)}', 'off'])
+        proc = _run_ts(ts_path, full_args)
     except (OSError, subprocess.SubprocessError) as e:
         return f'tailscale serve off failed: {getattr(e, "strerror", None) or e}'
     if proc.returncode != 0:
@@ -305,12 +314,12 @@ def _turn_serve_off(ts_path, port):
     return None
 
 
-def _turn_off_owned_ports(ts_path, serve_data, board_port, expected_host):
+def _turn_off_owned_ports(ts_path, serve_data, board_port, expected_host, base_args=None):
     """Turn off every port in SERVE_PORTS owned by this Board; return (turned_off_ports, error_str_or_None)."""
     turned_off = []
     for p in SERVE_PORTS:
         if _port_owned(serve_data, p, board_port, expected_host=expected_host):
-            off_err = _turn_serve_off(ts_path, p)
+            off_err = _turn_serve_off(ts_path, p, base_args=base_args)
             if off_err:
                 return turned_off, off_err
             turned_off.append(p)
@@ -381,15 +390,23 @@ def extra_origin_ok(origin):
 # --- Readiness & Serve HTTP routes ---
 
 def remote_status(board_port, store=None):
-    """Collect on-demand Tailscale CLI, readiness, Serve port state, and saved remote config."""
+    """Collect on-demand Tailscale CLI, readiness, Serve port state, managed install state, and saved remote config."""
     import dashboard_server_auth as _auth
+    import dashboard_server_remote_install as _install
     import dashboard_server_remote_pair as _remote_pair
     st = _auth.read_store() if store is None else store
     saved = saved_remote(st)
     ts_path = find_tailscale()
+    _, base_args, managed = _tailscale_target()
+    install_job = _install.job_public_state()
     out = {
         'installed': ts_path is not None,
         'path': ts_path,
+        'managed': managed,
+        'systemInstalled': bool(ts_path and not managed),
+        'installSupported': _install.install_supported(TAILSCALE_PATHS),
+        'platform': _install._host_os(),
+        'install': install_job,
         'running': False,
         'backendState': None,
         'fqdn': None,
@@ -414,12 +431,14 @@ def remote_status(board_port, store=None):
     }
     if not ts_path:
         return out
-    status_data, status_err = _run_ts_json(ts_path, ['status', '--json'])
+    if managed and install_job and install_job.get('active') and install_job.get('step', 0) < 3 and not os.path.exists(_install.ts_socket_path()):
+        return out
+    status_data, status_err = _run_ts_json(ts_path, ['status', '--json'], base_args=base_args)
     if status_err:
         out['statusError'] = status_err
     else:
         out.update(_parse_ts_status(status_data))
-    serve_data, serve_err = _run_ts_json(ts_path, ['serve', 'status', '--json'], allow_empty=True)
+    serve_data, serve_err = _run_ts_json(ts_path, ['serve', 'status', '--json'], allow_empty=True, base_args=base_args)
     if serve_err:
         out['serveError'] = serve_err
     else:
@@ -457,10 +476,68 @@ def handle_get(handler, path):
 def handle_post(handler, path):
     if path == '/api/remote':
         return _handle_remote_post(handler)
+    if path == '/api/remote/install':
+        return _handle_install_post(handler)
+    if path == '/api/remote/install/cancel':
+        return _handle_install_cancel(handler)
+    if path == '/api/remote/remove':
+        return _handle_remote_remove(handler)
     if path == '/api/remote/pair':
         import dashboard_server_remote_pair as _remote_pair
         return _remote_pair.handle_pair_create(handler)
     return handler.send_error(404)
+
+
+def _handle_install_post(handler):
+    import dashboard_server_remote_install as _install
+    got = _require_remote_admin(handler, write=True)
+    if got is None:
+        return None
+    _, user = got
+    body = handler.json_body(MAX_REMOTE_BODY)
+    if body is None:
+        return None
+    action = body.get('action', 'start')
+    if set(body) - {'action'} or action not in ('start', 'retry'):
+        return handler.json_reply(400, {'error': 'action must be start or retry'})
+    code, payload = _install.start_install(
+        handler.server.server_address[1], user, TAILSCALE_PATHS, retry=(action == 'retry'),
+    )
+    return handler.json_reply(code, payload, {'Cache-Control': 'no-store'})
+
+
+def _handle_install_cancel(handler):
+    import dashboard_server_remote_install as _install
+    got = _require_remote_admin(handler, write=True)
+    if got is None:
+        return None
+    body = handler.json_body(MAX_REMOTE_BODY)
+    if body is None:
+        return None
+    if body:
+        return handler.send_error(400)
+    res = _install.cancel_install()
+    return handler.json_reply(200 if res.get('ok') else 502, res, {'Cache-Control': 'no-store'})
+
+
+def _handle_remote_remove(handler):
+    import dashboard_server_base as _base
+    import dashboard_server_remote_install as _install
+    import dashboard_server_remote_pair as _remote_pair
+    got = _require_remote_admin(handler, write=True)
+    if got is None:
+        return None
+    _, user = got
+    body = handler.json_body(MAX_REMOTE_BODY)
+    if body is None:
+        return None
+    if body:
+        return handler.send_error(400)
+    res = _install.remove_managed(handler.server.server_address[1], TAILSCALE_PATHS, actor=user)
+    if res.get('removed'):
+        with _base.LOGIN:
+            _remote_pair.clear_pairing()
+    return handler.json_reply(200, res, {'Cache-Control': 'no-store'})
 
 
 def handle_delete(handler, path):
@@ -559,7 +636,7 @@ def _remote_enable(handler, user, allow_8443):
     if proc.returncode != 0:
         combined = (proc.stderr.strip() or proc.stdout.strip() or f'exit {proc.returncode}')
         last_line = combined.splitlines()[-1]
-        if sys.platform.startswith('linux') and _OPERATOR_DENIAL_RE.search(combined):
+        if not _tailscale_target()[2] and sys.platform.startswith('linux') and _OPERATOR_DENIAL_RE.search(combined):
             return handler.json_reply(403, {
                 'ok': False,
                 'error': last_line,
@@ -624,6 +701,12 @@ def _remote_enable(handler, user, allow_8443):
         import dashboard_server_remote_pair as _remote_pair
         with _base.LOGIN:
             _remote_pair.clear_pairing()
+    import dashboard_server_remote_install as _install
+    if _install.is_managed():
+        _install._update_job(
+            step=4, status='connected', reason=None, error=None, failedStep=None,
+            portConflict=None, origin=origin, port=port, authUrl=None, managed=True,
+        )
     _auth.audit(user, 'remote-enable', '-', origin=origin, port=port)
     return handler.json_reply(200, {'ok': True, 'enabled': True, 'origin': origin, 'port': port},
                               {'Cache-Control': 'no-store'})
@@ -721,11 +804,18 @@ def _cli_serve_off(board_port):
 
 
 def _main(argv):
-    if len(argv) == 4 and argv[1] == 'serve-off' and argv[2] == '--port' and argv[3].isascii() and argv[3].isdigit():
+    if len(argv) == 4 and argv[1] in ('serve-off', 'uninstall') and argv[2] == '--port' and argv[3].isascii() and argv[3].isdigit():
         port = int(argv[3])
         if 1 <= port <= 65535:
-            sys.exit(_cli_serve_off(port))
-    sys.exit('usage: dashboard_server_remote.py serve-off --port <port>')
+            rc = _cli_serve_off(port)
+            if argv[1] == 'uninstall':
+                import dashboard_server_remote_install as _install
+                res = _install.remove_managed(port, TAILSCALE_PATHS)
+                if res.get('warnings'):
+                    for w in res['warnings']:
+                        print(f'dashboard: tailscale remove warning: {w}', file=sys.stderr)
+            sys.exit(rc)
+    sys.exit('usage: dashboard_server_remote.py serve-off|uninstall --port <port>')
 
 
 if __name__ == '__main__':

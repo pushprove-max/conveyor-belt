@@ -793,9 +793,12 @@ the Board opens at the address that sent you to the login page, such as a link t
 **No login on this device** is on by default. The Board opened on the machine it runs on then needs no login, and acts
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the
 server's socket sees it) to `localhost` or a loopback address on the Board's port, with no forwarding or `Tailscale-*`
-headers. Proxied HTTP requests with those headers never count as this device, and requests with
-`Tailscale-Funnel-Request` are refused with `403`. Every other device logs in. Turn the switch off when a raw TCP forward
-on the same machine serves the Board, because it adds no headers and its requests still come from a loopback address.
+headers. While Conveyor's own Tailscale service runs, the Board also checks which program opened each loopback
+connection (`lsof` on macOS, `/proc` on Linux). A connection from `tailscaled`, or from a program that cannot be found,
+needs a login on pages, the API, the terminal and its WebSocket. Proxied HTTP requests with those headers never count as
+this device, and requests with `Tailscale-Funnel-Request` are refused with `403`. Every other device logs in. Turn the
+switch off when a raw TCP forward on the same machine serves the Board, because it adds no headers and its requests
+still come from a loopback address.
 An admin sets the switch in **Account &
 Security**, on its **No login on this device** tab.
 
@@ -1666,9 +1669,19 @@ On the right of the strip:
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off. **Remote access** sets up private Tailscale Serve HTTPS for other
-  devices. It checks Tailscale installation, sign-in, MagicDNS, HTTPS certificates, Linux operator permission, port 443
+  devices. When this computer has no Tailscale yet, **Install Tailscale** installs, starts and connects it for the
+  Board's user with no administrator password (Homebrew formula on macOS, or the stable static archive from
+  `pkgs.tailscale.com` checked with its SHA-256 on Linux). It runs in four steps: get Tailscale, start a user service
+  (`launchd` on macOS, `systemd --user` on Linux) in userspace mode with its own socket and state folder, show the
+  `https://login.tailscale.com/` sign-in link while checking every 2 s, and turn on Serve. **Cancel** stops the step and
+  leaves no service or state folder. If a step fails, **Try again** resumes at that step, and **Install it myself**
+  shows the download links and command. With no Homebrew on macOS, the tab shows those links directly. A Tailscale that
+  is already on the computer keeps the present flow: Conveyor never installs a second one or stops it. It checks
+  Tailscale installation, sign-in, MagicDNS, HTTPS certificates, Linux operator permission, port 443
   conflicts (with an opt-in port 8443 fallback), and public Funnel or raw `--tcp` exposure alerts (which suspend
-  pairing and show the command to turn them off). When connected, **+ Pair a device** opens a 3-step guide with app
+  pairing and show the command to turn them off). **Turn off** stops Serve and keeps Tailscale. When Conveyor installed
+  Tailscale, **Remove Tailscale** asks once, then signs out, stops the service, deletes its state folder and removes
+  the program (`dashboard.sh --uninstall` does the same). When connected, **+ Pair a device** (or **Pair a phone**) opens a 3-step guide with app
   download links and optional download QR codes, a one-time pairing QR code and 8-character code (with copy, countdown,
   **New code**, and **Cancel**), Home Screen steps for iPhone and iPad, and a security note that states whether the
   paired device gets terminal access. On this device with no users yet, pairing creates the first admin account inline;

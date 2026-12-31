@@ -403,6 +403,116 @@ test('Remote access: 3-step QR pairing draws canvas QRs, hides jargon in Step 1,
   w.close();
 });
 
+// Bug it catches: managed install UI missing mockup states, showing non-login.tailscale.com links, skipping two-click Remove, or failing to switch to manual links.
+test('Remote access: managed install renders install, progress, waiting-signin, failed, and managed connected states', async () => {
+  let reply = baseStatus({ installed: false, installSupported: true, platform: 'Darwin', install: null });
+  const w = v2({ query: '?tab=overview' });
+  const calls = mockAccount(w, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [] }], noLoginHere: true },
+    onRemote: (url, method, body) => {
+      if (url === '/api/remote' && method === 'GET') return resJson(200, reply);
+      if (url === '/api/remote/install' && method === 'POST') {
+        reply = baseStatus({ installed: false, installSupported: true, platform: 'Darwin', install: { status: 'running', step: 1, detail: 'Installing Tailscale with Homebrew', active: true } });
+        return resJson(202, { ok: true, install: reply.install });
+      }
+      if (url === '/api/remote/install/cancel' && method === 'POST') {
+        reply = baseStatus({ installed: false, installSupported: true, platform: 'Darwin', install: null });
+        return resJson(200, { ok: true, cancelled: true });
+      }
+      if (url === '/api/remote/remove' && method === 'POST') {
+        reply = baseStatus({ installed: false, installSupported: true, platform: 'Darwin', managed: false, install: null });
+        return resJson(200, { ok: true, removed: true });
+      }
+      return resJson(400, { error: 'unexpected', url, method, body });
+    },
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /No administrator password is needed/);
+  assert.match($(w, '#account-body').textContent, /What this does on this computer/);
+  $(w, '#acc-remote-install').click();
+  await flush();
+  assert.match($(w, '#account-body').textContent, /Step 1 of 4/);
+  assert.match($(w, '#account-body').textContent, /Get Tailscale/);
+
+  // Reload with waiting-signin and non-login.tailscale.com link must hide the link.
+  reply = baseStatus({ installed: true, managed: true, install: { status: 'waiting-signin', step: 3, authUrl: 'https://evil.example/login', active: true } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /Waiting for you/);
+  assert.equal($(w, '#acc-remote-signin'), null, 'non-login.tailscale.com link must not render');
+
+  // Valid login.tailscale.com link renders cleanly.
+  reply = baseStatus({ installed: true, managed: true, install: { status: 'waiting-signin', step: 3, authUrl: 'https://login.tailscale.com/a/ok123', active: true } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.equal($(w, '#acc-remote-signin').getAttribute('href'), 'https://login.tailscale.com/a/ok123');
+  $(w, '#acc-remote-cancel').click();
+  await flush();
+  assert.ok(calls.some((c) => c.url === '/api/remote/install/cancel' && c.method === 'POST'));
+
+  // Failed state offers Try again and Install it myself.
+  reply = baseStatus({ installed: false, installSupported: true, platform: 'Darwin', install: { status: 'failed', failedStep: 1, error: 'no network connection.' } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /no network connection\./);
+  $(w, '#acc-remote-manual').click();
+  await flush();
+  assert.match($(w, '#account-body').textContent, /curl -fsSL https:\/\/tailscale\.com\/install\.sh \| sh/);
+
+  // E4: failure at step 2 with installed: true and installSupported: false still opens manual links and offers Back.
+  reply = baseStatus({ installed: true, managed: true, installSupported: false, running: false, install: { status: 'failed', failedStep: 2, error: 'launchctl exited 5' } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  $(w, '#acc-remote-manual').click();
+  await flush();
+  assert.match($(w, '#account-body').textContent, /curl -fsSL https:\/\/tailscale\.com\/install\.sh \| sh/);
+  const backBtn = [...$(w, '#account-body').querySelectorAll('button')].find((b) => b.textContent === 'Back');
+  assert.ok(backBtn, 'Back button must show after opening manual links from step 2-4 failure');
+  backBtn.click();
+  await flush();
+  assert.match($(w, '#account-body').textContent, /launchctl exited 5/);
+
+  // E1: stale needs-action port-busy clears when port 443 is free or remote access is enabled, and Cancel leaves port-busy.
+  reply = baseStatus({
+    installed: true, managed: true, running: true, magicDns: true, certReady: true, fqdn: 'studio.example.ts.net', enabled: false,
+    ports: { '443': { port: 443, status: 'conflict' }, '8443': { port: 8443, status: 'free' } },
+    install: { status: 'needs-action', step: 4, reason: 'port-busy', portConflict: 443 },
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /Port 443 is already in use/);
+  const cancelBusy = [...$(w, '#account-body').querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
+  cancelBusy.click();
+  await flush();
+  assert.doesNotMatch($(w, '#account-body').textContent, /Port 443 is already in use/);
+  reply = baseStatus({
+    installed: true, managed: true, running: true, magicDns: true, certReady: true, fqdn: 'studio.example.ts.net', enabled: true,
+    origin: 'https://studio.example.ts.net:8443', port: 8443,
+    ports: { '443': { port: 443, status: 'conflict' }, '8443': { port: 8443, status: 'owned' } },
+    install: { status: 'needs-action', step: 4, reason: 'port-busy', portConflict: 443 },
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.doesNotMatch($(w, '#account-body').textContent, /Port 443 is already in use/);
+  assert.match($(w, '#account-body').textContent, /Connected/);
+
+  // Connected managed state has Pair a phone, Turn off, and two-click Remove Tailscale.
+  reply = baseStatus({ installed: true, managed: true, enabled: true, origin: 'https://studio.example.ts.net', port: 443, install: { status: 'connected', step: 4 } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /Pair a phone/);
+  const rm = $(w, '#acc-remote-remove');
+  assert.ok(rm, 'Remove Tailscale shown for managed install');
+  rm.click();
+  assert.equal(calls.some((c) => c.url === '/api/remote/remove'), false, 'Remove Tailscale asks once before sending');
+  rm.click();
+  await flush();
+  assert.equal(calls.filter((c) => c.url === '/api/remote/remove').length, 1);
+  w.close();
+});
+
 // Bug it catches: ct-account.js or ct-account-remote.js exceeding the 1000-line file limit.
 test('Account scripts stay within the 1000-line limit', () => {
   for (const name of ['ct-account.js', 'ct-account-remote.js']) {

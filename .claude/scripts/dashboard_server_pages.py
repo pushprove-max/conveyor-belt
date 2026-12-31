@@ -418,7 +418,7 @@ class Pages:
         connection's own peer, from the socket (never a header such as X-Forwarded-For), is a loopback address, and the
         Host is localhost or a loopback address on this server's port, so a name another site points at this machine
         (DNS rebinding) never gets its page in through the owner's browser."""
-        if not _auth.no_login_here(store):
+        if not _auth.no_login_here(store) or not _auth.loopback_connection_trusted(self):
             return False
         return _term_policy.term_is_loopback(
             self.client_address[0],

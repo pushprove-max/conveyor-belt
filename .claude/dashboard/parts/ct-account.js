@@ -82,16 +82,35 @@
     }
     return out;
   }
+  // Accept only HTTPS Tailscale sign-in links on login.tailscale.com.
+  function installAuthUrl(raw) {
+    if (typeof raw !== 'string' || !raw.startsWith('https://login.tailscale.com/')) return null;
+    for (let i = 0; i < raw.length; i += 1) {
+      const code = raw.charCodeAt(i);
+      if (code <= 32 || code === 127 || code === 92) return null;
+    }
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:' || u.hostname !== 'login.tailscale.com' || (u.port && u.port !== '443') || u.username || u.password) return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
   // Primary view state of the Remote access tab from GET /api/remote and local action state.
   function remoteStateOf(r, ui) {
     if (!r || typeof r !== 'object') return 'error';
     const u = ui && typeof ui === 'object' ? ui : {};
+    const inst = r.install && typeof r.install === 'object' ? r.install : null;
     if (r.funnelActive || r.tcpForwardAlert) return 'alert';
-    if (!r.installed) return 'not-installed';
+    if (inst && inst.status === 'waiting-signin') return 'waiting-signin';
+    if (inst && inst.status === 'running') return 'installing';
+    if (inst && inst.status === 'failed') return u.showManualInstall ? 'not-installed' : 'install-failed';
+    if (!r.installed) return r.installSupported && !u.showManualInstall ? 'install' : 'not-installed';
     if (!r.running) return 'not-signed-in';
     if (!r.magicDns || !r.certReady || !r.fqdn) return 'https-off';
     if (u.operatorCmd) return 'operator';
-    if (u.portConflict) return 'port-busy';
+    if (u.portConflict && !r.enabled) return 'port-busy';
     return r.enabled ? 'connected' : 'ready';
   }
   // Flatten trusted devices across GET /users into [{ user, role, device }] rows.
@@ -103,7 +122,7 @@
     });
     return out;
   }
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf, formatPairCode, formatCountdown, decodeQrBits, remoteStateOf, trustedRowsOf };
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, trustedRowsOf };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;
@@ -119,7 +138,7 @@
   // dropped) and read (/me has answered since the dialog opened).
   const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false, offs: 0, mfaOff: 0,
     remote: null, remoteErr: '', remoteActionErr: '', remoteLoaded: false, remoteBusy: false, remoteSeq: 0, operatorCmd: '', portConflict: null,
-    pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false, showAppQrs: false, pairTimer: null };
+    pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false, showAppQrs: false, pairTimer: null, installTimer: null, showManualInstall: false };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
   const at = (t) => (t ? app.when(t) : 'never');

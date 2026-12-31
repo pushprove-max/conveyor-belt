@@ -2181,6 +2181,26 @@ the update on the build host first and waits for the build host's drain window a
 remote `servicecheck` passes does it install the commit on this device, refresh `$HOME/.local/bin/conveyor`, and run
 `conveyor.sh board` to renew the Board and `conveyor-term`.
 
+## Remote access (Tailscale)
+
+An admin can turn on private Tailscale Serve HTTPS from **Account & Security › Remote access**. When Tailscale is not
+installed yet, the Board can install and run it for its own user with no administrator password:
+
+- On macOS, it runs `brew install --formula tailscale` (never the cask) and writes `com.conveyor.tailscale` in
+  `~/Library/LaunchAgents/`. Without Homebrew, the tab shows the manual download links instead.
+- On Linux, it downloads the stable static archive from `pkgs.tailscale.com`, checks its published SHA-256, extracts it
+  under `tailscale/bin/` beside `dashboard-auth.json`, and writes `conveyor-tailscale.service` under
+  `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/`.
+- The user service runs `tailscaled --tun=userspace-networking` with its own socket (`tailscale/tailscaled.sock`) and
+  state folder (`tailscale/state/`, mode `0700`). Job progress stays in `tailscale-install.json` (mode `0600`) beside
+  `dashboard-auth.json`, so reloads and restarts show the same step.
+- While Conveyor's own `tailscaled` runs, the Board identifies the program behind each loopback connection (`lsof` on
+  macOS, `/proc` on Linux) before it applies **No login on this device**. Connections from `tailscaled` or from an
+  unknown program require a login.
+- Funnel, Tailscale SSH, advertised routes and exit nodes are never turned on.
+- **Remove Tailscale** and `dashboard.sh --uninstall` sign out, stop the user service, delete its state folder and
+  remove the program only when Conveyor installed it. A Tailscale already on the computer is left alone.
+
 ## Standalone terminals
 
 Browser terminals on `/terminal` default to `local` mode when `dashboard-term.json` is absent. In `local` mode,

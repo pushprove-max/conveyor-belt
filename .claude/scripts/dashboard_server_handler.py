@@ -122,7 +122,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             self.reply(403, 'Tailscale Funnel requests are refused.', {'Connection': 'close'})
             return False
         if self.client_address:
-            ip = _auth.proxied_peer_ip(self.client_address[0], self.headers)
+            ip = _auth.request_peer_ip(self)
             if ip != self.client_address[0]:
                 self.client_address = (ip, *self.client_address[1:])
         return True
@@ -376,7 +376,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_get(path)
         if path == '/api/clis':
             return self.clis_get()
-        if path == '/api/remote':
+        if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_get(self, path)
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
@@ -963,7 +963,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path == '/api/remote/pair':
+        if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_delete(self, path)
         return super().do_DELETE()
 
@@ -981,7 +981,7 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return routes[path]()
         if path == '/machine':
             return self.control(machine=True)
-        if path in ('/api/remote', '/api/remote/pair'):
+        if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_post(self, path)
         if path in ('/me', '/users'):
             return self.users_post(path)
