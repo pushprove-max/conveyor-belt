@@ -152,10 +152,11 @@ t_clisseat() {
   export PATH; PATH=$(on claude codex opencode)
   echo "$GO" > "$STUB/review.1"
   # gpt-b is Codex's name and in none of the pack's lists: set to Claude, Claude runs it.
-  [ "$(ctlrec model claude gpt-b high | jq -cS .model)" = '{"cli":"claude","effort":"high","model":"gpt-b"}' ] \
-    && [ "$(ctlrec reviewer codex gpt-a low | jq -cS .reviewer)" = '{"cli":"codex","effort":"low","model":"gpt-a"}' ] || fail "the seats were not set to the CLI and model named"
+  ctl_in 'ctl_row 0 .model "{\"cli\":\"claude\",\"model\":\"gpt-b\",\"effort\":\"high\"}" -- model claude gpt-b high &&
+    ctl_row 0 .reviewer "{\"cli\":\"codex\",\"model\":\"gpt-a\",\"effort\":\"low\"}" -- reviewer codex gpt-a low' \
+    || fail "the seats were not set to the CLI and model named"
   # A model Codex does not list (the Board's Other…) is taken and stored as typed (#441); before, it was refused.
-  [ "$(ctlrec judge codex some-unlisted-model | jq -cS .judge)" = '{"cli":"codex","effort":null,"model":"some-unlisted-model"}' ] \
+  loop control judge codex some-unlisted-model >/dev/null \
     && [ "$(jq -c .judge "$ST/control.json")" = '{"cli":"codex","model":"some-unlisted-model","effort":null}' ] \
     || fail "a judge model Codex does not list was refused or not stored: $(jq -c .judge "$ST/control.json" 2>&1)"
   loop run --only 7 >/dev/null 2>&1 || fail "run of #7 exited non-zero: $(st 'select(.issue == 7) | [.step, .reason] | join(" ")')"
@@ -175,7 +176,9 @@ t_clisseat() {
   # A model Codex does not list, once the report is read again: no reason the seat cannot start (#441: a typed name is
   # given to the CLI, and fails in the card when the CLI cannot run it). Bug: the Board marked it as one that cannot
   # start, and the loop started no card on it, so a model typed under Other… could never run.
-  loop control model codex gpt-a medium >/dev/null && loop control reviewer claude claude-opus-5-5 >/dev/null || fail "the seats were not set"
+  ctl_in 'ctl_row 0 .model "{\"cli\":\"codex\",\"model\":\"gpt-a\",\"effort\":\"medium\"}" -- model codex gpt-a medium &&
+    ctl_row 0 .reviewer "{\"cli\":\"claude\",\"model\":\"claude-opus-5-5\",\"effort\":null}" -- reviewer claude claude-opus-5-5' \
+    || fail "the seats were not set"
   echo '{"models":[{"slug":"gpt-b","visibility":"list"}]}' > "$STUB/codex-models"
   jq -c '.at = 0' "$ST/clis.json" > "$ST/clis.old" && mv "$ST/clis.old" "$ST/clis.json" || fail "the host's report was not aged"
   out=$(loop snapshot --fresh | jq -c '[.modelSettings.builder.clis.codex.models, .modelSettings.builder.missing]')
@@ -311,30 +314,25 @@ t_clisdefaults() {
     | [.builder, .reviewer, .judge] | map(
     [(.models.claude == ["claude-new","claude-a"]), (.models.codex == ["gpt-a","gpt-b"]), (.models.opencode | index("prov/m-1") != null), (.models.antigravity | index("gem-stub-1") != null)])') || fail "snapshot lost or flagged the base model of gem-stub-2-high"
   [ "$out" = '[[true,true,true,true],[true,true,true,true],[true,true,true,true]]' ] || fail "legacy allowed list hid models: $out"
-  # Done-when #2: control actions accept models in no list and save cli.
-  loop control model claude claude-new-99 high >/dev/null || fail "control model refused unlisted"
-  loop control reviewer codex gpt-new-99 medium >/dev/null || fail "control reviewer refused unlisted"
-  loop control judge claude claude-judge-99 low >/dev/null || fail "control judge refused unlisted"
-  loop control tests codex gpt-tests-99 medium >/dev/null || fail "control tests refused unlisted"
-  loop control judge light claude-light-99 low >/dev/null || fail "control judge light refused unlisted"
-  loop control heals fix.fixer claude-heal-99 high >/dev/null || fail "control heals refused unlisted"
-  loop control card 7 builder claude-card-99 high >/dev/null || fail "control card refused unlisted"
-  [ "$(jq -r .model.model "$ST/control.json")" = claude-new-99 ] || fail "model not saved"
-  [ "$(jq -r .reviewer.model "$ST/control.json")" = gpt-new-99 ] || fail "reviewer not saved"
-  [ "$(jq -r .judge.model "$ST/control.json")" = claude-judge-99 ] || fail "judge not saved"
-  [ "$(jq -r .tests.model "$ST/control.json")" = gpt-tests-99 ] || fail "tests not saved"
-  [ "$(jq -r .judgeLight.model "$ST/control.json")" = claude-light-99 ] || fail "judgeLight not saved"
-  [ "$(jq -r .heals.fix.fixer.model "$ST/control.json")" = claude-heal-99 ] || fail "heals.fix.fixer not saved"
-  [ "$(jq -r '.cards["7"].builder.model' "$ST/control.json")" = claude-card-99 ] || fail "cards[7].builder not saved"
-  # Done-when #3: card's own unlisted seat is in force, not default.
-  SEATCARD=7 fx_in 'seat builder'; [ "$RC" = 0 ] && out=$(jq -r .model "$T/$CASE/run.out") || fail "seat builder failed"
-  [ "$out" = claude-card-99 ] || fail "card seat fell back to default: $out"
-  # Done-when #4: unknown name without CLI refused with "name its CLI", accepted with CLI.
-  out=$(loop control card 7 builder mystery-99 2>&1); [ $? = 2 ] && [[ $out == *"name its CLI"* ]] || fail "unknown name not refused asking for CLI: $out"
-  loop control card 7 builder codex mystery-99 >/dev/null || fail "unknown name with CLI refused"
-  # Done-when #5: uninstalled CLI and unsupported effort still refused.
-  out=$(PATH=$(on claude) loop control model codex gpt-new-99 medium 2>&1); [ $? = 2 ] || fail "uninstalled CLI not refused: $out"
-  out=$(loop control model claude claude-new-99 bogus 2>&1); [ $? = 2 ] || fail "unsupported effort not refused: $out"
+  # Done-when #2: control actions accept models in no list and save cli (keep CLI calls for tests and heals).
+  loop control tests codex gpt-tests-99 medium >/dev/null && [ "$(jq -r .tests.model "$ST/control.json")" = gpt-tests-99 ] || fail "control tests refused unlisted or not saved"
+  loop control heals fix.fixer claude-heal-99 high >/dev/null && [ "$(jq -r .heals.fix.fixer.model "$ST/control.json")" = claude-heal-99 ] || fail "control heals refused unlisted or not saved"
+  # Done-when #2-#5 in one loaded engine, clearing kept caches before each row.
+  ctl_in 'ctl_row 0 .model.model "\"claude-new-99\"" -- model claude claude-new-99 high || exit 1
+    ctl_row 0 .reviewer.model "\"gpt-new-99\"" -- reviewer codex gpt-new-99 medium || exit 1
+    ctl_row 0 .judge.model "\"claude-judge-99\"" -- judge claude claude-judge-99 low || exit 1
+    ctl_row 0 .judgeLight.model "\"claude-light-99\"" -- judge light claude-light-99 low || exit 1
+    ctl_row 0 ".cards[\"7\"].builder.model" "\"claude-card-99\"" -- card 7 builder claude-card-99 high || exit 1
+    ctl_clear
+    got=$(SEATCARD=7 seat builder | jq -r .model) || exit 1
+    [ "$got" = claude-card-99 ] || { echo "fail: card seat fell back to default: $got" >&2; exit 1; }
+    ctl_row 2 text "name its CLI" -- card 7 builder mystery-99 || exit 1
+    ctl_row 0 ".cards[\"7\"].builder.model" "\"mystery-99\"" -- card 7 builder codex mystery-99 || exit 1
+    ctl_clear
+    got=$(SEATCARD=7 seat builder | jq -r .model) || exit 1
+    [ "$got" = mystery-99 ] || { echo "fail: card seat kept stale value: $got" >&2; exit 1; }
+    PATH=$(on claude) ctl_row 2 text "not installed" -- model codex gpt-new-99 medium || exit 1
+    ctl_row 2 text "takes no effort bogus" -- model claude claude-new-99 bogus' || fail "defaults control rows failed"
 }
 
 # A CLI that never answered used to get built-in choices and no diagnostic.
