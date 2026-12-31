@@ -479,7 +479,8 @@ test('v2 Setup: Next on Belt & lanes stays when the host refuses a cap that cuts
   assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], 'onboard-next with cap 8 and eight open lanes shown sends cap off keep');
   assert.match(step(w), /Belt & lanes/, 'onboard-next refused by the host stays on Belt & lanes');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next refused by the host does not set Lanes');
-  assert.match(box(w).querySelector('.rules-note').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
+  assert.match(box(w).querySelector('[data-act="onboard-next"] + .af-why[role="alert"]').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
+  assert.equal(box(w).querySelector('.rules-note').textContent, '', 'onboard-next refusal is not duplicated in .rules-note');
 });
 
 // Bugs: Keep as shown on a row with a change not saved (an ssh box for the Release suite, a model added in Pick
