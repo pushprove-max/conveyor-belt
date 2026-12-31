@@ -153,6 +153,7 @@
     btn.removeAttribute('aria-busy');
     delete btn.dataset.afPhase;
     delete btn.dataset.afRetry;
+    delete btn.dataset.afOwn;
     btn.style.minWidth = '';
     clearSibling(btn, 'af-ring');
     clearSibling(btn, 'af-check');
@@ -798,6 +799,13 @@
         clearSibling(btn, 'af-sum');
         putSibling(btn, 'af-why', st.reason, 'alert');
         saveAndSetOnclick(btn, noopClick);
+      } else if (st.customOutcomes && st.hasRows && c.total > 0 && Array.isArray(st.retryKeys) && st.retryKeys.length === 0) {
+        delete btn.dataset.afRetry;
+        btn.disabled = true;
+        btn.textContent = st.origLabel || btn.textContent;
+        clearSibling(btn, 'af-why');
+        putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
+        saveAndSetOnclick(btn, noopClick);
       } else {
         btn.disabled = false;
         btn.textContent = buttonRetryLabel(st, c);
@@ -813,7 +821,9 @@
         }
         if (typeof st.onRetry === 'function') {
           saveAndSetOnclick(btn, () => {
-            const keys = st.hasRows && c.total > 0 ? (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()) : [];
+            const keys = st.hasRows && c.total > 0
+              ? (st.customOutcomes && Array.isArray(st.retryKeys) ? st.retryKeys.slice() : (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()))
+              : [];
             st.onRetry(keys);
           });
         } else {
@@ -875,7 +885,7 @@
         const st = key && states.get(key);
         if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) continue;
         observeBtn(st, btn);
-        paintButton(btn, st);
+        if (btn.dataset.afOwn !== '1') paintButton(btn, st);
         updateToast(st);
       }
       for (const st of Array.from(states.values())) {

@@ -515,13 +515,17 @@
         const retryable = (cur.retryKeys || []).filter((k) => bar.controls.has(k) && !bar.sent.has(k));
         run.dataset.focus = BATCH_FOCUS;
         run.disabled = cur.phase === 'bad' ? retryable.length === 0 : true;
+        delete run.dataset.afOwn;
         af.apply(run, BATCH_KEY);
         if (cur.phase === 'bad' && !retryable.length) {
+          delete run.dataset.afRetry;
+          run.dataset.afOwn = '1';
           run.disabled = remaining === 0 || bar.running;
           run.textContent = `Run ${remaining} Safe Recommended`;
           run.onclick = remaining > 0 ? () => runBatch(null) : null;
         }
       } else {
+        delete run.dataset.afOwn;
         run.textContent = `Run ${remaining} Safe Recommended`;
         run.disabled = remaining === 0 || bar.running;
         run.onclick = () => runBatch(null);

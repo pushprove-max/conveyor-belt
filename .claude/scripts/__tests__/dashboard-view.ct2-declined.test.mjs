@@ -481,3 +481,56 @@ test('All projects paints refused other-repo buttons and changing selection clea
   await settle();
   assert.equal(w.posts.length, 0, 'first click after selection change only arms');
 });
+
+// Bug it catches (F2): clicking Clear in .declined-dock (or changing selection) after a partial bulk dismiss failure
+// cleared ACT_FEEDBACK state without redrawing the pick list, leaving .is-bad and .af-state stuck on remaining rows.
+test('Clear in declined-dock after partial bulk dismiss removes is-bad and af-state from remaining rows immediately', async () => {
+  const rowsData = [
+    line('s1', T0),
+    line('s2', T0 - 1000),
+    { ...line('o1', T0 - 2000), repo: 'other' },
+    { ...line('o2', T0 - 3000), repo: 'other' },
+    { ...line('o3', T0 - 4000), repo: 'other' },
+  ];
+  const [w, p] = await opened(rowsData);
+  for (const box of p.querySelectorAll('.declined-summary input')) box.click();
+  const dock = p.querySelector('.declined-dock');
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return body.repo === 'other'
+      ? { ok: false, status: 409, text: async () => 'repo locked' }
+      : { ok: true, status: 200, text: async () => 'ok' };
+  };
+  act(dock, 'dismiss-selected').click();
+  act(dock, 'dismiss-selected').click();
+  await settle(); await settle();
+  const refusedBefore = Array.from(p.querySelectorAll('.declined-picks > li'));
+  assert.equal(refusedBefore.length, 3);
+  refusedBefore.forEach((li) => {
+    assert.ok(li.classList.contains('is-bad'), 'precondition: refused row has is-bad');
+    assert.ok(li.querySelector('.af-state'), 'precondition: refused row has .af-state');
+  });
+  dock.querySelector('.sel-clear').click();
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('declined:bulk:dismiss-selected'), null, 'Clear removes bulk feedback state');
+  assert.equal(dock.hidden, true, 'Clear hides dock');
+  const rowsAfter = Array.from(p.querySelectorAll('.declined-picks > li'));
+  assert.equal(rowsAfter.length, 3);
+  rowsAfter.forEach((li) => {
+    assert.equal(li.classList.contains('is-bad'), false, 'Clear removes is-bad without waiting for next snapshot');
+    assert.equal(li.querySelector('.af-state'), null, 'Clear removes .af-state chip without waiting for next snapshot');
+  });
+  // Changing selection via checkbox after a second partial refusal also clears .is-bad and .af-state immediately.
+  for (const box of p.querySelectorAll('.declined-summary input')) box.click();
+  act(dock, 'dismiss-selected').click();
+  act(dock, 'dismiss-selected').click();
+  await settle(); await settle();
+  assert.ok(p.querySelector('.declined-picks > li.is-bad'), 'precondition: second refusal marks row is-bad');
+  p.querySelector('.declined-summary input').click();
+  await settle();
+  p.querySelectorAll('.declined-picks > li').forEach((li) => {
+    assert.equal(li.classList.contains('is-bad'), false, 'selection change removes is-bad without next snapshot');
+    assert.equal(li.querySelector('.af-state'), null, 'selection change removes .af-state without next snapshot');
+  });
+});
