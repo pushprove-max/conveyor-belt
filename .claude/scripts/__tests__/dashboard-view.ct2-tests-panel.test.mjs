@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, tick, lostBody, cases, cssAt, cssRule, measures, P, TA, STORE, T0, key, act } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, cssAt, cssRule, measures, read, P, TA, STORE, T0, key, act } from './dashboard-view.helpers.mjs';
 import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -2260,26 +2260,17 @@ test('Suite plan lost answer says no failure and completes from later snapshots'
   assert.equal(act(tp(w), 'suite-file').textContent, '✓ 3 cards filed');
 });
 
-// Bug it catches (#4642 E1, E2, E3, E4, E5, E6, E7, E8, E9, E10):
-// - E1: rowState chips must come from DASH_APP.chip (carrying focusable="false")
-// - E2: off-tab snapshots/polls must advance toast counts and complete lost answers; project switch must not bleed state
-// - E3: lost answer on suite-plan-file writes no "Not done" to .tests-note; Test settings Save uses lost()
-// - E4: clicking a button with document.activeElement on body still binds inline feedback and preserves data-focus
-// - E5: suite-apply / optimize-bulk show no fake count, no 2s poll, and show alert refusal reason; healsSend keeps wave 1 filed
-// - E6: File prevention card binds to pattern-cluster-file:<repo>:<cluster>
-// - E7: partial refusal before snapshot updates filed must refresh summary and retry only unfiled cards
-// - E8: backticked refusal reasons render code spans in row, button alert and toast
-// - E9: settings Save refusal shows one role="alert", and Cancel clears stuck Try again on settings and seat
-// - E10: ct-shell.css mobile rule does not globally stack .rules-ctl
-test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 regressions', async () => {
-  // E1: canonical chip with focusable="false"
+// Bug it catches (#4642 E1): rowState chips must come from DASH_APP.chip (carrying focusable="false").
+test('ACT_FEEDBACK E1: rowState chip carries focusable="false"', () => {
   const d1 = suitePlanSnap([1, 2], { 1: '#101' });
   const w1 = v2({ query: '?tab=tests&view=map&project=sample' });
   deliver(w1, d1);
   const doneChipIco = tp(w1).querySelector('[data-item="card:1"] .chip-ok svg.ico');
   assert.equal(doneChipIco.getAttribute('focusable'), 'false');
+});
 
-  // E2: off-tab Queue toast advances counts and completes lost answer
+// Bug it catches (#4642 E2): off-tab snapshots/polls must advance toast counts and complete lost answers.
+test('ACT_FEEDBACK E2: off-tab Queue toast advances counts and completes lost answer', async () => {
   const d2 = suitePlanSnap([1, 2, 3]);
   const w2 = v2({ query: '?tab=tests&view=map&project=sample' });
   w2.DASH_APP.update.setMe({ role: 'admin' });
@@ -2300,8 +2291,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   next(w2, d2);
   await settle();
   assert.equal(toast2().querySelector('b').textContent, '3 cards filed');
+});
 
-  // E2 (project switch isolation): project A state does not paint onto project B button
+// Bug it catches (#4642 E2): switching projects bled project A's running state onto project B's button.
+test('ACT_FEEDBACK E2: project switch isolates running state and toast Show restores project', async () => {
   const dProj = suitePlanSnap([1, 2]);
   const pt = dProj.panels.tests.data;
   pt.repos = ['sample', 'other'];
@@ -2327,8 +2320,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   await settle();
   assert.equal(sp(wProj).querySelector('[data-act="guard-perDay-save"]').dataset.focus, 'tests-setting:sample:guard:perDay');
   assert.equal(sp(wProj).querySelector('[data-act="guard-perDay-save"]').classList.contains('is-run'), true);
+});
 
-  // E3: lost answer on suite-plan-file writes no "Not done" into .tests-note; Test settings Save uses lost()
+// Bug it catches (#4642 E3): lost answer on suite-plan-file wrote "Not done" to .tests-note.
+test('ACT_FEEDBACK E3: lost answer on suite-plan-file writes no Not done note', async () => {
   const d3 = suitePlanSnap([1, 2]);
   const w3 = v2({ query: '?tab=tests&view=map&project=sample' });
   w3.DASH_APP.update.setMe({ role: 'admin' });
@@ -2338,7 +2333,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   await settle(); await settle();
   assert.doesNotMatch(said(w3), /Not done/i);
   assert.match(said(w3), /0 of 2/);
+});
 
+// Bug it catches (#4642 E3): Test settings Save wrote a failure alert instead of using lost().
+test('ACT_FEEDBACK E3: Test settings Save uses lost() on dropped answer', async () => {
   const w3s = v2({ query: '?tab=tests&view=settings&project=sample' });
   deliver(w3s, snap());
   w3s.replies = { control: Promise.reject(new Error('network dropped')) };
@@ -2349,8 +2347,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   assert.equal(sp(w3s).querySelector('.af-why'), null);
   assert.match(sp(w3s).querySelector('.af-sum[role="status"]').textContent, /No answer came back/);
   assert.doesNotMatch(setSaid(w3s), /Not saved/i);
+});
 
-  // E4: click with document.activeElement on body still binds inline feedback and keeps data-focus
+// Bug it catches (#4642 E4): clicking a button with document.activeElement on body lost inline feedback or data-focus.
+test('ACT_FEEDBACK E4: click with activeElement on body keeps inline feedback and data-focus', () => {
   const d4 = snap();
   d4.panels.tests.data.tests.suiteNow = { cores: 4 };
   const w4 = v2({ query: '?tab=tests&view=map&project=sample' });
@@ -2362,8 +2362,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   planBtn.click();
   assert.equal(act(tp(w4), 'suite-plan').classList.contains('is-run'), true);
   assert.equal(act(tp(w4), 'suite-plan').dataset.focus, 'suite-plan:sample');
+});
 
-  // E5: suite-apply shows no fake count, no 2s poll, and renders role="alert" refusal reason
+// Bug it catches (#4642 E5, E8): suite-apply showed fake count / 2s poll, and backticked refusal reasons showed raw backticks.
+test('ACT_FEEDBACK E5, E8: suite-apply shows no fake count or poll and renders code spans on refusal', async () => {
   const d5 = suitePlanSnap([1], {});
   d5.panels.tests.data.tests.suitePlan.toggles = [{ setting: 'test.cache', value: 'true', reason: 'faster' }, { setting: 'testTmpfs', value: 'true', reason: 'ram' }];
   const w5 = v2({ query: '?tab=tests&view=map&project=sample' });
@@ -2390,8 +2392,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   const toast5 = w5.document.querySelector('#toast-stack .toast');
   assert.equal(toast5.querySelector('small code').textContent, 'test.cache');
   assert.doesNotMatch(toast5.querySelector('small').textContent, /`/);
+});
 
-  // E5: healsSend wave 2 refusal keeps wave 1 entries classified as filed (not not-sent)
+// Bug it catches (#4642 E5): healsSend wave 2 refusal dropped wave 1 entries from recorded refs.
+test('ACT_FEEDBACK E5: healsSend wave 2 refusal keeps wave 1 entries recorded as done', async () => {
   const d5h = snap();
   const hIds = Array.from({ length: 21 }, (_, i) => `h${i + 1}`);
   d5h.panels.tests.data.healsOpen = hIds;
@@ -2411,8 +2415,56 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   const hState = w5h.ACT_FEEDBACK.stateOf('tests:sample:heals:drop:scan-w');
   assert.equal(hState.refs.has('h1'), true, 'wave 1 entry h1 stays recorded as done');
   assert.equal(tp(w5h).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'wave 2 locked');
+});
 
-  // E6: File prevention card binds to pattern-cluster-file:<repo>:<cluster>
+// Bug it catches (#4642 E5 F1, E1): single-wave Promote to Harm and Drop Stale / Duplicate refusals cleared failure
+// state on redraw, and storing sent IDs on pk.sent lost them across a project switch and back.
+test('ACT_FEEDBACK E5: single-wave harm and drop refusals keep Try again and alert on redraw and project switch until selection changes', async () => {
+  const d = twoProjects();
+  d.panels.tests.data.healsOpen = ['h1', 'h2', 'd1', 'd2'];
+  d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1w', patterns: [], cards: [],
+    promoteHarm: [{ id: 'h1', own: true }, { id: 'h2', own: true }],
+    dropStale: [{ id: 'd1' }, { id: 'd2' }] } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  w.DASH_APP.healsMax = { harm: 20, drop: 20 };
+  deliver(w, d);
+  workspace(w, 'Self-Heal Triage');
+  w.replies = { control: { ...reply('heals locked'), ok: false, status: 409 } };
+
+  const harmBtn = () => tp(w).querySelector('.tests-patterns-harm .tests-act-row button');
+  harmBtn().click();
+  harmBtn().click();
+  await settle(); await settle();
+  assert.equal(harmBtn().textContent, 'Try again');
+  assert.equal(tp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]').textContent, 'heals locked');
+
+  const dropBtn = () => tp(w).querySelector('.tests-patterns-drop .tests-act-row button');
+  dropBtn().click();
+  dropBtn().click();
+  await settle(); await settle();
+  assert.equal(dropBtn().textContent, 'Try again');
+  assert.equal(tp(w).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'heals locked');
+
+  // Switching to another project resets S.psPick; returning to sample must keep both refusals and their alerts.
+  showAt(w, 'widgetshop');
+  await settle();
+  assert.ok(w.document.querySelector('#toast-stack .toast'), 'switching project keeps failure toast for sample');
+  showAt(w, 'sample');
+  await settle();
+  workspace(w, 'Self-Heal Triage');
+  assert.equal(harmBtn().textContent, 'Try again');
+  assert.equal(tp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]').textContent, 'heals locked');
+  assert.equal(dropBtn().textContent, 'Try again');
+  assert.equal(tp(w).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'heals locked');
+
+  // Changing selection clears the stale failure state for the previous selection.
+  tp(w).querySelector('[data-item="harm:h2"] input[type="checkbox"]').click();
+  assert.equal(tp(w).querySelector('.tests-patterns-harm .af-why[role="alert"]'), null);
+  assert.notEqual(harmBtn().textContent, 'Try again');
+});
+
+// Bug it catches (#4642 E6): File prevention card did not bind to pattern-cluster-file:<repo>:<cluster>.
+test('ACT_FEEDBACK E6: File prevention card binds to pattern-cluster-file focus', () => {
   const d6 = snap();
   d6.panels.tests.data.tests.patternScan = { latest: { id: 'scan-c',
     patterns: [{ id: 'p1', severity: 'P1', tier: 'LINT', target: 'a.sh', summary: 's' }],
@@ -2429,8 +2481,53 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   cf().click();
   assert.equal(cf().classList.contains('is-run'), true);
   assert.equal(cf().textContent, 'Filing 1 of 1');
+});
 
-  // E7: partial refusal arrives BEFORE snapshot updates filed; later snapshot updates summary & retry sends only 3,4
+// Bug it catches (#4642 F2): starting a second cluster filing button under a shared fbKey left the first button in
+// byFocus, so sync() painted c2's running state onto c1 and overwrote c1's data-focus.
+test('ACT_FEEDBACK F2: switching shared fbKey to cluster c2 does not repaint cluster c1 on sync', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-c2',
+    patterns: [{ id: 'p1', severity: 'P1', tier: 'LINT', target: 'a.sh', summary: 's' }],
+    cards: [
+      { n: 1, title: 'Prevent c1', body: 'Check 1', pattern: 'p1', wave: 1, proof: ['e1'] },
+      { n: 2, title: 'Prevent c2', body: 'Check 2', pattern: 'p1', wave: 1, proof: ['e2'] },
+    ],
+    clusterBatches: [
+      { id: 'c1', area: 'lib', ids: ['e1'] },
+      { id: 'c2', area: 'lib', ids: ['e2'] },
+    ],
+    selfHeals: { clusters: [
+      { id: 'c1', sampleIds: ['e1'], count: 1, areaCount: 1 },
+      { id: 'c2', sampleIds: ['e2'], count: 1, areaCount: 1 },
+    ] } } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w, d);
+  workspace(w, 'Self-Heal Triage');
+  const c1Btn = () => tp(w).querySelector('[data-item="cluster:c1"] [data-act="pattern-cluster-file"]');
+  const c2Btn = () => tp(w).querySelector('[data-item="cluster:c2"] [data-act="pattern-cluster-file"]');
+
+  w.replies = { control: { ...reply('cluster 1 refused'), ok: false, status: 409 } };
+  c1Btn().click();
+  await settle(); await settle();
+  assert.equal(c1Btn().textContent, 'Try again');
+  assert.equal(c1Btn().dataset.focus, 'pattern-cluster-file:sample:c1');
+
+  w.replies = { control: new Promise(() => {}) };
+  c2Btn().click();
+  w.ACT_FEEDBACK.sync(tp(w));
+  assert.equal(c1Btn().dataset.focus, 'pattern-cluster-file:sample:c1');
+  assert.equal(c1Btn().classList.contains('is-run'), false);
+  assert.equal(c1Btn().textContent, 'File prevention card');
+  assert.equal(c2Btn().dataset.focus, 'pattern-cluster-file:sample:c2');
+  assert.equal(c2Btn().classList.contains('is-run'), true);
+  assert.equal(c2Btn().textContent, 'Filing 1 of 1');
+});
+
+// Bug it catches (#4642 E7, E8): partial refusal before snapshot updates filed failed to refresh summary, retry only
+// unfiled cards, or render backticked row alert as <code>.
+test('ACT_FEEDBACK E7, E8: late snapshot after partial refusal updates summary, renders code span and retries unfiled cards', async () => {
   const d7 = suitePlanSnap([1, 2, 3, 4]);
   const w7 = v2({ query: '?tab=tests&view=map&project=sample' });
   w7.DASH_APP.update.setMe({ role: 'admin' });
@@ -2454,8 +2551,10 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   act(tp(w7), 'suite-file').click();
   await settle(); await settle();
   assert.deepEqual(w7.posts.filter((p) => p.body.action === 'suite-plan-file').map((p) => p.body.args).at(-1), [TA.ID1, '--cards', '3,4']);
+});
 
-  // E9: Test settings Save refusal shows one role="alert", and Cancel clears stuck Try again on settings and seat
+// Bug it catches (#4642 E9): settings Save refusal showed more than one role="alert", or Cancel left Try again stuck.
+test('ACT_FEEDBACK E9: settings Save refusal shows one alert and Cancel clears Try again on settings and seat', async () => {
   const w9 = v2({ query: '?tab=tests&view=settings&project=sample' });
   deliver(w9, snap());
   w9.replies = { control: { ...reply('refused'), ok: false, status: 409 } };
@@ -2478,6 +2577,14 @@ test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 
   sp(w9).querySelector('[data-act="tmodel-cancel"]').click();
   assert.equal(sp(w9).querySelector('[data-act="tmodel-save"]').disabled, true);
   assert.equal(sp(w9).querySelector('[data-act="tmodel-save"]').textContent, 'Save seat');
+});
+
+// Bug it catches (#4642 E10): ct-shell.css mobile rule globally stacked and stretched .rules-ctl rows.
+// source check: jsdom does not apply responsive CSS media queries to verify mobile layout rules.
+test('ACT_FEEDBACK E10: ct-shell.css mobile rule wraps feedback siblings without stacking .rules-ctl', () => {
+  const shellMobile = cssAt(760, read('ct-shell.css'));
+  assert.doesNotMatch(shellMobile, /(?:^|[\s,}])\.rules-ctl\s*\{/);
+  assert.match(shellMobile, /\.rules-ctl\s+\.af-why\s*,\s*\.rules-ctl\s+\.af-sum\s*\{[^}]*flex-basis:\s*100%/);
 });
 
 // Bug it catches (#4642 reload & settings): a reload during filing lacked Waiting/Filed rows with no bar, and Save

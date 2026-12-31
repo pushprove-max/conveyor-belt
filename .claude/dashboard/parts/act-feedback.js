@@ -237,20 +237,22 @@
     st.obs.observe(btn);
   }
 
+  function clearBtn(btn) {
+    if (!btn) return;
+    btn.classList.remove('is-run', 'is-ok');
+    btn.removeAttribute('aria-busy');
+    btn.style.minWidth = '';
+    clearSibling(btn, 'af-why');
+    clearSibling(btn, 'af-sum');
+  }
+
   function clearState(key) {
     const st = states.get(key);
     if (!st) return;
     stopPoll(st);
     stopOkTimer(st);
     unobserve(st);
-    const btn = findByFocus(st.focus);
-    if (btn) {
-      btn.classList.remove('is-run', 'is-ok');
-      btn.removeAttribute('aria-busy');
-      btn.style.minWidth = '';
-      clearSibling(btn, 'af-why');
-      clearSibling(btn, 'af-sum');
-    }
+    clearBtn(findByFocus(st.focus));
     if (st.toastEl && st.toastEl.isConnected && st.phase !== 'ok') st.toastEl.remove();
     states.delete(key);
     if (byFocus.get(st.focus) === key) byFocus.delete(st.focus);
@@ -434,8 +436,10 @@
     if (!opts || !opts.key) return null;
     const prev = states.get(opts.key);
     if (prev && prev.phase === 'run') return null;  // double-press does nothing
-    const btn = opts.btn || findByFocus(opts.focus);
-    let width = prev && prev.width ? prev.width : 0;
+    const focus = opts.focus || opts.key;
+    const sameFocus = Boolean(prev && prev.focus === focus);
+    const btn = opts.btn || findByFocus(focus);
+    let width = sameFocus && prev.width ? prev.width : 0;
     if (!width && btn && typeof btn.getBoundingClientRect === 'function') {
       const w = Math.ceil(btn.getBoundingClientRect().width || 0);
       if (w > 0) width = w;
@@ -444,7 +448,7 @@
     const hasRows = Boolean(opts.hasRows || typeof opts.readItem === 'function');
     const st = {
       key: opts.key,
-      focus: opts.focus || opts.key,
+      focus,
       repo: opts.repo || '',
       page: opts.page || 'Tests',
       dest: opts.dest || '',
@@ -459,7 +463,7 @@
       hasRows,
       readItem: opts.readItem || null,
       itemStates: new Map(),
-      refs: opts.retry && prev ? new Map(prev.refs) : new Map(),
+      refs: sameFocus && opts.retry && prev ? new Map(prev.refs) : new Map(),
       completed: 0,
       reason: '',
       failedKey: null,
@@ -468,7 +472,7 @@
       retryKeys: [],
       doneText: '',
       width,
-      origLabel: prev?.origLabel || (btn ? btn.textContent : ''),
+      origLabel: (sameFocus && prev.origLabel) || (btn ? btn.textContent : ''),
       onRetry: opts.onRetry || null,
       onDraw: opts.onDraw || null,
       poll: opts.poll || null,
@@ -483,7 +487,18 @@
       startedAt: Date.now(),
       endedAt: null,
     };
-    if (prev) { stopPoll(prev); stopOkTimer(prev); unobserve(prev); }
+    if (prev) {
+      stopPoll(prev);
+      stopOkTimer(prev);
+      unobserve(prev);
+      if (!sameFocus) {
+        if (byFocus.get(prev.focus) === st.key) byFocus.delete(prev.focus);
+        const oldBtn = findByFocus(prev.focus);
+        clearBtn(oldBtn);
+        if (oldBtn && prev.origLabel) oldBtn.textContent = prev.origLabel;
+        if (oldBtn && prev.phase === 'ok') oldBtn.disabled = false;
+      }
+    }
     states.set(st.key, st);
     byFocus.set(st.focus, st.key);
     ensureViewWatch();
@@ -670,7 +685,7 @@
       for (const btn of root.querySelectorAll('[data-focus]')) {
         const key = byFocus.get(btn.dataset.focus);
         const st = key && states.get(key);
-        if (!st || !onSameView(st)) continue;
+        if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) continue;
         observeBtn(st, btn);
         paintButton(btn, st);
         updateToast(st);

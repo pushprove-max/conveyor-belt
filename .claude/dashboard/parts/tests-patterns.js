@@ -502,12 +502,14 @@
   function healsSend(kind, ids, o, pk, lId, focus) {
     if (S.busy) { say(WAIT); return; }
     const max = window.DASH_APP.healsMax[kind], said = [], repo = S.d.repo, af = window.ACT_FEEDBACK;
+    const fbKey = `tests:${repo}:heals:${kind}:${lId}`;
     const ctrl = af ? af.start({
-      key: `tests:${repo}:heals:${kind}:${lId}`, focus, repo, page: 'Tests', dest: 'tests', sub: 'patterns',
+      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub: 'patterns',
       running: kind === 'harm' ? 'Moving' : 'Dropping', done: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} ${kind === 'harm' ? 'moved' : 'dropped'}`,
       items: ids.length > max ? ids : [], itemNoun: ['entry', 'entries'], hasRows: false,
       onDraw: () => draw(),
     }) : null;
+    if (ctrl) S.psHealsSent.set(fbKey, ids.slice());
     let doneN = 0;
     const doneRefs = {};
     const go = (i) => {
@@ -520,10 +522,10 @@
         doneN += xs.length;
         ctrl?.progress({ completed: doneN, refs: doneRefs });
         if (i + max < ids.length) go(i + max);
-        else ctrl?.ok({ count: doneN, refs: doneRefs });
+        else { S.psHealsSent.delete(fbKey); ctrl?.ok({ count: doneN, refs: doneRefs }); }
       }, (why, lost, came) => {
         pk.reply[kind] = [...said, came ? CAME : lost ? 'No answer came back. The Board checks the next snapshot.' : `Not done: ${why}`].join(' ');
-        if (came) ctrl?.ok({ count: ids.length, refs: doneRefs });
+        if (came) { S.psHealsSent.delete(fbKey); ctrl?.ok({ count: ids.length, refs: doneRefs }); }
         else if (lost) ctrl?.lost({ refs: doneRefs });
         else ctrl?.fail({ reason: why, failedKey: xs[0], refs: doneRefs });
       }, false, repo, { ctrl, keepOpen: true });
@@ -580,8 +582,12 @@
     const sel = rows.filter((x) => pk[kind].has(x.id)).map((x) => x.id), words = o.label(sel.length);
     const focus = `pattern-${kind}:${S.d.repo}:${l.id}`, fbKey = `tests:${S.d.repo}:heals:${kind}:${l.id}`;
     const af = window.ACT_FEEDBACK, st = af?.stateOf(fbKey);
-    const remaining = st ? st.items.filter((id) => !st.refs.has(id)) : [];
-    if (st && st.phase === 'bad' && st.items.join(',') !== sel.join(',') && remaining.join(',') !== sel.join(',')) af.clear(fbKey);
+    const sent = st ? (st.items.length ? st.items : list(S.psHealsSent.get(fbKey))) : [];
+    const remaining = st ? sent.filter((id) => !st.refs.has(id)) : [];
+    if (st && st.phase === 'bad' && sent.join(',') !== sel.join(',') && remaining.join(',') !== sel.join(',')) {
+      af.clear(fbKey);
+      S.psHealsSent.delete(fbKey);
+    }
     const b = act2(words, o.act, words, () => { if (sel.length) healsSend(kind, sel, o, pk, l.id, focus); }, o.ask(sel.length), o.tier, `${l.id}:${kind}`, sel.join(','));
     b.dataset.focus = focus;
     if (!sel.length && !af?.isActive(fbKey)) b.disabled = true;
@@ -958,7 +964,7 @@
     ({ S, pct, ROWS, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psTab: TABS[0], psFilters: {} });
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psHealsSent: new Map(), psTab: TABS[0], psFilters: {} });
     return { patternsPart, proposalRows, impactRow, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState, openRows };
   });
 })();
