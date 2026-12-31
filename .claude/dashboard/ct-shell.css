@@ -487,10 +487,9 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
 .af-card.is-bad, .declined-picks > li.is-bad > .declined-summary, .board-studio-list .bcard.is-bad, .bcard.is-bad { background: var(--bad-bg); border-left-color: var(--bad); }
 .af-card.is-done label span, .af-card.is-wait label span { color: var(--muted); }
 .af-state { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.af-check { color: var(--ok); font-weight: 700; }
+.af-check { font-size: var(--fs-sm); font-weight: 700; color: var(--ok); }
 .af-why { font-size: var(--fs-sm); color: var(--bad); }
 .af-sum { font-size: var(--fs-sm); color: var(--muted); }
-.af-check { font-size: var(--fs-sm); font-weight: 700; color: var(--ok); }
 .af-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
 .btn.af-go { min-width: 260px; justify-content: center; position: relative; overflow: hidden; }
 .btn.af-one { min-width: 124px; justify-content: center; }

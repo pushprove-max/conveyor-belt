@@ -445,8 +445,6 @@
       if (inSync) window.queueMicrotask(refresh);
       else refresh();
     } else {
-      const b = findByFocus(st.focus);
-      if (b && onSameView(st)) paintButton(b, st);
       updateToast(st);
     }
   }
@@ -641,10 +639,6 @@
           if (b && onSameView(st)) paintButton(b, st);
           updateToast(st);
           if (typeof st.onDraw === 'function') st.onDraw();
-          else {
-            const b = findByFocus(st.focus);
-            if (b && onSameView(st)) paintButton(b, st);
-          }
         }
         return { ...c, msg: lostText(st, c) };
       },

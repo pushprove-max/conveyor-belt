@@ -167,6 +167,10 @@
         hide = window.setTimeout(() => { notice.hidden = true; }, 10000);
       }
     } catch (err) {
+      if (current !== view?.repo) {
+        af?.clear(focus);
+        return;
+      }
       const reason = err.message || 'Check the Board before you try again.';
       if (handle) handle.fail({ reason });
       else {
@@ -185,7 +189,8 @@
     const token = JSON.stringify([repo, id, args, caption, context]);
     const focus = `unit:${place}:${token}`;
     if (prevFocus && prevFocus !== focus) {
-      if (af?.isRunning(prevFocus)) { dockDirty = true; return button; }
+      const prevState = af?.stateOf(prevFocus);
+      if (prevState && prevState.phase !== 'ok') { dockDirty = true; return button; }
       af?.clear(prevFocus);
     }
     button.dataset.act = id;
@@ -243,6 +248,13 @@
         disarm();
         drawer?.remove();
         drawer = null;
+        if (view) {
+          const af = window.ACT_FEEDBACK;
+          for (const el of [pause, push, merge]) {
+            if (el?.dataset?.focus) af?.clear(el.dataset.focus);
+          }
+          dockDirty = false;
+        }
       }
       view = next;
       for (const [el, ...args] of dockSpecs()) bind(el, ...args);

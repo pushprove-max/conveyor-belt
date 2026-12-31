@@ -390,7 +390,7 @@
   }
   // ---- the alert strip, the view ribbon and the page heading ----
   const alerts = CT_ALERTS.create({ app: () => app, byId, headEl, limited, toggle, keyed, upd: () => upd });
-  const restartFeed = (btn, focus, page) => alerts.restartFeed(btn, focus, page);
+  const restartFeed = (btn, focus, page, onShow) => alerts.restartFeed(btn, focus, page, onShow);
   const drawAlerts = () => alerts.drawAlerts();
   // The count a panel's head shows (app-feed.js putCount()), or null.
   const panelCount = (id) => { const p = app.panels.get(id); return p && p.count && !p.count.hidden && p.count.textContent !== '' ? p.count.textContent : null; };
@@ -640,6 +640,7 @@
       page: 'Machine Pulse',
       running: act === 'pause' ? 'Pausing' : 'Resuming',
       done: doneWord,
+      onShow: () => toggle('pill-pulse', true),
       onDraw: () => { if (OV.shows(byId('pulse-pop'))) drawPulseMore(); },
       onRetry: () => quickPause(repo, act, null, focus),
     });
@@ -659,7 +660,9 @@
     });
   }
   function pauseMachine(act, back = false) {
-    const send = app.headMod && app.headMod.machine && app.headMod.machine.send;
+    const mach = app.headMod && app.headMod.machine;
+    if (mach && mach.key && window.ACT_FEEDBACK?.isRunning(mach.key)) return;
+    const send = mach && mach.send;
     if (typeof send !== 'function' || !send(act, back, null, null, { focus: `machine-${act}` })) {
       OV.toast(`Not changed: ${app.answerer()} state is not ready.`, 'bad');
     }
@@ -669,7 +672,7 @@
     const el = h('div', 'ct-between pulse-block'), left = h('div', 'ct-col'), b = h('button', 'btn', 'Restart feed');
     left.append(h('span', 'ct-fw6', 'Board\'s live feed'), h('span', 'ct-mono ct-muted', `State: ${byId('status').textContent.trim() || 'Loading'} · Updated ${byId('updated').textContent}`));
     b.type = 'button'; b.dataset.act = 'pulse-restart'; b.dataset.focus = 'pulse-restart';
-    app.twice(b, 'spend', 'Click again to restart the Board\'s feed', () => restartFeed(b, 'pulse-restart', 'Machine Pulse'));
+    app.twice(b, 'spend', 'Click again to restart the Board\'s feed', () => restartFeed(b, 'pulse-restart', 'Machine Pulse', () => toggle('pill-pulse', true)));
     el.append(left, b);
     return el;
   }
@@ -690,7 +693,7 @@
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
     const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart'; r.dataset.focus = 'menu-restart';
-    app.twice(r, 'spend', 'Click again to restart the Board\'s feed', () => restartFeed(r, 'menu-restart', 'Menu'));
+    app.twice(r, 'spend', 'Click again to restart the Board\'s feed', () => restartFeed(r, 'menu-restart', 'Menu', () => toggle('btn-mobile-menu', true)));
     body.append(r, item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
     menuRestart();
@@ -961,7 +964,7 @@
     write(false);
     apply();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
-    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act), pauseMachine, update: upd });
+    OV.start({ app, go, showDock, showPulse: () => toggle('pill-pulse', true), pauseProject: (repo, act) => quickPause(repo, act), pauseMachine, update: upd });
     window.CT_NOTIFY?.start?.({ app, go, openNeeds });
     window.CT_ACCOUNT.start(app, OV);
     wire();

@@ -423,6 +423,7 @@
   window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, actionToast,
     go: (dest, sub, push, auto, openParams, set) => env?.go?.(dest, sub, push, auto, openParams, set),
     showDock: (on, filter) => env?.showDock?.(on, filter),
+    showPulse: () => env?.showPulse?.(),
     projectOnly: () => env?.app?.projectOnly?.() || '',
     currentRepo: () => env?.app?.projectOnly?.() || env?.app?.param?.('repo') || env?.app?.partData?.('tests')?.repo || '',
     setProject: (repo) => env?.app?.setProject?.(repo),

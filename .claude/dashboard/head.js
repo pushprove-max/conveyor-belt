@@ -163,6 +163,9 @@
     // A refused or unanswered change leaves the machine as the host last took it: that state stays (to).
     const was = (sent && sent.state === d.state && sent.to) || null;
     const wasUntil = sent && sent.state === d.state ? sent.pauseUntil : undefined;
+    const onShow = typeof opts.onShow === 'function'
+      ? opts.onShow
+      : (window.CT_OVERLAYS?.showPulse ? () => window.CT_OVERLAYS.showPulse() : null);
     const handle = af?.start({
       key: MACHINE_KEY,
       focus,
@@ -170,6 +173,7 @@
       page: 'Machine Pulse',
       running: act === 'pause' ? 'Pausing' : 'Resuming',
       done: doneWord,
+      onShow,
       onDraw: machineRedraw,
       onRetry: () => sendMachine(act, back, onDone, args, { ...opts, btn: null }),
     });
@@ -207,13 +211,13 @@
     return true;
   }
   function machine(el, d, ctx) {
+    const prevState = lastMachine?.d?.state;
     lastMachine = { el, d, ctx };
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
     const af = window.ACT_FEEDBACK;
-    if (sent && sent.state !== d.state) {
-      sent = null;
-      if (af?.stateOf(MACHINE_KEY)?.phase === 'bad') af.clear(MACHINE_KEY);
-    }
+    const stateChanged = Boolean((sent && sent.state !== d.state) || (prevState !== undefined && prevState !== d.state));
+    if (sent && sent.state !== d.state) sent = null;
+    if (stateChanged && af?.stateOf(MACHINE_KEY)?.phase === 'bad') af.clear(MACHINE_KEY);
     const bp = window.DASH_APP.partData && window.DASH_APP.partData('board');
     const reset = (bp && bp.guard && typeof bp.guard.fiveHourResetsAt === 'string' && bp.guard.fiveHourResetsAt) || null;
     const pauseUntil = sent && sent.state === d.state && sent.pauseUntil !== undefined
@@ -329,6 +333,7 @@
     machine: {
       part: 'machine',
       draw: machine,
+      key: MACHINE_KEY,
       set: (read) => (sent && sent.to && sent.state === read ? sent.to : null),
       send: (act, back, onDone, args, opts) => sendMachine(act, back, onDone, args, opts),
     },

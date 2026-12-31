@@ -70,8 +70,8 @@
     const state = { pollTimer: null, pollShown: false };
     const drawAlerts = () => renderAlerts(ctx, state, drawAlerts, restartFeed);
     // Show restart progress on the pressed control via ACT_FEEDBACK and refresh alerts when it answers.
-    function restartFeed(btn, focus = 'alert-restart', page = 'Alerts') {
-      ctx.app().restart({ btn, focus, page }).then(drawAlerts);
+    function restartFeed(btn, focus = 'alert-restart', page = 'Alerts', onShow = null) {
+      ctx.app().restart({ btn, focus, page, onShow }).then(drawAlerts);
     }
     return { restartFeed, drawAlerts };
   }
