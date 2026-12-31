@@ -152,8 +152,20 @@ def store(target, *args, files=None):
 
 def plan_file(path, limit, label, roots, tracked_cache):
     """{name, data} of a file for Plan, and its real path. The path rules are check()'s. A link in any part of the path is
-    refused, less the first folder below /, which only the system can link (macOS links /tmp and /var)."""
-    folder, name = os.path.split(os.path.abspath(path))
+    refused, less the first folder below /, which only the system can link (macOS links /tmp and /var). abspath() drops
+    `link/..` as text, but the system goes to the parent of the link's target. So that first folder is resolved, and the
+    links before a `..` are refused, ahead of it."""
+    whole = os.path.join(os.getcwd(), path)
+    top, _, below = whole.lstrip("/").partition("/")
+    if below:
+        parts = below.split("/")
+        top = os.path.realpath("/" + top)
+        whole = "/".join([top, *parts])
+        for end in range(1, len(parts) - parts[::-1].index("..") if ".." in parts else 0):
+            part = "/".join([top, *parts[:end]])
+            if os.path.islink(part):
+                raise ValueError(f"{label} {part!r}: symlink")
+    folder, name = os.path.split(os.path.abspath(whole))
     top, _, below = folder.lstrip("/").partition("/")
     top = os.path.realpath("/" + top)
     real = os.path.join(top, below, name)

@@ -49,9 +49,10 @@ Cost: \$0.00. No model ran.
 Open in Plan: /?repo=$1&plan=$2#plan/decisions" ] || fail "expected \"$3\" of plan $2 in $1, got exit $RP_RC: $RP_OUT; stderr: $RP_ERR"
 }
 
-# <plans folder> <repo>: seed a plan with every option there, then update its spec with and without a revision.
+# <plans folder> <repo> [<that folder's path on the plan's host>]: seed a plan with every option there, then update its
+# spec with and without a revision.
 rp_seed_update() {
-  local d id
+  local d id at=${3:-$1}
   rplan_run --plan spec.md --title "Lane plan" --mockup page.html --shot one.png --shot two.png
   id=$(ls "$1" 2>/dev/null | grep -E '^[0-9a-f]{12}$')
   [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "not one plan in $1 (exit $RP_RC): $RP_OUT; stderr: $RP_ERR"
@@ -59,7 +60,10 @@ rp_seed_update() {
   d=$1/$id
   jq -e --arg p "$(cd "$RP" && pwd -P)/spec.md" '.state == "seeded" and .planRev == 1 and .name == "Lane plan" and .spec.name == "spec.md"
     and .spec.sourcePath == $p and [.shots[].name] == ["one.png", "two.png"]' "$d/plan.json" >/dev/null || fail "wrong plan: $(cat "$d/plan.json")"
-  # The screenshots are read by name, as a remote host's plan folder is at another path between calls.
+  # Bug it catches: a stored path is still in the staging folder, which is gone, so the planner gets no screenshot.
+  jq -e --arg a "$at/$id/attachments/" 'all(.shots[]; .path == $a + .id + ".png")' "$d/plan.json" >/dev/null \
+    || fail "a screenshot's path is not in $at/$id/attachments: $(jq -c .shots "$d/plan.json")"
+  # The files are read by name, as a remote host's plan folder is at another path between calls.
   cmp -s "$RP/spec.md" "$d/artifacts/spec/spec.md" && cmp -s "$RP/page.html" "$d/artifacts/mockup/v1" \
     && cmp -s "$RP/one.png" "$d/attachments/$(jq -r '.shots[0].path | split("/") | last' "$d/plan.json")" \
     && cmp -s "$RP/two.png" "$d/attachments/$(jq -r '.shots[1].path | split("/") | last' "$d/plan.json")" \
@@ -82,7 +86,7 @@ rp_seed_update() {
 # Bug it catches: a plan sent from the sandbox loses an option or its bytes, or prints an address the Board cannot open. The
 # record's name is not the folder's name here, so an address made from the folder fails.
 t_researchplanlocal() {
-  local out
+  local out id top
   rf_setup
   rp_files
   local -x PATH=$RF_PATH
@@ -95,7 +99,17 @@ t_researchplanlocal() {
   git init -q --bare "$T/$CASE/home.git" && git -C "$R" remote set-url origin "$T/$CASE/home.git" || fail "the local home"
   rplan_run --plan spec.md
   [[ $RP_OUT =~ ^Plan\ ([0-9a-f]{12})\  ]] || fail "a project with a local home got no plan (exit $RP_RC): $RP_OUT; stderr: $RP_ERR"
-  rp_said alpha "${BASH_REMATCH[1]}" "created · rev 1"
+  id=${BASH_REMATCH[1]}
+  rp_said alpha "$id" "created · rev 1"
+
+  # Bug it catches: a path with a .. is refused for the system's own link below /, as /tmp is on macOS and /bin on Linux.
+  # Each leads two folders down, so /../.. after it is / again.
+  for top in /tmp /bin ''; do [ ! -L "$top" ] || break; done
+  [ -n "$top" ] && [[ $(cd "$top" && pwd -P) =~ ^/[^/]+/[^/]+$ ]] || fail "no system link below / that leads two folders down: '$top'"
+  mkdir "$RP/draft" && printf '# Through a system link\n' > "$RP/spec.md" || fail "the new spec"
+  rplan_run --plan "$top/../..$(cd "$RP" && pwd -P)/draft/../spec.md" --update "$id"
+  rp_said alpha "$id" "Spec updated · rev 2"
+  cmp -s "$RP/spec.md" "$ST/plans/$id/artifacts/spec/spec.md" || fail "the path through $top stored another spec"
 }
 
 # Bug it catches: with an ssh target, the plan is made on the lane's machine, or the host is given paths that only the
@@ -110,7 +124,7 @@ t_researchplanremote() {
   printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$SRC/conveyor.sh" > "$far.host/conveyor/conveyor.sh"
   jq -cn --arg m "$far" '{ssh:"build.example.com", records:[{repo:"alpha-prod", main:$m}]}' > "$RF_HOSTF"
   local -x PATH=$RF_SSH_PATH RF_SSH_RUN=$T/$CASE/farconfig RF_SSH_FAR=$far
-  rp_seed_update "$far.host/conveyor/state/plans" alpha-prod
+  rp_seed_update "$far.host/conveyor/state/plans" alpha-prod "$far/conveyor/state/plans"
   [ ! -e "$ST/plans" ] || [ -z "$(ls "$ST/plans")" ] || fail "a plan was made on the lane's machine: $(ls "$ST/plans")"
 
   # Bug it catches: a checkout of the lane's project at the record's path on this machine passes for the host's checkout
@@ -163,6 +177,13 @@ t_researchplanfiles() {
   rp_refused "/alias': symlink" --plan "$RP/alias/spec.md"
   rp_refused "/alias': symlink" --plan spec.md --mockup alias/page.html
   rp_refused "/alias': symlink" --plan spec.md --shot alias/one.png
+  # Bug it catches: hop/.. is dropped as text before the link check, so spec.md is sent in place of other/spec.md.
+  mkdir -p "$RP/other/subdir" && ln -s other/subdir "$RP/hop" && echo '# Other' > "$RP/other/spec.md" || fail "the link before .."
+  rp_refused "/hop': symlink" --plan hop/../spec.md
+  rp_refused "/hop': symlink" --plan "$RP/hop/../spec.md"
+  rp_refused "/hop': symlink" --plan spec.md --shot hop/../../one.png
+  # Bug it catches: a .. after a real folder is refused too.
+  rp_refused "No such file" --plan real/../none.md
   rp_refused "FIFO (not a regular file)" --plan pipe.md
   rp_refused "not a regular file (directory)" --plan folder.md
   rp_refused "is a project file" --plan "$RF_W/draft.md"
