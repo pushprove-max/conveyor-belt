@@ -53,8 +53,9 @@
     const stop = h('button', 'btn btn-final', 'Stop');
     stop.type = 'button';
     stop.dataset.act = 'release-stop';
+    stop.dataset.focus = `release:${v.repo}:stop`;
     stop.title = 'Cancel the GitHub Actions run and end this release run.';
-    tools.append(ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, v.repo, ['stop', String(run.version)], 'The run is stopped.')));
+    tools.append(ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, v.repo, ['stop', String(run.version)], 'The run is stopped.', { btn: stop, focus: stop.dataset.focus })));
     const other = run.version !== v.version ? h('p', 'row-meta', `The suite of release ${run.version} runs. Stop stops it.`) : null;
     if (other) other.dataset.figure = 'stop-other';
     return { line, extra: [count, bar, chips, other, tools].filter(Boolean) };
@@ -89,12 +90,29 @@
     const fix = h('button', 'btn btn-primary', 'File fix cards');
     fix.type = 'button';
     fix.dataset.act = 'release-fixcards';
+    fix.dataset.focus = `release:${v.repo}:fixcards`;
     fix.title = 'File fix cards for the failed test files of this release run.';
-    tools.append(ctx.twice(fix, 'spend', 'Click again to file fix cards', () => send(ctx, v.repo, ['fixcards', v.version], `Fix cards filed for ${v.version}.`)));
+    tools.append(ctx.twice(fix, 'spend', 'Click again to file fix cards', () => send(ctx, v.repo, ['fixcards', v.version], `Fix cards filed for ${v.version}.`, { btn: fix, focus: fix.dataset.focus })));
     const gh = openLink(h, m.url);
     if (gh) tools.append(gh);
     return { line, extra: [count, bar, ul, tools].filter(Boolean) };
   }
 
-  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, sha7 }));
+  function startFb(ctx, repo, args, opts, onRetry) {
+    const af = window.ACT_FEEDBACK;
+    if (!af) return null;
+    const [defRun, defDone] = af.verbs('release-run', args);
+    const focus = (opts && opts.focus) || `release:${repo}:${String(args[0] || 'run')}`;
+    const btn = opts && opts.btn && opts.btn.isConnected ? opts.btn : null;
+    if (btn && btn.dataset && !btn.dataset.focus) btn.dataset.focus = focus;
+    const done = (opts && opts.done) || defDone;
+    const handle = af.start({
+      key: focus, focus, btn, repo, page: 'Release', dest: 'live', sub: 'release', multiRepo: true,
+      running: (opts && opts.running) || defRun, done, showToast: true,
+      onDraw: ctx.redraw, onRetry,
+    });
+    return handle ? { handle, done } : null;
+  }
+
+  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, sha7, startFb }));
 })();

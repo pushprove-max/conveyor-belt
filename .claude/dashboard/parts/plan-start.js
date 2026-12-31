@@ -341,6 +341,7 @@
     startErr.setAttribute('role', 'alert');
     startErr.hidden = true;
     const startBtn = api.button(h, `${action} →`, 'btn btn-primary', 'plan-start', false, api.start);
+    startBtn.dataset.focus = `plan:${dr.targetRepo || ''}:start`;
     startBtn.append(' ', costHintEl(h, ctx, null, seat));
     const update = () => {
       const used = CT().planStartText(dr).length;

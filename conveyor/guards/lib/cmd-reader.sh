@@ -122,7 +122,7 @@ sub emit_paths {
     $p =~ s/^(?:--?[\w-]+|\w+)=//;
     $p =~ s{^\$(?:PWD|\{PWD\})/}{};
     push @PATH_OUT, "$ek:$p" if $p ne $word;
-    push @PATH_OUT, "$ek:$CWD/$p" if $CWD ne "" && $p !~ m{^/};
+    push @PATH_OUT, "$ek:$CWD/$p" if $CWD ne "" && $CWD ne "-" && $p !~ m{^/};
   }
 }
 
@@ -135,10 +135,13 @@ sub basename_of {
 sub norm_path {
   my ($p) = @_;
   return "" if !defined $p || $p eq "";
-  if ($CWD ne "" && $p !~ m{^/}) {
+  if ($CWD ne "" && $CWD ne "-" && $p !~ m{^[/~]}) {
     $p = "$CWD/$p";
   }
-  my $abs = ($p =~ m{^/}) ? "/" : "";
+  my $tilde = "";
+  return "~" if $p eq "~";
+  if ($p =~ m{^~/(.*)\z}s) { $tilde = "~/"; $p = $1 }
+  my $abs = $tilde ne "" ? $tilde : (($p =~ m{^/}) ? "/" : "");
   my @out;
   for my $part (split m{/+}, $p) {
     next if $part eq "" || $part eq ".";
@@ -148,6 +151,7 @@ sub norm_path {
       push @out, $part;
     }
   }
+  return "~" if $tilde ne "" && !@out;
   return $abs . join("/", @out);
 }
 

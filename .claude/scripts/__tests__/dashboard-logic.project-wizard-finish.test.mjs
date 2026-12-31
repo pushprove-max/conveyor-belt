@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const window = { DASH_BENCH_PAGES: [], DASH_APP: { part: (n, f) => { if (n === 'project-wizard-state') state = f(); } } };
+const window = { DASH_BENCH_PAGES: [], DASH_APP: { core: () => {}, part: (n, f) => { if (n === 'project-wizard-state') state = f(); if (n === 'project-wizard-finish') finish = f(); } } };
 let state = null;
+let finish = null;
 const load = (name) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${name}.js`, import.meta.url), 'utf8'), { window, URL });
 load('project-wizard-state');
+load('project-wizard-finish');
 load('ct-shell-rules');
 
 test('Next must not claim GitHub is signed out while initial options load', () => {
@@ -316,4 +318,45 @@ test('inspectCommands, buildReviewedAnswer, buildStartPayload, and commandsNotRu
   assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done', commandsNotRun: true }] }, tf).commandsNotRun, true);
   assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done', commandsNotRun: 'yes' }] }, tf).commandsNotRun, false);
   assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done' }] }, tf).commandsNotRun, false);
+});
+
+// Bug caught: mirrored lastLine caused duplicate failure text, and non-compatibility refusals could show Update Conveyor.
+test('stepViewModel dedupes mirrored failure reasons and flags only compatibility refusals for Update Conveyor', () => {
+  // The refusals as _pa_check_machine() (conveyor/lib/projectreview.sh) prints them.
+  const served = 'in the checkout of a project this machine already serves';
+  const how = `${served}, or use Update Conveyor on the Board`;
+  const compat = `the machine's Conveyor runs commit e5ac78b, which cannot start a loop on commit 39458ca: update Conveyor first (run conveyor.sh install-service ${how})`;
+  const dup = finish.stepViewModel({ name: 'check', state: 'failed', lastLine: compat, reason: compat });
+  assert.equal(dup.preview, '');
+  assert.equal(dup.fullOutput, '');
+  assert.equal(dup.reason, compat);
+  assert.equal(dup.showUpdate, true);
+  assert.equal(dup.tone, 'bad');
+
+  const board = `the Board runs commit e5ac78b, which cannot read this project's records: update Conveyor first (run conveyor.sh board ${how})`;
+  for (const reason of [
+    board,
+    // Saved in a job that failed before the engine's update: these texts had no instructions in parentheses.
+    "the machine's Conveyor runs commit e5ac78b, older than 39458ca: update Conveyor first",
+    'the Board runs commit e5ac78b, older than 39458ca: update Conveyor first',
+    `the machine's Conveyor runs commit e5ac78b, which cannot read this project's pack to start its loop: update Conveyor first (run conveyor.sh install-service ${how})`,
+    `the machine's Conveyor (pid 41) runs from a checkout whose commit cannot be read, so it may not run commit 39458ca: update Conveyor first (stop it, then run conveyor.sh install-service ${served})`,
+    `the machine's Conveyor runs from the checkout /repos/belt on commit e5ac78b, which cannot start a loop on commit 39458ca: update Conveyor first (stop it, then run conveyor.sh install-service ${served})`,
+  ]) assert.equal(finish.stepViewModel({ name: 'check', state: 'failed', reason }).showUpdate, true, reason);
+  // The setup step runs the same check again: a service that changed after the first check is refused there.
+  assert.equal(finish.stepViewModel({ name: 'setup', state: 'failed', reason: compat }).showUpdate, true);
+  // projectadd.sh puts the folder's path in this refusal, so the folder's name must not match.
+  const folder = 'target folder /repos/update Conveyor first exists and is not a directory';
+  assert.equal(finish.stepViewModel({ name: 'check', state: 'failed', reason: folder }).showUpdate, false);
+  const quoted = `target folder /repos/${board} exists and is not a directory`;
+  assert.equal(finish.stepViewModel({ name: 'check', state: 'failed', reason: quoted }).showUpdate, false);
+
+  const distinct = finish.stepViewModel({ name: 'setup', state: 'failed', lastLine: 'boom\nline', reason: 'missing flag' });
+  assert.equal(distinct.preview, 'boom line');
+  assert.equal(distinct.fullOutput, 'boom\nline');
+  assert.equal(distinct.showUpdate, false);
+
+  assert.equal(finish.stepTone('waiting'), 'quiet');
+  assert.equal(finish.stepTone('running'), 'info');
+  assert.equal(finish.stepTone('done'), 'ok');
 });

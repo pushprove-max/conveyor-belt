@@ -48,6 +48,95 @@ test('Record test times stays greyed after Done while the same plan is drawn, an
   assert.equal(button().disabled, false, 'a new plan enables the button');
 });
 
+// Bug it catches (#4644 slice 4): Record test times only disabled its button with no action word while pending,
+// and Dismiss showed no Dismissing progress or Dismissed toast when the note row disappeared.
+test('Health: Record test times and Plugin problems Dismiss show action-specific feedback and toast', async () => {
+  const d = full();
+  Object.assign(health(d).records[0], { untimed: 1, timesPlan: { kind: 'any' } });
+  const line = '- 2026-11-09T12:00:00Z · card c1 · toast problem';
+  health(d).pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 1, file: '$HOME/.conveyor/sample/plugin-bugs.md', url: 'plugin-bugs/sample.md',
+    notes: [{ line, text: 'toast problem', at: iso(T0), card: 'c1' }] }];
+  const w = page(d);
+  let resTimes, resDismiss;
+  w.replies = {
+    control: { ok: true, status: 200, text: () => new Promise((r) => { resTimes = r; }) },
+    'plugin-dismiss': { ok: true, status: 200, text: () => new Promise((r) => { resDismiss = r; }) },
+  };
+  const timesBtn = () => panel(w, 'health').querySelector('[data-act="record-times"]');
+  timesBtn().click();
+  await settle();
+  assert.match(timesBtn().textContent, /Recording/, 'Record test times shows Recording');
+  assert.ok(timesBtn().classList.contains('is-run'), 'Record test times has is-run');
+  resTimes('the card is filed');
+  await settle(); await settle();
+  assert.match(timesBtn().textContent, /✓ Recorded/, 'Record test times turns green with Recorded');
+  assert.equal(timesBtn().disabled, true, 'Record test times stays disabled for the same plan');
+
+  const dismissBtn = () => panel(w, 'health').querySelector('[data-act="plugin-dismiss"]');
+  dismissBtn().click();
+  await settle();
+  assert.match(dismissBtn().textContent, /Dismissing/, 'Dismiss shows Dismissing');
+  resDismiss('ok');
+  await settle(); await settle();
+  assert.match(w.document.getElementById('toast-stack').textContent, /Dismissed/, 'toast reports Dismissed after row leaves');
+});
+
+// Bug it catches (E1): clicking Try again on File the issue after a 422+accept and a 502 refusal fired both
+// addEventListener and onRetry, sending two POSTs and keeping the stale pre-422 remaining closure.
+test('Health: File the issue Try again sends one POST with fresh accepted hits after 422', async () => {
+  const d = full();
+  const line = '- 2026-11-09T12:00:00Z · card c1 · file retry problem';
+  health(d).pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 1, file: '$HOME/.conveyor/sample/plugin-bugs.md', url: 'plugin-bugs/sample.md',
+    notes: [{ line, text: 'file retry problem', at: iso(T0), card: 'c1' }] }];
+  const w = page(d);
+  const hit = { field: 'title', line: 1, start: 0, end: 10, kind: 'private term', text: 'SecretWord' };
+  const filePosts = () => w.posts.filter((p) => p.url === 'plugin-file');
+  w.replies = {
+    'plugin-preview': { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ title: 'SecretWord broke', body: 'Details', repo: 'example/conveyor-belt' })) },
+    'plugin-file': { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'privacy hit', hits: [hit] })) },
+  };
+  panel(w, 'health').querySelector('[data-act="plugin-file-open"]').click();
+  await settle(); await settle();
+  const sendBtn = () => panel(w, 'health').querySelector('[data-act="plugin-file"]');
+  sendBtn().click();
+  await settle(); await settle();
+  const acceptBtn = panel(w, 'health').querySelector('[data-act="plugin-hit-toggle"]');
+  assert.ok(acceptBtn, '422 privacy hit offers Accept');
+  acceptBtn.click();
+  await settle();
+  // First click after accepting hits sends the accepted list and gets 502.
+  w.replies['plugin-file'] = { ok: false, status: 502, text: () => Promise.resolve('github down') };
+  sendBtn().click();
+  await settle(); await settle();
+  assert.equal(sendBtn().textContent, 'Try again');
+  assert.equal(filePosts().length, 2);
+  // Try again must send exactly one POST with the fresh accepted hit (not stale empty remaining).
+  sendBtn().click();
+  await settle(); await settle();
+  assert.equal(filePosts().length, 3, 'Try again sends exactly one plugin-file POST');
+  assert.ok(Array.isArray(filePosts()[2].body.accepted) && filePosts()[2].body.accepted.length === 1, 'Try again sends fresh accepted hit');
+});
+
+// Bug it catches (E5): health-steps.startFb omitted multiRepo: true, so acting on a second project under All
+// projects while currentRepo() returned another project skipped button sync and popped a toast on screen.
+test('Health: startFb sets multiRepo so actions on another project keep Try again with no toast', async () => {
+  const d = full();
+  health(d).records.push({ ...health(d).records[0], repo: 'beta' });
+  const line = '- 2026-11-09T12:00:00Z · card c1 · beta problem';
+  health(d).pluginBugs = [{ repo: 'beta', projects: ['beta'], count: 1, file: '$HOME/.conveyor/beta/plugin-bugs.md', url: 'plugin-bugs/beta.md',
+    notes: [{ line, text: 'beta problem', at: iso(T0), card: 'c1' }] }];
+  const w = page(d, '?tab=telemetry&view=health&repo=sample');
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample');
+  w.replies = { 'plugin-dismiss': { ok: false, status: 502, text: () => Promise.resolve('refused') } };
+  const btn = () => panel(w, 'health').querySelector('[data-act="plugin-dismiss"]');
+  btn().click();
+  await settle(); await settle();
+  const st = w.ACT_FEEDBACK.stateOf(btn().dataset.focus);
+  assert.equal(st.multiRepo, true, 'health-steps.startFb sets multiRepo: true');
+  assert.equal(btn().textContent, 'Try again', 'Dismiss keeps Try again on redraw');
+  assert.equal(w.document.getElementById('toast-stack')?.textContent || '', '', 'no spurious toast while button is visible');
+});
+
 // The Plugin problems notes of two projects, one each.
 function plugins(d) {
   const note = (repo) => ({ line: `- 2026-11-09 ${repo} note`, text: `${repo} note`, at: iso(T0), card: '-' });
@@ -311,6 +400,9 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 4 hits', hits })) };
   noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
   await settle(); await settle(); await settle();
+  // Bug it catches (F2): suppressing .warn-note whenever ACT_FEEDBACK.isActive(fbKey) hid the 422 refusal completely while File the issue was disabled.
+  assert.match(panel(w, 'health').querySelector('.warn-note')?.textContent || '', /privacy check found 4 hits/, '422 refusal reason visible while blocked');
+  assert.equal(panel(w, 'health').querySelector('.af-why'), null, 'disabled button does not duplicate refusal in .af-why');
 
   const rows = () => Array.from(panel(w, 'health').querySelectorAll('.plugin-hits .plugin-hit'));
   const toggleOf = (row) => row.querySelector('[data-act="plugin-hit-toggle"]');
@@ -342,6 +434,8 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   bodyEl.value = bodyWithNew;
   bodyEl.dispatchEvent(new w.Event('input'));
   assert.equal(fileButton().disabled, false, 'the server can check the edited text once the token is gone');
+  assert.equal(panel(w, 'health').querySelector('.warn-note'), null, 'clearing blocked hands refusal text to .af-why without duplication');
+  assert.match(panel(w, 'health').querySelector('.af-why')?.textContent || '', /privacy check found 4 hits/);
   const newHit = { field: 'body', line: 3, start: 0, end: email2.length, text: email2, kind: 'email' };
   w.replies['plugin-file'] = {
     ok: false, status: 422,
@@ -368,7 +462,7 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   await settle(); await settle(); await settle();
   assert.equal(rows().length, 4, 'non-422 failure keeps hit rows');
   assert.ok(rows().every((r) => toggleOf(r).textContent === 'Undo'), 'non-422 failure keeps all accepts');
-  assert.match(panel(w, 'health').querySelector('.warn-note').textContent, /gh failed/);
+  assert.match(panel(w, 'health').querySelector('.af-why').textContent, /gh failed/);
 
   // Retry after 502 -> files successfully with all four accepted triples intact.
   w.replies['plugin-file'] = { ok: true, status: 200, text: () => Promise.resolve('https://github.com/example/conveyor-belt/issues/11') };

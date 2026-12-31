@@ -546,6 +546,10 @@ def py_has_records_main_local_fs(rel, src):
         tree = ast.parse(src, filename=rel)
     except SyntaxError as exc:
         return [(exc.lineno or 1, f'syntax error: {exc.msg}')]
+    # Fast prefilter after syntax validation: literal entry points (is_records_expr,
+    # is_records_map_expr, is_conveyor_host_call) require 'records' or 'conveyor_host'.
+    if 'records' not in src and 'conveyor_host' not in src:
+        return []
 
     raw_lines = src.splitlines()
     hits = []
@@ -743,6 +747,10 @@ def strip_sh_comment(line):
 
 def sh_has_records_main_local_fs(rel, src):
     """Group shell file into functions + top-level and flag .records[].main jq reads paired with local-fs checks."""
+    # Fast prefilter: strip_sh_comment() only returns line prefixes, so SH_RECORDS_MAIN_RE cannot
+    # match without '.records' in src.
+    if '.records' not in src:
+        return []
     scopes = {}
     cur = '<top>'
     for idx, raw in enumerate(src.splitlines(), 1):

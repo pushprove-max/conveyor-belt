@@ -60,7 +60,7 @@ def reviews(c):
 
 
 # The step of a line to the method of Seventeen that reads it (the steps of one place, put done, aside).
-SEVENTEEN = {s: s for s in ("picked", "review", "fix", "test", "start", "rebase", "filed", "landed", "closed", "issue", "blocked")}
+SEVENTEEN = {s: s for s in ("picked", "review", "fix", "test", "github", "start", "rebase", "filed", "landed", "closed", "issue", "blocked")}
 
 
 class Seventeen:
@@ -79,7 +79,7 @@ class Seventeen:
             return 13
         if kind in ("build", "proof"):
             return 5
-        if self.phase in ("tfix", "pretest") or kind == "test":
+        if self.phase in ("tfix", "pretest") or kind in ("test", "github"):
             return 11
         if kind == "review":
             return [6, 8, 10][min(self.nrev, 2)]
@@ -151,6 +151,12 @@ class Seventeen:
         if r == "fail" and self.phase == "main":
             self.phase = "tfix"
 
+    def github(self, ln, c=None, main=None):
+        failed = ln.get("result") == "fail"
+        self.put(11, ln, "failed" if failed else "done")
+        if failed and self.phase == "main":
+            self.phase = "tfix"
+
     def start(self, ln, c=None, main=None):
         if ln.get("of") == "rebase":
             self.put(13, ln, None)
@@ -197,6 +203,8 @@ class Six:
             self.fixline(ln)
         elif st == "test":
             self.test(ln)
+        elif st == "github":
+            self.github(ln)
         elif st == "start":
             self.start(ln)
         elif st in ("rebase", "filed", "landed", "pushed", "issue"):
@@ -227,7 +235,7 @@ class Six:
         if ln.get("of") == "rebase":
             self.add(4, ln)
         self.pl = prelint(ln)
-        self.cur = self.last if self.rc or self.lg == "review" or self.pl else alt({"build": 0, "review": 1, "fix": 2, "test": 3}.get(ln.get("of")), 4)
+        self.cur = self.last if self.rc or self.lg == "review" or self.pl else alt({"build": 0, "review": 1, "fix": 2, "test": 3, "github": 3}.get(ln.get("of")), 4)
 
     def ending(self, st, ln):
         """rebase, filed and landed (the land step); pushed and issue (the step after it)."""
@@ -248,6 +256,10 @@ class Six:
         if ln.get("stop") != "yes":
             self.s[i]["sec"] = alt(self.s[i]["sec"], 0) + took(ln)
             self.s[i]["state"] = "failed"
+
+    def github(self, ln):
+        self.add(3, ln)
+        self.s[3]["state"] = "failed" if ln.get("result") == "fail" else "done"
 
     def test(self, ln):
         self.add(3, ln)
@@ -350,7 +362,7 @@ def labelof(t, kind, after, dec, at, of, wl, between):
     if kind == "wait":
         return wl
     fixed = {"file": "filing follow-ups", "rebase": "rebuilding after a conflict", "land": "landing", "build": "building", "proof": "proof run",
-             "fit": "checking that the change still fits main", "lint": "lint"}
+             "fit": "checking that the change still fits main", "lint": "lint", "github": "waiting on GitHub checks"}
     return fixed[kind] if kind in fixed else roundof(t, kind, of)
 
 
@@ -401,7 +413,7 @@ def sixof(c, u, kind, after, dec, between):
         return 0
     if (kind == "fix" and (u.rc or u.lg == "review")) or (kind == "lint" and u.pl):
         return u.cur
-    return alt({"build": 0, "proof": 0, "rebase": 0, "review": 1, "fix": 2, "test": 3}.get(kind), 4)
+    return alt({"build": 0, "proof": 0, "rebase": 0, "review": 1, "fix": 2, "test": 3, "github": 3}.get(kind), 4)
 
 
 def whyof(u6, log, after, perr):
@@ -574,6 +586,8 @@ def lname(ln, nth):
         return f"fix {nth}"
     if st == "test":
         return "tests " + {"pass": "passed", "held": "held: the machine", "skipped": "skipped"}.get(r, "failed")
+    if st == "github":
+        return "GitHub checks " + {"pass": "passed", "fail": "failed", "skipped": "skipped"}.get(r, tstr(r))
     if st == "pushed":
         fl = ln.get("flaky")
         return "pushed" + (f" (flaky: passed alone: {', '.join(fl.get('files'))})" if isinstance(fl, dict) else "")
@@ -588,11 +602,11 @@ def lname(ln, nth):
 
 def lstate(ln):
     st, r = ln.get("step"), ln.get("result")
-    if (st == "test" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
+    if (st == "test" and r == "fail") or (st == "github" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
             or (st in ("judge", "fit", "whole", "relnotes") and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") \
             or (st == "lint" and r == "error"):
         return "failed"
-    return "skipped" if st == "test" and r == "skipped" else "done"
+    return "skipped" if st in ("test", "github") and r == "skipped" else "done"
 
 
 def lwaits(ln):
@@ -628,7 +642,7 @@ def lextra(ln):
 
 def lwhy(ln):
     st, r = ln.get("step"), ln.get("result")
-    if st == "blocked" or (st == "test" and r != "pass") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
+    if st == "blocked" or (st == "test" and r != "pass") or (st == "github" and r != "pass") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
             or (st in ("judge", "relnotes") and r == "failed") or st in ("worktree", "lint"):
         return ln.get("reason")
     if st == "test":
@@ -698,7 +712,16 @@ def lmodel(ln, s):
     if not isinstance(t.get("model"), str) or t["model"] == "":
         return {}
     cli = ln.get("cli")
-    return {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "cli": cli if isinstance(cli, str) and cli != "" else None}
+    out = {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "cli": cli if isinstance(cli, str) and cli != "" else None}
+    if isinstance(t.get("account"), str) and t["account"]:
+        out["account"] = t["account"]
+    if isinstance(t.get("attemptAccounts"), list) and len(t["attemptAccounts"]) > 1:
+        out["attemptAccounts"] = t["attemptAccounts"]
+        if isinstance(t.get("attemptReasons"), list) and t["attemptReasons"]:
+            out["attemptReasons"] = t["attemptReasons"]
+    if isinstance(t.get("route"), str) and t["route"]:
+        out["route"] = t["route"]
+    return out
 
 
 def lmodelnow(c):

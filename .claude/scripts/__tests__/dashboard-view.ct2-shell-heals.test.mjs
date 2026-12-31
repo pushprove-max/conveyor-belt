@@ -1447,3 +1447,172 @@ test('Lanes panel gives each project Fast lane restart button its own data-focus
     w.fetch = origFetch;
   }
 });
+
+// Bug it catches (#4644 follow-up F1): Machine Pulse and Menu action toasts omitted onShow, so clicking Show
+// after running from Cmd+K or closing the popover never reopened the popover or focused the control.
+test('Show on Machine Pulse and Menu action toasts opens the popover and focuses the control', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  const data = full();
+  data.panels.board.data.state = 'running';
+  data.panels.board.data.control.mode = 'run';
+  data.panels.machine.data.state = 'running';
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') return new Promise((r) => { finish = r; });
+    return origFetch.call(w, url, init);
+  };
+  const showBtn = () => [...w.document.querySelectorAll('#toast-stack .toast button')].find((b) => b.textContent === 'Show');
+  try {
+    deliver(w, data);
+    await settle();
+
+    // 1. Cmd+K Pause all projects while #pulse-pop is hidden (running toast opens popover; failed toast focuses Try again).
+    pickCmdk(w, 'Pause all', 'Pause all projects');
+    assert.equal($(w, '#pulse-pop').hidden, true);
+    assert.ok(showBtn(), 'Cmd+K Pause all shows a toast with Show');
+    showBtn().click();
+    assert.equal($(w, '#pulse-pop').hidden, false, 'Show opens #pulse-pop and keeps it open across double onShow');
+    assert.equal($(w, '#machine-head [data-act="machine-pause"]').textContent, 'Pausing');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'busy' });
+    await settle();
+    $(w, '#pill-pulse').click(); // close while failed
+    assert.ok(showBtn(), 'closed failed Pause all toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#pulse-pop').hidden, false);
+    assert.equal(w.document.activeElement, $(w, '#machine-head [data-act="machine-pause"]'));
+    w.ACT_FEEDBACK.clear('machine-toggle');
+    $(w, '#pill-pulse').click(); // close
+
+    // 2. Project Pause started in Machine Pulse, then popover closed.
+    $(w, '#pill-pulse').click();
+    $(w, '#pulse-more [data-act="project-pause"][data-project="sample"]').click();
+    $(w, '#pill-pulse').click();
+    assert.equal($(w, '#pulse-pop').hidden, true);
+    assert.ok(showBtn(), 'closed project Pause toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#pulse-pop').hidden, false);
+    assert.equal($(w, '#pulse-more [data-act="project-pause"][data-project="sample"]').textContent, 'Pausing');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'busy' });
+    await settle();
+    $(w, '#pill-pulse').click(); // close while failed
+    assert.ok(showBtn(), 'closed failed project Pause toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#pulse-pop').hidden, false);
+    assert.equal(w.document.activeElement, $(w, '#pulse-more [data-act="project-pause"][data-project="sample"]'));
+    w.ACT_FEEDBACK.clear('pulse:proj:sample');
+    $(w, '#pill-pulse').click(); // close
+
+    // 3. Pulse Restart feed started in Machine Pulse, then popover closed.
+    $(w, '#pill-pulse').click();
+    const pr = $(w, '#pulse-more [data-act="pulse-restart"]');
+    pr.click(); pr.click();
+    $(w, '#pill-pulse').click();
+    assert.equal($(w, '#pulse-pop').hidden, true);
+    assert.ok(showBtn(), 'closed Pulse Restart feed toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#pulse-pop').hidden, false);
+    assert.equal($(w, '#pulse-more [data-act="pulse-restart"]').textContent, 'Restarting');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'busy' });
+    await settle();
+    $(w, '#pill-pulse').click(); // close while failed
+    assert.ok(showBtn(), 'closed failed Pulse Restart feed toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#pulse-pop').hidden, false);
+    assert.equal(w.document.activeElement, $(w, '#pulse-more [data-act="pulse-restart"]'));
+    w.ACT_FEEDBACK.clear('feed-restart');
+    $(w, '#pill-pulse').click(); // close
+
+    // 4. Menu Restart feed started in Menu during a feed fault, then popover closed.
+    $(w, '#restart').hidden = false;
+    $(w, '#btn-mobile-menu').click();
+    const mr = $(w, '#menu-pop [data-act="menu-restart"]');
+    mr.click(); mr.click();
+    $(w, '#btn-mobile-menu').click();
+    assert.equal($(w, '#menu-pop').hidden, true);
+    assert.ok(showBtn(), 'closed Menu Restart feed toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#menu-pop').hidden, false);
+    assert.equal($(w, '#menu-pop [data-act="menu-restart"]').textContent, 'Restarting');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'busy' });
+    await settle();
+    $(w, '#btn-mobile-menu').click(); // close while failed
+    assert.ok(showBtn(), 'closed failed Menu Restart feed toast has Show');
+    showBtn().click();
+    assert.equal($(w, '#menu-pop').hidden, false);
+    assert.equal(w.document.activeElement, $(w, '#menu-pop [data-act="menu-restart"]'));
+    w.ACT_FEEDBACK.clear('feed-restart');
+  } finally {
+    w.fetch = origFetch;
+  }
+});
+
+// Bug it catches (#4644 follow-up F2): pauseMachine() treated sendMachine()'s false return while already running
+// as missing machine state and emitted a false "state is not ready" error toast.
+test('duplicate Cmd+K Pause all while running shows no state-is-not-ready error toast', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  const data = full();
+  data.panels.machine.data.state = 'running';
+  const posts = [];
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') {
+      posts.push(String(url));
+      return new Promise((r) => { finish = r; });
+    }
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, data);
+    await settle();
+    pickCmdk(w, 'Pause all', 'Pause all projects');
+    assert.equal(posts.length, 1);
+    assert.equal(w.ACT_FEEDBACK.isRunning('machine-toggle'), true);
+
+    pickCmdk(w, 'Pause all', 'Pause all projects');
+    await settle();
+    assert.equal(posts.length, 1, 'duplicate Cmd+K toggle sends no second POST');
+    const toasts = [...w.document.querySelectorAll('#toast-stack .toast')].map((el) => el.textContent).join(' ');
+    assert.doesNotMatch(toasts, /state is not ready/);
+    finish({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'ok' });
+    await settle();
+  } finally {
+    w.fetch = origFetch;
+  }
+});
+
+// Bug it catches (#4644 follow-up F3): after POST /machine failed (setting sent = null), a later snapshot changing
+// d.state did not clear MACHINE_KEY, so a subsequent onSnapshot() showed a stale "Pausing failed" toast.
+test('machine state change clears a prior refusal even when sent is null', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  const data = full();
+  data.panels.machine.data.state = 'running';
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') return new Promise((r) => { finish = r; });
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, data);
+    await settle();
+    $(w, '#pill-pulse').click();
+    $(w, '#machine-head [data-act="machine-pause"]').click();
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'busy' });
+    await settle();
+    assert.equal(w.ACT_FEEDBACK.stateOf('machine-toggle')?.phase, 'bad');
+    $(w, '#pill-pulse').click(); // close popover
+
+    const nextData = JSON.parse(JSON.stringify(data));
+    nextData.panels.machine.data.state = 'paused';
+    next(w, nextData);
+    await settle();
+    assert.equal(w.ACT_FEEDBACK.stateOf('machine-toggle'), null, 'state change clears bad machine-toggle state');
+    w.ACT_FEEDBACK.onSnapshot();
+    const toasts = [...w.document.querySelectorAll('#toast-stack .toast')].map((el) => el.textContent).join(' ');
+    assert.doesNotMatch(toasts, /Pausing failed|busy/);
+  } finally {
+    w.fetch = origFetch;
+  }
+});

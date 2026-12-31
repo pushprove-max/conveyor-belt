@@ -38,11 +38,22 @@ echo "$*" > "$STUB/mounts"
 exec "$(cat "$STUB/box")" "$@"
 EOF
   chmod +x "$STUB/bwrap"
-  # 1. General-purpose CODEX_HOME (AGENTS.md, hooks.json, mode 0775) must be refused without launching bwrap.
-  fx_in 'PATH=$STUB:$PATH REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low'
+  # 1. General-purpose CODEX_HOME (AGENTS.md, hooks.json, mode 0775) must be refused without launching bwrap,
+  # and the block reason (stdout, separate from stderr) must name the folder and the login command.
+  fx_in 'PATH=$STUB:$PATH REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low > "$T/$CASE/reason.out" 2> "$T/$CASE/reason.err"'
   [ "$RC" != 0 ] && [ ! -e "$STUB/mounts" ] &&
-    grep -qF 'refuses to bind a general-purpose or unsafe credential directory' "$T/$CASE/run.out" ||
-    fail "Linux review did not refuse general-purpose CODEX_HOME: rc=$RC out=$(cat "$T/$CASE/run.out")"
+    grep -qF 'refuses to bind a general-purpose or unsafe credential directory' "$T/$CASE/reason.out" &&
+    grep -qF "$CODEX_HOME" "$T/$CASE/reason.out" &&
+    grep -qF "conveyor.sh login codex --account <name>" "$T/$CASE/reason.out" ||
+    fail "Linux review block reason omitted folder or command: rc=$RC reason=$(cat "$T/$CASE/reason.out" 2>/dev/null) err=$(cat "$T/$CASE/reason.err" 2>/dev/null)"
+  # 1b. A >400-char last stderr line from cxreviewcred is kept (not earlier lines) and capped at 400 chars.
+  fx_in 'cxreviewcred() { echo "first line secret-should-not-leak" >&2; printf "last-%0420d\n" 0 >&2; return 1; }
+    REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low > "$T/$CASE/cap.out" 2> "$T/$CASE/cap.err"'
+  local cap_part
+  cap_part=$(sed -n 's/.*: \(last-.*\)$/\1/p' "$T/$CASE/cap.out")
+  [ "$RC" != 0 ] && ! grep -qF 'first line' "$T/$CASE/cap.out" &&
+    [ -n "$cap_part" ] && [ "${#cap_part}" -eq 400 ] ||
+    fail "review reason did not cap cxreviewcred stderr last line at 400 chars (len=${#cap_part}): $(cat "$T/$CASE/cap.out")"
   # 2. Dedicated credential-only account 'second' binds only its 0700 dir writable while keeping main/wt/personal ro.
   local cred=$HOME/.codex-second personal=$HOME/.codex
   mkdir -p -m 700 "$cred" "$personal"
@@ -462,6 +473,53 @@ t_h25dayoutside() {
   local want=$'ask:98\ndry:98\nst1:paused by daily limit\nwhy1:today\'s spend $91 is 90% or more of the $100 daily limit (cards $60, Foreman $21, lanes $10)\nyday:60\nst2:running\nywhy:none\nbad:60\nst3:running\nbwhy:none'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
     || fail "records.sh dayspent/daywhy/state mismatch (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: with a general ~/.codex on Linux, the loop picked and built a card that then blocked at review,
+# and loop.json showed no reason for holding picks; after configuring a credential-only home, the next pick must proceed.
+t_codexreviewwait() {
+  [[ $OSTYPE == linux* ]] || return 0
+  export HOME=$T/$CASE/home XDG_CONFIG_HOME=$T/$CASE/config
+  local cred=$T/$CASE/codex-auth
+  mkdir -p "$HOME/.codex" "$XDG_CONFIG_HOME/conveyor" && chmod 775 "$HOME/.codex"
+  unset CONVEYOR_CODEX_LOGIN_HOME
+  cxsetup
+  echo personal > "$HOME/.codex/AGENTS.md"
+  printf '{"tokens":{"access_token":"t"}}\n' > "$HOME/.codex/auth.json" && chmod 600 "$HOME/.codex/auth.json"
+  mkdir -p -m 700 "$cred" && printf '{"tokens":{"access_token":"t"}}\n' > "$cred/auth.json" && chmod 600 "$cred/auth.json"
+  fx_in 'jq ".reviewer = {cli: \"codex\", model: \"cx-1\", effort: \"low\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"
+    export CODEX_HOME="$HOME/.codex"
+    echo "[{\"number\":7,\"title\":\"t\",\"body\":\"\",\"labels\":[],\"state\":\"OPEN\"}]" > "$ISSUES"
+    jq -n "{began:0,wholePending:false}" > "$T/$CASE/seen"; issueseen=$(cat "$T/$CASE/seen")
+    nopack="" old="" due="" mhold="" bhold="" self="s1" RAN="" OWN="" HERE="$HERE" lim="" base=6
+    recordmark="" pickday="" ghblocked="" ruleat="" restartwhy="" restartsince=""
+    building=0 cap=1 inuse=0 running=0 idles=0 rev=0 tst=0 runcards="" othercards="" blockrun="[]" ONLY=null
+    ctl=$(ctl) pct="" now=running issuewhy="" why="" said="" say="" nocli="" htold="" stold=""
+    pickcontrol
+    echo "before_nocli=$nocli"
+    issuesaved() { return 0; }; ghwait() { return 1; }; apifresh() { return 1; }; acctqueueblocked() { return 1; }; healsonce() { return 0; }
+    slotupdate() { :; }; urgent() { :; }; redfix() { :; }; redtests() { :; }; seatissues() { :; }
+    turneligible
+    echo "before_asking=${asking:-empty}"
+    turnsay
+    cp "$SAYS" "$T/$CASE/before.json"
+    jq -n --arg d "$cred" "{codexAuthHome: \$d}" > "$HOST"
+    pickcontrol
+    echo "after_nocli=${nocli:-empty}"
+    turneligible
+    echo "after_asking=${asking:-empty}"
+    turnsay
+    cp "$SAYS" "$T/$CASE/after.json"'
+  [ "$RC" = 0 ] &&
+    grep -qF "before_nocli=" "$T/$CASE/run.out" &&
+    grep -qF "$HOME/.codex" "$T/$CASE/run.out" &&
+    grep -qF "conveyor.sh login codex --account <name>" "$T/$CASE/run.out" &&
+    grep -qxF "before_asking=empty" "$T/$CASE/run.out" &&
+    jq -e --arg d "$HOME/.codex" '.reason | strings | contains($d) and contains("conveyor.sh login codex --account <name>")' "$T/$CASE/before.json" >/dev/null &&
+    grep -qxF "after_nocli=empty" "$T/$CASE/run.out" &&
+    grep -qxF "after_asking=1" "$T/$CASE/run.out" &&
+    jq -e '.reason == null' "$T/$CASE/after.json" >/dev/null ||
+    fail "loop did not hold card before build and resume after sign-in: rc=$RC out=$(cat "$T/$CASE/run.out") before=$(cat "$T/$CASE/before.json" 2>/dev/null) after=$(cat "$T/$CASE/after.json" 2>/dev/null)"
 }
 
 # Capture the defining files before run_case strips sibling functions from each worker.

@@ -73,8 +73,10 @@ test('Stop review must name the running round and disappear after it ends', asyn
   assert.equal(review().disabled, false);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([w.planPosts.some((x) => /\/stop$/.test(x.url)) ? stopped : running]) });
   review().click();
-  assert.equal(review().textContent, 'Stopping…');
-  assert.equal(banner().textContent, 'Stopping…');
+  assert.equal(review().textContent, 'Stopping');
+  assert.equal(review().getAttribute('aria-busy'), 'true');
+  assert.equal(banner().textContent, 'Stopping');
+  assert.equal(banner().getAttribute('aria-busy'), 'true');
   await settle(); await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 2, rev: PLAN.planRev } }]);
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
@@ -258,6 +260,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.deepEqual(Array.from(w.document.querySelectorAll('.finding.accepted button'), b => b.textContent), ['Reopen']);
   assert.ok($(w, '#accept-F2') && $(w, '#decline-F2'), 'other open findings keep Accept finding and Dismiss after an accept');
   fresh(2);
+  advance(w, 2500);
   await click('Run optional review Paid run');
   plan.round.findings[1] = { ...ROUND.findings[1], disposition: { state: 'decline' } };
   // A read-only refresh must lock writes without trapping the owner in the dialog.
@@ -734,4 +737,68 @@ test('a plan at its cap disables the panel Re-draft button and shows the cap rea
   assert.match(btn.textContent, /^Re-draft with 2 accepted findings/);
   assert.match($(w, '.plan-review-redraft').textContent, /This plan reached its cap\./);
   assert.ok($(w, '#plan-unapplied').disabled);
+});
+
+// Bug it catches (#4645 slice 4): accepting/dismissing/reopening findings showed no ACT_FEEDBACK progress or result
+// label when the button switched to Reopen, and left no shared toast message after controls disappeared.
+test('Decide finding and Run optional review use ACT_FEEDBACK with action-specific progress and result labels', async () => {
+  const plan = { ...PLAN, saved: { ...PLAN.saved, review: true }, round: { ...ROUND, stale: false, staleBy: null, findings: [
+    { ...ROUND.findings[0], id: 'F1', disposition: null, decided: 0 },
+  ] } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  let finish;
+  const orig = w.fetch;
+  w.fetch = (url, opt) => (opt?.method === 'POST' && /\/decide$/.test(url)
+    ? new Promise((res) => { finish = res; }) : orig(url, opt));
+  const acc = $(w, '#accept-F1');
+  acc.click();
+  assert.equal(acc.textContent, 'Accepting');
+  assert.equal(acc.getAttribute('aria-busy'), 'true');
+  assert.ok(acc.querySelector('.af-ring'));
+  plan.round.findings[0].disposition = { state: 'accept' };
+  plan.round.stale = true;
+  plan.round.staleBy = 'accept';
+  plan.saved.review = false;
+  finish({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.match($(w, '#toast-stack').textContent, /Accepted/);
+  assert.match($(w, '#toast-stack').textContent, /F1 accepted\./);
+  const reopen = $(w, '#open-F1');
+  reopen.click();
+  assert.equal(reopen.textContent, 'Reopening');
+  assert.equal(reopen.getAttribute('aria-busy'), 'true');
+  plan.round.findings[0].disposition = null;
+  plan.round.stale = false;
+  plan.round.staleBy = null;
+  plan.saved.review = true;
+  finish({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.match($(w, '#toast-stack').textContent, /Reopened/);
+});
+
+// Bug it catches (#4645 E9): #plan-unapplied lacked dataset.focus, so redraws shifted its progress and retry onto #plan-rv-draft.
+test('Re-draft plan from #plan-unapplied keeps progress and retry off #plan-rv-draft across redraws', async () => {
+  const plan = { ...PLAN, unappliedCount: 2, saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  const unapplied = $(w, '#plan-unapplied');
+  assert.equal(unapplied.dataset.focus, `plan:sample:${PLAN.id}:draft:unapplied`);
+  assert.equal($(w, '#plan-rv-draft').dataset.focus, `plan:sample:${PLAN.id}:draft`);
+  let finish;
+  const orig = w.fetch;
+  w.fetch = (url, opt) => (opt?.method === 'POST' && /\/draft$/.test(url)
+    ? new Promise((res) => { finish = res; }) : orig(url, opt));
+  unapplied.click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.equal($(w, '#plan-unapplied').getAttribute('aria-busy'), 'true', '#plan-unapplied keeps progress across redraw');
+  assert.equal($(w, '#plan-rv-draft').getAttribute('aria-busy'), null, '#plan-rv-draft does not steal #plan-unapplied progress');
+  finish({ ok: false, status: 409, text: async () => 'draft refused' });
+  await settle(); await settle();
+  assert.equal($(w, '#plan-unapplied').dataset.afRetry, '1', '#plan-unapplied keeps retry across redraw');
+  assert.equal($(w, '#plan-rv-draft').dataset.afRetry, undefined, '#plan-rv-draft does not receive #plan-unapplied retry');
 });

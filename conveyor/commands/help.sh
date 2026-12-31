@@ -48,7 +48,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [whole]='Dismiss a whole-feature review finding'
     [mockup]='Attach a mockup file to an issue'
     [hidden]='Manage hidden findings attached to an issue'
-    [plan]='Start, edit, review, and file plans'
+    [plan]='Start, seed from a spec, edit, review, and file plans'
     [heals]='Sort, check, batch, and fix self-heals findings'
     [control]='Read or change control record settings and held issues'
     [preset]='List, inspect, apply, save, export, or delete rule presets'
@@ -68,6 +68,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [optimize-plan]='Queue a card from a test file plan'
     [suite-plan]='File or apply results from a suite plan run'
     [suite-machine]='Check the release suite machine or manage its GitHub Actions workflow'
+    [github-checks]='List, generate, update, and set up GitHub Actions checks workflows'
     [pattern-scan]='File or dismiss pattern scan findings'
     [ssot-audit]='File, dismiss, restore, or verify SSOT audit findings'
     [fallback-audit]='File, dismiss, restore, or verify silent fallback findings'
@@ -152,7 +153,7 @@ help_summary() {
   help_print_group 'Rules & control' \
     control preset auto pick split-limits prices pitfalls tuning
   help_print_group 'Tests & releases' \
-    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit deadcode-audit contract-audit security-audit leak-audit concurrency-audit \
+    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine github-checks pattern-scan ssot-audit fallback-audit guard-audit deadcode-audit contract-audit security-audit leak-audit concurrency-audit \
     full-test release-prep release release-run release-scan lint precheck size wording
   help_print_group 'Lanes & Foreman' \
     lane automation foreman gh-write

@@ -230,11 +230,20 @@ planartifactsha() {
     p_sha256 < "$1/$2"
   fi
 }
+# Each reader of the row takes the artifacts from planlistroot. With a link in the place of the artifacts folder, where the
+# spec is, it is /dev/null, which has no file in it, so no reader goes behind the link; the manifest then matches no review.
+# Bug: a file behind the link that cannot be read ended the list of all the plans before a word of the link. A link in the
+# place of the decision or mockup folder is followed, as plan review does.
 planlistrow() {
   local planlistroot=$PLANS/$1/artifacts manifest entries entry decisions
   local -A planhashes=()
-  manifest=$(prvmanifest "$planlistroot") || return 1
-  entries=$(jq -r '.[] | .sha256 + .artifact' <<<"$manifest") || return 1
+  if [ -L "$planlistroot" ]; then
+    plandie "the artifacts of plan $1 cannot be read: $planlistroot is a symlink. Put the real folder back" || :
+    planlistroot=/dev/null manifest='[{"artifact":null,"sha256":null}]'
+  else
+    manifest=$(prvmanifest "$planlistroot" list) || return 1
+  fi
+  entries=$(jq -r '.[] | select(.sha256 != null) | .sha256 + .artifact' <<<"$manifest") || return 1
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     planhashes[${entry:64}]=${entry:0:64}
@@ -242,6 +251,14 @@ planlistrow() {
   decisions=$(plandecisions "$1") || return 1
   local record why mode
   record=$(planfindings "$1" list) || return 1
+  # A replacement of the spec that stopped part way, until the next command ends it (planspecsettle()): the metadata here is
+  # that of the bytes in place. When planspecsha() refuses them (a link), it says why on stderr, and the metadata is that of
+  # the last finished spec: one such plan does not stop the list of the others.
+  if [[ $record == *'"specWas":'* ]]; then
+    local specsha
+    specsha=$(planspecsha "$1") || specsha=''
+    record=$(jq -c --arg sha "$specsha" 'if has("specWas") and .spec.sha256 != $sha then .spec = .specWas else . end | del(.specWas)' <<<"$record") || return 1
+  fi
   mode=$(jq -r --arg filing "$PLANFILINGFAIL" 'if any(.draftPoints[]?; .kind == "unreadable") then "answer"
     elif .state == "failed" and ((.reason // "") | startswith($filing)) then "recover"
     elif .state == "failed" and .run == .draftRun then "failed"
@@ -276,7 +293,8 @@ planlistrow() {
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()) and seatsMax (PRVSEATS, the most reviewers a
 # review takes, both for the Board's Review plan), batch (and batchMissingMockup
 # when an unfrozen refused batch names a missing mockup, planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()),
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), spec (the metadata
+# of its spec with each key, or null; plan read-spec gives the text),
 # frozen (whether filing/batch.json exists), ground (the record's, pending when it has none) and live (planlive())
 # for a running plan or review. Return [] with no plans.
 # Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
@@ -310,7 +328,7 @@ planlist() {
       [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
       b=$(planlistrow "$id") \
         && live=$(planlive "$id" "$costs" <<<"$b") \
-        && out+=("$(jq -cs --arg id "$id" --argjson frozen "$frozen" --argjson x "$PRVSEATS" 'if length == 10 then [$id, {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), title: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+        && out+=("$(jq -cs --arg id "$id" --argjson frozen "$frozen" --argjson x "$PRVSEATS" 'if length == 10 then [$id, {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spec: (.[0].spec | values |= {name, sha256, bytes, updatedAt, sourcePath, sourceSessionId}), title: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
           seatsMax: $x, filing: .[7], sharedAccount: .[8], batchFresh: .[9]} + (if (.[6] | type) == "object" then .[6] else {batch: .[6]} end) + $live] else error("not 10 values") end' --argjson live "$live" <<<"$b")") \
         || exit 1
     done

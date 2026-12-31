@@ -51,3 +51,32 @@ startcheck() { # <{seat, cli, model, account[, effort]}>
   if loginfallback "$rc" "$cli" "$d.out"; then PROXY_NOW=1 startcheck "$1"; rc=$?; fi
   rm -rf "$d" "$d.out"; return $rc
 }
+# Last non-blank line of text without CR, optionally stripping a leading "conveyor: ", at most 400 characters.
+cxcrederr() { # <text> [strip]
+  local line
+  line=$(awk 'NF { l = $0 } END { print l }' <<<"${1//$'\r'/}")
+  [ "${2:-}" != strip ] || line=${line#conveyor: }
+  printf '%s' "${line:0:400}"
+}
+# Check cxreviewcred() for [account]: return 0 when usable, else print its last stderr line (at most 400 chars,
+# without a leading "conveyor: ") and return 1.
+cxreviewcredcheck() { # [account]
+  local err line
+  err=$(cxreviewcred "${1:-}" 2>&1 >/dev/null) && return 0
+  line=$(cxcrederr "$err" strip)
+  [ -n "$line" ] || line="cxreviewcred failed with no error output"
+  printf '%s' "$line"
+  return 1
+}
+# On Linux, when the reviewer seat is Codex and does not go through a proxy, verify cxreviewcred() for the review
+# account the card would use. Prints the refusal line and returns 1 when unusable.
+cxreviewready() { # [agent]
+  local s a=${1:-} PROXY_ROLE=reviewer e
+  p_darwin && return 0
+  if [ -z "$a" ]; then
+    s=$(seat reviewer) && jqget "$s" agent a || return 0
+  fi
+  [ "$a" = codex ] || return 0
+  [ "$(proxyroute codex 2>/dev/null)" != proxy ] || return 0
+  e=$(cxreviewcredcheck "${CXACCT:-}") || { printf '%s\n' "$e"; return 1; }
+}

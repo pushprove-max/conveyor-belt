@@ -59,6 +59,48 @@ t_briefcovered() {
     fail "text search must only see uncovered files: $(cat "$STUB/searched")"
 }
 
+# Bug it catches: combined briefsg() rules dropped a second symbol on the same line, emitted rules for absent
+# languages, passed unmapped extensions to ast-grep, or lost briefsgout() text fallback for .txt and unknown extensions.
+t_briefsgfilter() {
+  local real_sg=${BOARDPY%/*}/ast-grep wrap=$T/$CASE/sgwrap log=$T/$CASE/sg
+  [ -x "$real_sg" ] || real_sg=$(command -v ast-grep 2>/dev/null) || fail "ast-grep binary not available"
+  setup '[]'
+  tune '.test.map = "off"'
+  printf 'export function fooFn() {}\nexport function barFn() {}\n' > "$R/lib.js"
+  printf '// fooFn(0)\nconst s = "barFn(0)";\nfooFn(1) + barFn(2);\n' > "$R/use.js"
+  printf 'fooFn(3)\n' > "$R/notes.txt"
+  printf 'barFn(4)\n' > "$R/extra.xyz"
+  printf 'fooFn(5)\n' > "$R/doc.md"
+  git -C "$R" add lib.js use.js notes.txt extra.xyz doc.md || fail "track briefsgfilter files"
+  cat > "$wrap" <<EOF
+#!/usr/bin/env bash
+rule=''
+while [ \$# -gt 0 ]; do
+  case \$1 in
+    --rule) rule=\$2; shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+grep '^id: ' "\$rule" | sed 's/^id: //' | LC_ALL=C sort >> "$log.ids"
+printf '%s\n' "\$@" | LC_ALL=C sort >> "$log.files"
+exec "$real_sg" scan --rule "\$rule" --json=stream --inspect entity -- "\$@"
+EOF
+  chmod +x "$wrap"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in "briefsgbin() { printf '%s\\n' '$wrap'; }
+    startbrief \"\$R\" '{\"body\":\"fooFn() barFn()\"}'"
+  [ "$RC" = 0 ] || fail "startbrief failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(tr '\n' ' ' < "$log.ids")" = "call-javascript def-javascript " ] ||
+    fail "expected only combined javascript rules, got: $(cat "$log.ids")"
+  [ "$(tr '\n' ' ' < "$log.files")" = "lib.js use.js " ] ||
+    fail "unmapped files passed to ast-grep: $(cat "$log.files")"
+  grep -Fxq -- '- `fooFn()`: defined in lib.js:1; called in notes.txt:1, use.js:3' "$T/$CASE/run.out" &&
+    grep -Fxq -- '- `barFn()`: defined in lib.js:2; called in extra.xyz:1, use.js:3' "$T/$CASE/run.out" ||
+    fail "wrong syntax/fallback brief output: $(cat "$T/$CASE/run.out")"
+  ! grep -q 'doc.md' "$T/$CASE/run.out" || fail "Markdown file leaked into brief callers: $(cat "$T/$CASE/run.out")"
+}
+
 # The stand-in issue of slice 1 of a split of #<parent>, a card with no GitHub issue, as splitcards() (lib/slices.sh)
 # writes it, to $STUB/slice.<parent>.json, and, unless <nosplit>, the split line of card c1 that split #<parent> and
 # the entry in the cards record that makes card c2 (brief_parentbrief()'s) one of its parts.
@@ -521,4 +563,35 @@ t_briefblockwhy() {
     cardopen'
   grep -qF 'block: brief: could not make the brief for #5: jq: error (at ' "$T/$CASE/run.out" && grep -qF "$rl:1)" "$T/$CASE/run.out" \
     || fail "cardopen() hid jq parse error on malformed rulings.log behind a generic reason: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#4703): briefprevious() dumped full histories via olds/recs/endedrecs instead of indexed state.db queries.
+t_briefprevindexed() {
+  local s1 s2 s3 tc b
+  setup '[]'
+  tc=$ST/testactions/cards.json
+  echo 'a() { echo 1; }' > "$R/f.sh" && git -C "$R" add f.sh && git -C "$R" commit -qm c1 || fail "c1"
+  s1=$(git -C "$R" rev-parse HEAD)
+  echo 'b() { echo 2; }' >> "$R/f.sh" && git -C "$R" add f.sh && git -C "$R" commit -qm c2 || fail "c2"
+  s2=$(git -C "$R" rev-parse HEAD)
+  echo 'c() { echo 3; }' >> "$R/f.sh" && git -C "$R" add f.sh && git -C "$R" commit -qm c3 || fail "c3"
+  s3=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$ST/archive" "$ST/testactions"
+  jq -cn --arg a "$s1" --arg b "$s2" '{card:"cE",issue:9,step:"split",result:"split",time:"2026-11-01",split:{filed:[5]}},
+    {card:"cE5",issue:5,step:"landed",sha:$a,time:"2026-11-02"},{card:"cTA",issue:0,step:"landed",sha:$b,time:"2026-11-02"}' > "$ST/archive/ended.jsonl"
+  printf 'cT\t6\t%s\t2026-11-02\n' "$s1" > "$ST/landed.tsv"
+  jq -cn --arg a "$s1" --arg b "$s2" '{card:"cR",issue:7,step:"landed",sha:$a,time:"2026-11-02"},{card:"cR2",issue:8,step:"landed",sha:$b,time:"2026-11-02"}' > "$ST/retried.jsonl"
+  jq -cn --arg c "$s3" '{card:"cA",issue:8,step:"landed",sha:$c,time:"2026-11-02"},{card:"cBad",issue:4,step:"landed",sha:"bad",time:"2026-11-03"}' > "$ST/cards.jsonl"
+  echo '{"cards":[{"card":"cTA","parent":9,"label":"Split part of #9"}]}' > "$tc"
+  jq -cn '{number:10,body:"Depends on: #4 #6 #7 #8"}' > "$STUB/part"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'olds() { echo olds >> "$STUB/dumps"; return 1; }
+    recs() { echo recs >> "$STUB/dumps"; return 1; }
+    endedrecs() { echo endedrecs >> "$STUB/dumps"; return 1; }
+    briefprevious "$R" "$(<"$STUB/part")" "{\"number\":9}"'
+  b=$(<"$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ ! -e "$STUB/dumps" ] || fail "briefprevious() called full-history dump or failed ($RC): $(cat "$STUB/dumps" 2>/dev/null) $b"
+  [[ $b == *"#6 ($(git -C "$R" rev-parse --short "$s1"))"* && $b == *"#7 ($(git -C "$R" rev-parse --short "$s1"))"* &&
+    $b == *"#8 ($(git -C "$R" rev-parse --short "$s3"))"* && $b == *"#5 ($(git -C "$R" rev-parse --short "$s1"))"* &&
+    $b == *"cTA ($(git -C "$R" rev-parse --short "$s2"))"* && $b != *'#4'* ]] || fail "wrong indexed hints: $b"
 }

@@ -714,7 +714,7 @@
     pubChk.checked = Boolean(issue > 0 && draft.publicComment);
     pubChk.disabled = issue === 0;
     pubChk.addEventListener('change', () => { draft.publicComment = pubChk.checked; });
-    pubLabel.append(pubChk, h('span', null, issue > 0 ? 'Post a text summary to the issue tracker' : 'Public comment unavailable (no GitHub issue)'));
+    pubLabel.append(pubChk, h('span', null, issue > 0 ? 'Post a text summary to the issue tracker' : `Public comment unavailable (no ${window.DASH_TRACKER.issuePhrase(card && card.repo)})`));
     tray.append(pubLabel);
 
     const hasAnchoredNote = draft.notes.some((x) => x.kind !== 'text');

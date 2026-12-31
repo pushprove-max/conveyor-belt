@@ -18,6 +18,7 @@ import dashboard_server_term_browser as _term_browser
 import dashboard_server_term_browser_host as _term_browser_host
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
+import dashboard_server_term_upload as _term_upload
 import dashboard_server_term_ws as _term_ws
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
@@ -587,6 +588,54 @@ def _browser_ws_validate_upgrade(handler, path, user, store):
     return session_id, ticket, ticket_rec, ctx, hold
 
 
+def _ws_close_reason(text, limit=123):
+    """Truncate a WebSocket close reason to at most `limit` UTF-8 bytes without splitting a character."""
+    clean = ' '.join(str(text or '').split())
+    raw = clean.encode('utf-8')
+    if len(raw) <= limit:
+        return clean
+    return raw[:limit - 3].decode('utf-8', errors='ignore').rstrip() + '...'
+
+
+def _browser_ws_local_session(handler, user, target, session_id):
+    """Verify a local tmux session exists and the caller may use it; return (repo, socket_path), or None after replying."""
+    try:
+        chk = _term.term_tmux_run(
+            'display-message', '-p', '-t', f'={session_id}:',
+            '#{session_name}\t#{@conveyor_repo}\t#{socket_path}\t#{@conveyor_owner}',
+        )
+    except _auth.Refused as exc:
+        handler._term_audit('term-browser-ws', user, target, result='refused', status=exc.code,
+                            reason=_term._term_refusal_reason(exc), sessionId=session_id)
+        handler.reply(exc.code, str(exc), {'Cache-Control': 'no-store'})
+        return None
+    if chk.returncode != 0:
+        if _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_ABSENT):
+            status, reason, msg = 503, 'service-unavailable', _term._TERM_SERVICE_ABSENT_MSG
+        elif _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_NOT_FOUND):
+            status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
+        else:
+            status, reason, msg = 502, 'tmux-failed', 'could not inspect terminal session'
+        handler._term_audit('term-browser-ws', user, target, result='refused', status=status,
+                            reason=reason, sessionId=session_id)
+        handler.reply(status, msg, {'Cache-Control': 'no-store'})
+        return None
+    line = (chk.stdout or '').rstrip('\r\n')
+    parts = line.split('\t') if ('\n' not in line and '\r' not in line) else []
+    if len(parts) != 4 or parts[0] != session_id:
+        handler._term_audit('term-browser-ws', user, target, result='error', status=502,
+                            reason='tmux-failed', sessionId=session_id)
+        handler.reply(502, 'could not inspect terminal session', {'Cache-Control': 'no-store'})
+        return None
+    owner = parts[3].strip() or None
+    if not _term_upload._term_upload_allowed(owner, target, _base.LOCAL):
+        handler._term_audit('term-browser-ws', user, target, result='refused', status=403,
+                            reason='not-owner', sessionId=session_id)
+        handler.reply(403, 'terminal session belongs to another user', {'Cache-Control': 'no-store'})
+        return None
+    return parts[1].strip() or 'default', parts[2].strip()
+
+
 def term_browser_ws_serve(handler, path, user, store, wsproto_mod):
     """Handle GET /ws/term/<id>/browser after authed(), own_origin(), and lazy term_wsproto() checks."""
     validated = _browser_ws_validate_upgrade(handler, path, user, store)
@@ -601,6 +650,7 @@ def term_browser_ws_serve(handler, path, user, store, wsproto_mod):
     consumed = False
     upgraded = False
     reason = 'error'
+    start_err = ''
     try:
         is_remote = _term_host.term_is_remote_session_id(session_id)
         info = None
@@ -627,9 +677,15 @@ def term_browser_ws_serve(handler, path, user, store, wsproto_mod):
         else:
             info = _term_browser.resolve_local_browser(session_id)
             if not info or not info.get('port'):
-                handler._term_audit('term-browser-ws', user, ticket_rec['user'], result='refused', status=404,
-                                    reason='browser-not-reserved', sessionId=session_id)
-                return handler.reply(404, 'no virtual browser reservation for this session', {'Cache-Control': 'no-store'})
+                local = _browser_ws_local_session(handler, user, ticket_rec['user'], session_id)
+                if local is None:
+                    return None
+                repo, sock_path = local
+                info, start_err = _term_browser.reserve_local_browser_detail(
+                    session_id, repo, tmux_socket=sock_path,
+                )
+                if not info or not info.get('port'):
+                    start_err = start_err or 'could not start browser service'
         client_ws, ws_events, ws_utils, resp = _term_ws_proto._term_ws_accept(
             wsproto_mod, urllib.parse.urlsplit(path).path, handler.headers, proto=BROWSER_WS_PROTO,
         )
@@ -641,6 +697,30 @@ def term_browser_ws_serve(handler, path, user, store, wsproto_mod):
             handler, user, ticket_rec['user'], session_id, audit_event='term-browser-ws',
         )
         if slot is None:
+            return None
+        if start_err:
+            consumed_rec = _term_grants.term_consume_ticket(
+                ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
+                host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], hold=hold,
+            )
+            if consumed_rec is None:
+                handler._term_audit('term-browser-ws', user, result='refused', status=403,
+                                    reason='bad-ticket', sessionId=session_id)
+                return handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
+            ticket_rec = consumed_rec
+            consumed = True
+            handler.close_connection = True
+            close_bytes = client_ws.send(ws_events.CloseConnection(code=1011, reason=_ws_close_reason(start_err)))
+            try:
+                handler.connection.settimeout(BROWSER_WS_CLOSE_TIMEOUT)
+                handler.connection.sendall(resp + close_bytes)
+            except (OSError, ssl.SSLError, TimeoutError):
+                handler._term_audit('term-browser-ws', user, ticket_rec['user'], result='error',
+                                    mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
+                return None
+            # Deliver the start failure as WS close 1011 so browsers see ev.reason (HTTP error bodies are hidden).
+            handler._term_audit('term-browser-ws', user, ticket_rec['user'], result='error', status=503,
+                                mode=ticket_rec['mode'], reason='browser-start-failed', sessionId=session_id)
             return None
         if is_remote:
             try:

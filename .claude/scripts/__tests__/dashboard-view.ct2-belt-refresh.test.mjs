@@ -895,3 +895,125 @@ test('Stages: skips hidden Belt list reconciliation and renders fresh rows when 
   assert.match(list.querySelector('li[data-key="sample:c3-63"] .title').textContent, /Updated while in stages/);
   assert.match(list.querySelector('li[data-key="widgetshop:c9-99"] .title').textContent, /Added while in stages/);
 });
+
+// Bug it catches (F3): gating observeBtn() on btn.isConnected inside ACT_FEEDBACK.apply() left IntersectionObserver
+// on the detached old Stop & keep button when parts/belt-inspect.js created a fresh detached S.actsBox and called
+// cardActs() before inserting the replacement button into the DOM.
+test('Card Inspector Stop & keep transfers IntersectionObserver when snapshot replaces button in detached actsBox', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut', 'land'];
+  const observers = [];
+  w.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = []; this.disconnected = false; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.disconnected = true; }
+  };
+  let resolveStop;
+  try {
+    deliver(w, d);
+    shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] [data-act="inspect"]`).click();
+    $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+    const stopBtn = () => $(w, '#card-inspect .card-acts [data-act="stop-card"]');
+    const b1 = stopBtn();
+    w.reply = new Promise((resolve) => { resolveStop = resolve; });
+    b1.click();
+    b1.click();
+    assert.equal(b1.textContent, 'Stopping');
+    const obs1 = observers.find((o) => o.targets.includes(b1));
+    assert.ok(obs1, 'first Stop & keep button is observed');
+    const d2 = full();
+    d2.panels.belt.data.cards[0].acts = ['shut'];
+    next(w, d2);
+    const b2 = stopBtn();
+    assert.notEqual(b2, b1, 'snapshot changing c.acts replaces the Stop & keep button');
+    assert.equal(b2.textContent, 'Stopping', 'replacement button keeps running feedback');
+    const obs2 = observers.find((o) => o.targets.includes(b2));
+    assert.ok(obs2, 'replacement Stop & keep button gets observed despite detached apply()');
+    assert.equal(obs1.disconnected, true, 'observer on detached old button is disconnected');
+    obs1.cb([{ isIntersecting: false }]);
+    assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'stale detached observer does not spawn duplicate toast');
+    obs2.cb([{ isIntersecting: false }]);
+    assert.equal(w.document.querySelectorAll('#toast-stack .toast.run').length, 1, 'new observer shows toast when replacement scrolls out of view');
+    obs2.cb([{ isIntersecting: true }]);
+    assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'new observer hides toast when replacement returns to view');
+    resolveStop(new Response('stopped', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+    await settle(); await settle();
+    w.ACT_FEEDBACK.clear(`belt:${c.repo}:${c.card}:stop-card`);
+  } finally {
+    w.reply = undefined;
+    delete w.IntersectionObserver;
+  }
+});
+
+// Bug it catches (E10): drawPush patched the waiting batch push row without calling ACT_FEEDBACK.sync(li), so
+// healthPair's immediate redraw wiped Pushing, Try again, and Started from the Push now button.
+test('Belt waiting push Push now keeps Pushing, Try again, and Started across drawPush redraws', async () => {
+  const d = full();
+  d.panels.belt.data.pushes = [{
+    repo: 'sample',
+    unpushed: [{ card: 'pending', issue: 1, since: iso(T0) }],
+    fullTest: { command: true },
+    control: { rules: { push: true, pushbatch: true, pushbatchwhen: '17:00' } },
+  }];
+  const w = v2({ query: '?tab=live&view=active' });
+  next(w, d);
+  const pushBtn = () => shown(w, 'belt').querySelector('.pb-card [data-act="push-now"]');
+  assert.ok(pushBtn(), 'Push now button rendered on waiting batch push row');
+  let rejectPush;
+  w.reply = { ok: false, status: 500, text: () => new Promise((r) => { rejectPush = () => r('push failed'); }) };
+  pushBtn().click(); // arms Push now
+  pushBtn().click(); // sends push-now and triggers healthPair's immediate redraw
+  await settle();
+  assert.match(pushBtn().textContent, /Pushing/, 'Push now keeps Pushing after drawPush patch');
+  assert.ok(pushBtn().classList.contains('is-run'), 'Push now keeps is-run after drawPush patch');
+  rejectPush();
+  await settle(); await settle();
+  assert.equal(pushBtn().textContent, 'Try again', 'Push now keeps Try again after refusal redraw');
+
+  let resolvePush;
+  w.posts.length = 0;
+  w.reply = new Promise((r) => { resolvePush = r; });
+  pushBtn().click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'Try again sends one push-now POST');
+  assert.match(pushBtn().textContent, /Pushing/, 'Push now keeps Pushing on retry');
+  resolvePush(record({ mode: 'run' }));
+  await settle(); await settle();
+  assert.equal(pushBtn().textContent, '✓ Started', 'Push now keeps Started after completion redraw');
+  assert.ok(pushBtn().classList.contains('is-ok'), 'Push now keeps is-ok after completion redraw');
+});
+
+// Bug it catches (F1): ACT_FEEDBACK.apply() ran before inserting card action buttons into box, dropping .af-why on redraw.
+test('Belt card action refusal keeps .af-why beside Try again after switching List to Stages and back', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut', 'land'];
+  deliver(w, d);
+  const belt = shown(w, 'belt');
+  const stopBtn = () => belt.querySelector(`li[data-key*="${c.card}"] [data-act="stop-card"]`);
+  w.reply = new Response('busy now', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  stopBtn().click();
+  stopBtn().click();
+  await settle(); await settle();
+  assert.equal(stopBtn().textContent, 'Try again');
+  assert.match(stopBtn().parentElement.querySelector(`.af-why[data-for-focus="${stopBtn().dataset.focus}"]`)?.textContent || '', /Not done: busy now/);
+  belt.querySelector('[data-belt-view="stages"]').click();
+  const d2 = full();
+  d2.panels.belt.data.cards[0].acts = ['shut'];
+  next(w, d2);
+  belt.querySelector('[data-belt-view="list"]').click();
+  assert.equal(stopBtn().textContent, 'Try again');
+  assert.match(stopBtn().parentElement.querySelector(`.af-why[data-for-focus="${stopBtn().dataset.focus}"]`)?.textContent || '', /Not done: busy now/);
+});
+
+// Bug it catches (F3): a taken 500 response on a Belt card action was prefixed with "Not done:".
+test('Belt card action taken 500 omits Not done prefix', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut'];
+  deliver(w, d);
+  const stopBtn = shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] [data-act="stop-card"]`);
+  w.reply = new Response('stopped and kept; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  stopBtn.click();
+  stopBtn.click();
+  await settle(); await settle();
+  assert.equal(stopBtn.parentElement.querySelector(`.af-why[data-for-focus="${stopBtn.dataset.focus}"]`)?.textContent, 'stopped and kept; ruling NOT logged');
+});

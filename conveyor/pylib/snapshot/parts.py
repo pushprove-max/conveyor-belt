@@ -623,15 +623,16 @@ def newest(f):
 
 def splitset(f):
     """psp: each split setting, its value, whether the pack or the default set it, and the default."""
+    keys = ("doneWhen", "files", "areas", "chars", "partFiles")
     try:
         v, s = f.packread()
-        vs = [f.get(f"split.{k}") for k in ("doneWhen", "files", "areas", "chars")]
+        vs = [f.get(f"split.{k}") for k in keys]
     except PackError:
         return None
     p = v.get("split") if isinstance(v.get("split"), dict) else {}
     d = ((s.get("properties") or {}).get("split") or {}).get("properties") or {}
     return {k: {"n": vs[i], "from": "pack" if k in p else "default", "default": (d.get(k) or {}).get("default")}
-            for i, k in enumerate(("doneWhen", "files", "areas", "chars"))}
+            for i, k in enumerate(keys)}
 
 
 def reviewset(f):

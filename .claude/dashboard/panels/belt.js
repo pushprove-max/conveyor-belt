@@ -24,15 +24,16 @@
   let view = 'list';  // v2's view of the belt: 'list' (the default) or 'stages'
   // The kinds of card a lane runs, by the id its picked line names (cardKind), as the Rules tab's lanes name them
   // (parts/rules-lanes.js).
-  const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
+  const LANE_KINDS = { issue: 'Issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const idleBelt = (d) => !(Array.isArray(d.behind) && d.behind.length) && !(num(d.building) && d.building > 0);
   const kindOf = (c) => (Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue');
+  const kindLabel = (ctx, k, repo) => (k === 'issue' ? ctx.cap(window.DASH_TRACKER.issuePhrase(repo, null, true)) : LANE_KINDS[k]);
   // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-board.css .lk-*), the kind named on
   // hover and to a screen reader: never the colour alone. The list row and a Stages card draw it.
   function laneChip(ctx, c) {
-    const k = kindOf(c), lc = ctx.chip(`Card ${c.lane}`, 'quiet');
-    lc.classList.add('lane-chip', `lk-${k}`); lc.title = LANE_KINDS[k]; lc.setAttribute('aria-label', `Card ${c.lane}: ${LANE_KINDS[k]}`);
+    const k = kindOf(c), label = kindLabel(ctx, k, c.repo), lc = ctx.chip(`Card ${c.lane}`, 'quiet');
+    lc.classList.add('lane-chip', `lk-${k}`); lc.title = label; lc.setAttribute('aria-label', `Card ${c.lane}: ${label}`);
     return lc;
   }
   // A count of tokens: 950, 412k, 1.3M.
@@ -42,7 +43,7 @@
     if (c.step === 'waiting') return ctx.cap(window.BELT_RULES.waitWords(c));
     // A fix is named by what started it (ctx.fixNow), never by the review it follows; its reason is the pill's hover.
     if (c.track && typeof c.track.label === 'string' && /^fix\b/.test(c.track.label)) { const f = ctx.fixNow(c.track); return f ? [f.name, f.why] : 'Fix'; }
-    if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(c.track.label);
+    if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(window.DASH_TRACKER.engineSaid(c.track.label, c.repo, c.track.reason));
     if (c.step === 'review') return `Review ${typeof c.review === 'number' ? c.review : ''}${c.of ? ` of ${c.of}` : ''}`.replace(/\s+/g, ' ').trim();
     return { push: 'Pushing', issue: 'Waiting for the issue to close', brief: 'Writing the brief', build: 'Building', fix: 'Fixing', tests: 'Running the changed tests', landing: 'Landing' }[c.step] || `Step: ${c.step}`;
   }
@@ -140,7 +141,7 @@
     const prog = ctx.testProgress(t);
     if (prog) parts.push(h('span', 'test-progress', prog));
     // The reason in full, and on hover and tap too.
-    if (t && t.reason) parts.push(ctx.tip(h('span', 'failed', `Push failed: ${t.reason}`), `Push failed: ${t.reason}`));
+    if (t && t.reason) { const why = `Push failed: ${window.DASH_TRACKER.engineSaid(t.reason, c.repo)}`; parts.push(ctx.tip(h('span', 'failed', why), why)); }
     const live = window.DASH_WORKER.current(c);
     const actionEl = (a) => {
       const b = h('button', 'live-action', `now: ${actionSaid(a)}`);
@@ -201,13 +202,13 @@
         const [running, doneVerb] = af?.verbs(action) || ['Working', 'Done'];
         const ctrl = af?.start({ key: fbKey, focus, btn: live.btn, repo: c.repo, page: 'On the belt', dest: 'live', sub: 'active', multiRepo: true, running, done: doneVerb, onRetry: run });
         if (af && !ctrl) return;
-        live.siblings.forEach((x) => { x.disabled = true; });
+        live.siblings.forEach((x) => { x.disabled = true; x.dataset.afLock = '1'; });
         window.DASH_APP.controlSaid(ctx, { action, args: [c.card], repo: c.repo }).then((r) => {
           if (r.ok) {
             ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
           } else {
-            if (!r.taken) liveCardAct(focus).siblings.forEach((x) => { x.disabled = false; });
-            ctrl?.fail({ reason: r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+            if (!r.taken) liveCardAct(focus).siblings.forEach((x) => { x.disabled = false; delete x.dataset.afLock; });
+            ctrl?.fail({ reason: r.taken || r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
           }
         });
       };
@@ -220,7 +221,7 @@
     // the Try again handler for a previously refused sibling while another action holds the lock).
     for (const [action, fbKey, b] of entries) {
       af?.apply(b, fbKey);
-      if (lockedBy && lockedBy !== action) b.disabled = true;
+      if (lockedBy && lockedBy !== action) { b.disabled = true; b.dataset.afLock = '1'; }
     }
   }
   // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
@@ -446,6 +447,7 @@
       parts.push(fold);
     }
     ctx.patch(li, parts);
+    window.ACT_FEEDBACK?.sync?.(li);
   }
 
   // A snapshot behind the card records uses the loop's own count.
@@ -574,7 +576,7 @@
         // (textParts), so its text is not the title's.
         const said = c.title || 'untitled', heads = [];
         const titlePart = ['title', null, () => h('span', 'title')];
-        if (ct) heads.push(['kind', kindOf(c), () => ctx.chip(LANE_KINDS[kindOf(c)], 'info')]);
+        if (ct) { const kl = kindLabel(ctx, kindOf(c), c.repo); heads.push(['kind', `${kindOf(c)}:${kl}`, () => ctx.chip(kl, 'info')]); }
         heads.push(['link', [c.issue, c.name, c.part, c.url], () => {
           const link = ctx.issueLink(c);
           if (!ct) return link;
@@ -586,7 +588,7 @@
         if (typeof c.parent === 'number' && c.parent > 0) heads.push(['parent', c.parent, () => h('span', 'parent', `↳ #${c.parent}`)]);
         // The lane it started on ("Card 3", its picked line's), in its kind's colour (ct-board.css .lk-*), the kind named
         // on hover and to a screen reader: never the colour alone.
-        if (Number.isInteger(c.lane) && c.lane >= 1) heads.push(['lane', [c.lane, kindOf(c)], () => laneChip(ctx, c)]);
+        if (Number.isInteger(c.lane) && c.lane >= 1) heads.push(['lane', [c.lane, kindOf(c), kindLabel(ctx, kindOf(c), c.repo)], () => laneChip(ctx, c)]);
         if (ct) {
           const back = window.BELT_RULES.backChips(c.track);
           heads.push(['pill', [what, c.track?.reason, back], () => stepPill(ctx, c, what, null, back)]);
@@ -644,7 +646,7 @@
           if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }
         }
         // Its skipped Test step stays drawn as the track gives it, with the rule Skip the Test step on too.
-        track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip, ct && !c.landed);
+        track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip, ct && !c.landed, c.repo);
         if (ct) {
           let fold = line.querySelector('.belt-steps');
           const badges = stepBadges(ctx, c);

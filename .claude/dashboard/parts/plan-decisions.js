@@ -430,6 +430,7 @@ ${bodyCss}
   function quickPick(h, api, d, o, chosen) {
     const pick = api.button(h, o.id, 'qp-btn', 'quick-' + o.id, api.busy, () => api.pick(d.id, o.id));
     pick.title = 'Choose option ' + o.id;
+    pick.dataset.focus = `plan:${api.plan.id}:pick:${d.id}:${o.id}`;
     pick.setAttribute('aria-pressed', String(o.id === chosen));
     return pick;
   }
@@ -440,6 +441,7 @@ ${bodyCss}
     f.placeholder = 'For example, use option A with a shorter label.';
     const apply = api.button(h, 'Send note', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
       () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Send note', { [d.id]: f.value }));
+    apply.dataset.focus = `plan:${api.repo}:${api.plan.id}:step:apply`;
     apply.title = 'Send the note with or without a choice (Cmd+Enter or Ctrl+Enter). This starts a paid run.';
     apply.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     f.addEventListener('input', () => {
@@ -452,6 +454,7 @@ ${bodyCss}
       if (!api.busy && !apply.disabled) apply.click();
     });
     const more = api.button(h, 'Get 4 more options', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
+    more.dataset.focus = `plan:${api.repo}:${api.plan.id}:step:more`;
     more.title = moreText(ctx, api.talk, api.plan, api.seat);
     more.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     const prevBtn = api.button(h, '← Prev', 'btn btn-sm', 'plan-dec-prev', !prev, () => prev && api.go(prev.id));
@@ -489,6 +492,7 @@ ${bodyCss}
     );
     footer.append(keyHint);
     const sendBtn = api.button(h, 'Send choices', 'btn btn-sm btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
+    sendBtn.dataset.focus = `plan:${api.repo}:${api.plan.id}:step:choices`;
     sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
     sendBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     btns.append(sendBtn, draftBtn);
@@ -526,6 +530,7 @@ ${bodyCss}
     field.value = st.reply || '';
     const send = api.button(h, 'Send reply', 'btn btn-cost', 'plan-send-reply', api.busy || !field.value.trim(),
       () => api.turn(field.value, 'Send reply', undefined, true));
+    send.dataset.focus = `plan:${api.repo}:${api.plan.id}:step:reply`;
     send.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     field.oninput = () => {
       st.reply = field.value;
@@ -559,9 +564,12 @@ ${bodyCss}
     if (staleMsg) line.append(ctx.chip(staleMsg, 'warn'));
     const recPicks = recommendedPicks(list, st);
     const headActs = h('div', 'plan-dec-head-acts');
-    headActs.append(api.button(h, 'Clear pick', 'btn btn-sm btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')));
+    const clearBtn = api.button(h, 'Clear pick', 'btn btn-sm btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none', undefined, undefined, { btn: clearBtn }));
+    clearBtn.dataset.focus = `plan:${api.plan.id}:pick:${d.id}:none`;
+    headActs.append(clearBtn);
     if (recPicks.length) {
-      const recBtn = api.button(h, 'Pick all recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
+      const recBtn = api.button(h, 'Pick all recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended(undefined, { btn: recBtn }));
+      recBtn.dataset.focus = `plan:${api.plan.id}:pick-recommended`;
       recBtn.title = `Pick the recommended option on ${recPicks.length} undecided decision${recPicks.length === 1 ? '' : 's'}.`;
       headActs.append(recBtn);
     }

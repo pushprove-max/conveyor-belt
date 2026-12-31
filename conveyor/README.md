@@ -291,15 +291,15 @@ picked, as a split part changes the same files. A part that is blocked, closed, 
 follow-up of an issue with no split part is picked as before. The Board's queue shows such a wait as for a
 `Depends on: <card id>` line: the follow-up waits for the card ids of those parts.
 
-`conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
+`conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 10 issues at
 most). It releases the issue as `control release` does and wakes the loop. At the loop's next check, after a card that
 a card on the belt waits on and a main-red fix card that a free lane starts, the pick takes a ready issue of `now`. It goes ahead of the order
 list and the queue, with no lane. When no slot under the cap is free, the card takes a slot
-beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
+beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 10 cards
 of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
 The loop also removes it if a list of open issues read after the latest `control now` for that issue
 omits it but includes a higher issue number.
-The loop checks this even when all three extra slots are full. If you run `control now` for the issue while the
+The loop checks this even when all 10 extra slots are full. If you run `control now` for the issue while the
 loop reads the list, the issue stays in `now` until the next check or pick.
 When `control now` adds an issue during a pick, the loop checks the list again before it waits.
 If the issue list lacks that issue, the loop can still start another ready card.
@@ -308,7 +308,7 @@ changes nothing, when the issue is the umbrella of a split or when the queue wou
 queue reads it as it reads every issue: closed, the parent of GitHub sub-issues, a card in the card records or the
 ended list, a label or a rule that keeps it out (a `Depends on:` line that is not a list of issues in the form #N
 too), an open issue in its `Depends on:` lines (the message names each one), or a visible change that waits for the
-owner's yes. The message says which. It also refuses a fourth open issue while 3 open issues are in `now`. When it
+owner's yes. The message says which. It also refuses an eleventh open issue while 10 open issues are in `now`. When it
 adds an issue, it removes the closed issues from `now`. The Board's **Start now**, on a card of Held or Queue, sends
 `control now` for the issue on its second click. It is not on the umbrella of a split, or on an issue that waits on an
 open issue and that `control force` did not send past it. The Board shows a refusal's message, and says when Pause all
@@ -973,7 +973,7 @@ why. The variables `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`, `OPENCODE_C
 `OPENCODE_PERMISSION` are removed from the session's environment.
 
 OpenCode's events fill the same live record as Claude's: turns (each `step_finish`, one call of the model), the
-action (the tool that ran last and what it names, or writing, or thinking), the last output, and usage: input, cache
+action (the tool that ran last and what it names, or writing, or thinking, which is also the first action once a step starts), the last output, and usage: input, cache
 writes and reads, output (reasoning counted in it) and cost, the dollars OpenCode reports. OpenCode reports no
 1-hour cache writes (0) and no effort; once a step reports no cost, cost is left out and the Board leaves the step
 unpriced. The Board prices an OpenCode step at the cost OpenCode reported, never at a list price, unless the pack
@@ -1055,9 +1055,10 @@ On Linux, a Codex review with private mounts uses only `bwrap`. It can read the 
 without an approval request. It can write only its answer, its event and error logs, files in its temporary
 folder (which holds its Codex home for the review), and, for non-proxy reviews, the verified mode-`0700` credential-only
 directory (`~/.codex-<name>` for a named account, or `codexAuthHome` for the default login) so token refresh locks and
-atomic renames persist. A Linux Codex review refuses to bind a general-purpose or unsafe `~/.codex` directory writable;
-run `conveyor.sh login codex --account <name>`, set `codexAuthHome` in `host.json`, or route reviews through
-`codexProxy`. A review without private mounts uses Codex's read-only sandbox.
+atomic renames persist. A Linux Codex review refuses to bind a general-purpose or unsafe `~/.codex` directory writable; `conveyor.sh doctor`
+fails and the loop holds new picks with that message until you run `conveyor.sh login codex --account <name>`, set
+`codexAuthHome` in `host.json`, or route reviews through `codexProxy`. A review without private mounts uses Codex's
+read-only sandbox.
 On macOS, a review with private mounts uses a temporary Codex home (`<worktree>.tmp/codex`). For a review without
 private mounts or for a judge call, the engine names Codex's automatic approval reviewer
 (`-c approvals_reviewer="auto_review"`), because `codex exec` has no person to ask: Codex itself reviews each command
@@ -1077,7 +1078,8 @@ A build, fix or rebase session, a Codex review, a Codex judge and a Codex test a
 default, and a long session sends a larger prompt with each request.
 
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
-change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),
+change; not the notices Codex gives as error items), the action (the item it started last, a command with its text,
+or thinking from the start of the session until its first message, command or file change),
 the last output, and usage: the running total from the session file Codex keeps under its home while the turn runs,
 then the turn's own usage once it completes, as input, cache reads and output (reasoning counted in it).
 Session, review and judge records split input into fresh input, cache writes and cache reads. If Codex omits the write
@@ -1192,7 +1194,7 @@ date.
 | `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/askmodel.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/sessionread.jq` (`diag.compactions`) | none | not seen: no run has shown the compaction |
-| `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version) | none | not seen: no check run has read them |
+| `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version); `watch()` reads only the type and `subtype`, and shows "thinking" while there is no action | none | not seen: no check run has read them |
 | `type: "user"` with `message.content` items of `type: "tool_result"` (`tool_use_id`, `content`: a string or `text` items) | `jq/sessionread.jq` (`diag`: the size of each result, never its text) | none | not seen: no check run has read them |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
 | `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`), on a resumed session the session's totals so far | `jq/sessionread.jq` (less the totals before a resumed call); `watch()`; `lib/claudelast.sh`: `claudelast()`, `warmping()` and `clbase()` (the session's totals, `mu`); `lib/control.sh`: `askuse()` reads the model ID from the key for a `haiku` call | 2.1.334 | 2026-12-02 |
@@ -1232,7 +1234,8 @@ date.
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `pylib/snapshot/hostcli.py` `climodels()`, `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
-| `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
+| `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()`; `watch()` reads only the type, and shows "thinking" while there is no action | 0.171.0 | 2026-12-02 |
+| `turn.started` | `watch()`, which shows "thinking" while there is no action | none | not run with a live Codex |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` in Conveyor's Codex home or the user's, with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_usage_record` lines in the same session file, with `payload.usage.input_tokens` and `payload.usage.cached_input_tokens` | `jq/reviewread.jq` reads the first request for `cacheFirst` in `codexreview()`, `judgetry()` and `stopuse()` | none | not run with a live Codex |
 | `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
@@ -1265,7 +1268,7 @@ date.
 | `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()`; `lib/cliupdate.sh` (via `req_state()` and `ocmajor()`) | 2.4.1 | 2026-12-02 |
 | `opencode upgrade` | `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `opencode --help` of 2.4.1 lists it |
 | `opencode models`, one `<provider>/<model>` a line | `pylib/snapshot/hostcli.py` `climodels()` | 2.4.1 | 2026-12-02 |
-| `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
+| `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the types, and shows "thinking" for `step_start` while there is no action, and "writing" for `text` | 2.4.1 | 2026-12-02 |
 | `step_finish` with `part.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `part.cost` | `jq/opencoderead.jq`; `lib/session.sh`: `OCREVIEWREAD`, `watch()` | 2.4.1 | 2026-12-02 |
 | `tool_use` with `part.tool` | `jq/opencoderead.jq`; `OCREVIEWREAD`; `watch()` | 2.4.1 | 2026-12-02 |
 | `tool_use` with `part.state.input.command` | `watch()` | 2.4.1 | 2026-12-02: the `shell` tool gave `command` |
@@ -1556,6 +1559,8 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/loadfactor.sh`: the load factor that a run's time limits grow by.
 - `lib/fileeach.sh`: the run of a card's test files, each alone, side by side on the test slots.
 - `lib/cardlist.sh`: the list of the test files and cases that a card's run is given.
+- `lib/cardchecks.sh`: the run of a card's change on GitHub after its tests, when `cardChecksWorkflow` is set in the
+  control record.
 
 While a card's tests run, the card shows how many test cases have run. A test command gives the count when it
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in
@@ -1803,8 +1808,13 @@ Each failure gets a verdict:
   that session's brief again. If they pass, the card goes to review. If a case still fails, the card blocks before
   review. Cases added after the last brief go to a new card when this one lands. When every case passes without the
   change, main is no longer red for them: the card closes as already done, with no review, and its change does not
-  land. Its `closed` line names the cases. When some cases pass without the change and others fail, or a run gives
-  no result for a case, the card is blocked, and the reason names the case. The output of each run is kept with the
+  land. Its `closed` line names the cases. When a run without the change exits 0 and gives no result for a case whose file is no longer on main, or whose name is no longer a test
+  in its file (comments do not count) and the whole file passes on main, that case counts as gone. When every case
+  passes or is gone, the card closes as already done, and its `closed` line names each case, its file and the commit.
+  The same rule applies before the build session runs, so such a card closes before a session starts. When some cases
+  pass without the change and others fail, or a run gives no result for any other case (a file that fails, a case
+  still in its file, a file whose test names cannot be read, or a run that exits non-zero), the card is blocked, and
+  the reason names the case. The output of each run is kept with the
   card's kept work, as `<card>.redrun-without.out` and `<card>.redrun-with.out`. When a run gives no result, or its
   worktree cannot be made (then the file is `<card>.redrun-setup.out`), the reason names that file and quotes its
   last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
@@ -2757,7 +2767,8 @@ Then `cardtest()` runs the push checks (`pushgaterun`, `lib/contract.sh`) when m
 `CONVEYOR_PUSH_GATE`. To let the push checks run before a card lands, a project's pre-push hook names that variable:
 the engine sets it to the card's name when it runs the hook in the card's worktree, so the hook can tell this run from
 a push. A hook that does not name it runs only at the push
-([Lint](../docs/cards.md#lint)).
+([Lint](../docs/cards.md#lint)). The card's live record names each part of the Test step before its tests run: the
+wait for a test slot, the hook, `running product checks`, `running project checks` and `running test selection`.
 
 The read-only check (`lintrun`) holds around each run of the lint commands, not around the persisted-contract check. Before the commands, the index tree is kept, and the
 worktree must match the index with no file that git does not track or ignore; else no command runs and nothing is
@@ -2954,7 +2965,8 @@ file with no issue filed, or a case with no file, is never kept off. The snapsho
 entries in the last seven days, and the cases that card test steps keep off (by an older entry, or by an open flaky
 issue even after all its entries age out). Each has its count (its
 entries in those seven days), the issue filed for it, `closed` (true when that issue is closed) and `off` (true when
-card test steps keep it off, also when you use Keep a case off after its issue is closed). Each card test step keeps
+card test steps keep it off, also when you use Keep a case off after its issue is closed). Each card test step reads
+from GitHub only the flaky issues of the test files it selects, and none when the record names none of those files. It keeps
 the closing time it reads, so `off` changes after the issue is closed again on GitHub. The Board's Health panel draws
 the cases with entries in the last seven days as its "Flaky tests" line, and the Tests page says "Kept off as flaky"
 only for a case with `off` true. When
@@ -2976,7 +2988,8 @@ days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. 
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the
 issue. A block that waits for the owner's yes is not counted. A card that you shut with `shut` while it ran ("shut by
-the owner") is not counted. A card whose process was gone ("its process was gone: the machine or the loop stopped")
+the owner") is not counted. A card stopped at its card or issue dollar limit ("stopped at the dollar limit") is not
+counted: the card waits for you to raise the limit or give it back with `retry <issue> --usd <dollars>`. A card whose process was gone ("its process was gone: the machine or the loop stopped")
 is not counted, also with a note that its comment was not posted: a reboot or a stop of the service caused it. Conveyor
 gives the card back with its work kept, unless its change could not be kept or it split its issue into slices. A
 note that its change could not be kept is counted.
@@ -2987,7 +3000,9 @@ fix card whose cases still fail on main ("... Its cases on main as it is now: ..
 made no change and left no reply still counts. A block of a session that changed nothing and asks the owner, or
 waits for the owner's decision ("the session changed nothing and asks the owner: ...", "the session changed nothing
 and waits for the owner's decision: ..."), is not counted: each card has its own question, and the card waits for
-your answer in **Needs you** on the Board (`docs/cards.md`). A card that the loop shut and archived still counts.
+your answer in **Needs you** on the Board (`docs/cards.md`). A block stopped at a dollar limit ("stopped at the dollar
+limit ...") is not counted: it enforces your card or issue limit (`docs/configuration.md`), not an engine fault. A card
+that the loop shut and archived still counts.
 
 While an issue for a signature is open, more blocks with that signature file nothing. This includes an older issue
 that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and

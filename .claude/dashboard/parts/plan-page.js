@@ -17,8 +17,14 @@
   };
   // Whether el shows the workspace of project repo now (not a wait, an error or another project's).
   const shows = (el, repo) => Boolean(el.firstChild && el.firstChild.dataset && el.firstChild.dataset.repo === repo);
+  let inPaint = false;
   // A list action can finish after its project has become the workspace.
-  const redraw = (repo) => { if (view && shownRepos(view).includes(repo) && shows(view.el, view.repo)) paint(); };
+  const redraw = (repo) => { if (!inPaint && view && shownRepos(view).includes(repo) && shows(view.el, view.repo)) paint(); };
+  // Clearing an ACT_FEEDBACK timer resets the live button to pre-action state; bypass renderSig so paint() restores it.
+  const redrawFb = (repo) => {
+    if (view && shownRepos(view).includes(repo)) { view.renderSig = null; view.renderParts = null; }
+    redraw(repo);
+  };
   // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
   // still shows that project's workspace, a run live in it is followed (followLive()), and the page's timer is set again
   // from the list read (tick()). A read asked for again while one runs (after a start) runs once it ends.
@@ -185,7 +191,7 @@
     const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
     if (window.PLAN_ACTIONS.barOffScreen(box.getBoundingClientRect(), vh)) box.scrollIntoView?.({ block: 'nearest' });
   }
-  const budgetHost = () => ({ ctx: view.ctx, repo: view.repo, dr: draftOf(view.repo), r: readOf(view.repo), planOf, roleOf, reread, send, say, paint, redraw });
+  const budgetHost = () => ({ ctx: view.ctx, repo: view.repo, dr: draftOf(view.repo), r: readOf(view.repo), planOf, roleOf, reread, send, say, paint, redraw, redrawFb });
   function bar(h, ctx, dr) {
     const locked = Boolean(dr.busy || readOf(view.repo).failed || readOf(view.repo).readOnly || view?.missingHost);
     return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight, locked, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from) });
@@ -194,7 +200,9 @@
   function rebar() {
     const old = document.getElementById('plan-bar'), { ctx, repo } = view, dr = draftOf(repo);
     if (!old || !view.el.contains(old)) return;
-    old.replaceWith(bar(ctx.h, ctx, dr));
+    const next = bar(ctx.h, ctx, dr);
+    old.replaceWith(next);
+    window.ACT_FEEDBACK?.sync?.(next);
     scrollBar(dr);
     if (view.renderParts) {
       view.renderParts.draft.armed = armedSnap(dr.armed);
@@ -233,6 +241,7 @@
     if (!a || dr.busy) return;
     const target = a.act === 'start' ? a.repo : repo, r = readOf(target);
     const sent = { brief: dr.brief, record: dr.record };
+    const fb = window.PLAN_ACTIONS.startSendFb(a, target, planOf(target), undefined, () => redrawFb(repo));
     Object.assign(dr, { sending: a, armed: null, busy: true, note: null });
     paint();
     reread(target).then(() => {
@@ -242,113 +251,14 @@
       else if (a.act === 'start') problem = window.PLAN_START.startProblem(dr, target, r, view);
       const tone = problem || r.failed || r.readOnly ? 'bad' : 'warn';
       problem ||= armProblem(dr, a, r);
-      if (!problem) return send(repo, a, sent);
+      if (!problem) return send(repo, a, sent, fb);
       Object.assign(dr, { busy: false, sending: null, note: { word: 'not sent', tone, text: problem } });
+      fb?.fail({ reason: problem });
       redraw(repo);
     });
   }
-  const SAID = { start: 'Started', resume: 'Resumed', repair: 'Started repairs for', resend: 'Asked for the answer again for', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
-  const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
-  function tagReview(note, a) {
-    if (a.act !== 'review') return;
-    const started = /^conveyor: plan (\S+): review round ([1-9]\d*) started$/.exec(note.text);
-    if (!started || started[1] !== a.id) return;
-    const round = Number(started[2]);
-    if (Number.isSafeInteger(round)) note.forRound = { id: a.id, round };
-  }
-  function send(repo, a, sent) {
-    const { ctx } = view, dr = draftOf(repo), postRepo = (a.act === 'start' && a.repo) || repo;
-    const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
-    const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
-    Object.assign(dr, { sending: a, armed: null, busy: true, note: null });
-    if (a.act === 'file') { dr.filingPending = a.id; tick(); }
-    redraw(repo);
-    ctx.post(path, Object.assign({ repo: postRepo }, a.body))
-      .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
-      .then(({ ok, status, t }) => {
-        if (!ok) {
-          if (a.retryRun) (dr.refusedRetry ||= {})[a.id] = a.retryRun;
-          const why = t || `The server answered ${status}.`;
-          if (a.act === 'stop' && window.PLAN_LIST.isLostReply({ status })) return tell('unknown', 'bad', `Check the plan before you retry. ${why}`);
-          return tell('refused', 'bad', why);
-        }
-        let j;
-        try { j = JSON.parse(t); } catch { j = null; }
-        const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
-        if ((a.act === 'start' || a.act === 'step' || a.act === 'resend' || a.act === 'repair') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
-          tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
-          return;
-        }
-        applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell });
-      }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
-      .finally(async () => {
-        dr.filingPending = null;
-        dr.sending = null;
-        if (a.act === 'stop') redraw(repo);
-        await reread(postRepo);
-        dr.busy = false;
-        redraw(view.repo);
-      });
-  }
-  function applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell }) {
-    const sameRepo = postRepo === repo;
-    const targetDr = sameRepo ? dr : draftOf(postRepo);
-    if (a.act === 'start' && dr.targetRepo === postRepo) {
-      Object.assign(dr, CT().planStartLeft(dr, sent));
-      dr.shots = []; dr.shotError = '';
-      // Keep the workspace selection for Back and for notices after Delete.
-      if (!sameRepo && !dr.record) dr.startRepo = '';
-    }
-    openTaken(targetDr, a, j, status);
-    if (a.act === 'start') {
-      if (sameRepo) redraw(repo);
-      else view.ctx.steer?.(postRepo);
-    }
-    if (run) {
-      if (a.reseat && targetDr.reseat[a.id] === a.reseat) delete targetDr.reseat[a.id];
-      followLive(postRepo, j);
-      targetDr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
-        forRun: { id: j.plan, run: j.run } };
-    } else if (a.act !== 'choice' && a.act !== 'recover') {
-      tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
-      tagReview(dr.note, a);
-    }
-  }
-  function clearSentCustom(custom, sentCustom) {
-    if (!custom || !sentCustom) return;
-    for (const [did, val] of Object.entries(sentCustom)) {
-      if (Object.hasOwn(custom, did) && custom[did] === val) delete custom[did];
-    }
-  }
-  function clearTakenDraft(dr, a, status) {
-    const dec = dr.dec?.[a.id];
-    if (a.act === 'review' && dec) dec.stale = false;
-    if (status !== 202) return;
-    if (a.act === 'draft') {
-      if (a.body.message) delete dr.reviseText[a.id];
-      if (dec && !a.hadReview) dec.stale = false;
-    } else if (a.act === 'step') {
-      if (dec && a.staleKind && a.sentCustom && Object.keys(a.sentCustom).length) dec.stale = true;
-      clearSentCustom(dec?.custom, a.sentCustom);
-      if (a.reply && dec?.reply === a.body.message) delete dec.reply;
-    }
-  }
-  // The plan the workspace opens after the server took act, from its answer j (null when not JSON).
-  function openTaken(dr, a, j, status) {
-    clearTakenDraft(dr, a, status);
-    const id = j && typeof j.plan === 'string' ? j.plan : null;
-    // The workspace goes to the plan the start made, by the id the server returned: the list's newest can be another
-    // plan, as two plans started in one second tie on created.
-    // Until a list read holds it (dr.wait), the workspace shows a starting state instead of the list's newest, an
-    // older plan. The page then opens Decisions.
-    if (a.act === 'start' && id) {
-      dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
-      dr.composing = false;
-      dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
-      dr.sections[id] = 2;
-    }
-    else if (a.act === 'resume' && id) dr.open = id;
-  }
+  const sendApi = () => ({ ctx: view.ctx, draftOf, readOf, plansIn, redraw, redrawFb, reread, tick, followLive, currentRepo: () => view.repo });
+  const send = (repo, a, sent, fb, btn) => window.PLAN_SEND.send(sendApi(), repo, a, sent, fb, btn);
   function say(repo, role, text, id) {
     const dr = draftOf(repo);
     if (!id || dr.open === id) dr.note = { word: role, tone: 'bad', text };
@@ -375,7 +285,7 @@
       choices: true, title, reseat: s, sentCustom, reply, staleKind: window.PLAN_DEC.staleKind(p),
     });
   }
-  function revise(text) {
+  function revise(text, btn) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy || !text.trim()) return;
     const D = window.PLAN_DEC;
@@ -383,7 +293,7 @@
     dr.armed = null;
     const reseat = dr.reseat[p.id], got = CT().planDraftBody(p, reseat, roleOf(), text);
     if (got.error) { say(repo, 'error', got.error, p.id); return paint(); }
-    send(repo, { act: 'draft', id: p.id, body: got.body, reseat, hadReview: D.staleKind(p) === 'review' });
+    send(repo, { act: 'draft', id: p.id, body: got.body, reseat, hadReview: D.staleKind(p) === 'review' }, undefined, undefined, btn);
   }
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
@@ -408,9 +318,9 @@
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
   }
-  const pickApi = () => ({ decOf, planOf, plansIn, inFlight, say, redraw, reread });
-  const decide = (id, o, fresh, target = view) => (target?.missingHost ? undefined : window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target));
-  const pickRecommended = (target = view) => (target?.missingHost ? undefined : window.PLAN_PICKS.pickRecommended(pickApi(), target));
+  const pickApi = () => ({ decOf, planOf, plansIn, inFlight, say, redraw, redrawFb, reread });
+  const decide = (id, o, fresh, target = view, meta) => (target?.missingHost ? undefined : window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target, meta));
+  const pickRecommended = (target = view, meta) => (target?.missingHost ? undefined : window.PLAN_PICKS.pickRecommended(pickApi(), target, meta));
   // Redraw the stage when the stale notice appears or clears. Otherwise keep the field's caret.
   function customize(id, s) {
     const x = decOf(id), was = x && x.D.staleNotice(x.p, x.st);
@@ -465,18 +375,40 @@
     armOn(got.act, p, got.label, got.body, got.more);
   }
   // Read the recorded disposition before enabling the next decision.
-  function decideFinding(body) {
+  function decideFinding(body, meta) {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const what = Array.isArray(body.findings) ? body.findings.map((x) => x.finding).join(', ') : body.finding;
-    const fail = (why) => { say(repo, 'error', `${what} was not recorded: ${why}`, p.id); };
-    dr.busy = true; dr.note = null;
+    const act = `decide-${body.how === 'decline' ? 'decline' : body.how === 'open' ? 'open' : 'accept'}`;
+    const fb = window.PLAN_ACTIONS.startFb(repo, p.id, act, meta?.btn, {
+      focus: meta?.focus, keepFocus: true, allowNoBtn: true, items: meta?.items || [], onDraw: () => redrawFb(repo),
+    });
+    const fail = (why) => {
+      say(repo, 'error', `${what} was not recorded: ${why}`, p.id);
+      fb?.fail({ reason: why });
+    };
+    let ok = false;
+    dr.busy = true;
+    dr.note = null;
     redraw(repo);
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`, Object.assign({ repo }, body))
       .then((res) => res.text().then((t) => {
         if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
-      }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
-      .finally(async () => { await reread(repo); dr.busy = false; redraw(repo); });
+        ok = true;
+      }), (e) => {
+        const msg = `the Board could not reach the server: ${(e && e.message) || e}`;
+        say(repo, 'error', `${what} was not recorded: ${msg}`, p.id);
+        fb?.lost({ msg });
+      })
+      .finally(async () => {
+        await reread(repo);
+        dr.busy = false;
+        if (ok) {
+          const verb = body.how === 'decline' ? 'dismissed' : body.how === 'open' ? 'reopened' : 'accepted';
+          fb?.ok({ detail: `${what} ${verb}.` });
+        }
+        redraw(repo);
+      });
   }
   // Preflight: `plan preflight --rev <rev>` of the plan in view, sent at once (it files nothing, so it is not armed).
   // Its answer is a pass, or a refusal (409) with the host's own line; any other answer (no host, a time limit) is no
@@ -486,27 +418,53 @@
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
-    dr.busy = true; dr.note = null; st.running = true;
+    const fb = window.PLAN_ACTIONS.startFb(
+      repo,
+      p.id,
+      'preflight',
+      document.getElementById('plan-preflight'),
+      { allowNoBtn: true, onDraw: () => redrawFb(repo) },
+    );
+    dr.busy = true;
+    dr.note = null;
+    st.running = true;
     paint();
     return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo, rev })
       .then((res) => res.text().then((t) => {
         const text = String(t || '').trim() || `The server answered ${res.status}.`;
         st.pre = null;
-        if (!res.ok && res.status !== 409) { dr.note = { word: 'not checked', tone: 'bad', text }; return null; }
+        if (!res.ok && res.status !== 409) {
+          dr.note = { word: 'not checked', tone: 'bad', text };
+          fb?.fail({ reason: text });
+          return null;
+        }
         return reread(repo).then(() => {
           const r = readOf(repo), latest = plansIn(r).find((x) => x.id === p.id) || {}, now = latest.planRev;
-          const key = window.PLAN_FILE.preKey(latest);
-          const kept = !r.failed && now === rev && key === before;
+          const key = window.PLAN_FILE.preKey(latest), kept = !r.failed && now === rev && key === before;
           if (kept) st.pre = { rev, key, ok: res.ok, text };
           else if (!r.failed && now === rev) st.pre = { rev };
-          if (kept) return res.ok && latest;
+          if (kept) {
+            if (res.ok) fb?.ok({ detail: 'Preflight passed.' });
+            else fb?.fail({ reason: text });
+            return res.ok && latest;
+          }
           const why = r.failed ? `The Board could not read the plans again, so it kept no answer of the preflight (${r.failed}).`
             : now === rev ? 'The plan or review changed while Preflight ran. Run it again.'
             : `Revision ${rev} is no longer current. Check the plan and run Preflight again.`;
           dr.note = { word: res.ok ? 'not kept' : 'refused', tone: res.ok ? 'warn' : 'bad', text: `${why} Preflight said: ${text}` };
+          fb?.fail({ reason: dr.note.text });
         });
-      }), (e) => { st.pre = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
-      .finally(() => { st.running = false; dr.busy = false; redraw(repo); });
+      }), (e) => {
+        const msg = `The Board could not reach the server: ${(e && e.message) || e}`;
+        st.pre = null;
+        dr.note = { word: 'not sent', tone: 'bad', text: msg };
+        fb?.lost({ msg });
+      })
+      .finally(() => {
+        st.running = false;
+        dr.busy = false;
+        redraw(repo);
+      });
   }
   // Your yes to the visible change of issue at of the plan in view, kept on its wording now (text).
   function approveVisible(at, text) {
@@ -593,14 +551,14 @@
       if (e.target === drawer) dismiss();
     });
     drawer.append(window.PLAN_REVIEW.el(h, ctx, { ...api, d: view.d, select, dismiss, decide: decideFinding,
-      role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
+      role: roleOf('reviewer'), review: (body, btn) => send(api.repo, { act: 'review', id: api.plan.id, body }, undefined, undefined, btn) }));
     return drawer;
   }
   function docWork(h, ctx, plan, r, stop, seat, dr, busy) {
     const { repo } = view;
     const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
     const file = window.PLAN_FILE.el(h, ctx, { ...api, read: r, d: view.d, noRelease: Boolean(r.noRelease), revise, preflight, approve: approveVisible, stop,
-      fix: (act, fields) => send(repo, { act, id: plan.id, body: { rev: plan.planRev, ...fields } }),
+      fix: (act, fields, btn) => send(repo, { act, id: plan.id, body: { rev: plan.planRev, ...fields } }, undefined, undefined, btn),
       openDecision: (id) => {
         window.PLAN_DEC.stateOf(dr, plan.id).active = id;
         screen('work', plan.id, 2);
@@ -641,7 +599,7 @@
       body = docWork(h, ctx, plan, r, stop, seat, dr, busy);
     } else {
       window.PLAN_LIVE.readTalk(liveApi(), view.repo, plan);
-      body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
+      body = [window.PLAN_DEC.el(h, ctx, { repo: view.repo, plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
         document: (draft) => {
           screen('work', plan.id, 'document');
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
@@ -715,7 +673,7 @@
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
     const locked = Boolean(dr.busy || r.failed || r.readOnly || view.missingHost);
-    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), retry: () => { r.at = 0; load(repo, false); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), refreshFb: () => redrawFb(repo), retry: () => { r.at = 0; load(repo, false); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -734,7 +692,7 @@
     const tools = dr.screen === 'work' && window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat);
     studio.append(window.PLAN_STATE.subbar(h, ctx, selected, planner, tools), canvas);
     const stop = stopFor(dr, r);
-    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
+    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify, repo }));
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, seat, view.target.r?.list?.some((p) => !p.deletedAt)),
         window.PLAN_LIST.renderList(h, ctx, () => view, api, load, redraw, listFilterSnap));
@@ -871,7 +829,7 @@
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
       retryTalk(dr, plan);
-      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), toggleNotify });
+      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), toggleNotify, repo });
       window.PLAN_STATE.publishTabs(ctx, dr, selected, r.list, screen);
       scrollBar(dr);
       return;
@@ -880,28 +838,34 @@
     const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el), restoreDrawer = patch.holdDrawer(el);
     const savedScroll = window.DASH_APP.holdScroll?.();
     bindPaste(null);
-    const studio = studioEl(ctx, repo, dr, r, plan);
-    const previous = el.querySelector('.compare-wrap'), comparison = studio.querySelector('.compare-wrap');
-    const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
-    const left = same && previous.scrollLeft;
-    if (!patch.patchDecisionsInPlace(el, studio) && !patch.patchPickerInPlace(el, studio)) el.replaceChildren(studio);
-    for (const dialog of el.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
-      if (dialog.open) continue;
-      if (dialog.showModal) dialog.showModal();
-      else dialog.open = true;
+    inPaint = true;
+    try {
+      window.PLAN_ACTIONS?.syncFilingFb?.(repo, plan, dr, () => redrawFb(repo));
+      const studio = studioEl(ctx, repo, dr, r, plan);
+      const previous = el.querySelector('.compare-wrap'), comparison = studio.querySelector('.compare-wrap');
+      const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
+      const left = same && previous.scrollLeft;
+      if (!patch.patchDecisionsInPlace(el, studio) && !patch.patchPickerInPlace(el, studio)) el.replaceChildren(studio);
+      for (const dialog of el.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+        if (dialog.open) continue;
+        if (dialog.showModal) dialog.showModal();
+        else dialog.open = true;
+      }
+      restoreDrawer(); restoreIssues(); restoreActivity();
+      if (same) comparison.scrollLeft = left;
+      window.ACT_FEEDBACK?.sync?.(el);
+      patch.centerDecision(el);
+      patch.restoreFocus(ctx, el, savedFocus);
+      window.DASH_APP.putScroll?.(savedScroll);
+      scrollBar(dr);
+      const afterParts = partsOf(repo, dr, r, plan, selected, now);
+      view.renderParts = afterParts;
+      view.renderSig = JSON.stringify(afterParts);
+      view.liveSig = patch.liveSigOf(selected, dr);
+      window.PLAN_STATE.publishTabs(ctx, dr, selected, r.list, screen);
+    } finally {
+      inPaint = false;
     }
-    restoreDrawer(); restoreIssues(); restoreActivity();
-    if (same) comparison.scrollLeft = left;
-    window.ACT_FEEDBACK?.sync?.(el);
-    patch.centerDecision(el);
-    patch.restoreFocus(ctx, el, savedFocus);
-    window.DASH_APP.putScroll?.(savedScroll);
-    scrollBar(dr);
-    const afterParts = partsOf(repo, dr, r, plan, selected, now);
-    view.renderParts = afterParts;
-    view.renderSig = JSON.stringify(afterParts);
-    view.liveSig = patch.liveSigOf(selected, dr);
-    window.PLAN_STATE.publishTabs(ctx, dr, selected, r.list, screen);
   }
   function sameView(el, repo, global, machine, d) {
     return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);

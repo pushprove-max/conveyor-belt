@@ -523,6 +523,7 @@ test('Voice dictation: HTTP 409 fails without silent fallback and refetches fres
   let hostEngine = 'local';
   let configFetches = 0;
   let browserStarts = 0;
+  let inFlightConfig = null;
   const dom = new JSDOM('<!doctype html><html><body><textarea id="manual" data-voice-no-auto="1"></textarea></body></html>', { runScripts: 'dangerously' });
   try {
     const w = dom.window;
@@ -534,6 +535,7 @@ test('Voice dictation: HTTP 409 fails without silent fallback and refetches fres
     w.fetch = async (url) => {
       if (url === '/api/voice/config') {
         configFetches += 1;
+        if (configFetches === 2 && inFlightConfig) return inFlightConfig;
         return jsonReply({ engine: hostEngine, language: 'en', localCmd: 'whisper-cli', localAvailable: true });
       }
       if (url === '/api/voice/transcribe') {
@@ -551,6 +553,11 @@ test('Voice dictation: HTTP 409 fails without silent fallback and refetches fres
     await handle.session.start();
     assert.equal(configFetches, 1);
     assert.equal(handle.session.state.phase, 'recording');
+    // Hold a second /api/voice/config request in flight so HTTP 409 must clear configPromise before the next start().
+    let resolveInFlightConfig;
+    inFlightConfig = new Promise((resolve) => { resolveInFlightConfig = resolve; });
+    const staleCfg = w.VOICE_MIC.getConfig();
+    assert.equal(configFetches, 2);
     hostEngine = 'browser';
     handle.session.stop();
     await settle();
@@ -559,9 +566,12 @@ test('Voice dictation: HTTP 409 fails without silent fallback and refetches fres
     assert.equal(browserStarts, 0, 'must not silently fall back to browser mode on the 409 attempt');
     handle.session.cancel();
 
-    // Subsequent dictation refetches GET /api/voice/config and uses browser mode.
-    await handle.session.start();
-    assert.equal(configFetches, 2, 'next start() must fetch fresh /api/voice/config after HTTP 409');
+    // Subsequent dictation starts a fresh GET /api/voice/config instead of reusing the stale in-flight request.
+    const nextStart = handle.session.start();
+    resolveInFlightConfig(jsonReply({ engine: 'local', language: 'en', localCmd: 'whisper-cli', localAvailable: true }));
+    await staleCfg;
+    await nextStart;
+    assert.equal(configFetches, 3, 'next start() must fetch fresh /api/voice/config after HTTP 409');
     assert.equal(browserStarts, 1);
     assert.equal(handle.session.state.engine, 'browser');
     handle.destroy();

@@ -634,7 +634,7 @@ test('a privacy refusal opens the named issue and lets the user retry before pay
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   const step = $(w, '#plan-file-preview');
-  const actions = [...step.querySelectorAll('button')].filter((b) => /^(Edit issue |Run preflight|Draft again)/.test(b.textContent));
+  const actions = [...step.querySelectorAll('button')].filter((b) => /^(Edit issue |Run preflight|Try again|Draft again)/.test(b.textContent));
   assert.deepEqual(actions.map((b) => b.id), ['plan-fix-2', 'plan-preflight', 'plan-file-draft']);
   assert.equal(actions[0].textContent, 'Edit issue 2');
   actions[0].click();
@@ -1359,23 +1359,32 @@ test('#plan-preflight shows Running preflight… inline while running and scroll
     if (this.id === 'plan-bar') scrolls += 1;
   };
   $(w, '#plan-preflight').click();
-  assert.equal($(w, '#plan-preflight').textContent, 'Running preflight…');
+  assert.equal($(w, '#plan-preflight').textContent, 'Checking');
   assert.equal($(w, '#plan-preflight').disabled, true);
   assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), 'true');
+  assert.ok($(w, '#plan-preflight').querySelector('.af-ring'));
   assert.equal($(w, '.plan-file-pre .chip').textContent, 'Checking');
+  // Bug it catches (#4645 F1): busyReason() appended preflightSummary().label ("Running preflight…") to
+  // #plan-file-reason alongside ACT_FEEDBACK's Checking button.
+  assert.equal($(w, '#plan-file-reason').textContent, 'Approve the visible change of @2 first. The Board checks revision 3 with Preflight before filing.');
   assert.equal($(w, '#plan-bar').hidden, true, 'no bare Working… bar while preflight shows inline label');
   finishPreflight();
   await settle(); await settle();
   assert.equal($(w, '#plan-preflight').textContent, '✓ Preflight passed');
   assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), null);
   assert.equal(scrolls, 0, 'passing preflight does not scroll #plan-bar');
-  // Re-running preflight when the server returns 500 restores the button label and scrolls the error notice into view.
+  // Bug it catches (#4645 E11): after the 2.5 s OK_MS timer cleared ACT_FEEDBACK state, paint() matched renderSig
+  // and skipped rebuilding, leaving #plan-preflight reverted to "Run preflight".
+  advance(w, 2500);
+  assert.equal($(w, '#plan-preflight').textContent, '✓ Preflight passed', 'OK_MS expiry keeps Preflight passed label');
+  // Re-running preflight when the server returns 500 shows Try again and scrolls the error notice into view.
   preflightMode = 'error';
   $(w, '#plan-preflight').click();
-  assert.equal($(w, '#plan-preflight').textContent, 'Running preflight…');
+  assert.equal($(w, '#plan-preflight').textContent, 'Checking');
+  assert.equal($(w, '#plan-file-reason').textContent, 'Approve the visible change of @2 first.', 'rerun after pass renders no progress text in #plan-file-reason');
   finishPreflight();
   await settle(); await settle();
-  assert.equal($(w, '#plan-preflight').textContent, 'Run preflight');
+  assert.equal($(w, '#plan-preflight').textContent, 'Try again');
   assert.equal($(w, '#plan-bar').dataset.tone, 'bad');
   assert.match($(w, '#plan-bar').textContent, /Validator crashed/);
   assert.ok($(w, '#plan-note-close'), 'preflight error notice has Close button');
@@ -1857,4 +1866,198 @@ test('Plan recovery buttons keep queue: true on a stopped queued filing and disa
   assert.equal($(wTip, '#plan-file').textContent, 'Continue filing');
   assert.doesNotMatch($(wTip, '#plan-file').title, /held issues/i);
   assert.match($(wTip, '#plan-file').title, /eligible children are released/i);
+});
+
+// Bug it catches (#4645 slice 4): filing showed no shared ACT_FEEDBACK count/rows on #plan-file and issue cards
+// as plan.filing updated, and showed a fake count when the filing record had no batch count.
+test('Filing shows ACT_FEEDBACK count and per-card rows as plan.filing updates, and unnumbered ring with no count', async () => {
+  const issues = PLAN.batch.map((x) => issue(x.at, x.title));
+  const running = { ...PLAN, batchFresh: true, filing: { state: 'filing', reason: null, running: true, issues } };
+  const w = await filePage(running);
+  const fileBtn = () => $(w, '#plan-file');
+  assert.equal(fileBtn().getAttribute('aria-busy'), 'true');
+  assert.ok(fileBtn().querySelector('.af-ring'), 'filing button shows ring');
+  assert.equal(fileBtn().textContent, 'Filing', '0 filed yet shows Filing without fabricating a count');
+  assert.ok($(w, '.plan-file-issue[data-at="1"] .af-state'), 'issue 1 shows af-state row');
+  assert.ok($(w, '.plan-file-issue[data-at="1"]').classList.contains('af-card'), 'issue card carries af-card for .af-card.is-now/is-bad styles');
+  // Bug it catches (E10): syncFilingFb ran after studioEl, so initial reload drew issue 1 as Waiting until a later poll.
+  assert.ok($(w, '.plan-file-issue[data-at="1"]').classList.contains('is-now'), 'issue 1 is active on initial draw');
+  assert.ok($(w, '.plan-file-issue[data-at="1"] .af-state .af-ring'), 'issue 1 shows ring on initial draw');
+  assert.match($(w, '.plan-file-issue[data-at="1"] .af-state').textContent, /Filing/);
+  assert.ok($(w, '.plan-file-issue[data-at="2"]').classList.contains('is-wait'), 'issue 2 waits on initial draw');
+  assert.match($(w, '.plan-file-issue[data-at="2"] .af-state').textContent, /Waiting/);
+  assert.ok($(w, '.plan-file-issue[data-at="3"]').classList.contains('is-wait'), 'issue 3 waits on initial draw');
+  assert.match($(w, '.plan-file-issue[data-at="3"] .af-state').textContent, /Waiting/);
+  // Return freshly parsed objects (not mutating issues[0] in place) to match real GET api/plans polling.
+  const polledIssues = issues.map((x, i) => (i === 0 ? { ...x, state: 'filed', number: 201, url: 'https://github.com/o/r/issues/201', ready: true } : { ...x }));
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...running, filing: { ...running.filing, issues: polledIssues } }]) });
+  advance(w, 2000);
+  await settle();
+  assert.equal(fileBtn().textContent, 'Filing 1 of 3', 'button updates real count from filing record');
+  assert.ok(fileBtn().querySelector('.af-fill'), 'fill bar shows when real count > 0');
+  assert.match($(w, '.plan-file-issue[data-at="1"] .af-state').textContent, /Filed/);
+  assert.equal($(w, '.plan-file-issue[data-at="1"] .af-state a').href, 'https://github.com/o/r/issues/201');
+  assert.match($(w, '.plan-file-issue[data-at="2"] .af-state').textContent, /Filing/, 'issue 2 advances to Filing on the same poll');
+  assert.match($(w, '.plan-file-issue[data-at="3"] .af-state').textContent, /Waiting/);
+  // Stopped filing marks filed, failed, and not-sent rows cleanly.
+  const stoppedIssues = [polledIssues[0], { ...polledIssues[1], state: 'ambiguous' }, { ...polledIssues[2], state: 'pending' }];
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...running, filing: { state: 'stopped', reason: 'GitHub timeout', running: false, issues: stoppedIssues } }]) });
+  advance(w, 2000);
+  await settle();
+  assert.match($(w, '.plan-file-issue[data-at="2"] .af-state').textContent, /Not filed/);
+  assert.match($(w, '.plan-file-issue[data-at="3"] .af-state').textContent, /Not sent/);
+  // Unnumbered ring when batch/filing supplies no count (refused batch).
+  const noCount = { ...PLAN, batch: 'refused', batchFresh: false, filing: { state: 'filing', reason: null, running: true, issues: [] } };
+  const wNo = await filePage(noCount);
+  const res = wNo.PLAN_ACTIONS || wNo.window.PLAN_ACTIONS;
+  assert.deepEqual(Array.from(res.filingItemsOf(noCount).items), []);
+  res.syncFilingFb('sample', noCount, {}, () => {});
+  const st = wNo.window.ACT_FEEDBACK.stateOf(res.fileFbKey('sample', noCount.id));
+  assert.equal(st.phase, 'run');
+  assert.equal(st.total, 0);
+  assert.equal(wNo.window.ACT_FEEDBACK.rules.runningLabel(st, wNo.window.ACT_FEEDBACK.rules.countsOf([], st.itemStates, 0)), 'Filing');
+});
+
+// Bug it catches (#4645 E2): passing preflight that was not kept (plan changed during run) set taken: true and
+// permanently disabled #plan-preflight so the owner could not rerun it.
+test('Passing preflight that is not kept leaves #plan-preflight enabled to rerun', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = await filePage(plan);
+  w.fetch = ((orig) => (url, opt) => {
+    if (opt?.method === 'POST' && url.endsWith('/preflight')) {
+      w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...plan, planRev: plan.planRev + 1 }]) });
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Valid') });
+    }
+    return orig(url, opt);
+  })(w.fetch);
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  const preBtn = $(w, '#plan-preflight');
+  assert.equal(preBtn.disabled, false, '#plan-preflight stays enabled to rerun when result was not kept');
+  assert.match($(w, '#plan-bar').textContent, /not kept/i);
+});
+
+// Bug it catches (#4645 E3): starting a queued filing from #plan-file-queue attached progress and retry state
+// to #plan-file instead of #plan-file-queue.
+test('Queued filing from #plan-file-queue attaches progress and retry state to #plan-file-queue', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = await filePage(plan);
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  $(w, '#plan-file-yes-2').click();
+  let finish;
+  w.editReply = { status: 409, text: new Promise((resolve) => { finish = resolve; }) };
+  $(w, '#plan-file-queue').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.equal($(w, '#plan-file-queue').getAttribute('aria-busy'), 'true', '#plan-file-queue shows progress');
+  assert.equal($(w, '#plan-file').getAttribute('aria-busy'), null, '#plan-file does not steal queued filing progress');
+  finish('queue refused');
+  await settle(); await settle();
+  assert.equal($(w, '#plan-file-queue').dataset.afRetry, '1', 'retry attaches to #plan-file-queue');
+  assert.equal($(w, '#plan-file').dataset.afRetry, undefined, '#plan-file does not receive queued retry');
+});
+
+// Bug it catches (#4645 E5): sibling Plan action buttons lacked dataset.focus so redraws dropped inline feedback.
+test('Draft and update buttons keep dataset.focus across redraws', async () => {
+  const w = await page({ ...PLAN, batchFresh: true, issueNum: 99 });
+  assert.equal($(w, '#plan-rv-draft').dataset.focus, `plan:sample:${PLAN.id}:draft`);
+  assert.equal($(w, '#btn-update-issue').dataset.focus, `plan:sample:${PLAN.id}:update-issue`);
+  assert.equal($(w, '#plan-revise-send').dataset.focus, `plan:sample:${PLAN.id}:draft:revise`);
+});
+
+// Bug it catches (#4645 E9): #plan-file-draft lacked dataset.focus so redraws dropped its progress and retry state.
+test('Draft again on a refused batch keeps progress and retry on #plan-file-draft across redraws', async () => {
+  const w = await filePage({ ...PLAN, batchFresh: true });
+  w.editReply = { status: 409, text: 'conveyor: privacy: issue 2: the check flags a path in its title or body' };
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  const draftAgain = $(w, '#plan-file-draft');
+  assert.equal(draftAgain.dataset.focus, `plan:sample:${PLAN.id}:draft:file`);
+  assert.equal($(w, '#plan-rv-draft'), null, 'step 4 omits #plan-rv-draft');
+  let finish;
+  w.editReply = { status: 409, text: new Promise((resolve) => { finish = resolve; }) };
+  draftAgain.click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.equal($(w, '#plan-file-draft').getAttribute('aria-busy'), 'true', '#plan-file-draft keeps progress across redraw');
+  assert.match($(w, '#plan-file-draft').textContent, /Starting draft/);
+  finish('draft refused');
+  await settle(); await settle();
+  assert.equal($(w, '#plan-file-draft').dataset.afRetry, '1', '#plan-file-draft keeps retry across redraw');
+});
+
+// Bug it catches (#4645 E13): finishSendFb() checked if (!ok) before checking the filing record, so a stopped
+// filing with an ambiguous issue or a lost reply after filing.state === 'done' clobbered per-card outcomes or ok state.
+test('Stopped ambiguous filing and lost-reply completed filing preserve filing record outcomes', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = await filePage(plan);
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  $(w, '#plan-file-yes-2').click();
+  const stoppedJournal = {
+    state: 'stopped',
+    running: false,
+    reason: 'Issue 2 was ambiguous.',
+    repo: 'https://github.com/example/repo',
+    digest: 'a'.repeat(64),
+    issues: [
+      issue(1, 'Plan stepper', { state: 'filed', number: 101, url: 'https://github.com/example/repo/issues/101', ready: true }),
+      issue(2, 'Start button', { state: 'ambiguous' }),
+      issue(3, 'Plan batch store', { state: 'pending' }),
+    ],
+  };
+  let releaseFile;
+  const origFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && url.endsWith('/file')) {
+      return new Promise((resolve) => { releaseFile = resolve; });
+    }
+    return origFetch(url, opt);
+  };
+  $(w, '#plan-file').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...plan, filing: stoppedJournal }] });
+  releaseFile({ ok: false, status: 409, text: async () => 'Issue 2 was ambiguous.' });
+  await settle(); await settle();
+  const stStopped = w.window.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:file`);
+  assert.equal(stStopped?.phase, 'bad');
+  assert.equal(stStopped?.customOutcomes, true, 'stopped filing keeps customOutcomes from filing record');
+  assert.match(stStopped?.itemStates.get('2')?.reason || '', /GitHub did not return an issue link/);
+  assert.equal(stStopped?.itemStates.get('3')?.state, 'not-sent');
+
+  // Lost reply after filing.state === 'done' must keep phase === 'ok' instead of overwriting with 'lost'.
+  const doneJournal = {
+    state: 'done',
+    running: false,
+    reason: '',
+    repo: 'https://github.com/example/repo',
+    digest: 'b'.repeat(64),
+    issues: [
+      issue(1, 'Plan stepper', { state: 'filed', number: 101, url: 'https://github.com/example/repo/issues/101', ready: true }),
+      issue(2, 'Start button', { state: 'filed', number: 102, url: 'https://github.com/example/repo/issues/102', ready: true }),
+      issue(3, 'Plan batch store', { state: 'filed', number: 103, url: 'https://github.com/example/repo/issues/103', ready: true }),
+    ],
+  };
+  const wDone = await filePage(plan);
+  $(wDone, '#plan-preflight').click();
+  await settle(); await settle();
+  $(wDone, '#plan-file-yes-2').click();
+  let rejectFile;
+  const origDoneFetch = wDone.fetch;
+  wDone.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && url.endsWith('/file')) {
+      return new Promise((_, reject) => { rejectFile = reject; });
+    }
+    return origDoneFetch(url, opt);
+  };
+  $(wDone, '#plan-file').click();
+  $(wDone, '#plan-confirm').click();
+  await settle();
+  wDone.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...plan, filing: doneJournal }] });
+  rejectFile(new Error('network reset'));
+  await settle(); await settle();
+  const stDone = wDone.window.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:file`);
+  assert.equal(stDone?.phase, 'ok', 'lost reply after filing.state === done stays ok');
 });

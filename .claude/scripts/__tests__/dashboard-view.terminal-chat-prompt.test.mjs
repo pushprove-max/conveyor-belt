@@ -666,3 +666,206 @@ test('docked question card renders remote-host file:// links using sessionHost w
     page.close();
   }
 });
+
+// Bug (#4698): multi-question AskUserQuestion calls fell back to Waiting for input in TUI; they must step
+// one question at a time with Back/Next/Submit answer, preserve answers across navigation/redraw/tab switch
+// and 409 screen-mismatch errors, send one request on Submit, and pair each fold question with its answer.
+test('multi-question card steps with Back/Next, preserves answers, submits once, handles 409, and pairs fold answers', async () => {
+  const prompt = {
+    id: 'claude:ask-multi:1234abcd',
+    rev: 1,
+    kind: 'question',
+    cli: 'claude',
+    title: 'Scope',
+    command: '',
+    body: 'Which scope?',
+    choices: [
+      { id: '1', label: 'UI', description: 'Board only' },
+      { id: '2', label: 'API', description: 'Server only' },
+    ],
+    multiSelect: false,
+    allowOther: true,
+    questions: [
+      {
+        header: 'Scope',
+        body: 'Which scope?',
+        choices: [
+          { id: '1', label: 'UI', description: 'Board only' },
+          { id: '2', label: 'API', description: 'Server only' },
+        ],
+        multiSelect: false,
+        allowOther: true,
+      },
+      {
+        header: 'Colors',
+        body: 'Pick colors:\nhttps://example.com/palette',
+        choices: [
+          { id: '1', label: 'Red', description: 'Warm **tone**' },
+          { id: '2', label: 'Blue', description: 'Cool' },
+        ],
+        multiSelect: true,
+        allowOther: true,
+      },
+      {
+        header: 'Note',
+        body: 'Add a note?',
+        choices: [
+          { id: '1', label: 'None', description: '' },
+          { id: '2', label: 'Link', description: '' },
+        ],
+        multiSelect: false,
+        allowOther: true,
+      },
+    ],
+  };
+  const events = [
+    {
+      id: 'prompt:mq-done',
+      kind: 'prompt',
+      rev: 1,
+      role: 'assistant',
+      promptId: 'mq-done',
+      tool: 'AskUserQuestion',
+      text: 'Which scope?\n\nPick colors:\nhttps://example.com/palette',
+      questions: [
+        { header: 'Scope', question: 'Which scope?' },
+        { header: 'Colors', question: 'Pick colors:\nhttps://example.com/palette' },
+      ],
+    },
+    {
+      id: 'tool:mq-done',
+      kind: 'tool',
+      rev: 2,
+      role: 'assistant',
+      callId: 'mq-done',
+      tool: '',
+      status: 'ok',
+      output: 'User has answered your questions: "Which scope?"="API", "Pick colors:\nhttps://example.com/palette"="Red, Blue"',
+    },
+  ];
+  const replies = [];
+  let failNext = true;
+  let curPrompt = prompt;
+  const router = (url, opts) => {
+    if (url === '/api/terms') {
+      return jsonResp({
+        mode: 'local', enrolled: true, unlocked: true,
+        sessions: [sessionRow({ id: 'ct-mq' }), sessionRow({ id: 'ct-other', label: 'other' })],
+        targets: [], foremen: [],
+      });
+    }
+    if (url === '/api/terms/ticket' && opts?.method === 'POST') return jsonResp({ ticket: 'tk-1' });
+    if (String(url).includes('/chat?')) {
+      const sid = String(url).includes('ct-other') ? 'ct-other' : 'ct-mq';
+      return jsonResp({ source: 'claude', sessionId: sid, paneId: '%1', cursor: 'c1', reset: false, events: sid === 'ct-mq' ? events : [], prompt: sid === 'ct-mq' ? curPrompt : null });
+    }
+    if (String(url).endsWith('/chat/reply') && opts?.method === 'POST') {
+      replies.push(JSON.parse(opts.body));
+      if (failNext) {
+        failNext = false;
+        return new Response('expected screen "Pick colors" did not appear', { status: 409 });
+      }
+      curPrompt = null;
+      return jsonResp({ ok: true, consumed: true, keys: ['2', '1', '2', 'Right', '3', 'ship', 'Enter', '1'] });
+    }
+    return jsonResp({}, 404);
+  };
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: router,
+    setup: (w) => {
+      loadStatusAndLinks(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    await openChat(page, 'ct-mq');
+    const doc = page.doc;
+
+    // Fold displays each question paired with its answer.
+    const foldBody = doc.querySelector('.chat-fold.chat-prompt .chat-fold-body');
+    const foldAnswers = [...foldBody.querySelectorAll('.chat-prompt-answer')].map((el) => el.textContent);
+    assert.deepEqual(foldAnswers, ['API', 'Red, Blue']);
+
+    // Question 1: shows 1 of 3, no Back button, Next disabled, Answer in Terminal present.
+    const dock = doc.querySelector('.pane[data-session-id="ct-mq"] .chat-prompt-dock');
+    assert.equal(dock.querySelector('.chat-prompt-title').textContent, '? 1 of 3 · Scope');
+    assert.equal(dock.querySelector('.chat-prompt-back'), null);
+    assert.equal(dock.querySelector('.chat-prompt-next').disabled, true);
+    assert.ok(dock.querySelector('.chat-prompt-term-btn'));
+
+    // Single-select tap selects without auto-advancing.
+    dock.querySelectorAll('.chat-prompt-opt .chat-prompt-opt-hit')[1].click();
+    assert.equal(dock.querySelector('.chat-prompt-title').textContent, '? 1 of 3 · Scope');
+    assert.equal(dock.querySelector('.chat-prompt-next').disabled, false);
+    assert.equal(replies.length, 0);
+
+    // Move to Question 2: heading updates, Back appears, Markdown link renders, digit keys pick options.
+    dock.querySelector('.chat-prompt-next').click();
+    assert.equal(dock.querySelector('.chat-prompt-title').textContent, '? 2 of 3 · Colors');
+    assert.ok(dock.querySelector('.chat-prompt-back'));
+    assert.equal(dock.querySelector('.chat-prompt-body a.chat-link').getAttribute('href'), 'https://example.com/palette');
+    const input = doc.querySelector('.pane[data-session-id="ct-mq"] .chat-input');
+    input.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+    input.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+    assert.equal(dock.querySelectorAll('.chat-prompt-opt.sel').length, 2);
+    assert.equal(replies.length, 0);
+
+    // Switch to another tab and back: step 2 and answers stay.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-other"]').click();
+    await settle();
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-mq"]').click();
+    await settle();
+    assert.equal(dock.querySelector('.chat-prompt-title').textContent, '? 2 of 3 · Colors');
+    assert.equal(dock.querySelectorAll('.chat-prompt-opt.sel').length, 2);
+
+    // Back preserves Q1 answer, then Next returns to Q2 with both picks preserved.
+    dock.querySelector('.chat-prompt-back').click();
+    assert.equal(dock.querySelector('.chat-prompt-title').textContent, '? 1 of 3 · Scope');
+    assert.equal(dock.querySelectorAll('.chat-prompt-opt')[1].classList.contains('sel'), true);
+    dock.querySelector('.chat-prompt-next').click();
+    assert.equal(dock.querySelectorAll('.chat-prompt-opt.sel').length, 2);
+
+    // Move to Question 3: Submit replaces Next, fill Other text, verify zero requests before Submit.
+    dock.querySelector('.chat-prompt-next').click();
+    assert.equal(dock.querySelector('.chat-prompt-title').textContent, '? 3 of 3 · Note');
+    assert.equal(dock.querySelector('.chat-prompt-next'), null);
+    assert.equal(dock.querySelector('.chat-prompt-submit').disabled, true);
+    const other = dock.querySelector('.chat-prompt-other');
+    other.value = 'ship';
+    other.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    assert.equal(dock.querySelector('.chat-prompt-submit').disabled, false);
+    assert.equal(replies.length, 0);
+
+    // First Submit hits 409 screen-mismatch: card stays open with answers, error, and Answer in Terminal.
+    dock.querySelector('.chat-prompt-submit').click();
+    await settle();
+    await settle();
+    assert.equal(replies.length, 1);
+    assert.deepEqual(replies[0], {
+      promptId: 'claude:ask-multi:1234abcd',
+      rev: 1,
+      action: 'submit',
+      answers: [
+        { choices: ['2'] },
+        { choices: ['1', '2'] },
+        { text: 'ship' },
+      ],
+      paneId: '%1',
+    });
+    assert.equal(dock.hidden, false);
+    assert.equal(dock.querySelector('.chat-prompt-err').hidden, false);
+    assert.match(dock.querySelector('.chat-prompt-err').textContent, /expected screen/i);
+    assert.equal(dock.querySelector('.chat-prompt-other').value, 'ship');
+    assert.ok(dock.querySelector('.chat-prompt-term-btn'));
+
+    // Retry succeeds and clears card.
+    dock.querySelector('.chat-prompt-submit').click();
+    await settle();
+    await settle();
+    assert.equal(replies.length, 2);
+    assert.equal(dock.hidden, true);
+  } finally {
+    page.close();
+  }
+});

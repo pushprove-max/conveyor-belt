@@ -421,7 +421,7 @@ setup() { # as SETUP_USAGE
   # and a failure does not stop setup. Skipped when Claude Code is absent. Before the install or take below, whose own
   # step then finds it written and prints no second line.
   autoupdate || :
-  if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
+  if [ -n "$f" ]; then CONVEYOR_SETUP_NO_RENEW=${setup_job:+1} take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
   else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
   heldstart "$([ -n "$bo" ] && echo board-only || :)" ${tswitched:+switch} ${start_held:+start-held} || return 1
@@ -433,7 +433,8 @@ setup() { # as SETUP_USAGE
   hostadd || return 1
   # Before any other pack field is written: a machine's service on older Conveyor than the project's commit refuses
   # a field its schema does not name, so it is started again on that commit first (servicerenew()).
-  servicerenew || return 1
+  # Project setup jobs never restart the machine's parent service automatically.
+  [ -n "$setup_job" ] || servicerenew || return 1
   # dds is read only while the pack has neither: what the owner wrote in either is kept.
   if [ "$lk" = yes ] && [ ${#dds[@]} -gt 0 ]; then
     jq '.linkFromMain = $ARGS.positional' "$PACK" --args "${dds[@]}" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
@@ -534,7 +535,7 @@ setup() { # as SETUP_USAGE
   [ -z "$fm" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" setup || return 1
   # A Board left on older Conveyor would keep running it (it may not read the host file just written): started again
   # (which calls termservice_ensure()).
-  boardrenew
+  [ -n "$setup_job" ] || boardrenew
   [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts "$p")" || :
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || :
   agentfiles
@@ -2357,6 +2358,10 @@ doctor() {
     sw=$(seatwarns)
     while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"
     routes || { bad=1; build_bad=1; }
+    if ! e=$(cxreviewready); then
+      if [[ $e == *'; run '* ]]; then no_build "${e%%; run *}" "${e#*; }"
+      else no_build "$e" "run 'conveyor.sh login codex --account <name>' or configure a dedicated mode-0700 credential-only codexAuthHome in host.json"; fi
+    fi
     # routes accepts exit 0 even with an empty stream. askcheck requires an answer from askmodel at low effort.
     askcheck || { bad=1; build_bad=1; }
     doctorclaude

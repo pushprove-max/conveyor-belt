@@ -503,7 +503,8 @@ redrun() { # <worktree> <cases json>
     elif any($t.files[]?; (.file | of($c)) and ($c.case == "" or ($own | not) or any(.cases[]?; .name == $c.case))) or IN(($t.stopped? // [])[]; $c.file) then "fail"
     elif (($c.case == "" or ($own | not)) and any($t.passed[]?; . == $c.file)) or any(($t.okcases // []) + ($t.passcases // []) | .[]; (.file | of($c)) and any(.cases[]?; . == $c.case)) then "pass"
     else "none" end)}
-    | if .verdict == "none" and .case != "" and any($t.passed[]?; of($c)) then .filePassed = true else . end)' <<<"$2"
+    | if .verdict == "none" and .case != "" and any($t.passed[]?; of($c)) then .filePassed = true else . end
+    | if .verdict != "pass" or $rc != 0 then . + {runExit: $rc} else . end)' <<<"$2"
 }
 # A case that fails on main (verdicts()) goes to the fix card of main's commit, a card with no GitHub issue (issue 0;
 # the owner, 2026-11-15: 13 issues filed in 9 hours, three by one landing): one open card per broken main commit, holding

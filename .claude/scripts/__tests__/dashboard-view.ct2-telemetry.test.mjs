@@ -30,6 +30,7 @@ test('switching from Health to Performance moves dispatch figures without leavin
 // two accounts hid which email each card belonged to, and a failed login on one machine lost that machine's name.
 test('Health merges one Claude email across machines, labels two emails, and names an expired machine', () => {
   const w = telemetryPage('health'), d = full(), h = d.panels.health.data;
+  w.DASH_APP.update.setMe({ role: 'admin' });
   const email = h.limits[0].email;
   h.accounts = { list: [
     { machine: null, name: 'default', email, usedPct: 68, readAt: iso(T0 - 60000), resetsAt: iso(T0 + 3600000), cards: false, usedFor: ["this machine's Foreman"] },

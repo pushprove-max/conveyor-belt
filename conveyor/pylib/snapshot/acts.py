@@ -387,7 +387,7 @@ def stuckstep(c, ls):
     zs = z.get("step")
     s = (z.get("of") if zs == "start" else "review" if zs in ("build", "fix", "rebase") else "build" if zs == "brief"
          else ("test" if z.get("result") == "GO" else "fix") if zs == "review" else ("fix" if z.get("result") == "fail" else "land")
-         if zs == "test" else zs)
+         if zs in ("test", "github") else zs)
     try:
         fields = [tsv(v) for v in (w["pid"], w["started"], s, z.get("time"))]
     except Bad:

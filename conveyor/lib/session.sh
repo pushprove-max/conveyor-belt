@@ -162,18 +162,20 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at] [the CLI its seat runs it on: the live record's seatCli, which stopped() puts on its line as cli and the Card Inspector's running step reads]
   local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false ag=false wn wb wk=0 gk='' cpu=0 cpt=0 pin='' tp='' tt='' tk=0 me=$BASHPID
   local awake seen_awake wall=$seen prev_wall prev_awake elapsed agyb=null cxb=null cxrun=null
-  local ROOM_ACTION='' room=''
+  local ROOM_ACTION='' room='' look=0 ramp=()
+  # The waits after the first three looks are short, so the Board soon sees the step begin: 0.2, 0.5 and 1 s, each LIVE when that is less. Each later wait is LIVE.
+  read -ra ramp < <(awk -v l="$LIVE" 'BEGIN { n = split("0.2 0.5 1.0", r, " "); for (i = 1; i <= n; i++) printf "%s ", (l + 0 < r[i] + 0 ? l : r[i]); print "" }')
   if [ "$4" != test ]; then awake=$(p_awake); seen_awake=$awake; fi
   [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || { ag=true; agyb=$(agybaseof "$f"); }; IFS=$'\t' read -r tp tt < <(stdb ask card "${wt##*/}" 2>/dev/null | jq -rs 'map(objects | select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.pid)\t\(.started // "")"' 2>/dev/null); p_alive "$tp" "$tt" || tp='' # tp: the card's own process, the pid and start of its last worktree line (as health and retry read it), while it runs; none for a live file that is not a card's (a run on main, a snapshot)
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
   while :; do # each look: first the action the step names itself (<live file>.act, one line, judgeact() in lib/judgerun.sh: a judge's, while its input is written and as its CLI starts), taken whole by a rename so a write after it is the next look's; it holds (pin) from the first record on, over the actions its output names later in the look, so a running judge keeps it; also read again right after new rollout or event lines are seen so an event emitted during sleep LIVE never writes .last with the old pin
     [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; [ -z "$st" ] || { new=$(jq -c --arg a "$pin" '.action = $a | .actionAt = (now | todate)' <<<"$st" 2>/dev/null) && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; }; }; [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg sc "${8:-}" --arg w "$was" --arg a "$pin" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
-      + (if $s == "test" then {progress: (now | todate), files: {run: 0, of: null}, tests: null} + (if $tl[0] | type == "object" then {list: $tl[0]} else {} end)
+      + (if $s == "test" then {progress: (now | todate), files: {run: 0, of: (($tl[0] | objects | .files | numbers) // null)}, tests: null} + (if $tl[0] | type == "object" then {list: $tl[0]} else {} end)
           + (if $b == "" then {} else {before: ($b | tonumber)} end) else {} end)
       + (if $m == "" then {} else {model: $m} end) + (if $e == "" then {} else {effort: $e} end) + (if $sc == "" then {} else {seatCli: $sc} end) + (if $w == "" then {} else {stalled: $w} end) + (if $a == "" then {} else {action: $a} end)') \
       && [ -n "$st" ] && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; } || st='' # the live record, made at the first look and at each look until it is: a first jq that failed left the state empty, each later look failed on it, and the session had no live record (issue 1524); pid: the process watched (health: a session whose record names none runs no session now)
-    sleep "$LIVE" > /dev/null 8>&- & timer=$!
+    sleep "${ramp[look]:-$LIVE}" > /dev/null 8>&- & timer=$!; look=$((look + 1))
     # A bash before 5.3 takes a step that ended off its job table as a job starts (the timer): `wait -n` says "no such
     # job" and waits out the timer (#1319). A step that ended is asked for by itself, below, for its kept status.
     who=''; kill -0 "$pid" 2>/dev/null && wait -n -p who "$pid" "$timer" 2>/dev/null; rc=$?
@@ -250,6 +252,9 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
         def ocuse: .tokens | {input: (.input // 0), write: (.cache.write? // 0), write1h: 0, read: (.cache.read? // 0), output: ((.output // 0) + (.reasoning // 0))};
         def ocact: (.tool // "a tool" | tostring) + ((.state.input? // {} | objects | .command // .filePath // .pattern // .description // .url // null)
           | if . == null then "" else ": " + tostring end);
+        # An event that says the CLI has begun and its model works on the prompt: agy, Claude, Codex (a review too), OpenCode. It is the action only while there is none.
+        def begun: .event == "init" or (.event == "step_update" and (.step_update | type) == "object" and .step_update.step_type == "user_input" and .step_update.state == "DONE")
+          or (.type == "system" and .subtype == "init") or .type == "thread.started" or .type == "turn.started" or .type == "step_start";
         # A line with nothing in it is no output: a session that stalls may still be sent such lines, and stays silent. A line this cannot read (JSON that is no event object, or an event of a shape it does not know) is passed over, still output (last): its error failed each later look, which read it again, so the live record stopped there for the rest of the session (issue 1524).
         $state[0] as $st | [inputs] as $ls | reduce $ls[] as $l ($st; . as $kept | try (
           ($l | fromjson? // null) as $e
@@ -290,7 +295,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
                 (if .id == $e.message.id then . else (.cur // {}) as $c | .done = ((.done // u0) | plus($c)) | .bmd = bym | .turns += 1 end)
                 | .id = $e.message.id | .cm = ($e.message.model | if type == "string" and . != "" then . else $st.model // "" end) | .cur = ($e.message.usage | use) | .cur as $c | .usage = (.done | plus($c))
                 | (($e.message | act) // .action) as $a | if $a == null then . else .action = $a end
-              else . end) catch $kept)
+              else . end | if .action == null and ($e | begun) then .action = "thinking" else . end) catch $kept)
           | if (.rdone | type) == "object" then (.rbase // u0) as $b | (sofar | minus($b)) as $a | (.rdone | plus($a)) as $r | (if (.usage // {} | del(.cost) | [.[]] | add // 0) < ($r | [.[]] | add) then .usage = $r else . end) else . end
           | bym as $now | (.rbm // {}) as $was | if (.mu | type) != "object" then . else .stats.byModel = (reduce ($now | keys[]) as $k (.mu; ($now[$k] | minus($was[$k] // u0)) as $d | if $was[$k] != null and ($d | add) == 0 then . else .[$k] = ((.[$k] // {input: 0, write: 0, read: 0, output: 0}) | .input += $d.input | .write += $d.write + $d.write1h | .read += $d.read | .output += $d.output) end) | with_entries(.key as $k | .value += (if $now[$k] == null then {} else {write1h: $now[$k].write1h} end)) | del(.["<synthetic>"])) end
           # zero: a Claude session whose answers so far all report usage 0, and no result yet: its cost is read when its step ends (sofar in snapshot.sh), not "no reading yet".
@@ -527,6 +532,7 @@ APIFOLD="$TRYFOLD"'
 tmpbinds=() # Only a session under apitries has private mounts.
 reviewwords() { # [Codex answer file]
   local tmp cred
+  REVIEW_ERR=''
   slot_keepwords
   if [ "$#" -gt 0 ]; then
     # Codex needs the real path for -o even when the cards folder is reached through a symlink.
@@ -548,7 +554,14 @@ reviewwords() { # [Codex answer file]
       KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
         --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --die-with-parent --)
     else
-      cred=$(cxreviewcred "${CXACCT:-}") || return 1
+      if ! cred=$(cxreviewcred "${CXACCT:-}" 2>"$tmp/.cxcred.err"); then
+        cat -- "$tmp/.cxcred.err" >&2 2>/dev/null || :
+        REVIEW_ERR=$(cxcrederr "$(cat -- "$tmp/.cxcred.err" 2>/dev/null)" strip)
+        rm -f -- "$tmp/.cxcred.err"
+        return 1
+      fi
+      [ ! -s "$tmp/.cxcred.err" ] || cat -- "$tmp/.cxcred.err" >&2 2>/dev/null || :
+      rm -f -- "$tmp/.cxcred.err"
       KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
         --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --bind "$cred" "$cred" --die-with-parent --)
     fi
@@ -579,7 +592,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 }
 apirun() {
   local wt=$1 st=$2 o=$3 t rc api how try=0 w at rs used=null s codex=false oc said tc='' sub='' cli='' acct='' route='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
-  local pctl=${CARDCTL:-} pin=0 prole=builder pattempt=1 ptried='[]' pkinds='{}' plist='[]' pfail='' pfresh='' pcur_fresh='' ppushed=0 penv_try='' pfrc=0
+  local pctl=${CARDCTL:-} pin=0 prole=builder pattempt=1 ptried='[]' pkinds='{}' plist='[]' pfail='' preason='' preasons='[]' pfresh='' pcur_fresh='' ppushed=0 penv_try='' pfrc=0
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session's try that ran on Codex
   # (<worktree>.out.codex, which session1() writes or removes at each try): read again at each try, never the seat
   # before the first try, as `control model` can move it to another CLI in a wait, and that try's words are its own.
@@ -615,12 +628,13 @@ apirun() {
       api=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APIERROR" "$o" 2>/dev/null)
       [ -n "$api" ] || [ $codex = false ] || { said=$wt.err; api=$(jq -rRn --argjson codex true --rawfile e "$wt.err" "$APIERROR" "$said" 2>/dev/null); }
     fi
-    pfail=''; [ "$pin" != 1 ] || [ $rc = 0 ] || { [ "$st" = review ] && [ $rc != 2 ]; } || ! jq -e '.start.signin == true' "$wt.spent" >/dev/null 2>&1 || pfail=login
+    pfail='' preason=''; [ "$pin" != 1 ] || [ $rc = 0 ] || { [ "$st" = review ] && [ $rc != 2 ]; } || ! jq -e '.start.signin == true' "$wt.spent" >/dev/null 2>&1 || pfail=login
+    [ "$pfail" != login ] || preason='Sign in needed'
     if [ -n "$api" ]; then how="the model API refused ($api)"
     elif [ "$pfail" = login ]; then how=${t%%$'\n'*}
     else how="the model API refused ($api)"; fi
     [ -n "$api" ] || [ "$1" != session1 ] || [ $rc = 0 ] || [ ! -e "$wt.out.noout" ] || { api=noout how=${t%%$'\n'*}; } # how: a build try with no output (<worktree>.out.noout, session1()) is retried as a refusal is, under session1()'s own reason
-    if [ -z "$api" ] && [ -z "$pfail" ]; then [ "$pin" != 1 ] || [ $rc != 0 ] || t=$(acct_annotate "$t" "$acct" "$plist"); printf '%s\n' "$t"; return $rc; fi
+    if [ -z "$api" ] && [ -z "$pfail" ]; then [ "$pin" != 1 ] || [ $rc != 0 ] || t=$(acct_annotate "$t" "$acct" "$plist" "$preasons"); printf '%s\n' "$t"; return $rc; fi
     # The API refused it: not a CLI that stopped before any work (nostart()), so a start nostart() wrote goes. The fifth
     # refusal of a session's try (session1(): a build, fix or test fix; not a review, which runs again by its own rule, nor a
     # try with no output) gets its seat's start in its place, as nostart() writes it, so a check session on that seat puts
@@ -647,8 +661,15 @@ apirun() {
     [ -n "$route" ] || route=$(proxyroute "$cli" 2>/dev/null) || route=''
     sub=''; [ "$api" != 429 ] || [ "$route" = proxy ] || sub=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISUB" "$said" 2>/dev/null)
     if [ -n "$sub" ]; then
-      rs=$(limitreset "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)"); rs=${rs:-0}
+      local _rsaid
+      _rsaid=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)
+      rs=$(limitreset "$_rsaid"); rs=${rs:-0}
       acctmark "$cli" "$acct" limit "$rs"; pfail=limit
+      case "${_rsaid,,}" in
+        *week*) preason='Weekly limit hit' ;;
+        *'5-hour'*|*'5 hour'*|*5h*|*session*) preason='5-hour limit hit' ;;
+        *) preason='Limit hit' ;;
+      esac
     elif [ "$pfail" = login ]; then acctmark "$cli" "$acct" login 0
     else apimark 0; fi
     # A review that wrote its verdict and then failed (1, not 2) answered: its API error is marked as any is, so the
@@ -672,6 +693,7 @@ apirun() {
     sleep "$w"
     if [ "$pin" = 1 ] && acctfresh "$cli" "$acct"; then
       pool_preselect "$1" "$cli" || return 1
+      preasons=$(jq -cn --argjson r "$preasons" '$r + ["Account unavailable"]')
       pfresh=1 ppushed=0 APIRESUME='' APIRESUMED=''
     fi
     apihold "$wt" "$st" "" 1 "$cli" "$acct"; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)

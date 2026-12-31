@@ -165,6 +165,14 @@
     </header>
     <div id="account-body" class="sheet-body"></div>
   </div>
+  <!-- CLI Sign-In Modal: Health and Needs You open it (parts/ct-cli-signin.js draws its body). -->
+  <div id="cli-signin" class="modal-card wide cli-signin-modal" role="dialog" aria-modal="true" aria-labelledby="cli-signin-title" hidden>
+    <header class="sheet-head">
+      <h2 id="cli-signin-title">Sign in to CLI accounts</h2>
+      <button type="button" class="btn btn-quiet" data-signin-close>Close</button>
+    </header>
+    <div id="cli-signin-body" class="sheet-body"></div>
+  </div>
   <!-- The page's keys: ? or the Keys button opens this list. -->
   <div id="keys" class="modal-card" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts" hidden>
     <header class="sheet-head">
@@ -222,6 +230,8 @@
 <script src="parts/ct-account-remote.js"></script>
 <script src="parts/ct-connectors.js"></script>
 <script src="parts/ct-account.js"></script>
+<script src="parts/ct-cli-signin-rules.js"></script>
+<script src="parts/ct-cli-signin.js"></script>
 <script src="parts/ct-top.js"></script>
 <script src="terminal-viewport.js"></script>
 <script src="parts/ct-shell-term.js"></script>

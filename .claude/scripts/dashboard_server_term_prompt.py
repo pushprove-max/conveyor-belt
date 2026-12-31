@@ -18,9 +18,10 @@ from dashboard_term_state import (
 
 TERM_CHAT_PROMPT_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,128}$')
 TERM_CHAT_CHOICE_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,64}$')
-TERM_CHAT_PROMPT_MAX_BYTES = 4096
+TERM_CHAT_PROMPT_MAX_BYTES = 16384
 TERM_CHAT_PROMPT_WIRE_MAX_BYTES = 64 * 1024
 TERM_CHAT_PROMPT_CHOICES_MAX = 12
+TERM_CHAT_PROMPT_QUESTIONS_MAX = 4
 TERM_CHAT_PROMPT_KINDS = frozenset({'permission', 'question', 'pick'})
 TERM_CHAT_PROMPT_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity', 'foreman'})
 TERM_CHAT_PROMPT_ACTIONS = frozenset({'allow_once', 'allow_session', 'deny', 'submit', 'cancel'})
@@ -62,6 +63,46 @@ def parse_prompt_meta(line):
     }
 
 
+def _normalize_choices(raw_choices, *, keep_newlines):
+    if not isinstance(raw_choices, list):
+        return None
+    choices = []
+    for item in raw_choices[:TERM_CHAT_PROMPT_CHOICES_MAX]:
+        if not isinstance(item, dict):
+            return None
+        cid = item.get('id')
+        label = _sanitize_agent_text(item.get('label', ''), max_bytes=200)
+        desc = _sanitize_agent_text(item.get('description', ''), max_bytes=200, keep_newlines=keep_newlines)
+        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or not label:
+            return None
+        choices.append({'id': cid, 'label': label, 'description': desc})
+    return choices
+
+
+def _normalize_questions(raw_questions):
+    if not isinstance(raw_questions, list) or not (2 <= len(raw_questions) <= TERM_CHAT_PROMPT_QUESTIONS_MAX):
+        return None
+    out = []
+    for q in raw_questions:
+        if not isinstance(q, dict):
+            return None
+        multi = q.get('multiSelect', False)
+        allow_other = q.get('allowOther', False)
+        if type(multi) is not bool or type(allow_other) is not bool:
+            return None
+        choices = _normalize_choices(q.get('choices', []), keep_newlines=True)
+        if choices is None:
+            return None
+        out.append({
+            'header': _sanitize_agent_text(q.get('header', ''), max_bytes=120),
+            'body': _sanitize_agent_text(q.get('body', ''), max_bytes=800, keep_newlines=True),
+            'choices': choices,
+            'multiSelect': multi,
+            'allowOther': allow_other,
+        })
+    return out
+
+
 def normalize_prompt(raw):
     """Validate and normalize a structured prompt dict or JSON string into the canonical Chat API schema."""
     if isinstance(raw, str):
@@ -91,26 +132,23 @@ def normalize_prompt(raw):
     allow_other = obj.get('allowOther', False)
     if type(multi) is not bool or type(allow_other) is not bool:
         return None
-    raw_choices = obj.get('choices', [])
-    if not isinstance(raw_choices, list):
-        return None
     keep_newlines = kind != 'permission'
-    choices = []
-    for item in raw_choices[:TERM_CHAT_PROMPT_CHOICES_MAX]:
-        if not isinstance(item, dict):
+    choices = _normalize_choices(obj.get('choices', []), keep_newlines=keep_newlines)
+    if choices is None:
+        return None
+    questions = None
+    if 'questions' in obj:
+        if kind != 'question':
             return None
-        cid = item.get('id')
-        label = _sanitize_agent_text(item.get('label', ''), max_bytes=200)
-        desc = _sanitize_agent_text(item.get('description', ''), max_bytes=200, keep_newlines=keep_newlines)
-        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or not label:
+        questions = _normalize_questions(obj['questions'])
+        if questions is None:
             return None
-        choices.append({'id': cid, 'label': label, 'description': desc})
     title = _sanitize_agent_text(obj.get('title', ''), max_bytes=120)
     command = _sanitize_agent_text(obj.get('command', ''), max_bytes=500)
     body = _sanitize_agent_text(obj.get('body', ''), max_bytes=800, keep_newlines=keep_newlines)
     if not title:
         title = 'Permission requested' if kind == 'permission' else ('Question' if kind == 'question' else 'Select an option')
-    return {
+    out = {
         'id': pid,
         'rev': rev,
         'kind': kind,
@@ -122,6 +160,9 @@ def normalize_prompt(raw):
         'multiSelect': multi,
         'allowOther': allow_other,
     }
+    if questions is not None:
+        out['questions'] = questions
+    return out
 
 
 def _effective_codex(prompt_meta, meta):
@@ -360,6 +401,43 @@ def _plan_foreman_pick_reply(prompt, action, selected, text):
     return specs, [v for _, v in specs]
 
 
+def _collapse_ws(text):
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _question_screen_matcher(q):
+    body = q.get('body') or ''
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    raw_target = lines[0] if lines else (q.get('header') or (q['choices'][0]['label'] if q.get('choices') else ''))
+    if len(raw_target) < 4 and body:
+        raw_target = body
+    target = _collapse_ws(raw_target)[:40]
+    if not target:
+        return 'next question', None
+    return target, (lambda screen, t=target: t in _collapse_ws(screen))
+
+
+def _submit_answers_screen_match(screen):
+    return 'Submit answers' in _collapse_ws(screen)
+
+
+def _validate_question_answer(q, selected, text):
+    choices = q['choices']
+    multi = q['multiSelect']
+    allow_other = q['allowOther']
+    if text and not allow_other:
+        raise PromptReplyError('free-text reply is not allowed for this prompt', status=400, reason='bad-body')
+    idxs = _resolve_choice_indices(choices, selected)
+    if not multi:
+        if idxs and text:
+            raise PromptReplyError('choose an option or enter custom text, not both', status=400, reason='bad-body')
+        if not text and len(idxs) != 1:
+            raise PromptReplyError('select exactly one option', status=400, reason='bad-body')
+    elif not idxs and not text:
+        raise PromptReplyError('select at least one option or enter custom text', status=400, reason='bad-body')
+    return idxs
+
+
 def _plan_question_reply(prompt, action, selected, text):
     choices = prompt['choices']
     if action in ('cancel', 'deny'):
@@ -368,21 +446,25 @@ def _plan_question_reply(prompt, action, selected, text):
         raise PromptReplyError('unsupported question action', status=400, reason='bad-body')
     multi = prompt['multiSelect']
     allow_other = prompt['allowOther']
-    if text and not allow_other:
-        raise PromptReplyError('free-text reply is not allowed for this prompt', status=400, reason='bad-body')
-    idxs = _resolve_choice_indices(choices, selected)
+    idxs = _validate_question_answer(prompt, selected, text)
     if not multi:
-        if idxs and text:
-            raise PromptReplyError('choose an option or enter custom text, not both', status=400, reason='bad-body')
         if text:
             specs = [('named', 'Down')] * len(choices) + [('lit', text), ('named', 'Enter')]
             return specs, [v for _, v in specs]
-        if len(idxs) != 1:
-            raise PromptReplyError('select exactly one option', status=400, reason='bad-body')
         specs = [('named', 'Down')] * (idxs[0] - 1) + [('named', 'Enter')]
         return specs, [v for _, v in specs]
-    if not idxs and not text:
-        raise PromptReplyError('select at least one option or enter custom text', status=400, reason='bad-body')
+    if prompt.get('cli') == 'claude':
+        if len(choices) > 9:
+            raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+        specs = [('lit', str(i)) for i in sorted(idxs)]
+        if text:
+            specs.extend([('named', 'Down')] * len(choices))
+            specs.append(('lit', text))
+            specs.append(('named', 'Down'))
+        else:
+            specs.extend([('named', 'Down')] * (len(choices) + (1 if allow_other else 0)))
+        specs.append(('named', 'Enter'))
+        return specs, [v for _, v in specs]
     specs = []
     pos = 1
     for idx in sorted(idxs):
@@ -396,9 +478,75 @@ def _plan_question_reply(prompt, action, selected, text):
     return specs, [v for _, v in specs]
 
 
-def plan_prompt_reply(prompt, *, action, choices=(), text=''):
+def _plan_claude_multi_question_steps(prompt, action, answers):
+    if action in ('cancel', 'deny'):
+        return [([('named', 'Escape')], None)]
+    if action != 'submit':
+        raise PromptReplyError('unsupported question action', status=400, reason='bad-body')
+    questions = prompt.get('questions')
+    if (prompt.get('cli') != 'claude' or not isinstance(questions, list)
+            or not (2 <= len(questions) <= TERM_CHAT_PROMPT_QUESTIONS_MAX)):
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    for q in questions:
+        choices = q.get('choices') if isinstance(q, dict) else None
+        if not choices:
+            raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+        max_choices = 8 if q.get('allowOther') else 9
+        if len(choices) > max_choices:
+            raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if not isinstance(answers, list) or len(answers) != len(questions):
+        raise PromptReplyError('answer count does not match question count', status=400, reason='bad-body')
+    steps = []
+    for idx, (q, ans) in enumerate(zip(questions, answers)):
+        if not isinstance(ans, dict):
+            raise PromptReplyError('invalid answer entry', status=400, reason='bad-body')
+        selected = list(ans.get('choices') or ())
+        text = ans.get('text') or ''
+        idxs = _validate_question_answer(q, selected, text)
+        n = len(q['choices'])
+        if not q['multiSelect']:
+            specs = [('lit', str(n + 1)), ('lit', text), ('named', 'Enter')] if text else [('lit', str(idxs[0]))]
+        else:
+            specs = [('lit', str(i)) for i in sorted(idxs)]
+            if text:
+                specs.extend([('lit', str(n + 1)), ('lit', text), ('named', 'Enter'), ('named', 'Enter')])
+            else:
+                specs.append(('named', 'Right'))
+        expect = None if idx == 0 else _question_screen_matcher(q)
+        steps.append((specs, expect))
+    steps.append(([('lit', '1')], ('Submit answers', _submit_answers_screen_match)))
+    return steps
+
+
+def plan_prompt_steps(prompt, *, action, choices=(), text='', answers=None):
+    """Map a semantic Chat reply action to screen-verified keystroke steps, or raise PromptReplyError."""
+    if not isinstance(prompt, dict):
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if 'questions' in prompt:
+        if action not in TERM_CHAT_PROMPT_ACTIONS:
+            raise PromptReplyError('unsupported reply action', status=400, reason='bad-body')
+        if prompt.get('kind') != 'question':
+            raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+        if action == 'submit' and answers is None:
+            raise PromptReplyError('answers list is required for multi-question prompts', status=400, reason='bad-body')
+        return _plan_claude_multi_question_steps(prompt, action, answers)
+    if answers is not None:
+        raise PromptReplyError('answers list is only valid for multi-question prompts', status=400, reason='bad-body')
+    specs, _ = plan_prompt_reply(prompt, action=action, choices=choices, text=text)
+    return [(specs, None)]
+
+
+def plan_prompt_reply(prompt, *, action, choices=(), text='', answers=None):
     """Map a semantic Chat reply action to a verified CLI keystroke sequence, or raise PromptReplyError."""
-    if not isinstance(prompt, dict) or not prompt.get('choices'):
+    if not isinstance(prompt, dict):
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if 'questions' in prompt:
+        steps = plan_prompt_steps(prompt, action=action, choices=choices, text=text, answers=answers)
+        specs = [spec for step_specs, _ in steps for spec in step_specs]
+        return specs, [v for _, v in specs]
+    if answers is not None:
+        raise PromptReplyError('answers list is only valid for multi-question prompts', status=400, reason='bad-body')
+    if not prompt.get('choices'):
         raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
     if action not in TERM_CHAT_PROMPT_ACTIONS:
         raise PromptReplyError('unsupported reply action', status=400, reason='bad-body')

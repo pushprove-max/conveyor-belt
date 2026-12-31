@@ -30,7 +30,6 @@
   // The version's form and when Release without tests is offered: parts/release-skip.js, which the Pulse pane uses too.
   const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
   const ACTIONS = window.DASH_APP.use('release-actions');
-  const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
   const PAGE = 10;         // the changes shown at a time
   const typed = new Map();  // repo -> the version typed, kept through a redraw
   const said = new Map();   // repo -> {since, ended, text} for the last press
@@ -125,7 +124,7 @@
       b.addEventListener('click', () => {
         const local = rule && a.local === true;
         asking.delete(repo);
-        send(ctx, repo, [...a.args, `--${o.mode}`, ...(local ? ['--machine', 'local'] : [])], a.what);
+        send(ctx, repo, [...a.args, `--${o.mode}`, ...(local ? ['--machine', 'local'] : [])], a.what, a.fb);
       });
       box.append(b);
     });
@@ -191,16 +190,25 @@
 
   // The status tells us whether the request succeeded even if the body was lost. Always clear the pending count
   // or Release without tests would stay off until the page reloads.
-  function send(ctx, repo, args, what) {
-    const [, , run] = drawnFrom.get(repo);
-    const answer = { since: run?.since, ended: run?.ended, text: SENDING };
-    said.set(repo, answer); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
+  function send(ctx, repo, args, what, opts = {}) {
+    const [, , run] = drawnFrom.get(repo) || [];
+    const answer = { since: run?.since, ended: run?.ended, text: '' };
+    const fb = ACTIONS.startFb(ctx, repo, args, opts, () => send(ctx, repo, args, what, { ...opts, btn: null }));
+    said.delete(repo); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })
       .then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
         const text = String(t).trim();
         answer.text = r.ok ? `${what} The Board shows it in about a minute.` : `Not done: ${text ? ctx.refusal(text) : `the build machine answered ${r.status}`}`;
+        said.set(repo, answer);
+        if (r.ok) fb?.handle.ok({ doneText: fb.done, detail: answer.text, showToast: true });
+        else fb?.handle.fail({ reason: answer.text });
       }))
-      .catch((e) => { answer.text = e?.localError || `Not done: ${window.DASH_APP.NO_ANSWER}.`; })
+      .catch((e) => {
+        answer.text = e?.localError || `Not done: ${window.DASH_APP.NO_ANSWER}.`;
+        said.set(repo, answer);
+        if (e?.localError) fb?.handle.fail({ reason: answer.text });
+        else fb?.handle.lost({ msg: answer.text });
+      })
       .then(() => { if (out.get(repo) > 1) out.set(repo, out.get(repo) - 1); else out.delete(repo); ctx.redraw(); });
   }
 
@@ -624,19 +632,15 @@
     const waitStop = () => {
       if (!s.stoppable) return null;
       const stop = h('button', 'btn', 'Stop');
-      stop.type = 'button'; stop.dataset.act = 'release-stop';
+      stop.type = 'button'; stop.dataset.act = 'release-stop'; stop.dataset.focus = `release:${rec.repo}:stop`;
       stop.title = 'End the wait: nothing starts when the card lands, or when the other open cards end. The card itself is not closed.';
       const box = h('div', 'release-stop');
-      // A version typed that is not the waiting run's: say whose wait Stop ends, and why it matters for this version.
       if (s.stopOf !== v) {
         const other = h('p', 'row-meta', `Release ${s.stopOf} waits on its notes card. Conveyor runs no other version until that wait ends. Stop ends it.`);
         other.dataset.figure = 'stop-other';
         box.append(other);
       }
-      // The waiting run's start goes with the stop: a run started since the panel was drawn (of another version or of this
-      // one) is not stopped, and a stop that arrives once that run's suite has started ends nothing (releasestop(),
-      // lib/fulltest.sh): the panel can still show the wait after relfixes() started the run again.
-      box.append(ctx.twice(stop, 'final', 'Click again to stop the wait', () => send(ctx, rec.repo, ['stop', String(run.since)], 'The run no longer waits for the card.')));
+      box.append(ctx.twice(stop, 'final', 'Click again to stop the wait', () => send(ctx, rec.repo, ['stop', String(run.since)], 'The run no longer waits for the card.', { btn: stop, focus: stop.dataset.focus })));
       return box;
     };
     let s1;
@@ -680,12 +684,11 @@
         : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `${run.step} of ${run.version} ${s.doing.said} · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
       const stop = h('button', 'btn', 'Stop');
-      stop.type = 'button'; stop.dataset.act = 'release-stop';
+      stop.type = 'button'; stop.dataset.act = 'release-stop'; stop.dataset.focus = `release:${rec.repo}:stop`;
       stop.title = 'End this run\'s processes. Nothing else of Conveyor stops.';
       const moved = s.suite && run.moved === true ? h('p', 'warn-note', 'Main moved while the suite runs: a card landed, so the suite does not test the new main.') : null;
       const lines = machineLines(h, ctx, run, false);
       const stopBox = h('div', 'release-stop');
-      // A version typed that is not the open run's: say which release Stop stops, and what that run does.
       if (run.version !== v) {
         const other = h('p', 'row-meta', s.mapping ? `The run of release ${run.version} makes the coverage map. Stop stops it.`
           : s.suite ? `The suite of release ${run.version} runs. Stop stops it.`
@@ -693,8 +696,7 @@
         other.dataset.figure = 'stop-other';
         stopBox.append(other);
       }
-      // The version goes with the stop: a run of another version started since the panel was drawn is not stopped.
-      go.append(ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, rec.repo, ['stop', String(run.version)], 'The run is stopped.')));
+      go.append(ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, rec.repo, ['stop', String(run.version)], 'The run is stopped.', { btn: stop, focus: stop.dataset.focus })));
       if (lines.length) {
         const sl = h('span', 'board-from', run.machine.kind === 'devbox' ? 'Stops the run on the devbox and gives the box back.' : 'Stops the run on the box.');
         sl.dataset.figure = 'stop-line';
@@ -715,11 +717,11 @@
       let here = null;
       if (remote) {
         here = h('button', 'btn', 'Run on this machine instead');
-        here.type = 'button'; here.dataset.act = 'run-here';
+        here.type = 'button'; here.dataset.act = 'run-here'; here.dataset.focus = `release:${rec.repo}:run-here`;
         here.title = 'Run the whole suite on this machine, whatever the rule says. It releases nothing.';
         here.disabled = !VERSION.test(v);
         ctx.twice(here, 'spend', 'Click again to run the suite on this machine', () => {
-          if (VERSION.test(v)) send(ctx, rec.repo, ['prep', v, '--machine', 'local'], 'The suite runs on this machine.');
+          if (VERSION.test(v)) send(ctx, rec.repo, ['prep', v, '--machine', 'local'], 'The suite runs on this machine.', { btn: here, focus: here.dataset.focus });
         });
       }
       s2 = step(ctx, 'Full suite', { state: 'failed' }, `Not started on ${(mc && mc.name) || 'its machine'}`, ...machineLines(h, ctx, s.cur, true), fix,
@@ -816,10 +818,8 @@
       : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of the release notes to ${v}.md in the state folder, then runs the whole suite on main's head. It releases nothing. The release writes the draft as docs/releases/${v}.md.`, 'The notes draft is being written, then the suite runs.']
       : [s.passed || s.failed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
     const btn = h('button', summary ? 'btn' : 'btn btn-primary', label);
-    btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
+    btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.dataset.focus = `release:${rec.repo}:prep`; btn.title = title;
     btn.disabled = s.going || s.closing || !VERSION.test(v);
-    // A version typed is drawn at once: its notes step, chip and button are of that version, never of the one before.
-    // The field is kept through a refresh (ctx.patch): it draws the record the panel drew last, in the row on the page.
     input.addEventListener('input', () => {
       const at = input.selectionStart, [r, su] = drawnFrom.get(rec.repo) || [rec, suitesAll], row = input.closest('.release-record');
       typed.set(rec.repo, input.value);
@@ -831,56 +831,45 @@
       ctx.focusQuiet(field);
       if (at !== null) field.setSelectionRange(at, at);
     });
-    // A press that runs the suite waits for its mode (modeAsk): each run button, as Draft notes runs the suite once the
-    // draft is written; Release that uses the suite that passed runs none.
-    const start = (args, what, suite) => {
-      if (!suite) { send(ctx, rec.repo, args, what); return; }
-      asking.set(rec.repo, { v, args, what }); ctx.redraw();
+    const start = (args, what, suite, fb) => {
+      if (!suite) { send(ctx, rec.repo, args, what, fb); return; }
+      asking.set(rec.repo, { v, args, what, fb }); ctx.redraw();
     };
     ctx.twice(btn, 'spend', ask, () => {
-      if (VERSION.test(v)) start(['prep', v], what, true);
+      if (VERSION.test(v)) start(['prep', v], what, true, { btn, focus: btn.dataset.focus, running: !notes ? 'Drafting' : 'Starting', done: 'Started' });
     });
     for (const parent of summary && !actFail ? [] : actFail ? [actions] : [go, actions]) {
       const top = parent === go;
       const rel = h('button', top ? 'btn' : 'btn btn-primary', waits && top ? `Release ${v}: ${waits}` : `Release ${v}`);
-      rel.type = 'button'; rel.dataset.act = 'release'; rel.disabled = !!waits;
+      rel.type = 'button'; rel.dataset.act = 'release'; rel.dataset.focus = `release:${rec.repo}:release${top ? '' : '-step'}`; rel.disabled = !!waits;
       rel.title = waits ? `Release ${v} waits: ${waits}.` : `${suiteSaid}, then make the tag v${v} and the GitHub release.`;
       parent.append(ctx.twice(rel, 'spend', `Click again to release ${v}. ${suiteSaid}.`, () => {
-        if (!waits) start([v], `Release ${v} started.`, !s.reuse && !(green && !s.passed));
+        if (!waits) start([v], `Release ${v} started.`, !s.reuse && !(green && !s.passed), { btn: rel, focus: rel.dataset.focus, running: 'Starting', done: 'Started' });
       }));
     }
-    // Release anyway, for release-prep's red result on main's head when the version has notes: the owner's release
-    // over that failed suite (`release-run anyway <version>`). A release cannot be undone: a second click whose words
-    // name the failed files and cases. The suite's status stays failed. When it shows: anywayOf().
     if (anywayOf(s, m.head, notes, v)) {
       const c = s.cur, files = c.files && typeof c.files === 'object' ? list(c.files.failed).map(String) : [], named = list(c.cases).map(String);
       const ask = `Click again: release ${v} over this failed suite, with no new run. ${files.length ? `Failed files: ${files.join(', ')}. ` : ''}`
         + `${named.length ? `Failed cases: ${named.join(', ')}.` : 'The run named no failed case.'}`;
       for (const parent of summary ? [go] : [go, actions]) {
         const any = h('button', 'btn', 'Release anyway');
-        any.type = 'button'; any.dataset.act = 'release-anyway';
+        any.type = 'button'; any.dataset.act = 'release-anyway'; any.dataset.focus = `release:${rec.repo}:anyway${parent === go ? '' : '-step'}`;
         any.title = `Make the tag v${v} and the GitHub release over this failed suite. Its status stays failed, and the release says who released it over which failures.`;
-        parent.append(ctx.twice(any, 'final', ask, () => send(ctx, rec.repo, ['anyway', v], `Release ${v} started over the failed suite.`)));
+        parent.append(ctx.twice(any, 'final', ask, () => send(ctx, rec.repo, ['anyway', v], `Release ${v} started over the failed suite.`, { btn: any, focus: any.dataset.focus })));
       }
     }
     info.append(input, count, chip);
     go.prepend(btn);
     head.append(info, go);
-    // Release without tests (`release-run skip <version>`, actions.json release-skip): the tag and the GitHub release with
-    // no suite run, a release-prep of that version under way stopped first. When it shows, for which version and when a
-    // click can send it: skipOf() (parts/release-skip.js), as the Pulse pane offers it. It is disabled too while a click's
-    // request, or any press's, is under way (out), so a second request never stops the release the first one started.
     const sk = skipOf(run, v, m.tag);
     if (sk) {
       const sv = sk.version, skip = h('button', 'btn', 'Release without tests');
-      // The button's key names the project and the version: a draw with another version puts in a new button (ctx.patch
-      // keeps an armed one only while its data-arm is the same), so a second click never sends the version of the first.
-      skip.type = 'button'; skip.dataset.act = 'release-skip'; skip.dataset.arm = `release-skip:${rec.repo}:${sv}`;
+      skip.type = 'button'; skip.dataset.act = 'release-skip'; skip.dataset.focus = `release:${rec.repo}:skip`; skip.dataset.arm = `release-skip:${rec.repo}:${sv}`;
       skip.disabled = !!sk.why || out.has(rec.repo);
       skip.title = sk.why ? `Release without tests ${sk.why}.`
         : `Make the tag v${sv} and the GitHub release with no test suite run and no remote checks. The release says who released it without the suite or remote checks.`;
       ctx.twice(skip, 'final', `Release ${sv} without tests: click again`, () => {
-        if (!sk.why && !out.has(rec.repo)) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`);
+        if (!sk.why && !out.has(rec.repo)) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`, { btn: skip, focus: skip.dataset.focus });
       });
       const box = h('div', 'release-skip');
       box.append(skip);
@@ -890,7 +879,7 @@
     }
     const answer = said.get(rec.repo);
     if (answer && (answer.since !== run?.since || answer.ended !== run?.ended)) said.delete(rec.repo);
-    else if (answer) {
+    else if (answer && answer.text) {
       const t = h('span', 'undo-line', answer.text);
       t.setAttribute('role', 'status');
       go.append(t);
@@ -909,9 +898,9 @@
       if (!open && list(run.fixes).length && !data.blocked) card.append(ctx.text.fill(h('p', 'failed-box'), next));
       else {
         const again = h('button', 'btn btn-primary', 'Run full test suite');
-        again.type = 'button';
+        again.type = 'button'; again.dataset.focus = `release:${rec.repo}:prep-summary`;
         again.disabled = btn.disabled;
-        ctx.twice(again, 'spend', ask, () => start(['prep', v], what, true));
+        ctx.twice(again, 'spend', ask, () => start(['prep', v], what, true, { btn: again, focus: again.dataset.focus, running: 'Starting', done: 'Started' }));
         card.append(tests.action(ctx, rec, data, next, again));
       }
       card.append(tests.group(ctx, rec.repo, data.failed, false, s.cur));
@@ -963,6 +952,7 @@
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.
       ctx.patch(el, [ul]);
+      window.ACT_FEEDBACK?.sync?.(el);
       scrollToNotes(el, ctx);
     },
   };

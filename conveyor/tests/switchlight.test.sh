@@ -444,3 +444,62 @@ t_cardcachecodepy() {
   [ ! -e "$copy/.claude/scripts/dashboard_server.py" ] || fail "cardcache copy included unrelated .claude/scripts/dashboard_server.py"
   [ ! -e "$copy/.claude/hooks" ] || fail "cardcache copy still included .claude/hooks"
 }
+
+# Bug it catches: replacing per-variable codedecl -p loops with batched codevars() could split multiline values
+# containing `declare -` lines, lose indexed/associative array or -i/-x attributes, emit readonly or unchanged vars,
+# fall back to per-variable declare -p calls, or break switchcode() hot-reload of changed engine variables.
+t_codediffvars() {
+  local out load_env
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; switchrepo
+  out=$(serveeng "$D/conveyor" '
+    : > "$STUB/dp"
+    codeload() {
+      CD_SAME="keep"
+      CD_SCALAR="old"
+      if [ "$1" = old ]; then
+        CD_MULTI="old1"
+        CD_ARR=(a)
+        declare -gA CD_MAP=([k]="v")
+        declare -gi CD_INT=1
+        declare -gx CD_EXP="e1"
+        declare -gr CD_RO="r1"
+        CD_DROP="gone"
+      else
+        CD_SCALAR="new"
+        CD_EMPTY=""
+        CD_MULTI=$'\''line1\ndeclare -- CD_FAKE="1"\nline2'\''
+        CD_ARR=(x $'\''y\nz'\'')
+        declare -gA CD_MAP=([k]=$'\''v1\ndeclare -A CD_Z=([a]="b")'\'' [m]="v2")
+        declare -gi CD_INT=42
+        declare -gx CD_EXP="e2"
+        declare -gr CD_RO="r2"
+        CD_ADD="added"
+      fi
+    }
+    declare() { [ "${1:-}" = -p ] && [ "$#" -gt 2 ] && echo "$#" >> "$STUB/dp"; builtin declare "$@"; }
+    codediff old new > "$STUB/diff.out" || exit 9
+    unset -f declare
+    [ "$(wc -l < "$STUB/dp")" = 2 ] || { echo "bad dp count: $(cat "$STUB/dp")"; exit 1; }
+    ! grep -qE "CD_SAME=|CD_RO=|CD_DROP=|SECONDS=|BASH" "$STUB/diff.out" || { echo "unexpected decl: $(cat "$STUB/diff.out")"; exit 1; }
+    ! grep -qE "^declare -g CD_FAKE=" "$STUB/diff.out" || { echo "multiline split on declare line"; exit 1; }
+    (
+      unset CD_SCALAR CD_EMPTY CD_MULTI CD_ARR CD_MAP CD_INT CD_EXP CD_ADD
+      . "$STUB/diff.out" || exit 2
+      [ "$CD_SCALAR" = new ] && [ "${CD_EMPTY+x}" = x ] && [ -z "$CD_EMPTY" ] && [ "$CD_ADD" = added ] || exit 3
+      [ "$CD_MULTI" = $'\''line1\ndeclare -- CD_FAKE="1"\nline2'\'' ] || exit 4
+      [ "${CD_ARR[0]}" = x ] && [ "${CD_ARR[1]}" = $'\''y\nz'\'' ] || exit 5
+      [ "${CD_MAP[k]}" = $'\''v1\ndeclare -A CD_Z=([a]="b")'\'' ] && [ "${CD_MAP[m]}" = v2 ] || exit 6
+      [[ $(declare -p CD_INT) == declare\ -i* ]] && [ "$CD_INT" = 42 ] || exit 7
+      [[ $(declare -p CD_EXP) == declare\ -x* ]] && [ "$CD_EXP" = e2 ] || exit 8
+      echo "diff ok"
+    ) || { echo "reload eval failed rc=$?: $(cat "$STUB/diff.out")"; exit 1; }
+  ' 2>&1)
+  grep -qxF "diff ok" <<<"$out" || fail "codediff batched variable capture failed: $out"
+  # End-to-end switchcode() hot-reload picks up changed uppercase variables from commit B.
+  printf '\nCD_HOT_SCALAR="v2"\nCD_HOT_MULTI=$'\''h1\nh2'\''\nCD_HOT_ARR=(p q)\ndeclare -gA CD_HOT_MAP=([hk]="hv")\n' >> "$D/conveyor/lib/card.sh"
+  git -C "$D" add conveyor/lib/card.sh && git -C "$D" commit -qm "hot vars" && B=$(git -C "$D" rev-parse HEAD) || fail "commit with hot vars failed"
+  load_env=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
+    began c-5 5 build || exit 9
+    [ "$RAN" = "$B" ] && [ "$CD_HOT_SCALAR" = v2 ] && [ "$CD_HOT_MULTI" = $'\''h1\nh2'\'' ] && [ "${CD_HOT_ARR[1]}" = q ] && [ "${CD_HOT_MAP[hk]}" = hv ] && echo "switch ok"' 2>&1)
+  grep -qxF "switch ok" <<<"$load_env" || fail "switchcode() did not reload changed uppercase variables: $load_env"
+}

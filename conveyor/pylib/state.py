@@ -71,6 +71,12 @@ Questions (cards is the card records, retried the lines `retry` took out of them
   pickhist <source>         projected pick-relevant lines of retried or ended from the state.db pick history index
   hascard <source> <card>   true when the pickhist index of <source> (retried or ended) holds <card>, else false
   pickcard <source> <card>  JSON list of pickhist row fields for <card> in <source> (retried or ended), [] when absent
+  splitparts <parent>       JSON values of split-part issue numbers and card IDs for <parent> across ended, retried,
+                            and cards
+  landedrefs <refs_json>    compact landed JSON lines ({card, issue, sha, time, step}) matching integer issue numbers
+                            or string card IDs in <refs_json>, ordered ended, retried, then cards
+  failedtests [--unknown=<n,...>]  raw test lines eligible for failedrun, ordered retried then cards; less the cards
+                            lines of those line numbers that is_unknown() still refuses, as skipunknown() drops them
 
 state.py --daemon <sock>    serves the commands above on the Unix socket <sock>, as pylib/daemon.py does (see its
                             usage): the module state of that daemon, each call one connection in the stdb_rpc wire
@@ -98,7 +104,8 @@ except ImportError:
 TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
-             "samples": 0, "limit": 1, "issuecards": 2, "pickhist": 1, "hascard": 2, "pickcard": 2}
+             "samples": 0, "limit": 1, "issuecards": 2, "pickhist": 1, "hascard": 2, "pickcard": 2,
+             "splitparts": 1, "landedrefs": 1, "failedtests": 0}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
 
@@ -356,7 +363,110 @@ def is_unknown(line):
     return any(kind == "unknown" for _, _, kind in schema().check([line]))
 
 
+def _part_items(obj, out):
+    if obj.get("result") != "split":
+        return
+    src = obj.get("split")
+    if src is None or src is False:
+        src = obj.get("grown")
+    if not isinstance(src, dict):
+        return
+    for k in ("filed", "cards"):
+        vals = src.get(k)
+        if isinstance(vals, list):
+            for v in vals:
+                if v is not None:
+                    out.append(dumps(v))
+
+
+def _splitparts(db, a):
+    if not a[0].isdigit():
+        fail(f"not an issue number: {a[0]}")
+    p = int(a[0])
+    out = []
+    events = []
+    for (extra,) in db.execute(
+        "SELECT extra FROM pickhist WHERE source = 'ended' AND issue = ? AND extra IS NOT NULL", (p,)
+    ):
+        for ev_n, ev in json.loads(extra):
+            if isinstance(ev, dict) and ev.get("step") in ("split", "grown"):
+                events.append((ev_n, ev))
+    events.sort(key=lambda x: x[0])
+    for _, ev in events:
+        _part_items(ev, out)
+    for t in ("retried", "cards"):
+        rows = db.execute(f"SELECT line FROM \"{t}\" WHERE issue = ? AND step IN ('split', 'grown') ORDER BY n", (p,))
+        for o in objects(rows, decode=cardruns.record):
+            _part_items(o, out)
+    return out
+
+
+def _landedrefs(db, a):
+    try:
+        refs = json.loads(a[0])
+    except ValueError:
+        fail(f"not a JSON array of refs: {a[0]}")
+    if not isinstance(refs, list):
+        fail(f"not a JSON array of refs: {a[0]}")
+    issues, cards = [], []
+    for r in refs:
+        if isinstance(r, int) and not isinstance(r, bool):
+            issues.append(r)
+        elif isinstance(r, str):
+            cards.append(r)
+        else:
+            fail(f"ref must be an integer issue or string card id: {r!r}")
+    issues = list(dict.fromkeys(issues))
+    cards = list(dict.fromkeys(cards))
+    if not issues and not cards:
+        return []
+    pick_branches, pick_params = [], []
+    conds, params = [], []
+    if issues:
+        ph = ",".join("?" * len(issues))
+        pick_branches.append(f"SELECT card, issue, extra FROM pickhist WHERE source = 'ended' AND issue IN ({ph}) AND extra IS NOT NULL")
+        pick_params.extend(issues)
+        conds.append(f"issue IN ({ph})")
+        params.extend(issues)
+    if cards:
+        ph = ",".join("?" * len(cards))
+        pick_branches.append(f"SELECT card, issue, extra FROM pickhist WHERE source = 'ended' AND card IN ({ph}) AND extra IS NOT NULL")
+        pick_params.extend(cards)
+        conds.append(f"card IN ({ph})")
+        params.extend(cards)
+    events = []
+    for card, issue, extra in db.execute(" UNION ".join(pick_branches), pick_params):
+        for ev_n, ev in json.loads(extra):
+            if isinstance(ev, dict) and ev.get("step") == "landed":
+                events.append((ev_n, {
+                    "card": card or None,
+                    "issue": issue if issue >= 0 else None,
+                    "sha": ev.get("sha"),
+                    "time": ev.get("time"),
+                    "step": "landed",
+                }))
+    events.sort(key=lambda x: x[0])
+    out = [dumps(ev) for _, ev in events]
+    where = " OR ".join(conds)
+    # Unary + keeps SQLite on the issue/card indexes (MULTI-INDEX OR) instead of scanning every landed row via *_step.
+    for t in ("retried", "cards"):
+        rows = db.execute(f'SELECT line FROM "{t}" WHERE +step = \'landed\' AND ({where}) ORDER BY n', params)
+        for o in objects(rows, decode=cardruns.record):
+            out.append(dumps({
+                "card": o.get("card"),
+                "issue": o.get("issue"),
+                "sha": o.get("sha"),
+                "time": o.get("time"),
+                "step": "landed",
+            }))
+    return out
+
+
 def answer(db, q, a):
+    if q == "splitparts":
+        return _splitparts(db, a)
+    if q == "landedrefs":
+        return _landedrefs(db, a)
     one = lambda sql, *p: [r[0] for r in db.execute(sql, p)]
     if q == "lines":
         if a[0] not in TABLES:
@@ -431,6 +541,18 @@ def answer(db, q, a):
         return [l for l, o in objects(rows, True)
                 if any(isinstance(o.get(k), (int, float)) and not isinstance(o.get(k), bool) for k in ("pct", "fiveHourPct"))
                 and isinstance(o.get("time"), str) and (o.get("account") or "") == a[0]]
+    if q == "failedtests":
+        marked = set(map(int, a[0].split(","))) if a else set()
+        out = []
+        for t in ("retried", "cards"):
+            for n, raw in db.execute(f"SELECT n, line FROM {t} WHERE step = 'test' ORDER BY n"):
+                for o in objects([(raw,)]):
+                    r = o.get("rerun")
+                    if (o.get("result") == "fail" or (
+                        o.get("result") == "pass" and isinstance(r, dict) and isinstance(r.get("failures"), dict)
+                    )) and not (t == "cards" and n in marked and is_unknown(raw)):
+                        out.append(raw)
+        return out
 
 
 def say(text):
@@ -454,9 +576,14 @@ def _parse_asks(argv):
             if len(cur) < 2:
                 fail("-o names no file")
             out, cur = mine(cur[1]), cur[2:]
+        marks = []
+        if cur[:1] == ["failedtests"] and len(cur) == 2 and cur[1].startswith("--unknown="):
+            marks = [cur.pop().split("=", 1)[1]]
+            if not all(m.isascii() and m.isdigit() for m in marks[0].split(",")):
+                fail(f"not line numbers: {marks[0]}")
         if not cur or cur[0] not in QUESTIONS or len(cur) - 1 != QUESTIONS[cur[0]]:
             fail(f"not a question: {' '.join(cur)}")
-        asks.append((out, cur[0], cur[1:]))
+        asks.append((out, cur[0], cur[1:] + marks))
         cur = []
     return asks
 
@@ -464,13 +591,17 @@ def _parse_asks(argv):
 def _needed_tables(asks):
     need = set()
     picks = set()
-    by_q = {"pushes": {"cards", "retried"}, "samples": {"samples"},
+    by_q = {"pushes": {"cards", "retried"}, "failedtests": {"cards", "retried"}, "samples": {"samples"},
             "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}
     for _, q, a in asks:
         if q in ("pickhist", "hascard", "pickcard"):
             if a[0] not in pickhist.SOURCES:
                 fail(f"no pick history source {a[0]}")
             picks.add(a[0])
+            continue
+        if q in ("splitparts", "landedrefs"):
+            need |= {"cards", "retried"}
+            picks.add("ended")
             continue
         need |= set(a[:1]) if q in ("lines", "since", "issue", "tail") else by_q.get(q, {"cards"})
     return sorted(t for t in need if t in TABLES), sorted(picks)

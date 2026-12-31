@@ -3,7 +3,7 @@
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cases, deliver, full, saved, settle, STORE } from './dashboard-view.helpers.mjs';
+import { advance, cases, deliver, full, saved, settle, STORE } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -841,6 +841,56 @@ test('Remote access: Cancel on pairSetupCard clears stale pairing feedback', asy
   assert.equal(w.ACT_FEEDBACK.isActive('account:remote:pair-create'), false, 'Cancel clears pair-create feedback');
   const stale = Array.from($(w, '#toast-stack').querySelectorAll('.toast.bad')).find((el) => /user name/.test(el.textContent));
   assert.equal(stale, undefined, 'Cancel does not leave an error toast for the cancelled form');
+  w.close();
+});
+
+// Bug it catches (#4645 F2): promoting bob reused focus key account:users:bob:role with keepDom: true, so OK_MS
+// clearState and keepDom onDraw overwrote the new Make member button label back to Make admin.
+test('Account users: role change keeps Make member label after OK_MS expires', async () => {
+  const w = v2({ query: '?tab=overview' }), base = w.fetch;
+  const me = { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', mfa: false, devices: [] };
+  let bobRole = 'member';
+  const rolePosts = [];
+  w.fetch = (url, opt) => {
+    const method = (opt && opt.method) || 'GET';
+    if (url === 'me' && method === 'GET') return resJson(200, me);
+    if (url === 'users' && method === 'GET') {
+      return resJson(200, {
+        me: 'admin',
+        noLoginHere: true,
+        users: [
+          { user: 'admin', role: 'admin', password: true, mfa: false, devices: [] },
+          { user: 'bob', role: bobRole, password: true, mfa: false, devices: [] },
+        ],
+      });
+    }
+    if (url === 'users' && method === 'POST') {
+      const body = JSON.parse(opt.body);
+      if (body.action === 'role' && body.user === 'bob') {
+        rolePosts.push(body.role);
+        bobRole = body.role;
+        return resJson(200, {});
+      }
+    }
+    return base(url, opt);
+  };
+  w.CT_ACCOUNT.open(null, 'users');
+  await flush();
+  const roleBtn = () => $(w, '[data-user="bob"] [data-focus^="account:users:bob:role"]');
+  assert.equal(roleBtn().textContent, 'Make admin');
+  roleBtn().click();
+  assert.deepEqual(rolePosts, [], 'first click arms confirmation');
+  roleBtn().click();
+  await flush();
+  assert.deepEqual(rolePosts, ['admin']);
+  assert.equal(roleBtn().textContent, 'Make member', 'promoted Admin user shows Make member right after reload');
+  advance(w, 2500);
+  await flush();
+  assert.equal(roleBtn().textContent, 'Make member', 'OK_MS expiry must not restore pre-change Make admin label');
+  roleBtn().click();
+  roleBtn().click();
+  await flush();
+  assert.deepEqual(rolePosts, ['admin', 'member'], 'clicking Make member demotes bob to member');
   w.close();
 });
 

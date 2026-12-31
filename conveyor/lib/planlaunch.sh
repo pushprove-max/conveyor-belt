@@ -75,8 +75,9 @@ planresumemode() {
 # [<cli> <model> <effort>] (args 5 to 7, step, draft or resume): the run is on that seat, checked as above, and the record
 # keeps it for the plan's later runs; a refused run keeps the plan's seat. Bug: the Board's /model on an open plan
 # could not move its next turn off the plan's first seat.
+# A plan of state seeded (planseed()) has no message and no run: its first step or draft is run 1, of kind start.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why='' dm lt
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why='' dm lt decs bad
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
   # A run whose runner ended before it did (killed alone): refused while its CLI lives, else ended failed, its spend
@@ -109,8 +110,13 @@ plango() {
     answer=$(planlastanswer "$id") ||
       { plandie "Cannot read the saved draft answer in messages.jsonl for plan $id." 1; return; }
   elif [ "$mk" = draft ]; then
-    s=$(plandecticked "$id") || return 1
-    [ "$s" = true ] || { plandie "each decision needs a choice first: plan $id has no decision, or one with no choice (plan pick); nothing started"; return; }
+    decs=$(plandecisions "$id") && s=$(plandecticked "$id" "$decs") || return 1
+    if [ "$s" != true ]; then
+      bad=$(jq -r "$PLANDECOWN"'owndecs | map(select(.[0] == null) | .[1]) | join(", ")' <<<"$decs") || return 1
+      [ -z "$bad" ] || { plandie "each decision needs a choice first: plan $id has a decision that cannot be read: $bad. Save each one again (plan artifact $id decision <name> <file>); nothing started"; return; }
+      plandie "each decision needs a choice first: plan $id has no decision and no spec, or a decision with no choice (plan pick); nothing started"
+      return
+    fi
     # Each draft turn, a resume too, needs the rules of form (plandraftmsg()); a resume after a failed check sends them.
     dm=$(plandraftmsg) || return
     [[ -n $msg || $last != assistant ]] || msg=$dm
@@ -137,6 +143,8 @@ plango() {
   left=$(jq -n --argjson s "$s" --argjson c "$cap" '$c - $s') || return 1
   jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
   [ -z "${5:-}" ] || { cli=$5 model=$6 effort=$7; }
+  # jqget() reads a missing key as null: a plan seeded with no seat has none until its first turn gives one.
+  [ "$cli" != null ] || { plandie "plan $id has no CLI, model and effort yet: give --cli, --model and --effort to plan step or plan draft (or to plan resume, when a message waits); nothing started"; return; }
   [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
   # Give a failed check's reason in the next draft's user line or the short resend prompt.
   [[ $mk != draft && $mk != resend ]] || why=$(jq -r --argjson n "$n" --arg filing "$PLANFILINGFAIL" '(.reason // "") as $w
@@ -152,6 +160,7 @@ plango() {
     [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
     planline "$((n + 1))" user "$why$msg" "{\"mode\":\"$mk\"}" >> "$d/messages.jsonl" || return 1
   else
+    [ -n "$last" ] || { plandie "plan $id has no turn yet: send the first message (plan step $id <message file>) or start its draft (plan draft $id); nothing started"; return; }
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
     # A resumed draft turn whose last message does not end with the rules of form as they are now (one stored before
     # an upgrade, or before the file changed) is sent them again. Bug: a draft stopped before the upgrade resumed with

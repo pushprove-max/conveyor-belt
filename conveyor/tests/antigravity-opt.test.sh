@@ -343,6 +343,63 @@ t_agyactbadparam() {
 t_agyactbadinfo() {
   agywatchact '{"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"run_command","tool_info":"bad","args":{"CommandLine":"npm test"}}}' '[1,"run_command: npm test"]'
 }
+# watch() in the engine's shell, for the cases of its first looks. watched() runs it on a silent child, with <output
+# file> as the case wrote it; sleep() is its wait between looks, which notes the seconds, keeps the first record as
+# $w.first and ends the child at the wait numbered $looks, so no case waits.
+# shellcheck disable=SC2016 # expanded in fx_in's shell
+WATCHFX='w=$CARDS/c7 looks=2 LIVE=0 STUCK=60 SESSION_STUCK=600; mkdir -p "$w"
+  sleep() { [ -e "$w.first" ] || cp "$w.live" "$w.first"; echo "$1" >> "$w.slept"; [ "$(wc -l < "$w.slept")" -lt "$looks" ] || kill "$kid"; } 2> /dev/null
+  watched() { rm -f "$w.first" "$w.slept"; tail -f /dev/null > /dev/null & kid=$!; watch "$kid" "$w.out" "$w.live" "$@"; }
+'
+# Bugs: a CLI that has begun leaves the live record with no action (Claude, Codex and OpenCode, a review too, and agy);
+# or its start event takes the place of the tool that runs or of the action the step pinned; or another event of the
+# same type counts as a start.
+t_watchthinks() {
+  setup '[]'
+  fx_in "$WATCHFX"'
+    says() { # <action> <step> <model> <program> <pinned action> <event>...
+      local want=$1 step=$2 model=$3 cli=$4; rm -f "$w.live.act"; [ -z "$5" ] || echo "$5" > "$w.live.act"; shift 5
+      printf "%s\n" "$@" > "$w.out"; watched "$step" "$model" "$cli"
+      jq -e --arg w "$want" "(.action // \"none\") == \$w and (\$w != \"thinking\" or (.actionAt | fromdate) > 0)" <<<"$WATCHED" > /dev/null \
+        || echo "BAD: want $want on $step $model $cli after $*: $WATCHED"
+    }
+    for s in build review; do
+      says thinking $s claude-m "" "" "{\"type\":\"system\",\"subtype\":\"init\"}"
+      says thinking $s opencode:p/m "" "" "{\"type\":\"step_start\"}"
+      says thinking $s gem-1 antigravity "" "{\"event\":\"init\",\"init\":{}}"
+    done
+    for e in thread.started turn.started; do
+      says thinking build cx-1 codex "" "{\"type\":\"$e\"}"
+      says thinking review cx-1 "" "" "{\"type\":\"$e\"}"
+    done
+    u="{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"user_input\",\"state\":"
+    says thinking build gem-1 antigravity "" "$u\"DONE\"}}"
+    says none build gem-1 antigravity "" "$u\"RUNNING\"}}"
+    says none build claude-m "" "" "{\"type\":\"system\",\"subtype\":\"status\"}"
+    says "command: ls" build cx-1 codex "" "{\"type\":\"item.started\",\"item\":{\"type\":\"command_execution\",\"command\":\"ls\"}}" "{\"type\":\"turn.started\"}"
+    says writing build opencode:p/m "" "" "{\"type\":\"text\"}" "{\"type\":\"step_start\"}"
+    says "the judge reads" build cx-1 codex "the judge reads" "{\"type\":\"turn.started\"}"
+    echo ended'
+  [ "$RC" = 0 ] && ! grep -q '^BAD: ' "$T/$CASE/run.out" && grep -qx ended "$T/$CASE/run.out" || fail "watch() of start events (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Bugs: the first looks are LIVE apart, so a step that begins is seen late; a LIVE under 1 s is made longer; a step that
+# ends in a first look loses its exit; the first record of a test step names no total, or one that is no number.
+t_watchfirst() {
+  setup '[]'
+  fx_in "$WATCHFX"'
+    : > "$w.out"
+    for LIVE in 3 0.7; do looks=5; watched build; echo "$? $(head -n 5 "$w.slept" | paste -sd " ")"; done
+    ( exit 7 ) & watch $! "$w.out" "$w.live" build; echo "exit $?"
+    looks=1
+    for l in "{\"files\":3}" "{\"files\":\"3\"}" "[3]" ""; do printf "%s" "$l" > "$w.testlist"; watched test; jq -c .files "$w.first"; done'
+  [ "$(cat "$T/$CASE/run.out")" = '143 0.2 0.5 1.0 3 3
+143 0.2 0.5 0.7 0.7 0.7
+exit 7
+{"run":0,"of":3}
+{"run":0,"of":null}
+{"run":0,"of":null}
+{"run":0,"of":null}' ] || fail "watch()'s first waits, exits and test totals: $(cat "$T/$CASE/run.out")"
+}
 # Bug: watch() never ended an agy session for no progress (it was left out of the STUCK check), so an agy build that
 # stalled on a tool call held its slot until buildTimeout. It is ended at STUCK, <worktree>.stalled says since when
 # (session1() runs the step once more on it), and its live record names the tool that hangs, with its command, and

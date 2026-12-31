@@ -286,6 +286,28 @@ Set up the first project on a machine with `conveyor setup` so the host file and
 Board admin can add existing projects or create new ones on the Board with **Add project**
 ([Add a project](board.md#add-a-project)), or from a shell with `conveyor.sh project add` and
 `conveyor.sh project create` ([Commands](commands.md)).
+When the machine's service or the Board runs an older Conveyor commit than the new project's target commit, `project add`
+and `project create` check compatibility before changing the project. A compatible older machine service can start the
+new project's loop on the target commit, so setup continues without restarting the service. If the target version is not
+installed on the machine yet, setup installs it and keeps the running service and Board as they are. An older Board also
+passes when it can read the project's records.
+
+You must update by hand in these cases:
+
+- The running service cannot start a loop on another commit, or cannot read the project's pack. For example, the project
+  uses an issue tracker that the service's commit does not know.
+- The service runs from a checkout that does not have the target commit in its history. Stop it before you update.
+- The running Board cannot read the project's records.
+
+Setup then stops with one reason. The reason tells you to run `conveyor.sh install-service` or `conveyor.sh board` in the
+checkout of a project that the machine already serves. For an installed service or Board, you can also use **Update
+Conveyor** on the Board. If the folder of the target version was changed after its installation, the reason names the
+folder. Move it away and try again: setup installs the version again.
+
+`project add`, `project create` and `project retry` run on the machine's default version when you start them from an older
+installed version, as a Board that was not updated yet does. A Board on a version from before this rule still makes its
+own older check. Update that Board once.
+
 On an interactive terminal, bare `conveyor setup` prompts for each unanswered value without making model calls. Sign
 in to GitHub or an AI CLI with `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. To run only the
 Board with no AI CLI signed in, pass `--board-only`. To start and open the Board, run `conveyor board --open`. It

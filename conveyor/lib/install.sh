@@ -406,7 +406,7 @@ taken() { # [force: 1] [wait: 1]
   # look, which checks the running Board even when the engine is already current.
   # boardrenew reports its own failure. It does not change the outcome of the take.
   local BOARD_WAIT='' notice_key=''
-  if [ "$wait" != merged ] && [ -z "$held" ]; then
+  if [ "$wait" != merged ] && [ -z "$held" ] && [ -z "${CONVEYOR_SETUP_NO_RENEW:-}" ]; then
     # Only the loop (run's local serve) shows its output there. A hook logs its own take.
     notice_key=boardWait
     [ -z "${serve:-}" ] || notice_key=loopBoardWait
@@ -852,6 +852,11 @@ boardloops() {
     c = substr(a, i + length(v)); b = substr(a, 1, i - 1)
     if (b ~ /(^|\/)bash( .*)? $/ && c ~ /^[0-9a-f]{40}\/\.claude\/scripts\/dashboard\.sh --loop$/) print $1 "\t" substr(c, 1, 40) }'
 }
+# <conveyor.sh>: true when that script has the machine's Conveyor (its machine command, and room() under it). A pin older
+# than that would start cards past the machine's cap, pause and room: no loop restarts on it, and install-service
+# refuses it. The command is its line of the command table (`cmd machine `), or in a commit from before the table, its
+# arm of the dispatch case (`  machine) `).
+machined() { grep -qE '^(cmd machine |  machine\) )' "$1" 2>/dev/null; }
 # Whether Conveyor commit <commit> is older than <the project's>: another commit, and not a newer one (the project's
 # commit is in its history: another project's newer install), as either install's history says.
 olderthan() { # <commit> <the project's>

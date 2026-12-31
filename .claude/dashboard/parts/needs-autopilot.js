@@ -69,7 +69,6 @@
     remove.setAttribute('aria-label', 'Remove ' + term);
     remove.append(ctx.text.fill(ctx.h('span'), term, null, new Set(), 'why'), '×');
     remove.onclick = () => save('remove', term, remove, fbKey);
-    af()?.apply(remove, fbKey);
     return remove;
   }
   function keywords(ctx, repo, reserved, rules, draft) {
@@ -95,7 +94,11 @@
     function draw() {
       chips.replaceChildren();
       if (!terms.length) chips.append(h('span', 'row-meta', 'No keywords yet. Add a topic below.'));
-      for (const term of terms) chips.append(keywordChip(ctx, repo, term, save));
+      for (const term of terms) {
+        const chip = keywordChip(ctx, repo, term, save);
+        chips.append(chip);
+        af()?.apply(chip, chip.dataset.focus);
+      }
       add.disabled = input.disabled = !repo;
       af()?.apply(add, addKey);
     }

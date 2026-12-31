@@ -4,8 +4,8 @@
 // or named as not asked (#1789). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, deliver, next, full, settle, act, cases, startFrom, cssRule } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { clone, deliver, next, full, settle, act, cases, startFrom, cssRule, advance } from './dashboard-view.helpers.mjs';
+import { v2, shown, two, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -24,9 +24,9 @@ const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.p
 function snap(onboarded) {
   const d = full();
   d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded };
-  const lim = (n) => ({ n, from: 'default' });
+  const lim = (n) => ({ n, from: 'default', default: n });
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', standing: ['asked-fix'], pushCheck: true,
-    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'],
+    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000), partFiles: lim(10) }, accounts: ['second'],
     packReviews: { max: 3, min: 1, minorStop: true } });
   return d;
 }
@@ -123,10 +123,12 @@ async function walk(w) {
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules panel later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
 // the Rules panel draws but Reserved cores (the machine's), Outside issues and Why the last 50 cards stopped reviewing
-// (rows that set nothing), the five Self-heals rows and Release notes (set on the Rules tab after setup), in at most 7
+// (rows that set nothing), the five Self-heals rows, Release notes and the five account-policy rows (account,
+// review-account, codex-account, codex-guard, claude-guard-pool, set on the Rules tab after setup), in at most 7
 // steps; Finish records each rule asked.
-test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops and the five Self-heals rows', async () => {
-  const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes'];
+test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops, the five Self-heals rows, relnotes and the five account-policy rows', async () => {
+  const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes',
+    'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool'];
   const w = rulesPage();
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
@@ -257,14 +259,52 @@ test('Rules steppers send the typed value and the correct increment, and reject 
   assert.deepEqual(await args(() => type('batchsize', '12')), [['rules', 'batchsize=12']]);
 });
 
+// Bug it catches: split.partFiles (the files per slice) had no row, so it could only be set by hand in the pack; or its
+// row said, as the four others do, that an issue goes to the Judge at this number.
+test('Rules: Files per slice shows the limit in force, and a change, Use default and Undo each send split-limits', async () => {
+  const d = snap(null), w = rulesPage({ query: '?tab=rules&group=queue' });
+  deliver(w, d);
+  const row = () => shown(w, 'rules').querySelector('[data-rule="split-partfiles"]');
+  const field = () => act(row(), 'number-split-partFiles');
+  const args = async (fn) => (await sent(w, fn)).map((p) => [p.action, ...p.args]);
+  assert.equal(field().value, '10');
+  assert.match(row().textContent, /Split large issues: Files per slice/);
+  assert.match(row().textContent, /the Judge is told to keep each slice to this many files, tests included and documentation \(\*\.md\) left out/);
+  assert.doesNotMatch(row().textContent, /goes to the Judge/);
+  assert.deepEqual(await args(() => {
+    field().value = '4';
+    field().dispatchEvent(new w.Event('input'));
+    field().dispatchEvent(new w.Event('change'));
+  }), [['split-limits', 'partFiles=4']]);
+  assert.match(row().textContent, /set in the project files/);
+  assert.deepEqual(await args(() => act(row(), 'split-partFiles-default').click()), [['split-limits', 'partFiles=default']]);
+  assert.equal(field().value, '10', 'Use default shows the schema default again, not a blank field');
+  const undo = await sent(w, () => shown(w, 'rules').querySelector('.rules-last [data-act="undo"]').click());
+  assert.deepEqual(undo.map((p) => [p.action, p.args, p.undoes]),
+    [['split-limits', ['partFiles=4'], [['split-limits', ['partFiles=default']]]]]);
+});
+
+// Bug it catches: a snapshot of an older engine, which refuses partFiles, showed an empty Files per slice row.
+test('Rules: a snapshot with no partFiles shows the four other split limits only', () => {
+  const d = snap(null), w = rulesPage({ query: '?tab=rules&group=queue' });
+  const limits = () => drawnRows(w).map((r) => r.dataset.rule).filter((k) => k.startsWith('split-'));
+  const four = ['split-donewhen', 'split-files', 'split-areas', 'split-chars'];
+  deliver(w, d);
+  assert.deepEqual(limits(), [...four, 'split-partfiles']);
+  const older = clone(d);
+  delete older.panels.rules.data.packSplit.partFiles;
+  next(w, older);
+  assert.deepEqual(limits(), four);
+});
+
 test('v2 Setup: issue limits stay under Split large issues and an old grown setting adds no row', async () => {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   Object.assign(d.panels.rules.data.control.rules, { split: 'off', grown: 'on' });
   const w = rulesPage();
   deliver(w, d);
   const rows = drawnRows(w).map((r) => r.dataset.rule);
-  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('split') + 5),
-    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']);
+  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('split') + 6),
+    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'split-partfiles']);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   toStep(w, 'Queue & intake');
   assert.ok(!rows.includes('grown'));
@@ -479,7 +519,8 @@ test('v2 Setup: Next on Belt & lanes stays when the host refuses a cap that cuts
   assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], 'onboard-next with cap 8 and eight open lanes shown sends cap off keep');
   assert.match(step(w), /Belt & lanes/, 'onboard-next refused by the host stays on Belt & lanes');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next refused by the host does not set Lanes');
-  assert.match(box(w).querySelector('.rules-note').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
+  assert.match(box(w).querySelector('[data-act="onboard-next"] + .af-why[role="alert"]').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
+  assert.equal(box(w).querySelector('.rules-note').textContent, '', 'onboard-next refusal is not duplicated in .rules-note');
 });
 
 // Bugs: Keep as shown on a row with a change not saved (an ssh box for the Release suite, a model added in Pick
@@ -669,80 +710,415 @@ test('v2 Setup: Quiet hours as the one new rule at Off with an empty field saves
   assert.equal(w.document.getElementById('onboard-line').hidden, true, 'New rules line hides after quiet is confirmed');
 });
 
-// Bug it catches (#4613): Release suite runs on had no GitHub Actions option, child rows, workflow dialog, or
-// two-click Merge #n button for the workflow pull request.
-test('Rules: GitHub Actions shows child rows, workflow states, dialog, and two-click Merge #n', async () => {
+function actionsFixture(overrides = {}, admin = true) {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 12 };
   const w = rulesPage();
-  w.DASH_APP.update = { isAdmin: () => true };
+  w.DASH_APP.update = { isAdmin: () => admin };
   let checkJson = {
     kind: 'actions', name: 'GitHub Actions (12 machines)', ok: false, machines: 12,
-    needs: [{ need: 'Actions enabled', ok: true, detail: 'enabled' }, { need: 'GitHub login', ok: true, detail: 'ok' }, { need: 'Workflow file', ok: false, detail: 'missing' }],
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: false, detail: 'missing on main (run conveyor.sh suite-machine workflow add)' },
+    ],
     workflow: { state: 'missing', pr: null, url: null, blob: null },
     probe: { state: 'not_run', runId: null, url: null },
+    ...overrides,
   };
-  const setReply = (text, ok = true) => { w.reply = { ok, status: ok ? 200 : 400, text: () => Promise.resolve(text) }; };
-  const origPost = w.fetch;
   const seenPosts = [];
+  const handlers = {
+    check: () => ({ ok: true, status: 200, text: JSON.stringify(checkJson) }),
+    show: () => ({ ok: true, status: 200, text: 'name: Conveyor release suite\n' }),
+    add: () => ({ ok: true, status: 200, text: 'conveyor: suite-machine workflow: pull request #418: https://github.com/example/app/pull/418' }),
+    merge: () => ({ ok: true, status: 200, text: 'merged #418' }),
+  };
+  const origPost = w.fetch;
   w.fetch = (url, init) => {
     const body = init && init.body ? JSON.parse(init.body) : {};
     if (body.action) seenPosts.push(body);
-    if (body.action === 'suite-machine-check') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve(JSON.stringify(checkJson)) });
-    if (body.action === 'suite-workflow-show') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve('name: Conveyor release suite\n') });
-    if (body.action === 'suite-workflow-add') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve('pull request #418') });
-    if (body.action === 'suite-workflow-merge') return Promise.resolve({ ok: true, status: 200, headers: new w.Headers(), text: () => Promise.resolve('merged #418') });
+    const reply = (res) => Promise.resolve({ ok: res.ok, status: res.status, headers: new w.Headers(), text: () => Promise.resolve(res.text) });
+    if (body.action === 'suite-machine-check') return reply(handlers.check(body));
+    if (body.action === 'suite-workflow-show') return reply(handlers.show(body));
+    if (body.action === 'suite-workflow-add') return reply(handlers.add(body));
+    if (body.action === 'suite-workflow-merge') return reply(handlers.merge(body));
     return origPost(url, init);
   };
-  deliver(w, d);
-  await new Promise((r) => setTimeout(r, 20));
-  const panel = w.document.getElementById('panel-rules');
-  assert.ok(panel.querySelector('[data-rule="suite-machines"]'), 'GitHub machines at once row rendered');
+  return {
+    w, d, seenPosts, handlers,
+    setCheck: (next) => { checkJson = { ...checkJson, ...next }; },
+    panel: () => w.document.getElementById('panel-rules'),
+  };
+}
+
+async function flushSetup() {
+  for (let i = 0; i < 8; i += 1) await settle();
+}
+
+const READY_CHECK = {
+  ok: true,
+  needs: [
+    { need: 'Actions enabled', ok: true, detail: 'enabled' },
+    { need: 'GitHub login', ok: true, detail: 'ok' },
+    { need: 'Workflow file', ok: true, detail: 'on main' },
+    { need: 'Probe job', ok: true, detail: 'passed' },
+  ],
+  workflow: { state: 'on_default', pr: null, url: null, blob: 'abc' },
+  probe: { state: 'passed', runId: 'p1', url: 'https://github.com/example/app/actions/runs/555' },
+};
+
+// Bug it catches (#4702): setting up GitHub Actions took separate Add, two-click Merge #n, and Check now steps,
+// instead of one Set it up confirmation that chains add -> merge -> full check automatically.
+test('Rules: Set up GitHub Actions chains add, merge with returned PR, and full check; Cancel sends nothing', async () => {
+  const fx = actionsFixture();
+  fx.handlers.check = (body) => {
+    if (!body.args || !body.args.includes('--no-create')) fx.setCheck(READY_CHECK);
+    return {
+      ok: true, status: 200,
+      text: JSON.stringify(body.args && body.args.includes('--no-create')
+        ? {
+          kind: 'actions', name: 'GitHub Actions (12 machines)', ok: false, machines: 12,
+          needs: [
+            { need: 'Actions enabled', ok: true, detail: 'enabled' },
+            { need: 'GitHub login', ok: true, detail: 'ok' },
+            { need: 'Workflow file', ok: false, detail: 'missing on main' },
+          ],
+          workflow: { state: 'missing', pr: null, url: null, blob: null },
+          probe: { state: 'not_run', runId: null, url: null },
+        }
+        : { kind: 'actions', name: 'GitHub Actions (12 machines)', machines: 12, ...READY_CHECK }),
+    };
+  };
+  deliver(fx.w, fx.d);
+  await settle(); await settle();
+  const panel = fx.panel();
+  const rows = Array.from(panel.querySelectorAll('.rules-row[data-parent="suite"]'), (r) => r.dataset.rule);
+  assert.equal(rows[0], 'suite-setup', 'Set up GitHub Actions is first row below the menu');
+  assert.equal(act(panel, 'suite-wf-add'), null, 'old Add the file button removed');
+  assert.equal(act(panel, 'suite-wf-merge'), null, 'old Merge #n button removed');
+  assert.match(panel.querySelector('[data-rule="suite-setup"]').textContent, /The release suite cannot run on GitHub yet\./);
   assert.match(panel.querySelector('[data-rule="suite-workflow"]').textContent, /Not in this project/);
   assert.match(panel.querySelector('[data-rule="suite-connection"]').textContent, /Actions on.*Login ready/);
 
-  // Open dialog, verify YAML, Cancel changes nothing
-  seenPosts.length = 0;
-  act(panel, 'suite-wf-add').click();
-  await new Promise((r) => setTimeout(r, 10));
-  const dlg = w.document.querySelector('dialog.rules-wf-modal');
-  assert.ok(dlg, 'Add the workflow file dialog opens');
+  // Cancel in dialog sends nothing.
+  fx.seenPosts.length = 0;
+  act(panel, 'suite-wf-setup').click();
+  await settle(); await settle();
+  const dlg = fx.w.document.querySelector('dialog.rules-wf-modal');
+  assert.ok(dlg, 'setup dialog opens');
+  assert.match(dlg.textContent, /This adds the file to your repository through a pull request, merges that pull request, and runs one short test job\./);
   assert.match(dlg.textContent, /name: Conveyor release suite/);
-  assert.equal(seenPosts.filter((p) => p.action === 'suite-workflow-add').length, 0);
+  assert.equal(act(dlg, 'suite-wf-confirm').textContent, 'Set it up');
   act(dlg, 'suite-wf-cancel').click();
-  assert.equal(w.document.querySelector('dialog.rules-wf-modal'), null, 'Cancel closes dialog');
+  assert.equal(fx.w.document.querySelector('dialog.rules-wf-modal'), null, 'Cancel closes dialog');
+  assert.deepEqual(fx.seenPosts.map((p) => p.action), ['suite-workflow-show'], 'Cancel sends only the read-only preview, no write request');
 
-  // Switch to in_pr state and verify two-click Merge #418
-  checkJson = {
-    ...checkJson,
+  // One press + one confirm chains add -> merge(418) -> full check with no other click.
+  fx.seenPosts.length = 0;
+  act(panel, 'suite-wf-setup').click();
+  await settle(); await settle();
+  const dlg2 = fx.w.document.querySelector('dialog.rules-wf-modal');
+  act(dlg2, 'suite-wf-confirm').click();
+  await flushSetup();
+  assert.deepEqual(
+    fx.seenPosts.filter((p) => p.action !== 'suite-workflow-show').map((p) => [p.action, p.args]),
+    [['suite-workflow-add', []], ['suite-workflow-merge', ['418']], ['suite-machine-check', []]],
+    'confirm chains add, merge with returned PR, and full check in order',
+  );
+  const setupText = fx.panel().querySelector('[data-rule="suite-setup"]').textContent;
+  assert.match(setupText, /Workflow file added/);
+  assert.match(setupText, /Merged into main/);
+  assert.match(setupText, /Test job passed/);
+  assert.match(setupText, /GitHub Actions is ready\. Release suites run there\./);
+});
+
+// Bug it catches (#4702): when merge is refused (or blocked by repository rules), setup must not run check,
+// must show the reason (and Open pull request for rule blocks), and Try again must retry only merge.
+test('Rules: Set up GitHub Actions stops on merge refusal and retries merge only', async () => {
+  const fx = actionsFixture();
+  fx.handlers.merge = () => ({ ok: false, status: 400, text: 'base branch policy prohibits the merge' });
+  deliver(fx.w, fx.d);
+  await settle(); await settle();
+  fx.seenPosts.length = 0;
+  act(fx.panel(), 'suite-wf-setup').click();
+  await settle(); await settle();
+  fx.w.document.querySelector('[data-act="suite-wf-confirm"]').click();
+  await flushSetup();
+  assert.deepEqual(
+    fx.seenPosts.filter((p) => p.action !== 'suite-workflow-show').map((p) => p.action),
+    ['suite-workflow-add', 'suite-workflow-merge'],
+    'no check runs when merge is refused',
+  );
+  const sRow = fx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.match(sRow.textContent, /The repository's rules did not let Conveyor merge/);
+  assert.match(sRow.textContent, /base branch policy prohibits the merge/);
+  assert.equal(sRow.querySelector('a').textContent, 'Open pull request');
+  assert.equal(sRow.querySelector('a').href, 'https://github.com/example/app/pull/418');
+  assert.equal(act(sRow, 'suite-wf-setup').textContent, 'Try again');
+
+  // Try again sends merge only and does not reopen add.
+  fx.seenPosts.length = 0;
+  fx.handlers.merge = () => ({ ok: true, status: 200, text: 'merged #418' });
+  fx.setCheck(READY_CHECK);
+  act(sRow, 'suite-wf-setup').click();
+  await flushSetup();
+  assert.deepEqual(
+    fx.seenPosts.map((p) => [p.action, p.args]),
+    [['suite-workflow-merge', ['418']], ['suite-machine-check', []]],
+    'Try again retries merge only and then runs check',
+  );
+});
+
+// Bug it catches (#4702): an open workflow PR at first draw must offer Continue setup starting at merge and link a failed job.
+test('Rules: Set up GitHub Actions resumes open workflow PR with Continue setup and links failed job', async () => {
+  const prFx = actionsFixture({
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: false, detail: 'in pull request #418' },
+    ],
     workflow: { state: 'in_pr', pr: 418, url: 'https://github.com/example/app/pull/418', blob: null },
-  };
-  setReply(JSON.stringify(checkJson));
-  act(panel, 'suite-check').click();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.match(panel.querySelector('[data-rule="suite-workflow"]').textContent, /In pull request #418/);
-  seenPosts.length = 0;
-  act(panel, 'suite-wf-merge').click();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(seenPosts.filter((p) => p.action === 'suite-workflow-merge').length, 0, 'first click only arms Merge #418');
-  const armedBtn = act(panel, 'suite-wf-merge');
-  assert.ok(armedBtn.hasAttribute('data-armed'), 'armed Merge #418 sets data-armed so auto-reload waits');
-  assert.equal(armedBtn.getAttribute('data-guard'), 'spend', 'armed Merge #418 uses guarded()');
-  assert.equal(armedBtn.getAttribute('aria-pressed'), 'true');
-  assert.equal(armedBtn.getAttribute('aria-label'), 'Click again to merge #418');
-  armedBtn.click();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(seenPosts.filter((p) => p.action === 'suite-workflow-merge').map((p) => p.args), [['418']], 'second click posts merge #418');
-
-  // Verify on_default + failed probe link
-  checkJson = {
-    ...checkJson,
+  });
+  deliver(prFx.w, prFx.d);
+  await settle(); await settle();
+  const prRow = prFx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.equal(act(prRow, 'suite-wf-setup').textContent, 'Continue setup');
+  prFx.seenPosts.length = 0;
+  prFx.setCheck({
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: true, detail: 'on main' },
+      { need: 'Probe job', ok: false, detail: 'failed (failure)' },
+    ],
     workflow: { state: 'on_default', pr: null, url: null, blob: 'abc' },
     probe: { state: 'failed', runId: 'p1', url: 'https://github.com/example/app/actions/runs/555' },
+  });
+  act(prRow, 'suite-wf-setup').click();
+  await flushSetup();
+  assert.deepEqual(
+    prFx.seenPosts.map((p) => [p.action, p.args]),
+    [['suite-workflow-merge', ['418']], ['suite-machine-check', []]],
+    'Continue setup starts directly at merge',
+  );
+  assert.match(prFx.panel().querySelector('[data-rule="suite-setup"]').textContent, /Test job failed/);
+  assert.equal(prFx.panel().querySelector('[data-rule="suite-setup"] a').textContent, 'Open job');
+  assert.equal(prFx.panel().querySelector('[data-rule="suite-setup"] a').href, 'https://github.com/example/app/actions/runs/555');
+  assert.match(prFx.panel().querySelector('[data-rule="suite-workflow"]').textContent, /On main/);
+  assert.equal(prFx.panel().querySelector('[data-rule="suite-connection"] a').href, 'https://github.com/example/app/actions/runs/555');
+});
+
+// Bug it catches (#4702): outdated workflow file must show the update copy and Update it confirm label.
+test('Rules: Set up GitHub Actions shows Update it copy and confirm label for outdated workflow', async () => {
+  const outFx = actionsFixture({
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: false, detail: 'older than the template on main' },
+    ],
+    workflow: { state: 'outdated', pr: null, url: null, blob: 'old' },
+  });
+  deliver(outFx.w, outFx.d);
+  await settle(); await settle();
+  const outRow = outFx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.match(outRow.textContent, /The workflow file is older than Conveyor's\./);
+  assert.equal(act(outRow, 'suite-wf-setup').textContent, 'Update it');
+  act(outRow, 'suite-wf-setup').click();
+  await settle(); await settle();
+  assert.equal(act(outFx.w.document.querySelector('dialog.rules-wf-modal'), 'suite-wf-confirm').textContent, 'Update it');
+  act(outFx.w.document.querySelector('dialog.rules-wf-modal'), 'suite-wf-cancel').click();
+});
+
+// Bug it catches (#4702): missing GitHub Actions or login scopes must replace the setup button with which one is missing.
+test('Rules: Set up GitHub Actions replaces setup button when Actions is off or login lacks scope', async () => {
+  const fx = actionsFixture({
+    needs: [
+      { need: 'Actions enabled', ok: false, detail: 'disabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: false, detail: 'missing on main' },
+    ],
+  });
+  deliver(fx.w, fx.d);
+  await settle(); await settle();
+  const offRow = fx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.equal(act(offRow, 'suite-wf-setup'), null, 'button hidden when Actions is off');
+  assert.match(offRow.textContent, /GitHub Actions is off/);
+
+  fx.setCheck({
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: false, detail: 'token is missing scope(s): workflow' },
+      { need: 'Workflow file', ok: false, detail: 'missing on main' },
+    ],
+  });
+  act(fx.panel(), 'suite-check').click();
+  await settle(); await settle();
+  const logRow = fx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.equal(act(logRow, 'suite-wf-setup'), null, 'button hidden when login is missing scope');
+  assert.match(logRow.textContent, /GitHub login cannot complete these steps/);
+  assert.match(logRow.textContent, /workflow/);
+});
+
+// Bug it catches (#4702): a non-admin must see the Set up GitHub Actions row with its button disabled.
+test('Rules: Set up GitHub Actions shows disabled button for non-admin', async () => {
+  const memFx = actionsFixture({}, false);
+  deliver(memFx.w, memFx.d);
+  await settle(); await settle();
+  const memRow = memFx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.ok(memRow, 'non-admin still sees setup row');
+  assert.equal(act(memRow, 'suite-wf-setup').disabled, true, 'non-admin setup button is disabled');
+});
+
+// Bug it catches (#4702): when GitHub Actions is already ready at first load, the three original rows stay without the setup row.
+test('Rules: Set up GitHub Actions stays hidden when already ready', async () => {
+  const readyFx = actionsFixture(READY_CHECK);
+  deliver(readyFx.w, readyFx.d);
+  await settle(); await settle();
+  assert.equal(readyFx.panel().querySelector('[data-rule="suite-setup"]'), null, 'setup row hidden when already ready');
+  assert.ok(readyFx.panel().querySelector('[data-rule="suite-machines"]'));
+  assert.match(readyFx.panel().querySelector('[data-rule="suite-workflow"]').textContent, /On main/);
+  assert.match(readyFx.panel().querySelector('[data-rule="suite-connection"]').textContent, /Test job passed/);
+});
+
+// Bug it catches (#4702 E3): opening the page while the test job runs and refreshing to passed must keep the setup row showing Test job passed.
+test('Rules: Set up GitHub Actions follows running probe to Test job passed on the setup row', async () => {
+  const runFx = actionsFixture({
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: true, detail: 'on main' },
+      { need: 'Probe job', ok: false, detail: 'running' },
+    ],
+    workflow: { state: 'on_default', pr: null, url: null, blob: 'abc' },
+    probe: { state: 'running', runId: 'p2', url: 'https://github.com/example/app/actions/runs/556' },
+  });
+  deliver(runFx.w, runFx.d);
+  await settle(); await settle();
+  assert.match(runFx.panel().querySelector('[data-rule="suite-setup"]').textContent, /Test job running/);
+  runFx.setCheck({ ...READY_CHECK, probe: { state: 'passed', runId: 'p2', url: 'https://github.com/example/app/actions/runs/556' } });
+  act(runFx.panel(), 'suite-check').click();
+  await settle(); await settle();
+  const sRow = runFx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.ok(sRow, 'setup row stays visible after following running probe to passed');
+  assert.match(sRow.textContent, /Test job passed/);
+  assert.match(sRow.textContent, /GitHub Actions is ready\. Release suites run there\./);
+  assert.match(runFx.panel().querySelector('[data-rule="suite-connection"]').textContent, /Test job passed/);
+});
+
+// Bug it catches (#4702 E4): stale SETUPS state after a failed merge or completed setup must clear when a fresh check reports missing or outdated.
+test('Rules: Set up GitHub Actions clears stale setup state when a check finds missing or outdated workflow', async () => {
+  const fx = actionsFixture();
+  fx.handlers.merge = () => ({ ok: false, status: 400, text: 'merge conflict' });
+  deliver(fx.w, fx.d);
+  await settle(); await settle();
+  act(fx.panel(), 'suite-wf-setup').click();
+  await settle(); await settle();
+  fx.w.document.querySelector('[data-act="suite-wf-confirm"]').click();
+  await flushSetup();
+  assert.equal(act(fx.panel().querySelector('[data-rule="suite-setup"]'), 'suite-wf-setup').textContent, 'Try again');
+
+  // PR #418 closed externally -> fresh check reports missing -> clears stale added (#418) and Try again.
+  act(fx.panel(), 'suite-check').click();
+  await settle(); await settle();
+  const clearedRow = fx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.doesNotMatch(clearedRow.textContent, /Workflow file added/);
+  assert.equal(act(clearedRow, 'suite-wf-setup').textContent, 'Set it up');
+
+  // After setup completes, a later outdated check clears ok chips and shows the outdated prompt.
+  fx.handlers.merge = () => ({ ok: true, status: 200, text: 'merged #418' });
+  fx.setCheck(READY_CHECK);
+  act(clearedRow, 'suite-wf-setup').click();
+  await settle(); await settle();
+  fx.w.document.querySelector('[data-act="suite-wf-confirm"]').click();
+  await flushSetup();
+  assert.match(fx.panel().querySelector('[data-rule="suite-setup"]').textContent, /GitHub Actions is ready/);
+
+  // After ACT_FEEDBACK's brief ok state on Check now clears (virtual clock), a later outdated check clears ok chips and shows the outdated prompt.
+  advance(fx.w, 3000);
+  await settle();
+  fx.setCheck({
+    ok: false,
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: false, detail: 'older than the template on main' },
+    ],
+    workflow: { state: 'outdated', pr: null, url: null, blob: 'old' },
+    probe: { state: 'not_run', runId: null, url: null },
+  });
+  act(fx.panel(), 'suite-check').click();
+  await flushSetup();
+  const outRow = fx.panel().querySelector('[data-rule="suite-setup"]');
+  assert.match(outRow.textContent, /The workflow file is older than Conveyor's\./);
+  assert.doesNotMatch(outRow.textContent, /Workflow file added/);
+  assert.doesNotMatch(outRow.textContent, /Merged into main/);
+  assert.equal(act(outRow, 'suite-wf-setup').textContent, 'Update it');
+});
+
+// Bug it catches (#4702 E2): switching projects while add is in flight read S.d.repo instead of the starting repo,
+// leaving OUT stuck true forever or posting merge to the other project.
+test('Rules: Set up GitHub Actions keeps chaining on the repo that started setup after switching projects', async () => {
+  const d = two(), r = d.panels.rules.data;
+  r.control.suiteMachine = { kind: 'actions', machines: 12 };
+  r.repos = ['sample', 'widgetshop'];
+  r.others = { widgetshop: { ...JSON.parse(JSON.stringify(r)), repo: 'widgetshop', repos: undefined, others: undefined } };
+  const w = v2({ list: ['rules'], query: '?tab=rules&repo=sample' });
+  w.DASH_APP.update = { isAdmin: () => true };
+  let releaseAdd;
+  const seenPosts = [];
+  const origPost = w.fetch;
+  const missingCheck = {
+    kind: 'actions', name: 'GitHub Actions (12 machines)', ok: false, machines: 12,
+    needs: [
+      { need: 'Actions enabled', ok: true, detail: 'enabled' },
+      { need: 'GitHub login', ok: true, detail: 'ok' },
+      { need: 'Workflow file', ok: false, detail: 'missing on main' },
+    ],
+    workflow: { state: 'missing', pr: null, url: null, blob: null },
+    probe: { state: 'not_run', runId: null, url: null },
   };
-  act(panel, 'suite-check').click();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.match(panel.querySelector('[data-rule="suite-workflow"]').textContent, /On main/);
-  assert.match(panel.querySelector('[data-rule="suite-connection"]').textContent, /Test job failed/);
-  assert.equal(panel.querySelector('[data-rule="suite-connection"] a').href, 'https://github.com/example/app/actions/runs/555');
+  w.fetch = (url, init) => {
+    const body = init && init.body ? JSON.parse(init.body) : {};
+    if (body.action) seenPosts.push(body);
+    const reply = (ok, text) => Promise.resolve({ ok, status: ok ? 200 : 400, headers: new w.Headers(), text: () => Promise.resolve(text) });
+    if (body.action === 'suite-machine-check') {
+      return reply(true, JSON.stringify(body.repo === 'sample' && (!body.args || !body.args.includes('--no-create'))
+        ? { kind: 'actions', name: 'GitHub Actions (12 machines)', machines: 12, ...READY_CHECK }
+        : missingCheck));
+    }
+    if (body.action === 'suite-workflow-show') return reply(true, 'name: Conveyor release suite\n');
+    if (body.action === 'suite-workflow-add') {
+      return new Promise((res) => {
+        releaseAdd = () => res(reply(true, 'conveyor: suite-machine workflow: pull request #418: https://github.com/example/app/pull/418'));
+      });
+    }
+    if (body.action === 'suite-workflow-merge') return reply(true, 'merged #418');
+    return origPost(url, init);
+  };
+  deliver(w, d);
+  await settle(); await settle();
+  const panel = () => w.document.getElementById('panel-rules');
+  seenPosts.length = 0;
+  act(panel(), 'suite-wf-setup').click();
+  await settle(); await settle();
+  w.document.querySelector('[data-act="suite-wf-confirm"]').click();
+  await settle();
+  assert.ok(releaseAdd, 'add request is in flight for sample');
+
+  // Switch to widgetshop (no SETUPS entry) before sample's add reply returns.
+  showAt(w, 'widgetshop');
+  await settle();
+  releaseAdd();
+  await flushSetup();
+  assert.deepEqual(
+    seenPosts.filter((p) => ['suite-workflow-add', 'suite-workflow-merge', 'suite-machine-check'].includes(p.action) && (!p.args || !p.args.includes('--no-create')))
+      .map((p) => [p.action, p.repo, p.args]),
+    [
+      ['suite-workflow-add', 'sample', []],
+      ['suite-workflow-merge', 'sample', ['418']],
+      ['suite-machine-check', 'sample', []],
+    ],
+    'add, merge, and check stay pinned to sample after switching to widgetshop',
+  );
+  assert.equal(act(panel(), 'suite-check').disabled, false, 'OUT is cleared so widgetshop Check now is not stuck disabled');
 });

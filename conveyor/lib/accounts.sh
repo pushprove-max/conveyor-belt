@@ -145,6 +145,20 @@ guardoverride() { # [control]
   jq -e '(.cards // {} | length) > 0' <<<"${1:-null}" >/dev/null 2>&1
 }
 
+# True (0) when a lifted control record has a per-issue seat override in .cards whose own seats are runnable
+# (SEATCARD=<n> guardread with ask), stopping at the first one. Separate from guardoverride() so drypick() and
+# locked pickask() rechecks stay free of usage reads.
+guardoverrideready() { # <lifted control>
+  local c=${1:-null} n r
+  guardoverride "$c" || return 1
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    r=$(SEATCARD=$n guardread "$c" ask)
+    [ "$(DAYSPENT=${dayspend:-} state "$c" "$r")" = running ] && return 0
+  done < <(jq -r '.cards // {} | keys[]' <<<"$c" 2>/dev/null)
+  return 1
+}
+
 # True (0) when control record has any Claude/Codex guard threshold or pool enabled.
 anyguardon() { # [control]
   jq -e '((.guard // .guard5h // .codexGuard // .codexGuard5h) != null)
@@ -524,12 +538,13 @@ pool_limit_msg() { # <how> <cli> <earliest_reset_epoch_or_null>
   fi
 }
 
-# Attach account alias and attemptAccounts rollover history onto a step JSON object (never emails).
-acct_annotate() { # <json> <account> <attempt_accounts_json>
-  jq -c --arg a "${2:-}" --argjson list "${3:-[]}" '
+# Attach account alias, attemptAccounts rollover history, and per-attempt fixed reasons onto a step JSON object (never emails).
+acct_annotate() { # <json> <account> <attempt_accounts_json> [attempt_reasons_json]
+  jq -c --arg a "${2:-}" --argjson list "${3:-[]}" --argjson reasons "${4:-[]}" '
     if type != "object" then . else
       (if $a == "" then del(.account) else . + {account: $a} end)
       + (if ($list | length) > 1 then {attemptAccounts: $list} else {} end)
+      + (if ($list | length) > 1 and ($reasons | length) > 0 then {attemptReasons: $reasons} else {} end)
     end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
 }
 
@@ -554,6 +569,7 @@ pool_preselect() { # <fn> <cli>
   # All rungs were guard-blocked (not account-state blocked): let an in-flight card use the first listed rung.
   while IFS= read -r a; do
     if [ -n "$a" ] && ! acctdir "$a" >/dev/null 2>&1; then continue; fi
+    acctfresh claude "$a" && continue
     acct=$a
     if [ "$1" = claudereview ]; then RACCT=$a; else ACCT=$a; fi
     return 0
@@ -568,8 +584,9 @@ pool_failover() { # <wt> <st> <o> <fn> <cli> <how> <t> <rc>
   local wt=$1 st=$2 o=$3 fn=$4 cli=$5 how=$6 t=$7 rc=$8 pwhy psumm pnext
   ptried=$(pool_push_acct "$ptried" "$acct")
   pkinds=$(jq -cn --argjson k "$pkinds" --arg a "$acct" --arg w "$pfail" '$k + {($a): $w}')
+  preasons=$(jq -cn --argjson r "${preasons:-[]}" --arg w "${preason:-}" '$r + [$w]')
   used=$(jq -c 'del(.step, .start)' "$wt.spent" 2>/dev/null || echo "$used"); APIUSED=$used
-  pwhy=$(acct_annotate "$(<"$wt.spent")" "$acct" "$plist"); printf '%s\n' "$pwhy" > "$wt.spent"
+  pwhy=$(acct_annotate "$(<"$wt.spent")" "$acct" "$plist" "$preasons"); printf '%s\n' "$pwhy" > "$wt.spent"
   if [ "$fn" = session1 ] && ! pool_budget_ok "$used" "$st"; then
     printf '%s; not tried again: its tries spent all that its dollar limit left\n' "$how"; return 1
   fi

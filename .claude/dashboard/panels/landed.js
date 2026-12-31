@@ -142,6 +142,7 @@ window.DASH_APP.panel({
         return box;
       }
       if (!fileable(c)) return box;
+      // GitHub for every project: `cardissue` files with gh, whatever the project's issue tracker.
       const b = h('button', 'btn btn-quiet', 'Save a record on GitHub');
       b.type = 'button'; b.dataset.act = 'card-issue'; b.dataset.focus = fbKey;
       b.setAttribute('aria-label', `Save a record on GitHub from card ${c.card}, with its title and text`);

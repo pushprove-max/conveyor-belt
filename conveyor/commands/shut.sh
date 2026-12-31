@@ -21,6 +21,7 @@
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
+. "$HERE/lib/cardchecks.sh" || exit 1
 # Drops .covered[$1] on the fresh control record after gh_write closed the issue. Under the records' lock.
 ovlclearcov() { # <issue>
   local old new

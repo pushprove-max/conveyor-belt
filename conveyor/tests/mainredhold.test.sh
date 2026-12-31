@@ -238,12 +238,13 @@ redholdwaits() { # <commands> [<a command of this shell: what to do once main ha
 }
 
 # One pass of c7's test step, with <commands> first, that must run its tests at once: it fails, naming <what it checks>,
-# when the card waits for main (its live record) or does not run its tests once. Background: a card that waits does so
-# for good, so the case ends on the pass or the live record, whichever comes first, not on its time limit.
+# when the card waits for main (its live record says so: the step's checks have one too) or does not run its tests once.
+# Background: a card that waits does so for good, so the case ends on the pass or that record, whichever comes first,
+# not on its time limit.
 redholdnow() { # <commands> <what it checks>; after redholdsetup
   local first
   ( redholdcard "$1" 1 ) & first=$!
-  wait_until "grep -qs '^pass 1' '$T/$CASE/run.out' || [ -e '$FXWT.live' ]" 'cat "$T/$CASE/run.out"' || fail "$2: the card did not end its pass: $(cat "$T/$CASE/run.out" 2>/dev/null)"
+  wait_until "grep -qs '^pass 1' '$T/$CASE/run.out' || grep -qs 'waiting for main to change' '$FXWT.live'" 'cat "$T/$CASE/run.out"' || fail "$2: the card did not end its pass: $(cat "$T/$CASE/run.out" 2>/dev/null)"
   [ "$(cat "$T/$CASE/run.out")" = 'pass 1: go= tests run 1' ] || fail "$2: the card did not run its tests at once: $(cat "$T/$CASE/run.out") $(cat "$FXWT.live" 2>&1)"
   wait "$first" || : # fx_in's own status is that of a read of a file a fix card leaves; the pass above is what is checked
 }

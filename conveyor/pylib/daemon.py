@@ -27,7 +27,7 @@ the cards folder; fastfit, the fast resolver's text work (pylib/fastfit.py: stdi
 fence stripping (pylib/fences.py: stdin); filing_data, the Data check (pylib/foreman/filing_data.py: stdin, its folder
 the main checkout); snapshot, the
 snapshot (pylib/snapshot/assemble.py: see its usage), which reads no stdin: its folder is the state folder,
-its args the facts. A module is added with one call of
+its args the facts; testdeps, batched test-cache verification (pylib/testdeps.py: JSON stdin, its folder the cache dir). A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
 call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
 """
@@ -434,6 +434,15 @@ def snapshotrun(folder, args):
 
 
 register("snapshot", snapshotrun)
+
+
+def testdepsrun(folder, args):
+    """The batched test-cache verifier (pylib/testdeps.py) on args and JSON stdin: no FolderTurn lock."""
+    from . import testdeps
+    return testdeps.main(folder, args, stdin(), mine=mine)
+
+
+register("testdeps", testdepsrun, lambda args: True)
 
 
 def wire(*fs):

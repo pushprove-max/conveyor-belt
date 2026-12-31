@@ -35,7 +35,7 @@
   const states = new Map();       // key -> action state
   const byFocus = new Map();      // data-focus -> key
   const origOnclicks = new WeakMap(); // button element -> { orig, ours }
-  let viewObs = null, inSync = false, toastHandler = null;
+  let viewObs = null, inSync = false, toastHandler = null, clickBound = false;
 
   function findByFocus(focus) {
     if (!focus || typeof document === 'undefined') return null;
@@ -56,7 +56,47 @@
     return true;
   }
 
+  function retryKeysOf(st, c) {
+    if (!st.hasRows || c.total <= 0) return [];
+    if (st.customOutcomes && Array.isArray(st.retryKeys)) return st.retryKeys.slice();
+    return st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice();
+  }
+
+  function onAfClick(e) {
+    const btn = e.target && typeof e.target.closest === 'function'
+      ? e.target.closest('button[data-focus][data-af-phase]')
+      : null;
+    if (!btn || !btn.dataset.focus || btn.dataset.afOwn === '1') return;
+    const key = byFocus.get(btn.dataset.focus);
+    const st = key && states.get(key);
+    if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) return;
+    if (st.inline || st.kind === 'toggle') return;
+    if (st.phase === 'bad' && !st.taken && typeof st.onRetry === 'function') {
+      if (btn.dataset.afRetry !== '1') return;
+      const c = syncItems(st);
+      if (st.phase !== 'bad') return;
+      if (st.customOutcomes && st.hasRows && c.total > 0 && Array.isArray(st.retryKeys) && st.retryKeys.length === 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      st.onRetry(retryKeysOf(st, c));
+    } else if (st.phase === 'run' || st.phase === 'ok' || (st.phase === 'bad' && st.taken)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+
+  function ensureClickGuard() {
+    if (clickBound || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    document.addEventListener('click', onAfClick, true);
+    clickBound = true;
+  }
+
   function ensureViewWatch() {
+    ensureClickGuard();
     if (viewObs || typeof window === 'undefined' || typeof window.MutationObserver !== 'function') return;
     viewObs = new window.MutationObserver(() => {
       for (const st of states.values()) updateToast(st);
@@ -107,6 +147,7 @@
   function observeBtn(st, btn) {
     if (!btn) return;
     if (typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function') {
+      if (!btn.isConnected) return;
       st.obsEl = btn;
       st.inView = isShown(btn) && !btn.closest?.('[hidden]') && onSameView(st);
       return;
@@ -115,7 +156,7 @@
     unobserve(st);
     st.obsEl = btn;
     st.obs = new window.IntersectionObserver((entries) => {
-      if (!entries || !entries.length) return;
+      if (st.obsEl !== btn || !entries || !entries.length) return;
       const entry = entries[entries.length - 1];
       st.inView = Boolean(entry.isIntersecting);
       updateToast(st);
@@ -155,22 +196,23 @@
     delete btn.dataset.afRetry;
     delete btn.dataset.afOwn;
     btn.style.minWidth = '';
-    clearSibling(btn, 'af-ring');
-    clearSibling(btn, 'af-check');
     if (btn.dataset.afDisabled === '1') btn.disabled = false;
     delete btn.dataset.afDisabled;
-    clearSibling(btn, 'af-why');
-    clearSibling(btn, 'af-sum');
-    clearSibling(btn, 'af-ctl-state');
-    clearSibling(btn, 'af-state');
+    clearSiblings(btn);
   }
 
   function resetButtonEl(btn, st) {
     if (!btn) return;
+    if (st.inline) { clearBtn(btn); return; }
     const hadPhase = Boolean(btn.dataset.afPhase);
+    const afDisabled = btn.dataset.afDisabled === '1';
     const taken = st.phase === 'bad' && st.taken;
     clearBtn(btn);
-    if (st.kind === 'toggle' || (hadPhase && !taken)) btn.disabled = Boolean(st.origDisabled);
+    if (st.kind === 'toggle') {
+      if (afDisabled) btn.disabled = Boolean(st.origDisabled);
+    } else if (hadPhase && !taken) {
+      btn.disabled = Boolean(st.origDisabled);
+    }
     if (hadPhase && !taken && st.kind !== 'toggle' && btn.tagName !== 'SELECT') {
       if (st.origNodes && st.origNodes.length) btn.replaceChildren(...st.origNodes.map((n) => n.cloneNode(true)));
       else if (st.origLabel) btn.textContent = st.origLabel;
@@ -185,7 +227,7 @@
     unobserve(st);
     const btn = findByFocus(st.focus);
     resetButtonEl(btn, st);
-    if (btn && st.keepDisabled && st.phase === 'ok' && st.kind !== 'toggle') {
+    if (btn && !st.inline && st.keepDisabled && st.phase === 'ok' && st.kind !== 'toggle') {
       btn.disabled = true;
       if (btn.tagName !== 'SELECT') btn.textContent = st.doneText || st.origLabel || btn.textContent;
     }
@@ -280,15 +322,11 @@
         btn = findByFocus(st.focus);
       }
     }
-    if (typeof st.onShow === 'function') {
-      st.onShow();
-      if (!btn?.isConnected) btn = findByFocus(st.focus);
-    }
     if (!btn) return;
-    if (!st.obs || st.obsEl !== btn) st.inView = isShown(btn) && onSameView(st);
-    updateToast(st);
     const motion = document.documentElement.dataset.motion !== 'off';
     if (typeof btn.scrollIntoView === 'function') btn.scrollIntoView({ block: 'center', behavior: motion ? 'smooth' : 'auto' });
+    st.inView = isShown(btn) && onSameView(st);
+    updateToast(st);
     window.DASH_FOCUS?.focusQuiet(btn);
   }
 
@@ -308,7 +346,6 @@
     if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     if (st.phase === 'bad') return st.reason || place;
     if (st.phase === 'lost') return lostText(st, c);
-    if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     return place;
   }
 
@@ -408,8 +445,6 @@
       if (inSync) window.queueMicrotask(refresh);
       else refresh();
     } else {
-      const b = findByFocus(st.focus);
-      if (b && onSameView(st)) paintButton(b, st);
       updateToast(st);
     }
   }
@@ -477,8 +512,8 @@
       doneText: '',
       okMsg: '',
       width: opts.kind === 'toggle' ? 0 : width,
-      origLabel: (sameFocus && prev.origLabel) || (btn && btn.tagName !== 'SELECT' ? btn.textContent : ''),
-      origNodes: (sameFocus && prev.origNodes) || (btn && opts.kind !== 'toggle' && btn.tagName !== 'SELECT' && btn.childNodes ? Array.from(btn.childNodes, (n) => n.cloneNode(true)) : null),
+      origLabel: inline ? '' : ((sameFocus && prev.origLabel) || (btn && btn.tagName !== 'SELECT' ? btn.textContent : '')),
+      origNodes: inline ? null : ((sameFocus && prev.origNodes) || (btn && opts.kind !== 'toggle' && btn.tagName !== 'SELECT' && btn.childNodes ? Array.from(btn.childNodes, (n) => n.cloneNode(true)) : null)),
       origDisabled: sameFocus ? prev.origDisabled : Boolean(btn?.disabled),
       onRetry: opts.onRetry || null,
       onDraw: opts.onDraw || null,
@@ -604,14 +639,16 @@
           if (b && onSameView(st)) paintButton(b, st);
           updateToast(st);
           if (typeof st.onDraw === 'function') st.onDraw();
-          else {
-            const b = findByFocus(st.focus);
-            if (b && onSameView(st)) paintButton(b, st);
-          }
         }
         return { ...c, msg: lostText(st, c) };
       },
     };
+  }
+
+  const AF_SIBLINGS = ['af-ring', 'af-check', 'af-why', 'af-sum', 'af-ctl-state', 'af-state'];
+  function clearSiblings(btn) {
+    if (!btn) return;
+    for (const cls of AF_SIBLINGS) clearSibling(btn, cls);
   }
 
   function clearSibling(btn, cls) {
@@ -716,6 +753,7 @@
       clearSibling(btn, 'af-why');
       clearSibling(btn, 'af-sum');
       if (st.phase === 'run') {
+        if (!btn.disabled) btn.dataset.afDisabled = '1';
         btn.disabled = true;
         btn.setAttribute('aria-busy', 'true');
         const slot = h('span', 'af-state');
@@ -724,17 +762,17 @@
         slot.append(ringEl());
         btn.after(slot);
       } else if (st.phase === 'ok') {
-        btn.disabled = false;
+        if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
         const slot = h('span', 'af-state af-check');
         slot.dataset.forFocus = st.focus;
         slot.setAttribute('role', 'status');
         slot.textContent = '✓';
         btn.after(slot);
       } else if (st.phase === 'bad') {
-        btn.disabled = false;
+        if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
         putSibling(btn, 'af-why', st.reason, 'alert');
       } else if (st.phase === 'lost') {
-        btn.disabled = false;
+        if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
         putSibling(btn, 'af-sum', lostText(st, c), 'status');
       }
       return;
@@ -778,9 +816,13 @@
       else clearSibling(btn, 'af-sum');
       saveAndSetOnclick(btn, noopClick);
     } else if (st.phase === 'bad') {
-      if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
+      const locked = btn.disabled && btn.dataset.afLock === '1';
+      if (btn.dataset.afDisabled === '1') {
+        if (!locked) btn.disabled = false;
+        delete btn.dataset.afDisabled;
+      }
       if (!st.taken) {
-        if (btn.disabled) {
+        if (btn.disabled && !locked) {
           delete btn.dataset.afRetry;
           restoreClick(btn);
           clearSibling(btn, 'af-why');
@@ -804,7 +846,7 @@
         putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
         saveAndSetOnclick(btn, noopClick);
       } else {
-        btn.disabled = false;
+        btn.disabled = locked;
         btn.textContent = buttonRetryLabel(st, c);
         if (st.hasRows && c.total > 0) {
           clearSibling(btn, 'af-why');
@@ -818,10 +860,7 @@
         }
         if (typeof st.onRetry === 'function') {
           saveAndSetOnclick(btn, () => {
-            const keys = st.hasRows && c.total > 0
-              ? (st.customOutcomes && Array.isArray(st.retryKeys) ? st.retryKeys.slice() : (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()))
-              : [];
-            st.onRetry(keys);
+            st.onRetry(retryKeysOf(st, c));
           });
         } else {
           restoreClick(btn);
@@ -850,7 +889,7 @@
     if (!st) return null;
     if (btn.dataset?.focus && st.focus && btn.dataset.focus !== st.focus) return null;
     if (!onSameView(st)) return null;
-    if (btn.isConnected) observeBtn(st, btn);
+    observeBtn(st, btn);
     paintButton(btn, st);
     if (btn.isConnected) updateToast(st);
     return st;
@@ -881,13 +920,15 @@
         const key = byFocus.get(btn.dataset.focus);
         const st = key && states.get(key);
         if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) continue;
-        observeBtn(st, btn);
+        if (btn.isConnected) observeBtn(st, btn);
         if (btn.dataset.afOwn !== '1') paintButton(btn, st);
-        updateToast(st);
+        if (btn.isConnected) updateToast(st);
       }
-      for (const st of Array.from(states.values())) {
-        syncItems(st);
-        updateToast(st);
+      if (root.isConnected) {
+        for (const st of Array.from(states.values())) {
+          syncItems(st);
+          updateToast(st);
+        }
       }
     } finally {
       inSync = false;
@@ -927,6 +968,7 @@
     setToastHandler,
     refreshToasts,
     clear: clearState,
+    clearSiblings,
     verbs,
     rules: { parseFailedKey, summaryText, countsOf, classifyPartial, hasReloadFiling, runningLabel, toastTitle, buttonRetryLabel },
   };

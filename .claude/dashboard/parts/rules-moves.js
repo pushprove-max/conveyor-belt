@@ -94,11 +94,14 @@
   const WORDS = {
     rules: (a) => a.map((x) => { const [k, o] = x.split('='); return isArea(k) ? `${o === 'off' ? 'never build' : 'build'} ${k}`
       : k === 'quiet' && o !== 'off' ? `${RULE_WORDS.quiet} ${window.DASH_APP.schedule().label(o)}`
-      : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
+      : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)} ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
     cap: (a) => (a[0] === 'off' ? 'at once: the default' : `at once ${a[0]}`),
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
     'guard-5h': (a) => (a[0] === 'off' ? '5-hour guard off' : `5-hour guard at ${a[0]}%`),
+    'codex-guard': (a) => (a[0] === 'off' ? 'Codex weekly guard off' : `Codex weekly guard at ${a[0]}%`),
+    'codex-guard-5h': (a) => (a[0] === 'off' ? 'Codex 5-hour guard off' : `Codex 5-hour guard at ${a[0]}%`),
+    'account-policy': () => 'account policy saved',
     atonce: (a) => `test files at once: ${a[0]}`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
     'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
@@ -193,6 +196,8 @@
     },
     guard: limitGuess,
     'guard-5h': (r, action, a) => limitGuess(r, 'guard5h', a),
+    'codex-guard': (r, action, a) => limitGuess(r, 'codexGuard', a),
+    'codex-guard-5h': (r, action, a) => limitGuess(r, 'codexGuard5h', a),
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },
     'fix-session': (r, action, a) => { r.fixSession = a[0]; return [r, action]; },
@@ -446,7 +451,7 @@
     teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeSkipP01', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     relnotes: ['relnotes', 'rules.relnotes'],
-    'review-account': ['reviewAccount'], start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
+    'review-account': ['reviewAccount'], 'codex-guard': ['codexGuard', 'codexGuard5h'], start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
     split: R('split'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], 'push-ci': ['pushCi'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), willcheck: R('willcheck'), visible: R('visible'),
@@ -725,15 +730,19 @@
       el.append(row(key, name, what, ...usdCtl(key, usd, `${S.d.repo}|${key}`, (n) => send('rules', [`${key}=${n || 'off'}`]))));
     });
   }
-  // The four limits of Split large issues (the pack's split.doneWhen, split.files, split.areas and split.chars, as
-  // splitShown has them: {n, from, default}), a row each under its switch, whatever the rule's setting: with the rule On
-  // or Shadow, an issue that reaches one goes to the Judge (Off checks no issue: splitcheck(), lib/slices.sh). Each
+  // The five limits of Split large issues (the pack's split.doneWhen, split.files, split.areas, split.chars and
+  // split.partFiles, as splitShown has them: {n, from, default}), a row each under its switch, whatever the rule's
+  // setting: with the rule On or Shadow, an issue that reaches one of the first four goes to the Judge (Off checks no
+  // issue: splitcheck(), lib/slices.sh); partFiles only tells the Judge how many files a slice may change. Each
   // label but the first starts with the rule's name, and the first is "Split an issue at this many Done-when items"; each
-  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the four rows too (index()). The field shows the limit in force, and the row says whether the pack sets it or the default counts;
+  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the five rows too (index()). The field shows the limit in force, and the row says whether the pack sets it or the default counts;
   // a limit the pack sets has Use default. A click sends `split-limits <limit>=<n>` (Use default: <limit>=default), its
-  // Undo the value it replaced. A snapshot with no packSplit (an older engine) shows none.
-  const SPLIT_LIMITS = [['doneWhen', 'Done-when items', 'Done-when items'], ['files', 'Files named', 'file paths'],
-    ['areas', 'Areas named', 'areas'], ['chars', 'Characters', 'characters in its title and body']];
+  // Undo the value it replaced. A snapshot with no packSplit (an older engine) shows none, and one with no partFiles
+  // the first four.
+  const toJudge = (what) => `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`;
+  const SPLIT_LIMITS = [['doneWhen', 'Done-when items', toJudge('Done-when items')], ['files', 'Files named', toJudge('file paths')],
+    ['areas', 'Areas named', toJudge('areas')], ['chars', 'Characters', toJudge('characters in its title and body')],
+    ['partFiles', 'Files per slice', 'the Judge is told to keep each slice to this many files, tests included and documentation (*.md) left out']];
   function rulesSplitLimits(el) {
     const ps = splitShown(), h = S.ctx.h;
     if (!ps) return;
@@ -742,7 +751,7 @@
       if (!x || (n === null && !dflt)) return;
       const was = dflt ? `${k}=default` : `${k}=${n}`, label = k === 'doneWhen' ? 'Split an issue at this many Done-when items' : `Split large issues: ${name}`;
       const to = (v) => () => { if (v !== was) send('split-limits', [v], null, ['split-limits', [was]]); };
-      const line = row(`split-${k.toLowerCase()}`, label, `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`,
+      const line = row(`split-${k.toLowerCase()}`, label, what,
         ruleNumber(`split-${k}`, label, n, (m) => to(`${k}=${m}`)(), 999999999, k === 'chars' ? 1000 : 1),
         h('span', 'board-from', dflt ? 'default' : 'set in the project files (.conveyor)'),
         dflt ? null : button('Use default', 'btn-quiet', `split-${k}-default`, `${label}: use the default`, to(`${k}=default`)));
@@ -766,7 +775,6 @@
     [/^force$/, ['Queueing', 'Queued']],
     [/^suite-check$/, ['Checking', 'Checked']],
     [/^suite-use-local$/, ['Switching', 'Switched']],
-    [/^suite-wf-merge$/, ['Merging', 'Merged']],
     [/^spine-save$/, ['Saving', 'Saved']],
     [/^(.*-save|quiet-save|price-save|price-add-save|pick-save|preset-save.*|suite-ssh-use|usd-set-.*|reviewsm(ax|in)-set|price-this|preset-overwrite)$/, ['Saving', 'Saved']],
   ];

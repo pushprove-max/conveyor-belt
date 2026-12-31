@@ -517,22 +517,21 @@
     if (root && st.draft && st.draft.type === 'jira') syncJiraHints(root, st, fillText);
     if (st && typeof st.onInput === 'function') { st.onInput(el); return; }
     if (!root) return;
-    if (st.draft.type === 'jira') {
-      const tKey = testFbKey(repo, st);
-      if (st.testResult || st.testTime || st.testError || window.ACT_FEEDBACK?.stateOf?.(tKey)?.phase) {
-        clearTest(repo, st);
-        const testBtn = root.querySelector('[data-act="tracker-test"]');
-        if (testBtn && !st.testing) {
-          testBtn.disabled = false;
-          testBtn.classList.remove('is-ok');
-          testBtn.textContent = 'Test connection';
-        }
-        root.querySelector('[data-act="tracker-jira-summary"]')?.remove();
-        root.querySelector('.tracker-test-box .tracker-banner-bad')?.remove();
-        root.querySelector('.tracker-test-list')?.remove();
-        const ts = root.querySelector('.tracker-ts');
-        if (ts) ts.textContent = 'Not checked yet';
+    const tKey = testFbKey(repo, st);
+    if (st.testResult || st.testTime || st.testError || window.ACT_FEEDBACK?.stateOf?.(tKey)?.phase) {
+      clearTest(repo, st);
+      const testBtn = root.querySelector('[data-act="tracker-test"]');
+      if (testBtn && !st.testing) {
+        testBtn.disabled = false;
+        testBtn.classList.remove('is-ok');
+        testBtn.textContent = 'Test connection';
       }
+      root.querySelector('[data-act="tracker-jira-summary"]')?.remove();
+      root.querySelector('.tracker-test-box .tracker-banner-ok')?.remove();
+      root.querySelector('.tracker-test-box .tracker-banner-bad')?.remove();
+      root.querySelector('.tracker-test-list')?.remove();
+      const ts = root.querySelector('.tracker-ts');
+      if (ts) ts.textContent = 'Not checked yet';
     }
     const pre = root.querySelector('.tracker-code-block');
     if (pre) pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft, st.saved) }, null, 2) : buildAuthPreview(st);
@@ -620,8 +619,7 @@
           if (!st.authRef) { st.authRef = d.authRef || p.defaultRef; st.draft.authRef = st.authRef; }
         }
         clearArm(st);
-        if (st.clearTestOnChange) clearTest(repo, st);
-        else st.testError = null;
+        clearTest(repo, st);
         redrawTracker(st);
       });
       if (m === 'saved') b.disabled = !logins.saved.length;
@@ -632,7 +630,7 @@
     box.append(makeField(h, 'Authentication method (stored locally on build machine)', seg, null, true));
     if (logins && ['token', 'env'].includes(st.authMethod)) {
       box.append(makeField(h, 'Save as', selectInput(h, repo, st, 'tracker-login-method', newMethods, st.authMethod, false,
-        (v) => { st.authMethod = v; st.tokenDraft = ''; redrawTracker(st); })));
+        (v) => { st.authMethod = v; st.tokenDraft = ''; clearTest(repo, st); redrawTracker(st); })));
     }
   }
 
@@ -669,6 +667,7 @@
           d.storage = val;
           if (val === 'repo' && !d.path) d.path = '.conveyor/issues';
           clearArm(st);
+          clearTest(repo, st);
           redrawTracker(st);
         });
         b.disabled = ro;
@@ -715,7 +714,7 @@
     } else if (d.type === 'azure-devops') {
       const sm = d.stateMap || (d.stateMap = Object.assign({}, ADO_PRESETS.Agile));
       body.append(
-        makeField(h, 'Process template preset', selectInput(h, repo, st, 'tracker-ado-preset', [['Agile', 'Agile (New / Active -> Closed / Removed)'], ['Basic', 'Basic (To Do / Doing -> Done)'], ['Scrum', 'Scrum (New / Approved / Committed -> Done / Removed)'], ...(template === 'Custom' ? [['Custom', 'Custom']] : [])], template, ro, (v) => { d.stateMap = Object.assign({}, ADO_PRESETS[v]); clearArm(st); redrawTracker(st); })),
+        makeField(h, 'Process template preset', selectInput(h, repo, st, 'tracker-ado-preset', [['Agile', 'Agile (New / Active -> Closed / Removed)'], ['Basic', 'Basic (To Do / Doing -> Done)'], ['Scrum', 'Scrum (New / Approved / Committed -> Done / Removed)'], ...(template === 'Custom' ? [['Custom', 'Custom']] : [])], template, ro, (v) => { d.stateMap = Object.assign({}, ADO_PRESETS[v]); clearArm(st); clearTest(repo, st); redrawTracker(st); })),
         makeField(h, 'Work item type', textInput(h, repo, st, 'tracker-wit', d.workItemType, 'Issue', ro, (v) => { d.workItemType = v; clearArm(st); })),
         makeField(h, 'Open states (comma-separated)', textInput(h, repo, st, 'tracker-sm-open', sm.open, 'New, Active', ro, (v) => { sm.open = v; clearArm(st); })),
         makeField(h, 'Closed state', textInput(h, repo, st, 'tracker-sm-closed', sm.closed, 'Closed', ro, (v) => { sm.closed = v; clearArm(st); })),
@@ -942,7 +941,7 @@
     set.append(head);
     if (st.loading && !st.loaded) { set.append(h('p', 'tracker-hint', `Loading tracker settings for ${repo}…`)); return set; }
     renderBanners(h, repo, st, set);
-    const deps = { provOf, chip: S.ctx.chip, button, clearArm, redrawTracker, fillText, buildAuthPreview };
+    const deps = { provOf, chip: S.ctx.chip, button, clearArm, clearTest: () => clearTest(repo, st), redrawTracker, fillText, buildAuthPreview };
     set.append(renderStep1(h, repo, st), renderStep2(h, repo, st), renderCapabilities(h, st, deps), renderPreview(h, st, deps), renderSaveBar(h, repo, st));
     window.ACT_FEEDBACK?.sync?.(set);
     return set;

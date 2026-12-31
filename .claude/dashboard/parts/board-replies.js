@@ -48,8 +48,81 @@
       }
       return ms;
     }
+    // Shared ACT_FEEDBACK wiring for panels/board.js send() and Health's pushPair buttons.
+    let lastBtn = null;
+    const captureBtn = (b) => { lastBtn = b; };
+    const takeBtn = () => { const b = lastBtn; lastBtn = null; return b; };
+    function fbFocus(action, args, to, where, btn, opts) {
+      if (opts && opts.focus) return opts.focus;
+      if (btn && btn.dataset && btn.dataset.focus) return btn.dataset.focus;
+      const act = (btn && btn.dataset && btn.dataset.act) || action;
+      const id = Array.isArray(args) && args.length ? args.slice(0, 2).join(':') : '';
+      return `board:${where}:${to}:${act}${id ? `:${id}` : ''}`;
+    }
+    function fbPlace(where) {
+      const w = String(where || '');
+      if (w === 'board-loop') return { page: 'On the Belt', dest: 'live', sub: 'active' };
+      if (w === 'board-push') return { page: 'Push & Checks', dest: 'live', sub: 'push', multiRepo: true };
+      if (w.startsWith('health:push:belt:')) return { page: 'On the Belt', dest: 'live', sub: 'active', multiRepo: true };
+      if (w.startsWith('health:')) return { page: 'Health', dest: 'telemetry', sub: 'health', multiRepo: true };
+      if (w.startsWith('foot:belt:')) return { page: 'On the Belt', dest: 'live', sub: 'active', multiRepo: true };
+      if (w.startsWith('foot:landed:')) return { page: 'Landed Today', dest: 'live', sub: 'landed', multiRepo: true };
+      if (w.startsWith('foot:needs:')) return { page: 'Needs you', dest: '', sub: '', multiRepo: true, onShow: () => window.CT_OVERLAYS?.showDock?.(true, 'all') };
+      if (w.startsWith('foot:inspect:')) {
+        const ds = typeof document !== 'undefined' ? document.documentElement.dataset : {};
+        return { page: 'Card Inspector', dest: ds.ctDest || '', sub: ds.ctSub || '', multiRepo: true };
+      }
+      return { page: 'Queue', dest: 'queue', sub: 'board' };
+    }
+    function fbStart(action, args, to, where, opts, onRetry) {
+      const af = window.ACT_FEEDBACK, btn = (opts && opts.btn) || takeBtn();
+      if (!af) return null;
+      const focus = fbFocus(action, args, to, where, btn, opts);
+      const key = (opts && opts.key) || focus;
+      if (btn && btn.dataset && !btn.dataset.focus) btn.dataset.focus = focus;
+      const [defRun, defDone] = af.verbs(action, args);
+      const running = (opts && opts.running) || defRun;
+      const done = (opts && opts.done) || defDone;
+      const place = fbPlace(where);
+      const retryOpts = { ...(opts || {}), btn: null, key, focus };
+      const handle = af.start({
+        key,
+        focus,
+        btn: btn && btn.isConnected ? btn : null,
+        repo: to,
+        page: place.page,
+        dest: place.dest,
+        sub: place.sub,
+        multiRepo: Boolean(place.multiRepo),
+        onShow: place.onShow,
+        running,
+        done,
+        showToast: Boolean(opts && opts.showToast),
+        onDraw: () => { draw(); if (opts && typeof opts.onDraw === 'function') opts.onDraw(); },
+        onRetry: typeof onRetry === 'function' ? () => onRetry(retryOpts) : null,
+      });
+      return handle ? { handle, done } : null;
+    }
+    function fbDone(fb, { ok, msg, undo, to, lost }) {
+      if (!fb) return;
+      if (ok) {
+        fb.handle.ok({
+          doneText: fb.done,
+          detail: msg,
+          doneAction: undo ? { label: 'Undo', run: () => undo(to) } : null,
+          showToast: Boolean(undo || fb.done === 'Started'),
+        });
+      } else if (lost) {
+        fb.handle.lost({ msg });
+      } else {
+        fb.handle.fail({ reason: msg });
+      }
+    }
+    function fbSync(root) {
+      if (root) window.ACT_FEEDBACK?.sync?.(root);
+    }
     window.DASH_APP.control.hear(hear);
     window.DASH_APP.control.idle(clearWait);
-    return { answerRecord, heard, keepFor, hear };
+    return { answerRecord, heard, keepFor, hear, captureBtn, takeBtn, fbPlace, fbStart, fbDone, fbSync };
   });
 })();

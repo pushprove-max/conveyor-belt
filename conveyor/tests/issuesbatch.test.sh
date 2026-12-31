@@ -89,6 +89,47 @@ t_ibflakyoff() {
     || fail "the closing times of #10 and #12 (read alone after a null answer) did not go on the record: $(cat "$ST/flaky.json")"
 }
 
+# Card c7 changes c.test.sh and e.test.sh. The record names a case of a.test.sh (#9, open), of b.test.sh (#10, closed at
+# $1 before the case's entry) and of c.test.sh (#11), and the whole file e.test.sh (#13).
+ibscope() { # <closing time of #10>
+  setup '[]'
+  jq -cn --arg e "$(utcat "$((EPOCHSECONDS - 60))")" '{entries: (["a.test.sh: one", "b.test.sh: two", "c.test.sh: three"] | map({case: ., source: "s1", time: $e})),
+    filed: [{case: "a.test.sh: one", issue: 9}, {case: "b.test.sh: two", issue: 10}, {case: "c.test.sh: three", issue: 11}, {case: "e.test.sh", issue: 13}]}' > "$ST/flaky.json" \
+    && echo OPEN > "$STUB/state" && echo CLOSED > "$STUB/state.10" && echo "$1" > "$STUB/closedAt.10" || fail "the fixture could not be written"
+  fx_wt 'echo new | tee c.test.sh > e.test.sh' c.test.sh old e.test.sh old
+}
+
+# Bug it catches (#4708): testkeep() gave flakyoff() no list, so a card's test step read the issue of every flaky case.
+# The card runs b.test.sh and c.test.sh: GitHub is asked for #10 alone, its closing time is kept, and only b's case is
+# kept off (its entry is newer than the closing).
+t_ibflakyscope() {
+  local a; a=$(utcat "$((EPOCHSECONDS - 7200))")
+  ibscope "$a"
+  fx_in "p='' b='' t='' mw='' ob='' o='' TEST_FILES=\$'b.test.sh\nc.test.sh'; testkeep '$FXWT'"
+  [ "$RC" = 0 ] || fail "testkeep failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/state-batch" ] && [ "$(cat "$STUB/state-viewed" 2>&1)" = 10 ] \
+    || fail "GitHub was not asked for #10 alone, the one issue of the selected files: $(cat "$STUB/state-batch" "$STUB/state-viewed" 2>&1)"
+  [ "$(sort "$FXWT.rerun" 2>&1)" = $'off\tb.test.sh\ttwo\nok\tb.test.sh\ttwo' ] || fail "b's case was not the one kept off: $(cat "$FXWT.rerun" 2>&1)"
+  [ "$(jq -c '[.filed[] | select(.closedAt) | [.issue, .closedAt]]' "$ST/flaky.json")" = "[[10,\"$a\"]]" ] \
+    || fail "the closing time of #10 did not go on the record: $(cat "$ST/flaky.json")"
+}
+
+# Bugs it catches (#4708): a selection with no flaky file still called flakyghall() (the real one, each call noted in
+# $STUB/ghall) or asked GitHub; or the filter also left out the rows of
+# the card's own files, so the `ok` line of c's case and the `pass` line of e.test.sh, each with no `off` line beside it
+# to name it, kept them from running (#2906). The `off` line of c's aged-out case goes too; the `pass`
+# line of z.test.sh, no flaky file, stays.
+t_ibflakydisjoint() {
+  ibscope "$(utcat "$((EPOCHSECONDS - 7200))")"
+  printf '%s\n' $'ok\tc.test.sh\tthree' $'off\tc.test.sh\taged' $'pass\te.test.sh' $'pass\tz.test.sh' > "$FXWT.rerun"
+  fx_in "eval \"real\$(declare -f flakyghall)\"; flakyghall() { echo \"\$2\" >> '$STUB/ghall'; realflakyghall \"\$@\"; }
+    flakyoff '$FXWT' z.test.sh"
+  [ "$RC" = 0 ] || fail "flakyoff failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/ghall" ] || fail "flakyghall was called with no flaky file selected, for: '$(cat "$STUB/ghall")'"
+  [ ! -e "$STUB/state-batch" ] && [ ! -e "$STUB/state-viewed" ] || fail "GitHub was asked with no flaky file selected: $(cat "$STUB/state-batch" "$STUB/state-viewed" 2>&1)"
+  [ "$(cat "$FXWT.rerun")" = $'pass\tz.test.sh' ] || fail "the lines of the card's own files did not go, or z's did: $(cat "$FXWT.rerun")"
+}
+
 # Bug it catches (#3202): relnotes() read each landed issue with one `gh issue view` after the other while it held the
 # release. The commits since tag rb0 close #7, #5 and #9 (9 deleted): relnotes() asks them in one question and reads
 # #9 alone, the one null; its issues are #5 and #7, and #9 is said unread, as each issue gh could not read was before.

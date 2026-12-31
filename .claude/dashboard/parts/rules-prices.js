@@ -81,7 +81,7 @@
   // left them, until a snapshot read after it comes; null from a snapshot without them.
   const pickShown = (d = S.d, read = S.read) => { const s = savedFor(S.pickSaved, d, read, 'packPick'); return s ? s.over
     : d.packPick && typeof d.packPick === 'object' && d.packPick.lists && typeof d.packPick.lists === 'object' ? d.packPick.lists : null; };
-  // The four limits of Split large issues ({<limit>: {n, from, default}}, the snapshot's packSplit) as shown: as a change saved
+  // The five limits of Split large issues ({<limit>: {n, from, default}}, the snapshot's packSplit) as shown: as a change saved
   // here left them, until a snapshot read after it comes; null from a snapshot without them.
   const splitShown = (d = S.d, read = S.read) => { const s = savedFor(S.splitSaved, d, read, 'packSplit'); return s ? s.over
     : d.packSplit && typeof d.packSplit === 'object' ? d.packSplit : null; };

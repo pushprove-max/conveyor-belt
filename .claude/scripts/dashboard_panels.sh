@@ -149,7 +149,7 @@
 #           one), packPrMerge (the pack's push.prMerge, Merge PR while the record's prMerge is null; null from a snapshot
 #           without it), packLandAs (the pack's push.landAs, Land as while the record's landAs is null; null from a snapshot
 #           without it), packPick (the models Pick settings may give each seat, each with its effort range, and the
-#           efforts each program takes; null from a snapshot without it), packSplit (the four limits of Split large
+#           efforts each program takes; null from a snapshot without it), packSplit (the five limits of Split large
 #           issues in force, each {n, from, default}; null from a snapshot without it), healsModels (the default model of each Self-heals step, selfheals.stepModels; null from a snapshot without it), presets (the machine's Rules presets and
 #           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), suiteDefaults (the suite-machine defaults from control-defaults.json, {size, idleStop, dir}; falls back to this Board's control-defaults.json on a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
 #           the held, skipped or yes-gated issues that wait too (keptWaits), each with waitsFor; each null,

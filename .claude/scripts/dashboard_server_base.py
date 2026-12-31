@@ -160,7 +160,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or an alias: `conveyor.sh prices`),
 # or pick-models (the Rules tab's Pick settings: one seat's models, each with its effort range, set or cleared,
 # `conveyor.sh pick models`),
-# or split-limits (the Rules tab's limit rows under Split large issues: one to four of the limits set to a whole number
+# or split-limits (the Rules tab's limit rows under Split large issues: one to five of the limits set to a whole number
 # or to the schema's default, `conveyor.sh split-limits`),
 # or testmap (the Tests page's Build the test map, Update the test map and its Stop: `conveyor.sh testmap build | update | stop`; an admin's alone),
 # or bench (the Benchmarks tab: Start, Stop, List versions, an arm's preflight, an arm saved, Compare, and Archive,
@@ -228,7 +228,7 @@ def setup_rules(action, args):
     its order: [] for onboarded, the setup's own record; None for an action the Setup box never sends."""
     if action == 'cap':  # a cap without keep drops the lanes past it, their kinds with them (`control cap`)
         return ['cap'] if args[1:] == ['keep'] else ['cap', 'lanes']
-    one = {'onboarded': [], 'guard-5h': ['guard5h'], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
+    one = {'onboarded': [], 'guard-5h': ['guard5h'], 'codex-guard': ['codexGuard'], 'codex-guard-5h': ['codexGuard5h'], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
     if one is not None or action in SETUP_SAME:
         return [action] if one is None else one
     if action == 'start':
@@ -266,7 +266,7 @@ def setup_script(keys, script):
 # (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
 # lib/control.sh), each step one the route takes (control_ok); never with setup: true. The Board's UNDO_CHECKED
 # (panels/rules.js) matches this list.
-UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
                           'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits',
                           'pick-models', 'relnotes'})
 
@@ -349,7 +349,7 @@ KINDS_MAX = 20
 # The standing kinds of routine yes, as conveyor.sh's auto standing takes them (conveyor/lib/standing.sh).
 STANDING = frozenset({'asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry', 'shut-on-main', 'push-retry', 'first-test-retry'})
 # One limit of the rule Split large issues, as conveyor.sh's split-limits takes it: a whole number of 1 or more, or default.
-SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars)=(default|[1-9][0-9]{0,8})')
+SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars|partFiles)=(default|[1-9][0-9]{0,8})')
 # An area rule is the pack's area prefix and a name: any label here; conveyor.sh checks the prefix.
 # Split takes off, shadow or on. Pick settings takes off or on. The run of Push after a combined
 # test run starts after 1 to 100 landings or at a UTC time HH:MM (pushbatchwhen), on the linked or all test files (pushbatchtests).

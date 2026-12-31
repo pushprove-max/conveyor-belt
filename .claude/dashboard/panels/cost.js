@@ -117,19 +117,34 @@ function replayBox(r, ctx) {
   e.addEventListener('change', () => { s.effort = e.value; s.estimate = null; ctx.redraw(); });
   const args = () => [s.model].concat(s.effort ? [s.effort] : []);
   const btn = (text, act) => { const b = h('button', 'btn btn-quiet', text); b.type = 'button'; b.dataset.act = act; b.disabled = !!s.busy; return b; };
-  const ask = (more, done) => {
-    s.busy = true; s.said = 'Asking the build machine…'; ctx.redraw();
+  const ask = (more, done, fbSpec) => {
+    const af = window.ACT_FEEDBACK;
+    const [running, doneText] = af ? af.verbs('replay', more) : ['', ''];
+    const fb = fbSpec && af ? af.start({
+      key: fbSpec.focus, focus: fbSpec.focus, btn: fbSpec.btn && fbSpec.btn.isConnected ? fbSpec.btn : null,
+      repo: r.repo, page: 'Cost', dest: 'telemetry', sub: 'cost', multiRepo: true,
+      running, done: doneText, showToast: Boolean(fbSpec.showToast),
+      onDraw: ctx.redraw, onRetry: () => ask(more, done, { ...fbSpec, btn: null }),
+    }) : null;
+    s.busy = true; s.said = ''; ctx.redraw();
     ctx.post('control', { action: 'replay', args: args().concat(more), repo: r.repo })
-      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => done(res.ok, String(t).trim())), (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError))
+      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => done(res.ok, String(t).trim(), undefined, fb)), (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError, fb))
       .then(() => { s.busy = false; ctx.redraw(); });
   };
+  const estKey = `cost:replay-estimate:${r.repo}`, runKey = `cost:replay-run:${r.repo}`;
   const est = btn('Estimate the cost', 'replay-estimate');
-  est.addEventListener('click', () => ask(['--estimate'], (ok, t) => {
+  est.dataset.focus = estKey;
+  est.addEventListener('click', () => ask(['--estimate'], (ok, t, error, fb) => {
     let y = null;
     try { y = JSON.parse(t); } catch (err) { y = null; }
     s.estimate = ok && y && typeof y === 'object' && typeof y.reviews === 'number' ? y : null;
-    s.said = s.estimate ? '' : `No estimate: ${t || 'the build machine gave none'}`;
-  }));
+    if (s.estimate) { s.said = ''; fb?.ok({ doneText: 'Estimated' }); }
+    else {
+      const msg = error || `No estimate: ${t || 'the build machine gave none'}`;
+      s.said = window.ACT_FEEDBACK ? '' : msg;
+      fb?.fail({ reason: msg });
+    }
+  }, { focus: estKey, btn: est }));
   const acts = h('div', 'board-acts');
   acts.append(m, e, est);
   controls.append(acts);
@@ -138,15 +153,26 @@ function replayBox(r, ctx) {
     controls.append(h('p', 'foot replay-estimate', `About ${replayCost(ctx, y.usd)} to replay ${y.findings} findings of ${y.reviews} reviews: the token use of the recorded judge, at the price of this model. The recorded judge cost ${replayCost(ctx, y.recordedUsd)}.`
       + (y.skipped ? ` ${y.skipped === 1 ? '1 review is left out: it has' : `${y.skipped} reviews are left out: they have`} no diff, or not the diff that ${y.skipped === 1 ? 'its' : 'their'} judge read.` : '')));
     const run = btn('Run the replay', 'replay-run');
-    ctx.twice(run, 'spend', 'Click again to run the replay', () => ask([], (ok, t, error) => {
+    run.dataset.focus = runKey;
+    ctx.twice(run, 'spend', 'Click again to run the replay', () => ask([], (ok, t, error, fb) => {
       s.estimate = null;
-      s.said = ok ? 'The replay started. Its result shows here when it ends.' : error || `Not started: ${t || 'the build machine gave no reason'}`;
-    }));
+      if (ok) {
+        const msg = 'The replay started. Its result shows here when it ends.';
+        s.said = '';
+        fb?.ok({ doneText: 'Started', detail: msg, showToast: true });
+      } else {
+        const msg = error || `Not started: ${t || 'the build machine gave no reason'}`;
+        s.said = window.ACT_FEEDBACK ? '' : msg;
+        fb?.fail({ reason: msg });
+      }
+    }, { focus: runKey, btn: run, showToast: true }));
     acts.append(window.DASH_APP.update.adminOnly(run));
   }
-  const note = h('p', 'answer-note', s.said || '');
-  note.setAttribute('aria-live', 'polite');
-  controls.append(note);
+  if (s.said) {
+    const note = h('p', 'answer-note', s.said);
+    note.setAttribute('aria-live', 'polite');
+    controls.append(note);
+  }
   return box;
 }
 function sessionWarnings(outside, weekOutside) {
@@ -470,5 +496,6 @@ window.DASH_APP.panel({
     // The per-card table and its Show more box stay in the panel, and what is around them is drawn in place (#1940,
     // ctx.patch): a row keeps its node and its focus, a figure its node unless it counts to a new value.
     ctx.patch(el, out);
+    window.ACT_FEEDBACK?.sync?.(el);
   },
 });

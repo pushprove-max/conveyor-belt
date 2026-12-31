@@ -83,12 +83,13 @@
     const tog = h('button', 'rules-group-toggle');
     tog.type = 'button'; tog.dataset.act = `cards-${where}`;
     tog.setAttribute('aria-expanded', String(open));
-    tog.append(h('span', 'rules-caret', open ? '▾' : '▸'), h('span', 'rules-group-name', 'Cards with no GitHub issue'), h('span', 'rules-group-count', String(xs.length)));
+    const words = `Cards with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}`;
+    tog.append(h('span', 'rules-caret', open ? '▾' : '▸'), h('span', 'rules-group-name', words), h('span', 'rules-group-count', String(xs.length)));
     tog.addEventListener('click', () => { if (open) S.open.delete(key); else S.open.add(key); draw(); relength(); });
     li.append(tog);
     if (open) {
       const ul = h('ul', 'rules-held-list');
-      ul.setAttribute('aria-label', 'Cards with no GitHub issue');
+      ul.setAttribute('aria-label', words);
       ul.append(...xs.map(row));
       li.append(ul);
     }
@@ -201,9 +202,9 @@
   function produce(all) {
     const h = S.ctx.h, d = S.d, f = d.forecast && typeof d.forecast === 'object' ? d.forecast : null, el = h('section', 'rules-side rules-produce');
     if (S.ctl) el.append(h('p', 'board-from', 'Changed here: this side shows it in about a minute.'));
-    const unread = Array.isArray(d.cards) ? [] : [h('p', 'warn-note', 'Conveyor could not read the cards with no GitHub issue.')];
+    const unread = Array.isArray(d.cards) ? [] : [h('p', 'warn-note', `Conveyor could not read the cards with no ${window.DASH_TRACKER.issuePhrase(d.repo)}.`)];
     if (d.queue === null || d.queue === undefined) {
-      el.append(h('p', 'warn-note', d.issuesError || 'GitHub did not list the open issues.'), ...unread);
+      el.append(h('p', 'warn-note', window.DASH_TRACKER.engineSaid(d.issuesError, d.repo) || `${window.DASH_TRACKER.trackerSubject(d.repo)} did not list the open issues.`), ...unread);
       if (cards().length) cardsAlone(el);
       return el;
     }
@@ -240,7 +241,7 @@
   }
   // With the open issues not listed: what the cards with no GitHub issue alone give.
   function cardsAlone(el) {
-    el.append(S.ctx.h('p', 'board-from', 'The counts and lists here show only the cards with no GitHub issue.'), produceStats([], [], [], []));
+    el.append(S.ctx.h('p', 'board-from', `The counts and lists here show only the cards with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}.`), produceStats([], [], [], []));
     if (S.waitsOpen && waitingCards().length) el.append(waitList([]));
     if (readyCards().length) nextUp(el, [], []);
     skippedList(el, []);
@@ -256,7 +257,8 @@
     ws.setAttribute('aria-expanded', String(S.waitsOpen));
     // Only while the list is drawn (produce(), cardsAlone()): else the id names nothing in the page.
     if (S.waitsOpen && waiting) ws.setAttribute('aria-controls', 'rules-waits');
-    const counts = (n, total) => plural(n, 'GitHub issue', 'GitHub issues') + (total > n ? ` · ${plural(total - n, 'card', 'cards')} with no GitHub issue` : '');
+    const TR = window.DASH_TRACKER, ip = TR.issuePhrase(S.d?.repo), ips = TR.issuePhrase(S.d?.repo, null, true);
+    const counts = (n, total) => plural(n, ip, ips) + (total > n ? ` · ${plural(total - n, 'card', 'cards')} with no ${ip}` : '');
     ws.append(h('span', 'board-from', 'Waiting on another card'), h('span', 'rules-big', String(waiting)), h('span', 'board-from', counts(wa.length, waiting)));
     ws.disabled = !waiting;
     ws.addEventListener('click', () => { S.waitsOpen = !S.waitsOpen; draw(); });
@@ -336,7 +338,7 @@
     // The queue's dollars, as one line (no time). The snapshot prices the queued issues alone (f.cards): with ready
     // cards with no GitHub issue, the line says how many issues it prices and how many cards it does not.
     const usd = f ? num(f.usd) : null, nc = readyCards().length;
-    const priced = usd !== null && nc ? ` for ${plural(num(f.cards) ?? q.length, 'issue', 'issues')}. Not priced: ${plural(nc, 'card', 'cards')} with no GitHub issue` : '';
+    const priced = usd !== null && nc ? ` for ${plural(num(f.cards) ?? q.length, 'issue', 'issues')}. Not priced: ${plural(nc, 'card', 'cards')} with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}` : '';
     const fc = h('p', 'rules-forecast', usd === null ? 'Forecast for the queue: not known.' : `Forecast for the queue: about ${S.ctx.money(usd)}${priced}.`);
     fc.dataset.figure = 'usd';
     el.append(fc);
@@ -784,7 +786,7 @@
     const h = S.ctx.h, el = h('section', 'rules-issues'), all = openIssues();
     el.id = 'rules-issues';
     if (all === null) {
-      el.append(h('h3', 'board-head', 'Open issues'), h('p', 'warn-note', S.d.issuesError || 'GitHub did not list the open issues.'));
+      el.append(h('h3', 'board-head', 'Open issues'), h('p', 'warn-note', window.DASH_TRACKER.engineSaid(S.d.issuesError, S.d.repo) || `${window.DASH_TRACKER.trackerSubject(S.d?.repo)} did not list the open issues.`));
       return el;
     }
     const shown = shownIssues(all);

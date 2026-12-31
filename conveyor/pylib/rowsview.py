@@ -53,8 +53,8 @@ def wholeend(x):
     return g(x, "step") == "whole" and g(x, "result") in ("kept", "none", "failed")
 
 
-STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "fit": 5, "land": 5, "landing": 5}
-START_STEP = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "fit": "fit", "land": "landing"}
+STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "github": 4, "fit": 5, "land": 5, "landing": 5}
+START_STEP = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "github": "github", "fit": "fit", "land": "landing"}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 # A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
 OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ", re.MULTILINE)
@@ -479,6 +479,12 @@ def stepline(x, pt):
     if truth(x.get("model")):
         out["model"] = x["model"]
     more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
+    if isinstance(x.get("account"), str) and x["account"]:
+        more["account"] = x["account"]
+    if isinstance(x.get("attemptAccounts"), list) and len(x["attemptAccounts"]) > 1:
+        more["attemptAccounts"] = x["attemptAccounts"]
+        if isinstance(x.get("attemptReasons"), list) and x["attemptReasons"]:
+            more["attemptReasons"] = x["attemptReasons"]
     more.update(ran=False if _step(x) == "whole" and x.get("ran") is False else x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
                 waitAt=x.get("slotWaitAt") if _step(x) == "test" else None, runEnd=x.get("runEnd") if _step(x) == "test" else None,
                 judgeWrites=_writes(x.get("judge")), **_resumed(x))
@@ -494,6 +500,12 @@ def spentline(x, pt):
         out["model"] = sp["model"]
     more = {"result": "fail", **{k: sp.get(k) for k in ("effort", "stats", "unread", "alsoUsed")}, "ran": sp.get("sec"), "route": sp.get("route"),
             **_resumed(sp)}
+    if isinstance(sp.get("account"), str) and sp["account"]:
+        more["account"] = sp["account"]
+    if isinstance(sp.get("attemptAccounts"), list) and len(sp["attemptAccounts"]) > 1:
+        more["attemptAccounts"] = sp["attemptAccounts"]
+        if isinstance(sp.get("attemptReasons"), list) and sp["attemptReasons"]:
+            more["attemptReasons"] = sp["attemptReasons"]
     return {**out, **nonull(more)}
 
 
@@ -616,6 +628,8 @@ def _at(s, consts):
         return "review"
     if ls == "test":
         return "fix" if g(l, "result") == "fail" else "review" if g(l, "before") == "review" else "landing"
+    if ls == "github":
+        return "fix" if g(l, "result") == "fail" else "landing"
     if ls == "decision":
         log = s.get("log") or []
         if not isinstance(log, list):

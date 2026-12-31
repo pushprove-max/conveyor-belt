@@ -82,8 +82,8 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 }
 # The mark of a card that runs no builder session now: <worktree>.nocap, holding the step, from the start of its
 # review (with the judge), test or land step (began(), lib/card.sh) to the start of its next build, fix, rebase or file
-# step. Only a card in its land step, not waiting on another card or on main, is left out of the loop's count against
-# the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
+# step. Only a card in its land step, not waiting on another card or on main, or in its GitHub step, waiting or not
+# (cardghchecks(), lib/cardchecks.sh), is left out of the loop's count against the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
 # away until its next step begins: those run before the landing.
 # A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
@@ -91,20 +91,23 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 capmark() { # <card> <the step it begins>
   local o=''
   case $2 in
-    land) read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' land > "$CARDS/$1.nocap" && { [ "$o" = land ] || wakeloop land; } ;;
+    land|github) read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' "$2" > "$CARDS/$1.nocap" && { [ "$o" = "$2" ] || wakeloop land; } ;;
     review|test) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;;
     *) rm -f "$CARDS/$1.nocap" ;;
   esac
 }
 # How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
-# Prints "<those in their land step, not waiting> <those that wait (<worktree>.idle)> <in their review step, not
-# waiting> <in their test step, not waiting> [landing card ids]|[waiting land ids]".
+# Prints "<those in their land or github step, not waiting (github stays off-cap even with .idle)> <those that wait
+# (<worktree>.idle)> <in their review step, not waiting> <in their test step, not waiting> [landing card ids]|[waiting land ids]".
 offcap() { # <the loop's own cards in progress, "<pid> <card>" one a line>
   local p c s n=0 w=0 r=0 t=0 landing='' waiting=''
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     read -r s 2>/dev/null < "$CARDS/$c.nocap" || continue
-    if [ -e "$CARDS/$c.idle" ]; then
+    if [ "$s" = github ]; then
+      n=$((n + 1)); landing+=" $c"
+      [ ! -e "$CARDS/$c.idle" ] || w=$((w + 1))
+    elif [ -e "$CARDS/$c.idle" ]; then
       w=$((w + 1))
       [ "$s" != land ] || waiting+=" $c"
     else

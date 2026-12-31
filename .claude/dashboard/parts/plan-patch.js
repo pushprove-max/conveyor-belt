@@ -72,6 +72,7 @@
       cur.forEach((n) => n.remove());
       canvas.prepend(...next);
       restore();
+      window.ACT_FEEDBACK?.sync?.(canvas);
       return;
     }
     cur.forEach((row, i) => {
@@ -86,6 +87,7 @@
       patchNotifyToggle(row, next[i]);
       patchActivity(row, next[i]);
     });
+    window.ACT_FEEDBACK?.sync?.(canvas);
   }
   function patchListSpend(el, ctx, list) {
     if (!Array.isArray(list)) return;

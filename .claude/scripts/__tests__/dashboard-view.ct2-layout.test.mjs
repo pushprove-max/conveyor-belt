@@ -58,6 +58,72 @@ test('Cost: a member can estimate a replay but only an admin can run it', async 
   assert.equal(run().disabled, false);
 });
 
+// Bug it catches (#4644 slice 4): Cost replay actions showed "Asking the build machine…" in .answer-note instead of
+// Estimating/Starting in the pressed button and Started in the shared feedback toast.
+test('Cost: replay Estimate and Run show button feedback with no Asking the build machine… line', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  let resEst, resRun;
+  w.replies = { control: { ok: true, status: 200, text: () => new Promise((r) => { resEst = r; }) } };
+  const est = () => act(panel(w, 'cost'), 'replay-estimate');
+  est().click();
+  await settle();
+  assert.match(est().textContent, /Estimating/, 'Estimate shows Estimating');
+  assert.equal(panel(w, 'cost').querySelector('.answer-note'), null, 'no legacy Asking the build machine… line');
+  resEst(JSON.stringify({ model: 'model', reviews: 1, findings: 1, usd: 1 }));
+  await settle(); await settle();
+  assert.match(est().textContent, /✓ Estimated/, 'Estimate shows Estimated');
+
+  w.replies = { control: { ok: true, status: 200, text: () => new Promise((r) => { resRun = r; }) } };
+  const run = () => act(panel(w, 'cost'), 'replay-run');
+  run().click(); run().click();
+  await settle();
+  assert.match(run().textContent, /Starting/, 'Run shows Starting');
+  resRun('ok');
+  await settle(); await settle();
+  assert.match(w.document.getElementById('toast-stack').textContent, /Started/, 'toast reports Started after Run button leaves');
+});
+
+// Bug it catches (E1): clicking Try again on Estimate the cost after a refusal fired both addEventListener and
+// ACT_FEEDBACK's onRetry, sending two POST control replay --estimate requests.
+test('Cost: clicking Try again on Estimate the cost sends one request', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  w.replies = { control: { ok: false, status: 502, text: () => Promise.resolve('upstream down') } };
+  const est = () => act(panel(w, 'cost'), 'replay-estimate');
+  est().click();
+  await settle(); await settle();
+  assert.equal(est().textContent, 'Try again');
+  w.posts.length = 0;
+  w.replies = { control: new Promise(() => {}) };
+  est().click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'Try again sends exactly one replay --estimate POST');
+});
+
+// Bug it catches (E5): Cost replay ask() omitted multiRepo: true, so estimating for beta while currentRepo()
+// returned sample dropped button state and popped a toast on screen.
+test('Cost: replay Estimate sets multiRepo so beta keeps Estimating with no spurious toast', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost&repo=sample' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'beta', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample');
+  w.replies = { control: new Promise(() => {}) };
+  const est = () => act(panel(w, 'cost'), 'replay-estimate');
+  est().click();
+  await settle();
+  const st = w.ACT_FEEDBACK.stateOf('cost:replay-estimate:beta');
+  assert.equal(st.multiRepo, true, 'Cost ask() sets multiRepo: true');
+  assert.match(est().textContent, /Estimating/, 'beta Estimate keeps Estimating on button');
+  assert.equal(w.document.getElementById('toast-stack')?.textContent || '', '', 'no spurious toast while button is visible');
+});
+
 // ---- motion ----
 test('under reduced motion nothing animates', () => {
   const w = v2({ pair: ['cost', 'belt'], open: ['cost'], reducedMotion: true, rects: true });
@@ -307,6 +373,51 @@ test('Show on a Preferences failure toast reopens Preferences', async () => {
   showBtn.click();
   assert.equal(sheet.hidden, false, 'clicking Show reopens Preferences');
   assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'toast dismisses once Preferences is open');
+});
+
+// Bug it catches (#4645 F3): clicking Show on a running Preferences toast after IntersectionObserver set inView=false
+// opened #customize and immediately closed it on the same click because the run toast kept Show connected and the click
+// bubbled to CT_OVERLAYS's document outside-click listener.
+test('Show on a running Preferences toast keeps Preferences open when IntersectionObserver marked it out of view', async () => {
+  const w = v2(), real = w.fetch;
+  const observers = [];
+  w.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() {}
+  };
+  let resolveTime;
+  w.fetch = (url, opt) => (url === 'time'
+    ? new Promise((r) => { resolveTime = () => r({ ok: true, status: 200, text: () => Promise.resolve('') }); })
+    : real(url, opt));
+  let bubbled = 0;
+  let showBtn = null;
+  const onDocClick = (e) => { if (e.target === showBtn) bubbled += 1; };
+  w.document.addEventListener('click', onDocClick);
+  try {
+    const sheet = prefs(w);
+    const t = sheet.querySelector('input[name="choice-time"][value="24-hour"]');
+    t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+    w.document.getElementById('customize-close').click();
+    assert.equal(sheet.hidden, true);
+    const obs = observers.at(-1);
+    assert.ok(obs, 'IntersectionObserver watches the Preferences anchor');
+    obs.cb([{ isIntersecting: false }]);
+    const toast = w.document.querySelector('#toast-stack .toast.run');
+    assert.ok(toast, 'closing Preferences while saving shows a running toast');
+    showBtn = Array.from(toast.querySelectorAll('button')).find((b) => b.textContent === 'Show');
+    assert.ok(showBtn, 'running toast has a Show button');
+    showBtn.click();
+    assert.equal(sheet.hidden, false, 'Preferences stays open after clicking Show on the running toast');
+    assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'running toast dismisses once Preferences is open');
+    assert.equal(bubbled, 0, 'Show click does not bubble to document outside-click handler');
+    resolveTime();
+    await settle();
+  } finally {
+    w.document.removeEventListener('click', onDocClick);
+    delete w.IntersectionObserver;
+    w.close();
+  }
 });
 
 // Bug it catches: a server with no open.json (none set yet) read as Off, so the default would stop the Board opening.

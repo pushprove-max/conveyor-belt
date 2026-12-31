@@ -320,3 +320,30 @@ test('Blocked row: a Foreman note refresh keeps focus on Copy after the step tim
   assert.equal(body(w).querySelector('li[data-key="blocked:c2-13"] details.output button'), copy, 'the output stays in place');
   assert.equal(w.document.activeElement, copy, 'Copy keeps focus across a Foreman note refresh after timeline open/close');
 });
+
+// Bug it catches (F1): needsWalkRow called ACT_FEEDBACK.apply(queue, ...) before appending queue to acts,
+// so again() redrawing after a refusal dropped .af-why beside Try again.
+test('Walk-through: refused Queue #N keeps .af-why beside Try again after row redraw', async () => {
+  const w = needsPage();
+  deliver(w, opened([]));
+  body(w).querySelector('[data-act="walk-read"]').click();
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('hold conflict') } };
+  body(w).querySelector('[data-act="walk-queue"]').click();
+  await flush();
+  const q = body(w).querySelector('[data-act="walk-queue"]');
+  assert.equal(q.textContent, 'Try again');
+  assert.equal(q.parentElement.querySelector(`.af-why[data-for-focus="${q.dataset.focus}"]`)?.textContent, 'Not queued: hold conflict');
+});
+
+// Bug it catches (F3): a taken 500 response on Walk-through Queue #N was prefixed with "Not queued:".
+test('Walk-through: taken 500 on Queue #N omits Not queued prefix', async () => {
+  const w = needsPage();
+  deliver(w, opened([]));
+  body(w).querySelector('[data-act="walk-read"]').click();
+  w.replies = { control: { ok: false, status: 500, text: () => Promise.resolve('released #50; ruling NOT logged') } };
+  body(w).querySelector('[data-act="walk-queue"]').click();
+  await flush();
+  const q = body(w).querySelector('[data-act="walk-queue"]');
+  assert.equal(q.parentElement.querySelector(`.af-why[data-for-focus="${q.dataset.focus}"]`)?.textContent, 'released #50; ruling NOT logged');
+  assert.equal(body(w).querySelector('[data-group="opened"] .answer-note').textContent, 'released #50; ruling NOT logged');
+});

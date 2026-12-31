@@ -321,7 +321,7 @@
       timelineFilters(ctx, c, panel);
       keep(); back();
     }
-    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
+    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); if (S.tab === 'seats') window.ACT_FEEDBACK?.sync?.(panel); keep(); back(); }
     panel.dataset.tab = S.tab;
   }
   // The Inspector drawn for S.card, the keyboard's place in its panel kept: each part (summary, tab strip, active tab)
@@ -373,7 +373,7 @@
     const h = ctx.h, t = c.track && typeof c.track === 'object' ? c.track : null, ol = h('ol', 'track6');
     const live = S.el.querySelector('.insp-body > details.track-detail');
     const was = patching && live && live.dataset.card === c.card ? null : live;
-    const shownTrack = ctx.track(ol, t, c.testSkip);
+    const shownTrack = ctx.track(ol, t, c.testSkip, false, c.repo);
     const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip, { usd: c.usd, done: c.done && c.done.usd });
     det.open = true;
     const out = shownTrack ? [ol, det] : [det];

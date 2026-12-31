@@ -249,7 +249,7 @@
   function heldCards(cards) {
     const h = S.ctx.h, T = window.DASH_APP.text, xs = cards.shown, of = cards.all.length;
     if (!xs.length) return null;
-    return group('cards', 'board-group', 'Held cards with no GitHub issue', xs.length === of ? String(of) : `${xs.length} of ${of}`, xs.map((x) => {
+    return group('cards', 'board-group', `Held cards with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}`, xs.length === of ? String(of) : `${xs.length} of ${of}`, xs.map((x) => {
       const li = h('li', 'bcard'), title = x.title || 'untitled', sel = later.selKey(x), head = h('div', 'row-main bcard-top bcard-top-wrap');
       li.dataset.card = String(x.card);
       head.append(...later.selBox(li, sel, String(x.card)), S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'));

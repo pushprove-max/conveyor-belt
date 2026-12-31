@@ -2,14 +2,13 @@
 """state.py append's refusal of a misspelled or mistyped card line, state.py check, and the readers of pylib/schema.py.
 Run by conveyor/unit/unit.sh when pylib/state.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
 unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
-# unit: conveyor/lib/control-defaults.json
 # unit: conveyor/lib/control.sh
-# unit: conveyor/pylib/controlrecord.py
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/recordserver.py
 # unit: conveyor/pylib/hiddenrec.py
 # unit: conveyor/pylib/tables.py
 # unit: conveyor/pylib/tests/rpchelp.py
+# unit: conveyor/pylib/tests/statehelp.py
 import contextlib
 import importlib
 import io
@@ -18,7 +17,6 @@ import os
 import socket
 import struct
 import sys
-import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -30,15 +28,10 @@ schema = importlib.import_module("pylib.schema")
 state = importlib.import_module("pylib.state")
 daemon = importlib.import_module("pylib.daemon")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
+statehelp = importlib.import_module("pylib.tests.statehelp")
 
-T ="2026-03-01T00:00:00Z"
+T, line, Folder = statehelp.T, statehelp.line, statehelp.Folder
 ANSWER = {"decided": T, "read": T, "kept": None}  # a build start line's answerAt, a time not known as null
-
-
-def line(step, result="ok", **kw):
-    return {"card": "c1", "issue": 1, "step": step, "time": T, "tokens": {"claude": 0, "codex": 0}, "result": result,
-            "sha": "", "reason": "", **kw}
-
 
 # One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
@@ -57,16 +50,11 @@ GOOD = [
                     {"file": "b", "read": False, "removedAsserts": None, "changedExpected": None, "skipsAdded": None,
                      "timeoutsRaised": None, "casesDeleted": None}]),
     line("landed", done="main"),
-    line("split", "split", split={"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 2, "doneWhen": 3, "files": 4},
-                                  "verdict": "split", "why": "w", "filed": [5], "cards": ["c"], "held": True, "labels": {"c": ["l"]},
-                                  "slices": [{"title": "t", "covers": [1], "dependsOn": [], "doneWhen": ["d"], "files": ["a"]}],
-                                  "forced": True, "resumed": "c0", "answer": "a", "first": {"why": "w0", "answer": "a0"}}),
+    statehelp.SPLIT,
     line("lint", "findings", lint={"asInstalled": True, "gate": "review", "commands": [
         {"findings": 1, "n": 1, "result": "findings", "run": "ruff", "sec": 0.5, "why": None,
          "reported": [{"file": "a.py", "line": 3, "text": "E1"}]}]}),
-    line("grown", "kept", grown={"files": 9, "limit": 8, "mode": "shadow", "verdict": "keep", "why": "w", "core": ["a"], "after": 2,
-                                 "withdrawn": [], "filed": [], "cards": [], "answer": "",
-                                 "slices": [{"title": "t", "dependsOn": [], "doneWhen": [], "files": ["a"]}]}),
+    statehelp.GROWN,
     line("amend", amend={"card": None, "entry": "e", "old": ["a"], "new": ["b"]}),
     line("decision", decision={"question": "q", "options": ["a", "b"]}),
     line("build", wontfix="option 1: WONT-FIX: leave it"),
@@ -244,40 +232,14 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix", "now", "codexCorrection",
-           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "attemptAccounts", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing", "carriedSec"}
+           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing", "carriedSec"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "now", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "fixResumeMiss", "attemptAccounts", "buildPrompt", "hidden",
+            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden",
             "timedOut", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection", "carriedSec"}
-
-
-class Folder(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.folder = self._tmp.name
-
-    def call(self, *args, data=b""):
-        """state.py <folder> <args> in this process, its stdin data: (exit, stdout, stderr). The database connections
-        the call opened are closed after it, as its process's end closes them."""
-        out, err, dbs, real = io.StringIO(), io.StringIO(), [], state.tables.connect
-        with mock.patch.object(state, "stdin", return_value=data), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(state.tables, "connect", side_effect=lambda f: dbs.append(real(f)) or dbs[-1]):
-            try:
-                rc = state.main(["state.py", self.folder, *args])
-            except SystemExit as e:
-                rc = e.code
-            finally:
-                for db in dbs:
-                    db.close()
-        return rc, out.getvalue(), err.getvalue()
-
-    def file(self, t):
-        with open(os.path.join(self.folder, state.TABLES[t]), "rb") as f:
-            return f.read()
 
 
 class Append(Folder):
@@ -779,7 +741,7 @@ class Daemon(Folder):
         for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state views", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state testdeps views", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):
@@ -880,108 +842,53 @@ class Daemon(Folder):
         self.assertFalse(os.path.exists(sock_path))
 
 
-class Load(unittest.TestCase):
-    def test_keeps_unknown_fields_and_steps_and_refuses_a_wrong_type(self):
-        """#2015: a newer engine's field and step are kept as they are; a known field of the wrong type, even on a step
-        this schema does not know, raises SchemaError naming that field."""
-        r = schema.load(line("future", newField={"a": 1}, **{"class": "x"}))
-        self.assertEqual((r.step, r.class_, r.extra), ("future", "x", {"newField": {"a": 1}}))
-        self.assertIs(schema.load(GOOD[0]).sec, schema.ABSENT)
-        for bad, field in ((line("future", sec="9"), "sec"), (line("picked", issue="1"), "issue"), (line("landed", lint=[]), "lint"), ([], "(not an object)")):
-            with self.assertRaises(schema.SchemaError, msg=f"load({bad!r})") as e:
-                schema.load(bad)
-            self.assertEqual(e.exception.field, field, f"load({bad!r})")
+class FailedTests(Folder):
+    def write(self, t, lines):
+        with open(os.path.join(self.folder, state.TABLES[t]), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
-    def test_reads_the_control_record(self):
-        """The seed's control record reads whole; a key a newer engine added is kept; a known key of the wrong type
-        raises SchemaError naming it."""
-        with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
-            seed = json.load(f)
-        del seed["defaults"]  # Only the control seed goes into the record.
-        # Catch new defaults that fall into extra unchecked, as guard5h once did.
-        c = schema.load_control(seed)
-        self.assertEqual(c.extra, {})
-        for k, value in seed.items():
-            with self.subTest(key=k):
-                self.assertEqual(getattr(c, k), value)
-                with self.assertRaises(schema.SchemaError) as error:
-                    # No control field accepts a list containing null.
-                    schema.load_control({**seed, k: [None]})
-                self.assertEqual(error.exception.field, k)
+    def test_failedtests_uses_step_indexes_and_filters_eligible_rows(self):
+        """Bug caught: failedtests scanned non-test rows, reversed retried-then-cards order, changed a stored line (its
+        number format or the spaces around it), dropped pass rows with dict rerun.failures, or emitted malformed or
+        ineligible lines."""
+        r_fail = '  {"card":"r1","step":"test","result":"fail","sec":31.70} '
+        r_pass_rerun = '{"card":"r2","step":"test","result":"pass","rerun":{"failures":{"files":[]}}}'
+        c_fail = '{"card":"c2","step":"test","result":"fail","sec":2.50}'
+        c_pass_rerun = '{"card":"c3","step":"test","result":"pass","rerun":{"failures":{"files":[{"file":"b.test.sh"}]}}}'
+        self.write("retried", ["not json", "[]", json.dumps(line("build", "fail", card="r0")), r_fail, r_pass_rerun,
+                               json.dumps(line("test", "pass", card="r3", rerun={"failures": []})),
+                               json.dumps(line("test", "pass", card="r4", rerun="bad"))])
+        self.write("cards", ["bad json", json.dumps(line("review", "fail", card="c0")),
+                             json.dumps(line("test", "pass", card="c1")),
+                             json.dumps(line("test", "pass", card="c4", rerun=None)), c_fail, c_pass_rerun])
+        ran, real = [], state.tables.connect
 
-        c = schema.load_control({**seed, "laterKey": 1})
-        self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
-        # Bug: guard5h went into extra, so even a text threshold passed the schema check.
-        for k, v in (("mode", "running"), ("cap", "6"), ("guard5h", "80"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):
-            with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
-                schema.load_control({**seed, k: v})
-            self.assertEqual(e.exception.field, k)
+        def traced(folder):
+            db = real(folder)
+            db.set_trace_callback(ran.append)
+            return db
 
-    def test_reads_the_control_records_objects_by_their_fields(self):
-        """Bug: rules, cards, startHeld, released, onboarded, suiteMachine and preset were read as any
-        object, so a setting of the wrong type inside one (rules.push "yes", which ctlcheck() refuses) read as good. Each
-        of their shapes ctlcheck() accepts still reads, and a rule a newer engine added is kept."""
-        with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
-            seed = json.load(f)
-        choice = {"model": "m", "effort": "high"}
-        good = {**seed, "rules": {**seed["rules"], "laterRule": 1}, "cards": {"7": {"builder": {"model": "m"}, "judge": choice}},
-                "startHeld": [{"from": 1, "to": 2}, {"from": 3, "to": None}], "released": {"7": "t", "8": {"at": "t", "sum": "0" * 64}},
-                "onboarded": {"at": "t", "rules": ["push"]},
-                "preset": {"at": "t", "id": "p", "set": {}, "version": 1, "was": None}}
-        for machine in ({"kind": "local"}, {"kind": "devbox", "idleStop": "1h", "size": "s", "tag": "t", "box": "b"},
-                        {"kind": "ssh", "dir": "~/x", "target": "h"}, {"kind": "actions", "machines": 12}):
-            self.assertEqual(schema.load_control({**good, "suiteMachine": machine}).suiteMachine, machine)
-        # Bug: load_control() took the rules but dropped the rule a newer engine added.
-        self.assertEqual(schema.load_control(good).rules, good["rules"], "load_control dropped rules.laterRule")
-        for k, v in (("rules", {**seed["rules"], "push": "yes"}), ("rules", {"split": "maybe"}), ("cards", {"7": {"builder": {"model": 1}}}),
-                     ("cards", {"7": {"tester": choice}}), ("startHeld", [{"from": "1", "to": None}]), ("released", {"7": 5}),
-                     ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}),
-                     ("suiteMachine", {"kind": "cloud"}),
-                     ("suiteMachine", {"kind": "actions"}),
-                     ("suiteMachine", {"kind": "actions", "machines": "12"}),
-                     ("suiteMachine", {"kind": "ssh", "dir": "~/x"}), ("preset", {"at": "t", "id": "p", "set": {}, "version": "1"})):
-            with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
-                schema.load_control({**good, k: v})
-            self.assertEqual(e.exception.field, k, f"load_control of {k}: {v!r}")
+        with mock.patch.object(state.tables, "connect", side_effect=traced):
+            rc, out, err = self.call("ask", "failedtests")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out.split("\n"), [r_fail, r_pass_rerun, c_fail, c_pass_rerun, ""])
+        # The plans of the statements the call itself ran: a copy of the SQL here would miss a change of the real query.
+        reads = [s for s in ran if s.startswith("SELECT") and "step = 'test'" in s]
+        self.assertEqual(len(reads), 2, reads)
+        with contextlib.closing(state.connect(self.folder)) as db:
+            for t, sql in zip(("retried", "cards"), reads):
+                self.assertIn(f"{t}_step", " | ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql)))
 
-    def test_reads_a_union_in_a_types_text_with_no_uniontype(self):
-        """Bug: jsontype.py imported types.UnionType and read the `X | Y` of its types with Python's own `|`, both of
-        Python 3.10, so on the older Python 3 the engine runs on (lib/records.sh) state.py append cards failed at the
-        import. A copy of jsontype.py loaded with no types.UnionType reads `X | Y` in a field's text as Union[X, Y]."""
-        import types
-        import typing
-        from importlib.util import module_from_spec, spec_from_file_location
-        kept = vars(types).get("UnionType")
-        name = "jsontype_no_uniontype"
-        self.addCleanup(sys.modules.pop, name, None)
-        try:
-            if kept is not None:
-                del types.UnionType
-            loader = spec_from_file_location(name, os.path.join(CONVEYOR, "pylib", "jsontype.py"))
-            assert loader and loader.loader
-            jt = module_from_spec(loader)
-            sys.modules[name] = jt
-            loader.loader.exec_module(jt)
-        finally:
-            if kept is not None:
-                types.UnionType = kept
-        shape = type("Probe", (jt.Shape,), {"__module__": name, "__annotations__": {"n": "float | None", "m": "dict[str, str | list[float]]"}})
-        (_, n, *_), (_, m, *_) = jt.spec(shape)
-        self.assertIs(typing.get_origin(n), typing.Union)
-        self.assertEqual([jt.conform(n, v) for v in (1, None, "1")], [True, True, False])
-        self.assertEqual([jt.conform(m, v) for v in ({"a": "b", "c": [1]}, {"a": 1})], [True, False])
-        self.assertTrue(jt.shaped(shape, {"n": None, "m": {}}))
-        # Bug: schema.py or controlrecord.py (what state.py append cards imports) lost its postponed annotations, so
-        # on Python 3.9 their `X | Y` fields fail at the import; on a newer Python only text annotations show that.
-        from dataclasses import fields, is_dataclass
-        record = importlib.import_module("pylib.controlrecord")
-        for mod in (schema, record):
-            shapes = [c for c in vars(mod).values() if is_dataclass(c) and c.__module__ == mod.__name__]
-            self.assertTrue(shapes, f"{mod.__name__} has no Shape")
-            for c in shapes:
-                for f in fields(c):
-                    self.assertIsInstance(f.type, str, f"{mod.__name__}.{c.__name__}.{f.name}: its type is no text")
-                self.assertEqual(len(jt.spec(c)), len([f for f in fields(c) if not f.metadata.get("extra")]), c.__name__)
+    def test_failedtests_leaves_out_marked_cards_lines_still_unknown(self):
+        """Bug caught: a failure line the record check marked unknown was answered, a marked line the check now accepts
+        or a retried line of a marked number was dropped, or marks that are not line numbers were taken."""
+        newer, good = json.dumps(line("test", "fail", zzzNew=1)), json.dumps(line("test", "fail"))
+        self.write("retried", [newer])
+        self.write("cards", [newer, good, newer])
+        rc, out, err = self.call("ask", "failedtests", "--unknown=1,2")
+        self.assertEqual((rc, out.splitlines(), err), (0, [newer, good, newer], ""))
+        for bad in ("extra", "--unknown=", "--unknown=1,x"):
+            self.assertEqual(self.call("ask", "failedtests", bad)[0], 2, f"failedtests {bad}")
 
 
 if __name__ == "__main__":

@@ -658,6 +658,7 @@ class TestBrokerStateGuards(unittest.TestCase):
         )
         proc = subprocess.Popen(["python3", "-c", script, pid_file], start_new_session=True)
         end = time.monotonic() + 5.0
+        # Poll the real subprocess until it publishes its grandchild PID file; process-group kill tests need a live OS child session with no shared in-process barrier.
         while time.monotonic() < end and not os.path.exists(pid_file):
             time.sleep(0.02)
         self.assertTrue(os.path.exists(pid_file), "descendant pid file was not written")
@@ -667,6 +668,7 @@ class TestBrokerStateGuards(unittest.TestCase):
 
     def _pid_dead(self, pid: int, timeout: float = 3.0) -> bool:
         end = time.monotonic() + timeout
+        # Poll os.kill(pid, 0) until the kernel removes the grandchild PID; this test process cannot wait() on a non-child process.
         while time.monotonic() < end:
             try:
                 os.kill(pid, 0)

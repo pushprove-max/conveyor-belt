@@ -942,40 +942,76 @@ test('blocked Retry shows Retrying after confirmation, then reports the result i
 
 // Bug it catches (E2): undoing Queue (release) on a held pipeline issue left ACT_FEEDBACK active with keepDisabled,
 // so the restored button showed Queued or stayed disabled after the 2.5 s timer fired.
-test('pipeline Queue Undo restores an enabled Queue button before and after the ok timer', async () => {
-  for (const afterTimer of [false, true]) {
-    const d = full(), data = d.panels.needs.data;
-    data.cards.waiting = [];
-    data.cards.blocked = [];
-    data.cards.asks = [];
-    data.cards.before = [];
-    data.decisions = [];
-    data.retried = [];
-    data.cards.pipeline = [{ repo: 'sample', issue: 77, title: 'Pipeline tweak', reason: 'Touches pipeline' }];
-    const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
-    const queue = [...deck.querySelectorAll('[data-group="pipeline"] .answer button')].find((b) => b.textContent === 'Queue');
-    assert.ok(queue);
-    w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-    queue.click();
-    await settle();
-    await settle();
-    if (afterTimer) {
-      const fbKey = `needs:issue:sample:77:release`;
-      w.ACT_FEEDBACK.clear(fbKey);
-      // Simulate clearState running after 2.5 s with keepDisabled: true.
-      queue.disabled = true;
-      queue.textContent = 'Queued';
-    }
-    const undo = [...w.document.querySelectorAll('#toast-stack button')].find((b) => b.textContent === 'Undo');
-    assert.ok(undo, `Undo toast present (afterTimer=${afterTimer})`);
-    undo.click();
-    await settle();
-    await settle();
-    assert.equal(queue.textContent, 'Queue', `label restored (afterTimer=${afterTimer})`);
-    assert.equal(queue.disabled, false, `button re-enabled (afterTimer=${afterTimer})`);
-    assert.equal(queue.hidden, false, `button visible (afterTimer=${afterTimer})`);
-    assert.equal(queue.classList.contains('is-ok'), false, `is-ok cleared (afterTimer=${afterTimer})`);
+async function checkPipelineQueueUndo(afterTimer) {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.waiting = [];
+  data.cards.blocked = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.decisions = [];
+  data.retried = [];
+  data.cards.pipeline = [{ repo: 'sample', issue: 77, title: 'Pipeline tweak', reason: 'Touches pipeline' }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const queue = [...deck.querySelectorAll('[data-group="pipeline"] .answer button')].find((b) => b.textContent === 'Queue');
+  assert.ok(queue);
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  queue.click();
+  await settle();
+  await settle();
+  if (afterTimer) {
+    const fbKey = `needs:issue:sample:77:release`;
+    w.ACT_FEEDBACK.clear(fbKey);
+    // Simulate clearState running after 2.5 s with keepDisabled: true.
+    queue.disabled = true;
+    queue.textContent = 'Queued';
   }
+  const undo = [...w.document.querySelectorAll('#toast-stack button')].find((b) => b.textContent === 'Undo');
+  assert.ok(undo, `Undo toast present (afterTimer=${afterTimer})`);
+  undo.click();
+  await settle();
+  await settle();
+  assert.equal(queue.textContent, 'Queue', `label restored (afterTimer=${afterTimer})`);
+  assert.equal(queue.disabled, false, `button re-enabled (afterTimer=${afterTimer})`);
+  assert.equal(queue.hidden, false, `button visible (afterTimer=${afterTimer})`);
+  assert.equal(queue.classList.contains('is-ok'), false, `is-ok cleared (afterTimer=${afterTimer})`);
+}
+test('pipeline Queue Undo restores an enabled Queue button before the ok timer', () => checkPipelineQueueUndo(false));
+test('pipeline Queue Undo restores an enabled Queue button after the ok timer', () => checkPipelineQueueUndo(true));
+
+// Bug it catches (F5): a needs refresh replaced the pipeline row's .answer box before Undo ran, so runUndo updated
+// the detached old button and left the live Queue button disabled and labeled Queued with is-pending on the row.
+test('pipeline Queue Undo restores live Queue button after snapshot replaces action bar', async () => {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.waiting = [];
+  data.cards.blocked = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.decisions = [];
+  data.retried = [];
+  data.cards.pipeline = [{ repo: 'sample', issue: 77, title: 'Pipeline tweak', reason: 'Touches pipeline' }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const queueBtn = () => deck.querySelector('[data-group="pipeline"] button[data-act="release"]');
+  const oldQueue = queueBtn();
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  oldQueue.click();
+  await settle();
+  await settle();
+  // Trigger a needs panel refresh while fbKey is in ACT_FEEDBACK so renewRow replaces .answer.
+  const d2 = structuredClone(d);
+  d2.panels.needs.data.cards.pipeline[0].reason = 'Updated reason';
+  w.sources[0].emit('panel', { id: 'needs', part: d2.panels.needs, updatedAt: d2.updatedAt });
+  const liveQueue = queueBtn();
+  assert.notEqual(liveQueue, oldQueue, 'refresh replaced the pipeline action bar');
+  const undo = [...w.document.querySelectorAll('#toast-stack button')].find((b) => b.textContent === 'Undo');
+  assert.ok(undo, 'Undo toast present after refresh');
+  undo.click();
+  await settle();
+  await settle();
+  assert.equal(liveQueue.textContent, 'Queue');
+  assert.equal(liveQueue.disabled, false);
+  assert.equal(liveQueue.hidden, false);
+  assert.equal(liveQueue.classList.contains('is-ok'), false);
+  assert.equal(liveQueue.closest('li').classList.contains('is-pending'), false);
 });
 
 // Bug it catches (E3): submitting an empty answer on a triaged decision wrote the validation note to a detached element.
@@ -1055,6 +1091,9 @@ test('retrying a failed Custom instruction with new text clears the old failure 
   await settle();
   await settle();
   assert.equal(run.textContent, '✓ Retried');
+  // Hide the Action Dock so an orphaned failure state is hidden and would emit a stale red toast on snapshot.
+  w.CT_OVERLAYS.showDock(false);
+  assert.equal(Boolean(run.closest('[hidden]')), true);
   w.ACT_FEEDBACK.onSnapshot();
   assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null);
 });
@@ -1219,4 +1258,140 @@ test('ACT_FEEDBACK.sync preserves Run Safe Recommended button after a taken 5xx 
   assert.notEqual(customBtn.textContent, 'Try again');
   w.ACT_FEEDBACK.clear('custom-empty-retry');
   customBtn.remove();
+});
+
+// Bug it catches (F2): starting Hold after a failed Retry on a blocked row left the old Retry failure state active,
+// so onSnapshot() opened a stale red toast once the row turned .is-pending.
+test('issueActions clears failed sibling state when another action succeeds', async () => {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  data.retried = [];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const retry = deck.querySelector('[data-group="blocked"] button[data-act="retry"]');
+  const hold = deck.querySelector('[data-group="blocked"] button[data-act="unblock"]');
+  w.reply = new Response('Conflict', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  retry.click();
+  retry.click();
+  await settle(); await settle();
+  assert.equal(retry.textContent, 'Try again');
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  hold.click();
+  await settle(); await settle();
+  assert.equal(hold.closest('li').classList.contains('is-pending'), true);
+  w.ACT_FEEDBACK.onSnapshot();
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null);
+});
+
+// Bug it catches (F2): starting Decline after a failed Approve in yesActions left the failed Approve state active,
+// so onSnapshot() opened a stale red toast once the row turned .is-pending.
+test('yesActions clears failed sibling state when another action succeeds', async () => {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.blocked = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const approve = deck.querySelector('[data-group="waiting"] button[data-act="approve"]');
+  const decline = deck.querySelector('[data-group="waiting"] button[data-act="decline"]');
+  const why = deck.querySelector('[data-group="waiting"] input[aria-label^="Why not"]');
+  w.reply = new Response('Conflict', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  approve.click();
+  approve.click();
+  await settle(); await settle();
+  assert.equal(approve.textContent, 'Try again');
+  why.value = 'Not now';
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  decline.click();
+  decline.click();
+  await settle(); await settle();
+  assert.equal(decline.closest('li').classList.contains('is-pending'), true);
+  w.ACT_FEEDBACK.onSnapshot();
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null);
+});
+
+// Bug it catches (F2): pressing option 2 after option 1 failed in askRow left option 1's bad state active,
+// so onSnapshot() opened a stale red toast once the row turned .is-pending.
+test('askRow clears failed sibling state when another option succeeds', async () => {
+  const d = full(), data = d.panels.needs.data;
+  data.cards.waiting = [];
+  data.cards.blocked = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  data.cards.asks = [{ repo: 'sample', card: 'c3-17', title: 'Format choice', since: d.updatedAt, question: 'Which format?', options: ['CSV', 'PDF'] }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const [opt1, opt2] = deck.querySelectorAll('[data-group="asks"] .btn-option');
+  w.reply = new Response('Conflict', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  opt1.click();
+  await settle(); await settle();
+  assert.equal(opt1.textContent, 'Try again');
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  opt2.click();
+  await settle(); await settle();
+  assert.equal(opt2.closest('li').classList.contains('is-pending'), true);
+  w.ACT_FEEDBACK.onSnapshot();
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null);
+});
+
+// Bug it catches (F3): taken 500 responses were prefixed with Not done/Not dismissed/Not undone in needs-amend,
+// wholeDismissControls, standingControls, and pipeline Queue Undo.
+test('taken 500 omits Not done/dismissed/undone prefix on amend, wholeDismiss, standing, and runUndo', async () => {
+  const d = full(), data = d.panels.needs.data;
+  const base = data.cards.blocked[0];
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.decisions = [];
+  data.retried = [];
+  data.cards.blocked = [
+    { ...base, issue: 0, card: 'c2-part1', name: 'Split part of #13', part: { n: 1, of: 2 } },
+    { ...base, triage: { diag: 'Failed.', recommended: { label: 'Retry', action: 'retry', args: [base.issue] }, alwaysRule: { kind: 'first-test-retry', label: 'Always retry' } } },
+  ];
+  if (!Array.isArray(data.kinds)) data.kinds = [];
+  if (!data.kinds.some((k) => k.kind === 'whole')) data.kinds.push({ kind: 'whole', title: 'Whole review failed' });
+  data.entries = { ...(data.entries || {}), whole: [{ repo: 'sample', issue: 88, title: 'Whole review failed', since: d.updatedAt }] };
+  data.cards.pipeline = [{ repo: 'sample', issue: 77, title: 'Pipeline tweak', reason: 'Touches pipeline' }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+
+  // needs-amend
+  const amendBox = deck.querySelector('.part-amend');
+  amendBox.querySelector('textarea').value = '- New item';
+  const amendBtn = amendBox.querySelector('button');
+  w.reply = new Response('amended; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  amendBtn.click();
+  await settle(); await settle();
+  assert.equal(amendBtn.parentElement.querySelector(`.af-why[data-for-focus="${amendBtn.dataset.focus}"]`)?.textContent, 'amended; ruling NOT logged');
+
+  // standingControls
+  const saveRule = deck.querySelector('[data-group="blocked"] .save-rule');
+  w.reply = new Response('saved rule; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  saveRule.click();
+  await settle(); await settle();
+  assert.equal(saveRule.parentElement.querySelector(`.af-why[data-for-focus="${saveRule.dataset.focus}"]`)?.textContent, 'saved rule; ruling NOT logged');
+
+  // wholeDismissControls
+  const dismiss = deck.querySelector('[data-group="whole"] button');
+  w.reply = new Response('dismissed #88; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  dismiss.click();
+  await settle(); await settle();
+  assert.equal(dismiss.parentElement.querySelector(`.af-why[data-for-focus="${dismiss.dataset.focus}"]`)?.textContent, 'dismissed #88; ruling NOT logged');
+
+  // runUndo
+  const queue = deck.querySelector('[data-group="pipeline"] button[data-act="release"]');
+  w.reply = new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  queue.click();
+  await settle(); await settle();
+  const undo = [...w.document.querySelectorAll('#toast-stack button')].find((b) => b.textContent === 'Undo');
+  w.reply = new Response('held #77; ruling NOT logged', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  undo.click();
+  await settle(); await settle();
+  const warnToast = w.document.querySelector('#toast-stack .toast.warn');
+  assert.ok(warnToast, 'taken Undo shows warn toast');
+  assert.doesNotMatch(warnToast.textContent, /Not undone:/);
+  assert.match(warnToast.textContent, /held #77; ruling NOT logged/);
 });

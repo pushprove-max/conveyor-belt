@@ -265,13 +265,14 @@
     });
     b.setAttribute('aria-expanded', String(!!open));
     const pk = S.picks.get(key);
-    const ask = button('Pick for me', 'btn-quiet', 'seats-pick', `Ask the project's judge to pick the settings of ${t}`, () => pick(item, P));
+    const ask = button('Pick for me', 'btn-quiet', 'seats-pick', `Ask the project's judge to pick the settings of ${t}`, (e) => pick(item, P, e?.currentTarget || ask));
+    ask.dataset.focus = `seats-pick:${key}`;
     ask.disabled = !!(pk && pk.busy);
     const acts = h('div', 'board-acts');
     acts.append(b, ask);
     box.append(line, acts);
     if (open) box.append(seatsForm(item, P, opts));
-    if (pk) box.append(picked(item, pk, key));
+    if (pk && !pk.busy) box.append(picked(item, pk, key));
     el.append(box);
   }
   function seatsForm(item, P, opts = {}) {
@@ -287,47 +288,79 @@
         s: p, choices: issues(p && p.choices), modelName: S.ctx.modelName, efforts: (m, c) => effortsOf(k, m, P, c), effortFirst: 'Project\'s effort',
         same: by ? 'the effort it names' : 'the project\'s effort', d: d[k] }));
     });
-    f.append(button(opts.saveLabel || 'Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
+    const saveBtn = button(opts.saveLabel || 'Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
       const was = S.seats.base;
       const changed = SEATS.map(([k]) => k).filter((k) => !d[k].stale && (d[k].cli !== was[k].cli || d[k].model !== was[k].model || (d[k].model && d[k].effort !== was[k].effort)));
       if (!changed.length) { say('Nothing changed.'); return; }
       if (changed.some((k) => d[k].cli && !d[k].model)) { say('Pick the model first.'); return; }
       const changes = changed.map((k) => (d[k].model ? [String(n), k].concat(d[k].cli ? [d[k].cli] : [], [d[k].model], d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
-      sendAll(changes, S.seats.repo).then((ok) => { if (ok) { S.seats = null; drawn(); } });
-    }));
+      const repo = S.seats.repo;
+      sendAll(changes, repo, { btn: saveBtn, focus: `seats-save:${repo}#${n}`, running: 'Saving', done: 'Saved', showToast: true,
+        onOk: () => { if (S.seats && S.seats.issue === n && S.seats.repo === repo) S.seats = null; } });
+    });
+    saveBtn.dataset.focus = `seats-save:${S.seats.repo}#${n}`;
+    f.append(saveBtn);
     return f;
   }
   // One POST control card after another to the project the settings were opened or picked in (repo), each once the
   // one before it was done; stops at the first refused. Each answers in the panel the Save or Apply was pressed in, not
   // in one clicked while an earlier send was out.
-  const sendAll = (list, repo) => {
-    const from = S.from;
-    return list.reduce((p, args) => p.then((ok) => ok && send('card', args, undefined, repo, undefined, undefined, from)), Promise.resolve(true));
+  const sendAll = (list, repo, fbSpec = null, from = S.from) => {
+    const af = window.ACT_FEEDBACK, place = later.fbPlace(from);
+    const ctrl = fbSpec && af ? af.start({ key: fbSpec.focus, focus: fbSpec.focus, btn: fbSpec.btn, repo, page: place.page, dest: place.dest, sub: place.sub, multiRepo: Boolean(place.multiRepo), onShow: place.onShow, running: fbSpec.running, done: fbSpec.done, showToast: Boolean(fbSpec.showToast), onDraw: drawn, onRetry: () => sendAll(list, repo, { ...fbSpec, btn: null }, from) }) : null;
+    let lastErr = '';
+    return list.reduce((p, args) => p.then((ok) => ok && send('card', args, undefined, repo, undefined, undefined, from, ctrl ? { quiet: true, onRefuse: (m) => { lastErr = m; } } : undefined)), Promise.resolve(true)).then((ok) => {
+      const hasOnOk = ok && typeof fbSpec?.onOk === 'function';
+      if (hasOnOk) fbSpec.onOk();
+      if (!ctrl) {
+        if (hasOnOk) drawn();
+        return ok;
+      }
+      if (ok) {
+        const msg = 'Done. The Board shows it in about a minute.';
+        say(msg, null, from, repo);
+        ctrl.ok({ doneText: fbSpec.done, detail: msg, showToast: Boolean(fbSpec.showToast) });
+      } else {
+        const msg = `Not done: ${lastErr || 'the build machine refused the change'}`;
+        say(msg, null, from, repo);
+        ctrl.fail({ reason: msg });
+      }
+      return ok;
+    });
   };
   // Pick for me: one judge call on the build machine, which can take minutes; the rest of the Board stays usable.
   // Its answer is kept, by the card's project and issue, only while the project steered is still the same: a switch
   // drops every pick (render()).
-  function pick(item, P) {
-    const n = item.issue, repo = P.repo, key = seatKey(P, n), ask = { busy: true, repo };
+  function pick(item, P, btn, from = S.from) {
+    const n = item.issue, repo = P.repo, key = seatKey(P, n), ask = { busy: true, repo }, af = window.ACT_FEEDBACK, place = later.fbPlace(from);
+    const focus = `seats-pick:${key}`;
+    const ctrl = af?.start({ key: focus, focus, btn, repo, page: place.page, dest: place.dest, sub: place.sub, multiRepo: Boolean(place.multiRepo), onShow: place.onShow, running: 'Asking', done: 'Picked', onDraw: drawn, onRetry: () => pick(item, P, null, from) }) || null;
     S.picks.set(key, ask);
     drawn();
     const keep = (v) => { if (S.picks.get(key) === ask) S.picks.set(key, { ...v, repo }); };
+    let pickedOk = false, errMsg = '';
     S.ctx.post('control', { action: 'card', args: [String(n), 'pick'], repo }).then((r) => r.text().then((t) => {
       const said = String(t).trim();
       let x = null;
       try { x = JSON.parse(said); } catch { x = null; }
       const ok = r.ok && x && typeof x === 'object' && SEATS.every(([k]) => x[k] && typeof x[k].model === 'string' && typeof x[k].why === 'string');
-      keep(ok ? { data: x } : { error: r.ok ? 'the judge gave no settings that the Board can read' : (said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`) });
-    })).catch((e) => { keep({ error: window.DASH_APP.NO_ANSWER, localError: e?.localError }); })
-      .then(() => { if (S.picks.has(key)) drawn(); });
+      pickedOk = ok;
+      if (!ok) errMsg = r.ok ? 'the judge gave no settings that the Board can read' : (said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`);
+      keep(ok ? { data: x } : { error: errMsg });
+    })).catch((e) => { errMsg = e?.localError || window.DASH_APP.NO_ANSWER; keep({ error: window.DASH_APP.NO_ANSWER, localError: e?.localError }); })
+      .then(() => {
+        if (pickedOk) ctrl?.ok({ doneText: 'Picked', detail: `The judge picked settings for #${n}. Nothing changed yet.` });
+        else if (errMsg) ctrl?.fail({ reason: `Not picked: ${errMsg}.` });
+        if (S.picks.has(key)) drawn();
+      });
   }
   // key: the pick's (seatKey).
   function picked(item, pk, key) {
     const h = S.ctx.h, n = item.issue, box = h('div', 'board-seats-picked');
     box.setAttribute('role', 'status');
-    if (pk.busy) { box.append(h('p', 'board-from', 'Asking the judge…')); return box; }
+    if (pk.busy) return h('span');
     if (pk.error) {
-      box.append(h('p', 'board-from', pk.localError || `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(key); drawn(); }));
+      box.append(h('p', 'board-from', pk.localError || `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(key); window.ACT_FEEDBACK?.clear?.(`seats-pick:${key}`); drawn(); }));
       return box;
     }
     const x = pk.data;
@@ -339,9 +372,12 @@
       box.append(p);
     });
     const acts = h('div', 'board-acts');
-    acts.append(button('Apply', 'btn-quiet', 'seats-apply', `Apply the picked settings to #${n}`, () => {
-      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo).then((ok) => { if (ok) { S.picks.delete(key); drawn(); } });
-    }), button('Discard', 'btn-quiet', 'seats-discard', 'Discard the picked settings', () => { S.picks.delete(key); drawn(); }));
+    const applyBtn = button('Apply', 'btn-quiet', 'seats-apply', `Apply the picked settings to #${n}`, () => {
+      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo, { btn: applyBtn, focus: `seats-apply:${key}`, running: 'Applying', done: 'Applied', showToast: true,
+        onOk: () => { if (S.picks.get(key) === pk) S.picks.delete(key); } });
+    });
+    applyBtn.dataset.focus = `seats-apply:${key}`;
+    acts.append(applyBtn, button('Discard', 'btn-quiet', 'seats-discard', 'Discard the picked settings', () => { S.picks.delete(key); drawn(); }));
     box.append(acts);
     return box;
   }

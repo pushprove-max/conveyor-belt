@@ -45,9 +45,16 @@
     opens.delete(at);
   }
 
-  function send(ctx, repo, v, panel) {
-    const at = `${repo} ${v}`;
-    const text = edits.get(at);
+  function send(ctx, repo, v, panel, btn = null) {
+    const at = `${repo} ${v}`, key = `release-notes:${repo}:${v}:save`;
+    if (saves.get(at)?.state === 'saving') return;
+    const text = edits.get(at), af = window.ACT_FEEDBACK;
+    const [running, done] = af ? af.verbs('notes-save') : ['', ''];
+    const fb = af?.start?.({
+      key, focus: key, btn: btn && btn.isConnected ? btn : null, repo,
+      page: 'Release', dest: 'live', sub: 'release', multiRepo: true, running, done,
+      showToast: true, onDraw: ctx.redraw, onRetry: () => send(ctx, repo, v, panel, null),
+    }) || null;
     saves.set(at, { state: 'saving' }); ctx.redraw();
     ctx.post('release-notes', { repo, version: v, text })
       .then((r) => (r.ok ? r.json().then((j) => {
@@ -55,10 +62,26 @@
         const kept = { key: read.get(at).key, state: 'read', text: asSaved(text) };
         read.set(at, kept);
         closeEdit(at, panel);
-        saves.set(at, { state: 'saved', findings: (Array.isArray(j.findings) ? j.findings : []).map(String), checked: j.checked !== false, text: kept.text });
-      }) : r.text().then((t) => saves.set(at, { state: 'refused', said: String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}` }))),
-      () => saves.set(at, { state: 'refused', said: window.DASH_APP.NO_ANSWER }))
-      .catch(() => saves.set(at, { state: 'refused', said: 'the Board could not read the answer. Open the notes again to see what is saved' }))
+        const findings = (Array.isArray(j.findings) ? j.findings : []).map(String), checked = j.checked !== false;
+        const msg = !checked ? 'Saved. The style check did not run.'
+          : findings.length ? `Saved. The style check found ${findings.length} ${findings.length === 1 ? 'break' : 'breaks'} of the notes style.`
+            : 'Saved. The style check found nothing.';
+        saves.set(at, { state: 'saved', findings, checked, text: kept.text });
+        fb?.ok({ doneText: 'Saved', detail: msg, showToast: true });
+      }) : r.text().then((t) => {
+        const err = String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}`;
+        saves.set(at, { state: 'refused', said: err });
+        fb?.fail({ reason: `Not saved: ${err}` });
+      })),
+      () => {
+        saves.set(at, { state: 'refused', said: window.DASH_APP.NO_ANSWER });
+        fb?.lost({ msg: window.DASH_APP.NO_ANSWER });
+      })
+      .catch(() => {
+        const err = 'the Board could not read the answer. Open the notes again to see what is saved';
+        saves.set(at, { state: 'refused', said: err });
+        fb?.fail({ reason: `Not saved: ${err}` });
+      })
       .then(() => ctx.redraw());
   }
 
@@ -83,10 +106,11 @@
   // What the last Save did, under the box: the style check's findings of the text saved, or why it was not saved.
   // text: the text shown now (the box's, else the notes read). The findings are of the text saved: when the text
   // shown is another (the owner typed, or Edit read another tab's Save), they are not shown.
-  function saidEl(h, ctx, sv, text) {
+  function saidEl(h, ctx, sv, text, saveKey) {
+    if (sv.state === 'saving') return null;
+    if (sv.state === 'refused' && window.ACT_FEEDBACK?.isActive?.(saveKey)) return null;
     const box = h('div', 'release-notes-check');
     box.setAttribute('role', 'status');
-    if (sv.state === 'saving') { box.append(h('p', 'row-meta', 'Saving…')); return box; }
     if (sv.state === 'refused') { box.append(fill(ctx, h('p', 'warn-note'), `Not saved: ${sv.said}`)); return box; }
     if (asSaved(text) !== sv.text) { box.append(h('p', 'row-meta', 'The text changed after the last Save. Save and check runs the style check again.')); return box; }
     const n = sv.findings.length;
@@ -133,7 +157,8 @@
       return part;
     }
     // said: the line of the last Save, which the open box replaces as the owner types.
-    const said = sv ? saidEl(h, ctx, sv, edits.has(at) ? edits.get(at) : got.text) : null;
+    const saveKey = `release-notes:${repo}:${v}:save`;
+    const said = sv ? saidEl(h, ctx, sv, edits.has(at) ? edits.get(at) : got.text, saveKey) : null;
     if (edits.has(at)) part.append(...editEls(ctx, repo, v, sv));
     else {
       const acts = h('div', 'release-notes-acts'), edit = button(h, 'Edit', 'notes-edit', 'Open the notes in a text box.');
@@ -160,24 +185,26 @@
     box.addEventListener('input', () => {
       edits.set(at, box.value);
       const part = box.closest('[data-figure="release-notes"]'), was = part && part.querySelector(':scope > .release-notes-check');
-      const now = was && sv && saidEl(h, ctx, sv, box.value);
+      const now = was && sv && saidEl(h, ctx, sv, box.value, `release-notes:${repo}:${v}:save`);
       if (now && now.textContent !== was.textContent) was.replaceWith(now);
     });
     // Preview shows the text in the box as the panel shows notes. The box stays in the page, hidden, so a new copy of
     // the page still waits for the edit (parts/app-view.js, busy()), and Save sends its text.
     const preview = modes.get(at) === 'preview';
     box.hidden = preview;
-    const saving = !!sv && sv.state === 'saving';
+    const saving = !!sv && sv.state === 'saving', saveKey = `release-notes:${repo}:${v}:save`;
     const save = button(h, 'Save and check', 'notes-save', `Save the notes as ${v}.md in the state folder, and run the style check on them. The release writes them into its release commit.`);
+    save.dataset.focus = saveKey;
     const cancel = button(h, 'Cancel', 'notes-cancel', 'Close the box. The edit is not saved.');
     save.disabled = saving; cancel.disabled = saving; box.readOnly = saving;
     // A redraw can keep the focused textarea but give the buttons handlers from a detached copy.
     save.addEventListener('click', (event) => {
-      if (saves.get(at)?.state !== 'saving') send(ctx, repo, v, event.currentTarget.closest('[data-panel]'));
+      if (saves.get(at)?.state !== 'saving') send(ctx, repo, v, event.currentTarget.closest('[data-panel]'), save);
     });
     cancel.addEventListener('click', (event) => {
       closeEdit(at, event.currentTarget.closest('[data-panel]'));
       if (saves.get(at) && saves.get(at).state === 'refused') saves.delete(at);
+      window.ACT_FEEDBACK?.clear?.(saveKey);
       ctx.redraw();
     });
     acts.append(save, cancel);

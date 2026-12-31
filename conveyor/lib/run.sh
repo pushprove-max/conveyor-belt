@@ -51,11 +51,6 @@ packturn() {
   [ -z "${inpushworker:-}" ] || return 0
   [ "$nopack" = "$told" ] || { told=$nopack; [ -z "$nopack" ] || printf '%s\n' "$nopack" >&2; }
 }
-# <conveyor.sh>: true when that script has the machine's Conveyor (its machine command, and room() under it). A pin older
-# than that would start cards past the machine's cap, pause and room: no loop restarts on it, and install-service
-# refuses it. The command is its line of the command table (`cmd machine `), or in a commit from before the table, its
-# arm of the dispatch case (`  machine) `).
-machined() { grep -qE '^(cmd machine |  machine\) )' "$1" 2>/dev/null; }
 # The issues, as a JSON list, of the cards a card on the belt waits on now (its live record's waits, at settle()) that
 # `retry` gave back: their lines are out of the card records. Nothing when there are none. The loop picks one of them
 # first, even with every slot taken: the cap counts every card that waits on it, and with the belt full of such cards
@@ -177,7 +172,7 @@ cardsrun() {
 }
 # How many open cards of the project that are not the loop's own run in a process of their own, alive: a `land-branch`
 # card runs in that command's process (landbranch(), lib/lane.sh). Each counts against the cap (turncount()), as the
-# loop's own card does, but one in its land step and not waiting (offcap()). One counts by its worktree line, or its
+# loop's own card does, but one in its land step and not waiting, or in its GitHub step (offcap()). One counts by its worktree line, or its
 # split check's start line, naming its process (pid and start), as revive() reads them. Bug: the loop left a
 # land-branch card out of the count, and with the cap full started another card beside it. The records are read anew,
 # not as the loop kept them (turncards()): the pick counts again under the records' lock (pick(), lib/pickserver.sh),
@@ -189,7 +184,7 @@ cardsother() { # <the loop's own cards, one a line>
   rows=$(recordask cardsother </dev/null) || return 1
   while IFS=$'\t' read -r c n p t; do
     [ -n "$c" ] && ! grep -qxF -- "$c" <<<"$1" && p_alive "$p" "$t" || continue
-    { read -r s < "$CARDS/$c.nocap" && [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } 2>/dev/null || echo "$c"
+    { read -r s < "$CARDS/$c.nocap" && { [ "$s" = github ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; }; }; } 2>/dev/null || echo "$c"
   done <<<"$rows"
 }
 # Wait for the timer, one of the loop's cards (mine), the
@@ -438,9 +433,7 @@ turnended() {
       wait "$p" 2>/dev/null; while kill -0 "$p" 2>/dev/null; do sleep 0.1; done
       read -r c n <<<"${mine[$p]}"; unset 'mine[$p]' 'took[$p]' 'ranon[$p]' 'kids[$p]'
       slotended "$c"
-      stopped "$c" "$n"; clean "$CARDS/$c"; rm -f "$CARDS/$c.exit"
-      locked moveout '.card == $c' --arg c "$c" && echo "conveyor: stopped card $c; issue #$n is back in the queue" \
-        || echo "conveyor: stopped card $c, but its lines could not be moved out of the card records: retry #$n by hand" >&2
+      stoppedback "$c" "$n"
     done < <(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done | locked halt)
     stdbkeeps
   fi
@@ -575,7 +568,7 @@ turnsay() { # Write loop.json when the counts or state change, including between
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
   turnsleep
-  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$((building - ${unreaped:-0}))" --argjson w "$idles" \
+  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-${nocli:-}}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$((building - ${unreaped:-0}))" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
     --arg oc "${othercards:-}" --argjson since "${restartsince:-null}" --arg wait "${restartwhy:-}" \
     '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}
@@ -721,14 +714,14 @@ turneligible() {
   red='' redtc=''; [ "$cap" -le 0 ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || return 1; [ "$building" -lt "$cap" ] || [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests(), at the cap only; red below it too: the pick below the cap takes that entry's fix card (REDONLY, turnpick())
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pick(), lib/pickserver.sh).
-  local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
+  local ask=$now lift=${ctl:-} over=''; [ "$now" != paused ] || { lift=$(pauselift "${ctl:-}") && ask=$(DAYSPENT=${dayspend:-} state "$lift" "$pct"); } || { lift=${ctl:-}; ask=$now; }
   # At capacity a new now entry may be the only reason to ask. Keep ctl for the guard comparison.
   local latest
   if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || latest=''; fi
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     if apifresh || acctqueueblocked "${ctl:-}" || ! healsonce; then waits=1
-    elif { [ "$ask" = running ] || { [ "$ask" = "paused by guard" ] && guardoverride "${ctl:-}"; }; } && ghwait >/dev/null; then waits=1 ghblocked=1
-    elif [ "$ask" != running ] && { [ "$ask" != "paused by guard" ] || ! guardoverride "${ctl:-}"; }; then asking=1
+    elif [ "$ask" != running ] && { [ "$ask" != "paused by guard" ] || ! { guardoverrideready "$lift" && over=1; }; }; then asking=1
+    elif ghwait >/dev/null; then waits=1 ghblocked=1
     else
       # shellcheck disable=SC2034 # turnpicks compares the wake count before each pick.
       ISSUESWOKE=${nudged:-}
@@ -761,7 +754,7 @@ turneligible() {
   # of it waits for a slot when it asks for none.
   # shellcheck disable=SC2034 # RUNNING is read by room() and slotput, from lib/pick.sh
   RUNNING=$inuse
-  slotupdate "$([ "$asking" = 1 ] && { [ "$ask" = running ] || { [ "$ask" = "paused by guard" ] && guardoverride "${ctl:-}"; }; } && echo 1)"
+  slotupdate "$([ "$asking" = 1 ] && { [ "$ask" = running ] || [ -n "$over" ]; } && echo 1)"
 }
 slotupdate() {
   if ! slotturn "$inuse" "${1:-}"; then

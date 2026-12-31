@@ -14,7 +14,7 @@
 // machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep cores; with "Test limits are on the Tests page.", #520), Build issues (P0, P1, P2, P3,
 // Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
-// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit),
+// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its limits that the snapshot's packSplit has: five, or four from an older engine),
 // Auto-pick models by card group (Off or
 // On; disabled the same way for a record with no rules.pick; and each seat's models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick),
 // Self-heals expiry (days), Auto-file docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Auto-push landed cards (On or Off;
@@ -114,12 +114,12 @@
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
-      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
+      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'split-partfiles']]],
     ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
-      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts', 'account', 'review-account'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
+      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts', 'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'quiet', 'lanes'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
-      ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'suite-machines', 'suite-workflow', 'suite-connection', 'nightly']]],
+      ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'suite-setup', 'suite-machines', 'suite-workflow', 'suite-connection', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'push-ci', 'pushbatch']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'guard5h', 'cardusd', 'issueusd', 'dayusd']]],
@@ -127,7 +127,7 @@
       'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'batchsize', 'harmbatch', 'healbatch']]],
   ];
   // The heading of the part of SETS that holds the row of the rule k, or null (no group has it).
-  const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };
+  const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1].replace('GitHub issues', window.DASH_TRACKER.issuePhrase(S.d?.repo, null, true)) : null; };
   const ARM_MS = 5000;    // a Queue that removes a label, or a Build choice that skips queued issues, waits this long for its second click
   // The finding kinds offered to pick from: those the review prompt names (its P0 level: security, data; its three
   // angles: bypass, behavior, tests). Any other word KIND takes can still be typed.
@@ -261,8 +261,8 @@
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
     if (action === 'suite-machine') return ['suite-machine', suite.undoArgs(c)];
-    if (action === 'cap' || action === 'guard' || action === 'guard-5h') {
-      const value = c[action === 'guard-5h' ? 'guard5h' : action];
+    if (action === 'cap' || action === 'guard' || action === 'guard-5h' || action === 'codex-guard' || action === 'codex-guard-5h') {
+      const value = c[{ cap: 'cap', guard: 'guard', 'guard-5h': 'guard5h', 'codex-guard': 'codexGuard', 'codex-guard-5h': 'codexGuard5h' }[action]];
       return [action, [num(value) === null ? 'off' : String(value)]];
     }
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
@@ -619,7 +619,7 @@
   // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
-  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
     'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits', 'pick-models', 'relnotes']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
@@ -805,6 +805,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-tracker', shared));
   Object.assign(shared, window.DASH_APP.use('rules-landing', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-accounts', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));

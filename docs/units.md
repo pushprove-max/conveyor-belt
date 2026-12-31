@@ -427,6 +427,8 @@ A word wider than the pane breaks between whole characters.
   The time on the right shows how long the action has run. After five minutes without output, a warning shows how
   long the worker has been silent. Each step shows **Starting** until the worker reports an action.
   After tests fail, for example, the next fix starts with **Fix · Starting**.
+  Before its tests run, a card in its Test step shows **running product checks**, **running project checks** or
+  **running test selection**.
   In its Test step, a card with test counts shows a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`. A card
   with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. This bar needs a total of
   test files above 0. A card with neither, or with test files run and no known total, shows its command or its step.

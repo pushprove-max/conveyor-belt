@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # The review of a plan: `conveyor.sh plan artifact | review | decide | gate` (commands/plan.sh, plancmd() in
-# lib/planrun.sh). A plan's decisions and mockups are its artifacts. A review round freezes them, with the talk, in a
+# lib/planrun.sh). A plan's decisions, mockups and specs are its artifacts. A review round freezes them, with the talk, in a
 # packet no one may write; 1 to PRVSEATS reviewers read it, each with a lens of its own and blind to the others (the
 # ones on Codex one at a time, after the others, which run at once); then an optional Judge, who is not one of the reviewers, reads their findings with no seat named. Kept with
 # the plan, in PLANS/<id>:
-#   artifacts/<decision|mockup>/<name>  the artifact's text. Each change is one more planRev (plansave()) and makes
-#                       the latest round stale (prvput()).
+#   artifacts/<decision|mockup|spec>/<name>  the artifact's text. Each change is one more planRev (plansave()) and makes
+#                       the latest round stale (prvput(), planspecstore()).
 #   reviews/<n>/packet/ round n's packet, read-only: plan.json, messages.jsonl, artifacts/, manifest.json (the sha256
 #                       of each artifact, prvmanifest()) and key.json {commitSha, planRev, artifactManifestSha}.
 #   reviews/<n>/round.json  {round, key, state (running, done, failed or stopped), pid and pstart (the review command while it
@@ -23,7 +23,7 @@
 #                       finding, severity, title, reason, time}.
 # A seat runs as a plan's run does (planexec()), read-only, in a detached worktree of the packet's commit, and its spend
 # goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left and a batch
-# drafted from its decisions and mockups as they are (`plan draft`, planbatchfresh() of lib/plandraft.sh); its seats
+# drafted from its decisions, mockups and specs as they are (`plan draft`, planbatchfresh() of lib/plandraft.sh); its seats
 # are not cut at the cap. Sourced by commands/plan.sh after lib/planrun.sh.
 PRVSEATS=6 # the most reviewer seats a round takes; the Judge is not one of them
 PRVSEV='["P0","P1","P2","P3"]'
@@ -33,7 +33,7 @@ PRVHOW="Read only: change no file, run no command that writes, and file nothing.
 # the Judge's {"verdicts": [...]}, each {finding, verdict, same?, why?}, one for each finding of the round.
 PRVOK='def quoteok: type == "object" and ((keys == ["file", "line", "text"] and (.file | type == "string" and test("^[^/]") and (test("(^|/)\\.\\.(/|$)") | not))
     and (.line | type == "number" and . >= 1 and . == floor) and (.text | type == "string" and test("\\S")))
-  or (keys == ["anchor", "artifact"] and (.artifact | type == "string" and test("^(decision|mockup)/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")) and (.anchor | type == "string" and test("\\S"))));
+  or (keys == ["anchor", "artifact"] and (.artifact | type == "string" and test("^(decision|mockup|spec)/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")) and (.anchor | type == "string" and test("\\S"))));
 def findok($sev): type == "object" and has("severity") and has("title") and ((keys - ["detail", "quotes", "severity", "title"]) == [])
   and (.severity | IN($sev[])) and (.title | type == "string" and test("\\S")) and ((.detail // "") | type == "string")
   and ((.quotes // []) | type == "array" and all(.[]; quoteok));
@@ -57,14 +57,23 @@ prvsave() {
   t=$f.$BASHPID
   jq -c "${@:4}" --arg now "$(clock)" "($3) | .updated = \$now" "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
 }
-# <artifacts folder>: its manifest, a JSON array of {artifact (decision/<name> or mockup/<name>), sha256}, by name.
+# <artifacts folder> [list]: its manifest, a JSON array of {artifact (decision/<name>, mockup/<name> or spec/<name>), sha256}, by name.
+# The specs are read with no link followed (planspecpy(), lib/planspec.sh). When they are refused, it says why on stderr and
+# fails; with list, for plan list, {artifact: "spec", sha256: null} stands for them, so the manifest matches no review or draft.
 prvmanifest() {
-  local f m s
+  local f m s specs='' rc=0
+  # A linked artifacts folder is refused also when the folder behind it has no spec: the plan's own spec can be hidden so.
+  # The specs come first, so that a linked artifacts folder is named before a file behind it is opened.
+  if [ -L "$1" ] || [ -L "$1/spec" ] || [ -e "$1/spec" ]; then
+    specs=$(planspecpy manifest "$1") || rc=$?
+    if [ "$rc:${2-}" = 2:list ]; then specs='{"artifact":"spec","sha256":null}'
+    elif [ "$rc" != 0 ]; then return 1; fi
+  fi
   m=$(for f in "$1"/decision/* "$1"/mockup/*; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
     s=$(p_sha256 < "$f") && jq -cn --arg a "${f#"$1"/}" --arg s "$s" '{artifact: $a, sha256: $s}' || exit 1
   done) || return 1
-  jq -sc 'sort_by(.artifact)' <<<"$m"
+  jq -sc 'sort_by(.artifact)' <<<"$m $specs"
 }
 # A round stale by an accept (or a legacy round with no staleBy whose staleWhy ends with the accept text).
 PRVSTALEACCEPT='def accepttail: "was accepted: the plan must change and be reviewed again"; def acceptwhy($id): "the finding \($id) \(accepttail)"; def stalebyaccept: .stale == true and ((.staleBy == "accept") or ((.staleBy == null) and (.staleWhy | type == "string") and (.staleWhy | endswith(accepttail))));'
@@ -79,16 +88,26 @@ prvstale() {
 }
 # <file | -> <what it is>: its text (planmsg()), or exit 2 when it cannot be read or holds no text.
 prvread() { planmsg "$1" 2> /dev/null || plandie "$2 $1 cannot be read or holds no text; nothing changed"; }
-# <id> decision|mockup <name> <file | ->: the artifact stored (prvput()).
+# <id> decision|mockup|spec <name> <file | ->: the artifact stored (prvput(), or planspecstore() for spec).
 prvartifact() {
-  local m
-  [[ $2 == decision || $2 == mockup ]] || { plandie "an artifact is a decision or a mockup, not $2; nothing changed"; return; }
+  local m f=$4 tmp rc=0
+  [[ $2 == decision || $2 == mockup || $2 == spec ]] || { plandie "an artifact is a decision, a mockup or a spec, not $2; nothing changed"; return; }
   [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { plandie "\"$3\" is no artifact name: letters, digits, dots, dashes and underscores, 64 at most; nothing changed"; return; }
+  if [ "$f" != - ]; then
+    [[ $f == /* ]] || f=$CALLED/$f
+    [[ -f $f && ! -L $f ]] || { plandie "the artifact file $4 must be a regular file and not a link; nothing changed"; return; }
+  fi
+  if [ "$2" = spec ]; then
+    tmp=$(mktemp "${TMPDIR:-/tmp}/conveyor-spec.XXXXXX") || return 1
+    m=$(planspecval "$4" "$tmp" '' '' '' '' '' '') || { rm -f "$tmp"; return 2; }
+    planlocked "$1" planspecstore "$1" "$3" "$tmp" "$m" || rc=$?
+    rm -f "$tmp"; return "$rc"
+  fi
   m=$(prvread "$4" "the artifact file") || return
   planlocked "$1" prvput "$1" "$2" "$3" "$m" --check
 }
 # <id> <kind> <name> <text> [--check]: plan artifact checks the changed draft under the same lock.
-# Write the artifact, then one more planRev (and draftRepair cleared for decision/batch)
+# Write the artifact, then one more planRev (for decision/batch, draftRepair and batchStale cleared)
 # and the latest round stale, and for a decision
 # the record's ground complete when its live run has its worktree (plangrounded(), lib/planrun.sh); nothing when its
 # text is as it was. The caller holds the plan's lock. The text is written first to .<name>.<pid>, a name the readers
@@ -98,7 +117,7 @@ prvput() {
   local id=$1 f=$PLANS/$1/artifacts/$2/$3 t=$PLANS/$1/artifacts/$2/.$3.$BASHPID rev filt='.'
   if [ -f "$f" ] && [ "$(<"$f")" = "$4" ]; then echo "conveyor: plan $id: the $2 $3 is as it was; nothing changed"; return 0; fi
   mkdir -p "${f%/*}" && printf '%s\n' "$4" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
-  [ "$2/$3" != decision/batch ] || filt='del(.draftRepair)'
+  [ "$2/$3" != decision/batch ] || filt='del(.draftRepair, .batchStale)'
   local batch=$PLANS/$id/artifacts/decision/batch b points=''
   if [ "${5:-}" = --check ] && [ -f "$batch" ]; then
     if [ "$2/$3" = decision/batch ] || ! b=$(pfbatch "$batch") || [ -z "$b" ] ||
@@ -143,14 +162,14 @@ prvseats() {
 }
 # <id> <seats>: the next round's packet frozen, read-only, and its round.json written (running, this command's pid);
 # prints the round's number. Refused (exit 2) while a run of the plan or a round lives, when the plan has no batch or
-# one drafted from other decisions and mockups (planbatchfresh(), lib/plandraft.sh), or when the plan has spent its
+# one drafted from other decisions, mockups and specs (planbatchfresh(), lib/plandraft.sh), or when the plan has spent its
 # cap or a run's spend has no price. The caller holds the plan's lock, so no pick lands between the check and the packet.
 prvfreeze() {
   local id=$1 d=$PLANS/$1 r state pid ps cap s n sha p m key
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps planusd cap || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run: review it when the run ends; nothing started"; return; }
   s=$(planbatchfresh "$id") || return 1
-  [ "$s" = true ] || { plandie "the plan has no draft of its issues for the decisions as they are: run plan draft $id; nothing started"; return; }
+  [ "$s" = true ] || { plandie "the plan has no draft of its issues for the decisions, mockups and spec as they are: run plan draft $id; nothing started"; return; }
   n=$(prvlast "$id")
   if [ "$n" -gt 0 ]; then
     jqget "$(<"$d/reviews/$n/round.json")" state state pid pid pstart ps || return 1
@@ -184,7 +203,7 @@ prvpacket() {
   fi
   printf '## The talk of the plan, oldest first\n\n'
   [ ! -f "$1/messages.jsonl" ] || jq -r '"### \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "The planner" end)\n\n\(.text)\n"' "$1/messages.jsonl"
-  printf '## The decisions and mockups\n\n'
+  printf '## The decisions, mockups and specs\n\n'
   while read -r a s; do
     if [[ $a == mockup/* && $a != "mockup/${n:+v$n}" && $a != "mockup/$named" ]]; then continue; fi
     printf '### %s (sha256 %s)\n\n%s\n\n' "$a" "$s" "$(<"$1/artifacts/$a")"
@@ -194,7 +213,7 @@ prvpacket() {
 prvask() {
   printf '%s\n' "You are reviewer $2 of a plan of work. Other reviewers read it apart from you. Find the flaws of its architecture, its security (its CSP too) and its scope, and most of all those your lens names." \
     "Lens: $3" "This folder is the project at commit $4: read what you need of it. $PRVHOW" \
-    'Give each flaw quotes that show it: a line of the project as {"file": "<path>", "line": <number>, "text": "<words of that line>"}, or words of a decision or mockup as {"artifact": "<decision or mockup>/<name>", "anchor": "<its words>"}.' \
+    'Give each flaw quotes that show it: a line of the project as {"file": "<path>", "line": <number>, "text": "<words of that line>"}, or words of a decision, mockup or spec as {"artifact": "<decision, mockup or spec>/<name>", "anchor": "<its words>"}.' \
     'Flag duplication against existing repository helpers or data sources (with repository file/line quotes) or parallel implementations across proposed parts (with artifact anchors).' \
     'End your answer with one JSON object, with nothing after it: {"findings": [{"severity": "P0", "title": "...", "detail": "...", "quotes": [...]}]}, or {"findings": []} when you find no flaw.' ''
   prvpacket "$1"

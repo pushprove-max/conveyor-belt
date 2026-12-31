@@ -3,6 +3,7 @@
 # timeout: 120
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
 
 # reusedrec() (lib/testcache.sh) writes the extra fields of a test pass that reuses an earlier pass (cardlanding(),
 # lib/cardland.sh). Bugs it catches: the emitted record fails the record check (recok / pylib/schema.py), drops zero
@@ -93,4 +94,75 @@ t_norunvoid() {
   jq -e '(has("coverage") | not) and (has("list") | not) and .wait == null and .run == null and .slotsFree == null' \
     "$T/$CASE/norun.rec" > /dev/null \
     || fail "testrec() after norun() still carried stale coverage, list, or timing fields: $(cat "$T/$CASE/norun.rec" 2>&1)"
+}
+
+# testcap() (lib/testrun.sh) reads stdb ask failedtests in place of { olds; recs; }. Bugs it catches: testcap() still
+# calls olds()/recs(), drops retried or pass-with-rerun.failures rows from failure ranking, ranks passes without dict
+# rerun.failures or timeout-only rerun passes (emitted by failedtests because rerun.failures is an object, then cleared
+# by failedrun), breaks CAPFIRST ordering or read-error fallback, or stdb() serves a stale cached failedtests answer
+# after retried.jsonl changes while cards.jsonl stays unchanged.
+t_testcap() {
+  setup '[]'
+  cat > "$ST/retried.jsonl" <<'EOF'
+not json
+{"card":"r0","issue":1,"step":"build","time":"2026-11-05T00:00:00Z","result":"fail","failures":{"files":[{"file":"a.test.sh","cases":[]}]}}
+{"card":"r1","issue":1,"step":"test","time":"2026-11-01T00:00:00Z","result":"fail","failures":{"files":[{"file":"d.test.sh","cases":[]}]}}
+{"card":"r2","issue":1,"step":"test","time":"2026-11-03T00:00:00Z","result":"pass","rerun":{"failures":{"files":[{"file":"c.test.sh","cases":[]}]}}}
+{"card":"r3","issue":1,"step":"test","time":"2026-11-09T00:00:00Z","result":"pass","rerun":{"failures":[]}}
+EOF
+  cat > "$ST/cards.jsonl" <<'EOF'
+{"card":"c0","issue":2,"step":"test","time":"2026-11-10T00:00:00Z","result":"pass"}
+{"card":"c1","issue":2,"step":"test","time":"2026-11-11T00:00:00Z","result":"pass","rerun":{"failures":{"timeout":{"file":"a.test.sh"}}}}
+{"card":"c2","issue":2,"step":"test","time":"2026-11-02T00:00:00Z","result":"fail","failures":{"files":[{"file":"b.test.sh","cases":[]}]}}
+{"card":"c3","issue":2,"step":"test","time":"2026-11-04T00:00:00Z","result":"pass","rerun":{"failures":{"files":[{"file":"e.test.sh","cases":[]}]}}}
+EOF
+  # shellcheck disable=SC2016 # $d and $RETRIED are expanded inside fx_in's engine shell
+  fx_in "d=$(printf %q "$T/$CASE")"'
+    olds() { return 99; }
+    recs() { return 99; }
+    CAPMAX=3 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh d.test.sh e.test.sh || exit 1
+    printf "%s|%s\n" "${CAPFILES[*]}" "$CAPLEFT" > "$d/rank0"
+    CAPMAX=3 CAPFIRST=1 testcap a.test.sh b.test.sh c.test.sh d.test.sh e.test.sh || exit 1
+    printf "%s|%s\n" "${CAPFILES[*]}" "$CAPLEFT" > "$d/rank1"
+    stdb ask failedtests > "$d/before" || exit 1
+    printf "%s\n" "{\"card\":\"r4\",\"issue\":3,\"step\":\"test\",\"time\":\"2026-11-08T00:00:00Z\",\"result\":\"fail\",\"failures\":{\"files\":[{\"file\":\"d.test.sh\",\"cases\":[]}]}}" >> "$RETRIED"
+    stdb ask failedtests > "$d/after" || exit 1
+    CAPMAX=3 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh d.test.sh e.test.sh || exit 1
+    printf "%s|%s\n" "${CAPFILES[*]}" "$CAPLEFT" > "$d/rank2"
+    stdb() { return 1; }
+    CAPMAX=3 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh d.test.sh e.test.sh || exit 1
+    printf "%s|%s\n" "${CAPFILES[*]}" "$CAPLEFT" > "$d/fallback"'
+  [ "$RC" = 0 ] || fail "testcap() harness failed: $(cat "$T/$CASE/run.out" 2>&1)"
+  [ "$(cat "$T/$CASE/rank0")" = 'e.test.sh c.test.sh b.test.sh|2' ] \
+    || fail "testcap() CAPFIRST=0 did not rank retried+cards fail and pass-with-rerun failures first: $(cat "$T/$CASE/rank0")"
+  [ "$(cat "$T/$CASE/rank1")" = 'a.test.sh e.test.sh c.test.sh|2' ] \
+    || fail "testcap() CAPFIRST=1 did not preserve the first file before failure ranking: $(cat "$T/$CASE/rank1")"
+  [ "$(jq -rs '[.[].card] | join(",")' "$T/$CASE/before")" = 'r1,r2,c1,c2,c3' ] \
+    || fail "stdb ask failedtests before retried append returned unexpected cards: $(cat "$T/$CASE/before")"
+  [ "$(jq -rs '[.[].card] | join(",")' "$T/$CASE/after")" = 'r1,r2,r4,c1,c2,c3' ] \
+    || fail "stdb ask failedtests returned stale cache after retried.jsonl changed: $(cat "$T/$CASE/after")"
+  [ "$(cat "$T/$CASE/rank2")" = 'd.test.sh e.test.sh c.test.sh|2' ] \
+    || fail "testcap() did not re-rank after retried.jsonl appended a newer failure: $(cat "$T/$CASE/rank2")"
+  [ "$(cat "$T/$CASE/fallback")" = 'a.test.sh b.test.sh c.test.sh|2' ] \
+    || fail "testcap() did not fall back to input order when stdb ask failedtests failed: $(cat "$T/$CASE/fallback")"
+}
+
+# Bug: testcap() ranked the failure of a line the record check marked unknown (a newer engine wrote it), which recs()
+# leaves out, so that file took the last place under the cap from a file with a failure this engine knows. The check
+# changes the marks alone, not cards.jsonl, so a kept answer of stdb() from before it must not be used either: bug, a
+# cache key without --unknown. testcap() asks in a subshell, which keeps nothing for the next call, so the case first
+# asks in the engine's shell itself, and the subshell of each testcap() inherits that answer.
+t_testcapunknown() {
+  setup '[]'
+  cardrecline c1 1 test 2026-11-01T00:00:00Z '{"result":"fail","failures":{"of":3,"timeout":null,"files":[{"file":"b.test.sh","cases":[]}]}}'
+  cardrecline c2 2 test 2026-11-02T00:00:00Z '{"result":"fail","failures":{"of":3,"timeout":null,"files":[{"file":"c.test.sh","cases":[]}]},"zzzNew":1}'
+  # shellcheck disable=SC2016 # expanded inside fx_in's engine shell
+  fx_in 'stdb ask failedtests > /dev/null || exit 1
+    CAPMAX=1 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh || exit 1
+    echo "before ${CAPFILES[*]}"
+    check || exit 1
+    CAPMAX=1 CAPFIRST=0 testcap a.test.sh b.test.sh c.test.sh || exit 1
+    echo "after ${CAPFILES[*]}"'
+  [ "$RC" = 0 ] && [ "$(grep -E '^(before|after) ' "$T/$CASE/run.out")" = $'before c.test.sh\nafter b.test.sh' ] \
+    || fail "testcap() with c2's newest failure (c.test.sh) marked unknown by the check did not give b.test.sh of c1: $(cat "$T/$CASE/run.out")"
 }

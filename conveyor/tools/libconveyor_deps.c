@@ -244,7 +244,7 @@ static void emit(char kind, const char *p, const struct stat *st) {
   // The suite can still be running when a writer replaces an earlier file's input.
   if (st) {
     n += snprintf(line + n, sizeof line - n, "\t%u", st->st_mode);
-    if (kind != 'f' || (!under(path, "/sys") && !under(path, "/run")))
+    if (kind != 'f' || (!under(path, "/sys") && !under(path, "/run") && strncmp(path, "/var/run/", 9) != 0))
       n += snprintf(line + n, sizeof line - n, ":%llu:%llu:%lld:%lld:%ld",
                     (unsigned long long)st->st_dev, (unsigned long long)st->st_ino,
                     (long long)st->st_size, (long long)st->st_ctim.tv_sec, st->st_ctim.tv_nsec);

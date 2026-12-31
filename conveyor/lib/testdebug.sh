@@ -69,20 +69,21 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   # the t_ functions tadebugsh() reads; a helper (teststep(), testpaths()) or a t_ name the runner does not select names
   # no case, so the runner would run none or the whole file. A file whose selection tadebugsh() cannot read is refused.
   [[ -n $c && $c != *[$'\t\n\r']* ]] && b=$(mktemp -d) \
-    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}") && p=$(casetemplates "$b" "${f##*/}"); x=$?
-      if [ "$x" = 0 ] && [[ $f =~ \.bats$ ]]; then g=$(grep -E '^"' <<<"$g"; :)
-      elif [ "$x" = 0 ] && [[ $f =~ \.(sh|bash)$ ]]; then s=$(tadebugsh "$b/${f##*/}" "$f") && g=$(grep -xF -f <(grep . <<<"$s") <<<"$g"; :) || x=3; fi
-      rm -rf "$b"; [ "$x" != 3 ] || return 2; [ "$x" = 0 ]; } \
     || { echo "conveyor: the cases of $f on $BRANCH cannot be read; no session started" >&2; return 2; }
-  # A name a template builds (test(`x (${n})`)) is a case when it is one of the names its loops build. One that fits a
-  # template whose names cannot be read (a value its loops do not write: casetemplates()) is refused with that line.
-  if ! grep -qxF -- "$c" <<<"$(sed -E -e 's/^t_//' -e 's/^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z0-9_]+).*/\2/' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\\1/" -e 's/^`(.*)`$/\1/' <<<"$g")" \
-    && ! jq -Rne --arg c "$c" 'any(inputs | capture("^=\t(?<n>.*)$"); .n == $c)' <<<"$p" > /dev/null; then
-    x=$(jq -Rnr --arg c "$c" 'first(inputs | capture("^\\?\t(?<l>[0-9]+)\t(?<r>.*)$") | select(.r as $r | $c | test("^(?:" + $r + ")$")) | .l) // empty' <<<"$p") \
-      || { echo "conveyor: the case templates of $f on $BRANCH cannot be read; no session started" >&2; return 2; }
-    [ -z "$x" ] || { echo "conveyor: \"$c\" fits the case template at $f:$x, whose names cannot be read from its loops; no session started" >&2; return 2; }
-    echo "conveyor: $f has no case \"$c\" on $BRANCH; no session started" >&2; return 2
+  if git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}"; then
+    x=0; casedef "$b" "${f##*/}" "$c" "$f" || x=$?
+  else
+    x=2
   fi
+  rm -rf "$b"
+  case $x in
+    0) ;;
+    1) echo "conveyor: $f has no case \"$c\" on $BRANCH; no session started" >&2; return 2 ;;
+    3) return 2 ;;
+    4) echo "conveyor: \"$c\" fits the case template at $f:$CASEDEF_LINE, whose names cannot be read from its loops; no session started" >&2; return 2 ;;
+    5) echo "conveyor: the case templates of $f on $BRANCH cannot be read; no session started" >&2; return 2 ;;
+    *) echo "conveyor: the cases of $f on $BRANCH cannot be read; no session started" >&2; return 2 ;;
+  esac
   for s; do
     tamodel debugger "$CLINAMES" "$s" || return
     rs+=("$(jq -cn --arg c "$cli" --arg m "$model" --arg e "$effort" '{cli: $c, model: $m, effort: $e}')")
@@ -98,6 +99,43 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   done
   for id in "${ids[@]}"; do taask "$id" || rc=1; done
   return "$rc"
+}
+# Whether <file> (relative to <worktree>; checkout path <path>, default <file>) defines test case <case> (comments ignored),
+# using casenames(), .bats @test filtering, tadebugsh() for .sh/.bash, and casetemplates().
+# Sets CASEDEF_LINE when <case> fits a template whose names cannot be read.
+# Exit 0 when present, 1 when absent, 2 when cases or templates cannot be read,
+# 3 when a shell file's selection (tadebugsh()) cannot be read, 4 when <case> fits an unreadable template,
+# 5 when the template jq check fails.
+# Optional 5th arg "loose" also accepts raw t_ names, Python parametrize/class prefixes (x[...], A::x),
+# and Go subtests (TestX/sub).
+casedef() { # <worktree> <file> <case> [<path>] [loose]
+  local wt=$1 f=$2 c=$3 p=${4:-$2} mode=${5:-strict} g tp s x n
+  CASEDEF_LINE=''
+  g=$(casenames "$wt" "$f" 2>/dev/null) || return 2
+  if [[ ${f,,} =~ \.bats$ ]]; then g=$(grep -E '^"' <<<"$g"; :)
+  elif [[ ${f,,} =~ \.(sh|bash)$ ]]; then
+    if [ "$mode" = loose ]; then
+      s=$(tadebugsh "$wt/$f" "$p" 2>/dev/null) && g=$(grep -xF -f <(grep . <<<"$s") <<<"$g"; :) || return 2
+    else
+      s=$(tadebugsh "$wt/$f" "$p") && g=$(grep -xF -f <(grep . <<<"$s") <<<"$g"; :) || return 3
+    fi
+  fi
+  if [ "$mode" = loose ] && [[ ${f,,} =~ \.(sh|bash|bats)$ ]] && grep -qxF -- "$c" <<<"$g"; then
+    return 0
+  fi
+  n=$(sed -E -e 's/^t_//' -e 's/^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z0-9_]+).*/\2/' -e 's/^func[[:space:]]+(Test[A-Za-z0-9_]*).*/\1/' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\\1/" -e 's/^`(.*)`$/\1/' <<<"$g")
+  if grep -qxF -- "$c" <<<"$n"; then return 0; fi
+  if [ "$mode" = loose ]; then
+    case ${f,,} in
+      *.py) x=${c%%\[*}; x=${x##*::}; ! grep -qxF -- "$x" <<<"$n" || return 0 ;;
+      *.go) x=${c%%/*}; ! grep -qxF -- "$x" <<<"$n" || return 0 ;;
+    esac
+  fi
+  tp=$(casetemplates "$wt" "$f" 2>/dev/null) || return 2
+  ! jq -Rne --arg c "$c" 'any(inputs | capture("^=\t(?<n>.*)$"); .n == $c)' <<<"$tp" >/dev/null || return 0
+  x=$(jq -Rnr --arg c "$c" 'first(inputs | capture("^\\?\t(?<l>[0-9]+)\t(?<r>.*)$") | select(.r as $r | $c | test("^(?:" + $r + ")$")) | .l) // empty' <<<"$tp") || return 5
+  if [ -n "$x" ]; then CASEDEF_LINE=$x; return 4; fi
+  return 1
 }
 # tadebugsh <file> <its path in the checkout>: the cases the runner selects of a shell test file, one a line, as
 # t_<name> (tadebug()). A file with no SEL=${CONVEYOR_SHELL_TEST_CASE line runs as an engine case file does

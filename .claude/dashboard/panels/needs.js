@@ -171,7 +171,7 @@ function needsWalkRow(ctx, btn, again, g) {
       .then((r) => {
         if (needsWalk !== w) {
           if (r.ok) ctrl?.ok({ doneText: 'Queued', detail: done(), forceToast: true });
-          else ctrl?.fail({ reason: r.localError || `Not queued: ${r.said}`, taken: r.taken, forceToast: true });
+          else ctrl?.fail({ reason: r.taken ? r.said : (r.localError || `Not queued: ${r.said}`), taken: r.taken, forceToast: true });
           return;
         }
         if (r.ok) {
@@ -180,7 +180,7 @@ function needsWalkRow(ctx, btn, again, g) {
           w.note = msg;
           ctrl?.ok({ doneText: 'Queued', detail: msg, forceToast: true });
         } else {
-          const msg = r.localError || `Not queued: ${r.said}`;
+          const msg = r.taken ? r.said : (r.localError || `Not queued: ${r.said}`);
           w.note = msg;
           ctrl?.fail({ reason: msg, taken: r.taken, forceToast: true });
         }
@@ -189,20 +189,34 @@ function needsWalkRow(ctx, btn, again, g) {
       });
   });
   queue.dataset.focus = `needs:walk:${x.repo}:${x.issue}`;
-  window.ACT_FEEDBACK?.apply(queue, `needs:walk:${x.repo}:${x.issue}`);
   acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
+  window.ACT_FEEDBACK?.apply(queue, `needs:walk:${x.repo}:${x.issue}`);
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
 }
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
+const drawPoolAlerts = (el, ctx) => {
+  const isAdmin = Boolean(window.DASH_APP.update?.isAdmin?.());
+  const snap = window.DASH_APP.use('health-snap', {});
+  const healthData = window.DASH_APP.partData?.('health');
+  const alerts = typeof snap.poolAlerts === 'function' ? snap.poolAlerts(healthData, { isAdmin, projects: window.DASH_APP.partData?.('machine')?.projects }) : [];
+  let alertWrap = el.querySelector(':scope > .needs-pool-alerts');
+  if (alerts.length) {
+    if (!alertWrap) { alertWrap = ctx.h('div', 'needs-pool-alerts'); el.prepend(alertWrap); }
+    alertWrap.replaceChildren(...alerts.map((a) => window.DASH_APP.needActions.poolAlertRow(a, ctx, isAdmin)));
+  } else if (alertWrap) {
+    alertWrap.remove();
+  }
+};
 const needsPanel = {
   id: 'needs',
   title: 'Needs you',
   size: 'wide', help: [['.behind', 'afterend', 'This list can be older than the belt. The Health panel shows the age of the data.']],  // app.js, panel(): under ctx.behind's lines
   tab: 'overview', order: 2,
   projects: true,
+  reads: ['health'],
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
   rows: 5, // the step of its blocked list (ctx.more)
@@ -223,13 +237,14 @@ const needsPanel = {
   foremanCount(d) {
     return itemsOf(d).foremanHas.length;
   },
-  // The same part drawn again: the walk-through still reads the address (its walk).
-  same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
+  // The same part drawn again: the walk-through still reads the address (its walk), and pool alerts follow Health/me.
+  same(el, d, ctx) { drawPoolAlerts(el, ctx); needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && !itemsOf(d).pushes.length && !itemsOf(d).foremanHas.length && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
   emptyInPlace: true,
   empty(el, ctx, d) {
+    drawPoolAlerts(el, ctx);
     el.append(ctx.state('empty', 'Nothing needs you', 'Nothing blocks a card, and no test fails on main. No project refused a Conveyor update, and no visible change waits for your yes. No pipeline change waits for you, and no decision is open.'));
     // Each project whose snapshot is behind its card records (ctx.behind): its cards here are the records' own.
     ctx.behind(el, d && d.behind);
@@ -251,6 +266,7 @@ const needsPanel = {
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Needs you', message)); },
   render(el, d, ctx) {
     const h = ctx.h;
+    drawPoolAlerts(el, ctx);
     const groupOf = (key) => Array.from(el.children).find((g) => g.dataset.group === key);
     for (const { kind: key, title } of [...deckKinds(d), { kind: 'decisions', title: 'Open decisions' }]) {
       if (groupOf(key)) continue;
@@ -305,8 +321,10 @@ const needsPanel = {
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
     for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
     const isNew = new Set(ctx.fresh(Object.keys(items).flatMap((k) => items[k].map(keyOf[k]))));
+    // Every project, though the filter shows one: before is null when the read of any project failed.
+    const beforeRepos = window.DASH_LOCAL_ISSUES.healthRecords().map((r) => r && r.repo).filter(Boolean);
     const errors = {
-      before: d.cards && d.cards.before === null ? 'The Board could not read the issues that wait for your yes before their build: GitHub did not list the open issues.' : null,
+      before: d.cards && d.cards.before === null ? `The Board could not read the issues that wait for your yes before their build: ${window.DASH_TRACKER.trackerSubject(beforeRepos)} did not list the open issues.` : null,
       waiting: d.cards ? null : `The Board could not read the cards, so it shows none. ${ctx.retry}`,
       // What cannot be seen, and that it is read again (the decisions are read on this machine).
       decisions: d.decisions ? (d.decisionsError ? 'The Board could not read some open decisions, so this list can miss some. It reads them again in about a minute.' : null)
@@ -349,7 +367,7 @@ const needsPanel = {
     // Test with testSkip, but a Test step that failed or is in work), every recorded step on demand (drawn on its first open, ctx.trackShell, from the kept row's card of the last draw, li.card; and again, open, while the owner has it open: a row drawn anew for its card keeps it open), and one line a finished review.
     const history = (c) => {
       const out = [], track = h('ol', 'track6');
-      const steps = ctx.track(track, c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
+      const steps = ctx.track(track, c.track, c.testSkip, false, c.repo), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
       if (steps) {
         const sec = at >= 0 && typeof steps[at].sec === 'number' && Number.isFinite(steps[at].sec) ? ctx.took(steps[at].sec) : '';
         // Where it stopped: the failed step as a chip, then which step of how many and how long it ran as measures.
@@ -478,6 +496,11 @@ const needsPanel = {
         }
         box.querySelector('.answer-note')?.remove();
         const fbKey = keyFor(labelKey), focus = fbKey;
+        if (af?.isRunning(fbKey)) return;
+        buttons.forEach((b) => {
+          const otherKey = b.dataset.focus;
+          if (b !== btn && otherKey && !af?.isRunning(otherKey)) af?.clear(otherKey);
+        });
         const [running, doneVerb] = af?.verbs(action, more) || ['Working', word];
         const verb = labelKey === 'release' ? 'Queuing' : labelKey === 'fix' ? 'Fixing' : labelKey === 'fresh' ? 'Retrying' : running;
         const doneWord = word || doneVerb;
@@ -504,15 +527,24 @@ const needsPanel = {
             const uCtrl = af?.start({ key: uKey, focus: uKey, repo: c.repo, page: 'Needs you', running: 'Undoing', done: undoWord, forceToast: true });
             controlSaid(ctx, { action: undoAction, args: [target(c)], repo: c.repo }).then((u) => {
               if (!u.ok) {
-                uCtrl?.fail({ reason: u.localError || `Not undone: ${u.said}`, taken: u.taken, forceToast: true });
+                uCtrl?.fail({ reason: u.taken ? u.said : (u.localError || `Not undone: ${u.said}`), taken: u.taken, forceToast: true });
                 return;
               }
               if (undoAction === 'hold') {
                 af?.clear(fbKey);
-                const liveBtn = [...(row()?.querySelectorAll('button') || [])].find((b) => b.dataset.focus === fbKey) || btn;
+                // A refresh may replace box while the request or toast is open; find the live button and row globally.
+                const liveBtn = Array.from(document.querySelectorAll('button[data-focus]')).find((b) => b.dataset.focus === fbKey) || btn;
+                const liveRow = liveBtn.closest('li') || row();
                 liveBtn.textContent = origLabel;
-                if (row()) row().classList.remove('is-pending');
-                busy(false);
+                liveBtn.disabled = false;
+                liveBtn.hidden = false;
+                if (liveRow) {
+                  liveRow.classList.remove('is-pending', 'is-sending');
+                  liveRow.querySelectorAll('.answer button').forEach((b) => { b.disabled = false; b.hidden = false; });
+                  liveRow.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = false; }));
+                } else {
+                  busy(false);
+                }
               } else {
                 busy(true);
               }
@@ -841,4 +873,5 @@ const needsPanel = {
   },
 };
 window.DASH_APP.needsCount = (d) => needsPanel.count(d);
+window.DASH_APP.needsPoolAlerts = (el, ctx) => { if (el && ctx) drawPoolAlerts(el, ctx); };
 window.DASH_APP.panel(needsPanel);

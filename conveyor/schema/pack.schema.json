@@ -560,7 +560,7 @@
         "caseStuck": { "description": "health lists a card whose test step has one case running for this long: the ceiling of one case.", "type": "integer", "minimum": 1, "default": 600 },
         "waitLimitMin": { "description": "health lists a card that has waited on other cards for more than this many minutes in total.", "type": "integer", "minimum": 1, "default": 30 },
         "sample": { "description": "A sample is taken at most this often.", "type": "integer", "minimum": 1, "default": 60 },
-        "live": { "description": "A running step's live record is brought up to date this often.", "type": "number", "minimum": 0, "default": 1 },
+        "live": { "description": "A running step's live record is brought up to date this often, in seconds. The first three waits are at most 0.2, 0.5 and 1 second.", "type": "number", "minimum": 0, "default": 1 },
         "closeWait": { "description": "After a push, GitHub is given this long to show a landed card's issue closed.", "type": "integer", "minimum": 0, "default": 60 },
         "pushRetry": { "description": "A failed push is tried again at least this often.", "type": "integer", "minimum": 1, "default": 600 },
         "pushTimeout": { "type": "integer", "minimum": 1, "default": 900 },

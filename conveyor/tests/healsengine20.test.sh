@@ -68,6 +68,91 @@ t_h20pushlive() {
     || fail "the push check's hook ran while the card's last line was not the Test step's start (exit $RC): $(cat "$T/$CASE/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
+# c7's locals for a direct cardtest(), its gates before the Test step stubbed. note <place>: the live record as it is there.
+# shellcheck disable=SC2016 # expanded in fx_in's shell
+LIVESTEP='cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" away="" deferred=""
+  note() { echo "$1 $(jq -c "[.step, .action, (.actionAt | fromdate > 0), (.last | fromdate > 0)]" "$wt.live" 2>/dev/null || echo none)"; }
+  mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; block() { head -n 1 <<<"blocked: $4"; }; orderfix() { :; }; giveway() { :; }
+  ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; fitpassed() { return 1; }
+  testedhere() { return 1; }; zerobounce() { :; }; marktested() { :; }; slowtests() { :; }'
+
+# Bug it catches: the live record went once main's pre-push hook passed, and none was written for the product checks,
+# the project's checks and the choice of the tests, so the Board showed Starting, with no clock, through all of them.
+t_h20testlive() {
+  ckpt after_build
+  local h; h=$(cd "$R" && git rev-parse --path-format=absolute --git-path hooks/pre-push) || fail "the pre-push hook's path"
+  mkdir -p "${h%/*}" && printf '%s\n' '#!/usr/bin/env bash' '# CONVEYOR_PUSH_GATE' "[ ! -e \"$T/$CASE/red\" ]" > "$h" && chmod +x "$h" || fail "the pre-push hook"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$LIVESTEP"'
+    # A slot wait writes its record again and again: its clock keeps the time the wait began, not the last write. The
+    # time moves on at each poll, and the slot opens at the third, after two writes.
+    ( polls=0; slot_pool() { SLOT_HOME=""; }; date() { echo "2026-01-01T00:00:0${polls}Z"; }; slot_try() { return 1; }; slot_mine() { :; }; slot_free() { :; }
+      slot_waiting() { echo "waiting for a test slot, poll $polls"; }
+      slot_wait() { polls=$((polls + 1)); [ "$polls" = 3 ] || return 1; jq -r "\"\(.action) since \(.actionAt), last is now: \(.last > .actionAt)\"" "$wt.live"; }
+      pushgaterun c7 "$wt" )
+    rm -f "$wt.pushgate.ok" "$wt.live"
+    pushgaterun c7 "$wt"; note passed; rm -f "$wt.pushgate.ok"
+    touch "$T/$CASE/red"; pushgaterun c7 "$wt"; note failed; rm -f "$T/$CASE/red"
+    checks() { note product >&2; }; treecheck() { note project >&2; }; tests() { note selection; }
+    cardtest; note "ended rc=$rc"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' \
+    'waiting for a test slot, poll 2 since 2026-01-01T00:00:00Z, last is now: true' \
+    'passed ["test","running main'"'"'s pre-push hook on the card'"'"'s change",true,true]' 'failed none' \
+    'product ["test","running product checks",true,true]' 'project ["test","running project checks",true,true]' \
+    'selection ["test","running test selection",true,true]' 'ended rc=0 none')" ] \
+    || fail "the Test step's live record did not name each part before its tests (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a Test step that ended before watch() ran (its tests skipped, a pass used again, a check that blocks)
+# left its live record behind, so the Board showed the card still at its checks and stuckcard() took it for one at work.
+t_h20testlivegone() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$LIVESTEP"'
+    pushgate() { :; }; checks() { :; }; treecheck() { note checks >&2; }; tests() { echo "tests ran"; }
+    ( testskip() { TESTSKIPPED=off; }; cardtest; note "skipped tskip=$tskip" )
+    ( testedhere() { :; }; cardtest; note "reused own=$own" )
+    ( treecheck() { return 2; }; cardtest; note project )
+    ( checks() { return 1; }; cardtest; note product )'
+  [ "$(grep -v '^blocked: ' "$T/$CASE/run.out")" = "$(printf '%s\n' \
+    'checks ["test","running project checks",true,true]' 'skipped tskip=off none' \
+    'checks ["test","running project checks",true,true]' 'reused own= none' 'project none' 'product none')" ] \
+    && [ "$(grep -c '^blocked: ' "$T/$CASE/run.out")" = 2 ] \
+    || fail "a Test step that ran no test left its live record (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the project's checks ran again after their fix with the fix's line as the card's last one, so the
+# snapshot (withlive(), pylib/snapshot/rowsio.py) dropped the live record of the Test step and the Board named no action.
+t_h20testlivefix() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$LIVESTEP"'
+    pushgate() { :; }; checks() { :; }; redbrief() { :; }; mockupshots() { :; }; session() { echo "{}"; }
+    checkedgate() { record "$c" "$n" fix ok; }; runs=0
+    treecheck() { runs=$((runs + 1)); note "run $runs after $(jq -c "select(.card == \"c7\") | [.step, .of]" "$ST/cards.jsonl" | tail -n 1)" >&2; [ $runs = 2 ]; }
+    cardtest; note "ended go=$go"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' \
+    'run 1 after ["start","test"] ["test","running project checks",true,true]' \
+    'run 2 after ["start","test"] ["test","running project checks",true,true]' 'ended go=next none')" ] \
+    || fail "the project's checks after their fix ran with no Test step begun (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: once a full pool gave the card its slot, its live record still said it waited for one while
+# testdispatch() chose the tests. The slot opens at the second poll, after one write of the wait's record.
+t_h20testliveslot() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$LIVESTEP"'
+    pushgate() { :; }; checks() { :; }; treecheck() { :; }; polls=0
+    slot_pool() { SLOT_HOME="" SLOT_N=1; }; slot_claim() { :; }; slot_ask() { :; }; slot_used() { echo 1; }; slot_free() { :; }
+    slot_try() { return 1; }; slot_wait() { polls=$((polls + 1)); [ $polls = 2 ] || return 1; jq -r .action "$wt.live"; }
+    testdispatch() { note dispatch; return 1; }
+    cardtest; note "ended rc=$rc"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'waiting for a test slot (1 of 1 in use)' \
+    'dispatch ["test","running test selection",true,true]' 'ended rc=1 none')" ] \
+    || fail "the live record named the slot wait, not the choice of the tests, once the slot was held (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#4535): pushgate() did not record elapsed seconds and re-ran passing pre-push hooks even when HEAD,
 # index tree, hook content and push.env were unchanged, or trusted a stale/failed/symlinked cache file.
 t_h20pushgatecache() {

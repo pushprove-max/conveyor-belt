@@ -58,7 +58,6 @@
       if (polling) rows.push(alertRow(ctx, 'Polling', 'The live feed is not open. The page reads the Board\'s data again at each refresh.', 'Restart the Board\'s feed', (b) => restartFeed(b, 'alert-restart', 'Alerts'), true, 'alert-restart'));
       if (updRow) rows.push(updRow.node);
       box.replaceChildren(...rows);
-      window.ACT_FEEDBACK?.sync(box);
     }
     const banner = byId('banner'), feed = !banner.hidden || !byId('restart').hidden, fresh = !byId('new-view').hidden;
     const hasWarn = paused || limit || polling;
@@ -71,8 +70,8 @@
     const state = { pollTimer: null, pollShown: false };
     const drawAlerts = () => renderAlerts(ctx, state, drawAlerts, restartFeed);
     // Show restart progress on the pressed control via ACT_FEEDBACK and refresh alerts when it answers.
-    function restartFeed(btn, focus = 'alert-restart', page = 'Alerts') {
-      ctx.app().restart({ btn, focus, page }).then(drawAlerts);
+    function restartFeed(btn, focus = 'alert-restart', page = 'Alerts', onShow = null) {
+      ctx.app().restart({ btn, focus, page, onShow }).then(drawAlerts);
     }
     return { restartFeed, drawAlerts };
   }

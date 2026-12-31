@@ -358,7 +358,7 @@ def _valid_pool(val, cli):
 
 
 def _valid_policy_value(key, val):
-    if key in ('guard', 'guard5h'):
+    if key in ('guard', 'guard5h', 'codexGuard', 'codexGuard5h'):
         return val is None or _is_strict_int_range(val, 1, 100)
     if key in ('account', 'reviewAccount'):
         return val is None or (isinstance(val, str) and _base.ACCOUNT.fullmatch(val) is not None)

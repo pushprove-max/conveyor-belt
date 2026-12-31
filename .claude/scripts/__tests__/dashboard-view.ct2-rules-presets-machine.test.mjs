@@ -728,3 +728,38 @@ test('Presets refused guarded Delete retries on the first Try again click', asyn
   await settle(); await settle();
   assert.equal(deletes(), 2, 'single Try again click must send delete immediately without re-arming');
 });
+
+// Bug it catches (F7): clearing inline ACT_FEEDBACK state after the 2.5 s ok timer detached the focused button inside
+// .rules-seg, resetting document.activeElement to document.body before redraw could restore focus.
+test('All projects Conveyor update mode keeps focus on Notify only when ok timer clears feedback', async () => {
+  const d = full();
+  d.panels.machine.data.conveyorUpdate = {
+    policy: { mode: 'auto', channel: 'releases', when: 'idle', checkMinutes: 60 },
+  };
+  const w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  const timers = [];
+  const origSetTimeout = w.setTimeout.bind(w);
+  w.setTimeout = (fn, ms, ...rest) => {
+    if (ms === 2500) { timers.push(fn); return timers.length; }
+    return origSetTimeout(fn, ms, ...rest);
+  };
+  w.DASH_APP.update = {
+    isAdmin: () => true,
+    postUpdate: (_p, _b, _m, opts) => new Promise((res) => {
+      w._resolveUpd = (r) => { opts?.onResult?.(r); res(r.ok); };
+    }),
+  };
+  deliver(w, d);
+  const p = () => panel(w, 'machine-all');
+  const notifyBtn = () => p().querySelector('[data-act="upd-mode"][data-val="notify"]');
+  notifyBtn().click();
+  await settle();
+  w._resolveUpd({ ok: true, lost: false });
+  await settle(); await settle();
+  notifyBtn().focus();
+  assert.equal(w.document.activeElement, notifyBtn(), 'Notify only focused after save');
+  assert.ok(timers.length > 0, '2.5 s ok timer scheduled');
+  for (const fn of timers.splice(0)) fn();
+  await settle();
+  assert.equal(w.document.activeElement, notifyBtn(), 'Notify only keeps focus after ok timer clears feedback');
+});

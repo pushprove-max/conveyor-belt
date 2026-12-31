@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The release privacy check for tracked files and commits since the last tag, with vendored-file handling (issue #4603).
-# Sourced by commands/release-prep.sh.
+# Sourced by commands/release-prep.sh, and by lib/cardchecks.sh for relprivcommit().
 declare -gA RELPRIV_VEND_FILES=() RELPRIV_VEND_COMMITS=()
 # relmessage <commit>: the commit's message for the privacy check, with the email taken out of each Signed-off-by: or
 # Co-authored-by: trailer whose last <email> is the commit's own author or committer email (case aside), which the
@@ -96,16 +96,52 @@ relprivacy_report() { # [<last tag>]
   _relpriv_say RELPRIV_VEND_FILES ""
   [ -z "${1:-}" ] || _relpriv_say RELPRIV_VEND_COMMITS " in commits since $1"
 }
+# relprivcommit <commit> <the commit whose .gitattributes counts> <terms> <temporary folder>: checks a commit's message
+# and added lines, for relprivacy() and the push of a card to GitHub (cc_privacy_check(), lib/cardchecks.sh). 0 clean,
+# 1 something found, 2 the check failed. Adds its passed-over counts to RELPRIV_VEND_COMMITS.
+relprivcommit() {
+  local _c=$1 _terms=$3 _td=$4 _cf=$4/cp _mf=$4/msg _verr=$4/verr _rc _rc1=0 _rc2=0 _i _off _p
+  local _cpaths=() _cvend=() _cnonvend=() _vfiles=() _batch=()
+  local -A _alias=()
+  git show --name-only -z --format= --diff-merges=first-parent --no-renames "$_c" -- \
+    ':(icase,glob,exclude)**/*.'{gif,mp4,png,jpg,jpeg,webm,webp} > "$_cf" 2>/dev/null || return 2
+  mapfile -d '' -t _cpaths < "$_cf"
+  relvendored "$2" _cvend _cnonvend "${_cpaths[@]}" 2>/dev/null || return 2
+  if ! relmessage "$_c" > "$_mf" || ! reladdedlines "$_c" "$_td/nv" "${_cnonvend[@]}" || ! cat "$_td/nv" >> "$_mf"; then
+    _rc1=2
+  else
+    "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} - < "$_mf" > /dev/null 2>&1; _rc1=$?
+  fi
+  if [ "${#_cvend[@]}" -gt 0 ]; then
+    for _i in "${!_cvend[@]}"; do
+      _p=$_td/v$_i
+      if ! reladdedlines "$_c" "$_p" "${_cvend[$_i]}"; then _rc2=2; break; fi
+      if [ -s "$_p" ]; then _vfiles+=("$_p"); _alias["$_p"]=${_cvend[$_i]}; fi
+    done
+    if [ "$_rc2" != 2 ] && [ "${#_vfiles[@]}" -gt 0 ]; then
+      for ((_off = 0; _off < ${#_vfiles[@]}; _off += 200)); do
+        _batch=("${_vfiles[@]:_off:200}")
+        "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} --vendored "${_batch[@]}" > /dev/null 2> "$_verr"; _rc=$?
+        if [ "$_rc" = 0 ] || [ "$_rc" = 1 ]; then
+          _relpriv_parse "$_verr" RELPRIV_VEND_COMMITS _alias > /dev/null
+          [ "$_rc" = 0 ] || [ "$_rc2" = 2 ] || _rc2=1
+        else
+          _rc2=2
+        fi
+      done
+    fi
+  fi
+  case "$_rc1:$_rc2" in 0:0) return 0 ;; [01]:[01]) return 1 ;; *) return 2 ;; esac
+}
 # relprivacy <sha> <last> <terms>: checks tracked files and commits since <last>, appending reasons to caller's why
 # and allow-listed commits to caller's passed (reading caller's allow). Records passed-over counts in
 # RELPRIV_VEND_FILES and RELPRIV_VEND_COMMITS without ever printing matched text.
 relprivacy() {
-  local _sha=$1 _last=$2 _terms=$3 _td _lf _cf _mf _vout _verr _err _other _out _msg _rc _rc1 _rc2 _i _off _p _c _bad _hits=()
-  local _tracked=() _tvend=() _tnonvend=() _cpaths=() _cvend=() _cnonvend=() _vfiles=() _batch=()
-  local -A _alias=()
+  local _sha=$1 _last=$2 _terms=$3 _td _lf _vout _verr _err _other _out _msg _rc _c _bad _hits=()
+  local _tracked=() _tvend=() _tnonvend=()
   RELPRIV_VEND_FILES=() RELPRIV_VEND_COMMITS=()
   _td=$(mktemp -d) || { why+=("the privacy check could not make a temporary folder"); return 0; }
-  _lf=$_td/ls _cf=$_td/cp _mf=$_td/msg _vout=$_td/vout _verr=$_td/verr
+  _lf=$_td/ls _vout=$_td/vout _verr=$_td/verr
   if ! git ls-files -z > "$_lf"; then
     why+=("the tracked files could not be listed for the privacy check")
     rm -rf "$_td"; return 0
@@ -137,42 +173,10 @@ relprivacy() {
   fi
   if [ -n "$_last" ]; then
     while read -r _c; do
-      _rc1=0 _rc2=0 _cpaths=() _cvend=() _cnonvend=() _vfiles=() _alias=()
-      if ! git show --name-only -z --format= --diff-merges=first-parent --no-renames "$_c" -- \
-          ':(icase,glob,exclude)**/*.'{gif,mp4,png,jpg,jpeg,webm,webp} > "$_cf" 2>/dev/null; then
-        _hits+=("${_c:0:12} (the check failed)"); continue
-      fi
-      mapfile -d '' -t _cpaths < "$_cf"
-      if ! relvendored "$_sha" _cvend _cnonvend "${_cpaths[@]}" 2>/dev/null; then
-        _hits+=("${_c:0:12} (the check failed)"); continue
-      fi
-      if ! relmessage "$_c" > "$_mf" || ! reladdedlines "$_c" "$_td/nv" "${_cnonvend[@]}" || ! cat "$_td/nv" >> "$_mf"; then
-        _rc1=2
-      else
-        "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} - < "$_mf" > /dev/null 2>&1; _rc1=$?
-      fi
-      if [ "${#_cvend[@]}" -gt 0 ]; then
-        for _i in "${!_cvend[@]}"; do
-          _p=$_td/v$_i
-          if ! reladdedlines "$_c" "$_p" "${_cvend[$_i]}"; then _rc2=2; break; fi
-          if [ -s "$_p" ]; then _vfiles+=("$_p"); _alias["$_p"]=${_cvend[$_i]}; fi
-        done
-        if [ "$_rc2" != 2 ] && [ "${#_vfiles[@]}" -gt 0 ]; then
-          for ((_off = 0; _off < ${#_vfiles[@]}; _off += 200)); do
-            _batch=("${_vfiles[@]:_off:200}")
-            "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} --vendored "${_batch[@]}" > /dev/null 2> "$_verr"; _rc=$?
-            if [ "$_rc" = 0 ] || [ "$_rc" = 1 ]; then
-              _relpriv_parse "$_verr" RELPRIV_VEND_COMMITS _alias > /dev/null
-              [ "$_rc" = 0 ] || [ "$_rc2" = 2 ] || _rc2=1
-            else
-              _rc2=2
-            fi
-          done
-        fi
-      fi
-      case "$_rc1:$_rc2" in
-        0:0) ;;
-        [01]:[01])
+      relprivcommit "$_c" "$_sha" "$_terms" "$_td"; _rc=$?
+      case $_rc in
+        0) ;;
+        1)
           if [[ " ${allow[*]} " == *" $_c "* ]]; then passed+=("$_c"); else _hits+=("${_c:0:12}"); fi ;;
         *)
           _hits+=("${_c:0:12} (the check failed)") ;;

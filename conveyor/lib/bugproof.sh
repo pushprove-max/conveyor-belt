@@ -670,7 +670,7 @@ bugdecided() { # <worktree> <issue number> <from card> <issue json>
 # HEAD), $CARDS/mainrun/<card>.unfixed: first without the change, then with it staged. Only cases still failing
 # need proof, but all must pass with the change. Tests added by the change run in the test step. Writes
 # the result in <worktree>.unfixed, which the review is shown; its first line is the reason when the check fails.
-# Exit 0 when the check holds; 3 when every case passes in its one run without the change (main is no longer red for them: card()
+# Exit 0 when the check holds; 3 when every case passes or is gone (redgone()) in its one run without the change (main is no longer red for them: card()
 # closes the card as already done), or when the pack's test command cannot run them alone (no test.fileCommand, and
 # nofilecmd() refuses: nothing shows main red the pack's way); 2 when a case still fails with the change,
 # a result is missing or a run or record update fails. Only a failure with complete results sets REDFAILED.
@@ -693,6 +693,9 @@ redproof() { # <card> <worktree> [issue sent to the session]
     local repaired='' err=''
     if [ -z "$nw" ]; then
       wo=$(redrun "$mwt" "$cs") || wo=''
+      if [ -n "$wo" ] && [ -n "$(rednames none "$wo")" ]; then
+        wo=$(redgone "$mwt" "$sha" "$wo") || wo=''
+      fi
       if jq -e 'any(.verdict == "pass") and any(.verdict == "fail") and all(.verdict != "none")' <<<"$wo" >/dev/null; then
         wo=$(redconfirm "$mwt" "$wo") || err="could not read the flaky record or confirm the passes on main at $sha"
       fi
@@ -706,13 +709,13 @@ redproof() { # <card> <worktree> [issue sent to the session]
     elif [ -z "$wo" ] || [ -n "$(rednames none "$wo")" ]; then
       out="the run on main's code at $sha without the change gave no result for $(rednames none "${wo:-$cs}" | sed 's/^$/its cases/'), so it proves nothing either way"; kf=$kw
     elif [ -z "$(rednames fail "$wo")" ]; then
-      out="main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change, so the card closes as already done"; rc=3
+      out=$(redgreenmsg "$sha" "$wo"); rc=3
     elif git -C "$2" diff --cached --quiet HEAD 2>/dev/null; then
       out="$(rednames fail "$wo") still fails on main's code at $sha, and there is no change to run them with" # nochange()
     elif ! out=$(git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>&1); then
       out="the change could not be applied to main's code at $sha, so the cases did not run with it: ${out:0:400}"
     else
-      wi=$(redrun "$mwt" "$cs") || wi=''; ki=$(redkeep "$1" "$mwt.test" with); lr='the run with the change'
+      wi=$(redrun "$mwt" "$(jq -c 'map(select(.verdict != "gone"))' <<<"$wo")") || wi=''; ki=$(redkeep "$1" "$mwt.test" with); lr='the run with the change'
       if [ -n "$wi" ] && [ -n "$(rednames fail "$wi")" ]; then
         out="$(rednames fail "$wi") still fails with the change"
         if [ -z "$(rednames none "$wi")" ]; then
@@ -733,7 +736,8 @@ redproof() { # <card> <worktree> [issue sent to the session]
       else
         out="each case main fails at $sha fails there without the change and passes with it: $(rednames fail "$wo")"
         # A new report for a repaired case after redrepaired must survive redpending at landing.
-        REDPROVED=$(jq -c 'map(select(.verdict == "fail"))' <<<"$wo") && rc=0 || out="could not read the failures on main at $sha"
+        # Include gone cases so redpending() removes them at landing instead of handing them to a new fix card.
+        REDPROVED=$(jq -c 'map(select(.verdict == "fail" or .verdict == "gone"))' <<<"$wo") && rc=0 || out="could not read the failures on main at $sha"
       fi
       repaired=$(rednames pass "$wo")
     fi
@@ -900,21 +904,22 @@ redstaleclose() { # <card>
 }
 # The check that comes before a main-red fix card's build session (card.sh cardbuild()): the cases its entry holds run alone
 # on main's code at the card's commit one time, as redproof() runs them without the change. Exit 0 when every case passes
-# in that run: main is no longer red for them, and the result (<worktree>.unfixed, whose first line card() gives as the
+# or is gone (redgone()) in that run: main is no longer red for them, and the result (<worktree>.unfixed, whose first line card() gives as the
 # close reason) says the card closes as already done, with no session. Exit 1 when a case fails or gives no result in
 # that run, or the run could not be made: the build session goes on as it would, and the check after it decides.
-# Sets REDRAN: the cases it ran (redclosed()); and, when it exits 0, REDPASS: their names, and REDSHA: the commit
-# they ran on, as redproof() sets them (redflaky() records them flaky).
+# Sets REDRAN: the cases it ran (redclosed()); and, when it exits 0, REDPASS: the names of the cases that passed (not
+# gone ones), and REDSHA: the commit they ran on, as redproof() sets them (redflaky() records them flaky).
 redgreen() { # <card> <worktree>
-  local mwt=$CARDS/mainrun/$1.unfixed cs sha wo='' ok=''
+  local mwt=$CARDS/mainrun/$1.unfixed cs sha wo='' ok='' msg=''
   rm -f "$2.unfixed"; REDRAN='' REDPASS='[]' REDSHA=''
   if cs=$(redcases "$1") && REDRAN=$cs && sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) \
     && { git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } > /dev/null 2>&1 < /dev/null; then
-    wo=$(redrun "$mwt" "$cs") && [ -n "$wo" ] && [ -z "$(rednames fail "$wo")$(rednames none "$wo")" ] && ok=1
+    wo=$(redrun "$mwt" "$cs") && [ -n "$wo" ] && { [ -z "$(rednames none "$wo")" ] || wo=$(redgone "$mwt" "$sha" "$wo"); } \
+      && [ -n "$wo" ] && [ -z "$(rednames fail "$wo")$(rednames none "$wo")" ] && ok=1
   fi
   [ -z "$ok" ] || { REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo" 2>/dev/null) || REDPASS='[]'; REDSHA=$sha; }
-  [ -z "$ok" ] || printf '%s\n' "Main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change, so the card closes as already done." > "$2.unfixed"
+  [ -z "$ok" ] || { msg=$(redgreenmsg "$sha" "$wo") && printf '%s\n' "${msg^}." > "$2.unfixed"; }
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
   [ -n "$ok" ]
 }

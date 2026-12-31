@@ -13,6 +13,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/livehold.sh" # livehold(), LIVETHINKS
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -110,6 +111,21 @@ EOF
   # The answer: the response of agy's result, read as a session's last reply is (a question to the owner, a block).
   fx_in 'lastreply "$STUB/agy-out" whole'
   [ "$(cat "$T/$CASE/run.out")" = $'Added the line.\n\n## Done when\nD1 met: a.txt:2 holds the line' ] || fail "the answer of agy's output was not read: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the live record of an agy build had no action, so the Board showed Starting, from agy's init until its first
+# tool. session() runs a build whose agy holds after its init, then as its command runs, until the case has read the record.
+t_agythinks() {
+  agywarm; mkfifo "$STUB/think" "$STUB/go"
+  cat > "$STUB/agy-1" <<'EOF'
+read -r -t "$LIVEHOLD" _ <> "$STUB/think"
+echo '{"event":"step_update","step_update":{"state":"RUNNING","step_type":"tool","tool_name":"run_command","args":{"CommandLine":"npm test"}}}'
+read -r -t "$LIVEHOLD" _ <> "$STUB/go"
+EOF
+  ( fx_in 'session "$FXWT" "Build the issue."'; exit "$RC" ) & run=$!
+  livehold "$STUB/think" "$LIVETHINKS" || { livehold "$STUB/go" .step; wait $run; fail "the live record did not say thinking, with its time, after init and before the first tool: $(cat "$T/$CASE/run.out")"; }
+  livehold "$STUB/go" '.action == "run_command: npm test" and (.actionAt | fromdate | type) == "number"' || { wait $run; fail "the live record did not go from thinking to the command agy runs, with its time: $(cat "$T/$CASE/run.out")"; }
+  wait $run || fail "the agy build failed: $(cat "$T/$CASE/run.out")"
 }
 
 # A build of #8 on an agy that never answers (print mode stalls on a tool call that asks for a permission), with the

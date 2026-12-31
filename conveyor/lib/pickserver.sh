@@ -181,7 +181,7 @@ pickask() { # <mode> <guard percent> [recheck under lock]
   answer=''
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1
   pickstate "${2:-}" "${1:-}"
-  if [ "$s" = "paused by guard" ] && [ -z "${1:-}" ] && guardoverride "$c" \
+  if [ "$s" = "paused by guard" ] && [ -z "${1:-}" ] && [ -n "$issues" ] && guardoverride "$c" \
     && [ "$(state "$(jq -c 'del(.guard,.guard5h,.codexGuard,.codexGuard5h)' <<<"$c")" "")" = running ]; then
     DEFGUARD=1 s=running
   fi

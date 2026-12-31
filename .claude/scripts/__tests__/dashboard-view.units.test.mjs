@@ -2202,6 +2202,13 @@ test('/pulse keeps active dock feedback when snapshot changes while POST /contro
     assert.equal(pushDock.disabled, false);
     assert.equal(pushDock.textContent, 'Try again');
     assert.match(pushDock.nextElementSibling?.textContent || '', /push rejected/);
+    // Bug it catches (#4644 follow-up F6): bind() checked isRunning instead of deferring active non-ok phases,
+    // so the next routine panel update after a deferred dock refusal cleared Try again and .af-why while #notice stayed hidden.
+    feed.emit('panel', { id: 'belt', rev: 4, part: morePending.panels.belt });
+    await settle();
+    assert.equal(pushDock.textContent, 'Try again', 'routine panel update preserves deferred dock refusal');
+    assert.match(pushDock.nextElementSibling?.textContent || '', /push rejected/);
+    assert.equal($('#notice').hidden, true);
   } finally {
     w.close();
   }
@@ -2326,6 +2333,56 @@ test('/pulse dismisses replaced or expired off-tab refusal notices so later resu
     feed.emit('panel', { id: 'board', rev: 4, part: data.panels.board });
     await settle();
     assert.equal($('#notice').hidden, true);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4644 follow-up F7): switching view.repo while a dock request was in flight kept the old
+// project's running state on the new project's button and catch() lacked current !== view?.repo, painting the
+// old refusal and retry callback onto the new project's dock button.
+test('/pulse clears dock feedback and ignores old refusal when view.repo changes mid-request', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    data.panels.board.data.repo = 'alpha';
+    const posts = [];
+    let feed, finish;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, options) => {
+      if (options) {
+        posts.push(JSON.parse(options.body));
+        return new Promise((r) => { finish = r; });
+      }
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+
+    const pauseDock = $('#pause');
+    pauseDock.click();
+    assert.equal(posts.at(-1)?.repo, 'alpha');
+    assert.equal(pauseDock.classList.contains('is-run'), true);
+
+    const beta = JSON.parse(JSON.stringify(data));
+    beta.panels.board.data.repo = 'beta';
+    feed.emit('panel', { id: 'board', rev: 2, part: beta.panels.board });
+    await settle();
+    assert.equal(pauseDock.classList.contains('is-run'), false, 'beta dock does not keep alpha Pausing state');
+    assert.equal(pauseDock.textContent, '⏸ Pause');
+
+    finish({ ok: false, status: 500, text: async () => 'alpha locked' });
+    await settle();
+    assert.equal(pauseDock.textContent, '⏸ Pause', 'alpha refusal does not paint Try again on beta dock');
+    assert.doesNotMatch(pauseDock.nextElementSibling?.textContent || '', /alpha locked/);
+    assert.equal($('#notice').hidden, true);
+    pauseDock.click();
+    assert.equal(posts.at(-1)?.repo, 'beta', 'clicking beta dock posts for beta, not alpha');
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
   } finally {
     w.close();
   }

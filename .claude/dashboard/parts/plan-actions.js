@@ -349,10 +349,11 @@
   function showRetry(plan) {
     return CT().planResumable(plan) && !plan.draftAnswered && !plan.recoverable && !(plan.recoveryError && plan.batch);
   }
-  function retryButton(h, ctx, plan, off, api, dr) {
+  function retryButton(h, ctx, plan, off, api, dr, repo) {
     const reseat = dr.reseat[plan.id];
     const retry = api.button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, off,
       () => api.armOn('resume', plan, `Run the last turn of plan ${plan.id} again`, {}, reseat ? { reseat } : {}));
+    retry.dataset.focus = `plan:${repo}:${plan.id}:resume`;
     retry.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, reseat || plan));
     return retry;
   }
@@ -374,6 +375,214 @@
       row,
     ];
   }
+  const OPPOSITE_ACT = { archive: 'unarchive', unarchive: 'archive', delete: 'restore', restore: 'delete' };
+  const PLAN_VERBS = {
+    rename: ['Saving', 'Saved'],
+    copy: ['Duplicating', 'Duplicated'],
+    move: ['Moving', 'Moved'],
+    delete: ['Moving to Trash', 'Moved to Trash'],
+    restore: ['Restoring', 'Restored'],
+    archive: ['Archiving', 'Archived'],
+    unarchive: ['Unarchiving', 'Unarchived'],
+    purge: ['Deleting', 'Deleted'],
+    'empty-trash': ['Deleting', 'Deleted'],
+    start: ['Starting', 'Started'],
+    review: ['Starting review', 'Review started'],
+    stop: ['Stopping', 'Stopped'],
+    preflight: ['Checking', 'Preflight passed'],
+    file: ['Filing', 'Filed'],
+    pick: ['Picking', 'Picked'],
+    'pick-clear': ['Clearing', 'Cleared'],
+    'pick-recommended': ['Picking', 'Picked'],
+    decide: ['Recording', 'Recorded'],
+    'decide-accept': ['Accepting', 'Accepted'],
+    'decide-decline': ['Dismissing', 'Dismissed'],
+    'decide-open': ['Reopening', 'Reopened'],
+    draft: ['Starting draft', 'Draft started'],
+    resume: ['Retrying', 'Started'],
+    step: ['Sending', 'Sent'],
+    'update-issue': ['Updating', 'Updated'],
+    recover: ['Recovering', 'Recovered'],
+    resend: ['Asking', 'Asked'],
+    repair: ['Starting fix', 'Fix started'],
+    choice: ['Saving', 'Saved'],
+  };
+  const stopKey = (repo, planId, body) => `plan:${repo}:${planId}:stop:${body?.round ? `r${body.round}` : `n${body?.run ?? ''}`}`;
+  const fileFbKey = (repo, planId) => `plan:${repo}:${planId}:file`;
+  const fileCtrls = new Map();
+  const syncingFile = new Set();
+  function startFb(repo, planId, act, btn, opts = {}) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af) return null;
+    const key = opts.key || `plan:${repo}:${planId}:${act}`;
+    const focus = opts.focus || key;
+    const [defRun, defDone] = PLAN_VERBS[act] || ['Saving', 'Saved'];
+    const el = btn && btn.isConnected ? btn : null;
+    if (el && !opts.keepFocus) el.dataset.focus = focus;
+    if (!el && !opts.allowNoBtn) return null;
+    const ctrl = af.start({
+      key,
+      focus,
+      btn: el,
+      inline: Boolean(opts.inline),
+      kind: opts.kind || 'button',
+      repo,
+      page: 'Plan',
+      dest: (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'plan',
+      sub: '',
+      running: opts.running || defRun,
+      done: opts.done || defDone,
+      items: opts.items || [],
+      itemNoun: opts.itemNoun,
+      itemWords: opts.itemWords,
+      realCountOnly: Boolean(opts.realCountOnly),
+      hasRows: Boolean(opts.hasRows),
+      readItem: opts.readItem || null,
+      onRetry: null,
+      onDraw: opts.onDraw || null,
+    });
+    if (ctrl && key === fileFbKey(repo, planId)) fileCtrls.set(key, ctrl);
+    return ctrl;
+  }
+  function filingItemsOf(plan, repo) {
+    const pf = typeof window !== 'undefined' ? window.PLAN_FILE : null;
+    if (!pf || !plan) return { items: [], hasRows: false, readItem: null, list: [], filing: null, error: '' };
+    const b = pf.batchOf(plan), f = pf.filingOf(plan, b.list.length);
+    if (!b.list.length || b.refused || f.error) {
+      return { items: [], hasRows: false, readItem: null, list: b.list, filing: f.filing, error: f.error };
+    }
+    const items = b.list.map((x) => String(x.at));
+    const readItem = (k) => {
+      const ps = typeof window !== 'undefined' ? window.PLAN_STATE : null;
+      const list = repo && ps?.readOf ? ps.readOf(repo)?.list : null;
+      const cur = Array.isArray(list) ? list.find((x) => x && x.id === plan.id) : null;
+      const src = cur ? pf.filingOf(cur, b.list.length).filing : (Array.isArray(list) ? null : f.filing);
+      const j = src?.issues?.[Number(k) - 1];
+      return j?.state === 'filed' && j.number ? { state: 'filed', ref: `#${j.number}`, url: j.url || '' } : null;
+    };
+    return { items, hasRows: true, readItem, list: b.list, filing: f.filing, error: '' };
+  }
+  function fileOutcomes(filing) {
+    const outcomes = {};
+    if (!filing || !Array.isArray(filing.issues)) return outcomes;
+    for (const j of filing.issues) {
+      const k = String(j.at);
+      if (j.state === 'filed') outcomes[k] = { state: 'filed', ref: j.number ? `#${j.number}` : '', url: j.url || '' };
+      else if (j.state === 'ambiguous') outcomes[k] = { state: 'not-filed', reason: 'GitHub did not return an issue link. Check GitHub before continuing.' };
+      else if (j.state === 'unfiled') outcomes[k] = { state: 'not-filed', reason: filing.reason || 'Not created.' };
+      else outcomes[k] = { state: 'not-sent' };
+    }
+    return outcomes;
+  }
+  function filingRefsOf(filing) {
+    const refs = {};
+    let filedCount = 0, currentKey = null;
+    for (const j of filing?.issues || []) {
+      if (j.state === 'filed') {
+        filedCount += 1;
+        if (j.number) refs[String(j.at)] = { ref: `#${j.number}`, url: j.url || '' };
+      } else if (currentKey === null) currentKey = String(j.at);
+    }
+    return { refs, filedCount, currentKey };
+  }
+  function syncFilingFb(repo, plan, dr, onDraw) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af || !plan) return false;
+    const key = fileFbKey(repo, plan.id);
+    if (syncingFile.has(key)) return af.isRunning(key);
+    syncingFile.add(key);
+    try {
+      const info = filingItemsOf(plan, repo), { filing, error, items, hasRows, readItem } = info;
+      const live = Boolean(dr?.filingPending === plan.id || (filing?.state === 'filing' && !filing.ended));
+      let ctrl = fileCtrls.get(key) || null;
+      if (!af.isRunning(key)) {
+        if (!live) { fileCtrls.delete(key); return false; }
+        const btn = typeof document !== 'undefined' ? document.getElementById('plan-file') : null;
+        ctrl = startFb(repo, plan.id, 'file', btn, {
+          key, focus: key, allowNoBtn: true, items, hasRows,
+          itemNoun: ['issue', 'issues'], realCountOnly: true, readItem, onDraw,
+        });
+      }
+      if (!ctrl) return live;
+      if (filing && !error) {
+        const { refs, filedCount, currentKey } = filingRefsOf(filing);
+        if (filing.state === 'done') {
+          const n = items.length || filedCount;
+          fileCtrls.delete(key);
+          ctrl.ok({ count: n || undefined, refs, doneText: n ? `${n} ${n === 1 ? 'issue' : 'issues'} filed` : 'Filed', detail: 'All issues filed.' });
+          return false;
+        }
+        if (filing.state === 'stopped' || filing.ended) {
+          fileCtrls.delete(key);
+          ctrl.fail({ reason: filing.reason || 'Filing stopped.', refs, outcomes: hasRows ? fileOutcomes(filing) : undefined });
+          return false;
+        }
+        if (hasRows) ctrl.progress({ completed: filedCount, refs, currentKey });
+      }
+      return live;
+    } finally {
+      syncingFile.delete(key);
+    }
+  }
+  function clearFileCtrl(repo, planId) { fileCtrls.delete(fileFbKey(repo, planId)); }
+  function sendFbTarget(a, postRepo, btn) {
+    if (btn && btn.isConnected) return { btn, focus: btn.dataset.focus };
+    const doc = typeof document !== 'undefined' ? document : null;
+    if (!doc) return { btn: null, focus: undefined };
+    const idMap = {
+      start: 'plan-start',
+      review: 'btn-run-rev',
+      file: a.body?.queue === true ? 'plan-file-queue' : 'plan-file',
+      draft: 'plan-rv-draft',
+      'update-issue': 'btn-update-issue',
+      recover: 'plan-recover',
+      resend: 'plan-resend',
+    };
+    const fromEl = a.from ? doc.getElementById(a.from) : null;
+    const id = a.act === 'resume' ? `plan-rerun-${a.id}` : idMap[a.act];
+    const el = fromEl || (id ? doc.getElementById(id) : null);
+    return { btn: el, focus: el?.dataset?.focus || (a.act === 'start' ? `plan:${postRepo}:start` : undefined) };
+  }
+  function startSendFb(a, postRepo, plan, btn, onDraw) {
+    const key = a.act === 'stop' ? stopKey(postRepo, a.id, a.body)
+      : a.act === 'file' ? fileFbKey(postRepo, a.id)
+      : `plan:${postRepo}:${a.id || 'new'}:${a.act}`;
+    const target = sendFbTarget(a, postRepo, btn);
+    const isQueue = a.act === 'file' && a.body?.queue === true && !plan?.filing;
+    const focus = a.act === 'stop' ? key
+      : a.act === 'file' ? (isQueue ? `${fileFbKey(postRepo, a.id)}-queue` : fileFbKey(postRepo, a.id))
+      : (target.focus || key);
+    const fOpts = a.act === 'file' ? filingItemsOf(plan, postRepo) : null;
+    return startFb(postRepo, a.id || 'new', a.act, target.btn, {
+      key,
+      focus,
+      keepFocus: Boolean(target.btn?.dataset?.focus),
+      allowNoBtn: true,
+      items: fOpts?.items || [],
+      hasRows: Boolean(fOpts?.hasRows),
+      itemNoun: fOpts ? ['issue', 'issues'] : undefined,
+      realCountOnly: Boolean(fOpts),
+      readItem: fOpts?.readItem || null,
+      onDraw,
+    });
+  }
+  function finishSendFb(fb, a, postRepo, latest, dr, note, ok, lost, onDraw) {
+    if (!fb) return;
+    if (a.act === 'file') {
+      const { filing, error } = filingItemsOf(latest, postRepo);
+      if (filing && !error && (ok || filing.state === 'done' || filing.state === 'stopped' || filing.ended)) {
+        syncFilingFb(postRepo, latest, dr, onDraw);
+        return;
+      }
+      clearFileCtrl(postRepo, a.id);
+    }
+    if (!ok) {
+      if (lost) fb.lost({ msg: note?.text });
+      else fb.fail({ reason: note?.text || 'The request failed.' });
+      return;
+    }
+    fb.ok({ doneText: PLAN_VERBS[a.act]?.[1] || 'Done', detail: note?.text || 'Done.' });
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
@@ -382,16 +591,10 @@
     const reason = noteShowsReason(dr, plan) ? null : barReason(h, ctx, plan);
     if (reason) box.append(reason);
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
-    const preflightRunning = Boolean(plan && dr.file?.[plan.id]?.running);
-    const budgetSaving = Boolean(dr.budgetDialog?.saving);
-    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
-    const fbRunning = Boolean(plan && af && ['archive', 'unarchive', 'rename', 'copy', 'move', 'delete', 'restore', 'purge', 'budget', 'draft-save', 'draft-load']
-      .some((a) => af.isRunning(`plan:${repo}:${plan.id}:${a}`)));
-    if (dr.busy && !(dr.wait && !plan) && !preflightRunning && !budgetSaving && !fbRunning) box.append(ctx.chip('Working…', 'info'));
     if (CT().planAtCap(plan)) {
       box.append(...atCapBar(h, ctx, dr, plan, api));
     } else if (showRetry(plan)) {
-      box.append(retryButton(h, ctx, plan, dr.busy, api, dr));
+      box.append(retryButton(h, ctx, plan, dr.busy, api, dr, repo));
     }
     if (dr.note) box.append(noteRow(h, ctx, dr, api));
     if (api.inFlight(plan)) window.PLAN_LIST.lockRun(box);
@@ -529,19 +732,19 @@
   }
   function stopButton({ ctx, repo, missingHost }, dr, r, button, send) {
     return (plan, s, id = s.id, word = 'Stop') => {
-      const a = dr.sending;
-      const pending = a?.act === 'stop' && a.id === plan.id && a.body.rev === plan.planRev
-        && a.body.run === s.body.run && a.body.round === s.body.round;
+      const key = stopKey(repo, plan.id, s.body);
       const off = Boolean(dr.busy || r.readOnly || missingHost);
-      return button(ctx.h, pending ? 'Stopping…' : word, 'btn btn-sm', id, off,
-        () => send(repo, { act: 'stop', id: plan.id, body: { ...s.body, rev: plan.planRev } }));
+      const btn = button(ctx.h, word, 'btn btn-sm', id, off,
+        () => send(repo, { act: 'stop', id: plan.id, body: { ...s.body, rev: plan.planRev } }, undefined, undefined, btn));
+      btn.dataset.focus = key;
+      return btn;
     };
   }
   function bannerAction(h, ctx, plan, dr, r, s, api) {
     const off = Boolean(dr.busy || r.failed || r.readOnly);
     const refused = dr.refusedRetry?.[plan.id];
     const actBtn = dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)
-      ? retryButton(h, ctx, plan, off, api, dr)
+      ? retryButton(h, ctx, plan, off, api, dr, api.repo)
       : api.stop(plan, s);
     actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
     return actBtn;
@@ -648,7 +851,7 @@
       running: isContinue ? 'Raising' : 'Saving',
       done: isContinue ? 'Limit raised' : 'Limit saved',
       onRetry: null,
-      onDraw: () => redraw(repo),
+      onDraw: () => (host.redrawFb || redraw)(repo),
     }) : null;
     state.saving = true; state.error = ''; dr.busy = true;
     paint();
@@ -744,5 +947,5 @@
       budgetAddsRow(h, ctx, api, dialog, input, state, plan, spent, hasCap, off), actions, error);
     return dialog;
   }
-  window.PLAN_ACTIONS = { banners, stopButton, bar, barTone, barDismissible, barOffScreen, issueNumber, appendIssueLink, filingStatus, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm };
+  window.PLAN_ACTIONS = { banners, stopButton, bar, barTone, barDismissible, barOffScreen, issueNumber, appendIssueLink, filingStatus, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm, OPPOSITE_ACT, PLAN_VERBS, stopKey, fileFbKey, startFb, filingItemsOf, fileOutcomes, syncFilingFb, clearFileCtrl, startSendFb, finishSendFb };
 })();

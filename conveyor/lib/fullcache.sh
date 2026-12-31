@@ -43,13 +43,29 @@ fullcached() { # <worktree> <commit>
     || { echo "conveyor: full-test: cannot read the test cache inputs, every file runs"; tests "$wt" test.full; return; }
   while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(tc_nocache)
   mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep .)
-  TC_BATCH=$(mktemp) || return 1
+  local check_list=() cached_out='' hf hs hm
+  local -A cached=()
+  for f in "${all[@]}"; do [ -n "${off[$f]:-}" ] || check_list+=("$f"); done
+  if [ ${#check_list[@]} -gt 0 ]; then
+    if [ -n "${TC_CHECK_ORIG:-}" ] && [ "$(declare -f tc_check)" = "$TC_CHECK_ORIG" ]; then
+      if cached_out=$(tc_check_batch "$wt" plain "${check_list[@]}" 2>/dev/null); then
+        while IFS=$'\t' read -r hf hs hm; do [ -z "$hf" ] || cached[$hf]=1; done <<<"$cached_out"
+      else
+        echo "conveyor: full-test: batched cache check failed ($?); running all files" >&2
+      fi
+    else
+      TC_BATCH=$(mktemp) || return 1
+      for f in "${check_list[@]}"; do
+        ! tc_check "$wt" "$f" 2>/dev/null || cached[$f]=1
+      done
+      rm -f "$TC_BATCH"
+    fi
+  fi
   for f in "${all[@]}"; do
-    if [ -n "${off[$f]:-}" ] || ! tc_check "$wt" "$f" 2>/dev/null; then run+=("$f")
+    if [ -z "${cached[$f]:-}" ]; then run+=("$f")
     elif [ $((RANDOM % 100)) -lt "$p" ]; then spot+=("$f"); run+=("$f")
     else hit+=("$f"); fi
   done
-  rm -f "$TC_BATCH"
   [ ${#spot[@]} = 0 ] || echo "conveyor: full-test: spot-checks ${#spot[@]} file(s) the test cache keeps as passed (testCacheSpotCheck $p%): ${spot[*]}"
   rm -rf "$wt.deps" && mkdir -p "$wt.deps" && { [ ${#hit[@]} = 0 ] || printf '%s\n' "${hit[@]}"; } > "$wt.cached" || { tests "$wt" test.full; return; }
   local TC_FULL_GIT=$wt.gitconfig
@@ -240,7 +256,7 @@ cardtrace() { # <worktree>
 # Only after the slot wait and runfiles: a dependency may have changed since selection.
 # Give the test record the result of the same check that decides whether the file runs.
 cardkeep() { # <worktree> <prior failures and partial runs>
-  local fc TC_CMD TC_BATCH skip f h hits='' stored='' log nc why
+  local fc TC_CMD TC_BATCH skip f hits='' stored='' log nc why rc=0
   packget test.fileCommand fc || return 1
   [ -n "$fc" ] && [ "$cmd" = "$(filecmd "$fc${REPORT_ARGS:+ $REPORT_ARGS}" files "$TEST_FAST")" ] || return 0
   nc=$(tc_nocache) || return 1
@@ -251,21 +267,50 @@ cardkeep() { # <worktree> <prior failures and partial runs>
     skip+=$'\n'$(awk -F'\t' '$1 ~ /^(pass|fail|ok|off)$/ {print $2}' "$1.rerun") || return 1
   fi
   TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 1
-  TC_BATCH=$(mktemp) || return 1
+  local check_list=() batch_out='' hf hs hm
+  local -A hit_src=() hit_man=()
   while IFS= read -r f; do
     [[ -n $f && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]] || continue
     if [[ $'\n'$nc$'\n' == *$'\n'"$f"$'\n'* ]]; then
       why='its test.files entry sets noCache, so no kept pass of it is used and the test runs'
-    elif h=$(tc_check "$1" "$f" card); then
-      hits+=$f$'\t'${h%%$'\t'*}$'\n'
-      stored+=$f$'\t'${h#*$'\t'}$'\n'
-      continue
+      [[ $cw == *$'TESTRUN why\t'"$f"$'\t'* ]] || cw+=${cw:+$'\n'}$'TESTRUN why\t'$f$'\t'$why
     else
-      why='no saved pass matches the current inputs, so the test runs again'
+      check_list+=("$f")
     fi
-    [[ $cw == *$'TESTRUN why\t'"$f"$'\t'* ]] || cw+=${cw:+$'\n'}$'TESTRUN why\t'$f$'\t'$why
   done <<<"$TEST_FILES"
-  rm -f "$TC_BATCH"
+  if [ ${#check_list[@]} -gt 0 ]; then
+    if [ -n "${TC_CHECK_ORIG:-}" ] && [ "$(declare -f tc_check)" = "$TC_CHECK_ORIG" ]; then
+      if batch_out=$(tc_check_batch "$1" card "${check_list[@]}"); then
+        while IFS=$'\t' read -r hf hs hm; do
+          [ -n "$hf" ] || continue
+          hit_src[$hf]=$hs
+          hit_man[$hf]=$hm
+        done <<<"$batch_out"
+      else
+        rc=$?
+        echo "conveyor: cardkeep: batched cache check failed ($rc); running all files" >&2
+      fi
+    else
+      local h
+      TC_BATCH=$(mktemp) || return 1
+      for f in "${check_list[@]}"; do
+        if h=$(tc_check "$1" "$f" card); then
+          hit_src[$f]=${h%%$'\t'*}
+          hit_man[$f]=${h#*$'\t'}
+        fi
+      done
+      rm -f "$TC_BATCH"
+    fi
+    for f in "${check_list[@]}"; do
+      if [ -n "${hit_src[$f]:-}" ]; then
+        hits+=$f$'\t'${hit_src[$f]}$'\n'
+        stored+=$f$'\t'${hit_man[$f]}$'\n'
+        continue
+      fi
+      why='no saved pass matches the current inputs, so the test runs again'
+      [[ $cw == *$'TESTRUN why\t'"$f"$'\t'* ]] || cw+=${cw:+$'\n'}$'TESTRUN why\t'$f$'\t'$why
+    done
+  fi
   [ -n "$hits" ] || return 0
   log=$(awk -F'\t' 'FILENAME == ARGV[1] { kept[$1] = 1; print "TESTRUN why\t" $1 "\tkept from the run at " $2; next }
     !($2 in kept)' <(printf '%s' "$hits") - <<<"$cw") || return 1

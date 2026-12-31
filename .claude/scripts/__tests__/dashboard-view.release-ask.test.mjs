@@ -3,7 +3,7 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, next, clone, cssAt, iso, T0, panel } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, advance, next, clone, cssAt, iso, T0, panel } from './dashboard-view.helpers.mjs';
 import { telemetryPage, v2, showAt, shown, coreOf, flat, $, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -255,7 +255,33 @@ test('Release: Release without tests stays off while its request is out, after a
   assert.equal(act(p(), 'release-skip').disabled, true, 'skip out, anyway refused: Release without tests is still off');
   answer('started');
   await settle(); await settle();
-  assert.equal(act(p(), 'release-skip').disabled, false, 'skip answered: Release without tests is on again');
+  assert.match(act(p(), 'release-skip').textContent, /✓ Started/, 'skip answered: green Started check shows for 2.5 s');
+  advance(w, 2500);
+  await settle();
+  assert.equal(act(p(), 'release-skip').disabled, false, 'after the 2.5 s check, Release without tests is on again');
+});
+
+// Bug it catches (#4644 slice 4): Release without tests showed "Sending…" away from the button instead of
+// Starting on the button and Started in the shared feedback.
+test('Release: Release without tests shows Starting in its button with no Sending… line, then Started', async () => {
+  const d = full(), r = d.panels.release.data.records[0], T = '2026-12-01T10:00:00Z';
+  Object.assign(r.release, { written: ['1.3.0'], drafts: [] });
+  r.suites = [{ kind: 'release', step: 'release-prep', version: '1.3.0', since: T, ended: T, state: 'failed', sha: r.release.head, machine: null,
+    files: { failed: ['a.test.sh'] }, cases: ['a.test.sh: one case'] }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const p = () => w.document.getElementById('panel-release');
+  let answer;
+  w.reply = { ok: true, status: 200, text: () => new Promise((res) => { answer = res; }) };
+  act(p(), 'release-skip').click(); act(p(), 'release-skip').click();
+  await settle();
+  assert.match(act(p(), 'release-skip').textContent, /Starting/, 'button shows Starting');
+  assert.ok(act(p(), 'release-skip').classList.contains('is-run'), 'button has is-run');
+  assert.doesNotMatch(p().textContent, /Sending…/, 'no legacy Sending… line');
+  answer('started');
+  await settle(); await settle();
+  assert.match(act(p(), 'release-skip').textContent, /✓ Started/, 'button shows Started');
+  assert.match(w.document.getElementById('toast-stack').textContent, /Started/, 'toast reports Started');
 });
 
 // Self-heals entry h6696492645fb. Bug it catches: arming Release anyway, scrolling to hold a closing: true update,
@@ -560,4 +586,54 @@ test('Release: GitHub Actions run renders progress, machine chips, Open on GitHu
   next(w, dCov);
   assert.match(p().querySelector('[data-step="release"]').textContent, /Blocked: the run of 1\.24\.0 makes the coverage map/);
   assert.doesNotMatch(p().querySelector('[data-step="release"]').textContent, /Blocked: the suite failed on/);
+});
+
+// Bug it catches (#4645 E8): Stop must display Stopping instead of Starting while pending.
+test('Release Stop displays Stopping instead of Starting while pending', async () => {
+  const T = '2026-12-30T10:00:00Z';
+  const d = full(), r = d.panels.release.data.records[0];
+  Object.assign(r.release, { next: '1.24.0', drafts: ['1.24.0'], written: [] });
+  r.suites = [{
+    kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: null,
+    sha: 'a3f9c21000000000000000000000000000000000',
+    suiteStarted: T,
+  }];
+  const w = telemetryPage('release');
+  const origFetch = w.fetch;
+  let finish;
+  w.fetch = (url, opt) => (opt?.method === 'POST'
+    ? new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, text: () => Promise.resolve('OK') }); })
+    : origFetch(url, opt));
+  deliver(w, d);
+  const stop = act(w.document.getElementById('panel-release'), 'release-stop');
+  stop.click(); stop.click();
+  assert.match(w.document.getElementById('panel-release').textContent, /Stopping/);
+  assert.doesNotMatch(w.document.getElementById('panel-release').textContent, /Starting/);
+  finish();
+  await settle();
+});
+
+// Bug it catches (E5): release-actions.startFb omitted multiRepo: true, so acting on a second releasing project
+// under All projects while currentRepo() returned another project dropped button state and popped a toast.
+test('Release: startFb sets multiRepo so a second project keeps its button state', async () => {
+  const d = full(), first = d.panels.release.data.records[0];
+  first.release.drafts = [first.release.next];
+  const beta = clone(first);
+  beta.repo = 'beta';
+  d.panels.release.data.records.push(beta);
+  const w = telemetryPage('release', { query: '?tab=live&view=release&repo=sample' });
+  deliver(w, d);
+  await settle();
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample');
+  w.replies = { control: new Promise(() => {}) };
+  const betaCard = w.document.querySelectorAll('#panel-release .release-record')[1];
+  const prep = act(betaCard, 'release-prep');
+  prep.click(); prep.click();
+  const modePick = betaCard.querySelector('[data-act="mode-parallel"], [data-act="mode-serial"]');
+  assert.ok(modePick, 'modeAsk rendered for release-prep');
+  modePick.click();
+  await settle();
+  const st = w.ACT_FEEDBACK.stateOf('release:beta:prep');
+  assert.ok(st, 'release-actions.startFb started state for beta');
+  assert.equal(st.multiRepo, true, 'release-actions.startFb sets multiRepo: true');
 });

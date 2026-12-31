@@ -85,6 +85,27 @@ test('verbs maps actions and retry flags to action-specific running and done lab
   assert.deepEqual(Array.from(V('merge-pr')), ['Merging', 'Started']);
   assert.deepEqual(Array.from(V('skip-tests-land')), ['Stopping tests', 'Started']);
   assert.deepEqual(Array.from(V('skip-tests-fix')), ['Stopping tests', 'Started']);
+  assert.deepEqual(Array.from(V('order', ['1'])), ['Moving', 'Moved']);
+  assert.deepEqual(Array.from(V('unpin', ['c1'])), ['Unpinning', 'Unpinned']);
+  assert.deepEqual(Array.from(V('unlabel', ['1'])), ['Removing label', 'Removed']);
+  assert.deepEqual(Array.from(V('now', ['1'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('card', ['1', 'builder', 'm'])), ['Saving', 'Saved']);
+  assert.deepEqual(Array.from(V('depends', ['1', 'add', '2'])), ['Adding', 'Added']);
+  assert.deepEqual(Array.from(V('depends', ['1', 'remove', '2'])), ['Removing', 'Removed']);
+  assert.deepEqual(Array.from(V('full-test', ['anyway', 'abc'])), ['Pushing', 'Started']);
+  assert.deepEqual(Array.from(V('flaky-off', ['c'])), ['Keeping off', 'Kept off']);
+  assert.deepEqual(Array.from(V('test-settings', ['record-times'])), ['Recording', 'Recorded']);
+  assert.deepEqual(Array.from(V('release-run', ['stop', '1.0.0'])), ['Stopping', 'Stopped']);
+  assert.deepEqual(Array.from(V('release-run', ['fixcards', '1.0.0'])), ['Filing', 'Filed']);
+  assert.deepEqual(Array.from(V('release-run', ['prep', '1.0.0'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('replay', ['m', '--estimate'])), ['Estimating', 'Estimated']);
+  assert.deepEqual(Array.from(V('replay', ['m'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('plugin-dismiss')), ['Dismissing', 'Dismissed']);
+  assert.deepEqual(Array.from(V('plugin-preview')), ['Opening', 'Opened']);
+  assert.deepEqual(Array.from(V('plugin-file')), ['Filing', 'Filed']);
+  assert.deepEqual(Array.from(V('cli-check')), ['Checking', 'Checked']);
+  assert.deepEqual(Array.from(V('cli-update')), ['Updating', 'Started']);
+  assert.deepEqual(Array.from(V('notes-save')), ['Saving', 'Saved']);
   assert.deepEqual(Array.from(V('unknown-act')), ['Working', 'Done']);
 });
 
@@ -137,9 +158,7 @@ test('classifyPartial marks every failedKeys entry with the failure reason and u
     { total: 5, filed: 1, notFiled: 2, notSent: 2 }), '1 moved up, 4 not moved up');
 });
 
-// Bug it catches (#4645 slice 1): ACT_FEEDBACK dropped doneDetail/doneAction/doneDuration when a control disappeared,
-// skipped repainting the button on fail/lost without onDraw, or omitted summary when hasRows is false (Empty Trash).
-test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repaints summary+reason on fail without onDraw', () => {
+function makeFeedbackEnv(btnText = 'Empty Trash') {
   const makeEl = (tag, cls = '', text = '') => {
     const classes = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
     const attrs = new Map();
@@ -183,7 +202,7 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
     return el;
   };
   const parent = makeEl('div');
-  const btn = makeEl('button', 'btn', 'Empty Trash');
+  const btn = makeEl('button', 'btn', btnText);
   parent.children.push(btn);
   btn.parentElement = parent;
   const toasts = [];
@@ -209,6 +228,13 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: w });
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-dom.js', import.meta.url), 'utf8'), { window: w, document: doc });
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: w, document: doc });
+  return { w, parent, btn, toasts };
+}
+
+// Bug it catches (#4645 slice 1): ACT_FEEDBACK dropped doneDetail/doneAction/doneDuration when a control disappeared,
+// skipped repainting the button on fail/lost without onDraw, or omitted summary when hasRows is false (Empty Trash).
+test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repaints summary+reason on fail without onDraw', () => {
+  const { w, parent, btn, toasts } = makeFeedbackEnv('Empty Trash');
 
   // fail({ summary, reason }) repaints immediately with no onDraw callback.
   const fb1 = w.ACT_FEEDBACK.start({ key: 'k1', focus: 'k1', btn, items: ['a', 'b'], hasRows: false, running: 'Deleting', done: 'Deleted' });
@@ -230,4 +256,108 @@ test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repain
   assert.equal(t.action.label, 'Undo');
   assert.equal(t.action.run, undoFn);
   assert.equal(t.duration, 5000);
+});
+
+// Bug it catches (#4645 F1): showTarget() called st.onShow() twice (at lines 267 and 286), running showDock(true, 'all')
+// twice when clicking Show on a Needs you action toast.
+test('showTarget calls onShow exactly once when Show is clicked on a toast', () => {
+  const { w, btn, toasts } = makeFeedbackEnv('Retry');
+  let showCalls = 0;
+  w.ACT_FEEDBACK.start({
+    key: 'needs:retry:c1',
+    focus: 'needs:retry:c1',
+    btn,
+    page: 'Needs you',
+    running: 'Retrying',
+    done: 'Retried',
+    onShow: () => {
+      showCalls += 1;
+      btn.isConnected = true;
+    },
+  });
+  btn.isConnected = false;
+  w.ACT_FEEDBACK.refreshToasts();
+  const toast = toasts.at(-1);
+  assert.equal(typeof toast?.show, 'function', 'hidden action shows a toast with Show');
+  toast.show();
+  assert.equal(showCalls, 1, 'Show calls onShow only once');
+});
+
+// Bug it catches (F7): start() captured origNodes on inline containers and clear()/resetButtonEl() replaced their
+// child buttons, detaching a focused child control (e.g. a segmented switch option) when okTimer fired.
+test('inline container controls never replace child nodes or apply keepDisabled on clear', () => {
+  const makeEl = (tag, cls = '', text = '') => {
+    const classes = new Set(cls ? cls.split(/\s+/) : []);
+    const attrs = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      textContent: text,
+      isConnected: true,
+      dataset: {},
+      style: {},
+      disabled: false,
+      onclick: null,
+      parentElement: null,
+      children,
+      get childNodes() { return children; },
+      cloneNode() { return makeEl(tag, [...classes].join(' '), el.textContent); },
+      classList: {
+        add: (...xs) => xs.forEach((x) => classes.add(x)),
+        remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+        contains: (x) => classes.has(x),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      replaceChildren: (...ns) => { children.length = 0; children.push(...ns); el.textContent = ns.map((n) => n?.textContent || '').join(''); },
+      append: (...ns) => { children.push(...ns); },
+      after: (n) => {
+        if (!el.parentElement) return;
+        n.parentElement = el.parentElement;
+        const i = el.parentElement.children.indexOf(el);
+        el.parentElement.children.splice(i + 1, 0, n);
+      },
+      remove: () => {
+        if (!el.parentElement) return;
+        const i = el.parentElement.children.indexOf(el);
+        if (i >= 0) el.parentElement.children.splice(i, 1);
+      },
+      closest: () => null,
+      querySelectorAll: (sel) => (sel.startsWith('.') ? children.filter((c) => c.classList.contains(sel.slice(1))) : []),
+      getBoundingClientRect: () => ({ width: 120 }),
+    };
+    return el;
+  };
+  const host = makeEl('div');
+  const seg = makeEl('div', 'rules-seg');
+  const child = makeEl('button', 'btn', 'Notify only');
+  seg.append(child);
+  host.append(seg);
+  seg.parentElement = host;
+  child.parentElement = seg;
+  const doc = {
+    documentElement: { dataset: { ctDest: 'rules' } },
+    createElement: (tag) => makeEl(tag),
+    querySelectorAll: (sel) => (sel === '[data-focus]' ? [seg] : []),
+  };
+  const w = {
+    document: doc,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    DASH_APP: { text: { fill: (el, t) => { el.textContent = t; return el; } } },
+  };
+  w.window = w;
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: w });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-dom.js', import.meta.url), 'utf8'), { window: w, document: doc });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: w, document: doc });
+
+  const ctrl = w.ACT_FEEDBACK.start({ key: 'seg-k', focus: 'seg-k', btn: seg, inline: true, running: 'Saving', done: 'Saved', keepDisabled: true });
+  seg.dataset.focus = 'seg-k';
+  seg.dataset.afPhase = 'ok'; // Simulate phase attribute being present on container.
+  ctrl.ok();
+  assert.equal(w.ACT_FEEDBACK.stateOf('seg-k').origNodes, null, 'inline container must not capture origNodes');
+  w.ACT_FEEDBACK.clear('seg-k');
+  assert.equal(seg.children[0], child, 'inline child button identity is preserved on clear');
+  assert.equal(seg.disabled, false, 'inline container must not get keepDisabled');
 });

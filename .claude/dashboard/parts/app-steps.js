@@ -25,6 +25,10 @@
     if (typeof s.effort === 'string' && s.effort) out.push({ cls: `tl-effort ${Object.hasOwn(EFF, s.effort) ? `eff-${EFF[s.effort]}` : 'chip-quiet'}`, said: `Effort: ${s.effort}`, text: s.effort });
     const cost = s.state !== 'now' ? (num(s.usd) ? { usd: s.usd, soFar: false } : null) : num(usd) && num(done) ? { usd: Math.max(0, usd - done), soFar: true } : null;
     if (cost) out.push({ cls: 'tl-cost', said: 'Cost of this step', ...cost });
+    const rv = window.RULES_ACCOUNTS_RULES?.rolloverView?.(s, money);
+    if (rv && rv.single) {
+      out.push({ cls: `tl-acct ${rv.chipCls}`, said: `Account: ${rv.text}`, text: rv.text });
+    }
     return out;
   }
   // The Hidden tests pill of a Test step's row, as data: of the last of its parts ps with a hidden run (track.py lmore:

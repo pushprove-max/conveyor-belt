@@ -6,19 +6,71 @@
 # checkout's lock file, and then the setup installs this checkout's own. A checkout of an older commit has no copy of
 # this script, so the setup runs the main checkout's copy, found through the link, in that checkout.
 set -u
-[ -d node_modules ] && [ -f package-lock.json ] || { echo "deps-fresh: node_modules or package-lock.json is missing" >&2; exit 1; }
-# Each package the lock file installs (a link has no version of its own; an optional one can be left out on this
-# machine), and its package.json under node_modules.
-want=$(jq -c '[.packages | to_entries[] | select((.key | startswith("node_modules/")) and .value.link != true) | {key, version: .value.version, optional: (.value.optional == true)}]' package-lock.json 2>/dev/null) \
-  || { echo "deps-fresh: package-lock.json cannot be read" >&2; exit 1; }
-mapfile -t files < <(jq -r '.[] | .key + "/package.json"' <<<"$want")
-have='{}'
-if [ "${#files[@]}" -gt 0 ]; then
-  # A package.json that is not there is left out: the comparison below finds that package missing.
-  mapfile -t there < <(for f in "${files[@]}"; do [ ! -f "$f" ] || printf '%s\n' "$f"; done)
-  [ "${#there[@]}" = 0 ] || have=$(jq -nc '[inputs | {key: (input_filename | rtrimstr("/package.json")), value: .version}] | from_entries' "${there[@]}" 2>/dev/null) \
-    || { echo "deps-fresh: a package.json under node_modules cannot be read" >&2; exit 1; }
-fi
-bad=$(jq -r --argjson have "$have" 'map(select($have[.key] != .version and (.optional and $have[.key] == null | not)))
-  | first // empty | "\(.key) is \($have[.key] // "missing"), and package-lock.json pins \(.version)"' <<<"$want") || exit 1
-[ -z "$bad" ] || { echo "deps-fresh: $bad" >&2; exit 1; }
+# Check every applicable lockfile entry directly in one isolated Python pass (no stamp or cache).
+exec python3 -IS - <<'PY'
+import json
+import os
+import sys
+
+
+def fail(msg):
+    print(f"deps-fresh: {msg}", file=sys.stderr)
+    return 1
+
+
+def fmt(val):
+    if val is None:
+        return "null"
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    return str(val)
+
+
+def main():
+    if not (os.path.isdir("node_modules") and os.path.isfile("package-lock.json")):
+        return fail("node_modules or package-lock.json is missing")
+    try:
+        with open("package-lock.json", encoding="utf-8") as fh:
+            lock = json.load(fh)
+    except (OSError, ValueError):
+        return fail("package-lock.json cannot be read")
+    packages = lock.get("packages") if isinstance(lock, dict) else None
+    if not isinstance(packages, dict):
+        return fail("package-lock.json cannot be read")
+
+    # Validate every lockfile entry before reading any manifest so lockfile errors keep precedence.
+    entries = []
+    for key, meta in packages.items():
+        if not isinstance(meta, dict):
+            return fail("package-lock.json cannot be read")
+        if key.startswith("node_modules/") and meta.get("link") is not True:
+            entries.append((key, meta.get("version"), meta.get("optional") is True))
+
+    # Read every existing manifest before reporting the first mismatch so unreadable-manifest errors keep precedence.
+    first_bad = None
+    for key, want, optional in entries:
+        manifest = f"{key}/package.json"
+        if os.path.isfile(manifest):
+            try:
+                with open(manifest, encoding="utf-8") as fh:
+                    pkg = json.load(fh)
+            except (OSError, ValueError):
+                return fail("a package.json under node_modules cannot be read")
+            if not isinstance(pkg, dict):
+                return fail("a package.json under node_modules cannot be read")
+            have = pkg.get("version")
+        else:
+            have = None
+        if first_bad is None:
+            same = type(have) is type(want) and have == want
+            if not same and not (optional and have is None):
+                have_text = "missing" if (have is None or have is False) else fmt(have)
+                first_bad = f"{key} is {have_text}, and package-lock.json pins {fmt(want)}"
+
+    if first_bad is not None:
+        return fail(first_bad)
+    return 0
+
+
+raise SystemExit(main())
+PY

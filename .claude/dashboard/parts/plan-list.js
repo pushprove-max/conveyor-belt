@@ -112,43 +112,9 @@
       api.archive(p), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
     if (api.inFlight(p)) lockRun(more);
   }
-  const OPPOSITE_ACT = { archive: 'unarchive', unarchive: 'archive', delete: 'restore', restore: 'delete' };
-  const PLAN_VERBS = {
-    rename: ['Saving', 'Saved'],
-    copy: ['Duplicating', 'Duplicated'],
-    move: ['Moving', 'Moved'],
-    delete: ['Moving to Trash', 'Moved to Trash'],
-    restore: ['Restoring', 'Restored'],
-    archive: ['Archiving', 'Archived'],
-    unarchive: ['Unarchiving', 'Unarchived'],
-    purge: ['Deleting', 'Deleted'],
-    'empty-trash': ['Deleting', 'Deleted'],
-  };
-  function startPlanFb(repo, planId, act, btn, opts = {}) {
-    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
-    if (!af) return null;
-    const key = opts.key || `plan:${repo}:${planId}:${act}`;
-    const [defRun, defDone] = PLAN_VERBS[act] || ['Saving', 'Saved'];
-    const el = btn && btn.isConnected ? btn : null;
-    if (el) el.dataset.focus = key;
-    if (!el && !opts.allowNoBtn) return null;
-    return af.start({
-      key,
-      focus: key,
-      btn: el,
-      inline: false,
-      repo,
-      page: 'Plan',
-      dest: (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'plan',
-      sub: '',
-      running: opts.running || defRun,
-      done: opts.done || defDone,
-      items: opts.items || [],
-      hasRows: Boolean(opts.hasRows),
-      onRetry: null,
-      onDraw: opts.onDraw || null,
-    });
-  }
+  const OPPOSITE_ACT = window.PLAN_ACTIONS?.OPPOSITE_ACT || { archive: 'unarchive', unarchive: 'archive', delete: 'restore', restore: 'delete' };
+  const PLAN_VERBS = window.PLAN_ACTIONS?.PLAN_VERBS || {};
+  const startPlanFb = (repo, planId, act, btn, opts = {}) => window.PLAN_ACTIONS?.startFb?.(repo, planId, act, btn, opts) || null;
   function editForm(h, api, p, edit, off, cancel, save) {
     const form = h('div', 'edit-form'), buttons = h('div', 'plan-name-actions');
     const heading = h('strong', null, 'Edit plan');
@@ -379,7 +345,7 @@
   async function changePlan(h, ctx, api, r, draft, p, act, fields, btn) {
     const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
     const trig = btn || document.getElementById(act === 'rename' ? `plan-save-${p.id}` : `plan-${act}-${p.id}`);
-    const fb = startPlanFb(api.repo, p.id, act, trig, { allowNoBtn: true, onDraw: () => api.refresh() });
+    const fb = startPlanFb(api.repo, p.id, act, trig, { allowNoBtn: true, onDraw: () => (api.refreshFb || api.refresh)() });
     if (draft.busy || r.failed || r.readOnly) {
       const msg = 'Cannot change this plan now. Check the plan list.';
       if (fb) fb.fail({ reason: msg });

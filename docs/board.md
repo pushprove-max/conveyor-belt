@@ -357,16 +357,20 @@ shows the host name, **remote** or **local**.
 ### Virtual Browser and Snap & Annotate
 
 Each terminal session can open a live **Virtual Browser** dock next to Terminal or Chat (or full-pane in **Split**
-mode and narrow windows). On a remote `host-` build-host session, Chromium runs on that build host over an isolated
-`ssh -T` relay that never shares the terminal poll connection and never falls back to a local browser. If the relay
-drops or the Board restarts, the relay reconnects without closing remote Chromium.
+mode and narrow windows). Opening the dock in an existing local session with no browser reservation yet reserves one
+for that session and starts the browser service if it is not running. On a remote `host-` build-host session, Chromium
+runs on that build host over an isolated `ssh -T` relay that never shares the terminal poll connection and never falls
+back to a local browser. If the relay drops or the Board restarts, the relay reconnects without closing remote Chromium.
 
 - **Browser / Hide / Maximize / ← Terminal:** Toggle the per-terminal browser dock without stealing focus from your
   terminal or chat input. On wide desktop windows, drag the divider to resize the dock. In **Split** mode or narrow
   windows, select **← Terminal** to return to the terminal pane. Hiding the browser or switching to another terminal tab
   pauses the live JPEG screencast.
 - **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
-  address, including `localhost` and private network addresses. Loopback addresses show a **LOCAL** pill on local
+  address, including `localhost` and private network addresses. An address you enter while the dock is disconnected
+  opens after it connects. If the connection is refused or closes with a code other than 1012, the status line shows
+  `Could not connect to the browser.` with the reason when given, and the next address submit or **Reload** tries
+  again. Loopback addresses show a **LOCAL** pill on local
   sessions and an **SSH · LOCAL** pill on remote build-host sessions. The tab strip follows `window.open()` popup
   windows (such as OAuth sign-in) and returns to the opener tab when the popup closes. Select **+** to open a tab or
   **×** to close one.
@@ -582,10 +586,18 @@ drops or the Board restarts, the relay reconnects without closing remote Chromiu
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
-  focus is not in another input field. Question text and option descriptions show line breaks, Markdown, and clickable
-  `http(s):` links that open in the page panel or a new tab by the same link rules; opening a link in an option description does not select the option. In the
-  conversation, a Claude question fold uses the heading `Question` and shows the chosen answer under the question once
-  you answer. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
+  focus is not in another input field. When Claude asks two to four questions in one call, the card shows one question
+  at a time with its place in the heading (such as `2 of 3 · Colors`), **Back** after the first question, **Next**
+  until the last question, and **Submit answer** on the last question. Choosing an option does not advance the card on
+  its own, **Next** stays off until the question has an answer, and all chosen answers stay when you move back, when
+  the page redraws, or when you switch tabs while the same prompt stays open. Nothing goes to the terminal until
+  **Submit answer**, which sends all answers in one request. Before each next question's keys and before the final
+  submit key, the server waits for that page in the terminal; if the expected page does not show, it sends no more
+  keys, leaves the prompt open, and the card stays with your answers and the error. Question text and option
+  descriptions show line breaks, Markdown, and clickable `http(s):` links that open in the page panel or a new tab by
+  the same link rules; opening a link in an option description does not select the option. In the conversation, a
+  Claude question fold uses the heading `Question` and shows the chosen answer under each question once you answer.
+  Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
   number plus `Enter` and `Tab` plus custom text plus `Enter` for the Foreman picker), consumes the prompt, and returns
   `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice
@@ -2188,7 +2200,7 @@ The build machine checks the revision on a retry or stop. A stop also names the 
 so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
 A small ring beside the status text marks a running plan. The ring stays still.
-The Board shows **Working…** in blue while it waits for a reply.
+Each action button (start, review, stop, preflight, file, pick and decide) shows its own progress and result while the Board waits for a reply, and keeps factual replies in the shared message when the control disappears.
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 2 seconds while a
 plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
@@ -2351,7 +2363,7 @@ Click **4. Preflight & File** or **Go to Preflight & File →** to move focus to
 The bar stays in view as you scroll through the issues. It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
 If the decisions or mockup changed, the bar shows **Plan · outdated** and **Re-draft plan & issues** in place of the filing buttons.
 Conveyor runs preflight unless the current plan and review have already passed.
-While preflight runs, the button shows **Running preflight…**.
+While preflight runs, the button shows **Checking** with a ring.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
 If you can edit the draft, click **Edit issue** on an issue card to open the draft at that issue.
 If preflight names an issue you can edit, click **Edit issue N** in the bar. Save your changes and click **Run preflight**.
@@ -2444,7 +2456,8 @@ In Pulse, **Worker activity** shows the step and what the worker does now, such 
 **Fix 1 · Searching the code for "Depends on"**. Click the row to read the full action in code type.
 You can also point at the row to see it. The time on the right shows how long the action has run.
 After five minutes without output, a warning shows how long the worker has been silent.
-At the next step, **Starting** takes the place of the old action. Test shows progress when counts are available.
+At the next step, **Starting** takes the place of the old action. Before its tests run, Test shows **running product checks**,
+**running project checks** or **running test selection**. Test shows progress when counts are available.
 
 Click **now:** on a card or in the Card Inspector to open **Live Activity**. **Session Pulse** shows what the card
 does now, the model replies and the time since the last output. A terminal box shows the raw command or action.
@@ -2732,6 +2745,12 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - When the loop has waited more than 15 minutes to restart on new code, **Loop restart** shows **Waiting** and
   names the job or review that holds the restart. The loop lets cards run. A push waits up to five minutes for
   the restart. After that, the running loop can push with its current code.
+- Action buttons in Board, Health, Release, Release notes, and Cost show a ring and their action word while the request
+  runs, turn green with their result for 2.5 seconds on success, or change to **Try again** with the reason beside
+  them on refusal. Pushes, suite runs, releases, **Run the replay**, and CLI updates report **Started** and leave
+  later status to their existing views. When a control leaves view or disappears (such as **Pause after current**,
+  **Save**, **Apply**, **Dismiss**, **File the issue**, **Save and check**, or **Run the replay**), the same result,
+  host fact, or **Undo** shows in a toast.
 
 - A fault's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
@@ -2798,7 +2817,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
-- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project. It reports whether
+- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project, or `Issue tracker`
+  when the snapshot does not name a known tracker. It reports whether
   the build machine is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time
   reported by the tracker. Status chips are **Reachable**, **Offline** (for Local Markdown), **Not signed in**,
   **Not reached**, and **Rate limited**. Click **Configure** to open **Rules → Issue tracker** for that project.
@@ -3097,7 +3117,11 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
    token authentication, enter the token again here. Click **Set up project** to start the background job.
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
-   its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
+   its state (`waiting`, `running`, `done`, or `failed`), its last line of output on one row, and the full reason if
+   it failed. Tap the row, or point at it, to read the whole line. If a step fails because the machine's service or
+   the Board runs a Conveyor commit that cannot serve the project, click **Update Conveyor** under the reason. This
+   opens the Conveyor Update modal. If the reason tells you to stop the service first, follow the reason. Setup never
+   starts an update. After the update, click **Try again** to continue from that step.
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
@@ -3112,16 +3136,25 @@ The Board wizard has no control for a starting preset or skipping the pack commi
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
 adds a `preset` step) and `commitPack: false` (which skips the commit in `commit`).
 
+Action buttons in the wizard (**Next**, **Test connection**, **Set up project**, and **Try again** on a failed job)
+show a spinner ring and **Checking**, **Testing**, **Starting**, or **Retrying** while a request runs. On success,
+the button turns green with **Checked**, **Tested**, or **Started** for 2.5 seconds. On failure, the wizard keeps your
+entered values and changes the button to **Try again** with the reason beside it. When the control leaves view, the
+same status follows in a toast.
+
 Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
-stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. If the
-`credential` step is not done, you can enter a token again before retrying.
+stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. The page
+keeps the token you entered until the `credential` step is done, and you can change it before you retry. If another
+tab already saved the login, **Try again** uses the saved login, not the token in this tab, and a notice above the
+steps tells you so. If you reloaded the page, enter the token again.
 To change your answers after a failure, click **Add project** to start again. **Back** returns to the failed job.
 
 When the job finishes (or when `doctor` fails), the finish page shows:
 
 - The project name, folder, repository, and tracker.
 - Each fault that `doctor` found with its fix, plus a banner saying the project is not ready to build (non-failing
-  `CLAUDE.md` and `AGENTS.md` notes are excluded). When there are no faults, no warning banner shows.
+  `CLAUDE.md` and `AGENTS.md` notes are excluded). A fault that the failed step already shows as its reason is not
+  repeated here. When there are no faults, no warning banner shows.
 - The notice "The project's own commands were not run." when the project had runnable commands before setup and they were
   not approved.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.
@@ -3391,7 +3424,7 @@ shows again. The group you chose, the
 search text and this filter stay only while the page is open.
 
 Some rules have an effect only through the rule above them. Such a rule shows indented under that rule. While that
-rule is off, the rule under it is dimmed, and a line says why. You can still change it. These are the four limits of
+rule is off, the rule under it is dimmed, and a line says why. You can still change it. These are the five limits of
 **Split large issues** (in a grid), **Findings the Judge always accepts** under **Judge**, **Merge pull request** under
 **Send landed cards to**, **Test files at once** under **Release suite mode**, **Skip Test step at 1 card at once**
 under **Run the Test step**, and when and which tests of **Batch pushes after combined tests**.
@@ -3400,8 +3433,14 @@ Each row shows the rule name, one short line on what it does, and its control. A
 one control, and the value in force is the selected part.
 
 **Issue tracker** (before **Queue & intake**) sets the tracker for the selected project. Projects with no `tracker`
-block in `.conveyor/project.json` show as **GitHub**. See [Choosing an issue tracker](setup.md#choosing-an-issue-tracker)
-for the capability comparison table.
+block in `.conveyor/project.json` show as **GitHub**. On Rules, Queue, Tests, On the Belt, Self-heals
+and Health, labels that name the issue tracker use each project's tracker from the snapshot (`Jira issue`,
+`GitLab issue`, `an Azure DevOps issue`, `Linear issue`, `local issue` for Local Markdown, or `issue` with no name
+when the tracker is unknown or a text covers projects on different trackers). Texts about pull requests, checks,
+commits, releases, `gh` logins, Conveyor's own bug-filing dialog and Plan's issue controls still say GitHub. So do
+**Save a record on GitHub**, the click that removes a label in Queue, and the notes about an issue that was possibly
+not filed: these actions use GitHub for every project. See
+[Choosing an issue tracker](setup.md#choosing-an-issue-tracker) for the capability comparison table.
 
 - Pick from **GitHub**, **GitLab**, **Azure DevOps**, **Linear**, or **Local Markdown**, or click **Auto-detect from
   git remote** to pre-fill coordinates from `origin`.
@@ -3413,6 +3452,12 @@ for the capability comparison table.
   Choose **Legacy HTML compatibility** to turn off Markdown writes.
 - Click **Test connection** to check auth, access, labels, and visibility without saving.
   If the Board cannot read credential profiles or running cards, it shows the error above the form.
+  Action buttons (**Auto-detect from git remote**, **Test connection**, **Save tracker settings** or **Switch to
+  <Provider>…**, and **Remove**) show a spinner ring and **Detecting**, **Testing**, **Saving**, **Switching**, or
+  **Removing** while a request runs. On success, the button turns green with **Detected**, **Tested**, **Saved**,
+  **Switched**, or **Removed** for 2.5 seconds. Factual results (such as held issue counts or removed profiles) also
+  appear in a toast. On failure, the form keeps your values and changes the button to **Try again** with the reason
+  beside it.
 - You can save a change to the sign-in method or environment variable alone. If you choose **Local token store**,
   enter a token before you save unless the profile already has one for this provider. When you keep the same provider,
   Save keeps settings you set in the project file that have no field on the form.
@@ -3429,7 +3474,12 @@ for the capability comparison table.
   the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
   comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
   The drawer shows when the issue opened and closed and when each comment was posted in your Board time zone.
-  If a save or comment fails, the drawer shows the error and keeps your text so you can try again.
+  Action buttons (**Create in Held**, **Create & Queue**, **Save changes**, **Close issue**, **Reopen issue**, and
+  **Post comment**) show a spinner ring and **Creating**, **Saving**, **Closing**, **Reopening**, or **Posting** while
+  a request runs. On success, the button turns green with **Created**, **Saved**, **Closed**, **Reopened**, or **Posted**
+  for 2.5 seconds. When a result replaces the button (such as **Closed**, **Reopened**, or **Created**), the result
+  stays visible in a toast. On failure, the drawer keeps your text and changes the button to **Try again** with the
+  reason beside it.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels),
@@ -3620,17 +3670,32 @@ for the capability comparison table.
      on** is a drop-down menu that picks the machine a release's full suite runs on: **This machine** (the default),
      **GitHub Actions**, **Namespace Devbox** or **Linux box over ssh**. Card test steps stay on the build machine. A
      change saves at once, and Undo puts the last one back. Only an admin changes it, because the release commit goes
-     to that machine. With **GitHub Actions** chosen, three rows show below it:
+     to that machine. Picking **GitHub Actions** adds or merges nothing by itself. With **GitHub Actions** chosen,
+     these rows show below it:
+     - **Set up GitHub Actions** (shown first below the menu while setup is needed, running, or just finished): when
+       the workflow file is not on the default branch, it shows "The release suite cannot run on GitHub yet." with **Set
+       it up**. When the file is older than Conveyor's template, it shows "The workflow file is older than Conveyor's."
+       with **Update it**. Both buttons open a dialog with the file from `suite-machine workflow show` and explain that
+       it adds the file through a pull request, merges that pull request, and runs one short test job. **Cancel**
+       changes nothing. Confirming runs `suite-machine workflow add`, merges the pull request that it opened (with the
+       same checks on branch, file, and head commit), and runs the full check to start the test job, with no second
+       click. The row shows each step (**Workflow file added**, **Merged into <default branch>**, **Test job passed**),
+       progress through the Board's inline feedback, and at the end "GitHub Actions is ready. Release suites run
+       there." When a step fails, the row stops there with the reason and **Try again**, which continues from that step
+       and reuses an open pull request. When the repository's rules block the merge, the reason says so with **Open
+       pull request**. If you close or redraw the page during setup, the row shows the state that the check reads and
+       offers **Continue setup** (starting at the merge for an open pull request, or at the test job after the merge).
+       When Actions is off for the repository or the login cannot run these steps, the row names what is missing in
+       place of the button. Only an admin can press the button; a member sees it off.
      - **GitHub machines at once**: a stepper that sets how many GitHub machines split the test files, longest first.
        Standard Linux machines are free for a public repository; a private one uses its Actions minutes.
-     - **Workflow file**: the status of `.github/workflows/conveyor-suite.yml` on the default branch. It shows **Not in
-       this project** with **Add the file**, **Update ready** with **Update the file** when the file is older than the
-       template, **In pull request #n** with **Merge #n** (admin only, second click; merges only the pull request that
-       `workflow add` opened), or **On main**. **Add the file** and **Update the file** open a dialog with the file
-       from `suite-machine workflow show`. Confirming runs `suite-machine workflow add`. **Cancel** changes nothing.
+     - **Workflow file**: the status of `.github/workflows/conveyor-suite.yml` on the default branch (**Not in this
+       project**, **Update ready**, **In pull request #n**, or **On main**).
      - **GitHub connection**: chips for **Actions on** (or **Actions off**), **Login ready** (or **Login missing**),
        and **Test job passed** (or **Test job running**, or **Test job failed** with **Open job**), beside **Check
        now**. The Board runs a read-only check when it shows GitHub Actions, and **Check now** runs the full check.
+     When everything is already ready on load, **GitHub machines at once**, **Workflow file** (**On main**), and
+     **GitHub connection** show without the setup row.
      On a devbox the row
      shows the Namespace login, the box to use, the size with its CPUs, what happens after a run, the box (its tag, or
      the devbox you named, and when a run last set it up, or "set-up time not kept" until a run has) and its tools.
@@ -3877,12 +3942,14 @@ and the issue is built whole". On files the slices as follow-ups and as sub-issu
 as their umbrella until all its slices are closed. On files no slice, and builds the issue whole, when a slice of
 the issue's grown change that you opened is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
 
-Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
-named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
-issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect, and they show dimmed.
+Under **Split large issues** are five rows, one for each limit: **Split an issue at this many Done-when items**, **Files
+named**, **Areas named**, **Characters** and **Files per slice**. They show for each setting of the rule. With the rule
+On or Shadow, an issue that reaches one of the first four limits goes to the Judge. **Files per slice** limits each
+slice, not when an issue is split: the Judge is told to keep each slice to this many files, tests included and
+documentation (`*.md`) left out. With the rule Off, the limits have no effect, and they show dimmed.
 Each row shows the limit in force and says "set in the project files (.conveyor)" or "default". Type a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
-does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
+does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows, or only the first four.
 
 **Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
 each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.
@@ -4287,7 +4354,8 @@ Select a card in **Up Next, Build Order** or **Held Back** to open its **Issue I
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
-The **Issue Inspector** also has **Start now**, at every screen width. Use it to build one issue next.
+The **Issue Inspector** also has **Start now**, at every screen width. On a phone, the row of each card that can start
+in **Up Next, Build Order** and **Held Back** also has **Start now** at the end of its buttons. Use it to build one issue next.
 If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
 **Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
@@ -4550,7 +4618,10 @@ With **Show** at one project, it shows only that project, or says "<project> doe
 project does not release. Each button acts on its own project. When **Show** is at **All projects** and no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
-The answer in the version box clears when a run starts or ends.
+The answer in the version box clears when a run starts or ends. While a request runs, the pressed button shows its
+progress and the result shows on the button and in a toast. **Draft notes**, **Run the full test suite**,
+**Release**, **Release anyway**, **Release without tests**, and **Run on this machine instead** report **Started**,
+and the steps below track the run.
 
 An address that ends with `#release-notes` opens the Release panel. The release
 notes link in `/pulse` has this address. When `?notesOf=` names a project that **Show** excludes, opening the link
@@ -6494,5 +6565,10 @@ that had none. An entry still shows "not read" when the judge gave it no clear w
 
 ## Accounts
 
-The Health panel shows the usage of every Claude account. The Rules tab sets which account a project's cards and
-reviews use (`conveyor/README.md`, Accounts).
+Conveyor manages CLI accounts inside existing Board tabs with no new top-level tab.
+
+- **Telemetry › Health:** Shows a four-tile summary strip (Claude pool, Codex pool, Antigravity & OpenCode status, and build-host credential boundary) and grouped rows for all four CLIs on the active build host. Each row shows the label, status chip (`In use`, `At guard`, `Ready`, `Limit until HH:MM`, `Sign in needed`, or `Standby`), weekly and five-hour usage bars with guard ticks, and admin-only actions (`+ Add Claude account`, `+ Add Codex account`, `Sign in` / `Re-sign in`, and two-click `Remove` for named accounts). If removal fails because a project references the account, Health shows the affected projects and leaves other projects' rules untouched. Non-admin members see usage and status only, with no sign-in controls, OAuth links, or email addresses.
+- **Rules › Models & AI › Accounts:** Shows one reorderable account list for Claude and one for Codex with `↑`, `↓`, and `On` / `Off` controls. Newly added accounts start `Off` (standby) and do not spend on a project until an admin turns them `On` and saves. The **Claude review preferred first account** menu distinguishes **Follow Claude order**, **Default (native `~/.claude`)** (only when the default login is included), and each included named account. Turning off the selected review account resets it to **Follow Claude order** and shows a notice. Both Claude and Codex have weekly and five-hour usage guard buttons; Codex guards default to `Off`. **Save rules** sends one compare-and-swap `account-policy` update, refuses empty pools, and rejects stale saves (HTTP 412) without overwriting newer saves. **Cancel** restores the last saved policy.
+- **Needs You:** Shows scoped pool alerts when one CLI has no usable account (including earliest recovery across mixed login and limit states), names the CLIs that keep running, and gives admins direct **Sign in to `<CLI>`** and **+ Add backup `<CLI>` account** buttons.
+- **Sign-In Modal:** Supports Claude (stdout link and one-time pasted code, rejecting localhost redirects), Codex (empty-stage device code with host/account confirmation banner), Antigravity (Google OAuth link, `https://antigravity.google/oauth-callback`, and restartable verification handling), and OpenCode (ephemeral non-tmux PTY at `/ws/accounts/login`, or a copyable `conveyor.sh login opencode` command when terminals are unavailable). Account names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, reserving `default` for both CLIs and `review` for Codex. Pasted codes clear on submit, close, and tab switch, and switching tabs or closing cancels the active host worker.
+- **Card Inspector › Steps & Timeline:** Shows each step's CLI and account chip and renders multi-attempt rollover timelines from persisted step records after worktree cleanup: each attempt's CLI and account, the rollover reason, fresh-session continuation note, combined step spend, and `$0.00 paid API fallback` when no paid API fallback route ran (`conveyor/README.md`, Accounts).

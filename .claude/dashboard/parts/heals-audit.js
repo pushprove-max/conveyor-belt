@@ -30,7 +30,7 @@
     if (!repo) return;
     const fbKey = `heals-audit:${repo}`;
     const ctrl = af ? af.start({
-      key: fbKey, focus: 'heals-audit', btn, repo, multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub: 'tools',
+      key: fbKey, focus: 'heals-audit', btn, repo, page: 'Self-heals', dest: 'selfheals', sub: 'tools',
       running: 'Starting', done: 'Scan started',
       onDraw: () => ctx.redraw(),
       onRetry: () => startAudit(null),
@@ -62,6 +62,7 @@
   function draw(b) {
     const repo = repoOf();
     if (b.dataset.repo !== (repo || '')) {
+      window.ACT_FEEDBACK?.clearSiblings?.(b);
       const next = button();
       next.dataset.repo = repo || '';
       b.replaceWith(next);

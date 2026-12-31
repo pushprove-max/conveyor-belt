@@ -9,7 +9,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup(), ocwarm(), ocrefused(), ocv2stub(), ocwt(), occlis(), ocseedlast(), OCLOST
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup(), ocwarm(), ocrefused(), ocv2stub(), ocwt(), occlis(), ocseedlast(), ocbuildcmd(), OCLOST
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/livehold.sh" # livehold(), LIVETHINKS
 
 # A builder that loses the original config cannot read tracker profiles through precheck.
 t_opencodeauthhome() {
@@ -26,20 +27,9 @@ t_opencodeauthhome() {
 # turns, no action, no usage) or are read as a Claude stream; its line has no tokens, usage or cost, or names an
 # effort OpenCode was never given; the Board prices it at nothing or at a list price, not at OpenCode's cost.
 t_opencodebuild() {
-  ocsetup; mkfifo "$STUB/go"
-  # Two calls of the model: the first runs a command and holds on the FIFO $STUB/go until the case has read the live record.
-  cat > "$STUB/oc-cmd" <<'EOF'
-ls -d "$PWD".code/*/conveyor > "$STUB/oc-code" 2> /dev/null
-go=''; [ ! -p "$STUB/go" ] || exec {go}<> "$STUB/go"
-echo '{"type":"step_start","timestamp":1,"sessionID":"s1","part":{"type":"step-start"}}'
-echo '{"type":"tool_use","timestamp":2,"sessionID":"s1","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"echo two >> a.txt"}}}}'
-echo two >> a.txt
-echo '{"type":"step_finish","timestamp":3,"sessionID":"s1","part":{"type":"step-finish","cost":0.02,"tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":1000,"write":50}}}}'
-[ -z "$go" ] || { read -r -t 120 -u "$go" _ || :; exec {go}<&-; }
-echo '{"type":"text","timestamp":4,"sessionID":"s1","part":{"type":"text","text":"done"}}'
-echo '{"type":"step_finish","timestamp":5,"sessionID":"s1","part":{"type":"step-finish","cost":0.005,"tokens":{"input":10,"output":3,"reasoning":0,"cache":{"read":1100,"write":0}}}}'
-EOF
-  loop run > "$STUB/log" 2>&1 & run=$!
+  ocsetup; mkfifo "$STUB/go"; ocbuildcmd
+  loop run > "$STUB/log" 2>&1 & run=$! # loop: the live record is written while watch() follows the session, and the card's prompt, its line and landing are the loop's
+  livehold "$STUB/go" "$LIVETHINKS" || { { exec {g}<> "$STUB/go" && echo go >&"$g" && exec {g}<&-; } 2>/dev/null; wait $run; fail "the live record did not say thinking, with its time, after step_start and before the first tool: $(cat "$STUB/log")"; }
   wait_until "grep -q '\"turns\":1' '$T/$CASE'/cards/*.live 2>/dev/null && jq -e '.turns == 1' '$T/$CASE'/cards/*.live" \
     || { { exec {g}<> "$STUB/go" && echo go >&"$g" && exec {g}<&-; } 2>/dev/null; wait $run; fail "the live record never counted the first call: $(cat "$STUB/log")"; }
   live=$(jq -c '{step, model, turns, action, usage, last: (.last | type)}' "$T/$CASE"/cards/*.live)
@@ -65,15 +55,15 @@ EOF
   [ ! -e "$STUB/sessions" ] || fail "Claude Code ran for an OpenCode model: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
   # The Rules panel names Default effort ("") for an OpenCode builder set with none, not the seed's medium, and offers
-  # it OpenCode's six efforts (its model variants), as an OpenCode reviewer. Bug: the builder seat was offered none.
+  # it OpenCode's efforts (lib/efforts.json), as an OpenCode reviewer. Bug: the builder seat was offered none.
   # One snapshot serves this check and the price check below: each fresh one is made from the whole card records.
-  snap=$(loop snapshot --fresh)
+  snap=$(loop snapshot --fresh); efforts=$(jq -ce .opencode "$SRC/lib/efforts.json") || fail "lib/efforts.json lists no OpenCode efforts"
   [ "$(jq -c '.modelSettings.builder | [.model, .effort, .agent, .efforts, .clis.opencode.efforts]' <<<"$snap")" \
-    = '["opencode:prov/mod-1","","opencode",["minimal","low","medium","high","xhigh","max"],["minimal","low","medium","high","xhigh","max"]]' ] \
-    || fail "the Board's builder settings do not offer the OpenCode builder its six efforts at Default effort: $(jq -c .modelSettings.builder <<<"$snap")"
+    = "[\"opencode:prov/mod-1\",\"\",\"opencode\",$efforts,$efforts]" ] \
+    || fail "the Board's builder settings do not offer the OpenCode builder its efforts at Default effort: $(jq -c .modelSettings.builder <<<"$snap")"
   # Bug: `control model` refused the OpenCode builder the efforts the Board offers it, so the Board could not save one;
   # or it took a name that is none of OpenCode's efforts.
-  out=$(loop control model opencode prov/mod-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'opencode takes no effort turbo (it takes minimal, low, medium, high, xhigh, max)' <<<"$out" \
+  out=$(loop control model opencode prov/mod-1 turbo 2>&1); [ $? = 2 ] && grep -qF "opencode takes no effort turbo (it takes $(jq -r 'join(", ")' <<<"$efforts"))" <<<"$out" \
     || fail "the OpenCode builder took an effort OpenCode has not: $out"
   out=$(loop control model opencode prov/mod-1 high 2>&1) && [ "$(jq -c .model "$ST/control.json")" = '{"cli":"opencode","model":"prov/mod-1","effort":"high"}' ] \
     || fail "the OpenCode builder's effort high, offered on the Board, was not saved: $out / $(jq -c .model "$ST/control.json")"

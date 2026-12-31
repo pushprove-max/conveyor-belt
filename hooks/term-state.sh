@@ -319,9 +319,9 @@ valid_transcript_path() {
 }
 
 normalize_prompt_json() {
-  local raw=$1 rev=$2
+  local raw=$1 rev=$2 out='' qhash=''
   [ -n "$raw" ] || return 1
-  jq -ce --argjson rev "$rev" "${sanitize_note_jq}"'
+  out=$(jq -ce --argjson rev "$rev" "${sanitize_note_jq}"'
     def auto_prefix:
       (if .cli == "antigravity" then "agy" else .cli end) + "-" +
       (if .kind == "permission" then "perm" elif .kind == "pick" then "pick" else "ask" end) + "-";
@@ -340,12 +340,26 @@ normalize_prompt_json() {
           description: ((.description // "") | if $keep_nl then clean_multiline(200) else clean_text(200) end)
         } end
       else empty end;
+    def clean_choices($keep_nl):
+      if type == "array" then [(.[:12] | to_entries[]) | (.value | clean_choice(.key + 1; $keep_nl))] else [] end;
+    def clean_question:
+      if type != "object" then empty
+      else {
+        header: ((.header // "") | clean_text(120)),
+        body: ((.body // "") | clean_multiline(800)),
+        choices: ((.choices // []) | clean_choices(true)),
+        multiSelect: (.multiSelect == true),
+        allowOther: (.allowOther == true)
+      } end;
     select(type == "object") |
     select((.kind // "") | IN("permission", "question", "pick")) |
     select((.cli // "") | IN("claude", "codex", "opencode", "antigravity", "foreman")) |
     (.kind != "permission") as $keep_nl |
     (if ((.id // "") | clean_id) != "" then .id else auto_prefix + ($rev | tostring) end) as $pid |
     (if .kind == "permission" then "Permission requested" elif .kind == "pick" then "Select an option" else "Question" end) as $dtitle |
+    (if (.questions | type) == "array" and (.questions | length) >= 2 and (.questions | length) <= 4
+     then [.questions[] | clean_question]
+     else null end) as $norm_qs |
     {
       id: $pid,
       rev: $rev,
@@ -354,26 +368,35 @@ normalize_prompt_json() {
       title: (if ((.title // "") | clean_text(120)) != "" then (.title | clean_text(120)) else $dtitle end),
       command: ((.command // "") | clean_text(500)),
       body: ((.body // "") | if $keep_nl then clean_multiline(800) else clean_text(800) end),
-      choices: (if (.choices | type) == "array" then [(.choices[:12] | to_entries[]) | (.value | clean_choice(.key + 1; $keep_nl))] else [] end),
+      choices: ((.choices // []) | clean_choices($keep_nl)),
       multiSelect: (.multiSelect == true),
       allowOther: (.allowOther == true)
     } |
-    def fits: (tojson | utf8bytelength) <= 4096;
+    (if $norm_qs != null and ($norm_qs | length) >= 2 then . + {questions: $norm_qs} else . end) |
+    def has_multi: (.questions | type) == "array" and (.questions | length) >= 2;
+    def fits: ((if has_multi then .id = ((.id[:119]) + ":00000000") else . end) | tojson | utf8bytelength) <= 16384;
     if fits then .
     else
-      .body |= (if length > 200 then .[:200] else . end) |
+      .choices |= map(.description = "") |
+      (if has_multi then .questions |= map(.choices |= map(.description = "")) else . end) |
       if fits then .
       else
+        .body |= (if length > 200 then .[:200] else . end) |
         .command |= (if length > 200 then .[:200] else . end) |
+        (if has_multi then .questions |= map(.body |= (if length > 200 then .[:200] else . end)) else . end) |
         if fits then .
-        else
-          .choices |= map(.description = "") |
-          if fits then .
-          else .choices = [] end
-        end
+        else del(.questions) | .choices = [] end
       end
     end
-  ' <<<"$raw" 2>/dev/null
+  ' <<<"$raw" 2>/dev/null) || return 1
+  if jq -e '(.questions | type) == "array" and (.questions | length) >= 2' <<<"$out" >/dev/null 2>&1; then
+    load_portable || return 1
+    qhash=$(jq -c '.questions' <<<"$out" | p_sha256) || return 1
+    qhash=${qhash:0:8}
+    [[ $qhash =~ ^[0-9a-f]{8}$ ]] || return 1
+    out=$(jq -ce --arg h "$qhash" '.id = ((.id[:119]) + ":" + $h)' <<<"$out" 2>/dev/null) || return 1
+  fi
+  printf '%s\n' "$out"
 }
 
 prompt_matches_clear() {
@@ -387,7 +410,11 @@ prompt_matches_clear() {
     select(type == "object") |
     if $id != "" and $rev != "" then
       (.id == $id) and ((.rev | tostring) == $rev)
-    elif $id != "" and .id == $id then
+    elif $id != "" and (
+      .id == $id or
+      ((.questions | type) == "array" and (.questions | length) >= 2 and
+       (.id | sub(":[0-9a-f]{8}$"; "")) == ($id[:119]))
+    ) then
       true
     elif $rev == "" and $tool != "" and .cli == "claude" and
          ((.id // "") | test("^claude-(perm|ask)-[0-9]+$")) and
@@ -620,15 +647,31 @@ claude_mode() {
           multiSelect: false, allowOther: false
         } | tojson
       elif $event == "PreToolUse" and $t == "AskUserQuestion" then
+        def clean_opts:
+          if type == "array" then
+            [(.[:12] | to_entries[]) |
+              if (.value | type) == "object" then
+                {id: ((.key + 1) | tostring), label: (.value.label // ""), description: (.value.description // "")}
+              elif (.value | type) == "string" then
+                {id: ((.key + 1) | tostring), label: .value, description: ""}
+              else empty end]
+          else [] end;
         (if ($ti.questions | type) == "array" then $ti.questions else [] end) as $qs |
         (if ($qs | length) > 0 and ($qs[0] | type) == "object" then $qs[0] else null end) as $q |
-        (if ($qs | length) == 1 and (($q.options // []) | type) == "array" then
-           [($q.options[:12] | to_entries[]) |
-             if (.value | type) == "object" then
-               {id: ((.key + 1) | tostring), label: (.value.label // ""), description: (.value.description // "")}
-             elif (.value | type) == "string" then
-               {id: ((.key + 1) | tostring), label: .value, description: ""}
-             else empty end]
+        (if ($qs | length) >= 2 and ($qs | length) <= 4 then
+           [$qs[] |
+             if type == "object" then {
+               header: ((.header // "") | strings),
+               body: ((.question // "") | strings),
+               choices: ((.options // []) | clean_opts),
+               multiSelect: (.multiSelect == true or .multiple == true),
+               allowOther: true
+             } else {
+               header: "", body: "", choices: [], multiSelect: false, allowOther: true
+             } end]
+         else null end) as $multi_qs |
+        (if ($qs | length) == 1 and $q != null then (($q.options // []) | clean_opts)
+         elif $multi_qs != null then $multi_qs[0].choices
          else [] end) as $choices |
         {
           id: $pid, kind: "question", cli: "claude",
@@ -637,8 +680,10 @@ claude_mode() {
           body: (if $q != null then (($q.question // "") | strings) else (($ti.question // "") | strings) end),
           choices: $choices,
           multiSelect: ($q != null and ($q.multiSelect == true or $q.multiple == true)),
-          allowOther: true
-        } | tojson
+          allowOther: (($qs | length) <= 4)
+        } |
+        (if $multi_qs != null then . + {questions: $multi_qs} else . end) |
+        tojson
       elif $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then
         {
           id: "", kind: (if .notification_type == "permission_prompt" then "permission" else "question" end),

@@ -54,7 +54,7 @@
   function groups(f) {
     const h = S.ctx.h, xs = kept(f.soon), of = f.soon.length;
     if (!xs.length) return [];
-    const key = 'cards-next', words = 'Cards with no GitHub issue to build next';
+    const key = 'cards-next', words = `Cards with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)} to build next`;
     const det = h('details', 'queue-group'), ol = h('ol', 'rows numbered');
     det.dataset.group = key;
     det.open = S.groups.has(key) ? S.groups.get(key) : true;

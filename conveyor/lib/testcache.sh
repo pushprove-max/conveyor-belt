@@ -264,6 +264,34 @@ tc_check() { # <worktree> <test file> [card: print the required passing commit a
   done < <(ls -td -- "${ST:?}/testcache/v1/$k"-* 2>/dev/null)
   return 1
 }
+TC_CHECK_ORIG=$(declare -f tc_check)
+# Check multiple test files in one batched Python call (through pylib/daemon.py when CONVEYOR_STDB_SOCK is set and
+# CONVEYOR_STDB_DIRECT is unset, else standalone python3 -IS). Emits <test>\t<source_or_dash>\t<manifest_name> per hit.
+tc_check_batch() { # <worktree> <plain|card> <test file>...
+  local wt=$1 mode=$2 dir=${ST:?}/testcache/v1 parser gdir='' gconfig='' rc=0
+  shift 2
+  [ $# -gt 0 ] || return 0
+  parser=$(cachedeps) || return 1
+  [ -d "$dir" ] || return 0
+  local TC_CMD=${TC_CMD-}
+  [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
+  if [ "${CONVEYOR_TEST_GIT_FSYNC:-}" != 1 ]; then
+    gdir=$(mktemp -d) || return 1
+    gconfig=$gdir/gitconfig
+    ( testgit "$gconfig" ) || { rm -rf "$gdir"; return 1; }
+  fi
+  local run=(python3 -IS "${CODE:-$HERE}/pylib/testdeps.py") payload
+  payload=$(printf '%s\n' "$@" | jq -Rn --arg schema "$TC_SCHEMA" --arg cmd "$TC_CMD" \
+    '{schema: $schema, cmd: $cmd, tests: [inputs]}') || { [ -z "$gdir" ] || rm -rf "$gdir"; return 1; }
+  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ] && type -t stdbrpc >/dev/null \
+      && [[ $dir == /* && $wt == /* && ( -z $parser || $parser == /* ) && ( -z $gconfig || $gconfig == /* ) ]]; then
+    stdbrpc testdeps "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}" "$dir" batch-check "$wt" "$mode" "$TC_CANDIDATES" "$parser" "$gconfig" <<<"$payload" || rc=$?
+  else
+    "${run[@]}" batch-check "$dir" "$wt" "$mode" "$TC_CANDIDATES" "$parser" "$gconfig" <<<"$payload" || rc=$?
+  fi
+  [ -z "$gdir" ] || rm -rf "$gdir"
+  return "$rc"
+}
 # Keeps the pass of a test file: only for exit status 0 and a complete manifest, and only with the tracer there
 # (cachedeps()). Written to a hidden file of its own and renamed, so a check side by side never reads half of one;
 # then tc_prune(), but with TC_NOPRUNE=1 (a bulk store, fullstore(), prunes once at its end). Exit 1 for a manifest

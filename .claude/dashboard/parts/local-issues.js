@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Inline Local Markdown Issue Composer & Viewer Drawer for projects with tracker.type === "local".
-// Exposes window.DASH_LOCAL_ISSUES (isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes).
+// Exposes window.DASH_LOCAL_ISSUES (healthRecords, isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes).
 // Talks to:
 //   GET   /api/tracker/local/issues/<n>?repo=<repo>
 //   POST  /api/tracker/local/issues/check
@@ -133,6 +133,7 @@
     const body = h('div', 'sheet-body local-issue-body');
     const foot = h('footer', 'sheet-foot local-issue-foot');
     el.append(head, body, foot);
+    el.addEventListener('ct-overlay-close', () => clearDrawerFeedback(el));
     return { el, body, foot };
   }
 
@@ -219,6 +220,28 @@
     window.ACT_FEEDBACK?.clear?.(key);
   }
 
+  function clearFailedFeedback(key) {
+    const af = window.ACT_FEEDBACK;
+    const phase = key && af?.stateOf?.(key)?.phase;
+    if (phase === 'bad' || phase === 'lost') af.clear?.(key);
+  }
+
+  function clearDrawerFeedback(el) {
+    if (!el || typeof el.querySelectorAll !== 'function') return;
+    for (const node of el.querySelectorAll('[data-focus]')) {
+      clearFailedFeedback(node.dataset?.focus);
+    }
+  }
+
+  function setViewerBusy(st, busy, activeBtn) {
+    st.busy = busy;
+    st.el.querySelectorAll('[data-act="local-edit"], [data-act="local-cancel-edit"], [data-act="local-close"], [data-act="local-reopen"], [data-act="local-save"], [data-act="local-comment-submit"]').forEach((b) => {
+      if (b === activeBtn) return;
+      if (busy) b.disabled = true;
+      else b.disabled = b.dataset.act === 'local-edit' && st.editing;
+    });
+  }
+
   async function submitComposer(st, destination, btn) {
     if (st.busy) return;
     if (!st.titleIn.value.trim() || !st.check || st.check.pending || !st.check.ok) {
@@ -276,6 +299,7 @@
   }
 
   function openComposer(repo, opener) {
+    ['held', 'queue'].forEach((d) => clearFailedFeedback(`local-issue:${repo}:create:${d}`));
     const { el, body, foot } = drawerShell('New local issue', repo, 'composer');
     const msgEl = h('div', 'local-issue-msg');
     const inputs = buildComposerInputs();
@@ -363,8 +387,10 @@
     const saveBtn = h('button', 'btn btn-primary', 'Save changes');
     saveBtn.type = 'button'; saveBtn.dataset.act = 'local-save';
     saveBtn.dataset.focus = `local-issue:${st.repo}:${st.num}:save`;
+    saveBtn.disabled = st.busy;
     const cancelBtn = h('button', 'btn btn-quiet', 'Cancel');
     cancelBtn.type = 'button'; cancelBtn.dataset.act = 'local-cancel-edit';
+    cancelBtn.disabled = st.busy;
     saveBtn.addEventListener('click', () => patchIssue(st, {
       title: titleIn.value.trim(),
       body: bodyIn.value,
@@ -372,6 +398,7 @@
       milestone: msIn.value.trim() || null,
     }, { btn: saveBtn, key: saveBtn.dataset.focus, running: 'Saving', done: 'Saved', detail: 'Changes saved.' }, true));
     cancelBtn.addEventListener('click', () => {
+      if (st.busy) return;
       clearFeedback(saveBtn.dataset.focus);
       st.editing = false;
       drawIssueView(st);
@@ -389,6 +416,7 @@
     const sendBtn = h('button', 'btn', 'Post comment');
     sendBtn.type = 'button'; sendBtn.dataset.act = 'local-comment-submit';
     sendBtn.dataset.focus = `local-issue:${st.repo}:${st.num}:comment`;
+    sendBtn.disabled = st.busy;
     sendBtn.addEventListener('click', () => postComment(st, ta, sendBtn));
     const acts = h('div', 'local-issue-actions');
     acts.append(sendBtn);
@@ -422,6 +450,7 @@
     editBtn.type = 'button'; editBtn.dataset.act = 'local-edit';
     editBtn.disabled = st.busy || st.editing;
     editBtn.addEventListener('click', () => {
+      if (st.busy) return;
       clearFeedback(`local-issue:${st.repo}:${st.num}:save`);
       st.editing = true; st.notice = null;
       drawIssueView(st);
@@ -453,7 +482,7 @@
 
   async function patchIssue(st, changes, fbSpec, exitEdit) {
     if (st.busy) return;
-    st.busy = true; st.notice = null;
+    setViewerBusy(st, true, fbSpec.btn); st.notice = null;
     st.msgEl.replaceChildren();
     const fb = startFeedback(fbSpec.btn, fbSpec.key, st.repo, `Issue #${st.num}`, fbSpec.running, fbSpec.done, st.el);
     try {
@@ -471,7 +500,7 @@
       else st.notice = fbSpec.detail;
       drawIssueView(st);
     } catch (err) {
-      st.busy = false;
+      setViewerBusy(st, false, fb ? fbSpec.btn : null);
       const reason = err.message || 'Could not update issue.';
       if (fb) fb.fail({ reason });
       else st.msgEl.replaceChildren(banner(reason, 'bad'));
@@ -483,7 +512,7 @@
     const text = ta.value.trim();
     st.notice = null;
     if (!text) { st.msgEl.replaceChildren(banner('Comment cannot be empty.', 'bad')); return; }
-    st.busy = true;
+    setViewerBusy(st, true, btn);
     st.msgEl.replaceChildren();
     const key = btn?.dataset?.focus || `local-issue:${st.repo}:${st.num}:comment`;
     const fb = startFeedback(btn, key, st.repo, `Issue #${st.num}`, 'Posting', 'Posted', st.el);
@@ -499,7 +528,7 @@
       else st.notice = 'Comment posted.';
       drawIssueView(st);
     } catch (err) {
-      st.busy = false;
+      setViewerBusy(st, false, fb ? btn : null);
       const reason = err.message || 'Could not post comment.';
       if (fb) fb.fail({ reason });
       else st.msgEl.replaceChildren(banner(reason, 'bad'));
@@ -528,5 +557,5 @@
     loadIssue(st);
   }
 
-  window.DASH_LOCAL_ISSUES = { isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes };
+  window.DASH_LOCAL_ISSUES = { healthRecords, isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes };
 })();

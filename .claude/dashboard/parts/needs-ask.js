@@ -368,7 +368,7 @@
       }
       li.hidden = false;
       if (g) g.hidden = false;
-      ctrl?.fail({ reason: r.localError || `Not dismissed: ${r.said}`, taken: r.taken });
+      ctrl?.fail({ reason: r.taken ? r.said : (r.localError || `Not dismissed: ${r.said}`), taken: r.taken });
     });
     form.append(off);
     af()?.apply(off, fbKey);
@@ -430,7 +430,7 @@
         // Saving a rule leaves the card available for its own action.
         const result = await sent(ctx, { repo: x.repo, action: 'standing', args });
         if (result.ok) ctrl?.ok({ doneText: 'Saved', keepDisabled: true });
-        else ctrl?.fail({ reason: result.localError ? result.said : `Not done: ${result.said}`, taken: result.taken });
+        else ctrl?.fail({ reason: result.taken || result.localError ? result.said : `Not done: ${result.said}`, taken: result.taken });
       });
       form.append(save);
       af()?.apply(save, fbKey);
@@ -474,6 +474,12 @@
     buttons.forEach((b, i) => b.addEventListener('click', () => {
       if (b.disabled) return;
       const fbKey = `needs:ask:${x.repo}:${x.card}:${i + 1}`;
+      if (af()?.isRunning(fbKey)) return;
+      buttons.forEach((other, j) => {
+        if (j === i) return;
+        const otherKey = `needs:ask:${x.repo}:${x.card}:${j + 1}`;
+        if (!af()?.isRunning(otherKey)) af()?.clear(otherKey);
+      });
       const ctrl = af()?.start({ key: fbKey, focus: b.dataset.focus, btn: b, repo: x.repo, page: 'Needs you', running: 'Sending', done: 'Sent', onShow: openNeeds });
       lock(true, b);
       // The time the shown question was asked goes with its option: the host refuses it when the card asks another

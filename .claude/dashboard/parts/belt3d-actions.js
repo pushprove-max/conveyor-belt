@@ -31,7 +31,7 @@ window.DASH_APP.part('belt3d-actions', (shared) => {
           ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
         } else {
           if (!r.taken) buttons.forEach((x) => { x.disabled = false; });
-          ctrl?.fail({ reason: `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+          ctrl?.fail({ reason: r.taken || r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
         }
       });
       box.append(b);

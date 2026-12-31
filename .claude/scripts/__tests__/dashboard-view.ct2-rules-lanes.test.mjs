@@ -350,7 +350,7 @@ test('Rules lanes: Undo of a Lanes change sends nothing once the lanes changed a
   assert.deepEqual(await sent(w, () => act(note, 'undo').click()), [], 'the note\'s Undo after `control lanes [["issue"],[],["red"]]` sends nothing');
   assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not undone: the lanes changed since that change/, 'and says why');
   assert.equal(last(), null, 'Last change here shows no Undo over the lanes changed since');
-  assert.deepEqual(shown(w), [['1 GitHub issues'], []], 'the lanes shown are the record\'s');
+  assert.deepEqual(shown(w), [['1 Issues'], []], 'the lanes shown are the record\'s');
 });
 
 // Bug this guards: the Board had not read the `control lanes` saved after the change yet, so its own check passed and
@@ -385,8 +385,8 @@ test('Rules lanes: Undo of a Lanes change answered with no record sends nothing'
 // over a lane's order of kinds; a kind no lane runs had no warning, and "Every kind has a lane" showed beside one.
 test('Rules lanes: the queue now says where each card would start, and which kinds no lane runs', () => {
   let w = shownWith(2, [[], ['test']]);
-  assert.deepEqual(queue(w), [['GitHub issues', '#21 Later', 'starts on Card 1'], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 2'],
-    ['Review follow-ups', '#20 Next up', 'waits for its lane'], ['GitHub issues', '#22 Last', 'waits for its lane']], 'in pick order: the pinned #21, the card, then the rest');
+  assert.deepEqual(queue(w), [['Issues', '#21 Later', 'starts on Card 1'], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 2'],
+    ['Review follow-ups', '#20 Next up', 'waits for its lane'], ['Issues', '#22 Last', 'waits for its lane']], 'in pick order: the pinned #21, the card, then the rest');
   assert.deepEqual(alerts(w), ['Every kind has a lane']);
   assert.match(lane(w, 2).querySelector('.lanes-now').textContent, /would start now.*Split the test file/);
   w = shownWith(2, [['issue'], ['followup', 'test']]);
@@ -434,7 +434,7 @@ test('Rules lanes: the queue now leaves out held lanes and what the release limi
     r.cards.push({ card: 'c20261101T000001-sample-0', title: 'Split the test file g.test.sh', kind: 'Tests page', cardKind: 'test', held: false, rule: null, waitsFor: [], pins: ['c20261101T000001-sample-0'], release: '1.2.0' });
   });
   assert.deepEqual(queue(w), [['Main-red fixes', 'Main is red: x.test.sh: t_x', 'starts on Card 2'], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 3'],
-    ['Review follow-ups', '#20 Next up', 'waits for its lane'], ['GitHub issues', '#22 Last', 'waits for its lane']], 'Card 1 held: the open lane starts nothing');
+    ['Review follow-ups', '#20 Next up', 'waits for its lane'], ['Issues', '#22 Last', 'waits for its lane']], 'Card 1 held: the open lane starts nothing');
   assert.match(lane(w, 1).querySelector('.lanes-now').textContent, /it runs a card now/);
 });
 

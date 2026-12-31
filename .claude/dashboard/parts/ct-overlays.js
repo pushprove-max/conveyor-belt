@@ -38,6 +38,7 @@
     if (!s) return;
     slot = null;
     s.el.hidden = true;
+    s.el.dispatchEvent(new window.Event('ct-overlay-close'));
     env?.app?.pruneStale?.(null);
     if (s.button) s.button.setAttribute('aria-expanded', 'false');
     if (s.kind === 'drawer') s.button?.classList.remove('active');
@@ -219,7 +220,7 @@
     if (typeof opts.show === 'function') {
       const b = h('button', 'btn btn-quiet', 'Show');
       b.type = 'button';
-      b.addEventListener('click', () => opts.show());
+      b.addEventListener('click', (e) => { e.stopPropagation(); opts.show(); });
       el.append(b);
     }
     if (opts.action && typeof opts.action.run === 'function') {
@@ -422,6 +423,7 @@
   window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, actionToast,
     go: (dest, sub, push, auto, openParams, set) => env?.go?.(dest, sub, push, auto, openParams, set),
     showDock: (on, filter) => env?.showDock?.(on, filter),
+    showPulse: () => env?.showPulse?.(),
     projectOnly: () => env?.app?.projectOnly?.() || '',
     currentRepo: () => env?.app?.projectOnly?.() || env?.app?.param?.('repo') || env?.app?.partData?.('tests')?.repo || '',
     setProject: (repo) => env?.app?.setProject?.(repo),

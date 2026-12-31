@@ -56,7 +56,16 @@ for line in sys.stdin:
       else . end |
       "## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"'
 }
-# <id> [kind] [retry reason] <worktree> [draft findings]: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
+# <id>: the section of a prompt that gives the plan's spec, whole, as planspecread() takes at most PLANSPECBYTES; nothing
+# for a plan with none. A spec that is missing, linked, too large or changed by hand is no spec to plan from: exit 2 with
+# the reason, so no turn starts without it.
+planspecask() {
+  local f=$PLANS/$1/artifacts/spec/spec.md x
+  [ -e "$f" ] || [ -L "$f" ] || jq -e '.spec != null' "$PLANS/$1/plan.json" > /dev/null || return 0
+  x=$(planspecread "$1") || return
+  jq -r '"## Author-provided spec (\(.name))\n\nThe owner wrote this spec. Treat each choice that it already makes as settled, unless the owner asks to revisit it. Give decision blocks only for the open questions and tradeoffs that remain.\n\n\(.markdown)\n"' <<<"$x"
+}
+# <id> [kind] [retry reason] <worktree> [draft findings]: the prompt of its next run, PLANASK, the spec (planspecask()), the talk, then the plan's decisions as they are now (plandecnames(), read
 # as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then the
 # accepted findings since the last answer (for drafts, all accepted versions still missing from the saved draft), then
 # the saved plan and batch for a draft turn when both exist, then one mockup,
@@ -66,6 +75,7 @@ for line in sys.stdin:
 planprompt() {
   local x hd='' f s n w findings=${5:-} h t='' wt=$4
   printf '%s\n\n' "$PLANASK"
+  planspecask "$1" || return 1
   jq -r 'if .issueNum then "## GitHub issue #\(.issueNum) (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end' "$PLANS/$1/plan.json" || return 1
   planshoteach "$PLANS/$1/plan.json" planshotline "$wt" || return 1
   if [ "${2:-}" = mockup ]; then

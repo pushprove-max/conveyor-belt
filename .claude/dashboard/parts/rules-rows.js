@@ -9,7 +9,7 @@
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
     offLine, newer, rulesLand, rulesCheck, rulesCi,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch, rulesAccountsSection, policyBar;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -277,7 +277,7 @@
   // The rows that act only through the rule of another row: [that row (by its rule), its rows, whether that rule is
   // off now (c: the control record; r: its rules), the note the rows show while it is].
   const DEPS = [
-    ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
+    ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars', 'split-partfiles'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
     ['judge', ['judge-always'], (c) => c.judgeOn !== true, 'The Judge is Off: these kinds apply once it is On.'],
     ['land-as', ['pr-merge'], (c) => landNow(c) !== 'pr', 'Send landed cards to is Main: there is no pull request to merge.'],
     ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time unless you pick In parallel for it. Run full test suite and Push landed in Push & Checks still use this.'],
@@ -513,11 +513,11 @@
         : S.ctx.h('span', 'board-from', 'The build machine names no models yet.')));
   }
   function rulesAccounts(el, c) {
-    // Card account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
-    // reviewer is Claude. A change reaches the cards started after it; a card in flight keeps its own.
-    el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, ACCOUNT_DFLT.account)));
-    el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, ACCOUNT_DFLT.reviewAccount)));
-
+    if (rulesAccountsSection) rulesAccountsSection(el, c);
+    else {
+      el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, ACCOUNT_DFLT.account)));
+      el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, ACCOUNT_DFLT.reviewAccount)));
+    }
     // Your new issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
   }
@@ -593,18 +593,19 @@
     // of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true) files a
     // GitHub issue for it. The last (held), Flaky-test issues start held, is On for rules.flakyheld true. An engine whose
     // record has no such rule is sent neither choice for it.
-    [['testissues', 'tests', 'Tests page actions', 'an action on the Tests page starts its card at once, with no GitHub issue',
-      'an action on the Tests page files a GitHub issue, and the belt builds that issue as a card'],
-    ['foremanissues', 'foreman', 'Foreman orders', 'a change you order the Foreman to make starts its card with no GitHub issue, held until you say yes',
-      'the Foreman files a GitHub issue for an order, held until you say yes'],
-    ['followupissues', 'followup', 'Review follow-ups', 'a finding a card\'s review files as a follow-up starts its card at once, with no GitHub issue',
-      'a review files each follow-up as a GitHub issue'],
-    ['releaseissues', 'release', 'Release fix cards', 'the fix card for a red test file of a release suite starts with no GitHub issue; the suite starts again once each fix card has landed',
-      'a release fix card is filed as a GitHub issue'],
-    ['splitissues', 'split', 'Split parts', 'the parts of a split issue start as cards with no GitHub issue, under their umbrella issue',
-      'a split files its parts as GitHub issues'],
+    const TR = window.DASH_TRACKER, ip = TR.issuePhrase(S.d?.repo), ips = TR.issuePhrase(S.d?.repo, null, true), aIp = TR.aIssue(S.d?.repo);
+    [['testissues', 'tests', 'Tests page actions', `an action on the Tests page starts its card at once, with no ${ip}`,
+      `an action on the Tests page files ${aIp}, and the belt builds that issue as a card`],
+    ['foremanissues', 'foreman', 'Foreman orders', `a change you order the Foreman to make starts its card with no ${ip}, held until you say yes`,
+      `the Foreman files ${aIp} for an order, held until you say yes`],
+    ['followupissues', 'followup', 'Review follow-ups', `a finding a card's review files as a follow-up starts its card at once, with no ${ip}`,
+      `a review files each follow-up as ${aIp}`],
+    ['releaseissues', 'release', 'Release fix cards', `the fix card for a red test file of a release suite starts with no ${ip}; the suite starts again once each fix card has landed`,
+      `a release fix card is filed as ${aIp}`],
+    ['splitissues', 'split', 'Split parts', `the parts of a split issue start as cards with no ${ip}, under their umbrella issue`,
+      `a split files its parts as ${ips}`],
     ['flakyheld', 'flaky', 'Flaky-test issues start held', 'a flaky-test issue that Conveyor files is held until you release it', 'the loop can pick a flaky-test issue that Conveyor files', true]].forEach(([rule, short, name, what, offWhat, held]) => {
-      const on = r[rule] === !!held, known = typeof r[rule] === 'boolean', [y, n] = held ? ['on', 'off'] : ['off', 'on'], label = held ? name : `${name} with no GitHub issue`;
+      const on = r[rule] === !!held, known = typeof r[rule] === 'boolean', [y, n] = held ? ['on', 'off'] : ['off', 'on'], label = held ? name : `${name} with no ${ip}`;
       const tOn = choice('On', `noissue-${short}-on`, `${label}: on`, on, () => { if (!on) send('rules', [`${rule}=${y}`], null, ['rules', [`${rule}=${n}`]]); });
       const tOff = choice('Off', `noissue-${short}-off`, `${label}: off`, !on, () => { if (on) send('rules', [`${rule}=${n}`], null, ['rules', [`${rule}=${y}`]]); });
       tOn.disabled = tOff.disabled = !known;
@@ -861,7 +862,7 @@
           if (!Array.isArray(x)) return rowsOf([x]);
           const [g, gname, ...grows] = x, group = h('section', 'rules-group rules-card');
           group.dataset.group = g;
-          group.append(h('h5', 'rules-group-name', gname), h('span', 'rules-group-count'), ...rowsOf(grows));
+          group.append(h('h5', 'rules-group-name', gname.replace('GitHub issues', window.DASH_TRACKER.issuePhrase(S.d?.repo, null, true))), h('span', 'rules-group-count'), ...(g === 'accounts' && policyBar && ctl() ? [policyBar(ctl())] : []), ...rowsOf(grows));
           return [group];
         }));
       sets.append(set);
@@ -888,7 +889,7 @@
     const hit = findCache.get(r);
     if (hit && hit.name === name) return hit.text;
     const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent : '';
-    const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label'), (x) => x.textContent || x.value || '');
+    const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label, .rules-ctl .rules-order-name'), (x) => x.textContent || x.value || '');
     const what = r.querySelector('.rules-key > .rules-what');
     const text = [name, gname, r.dataset.rule, r.querySelector('.board-label').textContent, what ? what.textContent : '',
       r.querySelector('.rule-explanation')?.textContent, ...choices, r.dataset.find || ''].join('\n').toLowerCase();
@@ -952,7 +953,7 @@
       offLine, newer, rulesLand, rulesCheck, rulesCi,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch, rulesAccountsSection, policyBar } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
     // the models from the catalog here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).

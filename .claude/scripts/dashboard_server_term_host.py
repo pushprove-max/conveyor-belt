@@ -664,6 +664,7 @@ def term_create_host_shell(repo, owner):
         'attached': 0,
         'attachedCount': 0,
     }
+    session['chatSupported'] = _term._term_chat._resolve_chat_source(session) is not None
     if browser_url:
         session['browserUrl'] = browser_url
     attach_cmd = term_host_attach_command(target, remote_sock, raw_sid)
@@ -760,11 +761,12 @@ def term_host_chat_stop(session_id, actor, *, pane_id=None):
     return _host_chat.term_host_chat_stop(session_id, actor, pane_id=pane_id)
 
 
-def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
+def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
+                         answers=None, pane_id=None):
     import dashboard_server_term_host_chat as _host_chat
     return _host_chat.term_host_chat_reply(
         session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
-        choices=choices, text=text, pane_id=pane_id,
+        choices=choices, text=text, answers=answers, pane_id=pane_id,
     )
 
 

@@ -13,9 +13,14 @@
   let S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on, SH;
   // The kinds, as the control record names them (LANEKINDS, conveyor/lib/control.sh), and their names. belt.js has the
   // names too, for its lane chip.
-  const KINDS = [['issue', 'GitHub issues'], ['followup', 'Review follow-ups'], ['test', 'Test fixes'], ['red', 'Main-red fixes'],
+  const KINDS = [['issue', 'Issues'], ['followup', 'Review follow-ups'], ['test', 'Test fixes'], ['red', 'Main-red fixes'],
     ['release', 'Release fixes'], ['hand', 'Hand branches'], ['heal', 'Self-heals']];
   const IDS = KINDS.map(([k]) => k), NAME = Object.fromEntries(KINDS);
+  const kindName = (k, mid) => {
+    if (k !== 'issue') return NAME[k];
+    const p = window.DASH_TRACKER.issuePhrase(S.d?.repo, null, true);
+    return mid ? p : window.DASH_APP.text.cap(p);
+  };
   const SHOWN = 100;  // the most lanes shown and kept (LANESMAX, the cap's most): a lane past them is open
   const QUEUED = 25;  // the most queued cards the preview lists
   // The kind picked from the tray is kept in its holder's laneHeld: the Rules tab's in S, the Presets editor's in its
@@ -117,11 +122,11 @@
   function laneToken(lanes, i, n, save, hold) {
     const h = S.ctx.h, l = lanes[i], k = l[n], t = h('span', `lanes-tok lk-${k}`);
     t.draggable = true; t.dataset.kind = k;
-    t.append(h('span', 'lanes-rank', String(n + 1)), h('span', null, NAME[k]));
+    t.append(h('span', 'lanes-rank', String(n + 1)), h('span', null, kindName(k)));
     const move = (to) => { const next = lanes.map((x) => x.slice()); next[i].splice(n, 1); next[i].splice(to, 0, k); save(next); };
-    const up = button('↑', 'lanes-btn', `lane-${i + 1}-${k}-up`, `Move ${NAME[k]} up on Card ${i + 1}`, (e) => { e.stopPropagation(); move(n - 1); });
-    const down = button('↓', 'lanes-btn', `lane-${i + 1}-${k}-down`, `Move ${NAME[k]} down on Card ${i + 1}`, (e) => { e.stopPropagation(); move(n + 1); });
-    const x = button('×', 'lanes-btn', `lane-${i + 1}-${k}-off`, `Take ${NAME[k]} off Card ${i + 1}`, (e) => {
+    const up = button('↑', 'lanes-btn', `lane-${i + 1}-${k}-up`, `Move ${kindName(k, true)} up on Card ${i + 1}`, (e) => { e.stopPropagation(); move(n - 1); });
+    const down = button('↓', 'lanes-btn', `lane-${i + 1}-${k}-down`, `Move ${kindName(k, true)} down on Card ${i + 1}`, (e) => { e.stopPropagation(); move(n + 1); });
+    const x = button('×', 'lanes-btn', `lane-${i + 1}-${k}-off`, `Take ${kindName(k, true)} off Card ${i + 1}`, (e) => {
       e.stopPropagation(); save(lanes.map((y, j) => (j === i ? y.filter((z) => z !== k) : y.slice())));
     });
     up.disabled = n === 0; down.disabled = n === l.length - 1;
@@ -147,13 +152,14 @@
     const h = S.ctx.h, tray = h('div', 'lanes-tray');
     tray.setAttribute('aria-label', 'Kinds of card');
     tray.append(h('span', 'board-label', 'Kinds'));
-    KINDS.forEach(([k, name]) => {
-      const t = choice(name, `lanes-kind-${k}`, held === k ? `${name}: now pick a lane` : `Pick ${name}, then a lane to give it`, held === k, () => { hold.laneHeld = held === k ? null : k; draw(); });
+    KINDS.forEach(([k]) => {
+      const name = kindName(k), mid = kindName(k, true);
+      const t = choice(name, `lanes-kind-${k}`, held === k ? `${name}: now pick a lane` : `Pick ${mid}, then a lane to give it`, held === k, () => { hold.laneHeld = held === k ? null : k; draw(); });
       t.classList.add('lanes-tok', `lk-${k}`); t.draggable = true;
       on(t, 'dragstart', (e) => e.dataTransfer.setData('text/plain', k));
       tray.append(t);
     });
-    tray.append(h('span', 'rules-what', held ? `Now pick a lane to give it ${NAME[held]}.` : 'Drag a kind to a lane, or pick it, then a lane.'));
+    tray.append(h('span', 'rules-what', held ? `Now pick a lane to give it ${kindName(held, true)}.` : 'Drag a kind to a lane, or pick it, then a lane.'));
     return tray;
   }
   // The lanes view, for capNow cards at once (2 or more), under Cards at once. The whole queue goes through the lanes,
@@ -181,7 +187,7 @@
       else body.append(h('div', 'lanes-open', 'Any kind: drop a kind here to narrow it'));
       lane.append(top, body, laneNow(now, flow, i, busy, slots, wants));
       lane.dataset.act = `lane-${i + 1}`;
-      lane.setAttribute('aria-label', held ? `Card ${i + 1}: give it ${NAME[held]}` : `Card ${i + 1}`);
+      lane.setAttribute('aria-label', held ? `Card ${i + 1}: give it ${kindName(held, true)}` : `Card ${i + 1}`);
       if (held) { lane.tabIndex = 0; lane.setAttribute('role', 'button'); lane.classList.add('lanes-target'); }
       const give = () => { if (held) { H.laneHeld = null; save(placed(lanes, i, held, null)); } };
       // A lane is kept at a refresh (parts/rules-place.js): its press and its drop are its last draw's (on).
@@ -233,7 +239,7 @@
     el.append(h('h4', 'board-label', 'The queue now, through these lanes'), counts,
       h('span', 'rules-what', 'in pick order. A lane with kinds starts the first of its kinds, in its order, that has a card in the queue. A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.'));
     const alerts = h('div', 'lanes-alerts');
-    if (none.length) none.forEach((k) => alerts.append(S.ctx.chip(`No lane runs ${NAME[k]}: they stay in the queue`, 'warn')));
+    if (none.length) none.forEach((k) => alerts.append(S.ctx.chip(`No lane runs ${kindName(k, true)}: they stay in the queue`, 'warn')));
     else alerts.append(S.ctx.chip('Every kind has a lane', 'ok'));
     el.append(alerts);
     if (!flow.length) { el.append(h('p', 'board-empty', 'Nothing is queued.')); return el; }
@@ -246,7 +252,7 @@
         const li = h('li', 'lanes-q');
         if (typeof f.x.x.issue === 'number' && f.x.x.issue > 0) li.dataset.issue = String(f.x.x.issue);
         else if (typeof f.x.x.card === 'string' && f.x.x.card) li.dataset.card = f.x.x.card;
-        li.append(dot(f.x.kind), h('span', 'lanes-kind', NAME[f.x.kind]), cardName(f.x.x), chip(f));
+        li.append(dot(f.x.kind), h('span', 'lanes-kind', kindName(f.x.kind)), cardName(f.x.x), chip(f));
         ol.append(li);
       });
       const head = h('h5', 'board-label lanes-tier', title);

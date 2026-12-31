@@ -178,14 +178,14 @@
     const mode = rec && rec.state === 'running' ? 'stop' : x && n === 0 ? 'none' : 'start', repo = x ? x.repo : null, unknown = mode === 'start' && n === null;
     const sig = JSON.stringify([repo, mode === 'stop' ? `stop|${rec.id}` : `${mode}|${ask}|${fixer}`]);
     let b = head.querySelector('.sh-fixrun-btn');
-    if (b.dataset.sig !== sig) { const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null, fixer); b.replaceWith(f); b = f; }
+    if (b.dataset.sig !== sig) { window.ACT_FEEDBACK?.clearSiblings?.(b); const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null, fixer); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy || mode === 'none' || unknown;
     if (x) { b.dataset.focus = mode === 'stop' ? 'heals-fix-stop' : 'heals-fix'; S.ctx.setAttr(b, 'title', titleOf(fixer, unknown, estimate(part, 1, at, rec, now), at)); }
     else { delete b.dataset.focus; audit.choose(b); }
     if (x) window.ACT_FEEDBACK?.apply?.(b, `heals-fix:${repo}:${mode}:${mode === 'stop' ? rec.id : 'start'}`);
     const count = savedCount(rec), key = JSON.stringify([repo, rec && rec.id, count]);
     let land = head.querySelector('[data-act="heals-fix-land"]');
-    if (land && land.dataset.sig !== key) { land.remove(); land = null; }
+    if (land && land.dataset.sig !== key) { window.ACT_FEEDBACK?.clearSiblings?.(land); land.remove(); land = null; }
     if (count && !land) {
       land = make(key, 'land', `Click again to land up to ${plural(count, 'entry', 'entries')}`, repo, rec.id);
       b.after(land);

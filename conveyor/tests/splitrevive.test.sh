@@ -24,7 +24,7 @@ splitpriority() { # <issues true/false> <answer> <now|order|full|hold>
   # The owner changes the queue after the pick, before the last part is saved.
   local change=''
   case $3 in
-    full) change='locked control now 6 >/dev/null || exit 9' ;;
+    full) change='NOWMAX=3; locked control now 6 >/dev/null || exit 9' ;;
     hold) change='eval "orig_$(declare -f tcadd)"; tcadd() { orig_tcadd "$@" && locked control hold 7 >/dev/null; }' ;;
   esac
   fx_in 'read -r c n _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && [ "$n" = 7 ] || exit 8

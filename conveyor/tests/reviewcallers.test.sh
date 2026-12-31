@@ -344,6 +344,10 @@ t_callersreview() {
       HERE=$SRC CODE=$SRC TRYFOLD=''
       export XDG_DATA_HOME=$xdg
       REVIEW='REVIEW_INS' REVIEWOFF='REVIEWOFF_INS' FIXREVIEW='FIX_INS' CONFIRM='CONFIRM_INS'
+      # review() calls cxacct_norm (claudelast.sh) and acctsidecar_write/acctstate_sig (accounts.sh, using portable.sh).
+      . "$SRC/lib/portable.sh"
+      . "$SRC/lib/claudelast.sh"
+      . "$SRC/lib/accounts.sh"
       . "$SRC/lib/agy.sh"
       . "$SRC/lib/review.sh"
       eval "$jqget_def"
@@ -461,4 +465,84 @@ t_callerssymcap() {
   [ "$bytes" -lt 1536 ] || fail "expected under 1536 bytes, got $bytes: $out"
   [[ $out == *'truncated at 8 symbols; 1 more symbol(s) omitted'* ]] || fail "wrong symbol-cap truncation note: $out"
   [[ $out != *'truncated at 1536 bytes'* ]] || fail "falsely blamed byte cap under 1536 bytes: $out"
+}
+
+# Bug it catches: combined rules failed to filter to present languages, dropped a cross-language caller or second
+# symbol on the same line, truncated hyphenated bash names via ruleId splitting, or scanned *.min.js / *.min.css bundles.
+t_callerscombined() {
+  local w=$T/$CASE/w real_sg wrap=$T/$CASE/sgwrap log=$T/$CASE/sg.log out ids files
+  real_sg=${BOARDPY%/*}/ast-grep
+  [ -x "$real_sg" ] || real_sg=$(command -v ast-grep 2>/dev/null) || fail "ast-grep binary not available"
+  rc_init
+  cat > "$w/mod.js" <<'EOF'
+export function firstFn(x) { return x; }
+export function secondFn(x) { return x; }
+EOF
+  cat > "$w/use.js" <<'EOF'
+// firstFn(0)
+const s = "secondFn(0)";
+firstFn(1) + secondFn(2);
+obj.firstFn(3) + obj.secondFn(4);
+EOF
+  cat > "$w/cross.py" <<'EOF'
+svc.firstFn(5)
+secondFn(6)
+EOF
+  printf 'firstFn(7); obj.secondFn(8);\n' > "$w/bundle.min.js"
+  printf '/* firstFn secondFn */\n' > "$w/style.min.css"
+  printf 'firstFn(9)\n' > "$w/notes.md"
+  printf 'firstFn(10)\n' > "$w/notes.txt"
+  git -C "$w" add . && git -C "$w" commit -qm base || fail "commit base"
+
+  cat > "$w/mod.js" <<'EOF'
+export function firstFn(x, y) { return x + y; }
+export function secondFn(x, y) { return x + y; }
+EOF
+  git -C "$w" add mod.js || fail "stage mod.js"
+
+  cat > "$wrap" <<EOF
+#!/usr/bin/env bash
+rule=''
+while [ \$# -gt 0 ]; do
+  case \$1 in
+    --rule) rule=\$2; shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+grep '^id: ' "\$rule" | sed 's/^id: //' | LC_ALL=C sort >> "$log.ids"
+printf '%s\n' "\$@" | LC_ALL=C sort >> "$log.files"
+exec "$real_sg" scan --rule "\$rule" --json=stream --inspect entity -- "\$@"
+EOF
+  chmod +x "$wrap"
+  : > "$log.ids"; : > "$log.files"
+
+  out=$(rc_run "$w" "briefsgbin() { printf '%s\n' '$wrap'; }") || fail "reviewcallers failed"
+  ids=$(tr '\n' ' ' < "$log.ids")
+  [ "$ids" = "call-javascript call-python def-javascript def-python mcall-javascript mcall-python " ] ||
+    fail "expected combined rules only for javascript and python, got: $ids"
+  files=$(tr '\n' ' ' < "$log.files")
+  [ "$files" = "cross.py mod.js use.js " ] ||
+    fail "expected only mapped non-minified source files passed to ast-grep, got: $files"
+  [[ $out == *'- `firstFn` (changed, showing 3 of 3; possible candidates):'* ]] || fail "wrong firstFn callers: $out"
+  [[ $out == *'- `secondFn` (changed, showing 3 of 3; possible candidates):'* ]] || fail "wrong secondFn callers: $out"
+  [[ $out == *'use.js:3: firstFn(1) + secondFn(2);'* && $out == *'use.js:4: obj.firstFn(3) + obj.secondFn(4);'* ]] ||
+    fail "missed same-line direct or member calls: $out"
+  [[ $out == *'cross.py:1: svc.firstFn(5)'* && $out == *'cross.py:2: secondFn(6)'* ]] ||
+    fail "missed cross-language callers: $out"
+  [[ $out != *'bundle.min.js'* && $out != *'style.min.css'* && $out != *'notes.md'* && $out != *'notes.txt'* ]] ||
+    fail "minified or non-source file leaked into dossier: $out"
+  [[ $out != *'use.js:1:'* && $out != *'use.js:2:'* ]] || fail "matched comment or string literal: $out"
+
+  # Direct briefsg() check: hyphenated bash symbol names survive exact $NAME recovery without ruleId splitting.
+  printf 'alpha-one() { :; }\nbeta-two() { :; }\nalpha-one; beta-two\n' > "$w/h.sh"
+  out=$(
+    HERE=$SRC CODE=$SRC
+    export XDG_DATA_HOME=$(rc_sg_xdg)
+    . "$SRC/lib/agy.sh"; . "$SRC/lib/testmap.sh"; . "$SRC/lib/callers.sh"
+    briefsg --member "$w" $'h.sh:1:alpha-one() { :; }\nh.sh:2:beta-two() { :; }\nh.sh:3:alpha-one; beta-two' alpha-one beta-two
+  ) || fail "briefsg failed on hyphenated bash names: $out"
+  grep -Fq $'alpha-one\tcall\tbash\th.sh:3:alpha-one; beta-two' <<<"$out" &&
+    grep -Fq $'beta-two\tcall\tbash\th.sh:3:alpha-one; beta-two' <<<"$out" ||
+    fail "hyphenated bash symbol names were not recovered exactly: $out"
 }

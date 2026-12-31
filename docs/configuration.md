@@ -1435,13 +1435,14 @@ line instead, split at `; `. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. The defaults are
 6 Done-when items, 8 files, 4 areas and 5,000 characters. When the issue is under
 all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
-`conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
-sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
+`conveyor.sh split-limits` prints these four limits and `split.partFiles` (below), and
+`conveyor.sh split-limits files=5` or `files=default` sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
 When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab). The judge gets the issue
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
-files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
-answer.
+files, tests included, with documentation (`*.md`) left out. This limit is for each slice. It does not decide when an
+issue is split. Set it on the Rules tab (**Split large issues: Files per slice**) or with
+`conveyor.sh split-limits partFiles=4`. Conveyor does not count the files of an answer.
 
 The judge keeps the issue whole if all slices would have to wait their turn to change the same files.
 It combines a small slice with the slice it needs if the small slice changes only one file, changes 150 lines
@@ -2432,7 +2433,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the number of cards at once (`conveyor.sh control cap`, or Cards at once on the Rules tab),
 - the lanes: the kinds of card that each card at once can start, and in which order (`conveyor.sh control lanes`, or
   Lanes on the Rules tab; [Lanes](#lanes)),
-- the usage at which no new card starts,
+- the usage at which no new card starts (`guard`, `guard5h`, `codexGuard`, and `codexGuard5h`; Codex guards default to off),
+- project account policy (`accountOrder`, `account`, and `reviewAccount`): `accountOrder` sets an ordered pool per CLI (`claude` and `codex`), where `null` stands for the host's default login. Newly added Claude and Codex accounts register in `host.json` (`accounts` and `codexAccounts`) as standby (`Off`) and never spend on a project until an admin turns them `On` in Rules and saves. While `accountOrder.claude` is set, `account` stays synced to its first entry, and `reviewAccount` must be `null` (follow Claude order), `"default"` (when the pool includes `null`), or an included named account. When a session hits a confirmed usage limit or login refusal mid-step, Conveyor continues on the next eligible account in a fresh session on the same worktree without resuming across accounts, keeps step spend and `attemptAccounts` rollover history (never emails), and spends `$0.00` on paid API fallback for quota limits. Paid API fallback runs only when every eligible account fails sign-in. For the default Codex login, set `codexAuthHome` in `host.json` to a mode-`0700` credential-only folder,
 - the builder, reviewer and judge, each a CLI, a model and an effort, and the ones an issue has of its own ([Settings
   for one card](#settings-for-one-card)),
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,
@@ -2892,8 +2894,9 @@ record then keeps the preset's name, its version and the values it applied. A se
 installed stays as it is. An account that the host file does not list stays as it is. A devbox for Release suite runs
 on stays as it is on a machine with no `devbox` command. A named devbox that `devbox list` does not show stays as it is
 too. Apply sets a devbox under this project's own tag, as `conveyor.sh control suite-machine devbox` does. On the Board,
-only an admin changes Release suite runs on. A member's apply or Put back keeps it, and a member's Undo of an apply
-that changed it is refused. The preview marks each of these `kept`. Apply writes Cards at once before the lanes, in the
+only an admin changes Release suite runs on (`suiteMachine`), the usage guard (`guard`), Card account (`account`) or
+Review account (`reviewAccount`). A member's apply or Put back keeps them, and a member's Undo of an apply that changed
+any of them is refused. The preview marks each of these `kept`. Apply writes Cards at once before the lanes, in the
 same write. When an apply, Put back or Undo changes Cards at once or the lanes, and the project would then have more
 lanes than Cards at once, Conveyor refuses it and changes nothing. For apply, this holds when the preset's lanes are
 the same as the project's, and when you skip one of the two. The default of Cards at once applies when the project has Cards at once Off. When the preset's lanes drop a lane that has
@@ -3045,8 +3048,53 @@ Card edits to `push.ci` itself require owner approval under Lint check unless th
 
 On any machine, run `conveyor.sh control push-ci off` to ignore `push.ci` and run locally without editing
 `.conveyor/project.json`. Run `control push-ci default` to follow `.conveyor/project.json` again, or `control push-ci
-on` when `push.ci` is set. Presets never change `pushCi`, and card sessions and the Foreman cannot run `control
-push-ci`.
+on` when `push.ci` or `control.pushChecks` is set. Presets never change `pushCi`, and card sessions and the Foreman
+cannot run `control push-ci`.
+
+You can also store GitHub checks choices in the control record (admin only; presets never change them):
+
+- `cardChecksWorkflow`: workflow path under `.github/workflows/` for per-card checks (`null` by default).
+- `cardChecksPaths`: list of paths or globs for per-card checks (empty by default, which means every card).
+- `cardChecksWait`: how many cards wait on checks at once, from 1 to 20 (default `3`).
+- `cardChecksRepair`: whether automatic repair of failed checks is on (default `true`).
+- `deployChecksWorkflow`: workflow path under `.github/workflows/` for pre-release deployment tests (`null` by default).
+- `pushChecks`: list of check names to wait for after a push (empty by default). When non-empty, Conveyor uses this list
+  in place of `push.ci`. When empty, `push.ci` works as before.
+
+Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
+`conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
+workflow files without manual YAML edits, and run resumable setup.
+
+When `cardChecksWorkflow` is set, Conveyor runs that workflow for each card after Review and Test, before the card
+lands. A card whose change has no file in `cardChecksPaths` lands with no run. The step of the card's records is
+`github`. Conveyor pushes the change to the branch `conveyor/ci/<card>`, and in a public repository the privacy check
+first reads the change and each commit of `main` that is not on GitHub yet. It then starts the workflow on that branch,
+with the card's id as `conveyor_run`, and reads the run every 20 seconds. The workflow file is the one in the card's
+change. The remote must push to the repository that it fetches from: with another push URL, the card is blocked and
+nothing is pushed.
+
+While a card waits on GitHub, it takes no place under **Cards at once** and holds none of its files, so other cards
+build and land. `cardChecksWait` sets how many cards run on GitHub at once. The other cards wait for their turn.
+
+- The run passes: the card lands. When `main` moved and the change still fits, no second run starts. When a session
+  changes the code, the new change runs on GitHub again.
+- The run fails: one session gets the failed job, its failed step and the end of the log (6,000 characters at most) and
+  fixes the change. The new change runs on GitHub again. These sessions count with those for failed tests. With
+  `cardChecksRepair` off, the card is blocked with the link of the run.
+- The run is cancelled or does not start, or GitHub gives no answer 6 times in a row: Conveyor starts the run again
+  once. If that fails too, the card is blocked with the reason and the link.
+- The run goes past `testTimeout` in `.conveyor/project.json`: Conveyor cancels it and blocks the card. A run that
+  ended after that time does not count.
+- The loop stops or starts again during the wait, also after `conveyor.sh control stop`: the issue's next card takes up
+  the change and goes on with the same run. If that run failed, `cardChecksRepair` decides if the card fixes the change or is
+  blocked, as above. The run keeps its place under `cardChecksWait`, and its branch, until it ends on GitHub, also when
+  it goes past `testTimeout` while the loop is stopped.
+
+To land a card without its check, run `conveyor.sh github-checks skip <card>`. The card's records name who did it.
+
+Conveyor deletes the branch when the card lands, is blocked or is shut. A card that stopped with the loop keeps its
+branch for the card that takes its work up. Each hour, Conveyor deletes the `conveyor/ci/` branches that no open card
+uses. It touches no other branch.
 
 Manual `conveyor.sh pr merge` (and the Board's **Merge** button) is never blocked by `push.ci`.
 

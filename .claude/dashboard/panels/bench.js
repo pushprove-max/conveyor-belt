@@ -561,7 +561,7 @@
     }) : null;
     if (af && !ctrl) return;
     B.busy = true; B.said.delete(saidKey(key, repo));
-    if (!ctrl) say(key, typeof fb === 'string' ? fb : 'Sending…', 'quiet', repo, { ...more, out: true });
+    if (!ctrl) say(key, typeof fb === 'string' ? fb : (opt.running || 'Working'), 'quiet', repo, { ...more, out: true });
     else draw();
     B.ctx.post('control', { action: 'bench', args, repo }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`, false]),
       (e) => [false, 'the build machine did not answer', true, e?.localError]).then(([ok, text, lost, error]) => {

@@ -668,7 +668,7 @@
       b.dataset.focus = key;
       return b;
     };
-    if (!g.last) out.push(own(mk(`Make ${other}`, `Make ${who} ${other}`, 'spend', `Click again: make ${who} ${other}; their sessions end`, `account:users:${who}:role`, 'Updating', 'Updated', { action: 'role', user: who, role: other }, () => `${who} is now ${other}.`)));
+    if (!g.last) out.push(own(mk(`Make ${other}`, `Make ${who} ${other}`, 'spend', `Click again: make ${who} ${other}; their sessions end`, `account:users:${who}:role:${other}`, 'Updating', 'Updated', { action: 'role', user: who, role: other }, () => `${who} is now ${other}.`)));
     out.push(mk('Reset password', `Reset the password of ${who}`, 'final', `Click again: reset the password of ${who}; their sessions end`, `account:users:${who}:reset`, 'Resetting', 'Reset', { action: 'reset', user: who }, linkMade(who)));
     if (u.mfa) out.push(mk('Turn off authenticator codes', `Turn off the authenticator codes of ${who}`, 'final', `Click again: turn off the authenticator codes of ${who}`, `account:users:${who}:mfa-off`, 'Turning off', 'Turned off', { action: 'mfa-off', user: who }, () => `Authenticator codes are off for ${who}.`));
     if (devs.length) out.push(mk(`Revoke devices (${devs.length})`, `Revoke every device of ${who}`, 'final', `Click again: revoke every trusted device of ${who}`, `account:users:${who}:revoke:all`, 'Revoking', 'Revoked', { action: 'revoke', user: who, device: 'all' }, () => `Every device of ${who} is revoked.`));

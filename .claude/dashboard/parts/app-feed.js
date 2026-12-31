@@ -953,6 +953,7 @@
       page: opts.page || 'Alerts',
       running: 'Restarting',
       done: 'Started',
+      onShow: typeof opts.onShow === 'function' ? opts.onShow : null,
       onDraw: opts.onDraw || null,
       onRetry: () => restart({ ...opts, btn: null }),
     });

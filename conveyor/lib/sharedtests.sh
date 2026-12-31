@@ -29,10 +29,29 @@ sharedtests() { # <worktree> [<merged files, one a line>]
   while IFS= read -r f; do [ -z "$f" ] || skip[$f]=1; done < <(tc_nocache)
   while IFS=$'\t' read -r k f c; do { [ "$k" = fail ] || { [ "$k" = off ] && [ -z "$c" ]; }; } && [ -n "$f" ] && skip[$f]=1; done < "$1.rerun"
   while IFS=$'\t' read -r f k; do [ -z "$f" ] || own[$f]=$k; done 2>/dev/null < "$1.deps/.stored"
-  TC_BATCH=$(mktemp) || return 1
+  local check_list=() batch_out='' hf hs hm
+  local -A cached=()
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
-    if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
+    check_list+=("$f")
+  done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
+  TC_BATCH=''
+  if [ ${#check_list[@]} -gt 0 ]; then
+    if [ -n "${TC_CHECK_ORIG:-}" ] && [ "$(declare -f tc_check)" = "$TC_CHECK_ORIG" ]; then
+      if batch_out=$(tc_check_batch "$1" plain "${check_list[@]}" 2>/dev/null); then
+        while IFS=$'\t' read -r hf hs hm; do [ -z "$hf" ] || cached[$hf]=1; done <<<"$batch_out"
+      else
+        echo "conveyor: sharedtests: batched cache check failed ($?); checking passes again" >&2
+      fi
+    else
+      TC_BATCH=$(mktemp) || return 1
+      for f in "${check_list[@]}"; do
+        ! tc_check "$1" "$f" 2>/dev/null || cached[$f]=1
+      done
+    fi
+  fi
+  for f in "${check_list[@]}"; do
+    if [ -n "${cached[$f]:-}" ]; then keep+=("$f")
     # An unchanged pass without its own manifest stands even if another run stored this file.
     elif [ -z "$changed${own[$f]:-}" ]; then continue
     elif ! k=$(tc_key "$f"); then drop+=("$f")
@@ -44,13 +63,14 @@ sharedtests() { # <worktree> [<merged files, one a line>]
         mapfile -t -n "$TC_CANDIDATES" ms < <(ls -td -- "$ST/testcache/v1/$k"-* 2>/dev/null)
         [ ${#ms[@]} != 0 ] || { drop+=("$f"); continue; }
       fi
+      [ -n "$TC_BATCH" ] || TC_BATCH=$(mktemp) || return 1
       if c=$(for h in "${ms[@]}"; do tc_lines "$h" check "$1" || exit 1; done 2>/dev/null) \
         && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
     elif [ -n "$changed" ]; then drop+=("$f")
     fi
-  done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
-  rm -f "$TC_BATCH"
+  done
+  [ -z "$TC_BATCH" ] || rm -f "$TC_BATCH"
   [ ${#keep[@]} -gt 0 ] || [ ${#clean[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
   { D=$(printf '%s\n' "${drop[@]}") awk -F'\t' 'BEGIN { n = split(ENVIRON["D"], a, "\n"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
       !(($1 == "pass" || $1 == "ok") && ($2 in d))' "$1.rerun"; for f in "${keep[@]}" "${clean[@]}"; do printf 'off\t%s\n' "$f"; done; } > "$1.rerun.new" \

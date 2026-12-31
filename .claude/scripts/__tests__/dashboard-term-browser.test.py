@@ -410,6 +410,9 @@ class DaemonAndProxyTest(unittest.TestCase):
             h.call_async(_ws_echo('/devtools/browser/never-issued'))
         self.assertIn('404', str(bad_uuid.exception))
 
+        from term_browser_fake_cdp import verify_http11_keepalive_proxy
+        verify_http11_keepalive_proxy(self, browserd, cli)
+
     # Bug it catches: slot leasing collides or skips lowest-free slot, clear wipes slot lock, fresh destroys
     # persistent slot, close-browser drops reservation, reaping kills live/mixed/unverifiable/idle terminals,
     # or reaping misses dead-panes/gone sessions.

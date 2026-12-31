@@ -392,7 +392,8 @@
     input.value = dr.reviseText[p.id] || '';
     input.disabled = busy;
     const send = api.button(h, 'Revise plan', 'btn btn-primary', 'plan-revise-send',
-      busy || !input.value.trim(), () => api.revise(input.value));
+      busy || !input.value.trim(), () => api.revise(input.value, send));
+    send.dataset.focus = `plan:${api.repo}:${p.id}:draft:revise`;
     send.title = 'Revise plan (Cmd+Enter or Ctrl+Enter)';
     send.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat, 'draft'));
     const hint = window.PLAN_STATE.submitHint(h, 'to revise', 'board-from plan-key-hint plan-revise-hint');
@@ -436,7 +437,7 @@
   }
   function issueEl(h, ctx, x, j, st, api, source, multi, multiDeps, visibleRule, filing) {
     const raw = source?.issues[x.at - 1];
-    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule, { filing, multi }), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
+    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule, { filing, multi }), card = h('article', `plan-file-issue af-card${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
     const id = issueChipOf(x, multiDeps), idChip = ctx.chip(id.text, 'info');
     if (id.title) idChip.title = id.title;
@@ -451,6 +452,11 @@
       states.append(c);
     });
     card.append(top, states);
+    const fKey = window.PLAN_ACTIONS.fileFbKey(api.repo, api.plan.id);
+    if (filing || window.ACT_FEEDBACK?.isActive?.(fKey)) {
+      const slot = window.ACT_FEEDBACK?.rowState?.(card, fKey, x.at, j?.state === 'filed' && j.number ? `#${j.number}` : '', filing?.repo || '', Boolean(filing?.state === 'filing'));
+      if (slot) top.append(slot);
+    }
     if (!j && ['ask', 'changed', 'yes'].includes(s.need)) {
       const approved = s.need === 'yes';
       const v = h('div', 'why-block plan-file-visible' + (approved ? ' approved' : ''));
@@ -468,71 +474,9 @@
     window.PLAN_ACTIONS.appendIssueLink(h, card, j);
     return card;
   }
-  function resolveEl(h, ctx, api, filing, x, multi) {
-    const { repo, digest } = filing, row = h('div', 'plan-bar-row'), ref = issueRef(x.at, multi);
-    const answer = { journalSha: digest, at: x.at };
-    const queueBlocked = Boolean(filing?.queue && !filing?.queued && api.noRelease);
-    function match() {
-      if (queueBlocked) return;
-      const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
-      const label = h('label', 'plan-name', 'Issue link'), input = h('input', 'field'), error = h('div', 'why-block');
-      input.type = 'url';
-      input.maxLength = 2048;
-      label.append(input);
-      error.setAttribute('role', 'alert');
-      const close = () => { box.remove(); ctx.focusQuiet(document.getElementById('plan-found')); };
-      box.setAttribute('aria-label', `Match ${ref}`);
-      head.append(h('h2', 'grow', `Match ${ref}`), api.button(h, 'Close', 'btn btn-quiet', 'plan-match-close', false, close));
-      box.append(head, label, error, api.button(h, 'Check link', 'btn btn-primary', 'plan-check-link', false, () => {
-        const url = input.value.trim(), n = window.PLAN_ACTIONS.issueNumber(url);
-        if (!n || url.length > 2048 || url !== `${repo}/issues/${n}` || filing.issues.some((j) => String(j.number) === n)) {
-          return fill(ctx, error, `Use the link of another issue in ${repo}.`);
-        }
-        close();
-        api.resolve({ ...answer, resolution: 'found', url }, `Claim issue #${n} for ${ref} after verification. Finish the remaining work.`);
-      }));
-      box.addEventListener('cancel', close);
-      document.body.append(box);
-      if (box.showModal) box.showModal();
-      else box.open = true;
-      ctx.focusQuiet(input);
-    }
-    const found = api.button(h, 'Found issue', 'btn', 'plan-found', api.busy || queueBlocked, match);
-    const absent = api.button(h, 'Checked · no issue', 'btn btn-primary', 'plan-absent', api.busy || queueBlocked, () =>
-      api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${ref}. Create it now. Finish the remaining work.`));
-    if (queueBlocked) found.title = absent.title = NO_RELEASE_WHY;
-    row.append(found, absent);
-    return row;
-  }
-  // The filing journal of plan p: what to do next, then an issue a line.
-  function receiptEl(h, ctx, api, filing, list, multi) {
-    const p = api.plan;
-    const stop = filing.state === 'stopped' || filing.ended, r = h('div', `why-block plan-file-receipt${stop ? ' plan-file-stopped' : ''}`);
-    r.dataset.by = stop ? 'code' : 'owner';
-    r.append(h('strong', 'why-label', `Filing receipt (${filing.ended ? 'its command ended' : filing.state})`));
-    recovery(p, filing, multi).forEach((l) => r.append(fill(ctx, h('span', 'why-line plan-file-step'), l)));
-    const a = filing.issues.find((j) => j.state === 'ambiguous');
-    if (filing.state === 'stopped' && a && filing.repo && filing.digest) {
-      const x = list[a.at - 1];
-      r.append(fill(ctx, h('strong'), `Check the title and body in ${filing.repo} before you continue.`),
-        fill(ctx, h('span'), x.title), mdBody(h, x.body), resolveEl(h, ctx, api, filing, x, multi));
-    }
-    if (filing.queue && filing.queued) {
-      let queuedCount = 0;
-      const bheld = [];
-      filing.issues.forEach((j) => {
-        const rel = releaseState(list[j.at - 1], j, filing, multi);
-        if (rel === 'queued') queuedCount += 1;
-        else if (rel === 'benefit-hold') bheld.push(`${issueRef(j.at, multi)} (#${j.number})`);
-      });
-      const summary = bheld.length
-        ? `${queuedCount ? `${queuedCount} queued` : 'No issue queued'}; held for no live benefit: ${bheld.join(', ')}.`
-        : queuedCount ? `${queuedCount} ${queuedCount === 1 ? 'issue' : 'issues'} queued.` : '';
-      if (summary) r.append(fill(ctx, h('span', 'why-line plan-file-step'), summary));
-    }
-    filing.issues.forEach((j) => { const [at, said] = record(j, filing, list[j.at - 1], multi), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
-    return r;
-  }
+  const receiptEl = (h, ctx, api, filing, list, multi) => window.PLAN_FILE_RECEIPT.receiptEl(
+    h, ctx, api, filing, list, multi, { issueRef, mdBody, fill, NO_RELEASE_WHY, recovery, record, releaseState },
+  );
   // What a redraw of root must keep of the issues drawn in it: the preview's scroll and each open Markdown body, by
   // its issue's at, of the same plan. The function it gives puts both back on the new draw, once it is in the page.
   function hold(root) {
@@ -731,6 +675,7 @@
     const fixes = h('div', 'plan-bar-row');
     const draftAgain = api.button(h, 'Draft again', 'btn', 'plan-file-draft',
       api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p));
+    draftAgain.dataset.focus = `plan:${api.repo}:${p.id}:draft:file`;
     draftAgain.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat, 'draft'));
     fixes.append(draftAgain);
     why.append(fixes);
@@ -753,7 +698,7 @@
   function preflightBtn(h, api, ps, disabled) {
     const btn = api.button(h, ps.label, ps.passed ? 'btn plan-preflight-btn is-passed' : 'btn plan-preflight-btn', 'plan-preflight', disabled, api.preflight);
     btn.title = ps.title;
-    if (ps.state === 'running') btn.setAttribute('aria-busy', 'true');
+    btn.dataset.focus = `plan:${api.repo}:${api.plan.id}:preflight`;
     return btn;
   }
   function preflightLine(g, ps) {
@@ -761,14 +706,14 @@
     return g.why;
   }
   function fileBtnEl(h, api, g, filing, noRelease) {
-    const label = g.label;
     const queueBlocked = Boolean(filing?.queue && !filing?.queued && noRelease);
     const continueTip = filing?.queue && !filing?.queued
       ? (filing.issues.length > 1
         ? 'Continue filing; the parent stays held and eligible children are released after filing.'
         : 'Continue filing; the issue is released after filing when live benefit is stated.')
       : 'Continue filing the remaining held issues on GitHub.';
-    const btn = api.button(h, label, 'btn btn-ok', 'plan-file', api.busy || queueBlocked || !(g.ok || g.preflight), () => api.file(g.preflight));
+    const btn = api.button(h, g.label, 'btn btn-ok', 'plan-file', api.busy || queueBlocked || !(g.ok || g.preflight), () => api.file(g.preflight));
+    btn.dataset.focus = window.PLAN_ACTIONS.fileFbKey(api.repo, api.plan.id);
     btn.title = queueBlocked ? g.queueWhy
       : filing ? (g.why || continueTip)
         : g.ok || g.preflight ? HELD_FILE_TIP : `${g.why} ${HELD_FILE_TIP}`;
@@ -777,8 +722,15 @@
   function fileQueueBtnEl(h, api, g, filing, noRelease) {
     const running = Boolean(filing && filing.state === 'filing' && !filing.ended);
     if (filing && !running) return null;
-    const disabled = Boolean(api.busy || running || noRelease || !(g.ok || g.preflight));
-    const btn = api.button(h, g.queueLabel, 'btn', 'plan-file-queue', disabled, () => api.file(g.preflight, true));
+    const btn = api.button(
+      h,
+      g.queueLabel,
+      'btn',
+      'plan-file-queue',
+      Boolean(api.busy || running || noRelease || !(g.ok || g.preflight)),
+      () => api.file(g.preflight, true),
+    );
+    btn.dataset.focus = `${window.PLAN_ACTIONS.fileFbKey(api.repo, api.plan.id)}-queue`;
     btn.title = noRelease ? `${NO_RELEASE_WHY} ${QUEUE_FILE_TIP}`
       : running ? (g.why || QUEUE_FILE_TIP)
         : g.ok || g.preflight ? QUEUE_FILE_TIP : `${g.why} ${QUEUE_FILE_TIP}`;
@@ -872,8 +824,10 @@
     if (reviewWhy) review.title = reviewWhy;
     actions.append(review, ...markdownActions(h, api, st, read));
     if (p.issueNum) {
-      actions.append(api.button(h, `Update GitHub issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
-        api.busy || !list.length || !p.batchFresh, api.update));
+      const updateBtn = api.button(h, `Update GitHub issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
+        api.busy || !list.length || !p.batchFresh, api.update);
+      updateBtn.dataset.focus = `plan:${api.repo}:${p.id}:update-issue`;
+      actions.append(updateBtn);
     }
     return { actions, review };
   }
@@ -919,10 +873,10 @@
     section.append(tasks);
     return section;
   }
-  function busyReason(api, st, ps) {
+  function busyReason(api, st) {
     if (api.read.failed) return api.read.failed;
     if (api.read.readOnly) return 'This plan is read only.';
-    if (st.running) return ps.label;
+    if (st.running) return '';
     return api.plan.live || api.dr.busy ? 'Wait for the current plan action to finish.' : 'The project is no longer on this Board.';
   }
   function filingBar(h, ctx, api, st, b, f, draft, result, source) {
@@ -938,7 +892,7 @@
     pre.append(check);
     const outdated = draft.primary && list.length > 0;
     const reasons = outdated ? [`Plan · outdated. ${OUTDATED}`, draft.why] : [preflightLine(g, ps)];
-    if (api.busy) reasons.push(busyReason(api, st, ps));
+    if (api.busy) reasons.push(busyReason(api, st));
     if (check.disabled) {
       if (filing && !g.why) reasons.push(ps.title);
       check.setAttribute('aria-describedby', 'plan-file-reason');

@@ -67,16 +67,16 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. If no free lane can take a waiting card and no card can start, the loop skips
   the pick. When all slots are full, the `now` card takes a slot beyond the cap, and the
-  Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
-  most 3 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
+  Board shows "beyond the cap: control now" on it. At most 10 issues are in `now`, and at
+  most 10 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
   removes it if an open issue list read after the latest `control now` omits it but includes a higher issue number.
-  This check runs even when all 3 extra slots are full. A paused loop or project, and the daily dollar limit,
+  This check runs even when all 10 extra slots are full. A paused loop or project, and the daily dollar limit,
   still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
   your yes.
-  It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
+  It also refuses an eleventh open issue while 10 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
@@ -86,7 +86,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
 - `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name
   the card as `control release <card id>` does. It releases a held card, adds the card id to `now` and wakes the loop.
   The next pick starts the card before the pinned cards and the queue order, beyond the cap when all slots are full. A
-  card id takes one of the 3 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
+  card id takes one of the 10 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
   leaves the queue. `control now` refuses a card id that names no waiting card, a card already picked (running or
   ended), a card that waits on an open issue or on a card in its `Depends on:` lines, and a card that a rule keeps out.
   A refusal changes nothing. The message names the dependencies that still hold the card. For a review follow-up,
@@ -339,6 +339,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
   Set the Codex usage guards with `conveyor.sh control codex-guard <1-100|off>` and
   `conveyor.sh control codex-guard-5h <1-100|off>`. Both are off by default.
+- `conveyor.sh control account-order <claude|codex> <default|name>...` sets the ordered account pool for a CLI
+  (`default` stands for the host's default login), and `account-order <claude|codex> --clear` clears it. Empty lists,
+  duplicate names, and unlisted accounts are refused. `conveyor.sh control account-policy <json>` updates `accountOrder`,
+  `account`, `reviewAccount`, `guard`, `guard5h`, `codexGuard`, and `codexGuard5h` together as one compare-and-swap
+  operation (`{"expected": {...}, "set": {...}}`). It changes nothing and exits 3 when any field in `expected` no
+  longer matches the stored record.
 - `conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` pauses new picks until you resume or until the
   set time passes (`conveyor/README.md`, Control). `conveyor.sh control` with no action prints the control record. Its
   other actions (cap, order, rules, models,
@@ -1060,9 +1066,10 @@ Tests:
   apply writes the preset's rules to this project in one write, and `preset undo` puts back the rules that the last
   apply changed unless a check refuses the restored values
   ([Configuration](configuration.md#rules-presets)).
-- `split-limits` prints the four limits of the rule **Split large issues**, one a line, each with `pack` or
-  `default`. `split-limits files=5` sets one limit in the pack (`doneWhen`, `files`, `areas` or `chars`), and
-  `split-limits files=default` takes it out, so the default counts again. A value under 1 is refused, and the pack
+- `split-limits` prints the five limits of the rule **Split large issues**, one a line, each with `pack` or
+  `default`. `split-limits files=5` sets one limit in the pack (`doneWhen`, `files`, `areas`, `chars` or
+  `partFiles`), and `split-limits files=default` takes it out, so the default counts again. `partFiles` limits the
+  files of each slice. It does not decide when an issue is split. A value under 1 is refused, and the pack
   does not change ([Split large issues](configuration.md#split-large-issues)).
 - `prices` changes the model prices in the pack ([Configuration](configuration.md#the-pack)):
   - `prices set <model> <input> <output> <cache read> [<cache write>]` saves your price of one model, and
@@ -1273,6 +1280,17 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 20 dollars. A relative message file is read from the folder
   that you run the command in.
+- `plan seed [--title <title>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] [--cli <cli> --model <model> --effort <effort>] [--usd <dollars>] [--mockup <file.html>] [--shot <name> <file>]... <spec.md | ->`
+  makes a plan from a Markdown spec and prints its id. No planner runs, so the plan has cost nothing. Its `state` is
+  `seeded`, its `planRev` is 1 and its `run` is 0. The spec must be UTF-8 text of up to 300,000 bytes with no NUL
+  byte. Pass `-` to read it from standard input. `--title` sets the plan's `name`, on one line of up to 80
+  characters. `--name`, `--source-path` and `--source-session` are kept with the spec, as for `plan spec`. `--mockup`
+  keeps an HTML page of up to 5,242,880 bytes as the mockup `v1`. Give `--shot` once for each screenshot, up to eight.
+  `--usd` sets the cap, which is 20 dollars without it. If an input is not valid, the command exits 2 and makes no plan.
+  For a spec that is too large, it prints the size in bytes.
+  Start the first turn with `plan step`, or with `plan draft` if the spec leaves nothing to decide. The planner
+  uses the CLI, model and effort that you gave to `plan seed`. If you gave none, add `--cli`, `--model` and `--effort`
+  to that first command.
 - `plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->` sends your next message and
   starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
   are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
@@ -1337,6 +1355,7 @@ Plans:
   Like **Re-draft plan** on the Board, this command includes all accepted findings from any review round
   that no saved draft includes yet.
   A chat, a mockup or a failed draft leaves those findings for the next draft.
+  If the plan has a spec and no saved decision, you can draft from the spec alone.
   If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
   message file or use `-` to read them from standard input. To change seats, give all three seat options.
@@ -1357,8 +1376,8 @@ Plans:
   page. If a closing line is missing, Conveyor names the block. If repair fails, Conveyor gives the line,
   nearby text and the issue number when the error is inside an issue.
   For a small change that fits in one issue, the planner prefers one standalone issue.
-  It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
-  decision: "each decision needs a choice first". When the turn ends with a readable draft, the plan keeps the plan block
+  It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice or cannot be read, or the plan has no
+  decision and no spec: "each decision needs a choice first". The message names each decision that cannot be read. When the turn ends with a readable draft, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
@@ -1429,7 +1448,39 @@ Plans:
   plan's `planRev`. `<dollars>` must be a positive number up to `999999.999999`, with up to 6 decimal places. The
   command changes nothing and exits 2 for an invalid amount, a stale `--rev`, a live run or review, or an unfinished
   filing.
-- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan recover`, `plan resend`, `plan repair`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
+- `plan spec <id> [--rev <planRev>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] <spec.md | ->`
+  attaches or replaces `artifacts/spec/spec.md` on an idle plan. Conveyor accepts non-blank UTF-8 Markdown without
+  NUL bytes up to 300,000 bytes. Pass `-` to read the spec from standard input. It refuses symlinks, non-regular
+  files, stale revisions, active runs, active reviews, and plans where filing has started. When the content changes,
+  Conveyor saves the new bytes, updates the spec metadata in `plan.json`, adds 1 to `planRev`, makes `batchFresh`
+  `false`, and marks the latest review round stale. When the bytes match the stored spec, Conveyor prints
+  `Spec unchanged` and keeps the spec text and `planRev`. If an earlier replacement stopped part way, the command first
+  corrects the spec metadata in `plan.json`. If the new text was already in place, it also marks the latest review round
+  stale.
+  Each chat, mockup or draft turn gives the planner the whole spec, under "Author-provided spec". The planner treats
+  the choices in the spec as settled and asks you only about the open ones. If the spec file is missing, is a symlink
+  or was changed by hand, the turn does not start. Run `plan spec` again, then `plan resume`. If the plan was seeded
+  with no `--cli`, `--model` and `--effort` and no turn has started yet, also give these three options to
+  `plan resume`.
+- `plan read-spec <id>` prints the stored spec as JSON with `name`, `sha256`, `bytes`, `updatedAt`, `sourcePath`,
+  `sourceSessionId`, and `markdown`. It computes `sha256` and `bytes` from `artifacts/spec/spec.md` and uses `null`
+  when `sourcePath` or `sourceSessionId` is not set. It exits 2 if the spec is missing, a symlink, not a regular file,
+  or over 300,000 bytes, or if `spec.md` was changed by hand. If `plan spec` fails while it saves, `plan read-spec`
+  usually still prints the spec from before, but `planRev` can be 1 higher and `batchFresh` `false`. Run `plan spec`
+  again to finish the update, or save a new draft to keep the spec from before. If you had already put the new text into
+  `spec.md` by hand, the spec from before is gone. `plan read-spec` then exits 1 until Conveyor can mark the latest
+  review round stale. After that, it prints the new spec with its new metadata.
+  If `plan spec` stopped part way and the spec or a folder above it in the plan is now a symlink, each command that locks
+  the plan names the symlink, fails and keeps `plan.json` as it was. `plan list` still works: it names the symlink on
+  standard error and shows the metadata of the last spec that was saved in full. Put the real file or folder back, then
+  run the command again.
+  At any time, if a spec or a folder above it in the plan is a symlink, or a spec is over 300,000 bytes, `plan list` says
+  why on standard error, shows `saved.review` as `false` and shows a batch that Conveyor drafted as not fresh. A review of
+  a plan with such a batch does not start. The title in `plan list` does not come from such a spec. Put the real file or
+  folder back.
+  If the `artifacts` folder of a plan is a symlink, `plan list` also shows the plan with no decisions, no mockups and no
+  batch. The other plans do not change.
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan spec`, `plan recover`, `plan resend`, `plan repair`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
@@ -1444,7 +1495,7 @@ Plans:
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
-  decisions, mockups, screenshots, description, linked GitHub issue, planner and cap. It starts at revision 1
+  decisions, mockups, specs, screenshots, description, linked GitHub issue, planner and cap. It starts at revision 1
   with no spend, draft, review or issues filed from the plan.
 - `plan move <id> --to <project> --rev <planRev>` moves an idle, unfiled plan to another local project in
   `conveyor/host.json`. If a screenshot is missing, the plan stays in the source project.
@@ -1479,27 +1530,32 @@ Plans:
   SHA-256 hash (`sha256`), size (`bytes`) and time (`at`). A tool call clears the preview and sets `bytes` to 0.
   A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the leading `# ` heading of the saved plan draft, or the first line of the first message. Conveyor trims longer titles
+  the leading `# ` heading of the saved plan draft, the first `# ` heading of the spec, or the first line of the first
+  message, in that order. The heading of the spec is not used if the plan has a `name`. Conveyor trims longer titles
   on a word boundary with `…`, to 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding
   state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
   decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the
   plan had no decision. It is `pending` before the first run starts, and on a plan that ran before you updated
-  Conveyor until its next run starts. A change of `ground` does not change the plan's `planRev`. Its `saved` tells
-  if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
+  Conveyor until its next run starts. A change of `ground` does not change the plan's `planRev`. Its `spec`
+  gives the `name`, `sha256`, `bytes`, `updatedAt`, `sourcePath` and `sourceSessionId` of the plan's spec, or `null` when
+  it has none. To get the text, run `plan read-spec`. Its `saved` tells
+  if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), or has a spec and no decision. It also tells if the plan has a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
   that each one was saved as, and its `decisionShas` the `sha256` of each one's text, in the same order. The decisions
   `batch` and `plan` are not in them. Its `batchFresh`
-  is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
-  now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
-  `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
+  is `true` when the plan has a decision `batch` that `plan draft` made from the decisions, mockups and
+  specs as they are now. For a batch that you kept with `plan artifact` on a plan that no draft has kept a batch for, it
+  is `true` until a spec changes. After a spec change, a batch of either kind stays out of date even if you put the
+  earlier spec back. Run `plan draft <id>`, or keep a changed batch if no draft has kept one. `batchFresh` is `false` when the plan has no
+  `batch`, or when a pick, a decision, a mockup or a spec changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on a Claude account that can hold back the cards because every Claude account on the
   host can, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none.
   While that round runs or if it stops or fails, `previousP0` counts open P0s in the last completed round. The
-  round's `manifest` gives the `artifact` and `sha256` of each decision and mockup that the round reviewed. Its
+  round's `manifest` gives the `artifact` and `sha256` of each decision, mockup and spec that the round reviewed. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
   not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`
@@ -1510,9 +1566,11 @@ Plans:
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), `queue`
   (`true` or `false`), `queued` (the UTC time of the release, or `null`), and the
   state of each issue: `null` before a filing.
-- `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
-  `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
-  text again changes nothing.
+- `plan artifact <id> decision|mockup|spec <name> <file | ->` keeps a decision, a mockup or a spec of the plan, in
+  `artifacts/` of its folder. It refuses symlinks and non-regular files. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
+  decision or mockup text again changes nothing. A spec follows the rules of `plan spec`, also for the same text again: the
+  plan must be idle, with no filing started. The name `spec.md` replaces the spec that `plan read-spec` prints, and its
+  metadata.
 - `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
   6 reviewers, and then with a Judge if you give one. The Judge is not one of the 6. Reviewers on CLIs other than Codex
   run at the same time. Then each Codex reviewer runs on its own. Each seat is
@@ -1565,7 +1623,7 @@ Plans:
   needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
-  If you change a decision or mockup after `plan draft <id>`, both `plan preflight` and the first `plan file`
+  If you change a decision, mockup or spec after `plan draft <id>`, both `plan preflight` and the first `plan file`
   refuse the draft. Run `plan draft <id>` again. If a filing stopped after Conveyor saved its journal,
   `plan file` resumes with the frozen batch even if a decision or mockup changed.
 - `plan file <id> [--rev <planRev>] [--queue]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
@@ -1748,7 +1806,7 @@ Setup and the engine:
     If the project had no commands, setup uses your lint and test map answers even on retry. Doctor checks your lint commands. The job stops if the pack or `HEAD` changes between steps or before a retry.
 - `project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]`: starts a background job using the same lock, state file, and retry mechanics as `project add` to create a project. The steps run in order: `check`, `mkdir`, `copy`, `first-commit`, `repository`, `push`, `credential` (when you supply `authRef`), `setup`, `preset` (when chosen), `commit`, and `doctor`. For `--starter`, pass `empty` or a template repository address that follows the address rules of `project inspect` (an `https` or `ssh` URL or SCP-style SSH address, with no password, no leading dash, and no other scheme). With `--starter empty`, the first commit contains only `README.md`, with the project name as its heading. Conveyor passes `--no-tests` to setup. The first card that adds code sets up the tests. For a template address, `check` verifies with `git ls-remote` that the repository is reachable and not empty; `copy` shallow-clones it into a private temporary folder, validates its entries before writing into the target folder, copies its tracked files and symlinks without `.git`, and removes the temporary folder before continuing, so the new project starts with one commit and none of the template's history. The target folder can be a symlink. `copy` refuses submodules and other unsupported entries before it writes any file, and refuses to follow a symlink left in the target folder on retry. For `--home github`, `project create` uses the `gh` CLI without prompting for sign-in; when `gh` is not signed in, `check` fails and names `conveyor login gh`. It creates a private repository unless `--public` is given (and refuses `--public` with other homes). Before it calls `gh repo create`, the job marks the repository as `creating` in its state file; after the create succeeds, it reads the repository's ID and saves it with the state `created`. On a `project retry`, if the ID was saved, the repository must have the same ID and the chosen visibility, and be empty or hold only the job's own first commit. The job checks the ID and visibility again before it pushes the first commit or the pack. If the create did not finish before the ID was saved and a repository with that name exists, even an empty one, the job stops without deleting it and asks you to delete it or choose another name. For `--home local`, it creates a bare Git repository at `$XDG_DATA_HOME/conveyor/repos/<name>.git` (or under `$HOME/.local/share`) as `origin`, pushes `main`, and runs `setup` with `tracker.forge` set to `none` and `tracker.type` defaulting to `local` (`storage: "state"`). If a template already contains `.conveyor/project.json` with a `tracker` block that differs from the project's tracker (or with any `tracker` block when `--answers` omits `tracker` for a repository address or GitHub), `setup` stops instead of keeping the template's tracker and tells you to remove `tracker` from `.conveyor/project.json` and run `project retry`. When `--home local` is used and `setupArgs` omits `--pin`, `project create` adds `--pin` when the running Conveyor is its own Git clone so `setup` pins that commit instead of calling `gh` to look up releases; from a copy that is not its own Git clone, it follows releases. Cards land straight on `main` without calling `gh`. For an `https` or `ssh` repository address (without passwords or `https` userinfo), `check` verifies with `git ls-remote` that the repository is empty and refuses one that already has commits; then `repository` connects it as `origin`, `push` pushes `main`, and `setup` runs. `--token-stdin` works as in `project add` when `authRef.method` is `token` and the home is GitHub or a repository address. A failed job keeps the project folder and any repository in place. The `--answers` file accepts `setupArgs`, `tracker` (`type: "local"` only for `--home local`), `authRef` (except with `--home local`), `preset`, `commitPack`, and `reviewed`; unknown keys and any `token` key are refused. The empty starter needs no `reviewed` approval; template repository addresses use the same command approval and commit verification as `project add`.
 - `project status <job id> --json`: prints the job state and each step's state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
-- `project retry <job id> [--token-stdin]`: resumes a failed job from the first step that is not `done`, without cloning again after `clone` succeeded. If a clone stopped in a folder you supplied, retry removes only its own temporary clone and stops if the folder holds other files. Pass `--token-stdin` to run the `credential` step again even when it is `done`. A retry can replace only a login that this job saved. For a `--home github` job whose `push` step is not `done`, retry also runs `repository` again when `repositoryState` is not `created` or `repositoryId` is missing, including older jobs created before those fields existed.
+- `project retry <job id> [--token-stdin]`: resumes a failed job from the first step that is not `done`, without cloning again after `clone` succeeded. If a clone stopped in a folder you supplied, retry removes only its own temporary clone and stops if the folder holds other files. Pass `--token-stdin` to give the token for a `credential` step that is not `done`. When that step is `done`, the retry keeps the saved login, ignores the token and says so. To replace the saved token, run `tracker auth set` before the retry. For a `--home github` job whose `push` step is not `done`, retry also runs `repository` again when `repositoryState` is not `created` or `repositoryId` is missing, including older jobs created before those fields existed.
 - `wording adversarial|review` prints the review wording.
 - `clis` reads each CLI's models again and prints them. The CLIs are claude, codex, opencode and antigravity (the
   `agy` command), each one that is installed.
@@ -1998,6 +2056,48 @@ GitHub and releases:
   or `failed` with its link). It starts the probe once per new version of the workflow file on the default branch. When
   `test.passEnv` names values, or when the repository is private, it adds informational lines that stop nothing
   ([Releases](releases.md)).
+
+### GitHub checks workflows
+
+- `github-checks list [--json]` lists workflow files on the default branch (with name and whether Conveyor can start
+  each one) and the checks that GitHub reported on the last commits of the default branch and landing branch.
+- `github-checks show card new [--os linux,windows,macos]` prints a new card checks workflow rendered with the pack's
+  `worktree.setup` and `test.full`. It uses `workflow_dispatch` only, `permissions: contents: read`, no secrets, no AI,
+  and actions pinned to full commit SHAs. Linux is the default.
+- `github-checks show <card|deploy> use <file>` reads `<file>` from the default branch and prints the diff needed to
+  add `workflow_dispatch` with optional input `conveyor_run`, and `run-name` with that input when the file has no
+  `run-name`. Other lines, comments, and key order stay unchanged. If the file already has all of it, Conveyor reports
+  that no change is needed.
+- `github-checks show deploy write` starts one read-only session on the project's builder seat in a temporary worktree
+  to draft a staging or preview deployment test workflow, a short summary, and the secret names it needs. The session
+  writes no files and starts nothing on GitHub; its cost is recorded in `testactions-spend.jsonl`. Conveyor refuses the
+  draft unless it parses as YAML, has `workflow_dispatch`, declares only the `permissions` it uses, names each secret
+  only as `secrets.<NAME>`, and pins every action to a full commit SHA. If the project has no staging or preview
+  target, the session says so and writes no file.
+- `github-checks setup <card new [--os linux,windows,macos] | <card|deploy> use <file> | deploy write>` opens or reuses
+  a pull request for the workflow file (through Conveyor's privacy check), merges only that pull request at the same
+  head commit, waits for the file on the default branch, and starts one test run. A later call continues from the step
+  where an earlier call stopped. For `deploy`, Conveyor reads repository secret names only (never values) and stops
+  before starting if any required secret is missing, printing the missing names and GitHub's new-secret page URL.
+- `github-checks skip <card> [--by <who>]` lands a card that waits on its GitHub check without it. Conveyor cancels the
+  run, deletes the card's branch on GitHub and writes who did it in the card's records. A card session and the Foreman
+  cannot run it. It refuses a card that does not wait on GitHub, or whose check has just ended. When the card is skipped
+  already, the command changes nothing and names who skipped it first.
+- Non-GitHub remotes are refused with a reason and make no changes.
+
+Admin-only control actions for GitHub checks:
+
+- `control card-checks workflow <path|clear>` sets or clears the card checks workflow path under `.github/workflows/`.
+- `control card-checks paths <path>...` or `control card-checks paths clear` limits card checks to matching paths
+  (empty means every card).
+- `control card-checks wait <1-20>` sets how many cards wait on checks at once (default 3).
+- `control card-checks repair <on|off>` turns automatic check repair on or off (default on).
+- `control deploy-checks workflow <path|clear>` sets or clears the deployment test workflow path under
+  `.github/workflows/`.
+- `control push-checks <name>...` or `control push-checks clear` sets or clears the checks to wait for after a push.
+  When set, this list replaces `push.ci` from `.conveyor/project.json`.
+
+Card sessions and the Foreman cannot run `control card-checks`, `control deploy-checks`, or `control push-checks`.
 
 ### Scheduled automations
 

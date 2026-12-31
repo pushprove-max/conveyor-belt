@@ -291,11 +291,20 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         ])
         self.assertEqual(tp.plan_prompt_reply(codex_sess, action='allow_session')[0], [('lit', '2')])
 
+        # Bug (#4698): Claude Code 2.1.358 single-question multi-select toggles with digit keys and requires
+        # Down through options/text row to Submit before Enter; other CLIs keep Down/Space/Enter.
         q_multi = _prompt('claude:q1', 1, 'question', 'claude', title='Pick',
                           choices=[{'id': '1', 'label': 'A', 'description': ''},
                                    {'id': '2', 'label': 'B', 'description': ''}],
                           multi=True, allow_other=True)
         self.assertEqual(tp.plan_prompt_reply(q_multi, action='submit', choices=['2'], text='C')[0],
+                         [('lit', '2'), ('named', 'Down'), ('named', 'Down'),
+                          ('lit', 'C'), ('named', 'Down'), ('named', 'Enter')])
+        self.assertEqual(tp.plan_prompt_reply(q_multi, action='submit', choices=['1', '2'])[0],
+                         [('lit', '1'), ('lit', '2'), ('named', 'Down'), ('named', 'Down'),
+                          ('named', 'Down'), ('named', 'Enter')])
+        agy_multi = dict(q_multi, cli='antigravity')
+        self.assertEqual(tp.plan_prompt_reply(agy_multi, action='submit', choices=['2'], text='C')[0],
                          [('named', 'Down'), ('named', 'Space'), ('named', 'Down'),
                           ('lit', 'C'), ('named', 'Enter')])
 
@@ -479,6 +488,179 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
             title='Edit', command='', body='a\nb',
         ))
         self.assertEqual(perm['body'], 'a b')
+
+    def test_claude_multi_question_reply_steps_validation_screen_wait_and_remote(self):
+        # Bug (#4698): multi-question AskUserQuestion calls must validate all questions before sending
+        # any key, send Claude Code 2.1.358 keys per question while verifying each next screen and
+        # Submit answers, stop without consuming on screen mismatch, and consume only on final remote SSH step.
+        import dashboard_server_term_chat_io as io_mod
+        _, jar = dh.login()
+        io_mod._CHAT_IO_STATES.clear()
+        self.addCleanup(io_mod._CHAT_IO_STATES.clear)
+
+        mq_raw = _prompt(
+            pid='claude:tu-m1:abcdef12', rev=3, kind='question', cli='claude',
+            title='Scope', command='', body='Which scope?',
+            choices=[{'id': '1', 'label': 'UI', 'description': ''},
+                     {'id': '2', 'label': 'API', 'description': ''}],
+            multi=False, allow_other=True,
+        )
+        mq_raw['questions'] = [
+            {'header': 'Scope', 'body': 'Which scope?', 'multiSelect': False, 'allowOther': True,
+             'choices': [{'id': '1', 'label': 'UI', 'description': ''},
+                         {'id': '2', 'label': 'API', 'description': ''}]},
+            {'header': 'Colors', 'body': 'Pick colors?', 'multiSelect': True, 'allowOther': True,
+             'choices': [{'id': '1', 'label': 'Red', 'description': ''},
+                         {'id': '2', 'label': 'Blue', 'description': ''}]},
+            {'header': 'Extra', 'body': 'Any extra note?', 'multiSelect': False, 'allowOther': True,
+             'choices': [{'id': '1', 'label': 'No', 'description': ''},
+                         {'id': '2', 'label': 'Yes', 'description': ''}]},
+            {'header': 'Tags', 'body': 'Select tags?', 'multiSelect': True, 'allowOther': True,
+             'choices': [{'id': '1', 'label': 'Fast', 'description': ''},
+                         {'id': '2', 'label': 'Safe', 'description': ''}]},
+        ]
+        mq = tp.normalize_prompt(mq_raw)
+        self.assertIsNotNone(mq)
+        self.assertEqual(len(mq['questions']), 4)
+
+        steps = tp.plan_prompt_steps(mq, action='submit', answers=[
+            {'choices': ['2']},
+            {'choices': ['1', '2']},
+            {'text': 'urgent'},
+            {'choices': ['1'], 'text': 'v2'},
+        ])
+        self.assertEqual([s[0] for s in steps], [
+            [('lit', '2')],
+            [('lit', '1'), ('lit', '2'), ('named', 'Right')],
+            [('lit', '3'), ('lit', 'urgent'), ('named', 'Enter')],
+            [('lit', '1'), ('lit', '3'), ('lit', 'v2'), ('named', 'Enter'), ('named', 'Enter')],
+            [('lit', '1')],
+        ])
+        self.assertIsNone(steps[0][1])
+        self.assertEqual(steps[4][1][0], 'Submit answers')
+
+        # 3-question HTTP round trip: refusal before any key, screen mismatch stops cleanly, success consumes.
+        mq3 = dict(mq, id='claude:tu-m3:12345678', rev=1, questions=mq['questions'][:3])
+
+        def pane_pair(prompt_obj, pane='%7'):
+            line1 = f'{pane}\tlane-fast\trepo\tclaude\ts1\t/tmp/t.jsonl\t\t\t\t/tmp/repo\t0\tmax\tclaude\t100'
+            p_json = json.dumps(prompt_obj, separators=(',', ':'))
+            return f'{line1}\nwaiting\tquestion\t100\t100\tclaude\t{prompt_obj["rev"]}\t{p_json}\n'
+
+        keys_sent = []
+        cleared = []
+        screens = iter([])
+
+        def fake_tmux(*args, stdin=None):
+            if args[0] == 'display-message':
+                return _ok_tmux(pane_pair(mq3))
+            if args[0] == 'capture-pane':
+                return _ok_tmux(next(screens))
+            if args[0] == 'send-keys':
+                keys_sent.append(args)
+                return _ok_tmux('')
+            if args[0] == 'show-option':
+                return _ok_tmux(json.dumps(mq3))
+            if args[0] == 'set-option':
+                cleared.append(args)
+                return _ok_tmux('')
+            return _ok_tmux('')
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
+                mock.patch.object(io_mod, 'TERM_CHAT_PASTE_WAIT_MAX', 0.05), \
+                mock.patch.object(io_mod, 'TERM_CHAT_PASTE_POLL_INTERVAL', 0.01):
+            # Missing question / bad option / mixed top-level choices -> 400 and zero keys sent.
+            for bad in (
+                {'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                 'answers': [{'choices': ['1']}, {'choices': ['2']}]},
+                {'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                 'answers': [{'choices': ['1']}, {'choices': ['1']}, {'choices': ['9']}]},
+                {'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                 'choices': ['1'], 'answers': [{'choices': ['1']}, {'choices': ['1']}, {'choices': ['1']}]},
+            ):
+                r_bad = dh.post('/api/terms/ct-mq/chat/reply', bad, jar)
+                self.assertEqual(r_bad.status, 400, bad)
+            self.assertEqual(keys_sent, [])
+
+            # Initial capture None -> 409 and zero keys sent.
+            def fail_cap(*args, stdin=None):
+                if args[0] == 'capture-pane':
+                    return subprocess.CompletedProcess(['tmux'], 1, '', 'no pane')
+                return fake_tmux(*args, stdin=stdin)
+
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=fail_cap):
+                r_nc = dh.post('/api/terms/ct-mq/chat/reply', {
+                    'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                    'answers': [{'choices': ['1']}, {'choices': ['1']}, {'text': 'hi'}],
+                }, jar)
+            self.assertEqual(r_nc.status, 409)
+            self.assertEqual(keys_sent, [])
+
+            # Screen mismatch before Q2 -> stops after step 0, does not consume, returns 409.
+            screens = iter(['Which scope?\n1. UI\n2. API'] + ['Wrong screen'] * 20)
+            r_mm = dh.post('/api/terms/ct-mq-mm/chat/reply', {
+                'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                'answers': [{'choices': ['1']}, {'choices': ['2']}, {'text': 'hi'}],
+            }, jar)
+            self.assertEqual(r_mm.status, 409)
+            self.assertEqual(keys_sent, [('send-keys', '-t', '%7', '-l', '--', '1')])
+            self.assertFalse(io_mod.is_prompt_consumed('ct-mq-mm', '%7', mq3['id'], 1))
+            self.assertEqual(cleared, [])
+
+            # Full happy path across all 3 screens + Submit answers page.
+            keys_sent.clear()
+            screens = iter([
+                'Which scope?\n1. UI\n2. API',
+                'Pick colors?\n1. Red\n2. Blue',
+                'Any extra note?\n1. No\n2. Yes',
+                'Review answers\n1. Submit answers\n2. Cancel',
+            ])
+            r_ok = dh.post('/api/terms/ct-mq/chat/reply', {
+                'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                'answers': [{'choices': ['1']}, {'choices': ['1', '2']}, {'text': 'hi'}],
+            }, jar)
+            self.assertEqual(r_ok.status, 200)
+            self.assertEqual(r_ok.json()['keys'], ['1', '1', '2', 'Right', '3', 'hi', 'Enter', '1'])
+            self.assertEqual(len(cleared), 1)
+
+        # Remote SSH multi-question verifies screens and passes consume only on the final SSH send.
+        rem_screens = iter([
+            'Which scope?\n1. UI',
+            'Pick colors?\n1. Red',
+            'Any extra note?\n1. No',
+            '1. Submit answers\n2. Cancel',
+        ])
+        send_cmds = []
+        rem_pinfo = json.dumps({
+            'pmeta': f'waiting\tquestion\t100\t100\tclaude\t1\t{json.dumps(mq3, separators=(",", ":"))}',
+            'screen': None, 'now': 105.0, 'kind': 'lane-fast',
+        })
+
+        def fake_rem_ssh(argv, timeout, label, *, stdin=None):
+            cmd = argv[-1]
+            if 'display-message' in cmd:
+                line1 = '%3\tlane-fast\trepo\tclaude\ts1\t/tmp/t.jsonl\t\t\t\t/tmp/repo\t0\tmax\tclaude\t100\n'
+                return _ok_tmux(line1 + tp.TERM_CHAT_PROMPT_SEP + rem_pinfo)
+            if 'capture-pane' in cmd:
+                return _ok_tmux(next(rem_screens))
+            if 'send-keys' in cmd:
+                send_cmds.append(cmd)
+                return _ok_tmux('')
+            return _ok_tmux('')
+
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_rem_ssh):
+            r_rem = ds._term_host.term_host_chat_reply(
+                'host-ct-mq', 'max', prompt_id=mq3['id'], rev=1, action='submit',
+                answers=[{'choices': ['1']}, {'choices': ['2']}, {'text': 'ok'}], pane_id='%3',
+            )
+        self.assertEqual(r_rem['consumed'], True)
+        self.assertEqual(len(send_cmds), 4)
+        for cmd in send_cmds[:3]:
+            self.assertNotIn('set-option -p -u -t %3 @conveyor_agent_prompt', cmd)
+        self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmds[3])
 
 
 if __name__ == '__main__':

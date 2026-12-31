@@ -150,7 +150,7 @@
     if (what === 'hold') return (r.card ? x.held !== true : r.col === 'queue' || waitsOnly(x)) ? null : 'already held';
     if (what === 'retry') return null;
     // Depends on… and Close issue (ns is empty): a card with no GitHub issue has no issue to write to or to close.
-    if (r.card) return 'no GitHub issue';
+    if (r.card) return `no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}`;
     return ns.includes(x.issue) ? 'cannot depend on itself' : null;
   }
   // The row's own action for row r (close-issue, which no row has: the server's Close issue), by send(), to project repo (the one the bar was pressed in, whatever project is
@@ -219,7 +219,7 @@
       const r = all.get(k);
       // An issue while GitHub did not list the issues: nothing says what it is now.
       if (!r) {
-        const why = 'GitHub did not list it';
+        const why = `${window.DASH_TRACKER.trackerSubject(repo)} did not list it`;
         skipped.push([nameOfKey(k), why]);
         outcomes.set(k, { state: 'skipped', reason: why });
         answered += 1;

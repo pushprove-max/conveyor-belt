@@ -221,3 +221,166 @@ test('pickState: a snapshot state is said with that snapshot\'s guard and limit,
     { st: 'paused by guard', why: 'Paused at the weekly guard of 50%: the reading is 62%.' });
   assert.equal(said, null, 'the guard pause is not said again with the newer guard of 90%');
 });
+
+// Plain-DOM helper for testing issueCards() / moves() row buttons without a page.
+function rowFixture(d, depSaid = new Map()) {
+  const mkEl = (tag, cls, text) => {
+    const node = {
+      tag,
+      cls: cls || '',
+      text: text ?? '',
+      kids: [],
+      dataset: {},
+      attrs: {},
+      listeners: {},
+      classList: {
+        has(c) { return node.cls.split(/\s+/).filter(Boolean).includes(c); },
+        add(...cs) { const s = new Set(node.cls.split(/\s+/).filter(Boolean)); cs.forEach((c) => s.add(c)); node.cls = [...s].join(' '); },
+        remove(...cs) { const s = new Set(node.cls.split(/\s+/).filter(Boolean)); cs.forEach((c) => s.delete(c)); node.cls = [...s].join(' '); },
+      },
+      append(...xs) { this.kids.push(...xs); },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      closest() { return null; },
+    };
+    return node;
+  };
+  const sent = [];
+  const S = {
+    d,
+    armed: false,
+    dragging: null,
+    selected: null,
+    expanded: null,
+    unlabeled: new Set(),
+    released: new Set(),
+    depSaid,
+    ctx: {
+      ...ctx,
+      h: mkEl,
+      chip: (word, tone) => Object.assign(mkEl('span', `chip chip-${tone}`, word), { chip: word, tone }),
+      issueLink: (x) => mkEl('a', 'issue', `#${x.issue}`),
+    },
+  };
+  const waitList = (x) => issues(x && x.waitsFor);
+  const slices = (x) => issues(x && x.umbrella);
+  const numFn = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const button = (text, cls, act, label, fn) => {
+    const b = mkEl('button', `btn ${cls || ''}`.trim(), text);
+    b.type = 'button';
+    b.dataset.act = act;
+    b.attrs['aria-label'] = label || text;
+    b.click = () => fn();
+    return b;
+  };
+  const sharedRow = {
+    S,
+    issues,
+    num: numFn,
+    ctl: () => d.control || {},
+    waiting: (x) => waitList(x).length > 0 && x.forced !== true,
+    forced: (x) => waitList(x).length > 0 && x.forced === true,
+    waitsOf: waitList,
+    kinds: (x) => issues(x && x.reasons).map((r) => r && r.kind).filter(Boolean),
+    waitsOnly: (x) => { const ks = issues(x && x.reasons).map((r) => r && r.kind); return ks.length > 0 && ks.every((k) => k === 'waits'); },
+    holdGroup: (x) => (issues(x && x.reasons).some((r) => r && r.kind === 'you') ? 'you' : 'other'),
+    groupTitle: (g) => (g === 'you' ? 'Held by you' : 'Held'),
+    slicesOf: slices,
+    sorted: () => false,
+    selKey: (x) => `i:${x.issue}`,
+    selBox: () => [],
+    facts: () => ({ pri: null, areas: [] }),
+    areaName: (a) => a,
+    openBy: () => new Map(),
+    projectOf: () => ({ repo: d.repo }),
+    seatSummary: () => 'Project models',
+    button,
+    hold: () => {},
+    release: () => {},
+    shift: () => {},
+    send: (action, args) => sent.push([action, [...args]]),
+    arm: (k) => { S.armed = k; },
+  };
+  sharedRow.guarded = parts['board-push'](sharedRow).guarded;
+  const cards = parts['board-cards'](sharedRow);
+  const movesOfCard = (col, item) => {
+    const [li] = cards.issueCards(col, [item]);
+    const acts = li.kids.find((k) => k && k.cls === 'board-moves');
+    return { li, acts, btns: acts ? acts.kids : [] };
+  };
+  return { S, sent, movesOfCard };
+}
+
+// Bug it catches (#4700): phone rows in Up Next and Held Back omitted Start now from .board-moves, leaving only
+// Hold/Queue and Move up/Move down, and did not guard dragstart on card controls.
+test('moves: startable queued and held cards end with Start now (btn-primary, two clicks); blocked cards omit it', () => {
+  const depSaid = new Map([[24, { text: 'Now waits on #9.', adds: true, ops: [{ how: 'add', ns: [9] }] }]]);
+  const { S, sent, movesOfCard } = rowFixture({ repo: 'sample', control: { handHeld: [77] } }, depSaid);
+
+  const q = movesOfCard('queue', { issue: 20, title: 'Ready' });
+  assert.deepEqual(q.btns.map((b) => b.text), ['Hold', 'Move up', 'Move down', 'Start now']);
+  const qNow = q.btns[3];
+  assert.equal(qNow.dataset.act, 'now');
+  assert.equal(qNow.dataset.focus, 'bcard:sample:queue:20:now', 'row Start now has its own data-focus distinct from Inspector');
+  assert.equal(qNow.classList.has('btn-primary'), true, 'row Start now keeps btn-primary');
+  qNow.click();
+  assert.deepEqual(sent, [], 'first click arms Start now without sending');
+  assert.equal(S.armed, 'now:sample:20');
+  const qArmed = movesOfCard('queue', { issue: 20, title: 'Ready' }).btns[3];
+  assert.equal(qArmed.text, 'Click again to start #20 now');
+  assert.equal(qArmed.attrs['aria-pressed'], 'true');
+  assert.equal(qArmed.dataset.armed, '');
+  qArmed.click();
+  assert.deepEqual(sent, [['now', ['20']]], 'second click sends now with card number');
+
+  const emit = (type, ev) => (q.li.listeners[type] || []).forEach((fn) => fn(ev));
+  const btnTarget = { closest: (sel) => (sel.includes('button') ? qNow : null) };
+  const cardTarget = { closest: () => null };
+  // Browsers dispatch dragstart with e.target set to the draggable <li> even when the press started on a <button>.
+  let prevented = false;
+  emit('pointerdown', { target: btnTarget });
+  emit('dragstart', { target: cardTarget, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true, 'dragstart after pointerdown on row button is prevented when dragstart target is the card');
+  assert.equal(S.dragging, null, 'dragstart after pointerdown on row button does not start a drag');
+  assert.equal(q.li.classList.has('dragging'), false, 'prevented dragstart does not add dragging class');
+  // Releasing clears the press guard so a later drag from the card body starts.
+  emit('pointerup', { target: btnTarget });
+  prevented = false;
+  emit('dragstart', { target: cardTarget, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false, 'dragstart after pointerup on card body is allowed');
+  assert.equal(S.dragging.item.issue, 20, 'dragstart after pointerup sets S.dragging');
+  S.dragging = null;
+  q.li.classList.remove('dragging');
+  // mousedown-only sequence (without pointerdown) also blocks dragstart on the card <li>.
+  prevented = false;
+  emit('mousedown', { target: btnTarget });
+  emit('dragstart', { target: cardTarget, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true, 'dragstart after mousedown on row button is prevented when dragstart target is the card');
+  assert.equal(S.dragging, null, 'dragstart after mousedown on row button does not start a drag');
+  // A fresh press on the card body resets the guard even if the prior release fired outside the card.
+  prevented = false;
+  emit('mousedown', { target: cardTarget });
+  emit('dragstart', { target: cardTarget, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false, 'dragstart after mousedown on card body is allowed');
+  assert.equal(S.dragging.item.issue, 20, 'dragstart after mousedown on card body sets S.dragging');
+  S.dragging = null;
+  q.li.classList.remove('dragging');
+  // Draggable controls (such as <a>) that dispatch dragstart directly with the control as target stay blocked.
+  prevented = false;
+  emit('dragstart', { target: btnTarget, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true, 'dragstart with control target is prevented');
+  assert.equal(S.dragging, null, 'dragstart with control target does not start a drag');
+
+  const h = movesOfCard('held', { issue: 77, title: 'Mine', reasons: [{ kind: 'you' }] });
+  assert.deepEqual(h.btns.map((b) => b.text), ['Queue', 'Start now']);
+  assert.equal(h.btns[1].classList.has('btn-primary'), true, 'held row Start now keeps btn-primary');
+
+  const waits = movesOfCard('queue', { issue: 21, title: 'Blocked', waitsFor: [9] });
+  assert.deepEqual(waits.btns.map((b) => b.text), ['Hold']);
+  const umbrella = movesOfCard('held', { issue: 22, title: 'Split', umbrella: [23], reasons: [{ kind: 'you' }] });
+  assert.deepEqual(umbrella.btns.map((b) => b.text), []);
+  const sliceUmbrella = movesOfCard('held', { issue: 25, title: 'Split cards', sliceCards: [{ card: 'c1', state: 'open' }], reasons: [{ kind: 'you' }] });
+  assert.deepEqual(sliceUmbrella.btns.map((b) => b.text), []);
+  const pendingDep = movesOfCard('queue', { issue: 24, title: 'Pending dep' });
+  assert.deepEqual(pendingDep.btns.map((b) => b.text), ['Hold', 'Move up', 'Move down']);
+});

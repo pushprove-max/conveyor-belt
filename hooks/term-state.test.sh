@@ -624,6 +624,115 @@ run_ts claude PermissionRequest <<<'{"session_id":"p-ask","tool_use_id":"tu-b1",
 pb=$(opt_get @conveyor_agent_prompt)
 jq -e '.id == "claude:tu-b1" and .rev == 2 and .kind == "permission" and .title == "Bash" and (.choices | length) == 3' <<<"$pb" >/dev/null || fail "PermissionRequest for Bash did not produce permission prompt: $pb"
 
+# Bug caught (#4698): PreToolUse for AskUserQuestion with 2-4 questions must preserve all questions with
+# headers, bodies, options, and multiSelect flags; changing any question must change both id and rev;
+# PermissionRequest preserves it; PostToolUse with base tool_use_id clears it; >4 questions stays ambiguous.
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"p-multi"}'
+run_ts claude PreToolUse <<<'{"session_id":"p-multi","tool_use_id":"tu-m1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"header":"Scope","question":"Which scope?","options":[{"label":"UI","description":"Board only"},{"label":"API","description":"Server only"}],"multiSelect":false},{"header":"Colors","question":"Pick colors?\nhttps://example.com/c","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cool"}],"multiSelect":true},{"header":"Note","question":"Add detail?","options":[{"label":"None","description":"Skip"},{"label":"Link","description":"Attach URL"}],"multiSelect":false}]}}'
+pm1=$(opt_get @conveyor_agent_prompt)
+jq -e '
+  (.id | test("^claude:tu-m1:[0-9a-f]{8}$")) and .rev == 1 and .kind == "question" and .cli == "claude" and
+  .title == "Scope" and (.choices | length) == 2 and
+  (.questions | length) == 3 and
+  .questions[0].header == "Scope" and .questions[0].multiSelect == false and (.questions[0].choices | length) == 2 and
+  .questions[1].header == "Colors" and .questions[1].multiSelect == true and .questions[1].body == "Pick colors?\nhttps://example.com/c" and
+  .questions[2].header == "Note" and .questions[2].allowOther == true and .questions[2].choices[1].label == "Link"
+' <<<"$pm1" >/dev/null || fail "bad 3-question AskUserQuestion prompt: $pm1"
+pm1_id=$(jq -r '.id' <<<"$pm1")
+run_ts claude PermissionRequest <<<'{"session_id":"p-multi","tool_use_id":"tu-m1","tool_name":"AskUserQuestion","tool_input":{}}'
+eq "$(opt_get @conveyor_agent_prompt)" "$pm1" "PermissionRequest for multi-question AskUserQuestion preserved prompt"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "1" "PermissionRequest for multi-question AskUserQuestion kept rev"
+run_ts claude PreToolUse <<<'{"session_id":"p-multi","tool_use_id":"tu-m1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"header":"Scope","question":"Which scope?","options":[{"label":"UI","description":"Board only"},{"label":"API","description":"Server only"}],"multiSelect":false},{"header":"Colors","question":"Pick theme colors?","options":[{"label":"Green","description":"Calm"},{"label":"Blue","description":"Cool"}],"multiSelect":true},{"header":"Note","question":"Add detail?","options":[{"label":"None","description":"Skip"},{"label":"Link","description":"Attach URL"}],"multiSelect":false}]}}'
+pm2=$(opt_get @conveyor_agent_prompt)
+pm2_id=$(jq -r '.id' <<<"$pm2")
+[ "$pm2_id" != "$pm1_id" ] || fail "changing question 2 did not change prompt id: $pm1_id"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "2" "changing question 2 bumped rev"
+run_ts claude PostToolUse <<<'{"session_id":"p-multi","tool_use_id":"tu-m1","tool_name":"AskUserQuestion"}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "PostToolUse with base tool_use_id cleared multi-question prompt"
+eq "$(opt_get @conveyor_agent_state)" "working" "PostToolUse restored working after multi-question prompt"
+run_ts claude PreToolUse <<<'{"session_id":"p-multi","tool_use_id":"tu-m5","tool_name":"AskUserQuestion","tool_input":{"questions":[{"header":"1","question":"Q1","options":[{"label":"A"}]},{"header":"2","question":"Q2","options":[{"label":"A"}]},{"header":"3","question":"Q3","options":[{"label":"A"}]},{"header":"4","question":"Q4","options":[{"label":"A"}]},{"header":"5","question":"Q5","options":[{"label":"A"}]}]}}'
+pm5=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude:tu-m5" and .choices == [] and (has("questions") | not) and .allowOther == false' <<<"$pm5" >/dev/null || fail "5-question prompt did not fall back to ambiguous: $pm5"
+
+# Bug caught (E1): fits must reserve the 9-byte ":<8-hex>" multi-question id suffix before checking 16384 bytes;
+# a 16380-byte pre-hash prompt must shrink to fit <= 16384 and pass normalize_prompt(), while 16375 bytes fits at 16384 intact.
+make_sized_ask() {
+  python3 -S - "$1" "$2" <<'PY'
+import json, sys
+target = int(sys.argv[1])
+tuid = sys.argv[2]
+qs = [{
+    "header": f"H{qi}",
+    "question": '"' * 700,
+    "options": [{"label": '"' * 150, "description": ""} for _ in range(4)],
+    "multiSelect": False,
+} for qi in range(4)]
+def norm_len(qs):
+    norm_qs = [{
+        "header": q["header"], "body": q["question"],
+        "choices": [{"id": str(i+1), "label": o["label"], "description": o["description"]} for i, o in enumerate(q["options"])],
+        "multiSelect": False, "allowOther": True,
+    } for q in qs]
+    obj = {
+        "id": f"claude:{tuid}", "rev": 1, "kind": "question", "cli": "claude",
+        "title": "H0", "command": "", "body": norm_qs[0]["body"],
+        "choices": norm_qs[0]["choices"], "multiSelect": False, "allowOther": True,
+        "questions": norm_qs,
+    }
+    return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+rem = target - norm_len(qs)
+assert rem >= 0, rem
+# Use JSON-escaped quotes (2 bytes each) on questions[1..3] so top-level choices are untouched.
+for qi in range(1, 4):
+    for oi in range(4):
+        if rem <= 0:
+            break
+        n_q = min(200, rem // 2)
+        desc = '"' * n_q
+        rem -= n_q * 2
+        if rem == 1 and n_q < 200:
+            desc += "a"
+            rem -= 1
+        qs[qi]["options"][oi]["description"] = desc
+assert rem == 0 and norm_len(qs) == target, (rem, norm_len(qs), target)
+print(json.dumps({"session_id": "p-size", "tool_use_id": tuid, "tool_name": "AskUserQuestion", "tool_input": {"questions": qs}}, separators=(",", ":")))
+PY
+}
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"p-size"}'
+make_sized_ask 16375 tu-s1 | run_ts claude PreToolUse
+ps1=$(opt_get @conveyor_agent_prompt)
+python3 -S - "$ps1" "${script%/*}/../.claude/scripts" <<'PY' || fail "16375-byte pre-hash prompt failed exact-16384 check"
+import sys
+sys.path.insert(0, sys.argv[2])
+from dashboard_server_term_prompt import normalize_prompt, TERM_CHAT_PROMPT_MAX_BYTES
+raw = sys.argv[1]
+n = len(raw.encode("utf-8"))
+assert n == TERM_CHAT_PROMPT_MAX_BYTES, f"expected exact {TERM_CHAT_PROMPT_MAX_BYTES}, got {n}"
+p = normalize_prompt(raw)
+assert p is not None and len(p["questions"]) == 4, p
+assert any(c["description"] for q in p["questions"][1:] for c in q["choices"]), "descriptions should stay at exact 16384"
+PY
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"p-size"}'
+make_sized_ask 16380 tu-s2 | run_ts claude PreToolUse
+ps2=$(opt_get @conveyor_agent_prompt)
+python3 -S - "$ps2" "${script%/*}/../.claude/scripts" <<'PY' || fail "16380-byte pre-hash prompt exceeded max or failed normalize_prompt"
+import sys
+sys.path.insert(0, sys.argv[2])
+from dashboard_server_term_prompt import normalize_prompt, TERM_CHAT_PROMPT_MAX_BYTES
+raw = sys.argv[1]
+n = len(raw.encode("utf-8"))
+assert n <= TERM_CHAT_PROMPT_MAX_BYTES, f"expected <= {TERM_CHAT_PROMPT_MAX_BYTES}, got {n}"
+p = normalize_prompt(raw)
+assert p is not None and len(p["questions"]) == 4, p
+assert p["id"].startswith("claude:tu-s2:") and len(p["id"]) == len("claude:tu-s2:") + 8, p["id"]
+assert all(not c["description"] for q in p["questions"] for c in q["choices"]), "descriptions should be stripped to fit"
+PY
+
 # Bug caught (#4632): a CLI running as a child inside another CLI's pane (cross-CLI or same-CLI, with or
 # without -p) must change none of @conveyor_agent_* or @conveyor_foreman_*; process walk is cached once per
 # (session_id, caller_pid); /clear claims the pane with its new session; ps failure falls back to @conveyor_cli.

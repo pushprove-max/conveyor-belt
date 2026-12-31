@@ -127,6 +127,98 @@ redrepaired() ( # <card> <tested commit> <passing names>
       | .cases |= map(select(.case | IN($passed[]) | not))
     else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED"
 )
+# Whether <case> is still defined as a test in <file> of <worktree> (comments ignored), via casedef() (lib/testdebug.sh).
+# Exit 0 when present, 1 when absent, 2 when this file's test names cannot be read.
+redcasein() { # <worktree> <file> <case>
+  local rc=0
+  if ! declare -F casedef >/dev/null 2>&1; then
+    . "${BASH_SOURCE[0]%/*}/testdebug.sh" || return 2
+  fi
+  casedef "$1" "$2" "$3" "$2" loose || rc=$?
+  case $rc in
+    0|1) return "$rc" ;;
+    *) return 2 ;;
+  esac
+}
+# Checks verdict "none" cases whose run exited 0 (redrun() sets runExit) in <worktree> at <sha>.
+# A file no longer in HEAD counts as gone with no run. A case absent from its owning file(s)
+# (redcasein(), comments ignored) counts as gone only when each remaining file passes one whole-file
+# run (redrun() with case "") under the present limits. Unknown file kinds, unreadable template
+# names, live cases, non-zero runs, and failing or inconclusive whole-file runs stay "none".
+redgone() { # <worktree> <sha> <verdicts json>
+  local mwt=$1 sha=$2 wo=$3 out='[]' item name file case fs=() f any_live rc ok why parts=()
+  local orig='' ran_whole=0 wres wf
+  local -A whole=()
+  names > /dev/null 2>&1 || :
+  while IFS= read -r item; do
+    if ! jq -e '.verdict == "none" and .runExit == 0' <<<"$item" >/dev/null; then
+      out=$(jq -c --argjson x "$item" '. + [$x]' <<<"$out") || return 1
+      continue
+    fi
+    jqget "$item" name name file file case case || return 1
+    mapfile -t fs < <(jq -r --arg rn "${SUITERUNNERS:-}" '($rn | split("\n")) as $rn
+      | [.files[]? | select(IN($rn[]; .) | not)] as $own
+      | if .case != "" and IN($rn[]; .file) and $own != [] then $own[] else .file end' <<<"$item")
+    [ ${#fs[@]} != 0 ] && [ -n "${fs[0]}" ] || { out=$(jq -c --argjson x "$item" '. + [$x]' <<<"$out") || return 1; continue; }
+    any_live=0; parts=()
+    local run_fs=()
+    for f in "${fs[@]}"; do
+      if ! git -C "$mwt" cat-file -e "HEAD:$f" 2>/dev/null; then
+        parts+=("\`$f\` is no longer on main at $sha")
+        continue
+      fi
+      if [ -z "$case" ]; then any_live=1; break; fi
+      rc=0; redcasein "$mwt" "$f" "$case" || rc=$?
+      if [ "$rc" = 1 ]; then run_fs+=("$f"); else any_live=1; break; fi
+    done
+    if [ "$any_live" = 1 ]; then
+      out=$(jq -c --argjson x "$item" '. + [$x]' <<<"$out") || return 1
+      continue
+    fi
+    ok=1
+    for f in "${run_fs[@]}"; do
+      if [ -z "${whole[$f]:-}" ]; then
+        if [ "$ran_whole" = 0 ] && [ -f "$mwt.test" ]; then
+          orig=$mwt.origtest; cp "$mwt.test" "$orig" 2>/dev/null || orig=''
+        fi
+        ran_whole=1
+        wf=$(jq -cn --arg f "$f" '[{name: $f, file: $f, files: [$f], case: ""}]') || return 1
+        wres=$(redrun "$mwt" "$wf") || wres=''
+        if [ -n "$wres" ] && jq -e 'length == 1 and .[0].verdict == "pass" and (.[0].runExit // 0) == 0' <<<"$wres" >/dev/null; then
+          whole[$f]=pass
+        else
+          whole[$f]=fail
+        fi
+      fi
+      if [ "${whole[$f]}" = pass ]; then
+        parts+=("removed from \`$f\` at $sha, and the file passes there")
+      else
+        ok=0; break
+      fi
+    done
+    if [ "$ok" = 1 ]; then
+      why="\`$name\` ($(printf '%s; ' "${parts[@]}" | sed 's/; $//'))"
+      out=$(jq -c --argjson x "$item" --arg w "$why" '. + [$x + {verdict: "gone", goneWhy: $w}]' <<<"$out") || return 1
+    else
+      out=$(jq -c --argjson x "$item" '. + [$x]' <<<"$out") || return 1
+    fi
+  done < <(jq -c '.[]' <<<"$wo")
+  # Restore the first run's output so <card>.redrun-without.out always matches the per-case run.
+  if [ -n "$orig" ]; then
+    mv -f "$orig" "$mwt.test" 2>/dev/null || rm -f "$orig"
+  fi
+  printf '%s\n' "$out"
+}
+# Shared close reason for redproof() and redgreen(), preserving ", so the card closes as already done"
+# for rednochange() and greenclose() to strip when main moved or redclosed() refuses the close.
+redgreenmsg() { # <sha> <verdicts json>
+  jq -r --arg s "$1" '
+    ([.[] | select(.verdict == "pass") | "`\(.name)`"] | join(", ")) as $p
+    | ([.[] | select(.verdict == "gone") | .goneWhy] | join(", ")) as $g
+    | if $g == "" then "main is no longer red for \($p): they pass on main'\''s code at \($s) without the change, so the card closes as already done"
+      elif $p == "" then "main is no longer red for \($g), so the card closes as already done"
+      else "main is no longer red for \($p) (they pass on main'\''s code at \($s) without the change) and \($g), so the card closes as already done" end' <<<"$2"
+}
 # The entry is that of the card, or of main's commit for a card the record no longer names (healsred(), lib/heals.sh).
 # The owner's answers to a visible change of the entry's card (its yes: cardyes(), lib/testcardact.sh) end the body, a
 # paragraph each, so the entry's next fix card reads the approval as a card of an issue reads it from its issue. The

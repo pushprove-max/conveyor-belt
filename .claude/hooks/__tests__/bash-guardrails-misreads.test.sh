@@ -599,4 +599,49 @@ cat > $T/c2.sh <<'EOF'
 bash check.sh
 EOF
 cd conveyor/privacy && bash $T/c1.sh && bash $T/c2.sh" 'E6 cd in first child script must not hide bare privacy/check.sh in second child script'
+# Bug (h04da0a721c21): _st_open/_st_close dropped BD across $(...), closing outer $(...) early and swallowing commands.
+check_priv 2 'echo "$( ( cat <<OUTER
+$(cat <<'\''INNER'\''
+inner
+INNER
+)
+OUTER
+); bash conveyor/privacy/check.sh )"' 'h04da0a721c21 nested heredoc in unquoted heredoc must not swallow bare privacy/check.sh'
+check_priv 0 'echo "$( ( cat <<OUTER
+$(cat <<'\''INNER'\''
+inner
+INNER
+)
+OUTER
+); echo safe )"' 'h04da0a721c21 benign command after nested heredoc passes'
+# Bug (h4037730199b7): pushd, cd -P, cd --, bare cd, and pushd ~ before shell heredoc bypassed guards.
+check_priv 2 "pushd conveyor/privacy && bash <<'EOF'
+bash check.sh
+EOF" 'h4037730199b7 pushd before shell heredoc must enforce privacy/check.sh'
+check_priv 2 "cd -P conveyor/privacy && bash <<'EOF'
+bash check.sh
+EOF" 'h4037730199b7 cd -P before shell heredoc must enforce privacy/check.sh'
+check_priv 2 "cd -- conveyor/privacy && bash <<'EOF'
+bash check.sh
+EOF" 'h4037730199b7 cd -- before shell heredoc must enforce privacy/check.sh'
+HOME="$T/home" check_4046 "$T/p/conveyor/lib" "$T/p" 2 "pushd ~ && bash <<'EOF'
+grep -rn x .
+EOF" 'h4037730199b7 pushd ~ before shell heredoc must refuse unbounded grep' 'unbounded path:'
+HOME="$T/home" check_4046 "$T/p/conveyor/lib" "$T/p" 2 "cd && bash <<'EOF'
+grep -rn x .
+EOF" 'h4037730199b7 bare cd before shell heredoc must refuse unbounded grep' 'unbounded path:'
+# Bug (E1): popd omitted from cd_target() left cwd stuck at the pushd target for shell heredocs.
+HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "pushd conveyor/lib && popd && bash <<'EOF'
+grep -rn x .
+EOF" 'E1 pushd then popd before shell heredoc must refuse unbounded grep' 'unbounded path:'
+check_4046 "$T/p/conveyor/privacy" "$T/p" 2 "pushd /tmp && popd && bash <<'EOF'
+bash check.sh
+EOF" 'E1 pushd /tmp then popd before shell heredoc must enforce privacy/check.sh' 'privacy/check.sh'
+# Bug (E2): cd - / pushd +1 cleared cwd to "" instead of "-", keeping SEARCH_BASE bounded in search.sh.
+HOME="$T/home" check_4046 "$T/p/conveyor/lib" "$T/p" 2 "cd - && bash <<'EOF'
+grep -rn x .
+EOF" 'E2 cd - from bounded subdir before shell heredoc must refuse unbounded grep' 'unbounded path:'
+HOME="$T/home" check_4046 "$T/p/conveyor/lib" "$T/p" 2 "pushd +1 && bash <<'EOF'
+grep -rn x .
+EOF" 'E2 pushd +1 from bounded subdir before shell heredoc must refuse unbounded grep' 'unbounded path:'
 exit $FAIL

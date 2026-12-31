@@ -132,10 +132,16 @@ t_suitemachinecheckactions() {
   [ "$rc" = 1 ] && jq -e '(.needs[] | select(.need == "GitHub login") | .ok) and .workflow.state == "outdated" and .probe.state == "not_run"' <<<"$out" >/dev/null \
     || fail "expected ok scopes + outdated+not_run (rc=$rc): $out"
 
+  # 3b. Outdated workflow with open PR from workflow add reports in_pr so Update it can merge and resume
+  sa_cfg '.open_prs = [{number: 42, html_url: "https://github.com/o/r/pull/42", head: {ref: "conveyor/suite-workflow", repo: {full_name: "o/r"}}}]'
+  rc=0; out=$(loop suite-machine check --json 2>&1) || rc=$?
+  [ "$rc" = 1 ] && jq -e '.workflow.state == "in_pr" and .workflow.pr == 42 and .workflow.url == "https://github.com/o/r/pull/42" and .workflow.blob == null' <<<"$out" >/dev/null \
+    || fail "expected outdated + open PR to report in_pr #42 (rc=$rc): $out"
+
   # 4. Workflow current + fine-grained token (no X-OAuth-Scopes header) -> starts probe ONCE
   wf=$(loop suite-machine workflow show) || fail "workflow show failed"
   b64=$(printf '%s\n' "$wf" | base64 | tr -d '\n\r')
-  sa_cfg '.scopes_header = "absent" | .files["main:.github/workflows/conveyor-suite.yml"] = {sha: "2222222222222222222222222222222222222222", content: $c}' --arg c "$b64"
+  sa_cfg '.scopes_header = "absent" | .open_prs = [] | .files["main:.github/workflows/conveyor-suite.yml"] = {sha: "2222222222222222222222222222222222222222", content: $c}' --arg c "$b64"
   rc=0; out=$(loop suite-machine check --json 2>&1) || rc=$?
   [ "$rc" = 1 ] && jq -e '.workflow.state == "on_default" and (.needs[] | select(.need == "GitHub login") | .ok) and .probe.state == "running"' <<<"$out" >/dev/null \
     || fail "expected on_default + probe dispatched/running (rc=$rc): $out"

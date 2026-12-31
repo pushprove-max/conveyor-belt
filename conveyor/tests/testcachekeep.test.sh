@@ -450,3 +450,150 @@ t_tcreviewboxouter() {
   fx_in "tc_complete ${outer@Q}"
   [ "$RC" = 0 ] || fail "outer trace from t_tcreviewbox incomplete: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught (self-heals h1bed6077a540, E3/E4): /var/run is a symlink to /run on Linux, so sockets like
+# /var/run/example/socket failed testdeps.file_digest() with "expected a regular file or link".
+# Uses a $TMPDIR Unix socket and CONVEYOR_DEPS_BINDS instead of any host /var/run file so the test is hermetic.
+t_tcvarrunsocket() {
+  local sockdir sock real_sockdir
+  sockdir=$(mktemp -d "${TMPDIR:-/tmp}/tcsock.XXXXXX") || fail "cannot create socket dir"
+  real_sockdir=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$sockdir") || { rm -rf "$sockdir"; fail "cannot resolve socket dir"; }
+  sock=$real_sockdir/s.sock
+  local m_cli=$T/$CASE/cli-bad.manifest m_ok=$T/$CASE/cli-ok.manifest out_cli
+  mkdir -p "$T/$CASE" || { rm -rf "$sockdir"; fail "cannot create case dir"; }
+  PYTHONPATH="$SRC/pylib" python3 - "$sock" "$m_cli" "$m_ok" "$SRC/pylib/testdeps.py" "$SRC" <<'PY' || { rm -rf "$sockdir"; fail "testdeps /var/run socket check failed"; }
+import os, runpy, socket, sys, io
+import testdeps
+sock_str, m_bad, m_ok, script, root = sys.argv[1:6]
+sock_path = os.fsencode(sock_str)
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.bind(sock_str)
+    st = os.lstat(sock_path)
+    p = b"/var/run/example/socket"
+    assert testdeps.version(b"f", p, st) == str(st.st_mode).encode(), "expected mode-only version for /var/run/"
+    testdeps.file_digest(p, st.st_mode)
+    # /var/run itself (without trailing slash), /var/runx/..., and sockets outside /sys/, /run/, /var/run/ stay non-runtime.
+    for non_rt in (b"/var/run", b"/var/runx/socket", sock_path):
+        assert testdeps.version(b"f", non_rt, st) != str(st.st_mode).encode(), f"expected full version for {non_rt!r}"
+        try:
+            testdeps.file_digest(non_rt, st.st_mode)
+            raise AssertionError(f"socket outside runtime prefixes should fail: {non_rt!r}")
+        except ValueError as exc:
+            assert "expected a regular file or link" in str(exc), (non_rt, exc)
+    sec, ns = divmod(st.st_ctime_ns, 1_000_000_000)
+    full_ver = f"{st.st_mode}:{st.st_dev}:{st.st_ino}:{st.st_size}:{sec}:{ns}"
+    with open(m_bad, "w", encoding="utf-8") as fh:
+        fh.write(f"f {sock_str}\t{full_ver}\n")
+    with open(m_ok, "w", encoding="utf-8") as fh:
+        fh.write(f"f /var/run/example/socket\t{st.st_mode}\n")
+    # Exercise testdeps.py __main__ store path hermetically for /var/run/example/socket without reading host /var/run.
+    orig_lstat = os.lstat
+    def fake_lstat(path, *a, **kw):
+        if path == p:
+            return st
+        if isinstance(path, (bytes, str)) and os.fsencode(path).startswith(b"/var/run"):
+            raise AssertionError(f"unexpected host /var/run lstat: {path!r}")
+        return orig_lstat(path, *a, **kw)
+    buf = io.BytesIO()
+    orig_stdout, orig_argv = sys.stdout, sys.argv
+    class _BufOut:
+        def __init__(self, b): self.buffer = b
+    try:
+        os.lstat = fake_lstat
+        sys.stdout = _BufOut(buf)
+        sys.argv = [script, m_ok, "store", "", root, "", ""]
+        runpy.run_path(script, run_name="__main__")
+    finally:
+        os.lstat = orig_lstat
+        sys.stdout, sys.argv = orig_stdout, orig_argv
+    out_line = buf.getvalue().decode("utf-8").strip()
+    assert out_line.startswith("f /var/run/example/socket\t") and len(out_line.split("\t")[1]) == 64, out_line
+finally:
+    s.close()
+PY
+  # Exercise the real testdeps.py CLI store rejection path against the $TMPDIR Unix socket.
+  if out_cli=$(PYTHONPATH="$SRC/pylib" python3 "$SRC/pylib/testdeps.py" "$m_cli" store "" "$SRC" "" "" 2>&1); then
+    rm -rf "$sockdir"
+    fail "testdeps.py store accepted socket outside runtime prefixes: $out_cli"
+  fi
+  [[ $out_cli == *"expected a regular file or link"* ]] || { rm -rf "$sockdir"; fail "unexpected testdeps.py store error: $out_cli"; }
+  if [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null; then
+    local so m_in=$T/$CASE/varrun-in.manifest m_exact=$T/$CASE/varrun-exact.manifest m_pref=$T/$CASE/varrun-pref.manifest
+    local py_sock
+    py_sock='import os, socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); os.lstat(sys.argv[1]); s.close()'
+    setup '[]'
+    fx_in 'cachedeps'
+    [ "$RC" = 0 ] && so=$(cat "$T/$CASE/run.out") && [ -s "$so" ] || { rm -rf "$sockdir"; fail "could not build tracer"; }
+    rm -f "$sock" && : > "$m_in" && : > "$m_exact" && : > "$m_pref"
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS \
+      CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$m_in CONVEYOR_DEPS_BINDS="$real_sockdir"$'\t'"/var/run"$'\n' \
+      LD_PRELOAD=$so python3 -c "$py_sock" "$sock" || { rm -rf "$sockdir"; fail "lstat under /var/run/ bind failed"; }
+    grep -qE '^f /var/run/s\.sock	[0-9]+$' "$m_in" || { rm -rf "$sockdir"; fail "tracer did not emit mode-only for /var/run/ socket: $(cat "$m_in")"; }
+    rm -f "$sock"
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS \
+      CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$m_exact CONVEYOR_DEPS_BINDS="$sock"$'\t'"/var/run"$'\n' \
+      LD_PRELOAD=$so python3 -c "$py_sock" "$sock" || { rm -rf "$sockdir"; fail "lstat under /var/run bind failed"; }
+    grep -qE '^f /var/run	[0-9]+:[0-9]+:' "$m_exact" || { rm -rf "$sockdir"; fail "tracer treated /var/run without trailing slash as runtime: $(cat "$m_exact")"; }
+    rm -f "$sock"
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS \
+      CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$m_pref CONVEYOR_DEPS_BINDS="$real_sockdir"$'\t'"/var/runx"$'\n' \
+      LD_PRELOAD=$so python3 -c "$py_sock" "$sock" || { rm -rf "$sockdir"; fail "lstat under /var/runx/ bind failed"; }
+    grep -qE '^f /var/runx/s\.sock	[0-9]+:[0-9]+:' "$m_pref" || { rm -rf "$sockdir"; fail "tracer treated /var/runx/ as runtime: $(cat "$m_pref")"; }
+  fi
+  rm -rf "$sockdir"
+}
+
+# Bug caught: cardkeep()/sharedtests() batched verification via daemon.py lost card provenance, skipped LRU touch,
+# aborted remaining tests on a miss, or disagreed with tc_check() on symlink/exec-bit/untracked-dir/outside inputs.
+t_tcbatchkeep() {
+  setup '[]'; tune '.test.cache = "manifest" | .test.fileCommand = "bash" | .tests.patterns = ["*.test.sh"]'; mkdir -p "$R/sub" "$R/empty"
+  fx_wt ':' hit.test.sh true sym.test.sh true exe.test.sh true dir.test.sh true ext.test.sh true bad.test.sh true dep one bin hi sub/a x empty/.keep x
+  local sha; sha=$(git -C "$FXWT" rev-parse HEAD)
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in "sha=${sha@Q}"'
+    cachedeps() { echo "$STUB/tracer.so"; }; ln -s dep "$FXWT/lnk"; rm "$FXWT/empty/.keep"
+    ext=$(mktemp -d /var/tmp/conveyor.XXXXXXXX); trap "rm -rf -- \"$ext\" \"$FXWT.gitconfig\"" EXIT; echo o1 > "$ext/in"
+    ( testgit "$FXWT.gitconfig" ) || exit 9
+    ver() { PYTHONPATH="$CODE/pylib" python3 -c "import os,sys,testdeps;p=os.fsencode(sys.argv[1]);print(testdeps.version(b\"f\",p,os.lstat(p)).decode())" "$1"; }
+    vext=$(ver "$ext/in"); vgit=$(ver "$FXWT.gitconfig")
+    packget test.fileCommand fc && cmd=$(filecmd "$fc" files) && TC_CMD=$(fullcmdkey "$FXWT" "test.fileCommand: $fc") && TC_SOURCE=$sha || exit 10
+    for spec in "hit.test.sh:F dep" "sym.test.sh:F lnk" "exe.test.sh:F bin" "ext.test.sh:f $ext/in	$vext" "bad.test.sh:F dep"; do
+      printf "%s\n" "${spec#*:}" > "$STUB/m" && tc_store "$FXWT" "${spec%%:*}" "$STUB/m" 0 || exit 11
+      [ "${spec%%:*}" != hit.test.sh ] || hit_m=$TC_STORED
+    done
+    # Empty dir + g gitconfig (stored via worktree .gitconfig) verify trailing-tab and empty-dir digest parity.
+    printf "D sub\nD empty\nf %s.gitconfig\t%s\n" "$FXWT" "$vgit" > "$STUB/m" && tc_store "$FXWT" dir.test.sh "$STUB/m" 0 || exit 11
+    rm -f "$FXWT.gitconfig"
+    touch -t 200001010000 "$ST/testcache/v1/$hit_m" || exit 12
+    printf "F dep\n" > "$ST/testcache/v1/${hit_m%-*}-$(printf "9%.0s" {1..64})"
+    echo changed > "$FXWT/bad.test.sh"
+    TEST_FILES=$(printf "%s\n" hit.test.sh sym.test.sh exe.test.sh dir.test.sh ext.test.sh bad.test.sh)
+    TEST_FAST="" TEST_CASES="" TEST_STORED="" cw=""
+    cardkeep "$FXWT" "" || exit 13
+    [ "$(awk -F"\t" "\$1 == \"pass\" {print \$2}" "$FXWT.rerun" | sort)" = $'\''dir.test.sh\nexe.test.sh\next.test.sh\nhit.test.sh\nsym.test.sh'\'' ] || exit 14
+    grep -qxF "hit.test.sh	$hit_m" <<<"$TEST_STORED" && grep -qF "TESTRUN why	hit.test.sh	kept from the run at $sha" <<<"$cw" &&
+      grep -qF "TESTRUN why	bad.test.sh	no saved pass matches" <<<"$cw" || exit 15
+    [ "$(p_mtimes "$ST/testcache/v1/$hit_m" | cut -d" " -f1)" -gt 1000000000 ] || exit 16
+    PYTHONPATH="$CODE" python3 -S - "$ST/testcache/v1" "$FXWT" "$TC_CANDIDATES" "$STUB/tracer.so" "$TC_SCHEMA" "$TC_CMD" <<'\''PY'\'' || exit 17
+import json, sys
+from pylib import daemon
+from pylib.tests.rpchelp import rpc
+cache_dir, wt, lim, parser, schema, cmd = sys.argv[1:7]
+daemon.start()
+body = json.dumps({"schema": schema, "cmd": cmd, "tests": ["hit.test.sh", "bad.test.sh"]}).encode()
+rc, out, err = rpc(daemon, (b"M", b"testdeps"), (b"F", cache_dir.encode()), (b"A", b"batch-check"),
+    (b"A", wt.encode()), (b"A", b"card"), (b"A", lim.encode()), (b"A", parser.encode()), (b"A", b""), (b"D", b""), (b"I", body), (b"E", b""))
+assert rc == 0 and out.startswith("hit.test.sh\t") and "bad.test.sh" not in out and "digest differs" in err, (rc, out, err)
+rc2, _, _ = rpc(daemon, (b"M", b"testdeps"), (b"F", cache_dir.encode()), (b"A", b"batch-check"),
+    (b"A", b"relative"), (b"A", b"card"), (b"A", lim.encode()), (b"A", parser.encode()), (b"A", b""), (b"D", b""), (b"I", body), (b"E", b""))
+assert rc2 == 2, rc2
+PY
+    rm "$FXWT/lnk" && ln -s bin "$FXWT/lnk" && chmod +x "$FXWT/bin" && touch "$FXWT/sub/u" && echo o2 > "$ext/in"
+    printf "pass\thit.test.sh\npass\tsym.test.sh\npass\texe.test.sh\npass\tdir.test.sh\npass\text.test.sh\nchanged\t1\n" > "$FXWT.rerun"
+    manifest=1 sharedtests "$FXWT" >/dev/null || exit 18
+    [ "$(awk -F"\t" "\$1 == \"off\" {print \$2}" "$FXWT.rerun")" = hit.test.sh ] || exit 19
+    for f in sym.test.sh exe.test.sh dir.test.sh ext.test.sh; do ! tc_check "$FXWT" "$f" 2>/dev/null || exit 20; done
+    tc_check "$FXWT" hit.test.sh card >/dev/null || exit 21'
+  [ "$RC" = 0 ] || fail "batched cardkeep/sharedtests/daemon check failed ($RC): $(cat "$T/$CASE/run.out")"
+}

@@ -318,6 +318,7 @@ test('admin Check now replaces versions, badge and Checked without a feed push a
   assert.equal($(w, '#sub-clis .sub-count'), null);
 
   // Leaving before the POST resolves must still show the Host update when Local fails.
+  advance(w, 2500);
   const pending = Promise.withResolvers(), previous = w.fetch;
   w.fetch = (url, options) => url === 'api/clis/check' ? pending.promise : previous(url, options);
   $(w, '.health-clis button').click();
@@ -367,4 +368,36 @@ test('a completed worker published before or after GET resolves cannot erase adm
     assert.equal($(w, '.cli-entry pre')?.textContent, `${cli} log`, 'regular check lost admin output');
     $(w, '#sub-health').click();
   }
+});
+
+// Bug it catches (E4, E7): leaving AI CLIs while Update was in flight skipped fb.ok()/fb.fail() so the
+// Updating toast stayed stuck forever, and Check now/Update still showed the legacy "Reading AI CLIs…" line.
+test('AI CLIs: Update hides Reading AI CLIs… and settles toast after switching away', async () => {
+  const d = full(), data = { twoMachine: true, host: machine('host'), local: machine('local'),
+    checkedAt: d.updatedAt, history: [], drift: { clis: {} } };
+  Object.assign(data.host.clis.claude, { state: 'update-available', latest: '2.0', canUpdate: true });
+  d.panels.health.data.cliVersions = data;
+  const w = live({ list: ['health'], query: '?tab=overview&view=health' }, d);
+  const fetch = w.fetch;
+  let resolveUpdate;
+  w.fetch = async (url, options) => {
+    if (url === 'api/clis') return { ok: true, json: async () => structuredClone(data) };
+    if (url !== 'api/clis/update') return fetch(url, options);
+    return new Promise((r) => { resolveUpdate = r; });
+  };
+  $(w, '#sub-clis').click();
+  await settle();
+  const btn = $(w, '.cli-versions tbody').rows[0].cells[1].querySelector('.cli-update');
+  btn.click();
+  await settle();
+  assert.match(btn.textContent, /Updating/, 'Update button shows Updating');
+  assert.doesNotMatch($(w, '.health-clis').textContent, /Reading AI CLIs/, 'no legacy Reading AI CLIs… line during Update');
+  // Switch away while Update is in flight (calls leave()).
+  $(w, '#sub-health').click();
+  await settle();
+  const worker = { cli: 'claude', state: 'starting', jobId: 'host' };
+  resolveUpdate({ ok: true, status: 202, json: async () => ({ machine: 'host', cli: 'claude', status: 'started', jobId: 'host', worker }) });
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('health:cli-update:host:claude')?.phase, 'ok', 'Update feedback settled to ok after leaving AI CLIs');
+  assert.match(w.document.getElementById('toast-stack').textContent, /Started/, 'toast updates from Updating to Started');
 });

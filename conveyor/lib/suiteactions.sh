@@ -55,27 +55,27 @@ sa_workflow_show() {
   printf '%s\n' "$out"
 }
 
-sa_open_pr() { # <slug> <default_branch>
-  local slug=$1 base=$2 owner=${1%%/*} base_enc out rc
+sa_open_pr() { # <slug> <default_branch> [branch]
+  local slug=$1 base=$2 branch=${3:-$SA_BRANCH} owner=${1%%/*} base_enc out rc
   base_enc=$(sa_uri "$base") || return 1
-  out=$(</dev/null gh_run --timeout 20 api "repos/$slug/pulls?state=open&head=${owner}:${SA_BRANCH}&base=${base_enc}&per_page=20" 2>&1)
+  out=$(</dev/null gh_run --timeout 20 api "repos/$slug/pulls?state=open&head=${owner}:${branch}&base=${base_enc}&per_page=20" 2>&1)
   rc=$?
   [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
   jq -c 'arrays | map(select(.head.ref == $b and .head.repo.full_name == $s)) | first // empty' \
-    --arg b "$SA_BRANCH" --arg s "$slug" <<<"$out" || return 1
+    --arg b "$branch" --arg s "$slug" <<<"$out" || return 1
 }
 
-sa_privacy_check_yaml() { # <yaml> <slug>
-  local yml=$1 slug=$2 mode terms='' tf hits rc
+sa_privacy_check_yaml() { # <yaml> <slug> [wf_path] [label]
+  local yml=$1 slug=$2 wf_path=${3:-$SA_WF_PATH} label=${4:-suite-machine workflow add} mode terms='' tf hits rc
   declare -F privmode >/dev/null 2>&1 || return 0
-  mode=$(privmode) || { echo "conveyor: suite-machine workflow add: privacy mode could not be read; nothing posted" >&2; return 3; }
+  mode=$(privmode) || { echo "conveyor: $label: privacy mode could not be read; nothing posted" >&2; return 3; }
   if declare -F privhere >/dev/null 2>&1; then
-    privhere "$slug" "api repos/$slug/contents/$SA_WF_PATH" api "repos/$slug/contents/$SA_WF_PATH" -X PUT --input - || mode=public
+    privhere "$slug" "api repos/$slug/contents/$wf_path" api "repos/$slug/contents/$wf_path" -X PUT --input - || mode=public
   fi
   [ "$mode" = public ] || return 0
   if declare -F termsnamed >/dev/null 2>&1 && termsnamed; then
     terms=$(termsfile 2>/dev/null || :)
-    [ -n "$terms" ] || { echo "conveyor: suite-machine workflow add: the host file's terms file cannot be read; nothing posted" >&2; return 3; }
+    [ -n "$terms" ] || { echo "conveyor: $label: the host file's terms file cannot be read; nothing posted" >&2; return 3; }
   else
     terms=$(termsfile 2>/dev/null || :)
   fi
@@ -85,72 +85,102 @@ sa_privacy_check_yaml() { # <yaml> <slug>
   rc=$?
   rm -f "$tf"
   if [ "$rc" -gt 1 ]; then
-    echo "conveyor: suite-machine workflow add: the privacy check failed; nothing posted" >&2
+    echo "conveyor: $label: the privacy check failed; nothing posted" >&2
     return 3
   fi
   if [ -n "$hits" ]; then
-    echo "conveyor: suite-machine workflow add: privacy check refused workflow file: ${hits//$'\n'/; }" >&2
+    echo "conveyor: $label: privacy check refused workflow file: ${hits//$'\n'/; }" >&2
     return 3
   fi
 }
 
+# Create or reuse a workflow PR on <branch> -> <base> after privacy checking <yml>.
+# Sets SA_PR_NUM and SA_PR_URL on success.
+sa_pr_ensure() { # <slug> <base> <branch> <wf_path> <yml> <title> <body> <commit_msg> <label> [out_prefix]
+  local slug=$1 base=$2 branch=$3 wf_path=$4 yml=$5 title=$6 body=$7 commit_msg=$8 label=$9 out_prefix=${10:-$9}
+  local base_enc br_enc pr pr_n='' pr_url='' base_ref base_sha br_out br_rc wf_out wf_rc existing_sha='' existing_content='' b64 payload out url n
+  SA_PR_NUM='' SA_PR_URL=''
+  [ "$branch" != "$base" ] || { echo "conveyor: $label: refusing to write to default branch $base" >&2; return 1; }
+
+  pr=$(sa_open_pr "$slug" "$base" "$branch") || { echo "conveyor: $label: could not list open pull requests on $slug" >&2; return 1; }
+  if [ -n "$pr" ]; then
+    pr_n=$(jq -r '.number' <<<"$pr")
+    pr_url=$(jq -r '.html_url // ""' <<<"$pr")
+  else
+    sa_privacy_check_yaml "$yml" "$slug" "$wf_path" "$label" || return $?
+
+    base_enc=$(sa_uri "$base") || return 1
+    base_ref=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${base_enc}" 2>&1) \
+      || { echo "conveyor: $label: could not read $base head: $(sa_err_line "$base_ref")" >&2; return 1; }
+    base_sha=$(jq -er '.object.sha | strings | select(length > 0)' <<<"$base_ref" 2>/dev/null) \
+      || { echo "conveyor: $label: could not parse $base commit SHA" >&2; return 1; }
+
+    br_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${branch}" 2>&1)
+    br_rc=$?
+    if [ "$br_rc" != 0 ]; then
+      if ! sa_is_404 "$br_out"; then
+        echo "conveyor: $label: could not read branch $branch: $(sa_err_line "$br_out")" >&2
+        return 1
+      fi
+      out=$(gh_write api "repos/$slug/git/refs" -X POST -f "ref=refs/heads/$branch" -f "sha=$base_sha" 2>&1) \
+        || { echo "conveyor: $label: could not create branch $branch: $(sa_err_line "$out")" >&2; return 1; }
+    fi
+  fi
+
+  br_enc=$(sa_uri "$branch") || return 1
+  wf_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/contents/$wf_path?ref=${br_enc}" 2>&1)
+  wf_rc=$?
+  if [ "$wf_rc" = 0 ]; then
+    existing_sha=$(jq -r '.sha // "" | strings' <<<"$wf_out" 2>/dev/null)
+    existing_content=$(jq -r '.content // "" | strings' <<<"$wf_out" 2>/dev/null | tr -d '\n\r' | sa_decode_b64)
+  elif ! sa_is_404 "$wf_out"; then
+    echo "conveyor: $label: could not read $wf_path on $branch: $(sa_err_line "$wf_out")" >&2
+    return 1
+  fi
+
+  if [ -z "$existing_sha" ] || [ "$(sa_strip_nl "$existing_content")" != "$(sa_strip_nl "$yml")" ]; then
+    if [ -n "$pr_n" ]; then
+      sa_privacy_check_yaml "$yml" "$slug" "$wf_path" "$label" || return $?
+    fi
+    b64=$(printf '%s\n' "$yml" | base64 | tr -d '\n\r') || return 1
+    payload=$(jq -cn --arg m "$commit_msg" --arg b "$branch" --arg c "$b64" --arg s "$existing_sha" \
+      '{message: $m, branch: $b, content: $c} + (if $s != "" then {sha: $s} else {} end)') || return 1
+    out=$(printf '%s' "$payload" | gh_write api "repos/$slug/contents/$wf_path" -X PUT --input - 2>&1) \
+      || { echo "conveyor: $label: could not write $wf_path on $branch: $(sa_err_line "$out")" >&2; return 1; }
+  fi
+
+  if [ -n "$pr_n" ]; then
+    SA_PR_NUM=$pr_n SA_PR_URL=$pr_url
+    echo "conveyor: $out_prefix: pull request #$pr_n: $pr_url"
+    return 0
+  fi
+
+  out=$(printf '%s' "$body" | gh_write pr create --repo "$slug" --base "$base" --head "$branch" \
+    --title "$title" --body-file - 2>&1) \
+    || { echo "conveyor: $label: could not open pull request: $(sa_err_line "$out")" >&2; return 1; }
+  url=$(tail -n 1 <<<"$out")
+  n=${url##*/pull/}
+  [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: $label: pull request opened but link not recognized: $url" >&2; return 1; }
+  SA_PR_NUM=$n SA_PR_URL=$url
+  echo "conveyor: $out_prefix: pull request #$n: $url"
+}
+
+sa_pr_merge_exact() { # <slug> <pr_num> <head_sha> <label>
+  local slug=$1 pr_n=$2 head_sha=$3 label=$4 out
+  [[ $pr_n =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: $label: invalid pull request number \"$pr_n\"" >&2; return 1; }
+  [[ $head_sha =~ ^[0-9a-f]{40}$ ]] || { echo "conveyor: $label: invalid head commit SHA \"$head_sha\"" >&2; return 1; }
+  out=$(gh_write pr merge "$pr_n" --repo "$slug" --merge --match-head-commit "$head_sha" 2>&1 < /dev/null) \
+    || { echo "conveyor: $label: could not merge pull request #$pr_n at ${head_sha:0:12}: $(sa_err_line "$out")" >&2; return 1; }
+}
+
 sa_workflow_add() {
-  local slug yml repo_json base base_enc pr pr_n pr_url base_ref base_sha
-  local br_out br_rc wf_out wf_rc existing_sha='' existing_content='' b64 payload out url n
+  local slug yml repo_json base body
   slug=$(sa_repo_slug) || return 1
   yml=$(sa_workflow_show) || return 1
   repo_json=$(</dev/null gh_run --timeout 20 api "repos/$slug" 2>&1) \
     || { echo "conveyor: suite-machine workflow add: could not read repository $slug: $(sa_err_line "$repo_json")" >&2; return 1; }
   base=$(jq -er '.default_branch | strings | select(length > 0)' <<<"$repo_json" 2>/dev/null) \
     || { echo "conveyor: suite-machine workflow add: repository $slug has no default_branch" >&2; return 1; }
-  [ "$SA_BRANCH" != "$base" ] || { echo "conveyor: suite-machine workflow add: refusing to write to default branch $base" >&2; return 1; }
-
-  pr=$(sa_open_pr "$slug" "$base") || { echo "conveyor: suite-machine workflow add: could not list open pull requests on $slug" >&2; return 1; }
-  if [ -n "$pr" ]; then
-    pr_n=$(jq -r '.number' <<<"$pr")
-    pr_url=$(jq -r '.html_url // ""' <<<"$pr")
-    echo "conveyor: suite-machine workflow: pull request #$pr_n: $pr_url"
-    return 0
-  fi
-
-  sa_privacy_check_yaml "$yml" "$slug" || return $?
-
-  base_enc=$(sa_uri "$base") || return 1
-  base_ref=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${base_enc}" 2>&1) \
-    || { echo "conveyor: suite-machine workflow add: could not read $base head: $(sa_err_line "$base_ref")" >&2; return 1; }
-  base_sha=$(jq -er '.object.sha | strings | select(length > 0)' <<<"$base_ref" 2>/dev/null) \
-    || { echo "conveyor: suite-machine workflow add: could not parse $base commit SHA" >&2; return 1; }
-
-  br_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${SA_BRANCH}" 2>&1)
-  br_rc=$?
-  if [ "$br_rc" != 0 ]; then
-    if ! sa_is_404 "$br_out"; then
-      echo "conveyor: suite-machine workflow add: could not read branch $SA_BRANCH: $(sa_err_line "$br_out")" >&2
-      return 1
-    fi
-    out=$(gh_write api "repos/$slug/git/refs" -X POST -f "ref=refs/heads/$SA_BRANCH" -f "sha=$base_sha" 2>&1) \
-      || { echo "conveyor: suite-machine workflow add: could not create branch $SA_BRANCH: $(sa_err_line "$out")" >&2; return 1; }
-  fi
-
-  wf_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/contents/$SA_WF_PATH?ref=${SA_BRANCH}" 2>&1)
-  wf_rc=$?
-  if [ "$wf_rc" = 0 ]; then
-    existing_sha=$(jq -r '.sha // "" | strings' <<<"$wf_out" 2>/dev/null)
-    existing_content=$(jq -r '.content // "" | strings' <<<"$wf_out" 2>/dev/null | tr -d '\n\r' | sa_decode_b64)
-  elif ! sa_is_404 "$wf_out"; then
-    echo "conveyor: suite-machine workflow add: could not read $SA_WF_PATH on $SA_BRANCH: $(sa_err_line "$wf_out")" >&2
-    return 1
-  fi
-
-  if [ -z "$existing_sha" ] || [ "$(sa_strip_nl "$existing_content")" != "$(sa_strip_nl "$yml")" ]; then
-    b64=$(printf '%s\n' "$yml" | base64 | tr -d '\n\r') || return 1
-    payload=$(jq -cn --arg m "Add Conveyor release suite workflow" --arg b "$SA_BRANCH" --arg c "$b64" --arg s "$existing_sha" \
-      '{message: $m, branch: $b, content: $c} + (if $s != "" then {sha: $s} else {} end)') || return 1
-    out=$(printf '%s' "$payload" | gh_write api "repos/$slug/contents/$SA_WF_PATH" -X PUT --input - 2>&1) \
-      || { echo "conveyor: suite-machine workflow add: could not write $SA_WF_PATH on $SA_BRANCH: $(sa_err_line "$out")" >&2; return 1; }
-  fi
-
-  local body
   body=$(printf '%s\n' \
     'Adds `.github/workflows/conveyor-suite.yml` for running the Conveyor release suite on GitHub Actions.' \
     '' \
@@ -158,13 +188,9 @@ sa_workflow_add() {
     '- Permissions: `contents: read`' \
     '- Actions pinned to full commit SHAs; no secrets referenced' \
     '- Includes a `probe` job for checkout and setup verification')
-  out=$(printf '%s' "$body" | gh_write pr create --repo "$slug" --base "$base" --head "$SA_BRANCH" \
-    --title "Add Conveyor release suite workflow" --body-file - 2>&1) \
-    || { echo "conveyor: suite-machine workflow add: could not open pull request: $(sa_err_line "$out")" >&2; return 1; }
-  url=$(tail -n 1 <<<"$out")
-  n=${url##*/pull/}
-  [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: suite-machine workflow add: pull request opened but link not recognized: $url" >&2; return 1; }
-  echo "conveyor: suite-machine workflow: pull request #$n: $url"
+  sa_pr_ensure "$slug" "$base" "$SA_BRANCH" "$SA_WF_PATH" "$yml" \
+    "Add Conveyor release suite workflow" "$body" "Add Conveyor release suite workflow" \
+    "suite-machine workflow add" "suite-machine workflow"
 }
 
 sa_probe_file() {
@@ -255,6 +281,7 @@ sa_check() { # [json [no-create]]
   login_ok=$(jq -r .ok <<<"$login_need")
 
   # 3. Workflow file on the default branch
+  local check_pr=0
   exp_ef=$(mktemp) || return 1
   expected=$(sa_workflow_show 2>"$exp_ef") || exp_rc=$?
   exp_err=$(sa_err_line "$(cat "$exp_ef")")
@@ -270,26 +297,27 @@ sa_check() { # [json [no-create]]
       if [ "$(sa_strip_nl "$wf_content")" = "$(sa_strip_nl "$expected")" ]; then
         wf_state=on_default wf_ok=true wf_detail="on $base"
       else
-        wf_state=outdated wf_ok=false wf_detail="older than the template on $base (run conveyor.sh suite-machine workflow add)"
+        check_pr=1 wf_state=outdated wf_ok=false wf_detail="older than the template on $base (run conveyor.sh suite-machine workflow add)"
       fi
     elif sa_is_404 "$wf_out"; then
+      check_pr=1 wf_state=missing wf_ok=false wf_detail="missing on $base (run conveyor.sh suite-machine workflow add)"
+    else
+      wf_state=error wf_ok=false wf_detail="could not check $SA_WF_PATH on $base: $(sa_err_line "$wf_out")"
+    fi
+    if [ "$check_pr" = 1 ]; then
       pr_ef=$(mktemp) || return 1
       pr=$(sa_open_pr "$slug" "$base" 2>"$pr_ef") || pr_rc=$?
       pr_err=$(sa_err_line "$(cat "$pr_ef")")
       rm -f "$pr_ef"
       if [ "$pr_rc" != 0 ]; then
-        wf_state=error wf_ok=false wf_detail="could not list open pull requests on $slug: ${pr_err:-unknown error}"
+        wf_state=error wf_ok=false wf_blob='' wf_detail="could not list open pull requests on $slug: ${pr_err:-unknown error}"
       elif [ -n "$pr" ]; then
         pr_n=$(jq -r '.number' <<<"$pr")
         pr_url=$(jq -r '.html_url // ""' <<<"$pr")
-        wf_state=in_pr wf_ok=false wf_pr=$pr_n
+        wf_state=in_pr wf_ok=false wf_blob='' wf_pr=$pr_n
         [ -z "$pr_url" ] || wf_url=$(jq -cn --arg u "$pr_url" '$u')
         wf_detail="in pull request #$pr_n${pr_url:+ ($pr_url)}"
-      else
-        wf_state=missing wf_ok=false wf_detail="missing on $base (run conveyor.sh suite-machine workflow add)"
       fi
-    else
-      wf_state=error wf_ok=false wf_detail="could not check $SA_WF_PATH on $base: $(sa_err_line "$wf_out")"
     fi
   fi
   n+=("$(jq -cn --argjson ok "$wf_ok" --arg d "$wf_detail" '{need: "Workflow file", ok: $ok, detail: $d}')")

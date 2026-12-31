@@ -891,24 +891,25 @@ class Projects:
         }
         return self.json_reply(200, resp, {'Cache-Control': 'no-store'})
 
-    def _projects_finish_job(self, host, target, job_id, kind, ruling_detail, verb, user):
+    def _projects_finish_job(self, host, target, job_id, kind, ruling_detail, verb, user, notice=''):
+        extra = {'notice': notice} if notice else {}
         if target is not None:
             try:
                 _pending.enqueue_pending(job_id, host)
             except (OSError, ValueError) as e:
                 return self.json_reply(
-                    500, {'error': f'job {job_id} {verb}; pending registration NOT saved: {e}', 'id': job_id},
+                    500, {'error': f'job {job_id} {verb}; pending registration NOT saved: {e}', 'id': job_id, **extra},
                     {'Cache-Control': 'no-store'},
                 )
         try:
             _control.log_ruling(f'Board project {kind}', ruling_detail, user)
         except OSError:
             return self.json_reply(
-                500, {'error': f'job {job_id} {verb}; ruling NOT logged', 'id': job_id},
+                500, {'error': f'job {job_id} {verb}; ruling NOT logged', 'id': job_id, **extra},
                 {'Cache-Control': 'no-store'},
             )
         print(f'dashboard: project {kind} {job_id} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        return self.json_reply(202, {'id': job_id, 'state': 'running'}, {'Cache-Control': 'no-store'})
+        return self.json_reply(202, {'id': job_id, 'state': 'running', **extra}, {'Cache-Control': 'no-store'})
 
     def _projects_post_start(self, data, user):
         info = self._projects_host()
@@ -955,7 +956,9 @@ class Projects:
         job_id = _update._last_err_line(obj['stdout'], '') or data['id']
         if not JOB_ID_RE.fullmatch(job_id):
             return self._projects_reply_err(502, f'{host} returned no valid project job id')
-        return self._projects_finish_job(host, target, job_id, 'retry', job_id, 'retried', user)
+        # What the CLI said of a retry it did start, such as that it used the saved login and not the token sent.
+        said = [ln.removeprefix('conveyor: ') for ln in obj['stderr'].splitlines() if ln.startswith('conveyor: ')]
+        return self._projects_finish_job(host, target, job_id, 'retry', job_id, 'retried', user, notice='\n'.join(said))
 
     def projects_get(self, path):
         """Handle GET /api/projects/options, logins and job?id=<id>."""

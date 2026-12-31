@@ -66,6 +66,12 @@
       const args = [card ? String(c.card) : String(c.issue)].concat(text ? [text] : []);
       const [running, done] = af()?.verbs(action, args) || ['Working', 'Done'];
       const fbKey = `needs:yes:${entry}:${k}`, focus = `needs-yes:${entry}:${k}`;
+      if (af()?.isRunning(fbKey)) return;
+      for (const other of Object.keys(acts)) {
+        if (other === k) continue;
+        const otherKey = `needs:yes:${entry}:${other}`;
+        if (!af()?.isRunning(otherKey)) af()?.clear(otherKey);
+      }
       busy = true; armed = null; draw(); setNote(note, '');
       const ctrl = af()?.start({ key: fbKey, focus, btn: buttons[k], repo: c.repo, page: 'Needs you', running, done, onShow: openNeeds });
       controlSaid(ctx, { action, args, repo: c.repo })

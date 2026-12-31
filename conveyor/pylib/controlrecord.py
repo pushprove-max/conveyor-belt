@@ -214,6 +214,12 @@ class ControlRecord(Shape):
     released: dict[str, str | Released] = ABSENT
     pushCheck: bool | None = ABSENT
     pushCi: bool | None = ABSENT
+    cardChecksWorkflow: str | None = ABSENT
+    cardChecksPaths: list[str] = ABSENT
+    cardChecksWait: float = ABSENT
+    cardChecksRepair: bool = ABSENT
+    deployChecksWorkflow: str | None = ABSENT
+    pushChecks: list[str] = ABSENT
     signin: str | None = ABSENT
     landAs: Literal["main", "pr"] | None = ABSENT
     prMerge: Literal["button", "release", "idle"] | None = ABSENT

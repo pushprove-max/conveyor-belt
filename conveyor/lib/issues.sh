@@ -223,6 +223,8 @@ shut() { # <closed issue numbers, a json array, or a card id: of a card of an is
     found=1
     # A self-heals batch card or docs sweep card shut before it lands gives its entries back to their list (healsfree(), lib/followups.sh).
     healsfree "$c" "$n" || echo "conveyor: card $c was shut, but the list entries it holds could not be given back to their list" >&2
+    # The GitHub check that a card whose process was gone left to its retry (cc_block_cleanup(), lib/cardchecks.sh) ends. Beside the lock: GitHub can be slow.
+    [ ! -s "$ST/kept/$c/$c.github" ] || ( cc_drop "$ST/kept/$c/$c.github" ) </dev/null >/dev/null 8>&- 9>&- &
     # A land-branch card of issue 0 is no main-red fix card: `retry <card id>` refuses it, so no retry is named.
     if [ "$b" = branch ]; then echo "conveyor: card $c was shut $([ "$o" = own ] && echo "$who" || echo "while it was blocked"); the card is closed, its kept work where it was, and its branch left as it is"
     elif [ "$o" = own ]; then echo "conveyor: card $c was shut $who; the card is closed, its kept work where it was, and \`retry $([ "$n" = 0 ] && echo "$c" || echo "$n")\` takes it again"

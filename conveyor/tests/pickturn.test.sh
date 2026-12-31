@@ -162,9 +162,9 @@ t_pickturnlateask() {
     || fail "full turn skipped the new now request: $(cat "$T/$CASE/run.out")"
 }
 
-# A full pick with an empty answer missed Start now. Only three such starts may run beyond the cap.
+# A full pick with an empty answer missed Start now. Only NOWMAX such starts (3 here) may run beyond the cap.
 t_pickturnlatecap() {
-  latepick 'building=1 running=1 mine[1]="cBusy 6"
+  latepick 'NOWMAX=3 building=1 running=1 mine[1]="cBusy 6"
     eval "saved_$(declare -f pickquery)"
     pickquery() {
       saved_pickquery "$@" || return 1

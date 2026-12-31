@@ -12,6 +12,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxwarm(), cxhooks()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # occlis() keeps model discovery diagnostics out of the refusal's first line.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/livehold.sh" # livehold(), LIVETHINKS
 
 # Bugs: a Codex builder model is run on Claude Code, or Codex is not given the card's prompt or the guard hook of the
 # code the card runs; its events leave the live record empty (no turns, action or usage, its running total unread) or
@@ -19,19 +20,24 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # land. t_codexlaunch checks the rest of what Codex is given.
 t_codexbuild() {
   cxsetup; export -f cxstart cxrollof
-  # One turn: a command starts and holds until the case has read the live record ($STUB/go).
+  # One turn: it holds as it begins (the FIFO $STUB/think), then a command starts and it holds again ($STUB/go), each
+  # until the case has read the live record.
+  mkfifo "$STUB/think"
   cat > "$STUB/cx-cmd" <<'EOF'
 ls -d "$PWD".code/*/conveyor > "$STUB/cx-code" 2> /dev/null
 cxstart th-1 1000 600 40
+[ ! -p "$STUB/think" ] || read -r -t "$LIVEHOLD" _ <> "$STUB/think"
 echo '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc '"'"'echo two >> a.txt'"'"'","status":"in_progress"}}'
 echo two >> a.txt
 echo '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"echo two >> a.txt","exit_code":0,"status":"completed"}}'
-for i in $(seq 1200); do [ -e "$STUB/go" ] && break; sleep 0.1; done # sleep: the session holds until the case has read its live record
+for i in $(seq $((LIVEHOLD * 10))); do [ -e "$STUB/go" ] && break; sleep 0.1; done # sleep: the session holds until the case has read its live record
 echo '{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"b.txt","kind":"add"}],"status":"completed"}}'
 echo '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"done"}}'
 echo '{"type":"turn.completed","usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":90,"reasoning_output_tokens":30}}'
 EOF
   loop run > "$STUB/log" 2>&1 & run=$! # loop: the live record is written while watch() follows the session, and the card's prompt, its line, landing and cleanup are the loop's
+  livehold "$STUB/think" "$LIVETHINKS" || { : > "$STUB/go"; wait $run; fail "the live record did not say thinking, with its time, after turn.started and before the first item: $(cat "$STUB/log")"; }
+  rm -f "$STUB/think"
   wait_until "jq -e '.turns == 1 and .usage != null' '$T/$CASE'/cards/*.live" || { : > "$STUB/go"; wait $run; fail "the live record never counted the first item and the running total: $(cat "$STUB/log")"; }
   live=$(jq -c '{step, model, turns, action, usage, last: (.last | type)}' "$T/$CASE"/cards/*.live)
   : > "$STUB/go"; wait $run || fail "run exited non-zero: $(cat "$STUB/log")"

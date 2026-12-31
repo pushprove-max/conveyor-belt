@@ -161,18 +161,26 @@
       + ' The Board shows its card when it starts.';
   }
   // The card's keys, its drag and phone move buttons act on the card as the last draw gave it (card.item): the Board
-  // keeps a card's node through a refresh (rows(), parts/board-rows.js). Inspector-only controls (Depends on…, Start now,
+  // keeps a card's node through a refresh (rows(), parts/board-rows.js). Inspector-only controls (Depends on…,
   // Edit/Pick for me, Show the change, Remove the label) live in parts/board-inspector.js.
   function moves(card, item, col) {
     const h = S.ctx.h, acts = h('div', 'board-moves');
     const t = `#${item.issue}`, now = () => (acts.closest('.bcard') || card).item || item;
     card.item = item;
     const { mine, ordered, heldWait } = movesOf(item, col);
-    if (mine) acts.append(button('Queue', 'btn-quiet', 'release', `Queue ${t}: release the hold`, () => release(now())));
-    if (col === 'queue' || heldWait) acts.append(button('Hold', 'btn-quiet', 'hold', `Hold ${t}`, () => hold(item)));
+    const fk = (a) => `bcard:${S.d.repo}:${col}:${item.issue}:${a}`;
+    const mk = (text, act, label, fn) => { const b = button(text, 'btn-quiet', act, label, fn); b.dataset.focus = fk(act); return b; };
+    if (mine) acts.append(mk('Queue', 'release', `Queue ${t}: release the hold`, () => release(now())));
+    if (col === 'queue' || heldWait) acts.append(mk('Hold', 'hold', `Hold ${t}`, () => hold(item)));
     if (ordered) {
-      acts.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
-        button('Move down', 'btn-quiet', 'down', `Move ${t} down`, () => shift(item, 1)));
+      acts.append(mk('Move up', 'up', `Move ${t} up`, () => shift(item, -1)),
+        mk('Move down', 'down', `Move ${t} down`, () => shift(item, 1)));
+    }
+    if (startable(item)) {
+      const sn = startNow(item);
+      sn.dataset.focus = fk('now');
+      sn.classList.add('btn-primary');
+      acts.append(sn);
     }
     card.append(acts);
     card.tabIndex = 0;
@@ -187,12 +195,23 @@
       if (!fn) return;
       e.preventDefault(); fn();
     });
+    // Non-draggable controls (buttons, inputs) dispatch dragstart with e.target set to the draggable card <li>,
+    // so track the press target on pointerdown/mousedown and clear it on pointer release or dragend.
+    const NO_DRAG = 'a, button, input, select, summary, .sel-box';
+    let noDrag = false;
+    const markPress = (e) => { noDrag = Boolean(e.target && e.target.closest && e.target.closest(NO_DRAG)); };
+    const clearPress = () => { noDrag = false; };
+    card.addEventListener('pointerdown', markPress);
+    card.addEventListener('mousedown', markPress);
+    card.addEventListener('pointerup', clearPress);
+    card.addEventListener('mouseup', clearPress);
     card.setAttribute('draggable', 'true');
     card.addEventListener('dragstart', (e) => {
+      if (noDrag || (e.target && e.target.closest && e.target.closest(NO_DRAG))) { e.preventDefault(); return; }
       S.dragging = { item: card.item || item, col }; card.classList.add('dragging');
       if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(item.issue)); }
     });
-    card.addEventListener('dragend', () => { S.dragging = null; card.classList.remove('dragging'); elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
+    card.addEventListener('dragend', () => { noDrag = false; S.dragging = null; card.classList.remove('dragging'); elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
   }
   // Effective dependsOn list for item: snapshot's open.issues dependsOn with any pending S.depSaid ops applied until
   // retire(read) clears them when a snapshot read at or after X-Answered-At arrives.
@@ -216,8 +235,9 @@
     deps.filter((n) => num(n) !== null).forEach((n) => {
       const one = h('span', 'board-dep');
       one.dataset.dep = String(n);
-      one.append(button(`× #${n}`, 'btn-quiet', 'dep-remove', `Remove #${n} from the issues ${t} depends on`, () => depend(item, 'remove', [n])),
-        h('span', 'board-dep-title', titles.get(n) || 'not open'));
+      const rm = button(`× #${n}`, 'btn-quiet', 'dep-remove', `Remove #${n} from the issues ${t} depends on`, () => depend(item, 'remove', [n]));
+      rm.dataset.focus = `dep-remove:${S.d.repo}:${item.issue}:${n}`;
+      one.append(rm, h('span', 'board-dep-title', titles.get(n) || 'not open'));
       box.append(one);
     });
     // Another repository's ("owner/repo#N"): named, with no ×: the host removes only a number of this project.
@@ -245,7 +265,7 @@
       if (!ns.length) { say(`Type the number of an open issue ${t} depends on.`); return; }
       if (ns.includes(item.issue)) { say(`${t} cannot depend on itself.`); return; }
       if (ns.length > DEPENDS_MAX) { say(`At most ${DEPENDS_MAX} issues at once.`); return; }
-      depend(item, 'add', ns);
+      depend(item, 'add', ns, undefined, { btn: addBtn, focus: `dep-add:${S.d.repo}:${item.issue}` });
     };
     // The card's own keys (arrows move it) are not the field's.
     f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); add(); } });
@@ -258,7 +278,9 @@
       f.setAttribute('list', dl.id);
       box.append(dl);
     }
-    box.append(f, button('Add', 'btn-quiet', 'dep-add', `Add these issues to the ones ${t} depends on`, add), S.ctx.depPicked(f, open, item.issue));
+    const addBtn = button('Add', 'btn-quiet', 'dep-add', `Add these issues to the ones ${t} depends on`, add);
+    addBtn.dataset.focus = `dep-add:${S.d.repo}:${item.issue}`;
+    box.append(f, addBtn, S.ctx.depPicked(f, open, item.issue));
     return box;
   }
   // The issue numbers typed in a Depends on… field, each once (Inspector, Select bar and Queue Forecast).
@@ -370,8 +392,14 @@
         armed ? `Confirm: remove ${what} from ${t} on GitHub and queue it` : `Remove ${what} from ${t} and queue it`, () => {
           if (!armed) { arm(`unlabel:${item.issue}`); return; }
           S.armed = false;
+          b.textContent = `Remove ${what} and queue it`;
+          b.className = 'btn btn-quiet';
+          b.setAttribute('aria-label', `Remove ${what} from ${t} and queue it`);
+          b.setAttribute('aria-pressed', 'false');
+          delete b.dataset.armed;
           send('unlabel', [String(item.issue)].concat(labels), () => { S.unlabeled.add(item.issue); });
         });
+      b.dataset.focus = `unlabel:${S.d.repo}:${item.issue}`;
       b.setAttribute('aria-pressed', String(armed));
       if (armed) b.dataset.armed = '';
       card.append(b);
@@ -587,7 +615,9 @@
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
     footLines(li, panel, c, acts, own, fold, focus);
-    keepTip(was, li.querySelector(':scope > .board-foot'));
+    const nowFoot = li.querySelector(':scope > .board-foot');
+    keepTip(was, nowFoot);
+    if (nowFoot) window.ACT_FEEDBACK?.sync?.(nowFoot);
   }
   // An item of the lines drawn before (was) whose tip is open (its aria-describedby: openTip, parts/app-tabs.js) takes
   // the place of its copy in the lines drawn now (box), when the two are drawn the same: the tip stays open, as tick()

@@ -121,7 +121,7 @@ stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args
   [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
   case $1 in
     views|fastfit|fences) "${@:4:n}" "${@:5+n}" ;;
-    claimstate) "${@:4:n}" "${@:5+n:1}" "${@:4+n:1}" "${@:6+n}" ;;
+    claimstate|testdeps) "${@:4:n}" "${@:5+n:1}" "${@:4+n:1}" "${@:6+n}" ;;
     *) "${@:4:n}" "${@:4+n}" ;;
   esac
 }
@@ -147,7 +147,7 @@ stdb() {
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
-    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard) t='' ;; *) t=cards ;; esac
+    case $2 in lines|issue|tail) t=${3:-} ;; failedtests|pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard|splitparts|landedrefs) t='' ;; *) t=cards ;; esac
     for t in $t; do
       [[ $t =~ ^(cards|retried|declined|samples|limit)$ ]] || { k=''; break; }
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'
@@ -725,7 +725,8 @@ spent() { # <card> <issue>
 # at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
 USDFLOOR=1
-# The start of each reason usdstop() gives, which tcfirst() (lib/partwait.sh) reads so it does not retry such a card.
+# The start of each reason usdstop() gives, which tcfirst() (lib/partwait.sh) reads so it does not retry such a card,
+# and repeatfile() (lib/repeats.sh) reads so it does not count it toward a repeat issue.
 USDSTOPAT='stopped at the dollar limit'
 # USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
 # not a number), down to the cent (1e-9: a float's error does not take a whole cent off), so never over what is left;

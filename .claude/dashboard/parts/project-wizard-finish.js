@@ -6,6 +6,9 @@
 (() => {
   'use strict';
 
+  let app = null;
+  window.DASH_APP.core((given) => { app = given; return {}; });
+
   function navLink(hEl, label, cls, act, dest, sub, project, ps) {
     const addr = window.CT_SHELL && typeof window.CT_SHELL.addressOf === 'function'
       ? window.CT_SHELL.addressOf
@@ -42,17 +45,17 @@
     const banner = hEl('div', 'tracker-banner tracker-banner-bad', msg);
     banner.setAttribute('role', 'alert');
     done.append(banner);
-    if (info.faults.length) {
+    // The Verify project step above already shows its reason, which can be the text of one of these faults.
+    const faults = info.faults.filter((f) => info.doctorReason !== `missing: ${f.issue}${f.fix ? `; fix: ${f.fix}` : ''}`);
+    if (faults.length) {
       const ul = hEl('ul', 'pw-section');
       ul.dataset.act = 'pw-doctor-faults';
-      info.faults.forEach((f) => {
+      faults.forEach((f) => {
         const li = hEl('li', 'board-from');
         fillText(li, f.fix ? `${f.issue} — Fix: ${f.fix}` : f.issue);
         ul.append(li);
       });
       done.append(ul);
-    } else if (info.doctorReason) {
-      done.append(fillText(hEl('p', 'board-from'), info.doctorReason));
     }
   }
 
@@ -90,16 +93,191 @@
     doctor: 'Verify project',
   };
 
+  // The refusals of _pa_check_machine() (conveyor/lib/projectreview.sh), which the steps check and setup run. Matched from
+  // their first word: a folder's name in another reason can hold the rest.
+  // A job that an older engine refused keeps that engine's text, which ends before the instructions in parentheses.
+  const COMPAT_REFUSAL_RE = /^the (?:machine's Conveyor|Board) .+: update Conveyor first(?: \(.+\))?$/;
+
+  function stepTone(state) {
+    return state === 'done' ? 'ok' : state === 'failed' ? 'bad' : state === 'running' ? 'info' : 'quiet';
+  }
+
+  function stepViewModel(s) {
+    const name = s && typeof s.name === 'string' ? s.name : '';
+    const state = s && typeof s.state === 'string' && s.state ? s.state : 'waiting';
+    const rawLine = s && typeof s.lastLine === 'string' ? s.lastLine : '';
+    const trimmedLine = rawLine.trim();
+    const reason = s && typeof s.reason === 'string' ? s.reason.trim() : '';
+    // projectadd.sh mirrors the failure reason into lastLine when lastLine is empty; show the refusal once.
+    const fullOutput = trimmedLine && trimmedLine === reason ? '' : rawLine;
+    const preview = fullOutput.replace(/\s*\r?\n\s*/g, ' ').trim();
+    const showUpdate = state === 'failed' && COMPAT_REFUSAL_RE.test(reason);
+    return {
+      name,
+      state,
+      tone: stepTone(state),
+      label: STEP_LABELS[name] || name,
+      reason,
+      fullOutput,
+      preview,
+      showUpdate,
+    };
+  }
+
+  function stepsViewModels(steps) {
+    return (Array.isArray(steps) ? steps : []).map(stepViewModel);
+  }
+
+  function setupTailKey(job, W, ps, machine) {
+    if (!job) return 'none';
+    if (ps.showFinishPage(job)) {
+      const canOpen = ps.canOpenFinishLinks(job, job.name, machine);
+      return `finish:${job.state}:${job.registered === false ? 0 : 1}:${job.registrationPending ? 1 : 0}:${job.registrationError || ''}:${canOpen ? 1 : 0}:${W.retrying ? 1 : 0}`;
+    }
+    if (job.state === 'failed') {
+      return `failed:${ps.credentialPending(job) ? 1 : 0}:${W.retrying ? 1 : 0}`;
+    }
+    return `state:${job.state || ''}`;
+  }
+
+  // The place in el's text that is `chars` characters from its start, or its end when the text is shorter.
+  function textPoint(el, chars) {
+    const walk = document.createTreeWalker(el, window.NodeFilter.SHOW_TEXT);
+    let last = null, left = chars;
+    while (walk.nextNode()) {
+      last = walk.currentNode;
+      if (left <= last.length) return [last, left];
+      left -= last.length;
+    }
+    return last ? [last, last.length] : [el, 0];
+  }
+
+  // Where a selection of the characters `from` to `to` of the text `was` is in the text `now`, as [start, end]. `to` is
+  // Infinity when the selection goes on after this text. A selected character at the start or the end that both texts
+  // share stays selected: "Set" of "6. Set up" is still "Set" in "Set up". In the part that changed, the selection
+  // keeps its place, or moves back when the new part is too short for it. It never gets longer, but for new text
+  // between two selected characters that stay.
+  function selectionAfter(was, now, from, to) {
+    const short = Math.min(was.length, now.length);
+    let head = 0, tail = 0;
+    while (head < short && was[head] === now[head]) head += 1;
+    while (tail < short - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+    const last = Math.min(to, was.length), partEnd = now.length - tail;
+    const end = to > was.length - tail ? last + now.length - was.length : Math.min(to, partEnd);
+    if (from < head) return [from, end];
+    return [Math.max(head, end - (last - from), from < partEnd ? from : 0), end];
+  }
+
+  // Runs draw(), which can write any text in root, and keeps the user's text selection. New text in an element drops
+  // the end of a selection that is in it, so each end that moved is put back at its place (selectionAfter) in the text
+  // of the innermost element around it that is still in the page.
+  function keepSelection(root, draw) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) { draw(); return; }
+    const ends = () => [[sel.anchorNode, sel.anchorOffset], [sel.focusNode, sel.focusOffset]];
+    const range = sel.getRangeAt(0);
+    const forward = range.startContainer === sel.anchorNode && range.startOffset === sel.anchorOffset;
+    // The count of characters in el before a place, or `outside` when the place is not in el.
+    const charsTo = (el, node, offset, outside) => {
+      if (!el.contains(node)) return outside;
+      const before = document.createRange();
+      before.setStart(el, 0);
+      before.setEnd(node, offset);
+      return before.toString().length;
+    };
+    const places = ends().map(([node, offset], i) => {
+      const around = [];
+      for (let el = node; el && root.contains(el); el = el.parentNode) {
+        if (el.nodeType !== 1) continue;
+        around.push({
+          el, was: el.textContent,
+          from: charsTo(el, range.startContainer, range.startOffset, 0),
+          to: charsTo(el, range.endContainer, range.endOffset, Infinity),
+        });
+      }
+      return { node, offset, around, side: (i === 0) === forward ? 0 : 1 };
+    });
+    draw();
+    const now = ends();
+    const moved = places.map(({ node, offset }, i) => now[i][0] !== node || now[i][1] !== offset);
+    if (!moved.includes(true)) return;
+    sel.setBaseAndExtent(...places.flatMap(({ node, offset, around, side }, i) => {
+      const kept = moved[i] && around.find(({ el }) => el.isConnected);
+      if (!kept) return [node, offset];
+      return textPoint(kept.el, selectionAfter(kept.was, kept.el.textContent, kept.from, kept.to)[side]);
+    }));
+  }
+
   function create(d) {
     const { ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, machineData, W } = d;
-    function jobStepItem(s) {
-      const li = hEl('li', `pw-job-step pw-job-${s.state || 'waiting'}`);
-      const tone = s.state === 'done' ? 'ok' : s.state === 'failed' ? 'bad' : s.state === 'running' ? 'info' : 'quiet';
-      li.append(chipEl(s.state || 'waiting', tone), ' ', hEl('strong', null, STEP_LABELS[s.name] || s.name));
-      if (s.lastLine) li.append(hEl('div', 'tracker-hint ct-mono', s.lastLine));
-      if (s.reason) li.append(hEl('div', 'tracker-banner tracker-banner-bad', s.reason));
+
+    // text: what a command or the server said, so a "[likely]" in it (a folder's name) stays as it is.
+    function setFilled(el, text) {
+      if (el.dataset.raw === text) return;
+      el.dataset.raw = text;
+      el.replaceChildren();
+      app.fill(el, text, null, new Set(), 'notes', false, undefined, true);
+    }
+
+    function setReason(el, reason) {
+      setFilled(el, reason || '');
+      app.setHidden(el, !reason);
+    }
+
+    function setOut(btn, vm) {
+      const empty = !vm.preview;
+      setFilled(btn, vm.preview);
+      app.tip(btn, empty ? '' : [vm.fullOutput], true);
+      if (btn.disabled !== empty) btn.disabled = empty;
+      // The tip's title is the whole output as plain text, with no backticks.
+      app.setAttr(btn, 'aria-label', empty ? `${vm.label}: no output` : `${vm.label} output: ${btn.title}`);
+    }
+
+    function setCompatAct(actEl, showUpdate) {
+      const cur = actEl.querySelector('[data-act="pw-update-conveyor"]');
+      if (showUpdate && !cur) {
+        const ub = mkBtn('Update Conveyor', 'btn-primary btn-sm', 'pw-update-conveyor', 'Open the Conveyor Update dialog', () => {
+          window.DASH_APP?.update?.openModal?.('overview', ub);
+        });
+        actEl.append(ub);
+      } else if (!showUpdate && cur) {
+        cur.remove();
+      }
+      app.setHidden(actEl, !showUpdate);
+    }
+
+    function jobStepItem(vm) {
+      const li = hEl('li', `pw-job-step pw-job-${vm.state}`);
+      li.dataset.step = vm.name;
+      li.dataset.state = vm.state;
+      const head = hEl('div', 'pw-job-head');
+      head.append(chipEl(vm.state, vm.tone), hEl('strong', 'pw-job-name', vm.label));
+      const outBtn = hEl('button', 'pw-job-out');
+      outBtn.type = 'button';
+      const reasonEl = hEl('div', 'tracker-banner tracker-banner-bad pw-job-reason');
+      reasonEl.setAttribute('role', 'alert');
+      const actEl = hEl('div', 'pw-job-act');
+      li.append(head, outBtn, reasonEl, actEl);
+      setOut(outBtn, vm);
+      setReason(reasonEl, vm.reason);
+      setCompatAct(actEl, vm.showUpdate);
       return li;
     }
+
+    function patchStepItem(li, vm) {
+      const nextCls = `pw-job-step pw-job-${vm.state}`;
+      if (li.className !== nextCls) li.className = nextCls;
+      if (li.dataset.state !== vm.state) {
+        li.dataset.state = vm.state;
+        const chip = li.querySelector('.pw-job-head > .chip'), next = chipEl(vm.state, vm.tone);
+        chip.className = next.className;
+        chip.replaceChildren(...next.childNodes);
+      }
+      setOut(li.querySelector('.pw-job-out'), vm);
+      setReason(li.querySelector('.pw-job-reason'), vm.reason);
+      setCompatAct(li.querySelector('.pw-job-act'), vm.showUpdate);
+    }
+
     function renderFinish(job) {
       const info = ps.finishSummary(job, trackerForm());
       const canOpen = ps.canOpenFinishLinks(job, info.name, machineData());
@@ -145,29 +323,97 @@
       done.append(next);
       return done;
     }
-    function bodySetup() {
-      const job = W.job, out = [hEl('h3', 'board-head', job && job.state === 'done' ? 'Project added' : 'Set up')];
-      if (W.jobError) { const er = hEl('div', 'tracker-banner tracker-banner-bad', W.jobError); er.setAttribute('role', 'alert'); out.push(er); }
-      if (!job) { out.push(hEl('p', 'tracker-hint', `Loading job ${W.jobId || ''}…`)); return out; }
-      out.push(hEl('p', 'board-from', `Job ${job.id}: ${job.state}`));
-      const steps = Array.isArray(job.steps) ? job.steps : [];
-      if (steps.length) { const ol = hEl('ol', 'pw-job-steps'); steps.forEach((s) => ol.append(jobStepItem(s))); out.push(ol); }
-      if (ps.showFinishPage(job)) {
-        out.push(renderFinish(job));
-      } else if (job.state === 'failed') {
-        const credStep = steps.find((s) => s.name === 'credential');
-        if (credStep && credStep.state !== 'done') {
-          out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
-        }
-        const rb = mkBtn('Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', () => runRetry(rb), W.retrying);
-        rb.dataset.focus = 'pw:retry';
-        window.ACT_FEEDBACK?.apply?.(rb, 'pw:retry');
-        out.push(rb);
+
+    function buildTailNodes(job) {
+      if (!job) return [];
+      if (ps.showFinishPage(job)) return [renderFinish(job)];
+      if (job.state !== 'failed') return [];
+      const out = [];
+      if (ps.credentialPending(job)) {
+        out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
       }
+      const rb = mkBtn('Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', () => runRetry(rb), W.retrying);
+      rb.dataset.focus = 'pw:retry';
+      window.ACT_FEEDBACK?.apply?.(rb, 'pw:retry');
+      out.push(rb);
       return out;
     }
-    return { renderFinish, bodySetup };
+
+    function patchStepsList(ol, steps) {
+      const vms = stepsViewModels(steps);
+      const existing = Array.from(ol.children).filter((el) => el.dataset && el.dataset.step);
+      const sameNames = existing.length === vms.length && existing.every((el, i) => el.dataset.step === vms[i].name);
+      if (sameNames) {
+        vms.forEach((vm, i) => patchStepItem(existing[i], vm));
+      } else {
+        ol.replaceChildren(...vms.map(jobStepItem));
+      }
+      app.setHidden(ol, vms.length === 0);
+    }
+
+    function patchSetup(rootEl) {
+      const job = W.job;
+      if (!rootEl || !job) return false;
+      const root = rootEl.querySelector('[data-pw="setup-root"]');
+      if (!root) return false;
+      const titleEl = root.querySelector('[data-pw="setup-title"]');
+      const errEl = root.querySelector('[data-pw="setup-err"]');
+      const noteEl = root.querySelector('[data-pw="setup-note"]');
+      const metaEl = root.querySelector('[data-pw="setup-meta"]');
+      const ol = root.querySelector('ol.pw-job-steps');
+      const tailEl = root.querySelector('[data-pw="setup-tail"]');
+      if (!titleEl || !errEl || !noteEl || !metaEl || !ol || !tailEl) return false;
+      keepSelection(root, () => {
+        app.setText(titleEl, job.state === 'done' ? 'Project added' : 'Set up');
+        setReason(errEl, W.jobError || '');
+        setReason(noteEl, W.jobNotice || '');
+        app.setText(metaEl, `Job ${job.id}: ${job.state}`);
+        patchStepsList(ol, job.steps);
+        const nextTail = setupTailKey(job, W, ps, machineData());
+        if (tailEl.dataset.key !== nextTail) {
+          tailEl.dataset.key = nextTail;
+          tailEl.replaceChildren(...buildTailNodes(job));
+          window.ACT_FEEDBACK?.sync?.(tailEl);
+        }
+      });
+      return true;
+    }
+
+    function bodySetup() {
+      const job = W.job;
+      const root = hEl('div', 'pw-section');
+      root.dataset.pw = 'setup-root';
+      const titleEl = hEl('h3', 'board-head', job && job.state === 'done' ? 'Project added' : 'Set up');
+      titleEl.dataset.pw = 'setup-title';
+      const errEl = hEl('div', 'tracker-banner tracker-banner-bad');
+      errEl.dataset.pw = 'setup-err';
+      errEl.setAttribute('role', 'alert');
+      setReason(errEl, W.jobError || '');
+      // What the CLI said about a retry that it did start.
+      const noteEl = hEl('div', 'tracker-banner tracker-banner-warn');
+      noteEl.dataset.pw = 'setup-note';
+      noteEl.setAttribute('role', 'status');
+      setReason(noteEl, W.jobNotice || '');
+      root.append(titleEl, errEl, noteEl);
+      if (!job) {
+        root.append(hEl('p', 'tracker-hint', `Loading job ${W.jobId || ''}…`));
+        return [root];
+      }
+      const metaEl = hEl('p', 'board-from', `Job ${job.id}: ${job.state}`);
+      metaEl.dataset.pw = 'setup-meta';
+      const ol = hEl('ol', 'pw-job-steps');
+      const vms = stepsViewModels(job.steps);
+      vms.forEach((vm) => ol.append(jobStepItem(vm)));
+      ol.hidden = vms.length === 0;
+      const tailEl = hEl('div', 'pw-section');
+      tailEl.dataset.pw = 'setup-tail';
+      tailEl.dataset.key = setupTailKey(job, W, ps, machineData());
+      tailEl.append(...buildTailNodes(job));
+      root.append(metaEl, ol, tailEl);
+      return [root];
+    }
+    return { renderFinish, bodySetup, patchSetup, keepSelection };
   }
 
-  window.DASH_APP.part('project-wizard-finish', () => ({ create }));
+  window.DASH_APP.part('project-wizard-finish', () => ({ create, stepTone, stepViewModel }));
 })();

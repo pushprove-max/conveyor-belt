@@ -574,3 +574,27 @@ t_controlclaude56() {
     ctl_row 0 ".cards[\"5\"].judge.model" "\"claude-opus-5-6\"" -- card 5 judge claude-opus-5-6 medium' \
     || fail "repo project.json refused or stored wrong Claude 5.6 seat: $(cat "$c" 2>&1)"
 }
+# Bug it catches: fresh reading() calls ran loadfactor(), flock, and discarded lastread() stdb queries on cardopen();
+# or fast path skipped stale refreshes, reading fresh inside LIMIT_TTL, or stdout for reading / reading "" ask.
+t_readingfast() {
+  controlsetup "[$(issue 5 2026-01-01 P2)]"; tune '.tunables.limitTtl = 60'
+  export CONVEYOR_LIMIT_CMD='echo fetch >> "$STUB/fetches"; echo "{\"seven_day\":{\"utilization\":55}}"'
+  jq -cn '{time: (now | todate), pct: 42}' > "$ST/limit.jsonl"
+  fx_in 'eval "$(declare -f stdb | sed "1s/^stdb /realstdb /")"
+    loadfactor() { echo loadfactor >> "$STUB/calls"; echo 1; }
+    flock() { echo flock >> "$STUB/calls"; command flock "$@"; }
+    stdb() { [ "$1 $2" = "ask limit" ] && echo stdb_ask >> "$STUB/calls"; realstdb "$@"; }
+    echo "$EPOCHSECONDS" > "$LIMIT.asked"
+    out=$(reading "" refresh) || exit 1
+    [ -z "$out" ] && [ ! -s "$STUB/calls" ] && [ ! -s "$STUB/fetches" ] || { echo "fresh refresh: [$out] $(cat "$STUB/calls" "$STUB/fetches" 2>&1)"; exit 2; }
+    [ "$(reading | jq -r .pct)" = 42 ] && [ "$(reading "" ask | jq -r .pct)" = 42 ] || exit 3
+    ! grep -qE "^(loadfactor|flock)$" "$STUB/calls" && [ ! -s "$STUB/fetches" ] || { echo "fresh read called: $(cat "$STUB/calls")"; exit 4; }
+    [ "$(reading fresh | jq -r .pct)" = 55 ] && [ "$(wc -l < "$STUB/fetches")" = 1 ] && grep -qx flock "$STUB/calls" || { echo "reading fresh failed"; exit 5; }
+    : > "$STUB/calls"; : > "$STUB/fetches"; echo $((EPOCHSECONDS - 61)) > "$LIMIT.asked"
+    reading "" refresh || exit 6
+    [ "$(wc -l < "$STUB/fetches")" = 1 ] && grep -qx flock "$STUB/calls" && ! grep -qx stdb_ask "$STUB/calls" || { echo "stale refresh: $(cat "$STUB/calls" "$STUB/fetches" 2>&1)"; exit 7; }
+    echo ok'
+  [ "$RC" = 0 ] && grep -qxF ok "$T/$CASE/run.out" || fail "reading fast path failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_cardbrief 'reading() { printf "<%s><%s>\n" "${1-}" "${2-}" >> "$STUB/rcalls"; }; cardopen >/dev/null 2>&1 || :'
+  grep -qxF '<><refresh>' "$STUB/rcalls" 2>/dev/null || fail "cardopen did not call reading \"\" refresh: $(cat "$STUB/rcalls" 2>&1)"
+}

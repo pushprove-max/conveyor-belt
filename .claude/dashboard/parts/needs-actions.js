@@ -59,5 +59,63 @@ const FIXES = [
     return [['retry', 'Retry the fix', 'r', [c.fix.card]], ['retry-fresh', 'Start the fix over', 'f', [c.fix.card]],
       ['ask-push', 'Ask the Foreman', 'a', [c.fix.card]]];
   }
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, sentPush, pushOwner, pushActions, pushFailures };
+  function poolAlertRow(alert, ctx, isAdmin) {
+    const h = ctx.h;
+    const box = h('div', 'banner-bad needs-pool-alert');
+    box.dataset.poolAlert = alert.cli;
+    box.setAttribute('role', 'alert');
+    const title = h('div', 'needs-pool-alert-head');
+    title.append(h('strong', null, `${alert.cliName} pool has no usable account on ${alert.hostLabel}: `), h('span', null, `${alert.summary}.`));
+    if (alert.earliestRecovery) {
+      title.append(' ', h('span', 'needs-pool-recovery', `Earliest recovery: ${alert.earliestRecovery}.`));
+    }
+    if (alert.runningClis.length) {
+      title.append(' ', h('span', null, `${alert.runningClis.join(', ')} cards continue running.`));
+    }
+    box.append(title);
+    const acts = h('div', 'needs-pool-acts');
+    if (isAdmin && window.CT_CLI_SIGNIN?.open) {
+      const openFromNeeds = (intent, account, from) => {
+        const healthClis = window.DASH_APP.use?.('health-clis', {});
+        const healthData = window.DASH_APP.partData?.('health');
+        window.CT_CLI_SIGNIN.open({
+          cli: alert.cli,
+          intent,
+          account,
+          hostName: alert.hostLabel,
+          existingNames: healthClis.existingNames ? healthClis.existingNames(healthData) : {},
+          from,
+          onSuccess: () => {
+            healthClis.clearAcctCache?.();
+            window.DASH_APP.refresh?.();
+          },
+        });
+      };
+      const signBtn = h('button', 'btn btn-primary', alert.canAddBackup ? `Sign in to ${alert.cliName} (${alert.signInAccount})` : `Sign in to ${alert.cliName}`);
+      signBtn.type = 'button';
+      signBtn.dataset.act = `needs-signin-${alert.cli}`;
+      signBtn.addEventListener('click', () => openFromNeeds('reauth', alert.signInAccount, signBtn));
+      acts.append(signBtn);
+      if (alert.canAddBackup) {
+        const addBtn = h('button', 'btn', `+ Add backup ${alert.cliName} account`);
+        addBtn.type = 'button';
+        addBtn.dataset.act = `needs-add-backup-${alert.cli}`;
+        addBtn.addEventListener('click', () => openFromNeeds('add', null, addBtn));
+        acts.append(addBtn);
+      }
+    }
+    const link = h('a', 'btn btn-quiet', 'View all CLI accounts');
+    link.href = 'index.html?tab=overview&view=health';
+    link.dataset.act = `needs-view-accounts-${alert.cli}`;
+    link.addEventListener('click', (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (typeof ctx.goTo === 'function') ctx.goTo('health', { view: 'health' });
+      else if (typeof ctx.setTab === 'function') ctx.setTab('overview', true, { view: 'health' });
+    });
+    acts.append(link);
+    box.append(acts);
+    return box;
+  }
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow };
 })();

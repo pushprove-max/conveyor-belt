@@ -870,3 +870,191 @@ test('Batch sheet: closing or changing kept entries after judgeList ends in lost
   assert.equal(q2().dataset.afPhase, undefined, 'button drops stale lost phase after kept change');
   assert.equal(w2.document.querySelector('.sh-sheet .af-sum'), null, 'summary drops stale lost message after kept change');
 });
+
+// Bug it catches (F1): replacing Self-heals tool buttons in toolsBar left the old button's .af-sum and .af-why
+// siblings orphaned beside Stop check, Choose ... first, or another project's button.
+test('Self-heals check Start .af-sum is removed when replaced by Stop check and does not linger after okTimer', async () => {
+  const w = v2({ query: '?tab=selfheals&view=tools' }), d = full(T0);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [ENTRY('bug1', 'bug')], docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  await settle();
+  w.replies = { control: { ok: true, status: 200, text: () => Promise.resolve('started') } };
+  const btn = () => w.document.querySelector('.sh-check-btn');
+  const head = () => btn().closest('.sh-chk-head');
+  btn().click(); btn().click();
+  await settle(); await settle();
+  assert.equal(head().querySelector('.af-sum[data-for-focus="heals-check"]')?.textContent, 'started');
+  const running = full(T0 + 1000);
+  running.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [ENTRY('bug1', 'bug')], docs: { areas: [], entries: [] }, dropped: [],
+    check: { id: 'chk1', state: 'running', started: new Date(T0).toISOString(), counts: {} } }];
+  next(w, running);
+  await settle();
+  assert.equal(btn().dataset.focus, 'heals-check-stop');
+  assert.equal(head().querySelector('.af-sum'), null, 'old Start .af-sum removed when Stop check replaces button');
+  assert.equal(head().querySelector('.af-why'), null, 'no stale .af-why beside Stop check');
+  advance(w, 3000);
+  await settle();
+  assert.equal(head().querySelector('.af-sum'), null, 'no orphaned .af-sum remains after okTimer fires');
+});
+
+// Bug it catches (F1, E1, E2): refusing Run check now, Run comment fix, or Audit patterns (409) and switching Show to All
+// projects or another project left the previous project's .af-why refusal span orphaned or repainted sample's refusal
+// and Try again button onto the other project's buttons via multiRepo: true + sync().
+test('Self-heals tool button refusals clear when switching to All projects or another project and restore on return', async () => {
+  const mk = (now) => {
+    const d = full(now);
+    d.panels.machine.data.repos = ['sample', 'other'];
+    const list = (repo) => ({ repo, repoUrl: `https://github.com/example/${repo}`, sorted: null, days: 30, areas: [],
+      entries: [{ ...ENTRY('bug1', 'bug'), repo }], docs: { areas: [], entries: [] }, dropped: [],
+      fixable: { ids: ['bug1'], estimate: 0.05 } });
+    d.panels.declined.data.heals = [list('sample'), list('other')];
+    return d;
+  };
+  const w = v2({ query: '?tab=selfheals&view=tools&project=sample' });
+  deliver(w, mk(T0));
+  await settle();
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('sample refused') } };
+  for (const sel of ['.sh-check-btn', '.sh-fixrun-btn', '.sh-audit']) {
+    const b = () => w.document.querySelector(sel);
+    b().click(); b().click();
+    await settle(); await settle();
+    assert.match(b().closest('.sh-chk-head').querySelector('.af-why')?.textContent || '', /sample refused/, `${sel} shows refusal on sample`);
+  }
+  w.CT_OVERLAYS.setProject('');
+  await settle();
+  for (const sel of ['.sh-check-btn', '.sh-fixrun-btn', '.sh-audit']) {
+    const b = w.document.querySelector(sel);
+    assert.match(b.textContent, /^Choose /, `${sel} switches to Choose ... first on All projects`);
+    assert.equal(b.closest('.sh-chk-head').querySelector('.af-why'), null, `${sel} clears sample .af-why on All projects`);
+  }
+  w.CT_OVERLAYS.setProject('other');
+  await settle();
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'other', 'switched Show to other project');
+  for (const sel of ['.sh-check-btn', '.sh-fixrun-btn', '.sh-audit']) {
+    const b = w.document.querySelector(sel);
+    assert.equal(b.disabled, false, `${sel} is enabled on other project`);
+    assert.ok(b.dataset.focus, `${sel} keeps its data-focus on other project`);
+    assert.equal(b.closest('.sh-chk-head').querySelector('.af-why'), null, `${sel} has no sample .af-why on other project`);
+    assert.equal(b.dataset.afRetry, undefined, `${sel} does not carry sample Try again on other project`);
+    assert.notEqual(b.textContent, 'Try again', `${sel} shows its own label on other project`);
+  }
+  w.CT_OVERLAYS.setProject('sample');
+  await settle();
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample', 'switched Show back to sample project');
+  for (const sel of ['.sh-check-btn', '.sh-fixrun-btn', '.sh-audit']) {
+    const b = w.document.querySelector(sel);
+    assert.match(b.closest('.sh-chk-head').querySelector('.af-why')?.textContent || '', /sample refused/, `${sel} restores sample refusal on return`);
+  }
+});
+
+// Bug it catches (F1): removing heals-fix-land when savedCount drops to 0 left its .af-why refusal orphaned in toolsBar.
+test('Self-heals Land the saved work removes its .af-why sibling when cleared', async () => {
+  const mk = (kept) => {
+    const d = full(T0);
+    d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      entries: [ENTRY('bug1', 'bug')], docs: { areas: [], entries: [] }, dropped: [],
+      fixable: { ids: ['bug1'], estimate: 0.05 },
+      fix: { id: 'fix1', state: 'stopped', started: new Date(T0).toISOString(), counts: {},
+        landing: [{ step: 'judge', landed: false, kept }], entries: [{ id: 'bug1', file: 'src/bug1.js', result: 'open', step: 'judge' }] } }];
+    return d;
+  };
+  const w = v2({ query: '?tab=selfheals&view=tools' });
+  deliver(w, mk(true));
+  await settle();
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('cannot land yet') } };
+  const land = () => w.document.querySelector('[data-act="heals-fix-land"]');
+  const head = () => w.document.querySelector('.sh-fixrun-btn').closest('.sh-chk-head');
+  land().click(); land().click();
+  await settle(); await settle();
+  assert.match(head().querySelector('.af-why[data-for-focus="heals-fix-land"]')?.textContent || '', /cannot land yet/);
+  next(w, mk(false));
+  await settle();
+  assert.equal(land(), null, 'land button removed when savedCount drops to 0');
+  assert.equal(head().querySelector('.af-why[data-for-focus="heals-fix-land"]'), null, 'orphaned .af-why removed with land button');
+});
+
+// Bug it catches (F2): leave() and sheetEl() only cleared phase 'bad', so a 504 + failed refresh (unknown()) left
+// phase 'lost' active, spawning a non-expiring warning toast on Cancel and stale 0 of 3 filed / .af-sum / Waiting
+// chips when reopening or changing kept entries.
+test('Batch sheet: Cancel after unknown() clears lost state without warning toast and reopens clean', async () => {
+  const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN, { end: (c, page) => {
+    const kept = page.partBody;
+    page.partBody = () => ({ ...kept(), refreshError: 'sample offline' });
+    c.yes({ ok: false, status: 504, text: () => Promise.resolve('devbox did not finish in time; the change may or may not have been made') });
+  } });
+  const qBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  assert.equal(qBtn().textContent, '0 of 3 filed');
+  assert.match(w.document.querySelector('.sh-sheet .af-sum')?.textContent || '', /not known whether the entries were filed/);
+  assert.ok(w.document.querySelector('.sh-sheet-row .af-state'), 'Waiting chips shown while lost');
+  w.document.querySelector('.sh-sheet [data-act="sheet-cancel"]').click();
+  await settle(); await settle();
+  assert.equal(w.document.querySelector('#toast-stack .toast.warn'), null, 'Cancel after unknown() does not spawn a permanent warning toast');
+  w.document.querySelector('.sh-area[data-area="area:board"] [data-act="heals-batch"]').click();
+  await settle();
+  assert.notEqual(qBtn().textContent, '0 of 3 filed', 'reopened sheet button is not stuck on 0 of 3 filed');
+  assert.equal(w.document.querySelector('.sh-sheet .af-sum'), null, 'reopened sheet has no stale .af-sum');
+  assert.equal(w.document.querySelector('.sh-sheet-row .af-state'), null, 'reopened sheet has no stale Waiting chips');
+});
+
+// Bug it catches (F2): unchecking an entry in an open batch sheet after unknown() left stale 0 of 3 filed, .af-sum,
+// and Waiting row chips because sheetEl() only checked st.phase === 'bad'.
+test('Batch sheet: unchecking an entry after unknown() clears stale lost state', async () => {
+  const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN, { end: (c, page) => {
+    const kept = page.partBody;
+    page.partBody = () => ({ ...kept(), refreshError: 'sample offline' });
+    c.yes({ ok: false, status: 504, text: () => Promise.resolve('devbox did not finish in time; the change may or may not have been made') });
+  } });
+  const qBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  assert.equal(qBtn().textContent, '0 of 3 filed');
+  const box = w.document.querySelector('.sh-sheet-row[data-key="sample:bug1"] .sh-check');
+  box.checked = false;
+  box.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.notEqual(qBtn().textContent, '0 of 3 filed', 'changing kept selection clears stale lost button label');
+  assert.equal(w.document.querySelector('.sh-sheet .af-sum'), null, 'changing kept selection clears stale .af-sum');
+  assert.equal(w.document.querySelector('.sh-sheet-row .af-state'), null, 'changing kept selection clears stale Waiting chips');
+});
+
+// Bug it catches (h41f9000e4323): leave(true) kept both sheet feedback keys after File and queue succeeded (or
+// judgeList confirmed), so a prior File held failure leaked and spawned a stale .toast.bad after closing.
+test('Batch sheet: succeeding on File and queue clears prior File held error without spawning a stale error toast', async () => {
+  const w = show(v2({ query: '?tab=selfheals' }));
+  await settle();
+  w.document.querySelector('.sh-area[data-area="area:board"] [data-act="heals-batch"]').click();
+  await settle();
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('held refused') } };
+  const heldBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-held"]');
+  const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  heldBtn().click(); heldBtn().click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held')?.phase, 'bad');
+  w.replies = { control: { ok: true, status: 200, text: () => Promise.resolve('queued 3') } };
+  queueBtn().click(); queueBtn().click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held'), null, 'prior File held error cleared on close');
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no stale error toast after File and queue succeeded');
+});
+
+// Bug it catches (h41f9000e4323): judgeList confirmation path at line 589 also called leave(true), leaking a prior
+// File held failure after an unanswered File and queue was confirmed filed.
+test('Batch sheet: judgeList confirming File and queue clears prior File held error without spawning a stale error toast', async () => {
+  const w = show(v2({ query: '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' }));
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('2') }) };
+  await settle(); await settle(); await settle();
+  const heldBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-held"]');
+  const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  w.replies.control = Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('held refused') });
+  heldBtn().click(); heldBtn().click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held')?.phase, 'bad');
+  listAgain(w, [], { bug1: 101, bug2: 101, cln: 101 }, SEEN, false);
+  const base = w.fetch;
+  w.fetch = (url, opt) => base(url, opt).then((r) => (/^part\?/.test(url) ? { ...r, headers: { get: (n) => (n === 'X-Answered-At' ? String(SEEN) : null) } } : r));
+  w.replies.control = Promise.reject(new Error('network error'));
+  queueBtn().click(); queueBtn().click();
+  await settle(); await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held'), null, 'prior File held error cleared after judgeList confirms');
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no stale error toast after judgeList confirms');
+});

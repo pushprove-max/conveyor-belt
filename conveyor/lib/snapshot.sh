@@ -208,9 +208,10 @@
 # packPick: the models the rule Pick settings may give each seat, shown and set in the Rules tab's Pick settings row
 #   (`conveyor.sh pick models`): {lists: the pack's pick ({<seat>: {<model>: {min, max}}}; {} when it sets none),
 #   efforts: the efforts each program takes (EFFORTS, lib/paths.sh), the words of each model's effort menus}.
-# packSplit: the four limits of the rule Split large issues in force (split.doneWhen, split.files, split.areas and
-#   split.chars, read by splitcheck(), lib/slices.sh), shown and set in the Rules tab (`conveyor.sh split-limits`):
-#   {doneWhen, files, areas, chars}, each {n, from: pack when the pack sets it, default when the schema's default
+# packSplit: the five limits of the rule Split large issues in force (split.doneWhen, split.files, split.areas and
+#   split.chars, read by splitcheck(), and split.partFiles, the files the Judge is told to keep each slice to, both
+#   lib/slices.sh), shown and set in the Rules tab (`conveyor.sh split-limits`):
+#   {doneWhen, files, areas, chars, partFiles}, each {n, from: pack when the pack sets it, default when the schema's default
 #   counts, default: the schema's default, which Use default sets}; null when the pack cannot be read.
 # packReviews: the pack's review.maxReviews, review.minReviews and review.minorStop, each the schema's default when
 #   left out, as {max, min, minorStop}: the review rules in force while the control record's rules.reviewsmax,
@@ -325,8 +326,8 @@
 #   no issue to close when true), off (flakyoff() keeps it off card test steps: with an issue filed, while that issue is
 #   open or the open issues are not listed; with none, or with it closed, when it is a case and one entry is not a
 #   card's that passed on main, and with it closed that entry is newer than the closedAt its filed item keeps,
-#   flakyclosed(), lib/flaky.sh, read again as Put back closes it, flakyreclosed(), and as each card test step reads
-#   it, flakyoff(), and by the GitHub step, flakyreopened(), which takes it off when it sees the issue open again and
+#   flakyclosed(), lib/flaky.sh, read again as Put back closes it, flakyreclosed(), and as a card test step that selects
+#   its file reads it, flakyoff(), and by the GitHub step, flakyreopened(), which takes it off when it sees the issue open again and
 #   reads again a closing older than an entry: a case kept off again after Put back).
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older

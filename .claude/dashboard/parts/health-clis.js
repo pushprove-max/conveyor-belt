@@ -3,6 +3,299 @@
   'use strict';
   const rules = window.HEALTH_CLIS;
   let current, pendingCheck, checkedBadge;
+  const acctState = { inv: null, error: null, conflict: null, busyKey: null, loading: false, fetchedFor: null, pendingHost: null };
+  // Same visibility predicate as parts/health-perf.js (shown).
+  const panelShown = (el) => Boolean(el && el.isConnected && !el.closest('[hidden], [data-collapsed="true"], [data-ct-off]'));
+  function clearAcctCache() {
+    acctState.fetchedFor = null;
+    acctState.loading = false;
+  }
+  function existingNamesFrom(inv, d, snap = window.DASH_APP.use('health-snap', {})) {
+    const out = { claude: [], codex: [] };
+    for (const cli of ['claude', 'codex']) {
+      const set = new Set();
+      for (const e of Array.isArray(inv?.[cli]) ? inv[cli] : []) if (e?.name) set.add(e.name);
+      for (const r of Array.isArray(d?.records) ? d.records : []) {
+        for (const a of Array.isArray(r?.guard?.accounts) ? r.guard.accounts : []) {
+          if ((a?.cli === 'codex' ? 'codex' : 'claude') === cli && a?.account) set.add(snap.normalizeAcctName(cli, a.account));
+        }
+      }
+      if (cli === 'claude') {
+        for (const a of Array.isArray(d?.accounts?.list) ? d.accounts.list : []) if (a?.name) set.add(a.name);
+      }
+      out[cli] = [...set];
+    }
+    return out;
+  }
+  const existingNames = (d) => existingNamesFrom(acctState.inv, d, window.DASH_APP.use('health-snap', {}));
+  async function postAcctJson(url, body) {
+    const res = await window.fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let data;
+    const ct = res.headers?.get?.('content-type') || '';
+    if (/json/i.test(ct)) {
+      try { data = await res.json(); } catch { data = null; }
+    } else {
+      const t = await res.text().catch(() => '');
+      try { data = t ? JSON.parse(t) : null; } catch { data = t ? { message: t.trim() } : null; }
+    }
+    return { ok: res.ok, status: res.status, data };
+  }
+  async function loadAcctInventory(ctx, hostKey, force = false) {
+    if (!window.DASH_APP.update?.isAdmin?.()) return;
+    if (acctState.loading) return;
+    if (!force && acctState.fetchedFor === hostKey) return;
+    acctState.loading = true;
+    acctState.error = null;
+    try {
+      const res = await postAcctJson('/api/accounts/list', {});
+      acctState.fetchedFor = hostKey;
+      if (res.ok && res.data?.ok && res.data.accounts) {
+        acctState.inv = res.data.accounts;
+        acctState.error = null;
+      } else {
+        acctState.error = res.data?.message || res.data?.error || `HTTP ${res.status}`;
+      }
+    } catch {
+      acctState.fetchedFor = hostKey;
+      acctState.error = 'Could not reach /api/accounts/list';
+    } finally {
+      acctState.loading = false;
+      ctx.redraw?.();
+    }
+  }
+  async function removeAcct(ctx, snap, cli, account, hostKey) {
+    const key = `${cli}:${account}`;
+    if (acctState.busyKey) return;
+    acctState.busyKey = key;
+    acctState.conflict = null;
+    acctState.error = null;
+    ctx.redraw?.();
+    try {
+      const res = await postAcctJson('/api/accounts/remove', { cli, account });
+      if (res.ok && res.data?.ok) {
+        acctState.conflict = null;
+        await loadAcctInventory(ctx, hostKey, true);
+        window.DASH_APP.refresh?.();
+      } else if (res.status === 409 || res.data?.error === 'account_in_use' || res.data?.error === 'inspection_failed' || res.data?.error === 'account_busy') {
+        acctState.conflict = snap.removeConflictView(res.data, cli, account);
+      } else {
+        acctState.error = res.data?.message || res.data?.error || `HTTP ${res.status}`;
+      }
+    } catch {
+      acctState.error = `Could not remove ${account} from ${cli}.`;
+    } finally {
+      acctState.busyKey = null;
+      ctx.redraw?.();
+    }
+  }
+  function acctMeter(h, label, pct, guard, rightText) {
+    const wrap = h('div', 'acct-meter');
+    const head = h('div', 'acct-meter-head');
+    head.append(h('span', null, label), h('span', null, rightText));
+    const track = h('div', 'acct-meter-track');
+    const fill = h('div', `acct-meter-fill ${guard !== null && pct >= guard ? 'bad' : pct >= 85 ? 'warn' : 'ok'}`);
+    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    track.append(fill);
+    if (guard !== null && Number.isFinite(guard)) {
+      const tick = h('span', 'acct-meter-tick');
+      tick.style.left = `${Math.max(0, Math.min(100, guard))}%`;
+      track.append(tick);
+    }
+    wrap.append(head, track);
+    return wrap;
+  }
+  function conflictBanner(h, conflict, onDismiss) {
+    const box = h('div', 'banner-bad acct-conflict');
+    box.setAttribute('role', 'alert');
+    const line = h('div', 'acct-conflict-head');
+    line.append(h('strong', null, `Cannot remove ${conflict.account} (${conflict.cli}): `), h('span', null, conflict.message));
+    const close = h('button', 'btn btn-quiet', 'Dismiss');
+    close.type = 'button';
+    close.addEventListener('click', onDismiss);
+    line.append(close);
+    box.append(line);
+    if (conflict.affectedProjects.length) {
+      const p = h('div', 'acct-conflict-list');
+      p.append('Referenced by: ', ...conflict.affectedProjects.flatMap((repo, i) => [i ? ', ' : '', h('code', null, repo)]));
+      box.append(p);
+    }
+    if (conflict.uninspectableProjects.length) {
+      const p = h('div', 'acct-conflict-list');
+      p.append('Could not inspect: ', ...conflict.uninspectableProjects.flatMap((repo, i) => [i ? ', ' : '', h('code', null, repo)]));
+      box.append(p);
+    }
+    box.append(h('div', 'acct-conflict-note', 'No project rules were changed. Remove the account from those projects in Rules first.'));
+    return box;
+  }
+  function accountsSection(ctx, d, snap, opts = {}) {
+    const h = ctx.h;
+    const isAdmin = opts.isAdmin === true;
+    const hostKey = `${d?.host?.local ? 'local' : 'ssh'}:${d?.host?.name || ''}`;
+    if (isAdmin && acctState.fetchedFor !== hostKey && !acctState.loading) {
+      if (opts.skipAutoFetch) acctState.pendingHost = hostKey;
+      else { acctState.pendingHost = null; loadAcctInventory(ctx, hostKey, false); }
+    } else if (!isAdmin || acctState.fetchedFor === hostKey) {
+      acctState.pendingHost = null;
+    }
+    const model = snap.cliAccountsView(d, window.DASH_APP.partData('machine')?.projects, isAdmin ? acctState.inv : null, { isAdmin });
+    const sec = h('section', 'health-section cli-accts');
+    sec.dataset.key = 'cli-accounts';
+
+    const head = h('div', 'acct-head');
+    const titleWrap = h('div', 'acct-title-wrap');
+    titleWrap.append(h('h3', 'group-title', 'CLI Accounts & Subscriptions'));
+    const hostText = `${model.hostLabel} · ${model.hostKind}${isAdmin ? ' · Admin only' : ''}`;
+    head.append(titleWrap, h('div', 'acct-head-acts'));
+    head.lastChild.append(
+      ctx.chip(hostText, 'quiet'),
+      (() => {
+        const b = h('button', 'btn btn-quiet', 'Refresh usage');
+        b.type = 'button';
+        b.dataset.act = 'refresh-usage';
+        b.addEventListener('click', () => {
+          if (isAdmin) loadAcctInventory(ctx, hostKey, true);
+          window.DASH_APP.refresh?.();
+        });
+        return b;
+      })(),
+    );
+    sec.append(
+      head,
+      h('p', 'acct-section-sub', 'Credentials stay on the build host. New accounts start in standby until enabled in Rules. Removal is refused while any project references the account.'),
+    );
+
+    // KPI strip
+    const kpis = h('div', 'acct-kpi-strip');
+    for (const k of model.kpis) {
+      const tile = h('div', 'acct-kpi-tile');
+      tile.append(
+        h('span', 'acct-kpi-label', k.label),
+        h('span', 'acct-kpi-val', ''),
+        h('span', 'acct-kpi-sub', k.sub),
+      );
+      tile.children[1].append(ctx.chip(k.chip.label, k.chip.tone));
+      kpis.append(tile);
+    }
+    sec.append(kpis);
+
+    if (acctState.error && isAdmin) {
+      const err = h('div', 'banner-warn acct-err');
+      err.append('Account list notice: ', acctState.error);
+      sec.append(err);
+    }
+    if (acctState.conflict && isAdmin) {
+      sec.append(conflictBanner(h, acctState.conflict, () => { acctState.conflict = null; ctx.redraw?.(); }));
+    }
+
+    const openModal = (cli, intent, account, from) => {
+      if (!isAdmin || !window.CT_CLI_SIGNIN?.open) return;
+      window.CT_CLI_SIGNIN.open({
+        cli,
+        intent,
+        account,
+        hostName: model.hostLabel,
+        existingNames: existingNamesFrom(acctState.inv, d, snap),
+        from,
+        onSuccess: () => {
+          loadAcctInventory(ctx, hostKey, true);
+          window.DASH_APP.refresh?.();
+        },
+      });
+    };
+
+    const chipClsFor = (cli) => (cli === 'antigravity' ? 'chip-agy' : `chip-${cli}`);
+    for (const grp of model.groups) {
+      const box = h('div', 'acct-group');
+      box.dataset.cliGroup = grp.cli;
+      const gHead = h('div', 'acct-group-head');
+      const left = h('span', 'acct-group-label');
+      left.append(h('span', `chip ${chipClsFor(grp.cli)}`, grp.label), ' ', h('span', 'acct-section-sub', grp.sub));
+      gHead.append(left);
+      if (isAdmin) {
+        if (grp.multi) {
+          const addBtn = h('button', 'btn btn-primary', grp.addLabel);
+          addBtn.type = 'button';
+          addBtn.dataset.act = `acct-add-${grp.cli}`;
+          addBtn.addEventListener('click', () => openModal(grp.cli, 'add', null, addBtn));
+          gHead.append(addBtn);
+        } else {
+          const signBtn = h('button', 'btn', grp.signInLabel);
+          signBtn.type = 'button';
+          signBtn.dataset.act = `acct-signin-${grp.cli}`;
+          signBtn.addEventListener('click', () => openModal(grp.cli, 'reauth', 'default', signBtn));
+          gHead.append(signBtn);
+        }
+      } else if (!grp.multi) {
+        gHead.append(ctx.chip(grp.rows[0].chip.label, grp.rows[0].chip.tone));
+      }
+      box.append(gHead);
+      if (!grp.multi) {
+        sec.append(box);
+        continue;
+      }
+      for (const row of grp.rows) {
+        const elRow = h('div', 'acct-row');
+        elRow.dataset.acct = `${grp.cli}:${row.name}`;
+        const info = h('div', 'acct-info');
+        const nameEl = h('div', 'acct-name', row.label);
+        nameEl.append(' ', ctx.chip(row.chip.label, row.chip.tone));
+        info.append(nameEl);
+        const subParts = [];
+        if (isAdmin && row.email) subParts.push(row.email);
+        const subEl = h('div', 'acct-sub');
+        if (subParts.length) subEl.append(subParts.join(' · '));
+        if (row.dir) {
+          if (subEl.childNodes.length) subEl.append(' · ');
+          subEl.append(h('code', null, row.dir));
+        }
+        if (subEl.childNodes.length) info.append(subEl);
+        if (row.uses.length) info.append(h('div', 'acct-sub', row.uses.join(' · ')));
+
+        const meters = h('div', 'acct-meters');
+        if (row.weeklyPct !== null) {
+          const wRight = [
+            `${row.weeklyPct}%`,
+            row.guard !== null ? `guard ${row.guard}%` : null,
+            row.resetsAt ? `resets ${ctx.when(row.resetsAt)}` : null,
+          ].filter(Boolean).join(' · ');
+          meters.append(acctMeter(h, 'Weekly', row.weeklyPct, row.guard, wRight));
+        }
+        if (row.fiveHourPct !== null) {
+          const fRight = [
+            `${row.fiveHourPct}%`,
+            row.guard5h !== null ? `guard ${row.guard5h}%` : 'guard off',
+          ].filter(Boolean).join(' · ');
+          meters.append(acctMeter(h, '5-hour', row.fiveHourPct, row.guard5h, fRight));
+        }
+        elRow.append(info, meters);
+
+        if (isAdmin && !row.unmapped) {
+          const acts = h('div', 'acct-actions');
+          const reBtn = h('button', 'btn', row.chip.kind === 'login' ? 'Sign in now' : 'Re-sign in');
+          reBtn.type = 'button';
+          reBtn.dataset.act = `acct-reauth-${grp.cli}-${row.name}`;
+          reBtn.addEventListener('click', () => openModal(grp.cli, 'reauth', row.name, reBtn));
+          acts.append(reBtn);
+          if (row.canRemove) {
+            const rmBtn = h('button', 'btn btn-quiet', 'Remove');
+            rmBtn.type = 'button';
+            rmBtn.dataset.act = `acct-remove-${grp.cli}-${row.name}`;
+            rmBtn.disabled = acctState.busyKey === `${grp.cli}:${row.name}`;
+            ctx.twice(rmBtn, 'final', `Click again to remove ${row.name}`, () => removeAcct(ctx, snap, grp.cli, row.name, hostKey));
+            acts.append(rmBtn);
+          }
+          elRow.append(acts);
+        }
+        box.append(elRow);
+      }
+      sec.append(box);
+    }
+    return sec;
+  }
   // GET can publish its own reading without admin output before or after the response arrives.
   function readingKey(data) {
     return JSON.stringify(data, (key, value) => {
@@ -35,21 +328,32 @@
     if (!rules.valid(data)) throw new Error('Invalid CLI status');
     return data;
   }
-  async function read(ctx, action = 'read', target) {
+  async function read(ctx, action = 'read', target, btn = null) {
     if (!current || current.pending) return;
     // A click replaces a background poll. Its late reply belongs to the old view state.
-    const request = { ...current, pending: action !== 'poll', readError: null };
+    const request = { ...current, pending: action !== 'poll', action, readError: null };
     if (request.pending) request.actionError = null;
     current = request;
     window.clearTimeout(request.timer);
     const check = action === 'check';
     if (check) pendingCheck = request;
+    const steps = window.DASH_APP.use('health-steps', {});
+    const fbKey = target ? `health:cli-update:${target.machine}:${target.cli}` : check ? 'health:cli-check' : '';
+    const fb = target
+      ? steps.startFb(ctx, { key: fbKey, btn, sub: 'clis', action: 'cli-update', showToast: true, onRetry: () => read(ctx, 'update', target, null) })
+      : check ? steps.startFb(ctx, { key: fbKey, btn, sub: 'clis', action: 'cli-check', onRetry: () => read(ctx, 'check', undefined, null) }) : null;
     let refresh = ['check', 'poll'].includes(action);
     let badgeChanged = false;
     try {
       if (target) {
         await update(ctx, request, target);
-        if (!request.actionError || current !== request) return;
+        if (!request.actionError) {
+          fb?.ok({ doneText: 'Started', detail: `Updating ${target.cli} on ${target.machine}.`, showToast: true });
+          return;
+        }
+        // A 409 busy refusal refreshes the row into a two-click "Update anyway" confirmation, not a direct retry.
+        window.ACT_FEEDBACK?.clear?.(fbKey);
+        if (current !== request) return;
         refresh = true;
       }
       const data = await fetchStatus(ctx, check);
@@ -62,7 +366,9 @@
         badgeChanged = true;
       }
       request.liveKey = readingKey(data);
+      if (check) fb?.ok({ doneText: 'Checked' });
     } catch (e) {
+      fb?.fail({ reason: e.message });
       if (target && !refresh) request.actionError = [`Could not update ${target.cli} on ${target.machine}`, e.message];
       else if (check) request.actionError = ['Could not check AI CLIs', e.message];
       else request.readError = ['Could not read api/clis', e.message];
@@ -103,8 +409,9 @@
       const force = item.update.force;
       const b = h('button', 'btn cli-update', force ? 'Update anyway' : 'Update');
       b.type = 'button';
+      b.dataset.focus = `health:cli-update:${item.update.machine}:${item.update.cli}`;
       b.disabled = current.pending;
-      const send = () => { read(ctx, 'update', item.update); ctx.redraw(); };
+      const send = () => { read(ctx, 'update', item.update, b); ctx.redraw(); };
       if (force) {
         b.dataset.arm = JSON.stringify([item.update, item.busy]);
         ctx.twice(b, 'spend', 'Click again to update anyway', send);
@@ -120,7 +427,9 @@
   function header(ctx, button) {
     const head = ctx.h('div', 'ct-row-wrap cli-actions');
     if (window.DASH_APP.update?.isAdmin()) {
-      head.append(button(ctx, 'Check now', () => { read(ctx, 'check'); ctx.redraw(); }, current.pending));
+      const checkBtn = button(ctx, 'Check now', () => { read(ctx, 'check', undefined, checkBtn); ctx.redraw(); }, current.pending);
+      checkBtn.dataset.focus = 'health:cli-check';
+      head.append(checkBtn);
     }
     return head;
   }
@@ -140,7 +449,7 @@
     const live = current.data && (current.key === key || current.liveKey === key);
     const data = live ? current.data : cache;
     current.shown = data;
-    if (current.pending) box.append(h('div', 'ct-dim', 'Reading AI CLIs…'));
+    if (current.pending && current.action === 'read') box.append(h('div', 'ct-dim', 'Reading AI CLIs…'));
     if (current.actionError) box.append(ctx.state('error', ...current.actionError));
     if (current.readError) box.append(ctx.state('error', ...current.readError));
     const actions = header(ctx, button);
@@ -207,5 +516,13 @@
     window.clearTimeout(current?.timer);
     current = null;
   }
-  window.DASH_APP.part('health-clis', () => ({ view, count, leave }));
+  function wakeAccts(el, ctx) {
+    if (!acctState.pendingHost) return;
+    if (!window.DASH_APP.update?.isAdmin?.()) { acctState.pendingHost = null; return; }
+    if (!panelShown(el) || !el.querySelector('.cli-accts')) return;
+    const hostKey = acctState.pendingHost;
+    acctState.pendingHost = null;
+    if (acctState.fetchedFor !== hostKey && !acctState.loading) loadAcctInventory(ctx, hostKey, false);
+  }
+  window.DASH_APP.part('health-clis', () => ({ view, count, leave, accountsSection, clearAcctCache, existingNames, panelShown, wakeAccts }));
 })();

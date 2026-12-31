@@ -26,6 +26,7 @@
     order: 'the queue\'s state: the issues pinned now',
     now: 'the queue\'s state: the issues control now puts on the belt at the next pick',
     cards: 'state: the seats set on one card',
+    audits: 'set in Code Audits or with conveyor.sh control audits <scanner|default>',
     filing: 'state: set while a Foreman command files issues',
     forced: 'state: the issues let past their open dependencies',
     onboarded: 'the setup\'s own record',
@@ -41,11 +42,14 @@
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
+    'suite-setup': 'child row of Release suite runs on',
     'suite-machines': 'child row of Release suite runs on',
     'suite-workflow': 'child row of Release suite runs on',
     'suite-connection': 'child row of Release suite runs on',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
+    codexGuard: 'no row sets it: conveyor.sh control codex-guard <1-100|off> sets the weekly Codex usage guard',
+    codexGuard5h: 'no row sets it: conveyor.sh control codex-guard-5h <1-100|off> sets the five-hour Codex usage guard',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
     'heals-check-first': 'each Self-heals step starts on its default model',
@@ -55,6 +59,17 @@
     'heals-fix-second': 'each Self-heals step starts on its default model',
     pushCi: 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
     'push-ci': 'machine-local override for push.ci, set on Rules -> Landing & push when push.ci is configured',
+    cardChecksWorkflow: 'no row sets it: conveyor.sh control card-checks workflow <path|clear> sets the card checks workflow path',
+    cardChecksPaths: 'no row sets it: conveyor.sh control card-checks paths <path>...|clear limits card checks to matching paths',
+    cardChecksWait: 'no row sets it: conveyor.sh control card-checks wait <1-20> sets how many cards wait on checks at once',
+    cardChecksRepair: 'no row sets it: conveyor.sh control card-checks repair <on|off> turns automatic check repair on or off',
+    deployChecksWorkflow: 'no row sets it: conveyor.sh control deploy-checks workflow <path|clear> sets the deployment test workflow path',
+    pushChecks: 'no row sets it: conveyor.sh control push-checks <name>...|clear sets the checks to wait for after a push',
+    account: 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'review-account': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'codex-account': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'codex-guard': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
+    'claude-guard-pool': 'managed inside Rules -> Models & AI -> Accounts with atomic Save',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'p3fix']);
@@ -817,9 +832,11 @@
     onbDraw();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
-    ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf } = shared);
-    shared0 = shared;
+    if (shared && shared.S) {
+      ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
+        lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf } = shared);
+      shared0 = shared;
+    }
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap,
     // onbCopyPick and onbSlug for their test (dashboard-logic.rules-prices.test.mjs).
     return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick, onbSlug, onbSteps };

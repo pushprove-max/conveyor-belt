@@ -502,8 +502,8 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
       PREPASS=()
       [ -n "$TEST_FILES" ] || return 0
     fi
-    # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
-    [ -n "${2:-}" ] || flakyoff "$1"
+    # A card's run keeps the flaky cases of its files off (flakyoff()): the full suite and the whole test on main run them.
+    [ -n "${2:-}" ] || flakyoff "$1" "$TEST_FILES"
     if [ "${3:-}" = pretest ] && [ -n "${BUGPASS[0]:-}" ]; then proofkeep "$1" || return 1; fi
     [ "$r" != 2 ] || manifest=''
     return 0
@@ -527,12 +527,16 @@ testdispatch() {
   return 0
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
+# Once the slot is held, the record of a card's Test step names the choice of its tests again (selecting: cardtest(),
+# lib/cardland.sh) until watch() takes it over.
 testslot() { # <worktree>
+    local waited=''
     at=$(date -u +%FT%TZ)
     slot_claim 2>> "$1.test" || return 1
     until slot_try || slot_wait; do
-      slot_live "$1" test "$at"
+      slot_live "$1" test "$at"; waited=1
     done
+    [ -z "$waited" ] || [ -z "${selecting:-}" ] || pushgatelive "$1" "$selecting" test
     slot_unclaim
 }
 # testagain(): the run again of a first run that failed, unless it failed a file of the card's change (flaky.sh stagedfails(), #2906): that run's failure and list stand, for the fix round.
@@ -622,12 +626,13 @@ TESTSKIPPED=$TESTSKIPON TESTSKIPHEALS='heals fix lands comment and doc text that
 # records' test lines: FAILURE and failedrun, lib/testfiles.sh), newest first, then the rest in the order given (the
 # test map's; listcmd()'s, after selfirst()); with CAPFIRST <k>, the first k (those the changed-tests command selects: selfirst()) in the command's order before the rest, so ordered (the command lists first the files it ranks first: bug, a failure on record of the other files it selected put such a file past the cap; and #1723: bug, a file that failed most recently, of which the command runs no case, took the place of the file of the cases it selected). CAPLEFT is how many it left out, CAPNOTE says so (CAPPED), empty when none: the release's run covers them.
 testcap() { # <file>...
-  local n=${CAPMAX:-} fl ks=() defs refs
+  local n=${CAPMAX:-} fl ks=() defs refs m
   CAPFILES=("$@"); CAPLEFT=0; CAPNOTE=''
   [ -n "$n" ] || n=$(cardfiles) # lib/cardlist.sh
   [ $# -gt "$n" ] || return 0
   testowners
-  fl=$({ olds; recs; } 2>/dev/null | jq -cRn --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FAILURE"'
+  m=$(checkedunknown "$STATE.checked") || m='' # the card lines recs() would leave out (skipunknown(), lib/records.sh)
+  fl=$(stdb ask failedtests ${m:+"--unknown=$m"} 2>/dev/null | jq -cRn --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FAILURE"'
     [inputs | fromjson? | objects | select(.step == "test") | failedrun | (.time // "") as $t | failedfiles[] | {f: ., t: $t}]
     | group_by(.f) | map(max_by(.t)) | sort_by(.t) | reverse | map(.f)') || fl='[]'
   # A record that cannot be read leaves the given order: the first test.cardFiles files.

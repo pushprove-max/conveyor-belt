@@ -55,4 +55,74 @@ if [ "$got" = "0 ci --no-audit --no-fund" ] && [ ! -L "$T/oldstale/wt/node_modul
   echo "ok 4 - a checkout with no deps-fresh.sh and a stale link: the link goes and npm ci installs the worktree's own"
 else bad=1; echo "not ok 4 - a checkout with no deps-fresh.sh and a stale link: the link goes and npm ci installs the worktree's own"
   echo "# setup '$SETUP' with no .conveyor/deps-fresh.sh, minimatch 11.0.9 linked, 11.0.12 locked: got '$got', link $([ -L "$T/oldstale/wt/node_modules" ] && echo kept || echo gone)"; fi
+
+# check_direct <num> <dir> <want_rc> <want_err> <label>: run deps-fresh.sh directly and check exit code and stderr.
+check_direct() {
+  local num=$1 dir=$2 want_rc=$3 want_err=$4 label=$5
+  local out err rc
+  out=$(mktemp "$T/out.XXXXXX")
+  err=$(mktemp "$T/err.XXXXXX")
+  (cd "$dir" && bash "$HERE/deps-fresh.sh") >"$out" 2>"$err"; rc=$?
+  if [ "$rc" = "$want_rc" ] && [ "$(cat "$err")" = "$want_err" ] && [ ! -s "$out" ]; then
+    echo "ok $num - $label"
+  else
+    bad=1
+    echo "not ok $num - $label"
+    echo "# rc=$rc (want $want_rc), stderr='$(cat "$err")' (want '$want_err'), stdout='$(cat "$out")'"
+  fi
+}
+
+# Bug it catches: drifted package version reported with wrong stderr format or missed after a matching earlier entry.
+d="$T/direct-drift"; mkdir -p "$d/node_modules/okpkg" "$d/node_modules/minimatch"
+echo '{"version":"1.0.0"}' > "$d/node_modules/okpkg/package.json"
+echo '{"version":"11.0.9"}' > "$d/node_modules/minimatch/package.json"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/okpkg":{"version":"1.0.0"},"node_modules/minimatch":{"version":"11.0.12"}}}' > "$d/package-lock.json"
+check_direct 5 "$d" 1 "deps-fresh: node_modules/minimatch is 11.0.9, and package-lock.json pins 11.0.12" \
+  "direct: drifted package reports exact version mismatch stderr and exits 1"
+
+# Bug it catches: missing required package treated as optional or reported with wrong stderr text.
+d="$T/direct-missing"; mkdir -p "$d/node_modules"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/minimatch":{"version":"11.0.12"}}}' > "$d/package-lock.json"
+check_direct 6 "$d" 1 "deps-fresh: node_modules/minimatch is missing, and package-lock.json pins 11.0.12" \
+  "direct: missing required package reports missing stderr and exits 1"
+
+# Bug it catches: absent optional package or link:true entry falsely fails dependency freshness.
+d="$T/direct-optional"; mkdir -p "$d/node_modules/minimatch"
+echo '{"version":"11.0.12"}' > "$d/node_modules/minimatch/package.json"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/minimatch":{"version":"11.0.12"},"node_modules/opt":{"version":"2.0.0","optional":true},"node_modules/lnk":{"link":true}}}' > "$d/package-lock.json"
+check_direct 7 "$d" 0 "" \
+  "direct: absent optional package and link:true entry are allowed"
+
+# Bug it catches: optional flag skipping version check even when the optional package is installed at a drifted version.
+d="$T/direct-optional-drift"; mkdir -p "$d/node_modules/opt"
+echo '{"version":"1.0.0"}' > "$d/node_modules/opt/package.json"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/opt":{"version":"2.0.0","optional":true}}}' > "$d/package-lock.json"
+check_direct 8 "$d" 1 "deps-fresh: node_modules/opt is 1.0.0, and package-lock.json pins 2.0.0" \
+  "direct: installed optional package with drifted version fails with exact stderr"
+
+# Bug it catches: invalid JSON in package-lock.json crashing with traceback or wrong stderr.
+d="$T/direct-bad-lock"; mkdir -p "$d/node_modules"
+echo '{' > "$d/package-lock.json"
+check_direct 9 "$d" 1 "deps-fresh: package-lock.json cannot be read" \
+  "direct: unreadable package-lock.json reports exact error and exits 1"
+
+# Bug it catches: malformed non-object entry in package-lock.json packages accepted or crashing with traceback.
+d="$T/direct-bad-lock-entry"; mkdir -p "$d/node_modules"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/minimatch":"bad"}}' > "$d/package-lock.json"
+check_direct 10 "$d" 1 "deps-fresh: package-lock.json cannot be read" \
+  "direct: non-object package-lock.json entry reports exact error and exits 1"
+
+# Bug it catches: early exit on an earlier mismatch hiding an unreadable package.json later in the lockfile.
+d="$T/direct-bad-manifest"; mkdir -p "$d/node_modules/minimatch" "$d/node_modules/broken"
+echo '{"version":"11.0.9"}' > "$d/node_modules/minimatch/package.json"
+echo '{' > "$d/node_modules/broken/package.json"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/minimatch":{"version":"11.0.12"},"node_modules/broken":{"version":"1.0.0"}}}' > "$d/package-lock.json"
+check_direct 11 "$d" 1 "deps-fresh: a package.json under node_modules cannot be read" \
+  "direct: unreadable node_modules package.json reports exact error even after earlier drift"
+
+# Bug it catches: missing node_modules directory misreported as unreadable lockfile or allowed.
+d="$T/direct-no-nm"; mkdir -p "$d"
+echo '{"lockfileVersion":3,"packages":{"":{"name":"x"}}}' > "$d/package-lock.json"
+check_direct 12 "$d" 1 "deps-fresh: node_modules or package-lock.json is missing" \
+  "direct: missing node_modules reports exact error and exits 1"
 exit "$bad"

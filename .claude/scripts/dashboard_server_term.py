@@ -278,6 +278,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
     if browser_url:
         session['browserUrl'] = browser_url
     session.update({'host': _term_file.term_local_host(), **extra})
+    session['chatSupported'] = _term_chat._resolve_chat_source(session) is not None
     if sock_path:
         attach_cmd = term_attach_command(sock_path, sid)
         if attach_cmd:
