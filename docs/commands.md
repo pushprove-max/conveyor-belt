@@ -916,6 +916,16 @@ Tests:
   If the check cannot follow a call, the result is `Could not verify`, even when the fix is right. Examples are a lambda, a wrapper from a library, or another name for the call, such as `query = cur.execute`.
   The result is also `Could not verify` when the parameters of the function changed, or when another function can now do the same work.
   In Python, another finding of the same type can stay in the function if the fix does not touch its input. In the other languages the check reads the whole function as text, so any code it does not know there gives `Could not verify`.
+- `perf-export <prof> <out>` converts a Python `cProfile` file (pstats data) to a performance profile in JSON, and writes it to `<out>`. An existing `<out>` file is replaced.
+  Use it only on a file that you made and trust. Python loads this format with `marshal`, and a harmful file can crash Python or do worse.
+  Run your program from the top folder of the checkout, for example `python3 -m cProfile -o run.prof app.py`. Then run `perf-export` in the same checkout, at the same commit.
+  Use the default timer of `cProfile`, which measures wall time. A pstats file does not name its timer, so the command cannot find a different one. Do not export a profile made with a CPU timer such as `time.process_time`, because the export would call its times wall time.
+  The export has the version, commit, capture time, source, metric (`wall_us`, microseconds), total and entries. The capture time is when the pstats file was last written.
+  Each entry gives a path, its own time in `self` and the number of calls. It gives the line when there is one, and the symbol when the file at that commit has exactly one that matches.
+  A file over 512 KiB is not read, so its functions have no symbol. Its top-level code has the symbol `<module>`.
+  Only files that Git tracks at the `HEAD` commit get an entry. Code that ran from a path with `..` or through a symbolic link gets none, because the link can change after the run. The time of all other code stays in `total`, so you can see the share of each entry.
+  The command writes nothing and exits 1 if a profiled file differs from `HEAD`, if the file is over 64 MiB or 200,000 functions, or if a time is negative or not finite.
+  It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address. The project's own name is allowed.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read

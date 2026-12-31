@@ -23,7 +23,7 @@ import os
 import re
 import subprocess
 import time
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from .. import locks, tables
@@ -31,6 +31,7 @@ from ..cardruns import epoch
 from ..schema import SchemaError, load_control
 from .checks import isnum, lanes, unwhole
 
+UTC = timezone(timedelta(0))  # datetime.UTC needs Python 3.11
 # The most a number of the record may be, either way: past it jq compares two numbers as the same double.
 BIG = 2**53
 # The most significant digits of a number a double does not hold exactly (DBL_DIG): two such numbers, and such a
