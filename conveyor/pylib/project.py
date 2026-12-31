@@ -38,7 +38,7 @@ _USAGE = (
 )
 _ADD_KEYS = frozenset({"name", "targetDir", "setupArgs", "tracker", "authRef", "preset", "commitPack", "reviewed"})
 _CHECK_TRACKER_KEYS = frozenset({"tracker", "authRef", "remoteUrl", "authOnly"})
-_AUTHREF_KEYS = frozenset({"ref", "type", "method", "host", "org", "envVar"})
+_AUTHREF_KEYS = frozenset({"ref", "type", "method", "host", "org", "user", "envVar"})
 _FORBIDDEN_SETUP_FLAGS = frozenset({"--tracker-file", "--questions", "--json", "--token"})
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PRESET_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -597,7 +597,7 @@ def _validate_token_auth_ref(ref: str, entry: dict[str, Any], *, has_token: bool
             raise _UsageError(f"--token-stdin is required for authRef {ref!r} (method 'token')") from None
         if saved.get("type") != entry.get("type") or saved.get("method") != "token":
             raise _UsageError(f"saved authRef {ref!r} does not match requested type/method")
-        for field in ("host", "org"):
+        for field in ("host", "org", "user"):
             if field in entry and saved.get(field) != entry[field]:
                 raise _UsageError(f"saved authRef {ref!r} does not match requested {field}")
         tok = saved["token"]

@@ -36,7 +36,8 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   setup starts `gh auth login` if `gh` is not signed in. For a `token` or `env` `tracker.authRef`, setup keeps `gh`
   installed, skips `gh auth login`, and checks the profile instead (a missing or refused profile fails naming it, with
   no fallback to `gh auth login`). For tracker calls, other providers
-  use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear), or no tracker
+  use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear),
+  `JIRA_API_TOKEN` or `JIRA_PAT` (Jira), or no tracker
   credentials (Local Markdown). See [Choosing an issue tracker](#choosing-an-issue-tracker).
 - The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded
   Claude sessions need Claude Code 2.1.329 or newer: on those versions, a guard that fails to run (it crashes, times
@@ -809,9 +810,10 @@ Default capability flags reported by `conveyor.sh tracker capabilities` for each
 | GitLab (`gitlab`) | Yes (`close_on_push: yes`) | Comment and label. Body edit history is unavailable on Free/CE (`edit_history: no`) | Work Item Tasks (`useWorkItems: true`) with `Follow-up of #N` fallback (`subissues: yes`) | Integrated MRs (`forge: yes`) | `GITLAB_TOKEN`, `glab` CLI, or `authRef` |
 | Azure DevOps (`azure-devops`) | No today (`close_on_push: no`) | Comment and tags (`edit_history: no`) | Parent/child hierarchy links (`subissues: yes`) | Integrated Azure Repos PRs (`forge: yes`) | `AZDO_PAT` or `az` CLI on `dev.azure.com`, or host-scoped `authRef` |
 | Linear (`linear`) | No. Moves issue to `done` and comments after push or merge (`close_on_push: no`) | Comment and label (`edit_history: no`) | Native GraphQL parent/child and `blocks` links (`subissues: yes`) | Pair `forge: "auto"` or `"same"` with GitHub, GitLab, or Azure Repos, or `"none"` for plain git push | `LINEAR_API_KEY` on `api.linear.app`, or host-scoped `authRef` |
+| Jira (`jira`) | No. Moves issue through the `done` transition and comments after push (`close_on_push: no`) | Comment and label (`edit_history: no`) | Parent/subtask and link metadata (`subissues: yes`) | Pair `forge: "auto"` or `"same"` with GitHub, GitLab, or Azure Repos, or `"none"` for plain git push | `JIRA_API_TOKEN` + `JIRA_EMAIL` (Cloud v3) or `JIRA_PAT` (Server/DC v2), or host-scoped `authRef` |
 | Local Markdown (`local`) | No remote push close. Updates local frontmatter state (`close_on_push: no`) | Owner local trust (`edit_history: no`) | No (`subissues: no`) | `forge: "none"` (plain git push only) | None (`auth_required: no`) |
 
-Azure DevOps also reports `create_label: no`. Local Markdown reports `rate_limit: no` and `issue_url: no`.
+Azure DevOps reports `create_label: no`. Jira reports `create_label: no`, `edit_history: no`, `close_on_push: no`, and `forge: no`. Local Markdown reports `rate_limit: no` and `issue_url: no`.
 
 #### Provider setup notes
 
@@ -827,6 +829,13 @@ Azure DevOps also reports `create_label: no`. Local Markdown reports `rate_limit
   `P0` to `P3` labels with Linear priorities by default (`syncPriority: true`). On `https://api.linear.app`, set
   `LINEAR_API_KEY`. For another host, save an `authRef` with `--host <base_url>`. Conveyor never forwards Linear's
   `tracker.authRef` to a paired Git forge.
+- **Jira**: supports Jira Cloud (REST v3 with ADF and Basic email + API token auth) and Jira Server or Data Center
+  (REST v2 with text bodies and Bearer PAT auth). Set `tracker.host`, `tracker.project` (uppercase key such as `CHK`),
+  optional `tracker.queueFilter` (a saved numeric filter ID or JQL clause without `ORDER BY`, scoped to
+  `project = "<KEY>"`), optional `stateMap.done` / `stateMap.canceled` transition names, and `forge` (`auto` or
+  `none`). In **Rules → Issue tracker**, pick **Jira Cloud (v3)** to enter your email or **Server / Data Center (v2)**
+  to hide it and send a PAT. Pack labels may not contain spaces in Jira; **Test connection** warns when any do and
+  shows how many open issues match.
 - **Local Markdown**: works offline with zero credentials and zero API rate limits. Default `storage` is `"state"`
   (under Conveyor's state folder as `local-issues`). Set `storage: "repo"` to store files inside the checkout
   (`.conveyor/issues` by default). Create and edit issues from the Board's **+ New issue** composer and issue drawer.

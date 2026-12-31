@@ -538,3 +538,44 @@ t_projectinspectcommands() {
   pj_assert_tmp_clean "t_projectinspectcommands"
   pj_assert_no_model_calls "t_projectinspectcommands"
 }
+
+# Bug caught (E2): pylib/project.py rejected authRef.user and lib/projectadd.sh dropped --user when saving or matching Jira credentials.
+t_projectjiraauthuser() {
+  pj_setup_iso
+  local repo=$T/$CASE/jira-repo ans=$T/$CASE/answers.json xdg=$T/$CASE/xdg state=$T/$CASE/job.json spec out rc=0
+  mkdir -p "$xdg"
+  pj_make_repo "$repo" main
+  jq -n '{
+    name: "jira-demo",
+    setupArgs: [],
+    tracker: {type: "jira", host: "https://example.atlassian.net", project: "CHK", authRef: "jira-chk"},
+    authRef: {ref: "jira-chk", type: "jira", method: "token", host: "https://example.atlassian.net", user: "dev@example.com"}
+  }' > "$ans"
+  out=$(printf 'jira-tok-test-1234\n' | XDG_CONFIG_HOME="$xdg" PYTHONPATH="$SRC" python3 -S -m pylib.project _validate-add "$repo" --answers "$ans" --has-token 2>&1) || rc=$?
+  [ "$rc" = 0 ] && jq -e '.authRef.user == "dev@example.com"' <<<"$out" >/dev/null \
+    || fail "project _validate-add dropped authRef.user (rc=$rc): $out"
+
+  # Save token with user via real projectadd.sh helper, then verify saved-token matching checks user.
+  spec=$out
+  printf '{"savedAuthRef":""}\n' > "$state"
+  out=$(XDG_CONFIG_HOME="$xdg" PA_TOKEN='jira-tok-test-1234' STATE="$state" bash -c '
+    set -euo pipefail; HERE=$1; . "$HERE/lib/portable.sh"; p_path; p_tools; . "$HERE/lib/projectadd.sh"
+    _pa_state_path() { printf "%s\n" "$STATE"; }
+    _pa_state_write() { printf "%s\n" "$2" > "$STATE"; }
+    _pa_step_credential j1 "$2"
+    _pa_saved_token_matches "$2"
+    bad=$(jq -c ".authRef.user = \"other@example.com\"" <<<"$2")
+    if _pa_saved_token_matches "$bad"; then echo "WRONG_USER_MATCHED"; exit 1; fi
+  ' _ "$SRC" "$spec" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "_pa_step_credential/_pa_saved_token_matches failed for Jira user (rc=$rc): $out"
+  out=$(XDG_CONFIG_HOME="$xdg" bash "$SRC/conveyor.sh" tracker auth list --json) || fail "tracker auth list failed"
+  jq -e 'any(.[]; .ref == "jira-chk" and .user == "dev@example.com")' <<<"$out" >/dev/null \
+    || fail "saved Jira authRef missing user: $out"
+
+  # _validate-add without --has-token rejects mismatched user against the saved ref.
+  jq '.authRef.user = "other@example.com"' "$ans" > "$ans.bad"
+  out=$(XDG_CONFIG_HOME="$xdg" PYTHONPATH="$SRC" python3 -S -m pylib.project _validate-add "$repo" --answers "$ans.bad" 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'user'* ]] \
+    || fail "expected exit 2 mentioning user mismatch, got rc=$rc: $out"
+  pj_assert_no_model_calls "t_projectjiraauthuser"
+}

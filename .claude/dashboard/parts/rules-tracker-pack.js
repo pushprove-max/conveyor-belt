@@ -1,6 +1,112 @@
 // SPDX-License-Identifier: Apache-2.0
+// Provider metadata, pack serialization, Jira deployment/JQL helpers, and preview panels for Rules -> Issue tracker.
 window.DASH_APP.part('rules-tracker-pack', () => {
   'use strict';
+
+  const PROVIDERS = [
+    {
+      id: 'github', name: 'GitHub', icon: 'GH',
+      tagline: 'GitHub.com or Enterprise Server',
+      badges: ['Auto-close', 'PRs', 'GraphQL'],
+      keySample: '#42',
+      cliLabel: 'Reuse gh CLI login',
+      defaultEnv: 'GH_TOKEN',
+      defaultRef: 'gh-default',
+      standalone: false,
+      caps: [
+        ['Close on push', 'Automatic', 'ok', 'Closes #N on default branch push'],
+        ['Approvals', 'Body, Comment, Label', 'ok', 'Full edit-history attribution'],
+        ['Sub-issues', 'Native sub-issues', 'ok', 'GitHub parent/subIssues API'],
+        ['Pull Requests', 'Integrated', 'ok', 'Supports Land as: PR & Releases'],
+      ],
+    },
+    {
+      id: 'gitlab', name: 'GitLab', icon: 'GL',
+      tagline: 'GitLab.com or Self-Hosted',
+      badges: ['Auto-close', 'MRs', 'Subgroups'],
+      keySample: '#42',
+      cliLabel: 'Reuse glab CLI login',
+      defaultEnv: 'GITLAB_TOKEN',
+      defaultRef: 'gitlab-main',
+      standalone: false,
+      caps: [
+        ['Close on push', 'Automatic', 'ok', 'Closes #N on default branch push'],
+        ['Approvals', 'Comment & Label', 'warn', 'Body history on Premium/Ultimate'],
+        ['Sub-issues', 'Work Item Tasks', 'ok', 'Native Tasks with body-note fallback'],
+        ['Merge Requests', 'Integrated', 'ok', 'Supports Land as: PR & Releases'],
+      ],
+    },
+    {
+      id: 'azure-devops', name: 'Azure DevOps', icon: 'AZ',
+      tagline: 'Boards Work Items + Repos',
+      badges: ['Auto-close', 'PRs', 'WIQL'],
+      keySample: '#1284',
+      cliLabel: 'Reuse az CLI login',
+      defaultEnv: 'AZDO_PAT',
+      defaultRef: 'azdo-main',
+      standalone: false,
+      caps: [
+        ['Close on push', 'Automatic', 'ok', 'Fixes #N via Azure Repos link'],
+        ['Approvals', 'Comment & Tags', 'warn', 'Tracked via Work Item Updates API'],
+        ['Sub-issues', 'Parent/Child Links', 'ok', 'Native ADO Hierarchy links'],
+        ['Markdown mode', 'Markdown + HTML read', 'ok', 'Markdown on write; converts legacy HTML on read'],
+      ],
+    },
+    {
+      id: 'linear', name: 'Linear', icon: 'LN',
+      tagline: 'Team Workspace (GraphQL)',
+      badges: ['Standalone', 'ENG-123', 'Sub-issues'],
+      keySample: 'ENG-42',
+      cliLabel: null,
+      defaultEnv: 'LINEAR_API_KEY',
+      defaultRef: 'linear-main',
+      standalone: true,
+      caps: [
+        ['Close on push', 'Explicit API close', 'warn', 'Conveyor moves issue to Done on push'],
+        ['Approvals', 'Comment & Label', 'warn', 'Private team workspace by default'],
+        ['Sub-issues & Deps', 'Native GraphQL', 'ok', 'Parent/children and blocks relations'],
+        ['Git Forge', 'Pairs with remote', 'warn', 'GitHub/GitLab/ADO PRs or plain git'],
+      ],
+    },
+    {
+      id: 'jira', name: 'Jira', icon: 'JR',
+      tagline: 'Cloud (v3) or Server / Data Center (v2)',
+      badges: ['Standalone', 'PROJ-123', 'JQL'],
+      keySample: 'CHK-42',
+      cliLabel: null,
+      defaultEnv: 'JIRA_API_TOKEN',
+      defaultRef: 'jira-main',
+      standalone: true,
+      caps: [
+        ['Explicit transition close on push', 'Done transition', 'warn', 'Moves issue via Done transition on push'],
+        ['Comment/Label approvals', 'Comment & Label', 'warn', 'No native edit history verification'],
+        ['JQL/Filter queue scoping', 'JQL or Filter ID', 'ok', 'Scoped automatically to project = "<KEY>"'],
+        ['Paired Git forge', 'Pairs with remote', 'warn', 'GitHub/GitLab/ADO PRs or plain git'],
+      ],
+    },
+    {
+      id: 'local', name: 'Local Markdown', icon: 'MD',
+      tagline: 'Offline files + Board composer',
+      badges: ['Offline', '0 rate limits', 'Any Git'],
+      keySample: '#14',
+      cliLabel: null,
+      defaultEnv: '',
+      defaultRef: '',
+      standalone: true,
+      caps: [
+        ['Close on push', 'Explicit local update', 'ok', 'Updates frontmatter state to closed'],
+        ['Approvals', 'Owner local trust', 'ok', 'No untrusted-outsider friction'],
+        ['Sub-issues', 'Body notes / TACARDS', 'ok', 'Built-in umbrella tracking'],
+        ['Web UI', 'Built into Board', 'ok', 'Create, edit and comment in Board'],
+      ],
+    },
+  ];
+
+  const ADO_PRESETS = {
+    Agile: { open: 'New, Active', closed: 'Closed', notPlanned: 'Removed' },
+    Basic: { open: 'To Do, Doing', closed: 'Done', notPlanned: 'Done' },
+    Scrum: { open: 'New, Approved, Committed', closed: 'Done', notPlanned: 'Removed' },
+  };
 
   function applyStateMap(t, src, keys) {
     const sm = { ...t.stateMap };
@@ -10,7 +116,199 @@ window.DASH_APP.part('rules-tracker-pack', () => {
   }
 
   const copyIf = (t, src, keys) => keys.forEach((k) => { if (src[k]) t[k] = src[k]; else delete t[k]; });
+  const trimCopyIf = (t, src, keys) => keys.forEach((k) => { const v = src[k] && String(src[k]).trim(); if (v) t[k] = v; else delete t[k]; });
   const copyVis = (t, src) => { if (src.visibility === 'public' || src.visibility === 'private') t.visibility = src.visibility; else delete t.visibility; };
+
+  function isJiraCloudHost(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    const s = raw.trim();
+    if (!s) return false;
+    try {
+      const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+      const host = (u.hostname || '').toLowerCase();
+      return host === 'atlassian.net' || host.endsWith('.atlassian.net');
+    } catch {
+      return false;
+    }
+  }
+
+  const jiraDeployOf = (st) => (st && st.jiraDeploy === 'server' ? 'server' : 'cloud');
+
+  function savedJiraAuth(tracker, refs) {
+    const found = refs.find((r) => r.ref === (tracker.authRef || ''));
+    if (found && found.user) return { jiraDeploy: 'cloud', authUser: String(found.user) };
+    if (isJiraCloudHost(tracker.host)) return { jiraDeploy: 'cloud', authUser: '' };
+    if (found) return { jiraDeploy: 'server', authUser: '' };
+    return { jiraDeploy: 'cloud', authUser: '' };
+  }
+
+  function hasCtrl(text) {
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+    }
+    return false;
+  }
+
+  // Mirror conveyor/pylib/tracker/jira_config.py:validate_queue_filter for inline feedback.
+  function stripJqlQuotes(clause) {
+    let out = '';
+    let inQuote = null;
+    for (let i = 0; i < clause.length; i += 1) {
+      const ch = clause[i];
+      if (inQuote !== null) {
+        if (ch === '\\' && i + 1 < clause.length) { i += 1; continue; }
+        if (ch === inQuote) {
+          if (i + 1 < clause.length && clause[i + 1] === inQuote) { i += 1; continue; }
+          inQuote = null;
+        }
+        out += ' ';
+      } else if (ch === '\'' || ch === '"') {
+        inQuote = ch;
+        out += ' ';
+      } else {
+        out += ch;
+      }
+    }
+    return inQuote !== null ? { error: 'Queue JQL has an unclosed string quote.' } : { text: out };
+  }
+
+  function validateJiraQueueFilter(raw) {
+    if (raw === undefined || raw === null) return null;
+    const s = String(raw);
+    if (hasCtrl(s)) return 'Queue JQL cannot contain control characters.';
+    const clean = s.trim();
+    if (!clean) return null;
+    if (/^[0-9]+$/.test(clean)) return Number(clean) > 0 ? null : 'Saved filter ID must be a positive number.';
+    const stripped = stripJqlQuotes(clean);
+    if (stripped.error) return stripped.error;
+    let depth = 0;
+    for (const ch of stripped.text) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') {
+        depth -= 1;
+        if (depth < 0) return 'Queue JQL has unbalanced parentheses.';
+      }
+    }
+    if (depth !== 0) return 'Queue JQL has unbalanced parentheses.';
+    if (/\border\s+by\b/i.test(stripped.text)) return 'Queue JQL cannot contain ORDER BY.';
+    return null;
+  }
+
+  function jiraQueueScopeText(project, queueFilter) {
+    const key = (project && String(project).trim()) || 'KEY';
+    const esc = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const qf = queueFilter && String(queueFilter).trim();
+    if (!qf) return `Scoped to \`project = "${esc}" AND statusCategory != Done\`. Leave blank for all open issues, or enter a JQL clause or saved numeric filter ID.`;
+    if (/^[0-9]+$/.test(qf)) return `Effective JQL: \`project = "${esc}" AND filter = ${qf} AND statusCategory != Done\``;
+    return `Effective JQL: \`project = "${esc}" AND (${qf}) AND statusCategory != Done\``;
+  }
+
+  function jiraHostWarningText(st) {
+    const d = st && st.draft;
+    if (!d || d.type !== 'jira' || jiraDeployOf(st) !== 'server' || !isJiraCloudHost(d.host)) return '';
+    return 'atlassian.net hosts always use Jira Cloud (v3) with Basic email + API token auth on the build host.';
+  }
+
+  function syncJiraHints(root, st, fillText) {
+    if (!root || !st || !st.draft || st.draft.type !== 'jira') return;
+    const scope = root.querySelector('.tracker-jql-scope');
+    if (scope) { scope.replaceChildren(); fillText(scope, jiraQueueScopeText(st.draft.project, st.draft.queueFilter)); }
+    const jqlErrEl = root.querySelector('[data-act="tracker-jql-error"]');
+    if (jqlErrEl) {
+      const msg = validateJiraQueueFilter(st.draft.queueFilter);
+      jqlErrEl.hidden = !msg;
+      jqlErrEl.textContent = msg || '';
+    }
+    const hostWarnEl = root.querySelector('[data-act="tracker-jira-host-warn"]');
+    if (hostWarnEl) {
+      const wmsg = jiraHostWarningText(st);
+      hostWarnEl.hidden = !wmsg;
+      hostWarnEl.textContent = wmsg;
+    }
+  }
+
+  function isLabelWarning(c) {
+    return Boolean(c && (c.warning === true || (c.name === 'labels' && /^warning:/i.test(c.detail || ''))));
+  }
+
+  function renderJiraTestBanner(h, st, checks) {
+    if (!st.draft || st.draft.type !== 'jira' || !checks.length) return null;
+    const byName = new Map(checks.map((c) => [c.name, c]));
+    const anyFail = !st.testResult?.ok || checks.some((c) => !c.ok);
+    const labelWarn = checks.find(isLabelWarning);
+    const access = byName.get('access');
+    const auth = byName.get('auth');
+    const matchTxt = access && access.detail && (access.detail.match(/\b\d+\s+open issues? match\b/i) || [])[0];
+    const parts = [];
+    if (auth) parts.push(auth.ok ? 'Auth OK' : `Auth failed: ${auth.detail || 'check credentials'}`);
+    if (access) parts.push(access.ok ? (matchTxt || access.detail || 'Project readable') : `Project check failed: ${access.detail || 'error'}`);
+    if (labelWarn) parts.push(labelWarn.detail || 'Pack label contains spaces');
+    checks.forEach((c) => {
+      if (c.ok || c.name === 'auth' || c.name === 'access') return;
+      const label = c.name === 'visibility' ? 'Visibility' : c.name === 'labels' ? 'Labels' : c.name;
+      parts.push(`${label} failed: ${c.detail || 'error'}`);
+    });
+    const cls = anyFail ? 'tracker-banner tracker-banner-bad' : labelWarn ? 'tracker-banner tracker-banner-warn' : 'tracker-banner tracker-banner-ok';
+    const banner = h('div', cls, parts.join(' · '));
+    banner.dataset.act = 'tracker-jira-summary';
+    banner.setAttribute('role', anyFail ? 'alert' : 'status');
+    return banner;
+  }
+
+  function renderJiraConnection(h, repo, st, deps) {
+    const { makeField, textInput, selectInput, btnOf, fillText, clearArm, clearTest, redrawTracker } = deps;
+    const d = st.draft, ro = !st.isAdmin, deploy = jiraDeployOf(st);
+    const sm = d.stateMap || (d.stateMap = { done: 'Done', canceled: 'Canceled' });
+    const grid = h('div', 'tracker-form-grid');
+    const seg = h('div', 'tracker-seg');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'Jira deployment mode');
+    [['cloud', 'Jira Cloud (v3)'], ['server', 'Server / Data Center (v2)']].forEach(([mode, label]) => {
+      const b = btnOf(st, h, label, 'btn-quiet tracker-seg-btn', `tracker-jira-deploy-${mode}`, label, () => {
+        if (ro || deploy === mode) return;
+        st.jiraDeploy = mode;
+        clearArm(st);
+        if (clearTest) clearTest();
+        else { st.testResult = null; st.testTime = null; }
+        redrawTracker(st);
+      });
+      b.disabled = ro;
+      b.setAttribute('aria-pressed', String(deploy === mode));
+      seg.append(b);
+    });
+    const hostWarn = h('div', 'tracker-banner tracker-banner-warn', jiraHostWarningText(st));
+    hostWarn.dataset.act = 'tracker-jira-host-warn';
+    hostWarn.setAttribute('role', 'status');
+    hostWarn.hidden = !hostWarn.textContent;
+    const depWrap = makeField(h, 'Deployment', seg, deploy === 'cloud' ? 'Uses REST v3 with ADF and Basic email + API token auth.' : 'Uses REST v2 with text bodies and Bearer PAT auth.', true);
+    depWrap.append(hostWarn);
+    grid.append(
+      depWrap,
+      makeField(h, 'Site URL', textInput(h, repo, st, 'tracker-host', d.host, deploy === 'cloud' ? 'https://example.atlassian.net' : 'https://jira.example.com', ro, (v) => { d.host = v; clearArm(st); }), 'HTTPS base URL for your Jira site (no credentials in URL).'),
+      makeField(h, 'Project key', textInput(h, repo, st, 'tracker-project', d.project, 'CHK', ro, (v) => { d.project = v; clearArm(st); }), `Issues show as \`${(d.project && d.project.trim()) || 'CHK'}-42\`.`),
+    );
+    if (deploy === 'cloud') {
+      grid.append(
+        makeField(h, 'Email (Cloud only)', textInput(h, repo, st, 'tracker-jira-email', st.authUser || '', 'dev@example.com', ro, (v) => { st.authUser = v; clearArm(st); }, 'email'), 'Required for Jira Cloud (v3) Basic authentication.'),
+      );
+    }
+    const qfWrap = makeField(h, 'Queue JQL filter or saved filter ID', textInput(h, repo, st, 'tracker-queue-filter', d.queueFilter || '', 'labels = "conveyor" AND priority in (High, Highest)', ro, (v) => { d.queueFilter = v; clearArm(st); }), null, true);
+    const scopeEl = fillText(h('span', 'tracker-hint tracker-jql-scope'), jiraQueueScopeText(d.project, d.queueFilter));
+    const jqlErrMsg = validateJiraQueueFilter(d.queueFilter);
+    const jqlErrEl = h('div', 'tracker-banner tracker-banner-bad', jqlErrMsg || '');
+    jqlErrEl.dataset.act = 'tracker-jql-error';
+    jqlErrEl.setAttribute('role', 'alert');
+    jqlErrEl.hidden = !jqlErrMsg;
+    qfWrap.append(scopeEl, jqlErrEl);
+    grid.append(
+      qfWrap,
+      makeField(h, 'Done transition', textInput(h, repo, st, 'tracker-sm-done', sm.done, 'Done', ro, (v) => { sm.done = v; clearArm(st); })),
+      makeField(h, 'Canceled transition', textInput(h, repo, st, 'tracker-sm-canceled', sm.canceled, 'Canceled', ro, (v) => { sm.canceled = v; clearArm(st); })),
+      makeField(h, 'Paired Git forge', selectInput(h, repo, st, 'tracker-jira-forge', [['auto', 'Auto-detect from git remote'], ['none', 'None (plain Git push only)']], d.forge || 'auto', ro, (v) => { d.forge = v; clearArm(st); redrawTracker(st); }), 'Choose whether Conveyor opens Pull Requests on your git remote.', true),
+    );
+    return grid;
+  }
 
   const PACK_BUILDERS = {
     github(t, d) {
@@ -34,6 +332,11 @@ window.DASH_APP.part('rules-tracker-pack', () => {
     linear(t, d) {
       copyIf(t, d, ['team', 'project', 'authRef']);
       if (typeof d.syncPriority === 'boolean') t.syncPriority = d.syncPriority;
+      applyStateMap(t, d.stateMap, ['done', 'canceled']);
+      t.forge = d.forge || 'auto';
+    },
+    jira(t, d) {
+      trimCopyIf(t, d, ['host', 'project', 'queueFilter', 'authRef']);
       applyStateMap(t, d.stateMap, ['done', 'canceled']);
       t.forge = d.forge || 'auto';
     },
@@ -81,10 +384,11 @@ window.DASH_APP.part('rules-tracker-pack', () => {
       const fl = h('div');
       fl.append(h('strong', null, 'Git Forge pairing'), h('p', 'tracker-desc', 'Choose whether Conveyor also opens Pull Requests on your git remote.'));
       const seg = h('div', 'tracker-seg');
+      const defForge = st.draft.type === 'local' ? 'none' : 'auto';
       [['auto', 'Auto from git remote'], ['none', 'Plain Git push only (Main)']].forEach(([v, label]) => {
-        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-forge-${v}`, label, () => { if (!st.isAdmin) return; st.draft.forge = v; clearArm(st); redrawTracker(); });
+        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-forge-${v}`, label, () => { if (!st.isAdmin) return; st.draft.forge = v; clearArm(st); redrawTracker(st); });
         b.disabled = !st.isAdmin;
-        b.setAttribute('aria-pressed', String((st.draft.forge || (st.draft.type === 'linear' ? 'auto' : 'none')) === v));
+        b.setAttribute('aria-pressed', String((st.draft.forge || defForge) === v));
         seg.append(b);
       });
       top.append(fl, seg);
@@ -113,5 +417,18 @@ window.DASH_APP.part('rules-tracker-pack', () => {
     return sec;
   }
 
-  return { toPackTracker, renderCapabilities, renderPreview };
+  return {
+    PROVIDERS,
+    ADO_PRESETS,
+    jiraDeployOf,
+    savedJiraAuth,
+    validateJiraQueueFilter,
+    syncJiraHints,
+    isLabelWarning,
+    renderJiraTestBanner,
+    renderJiraConnection,
+    toPackTracker,
+    renderCapabilities,
+    renderPreview,
+  };
 });

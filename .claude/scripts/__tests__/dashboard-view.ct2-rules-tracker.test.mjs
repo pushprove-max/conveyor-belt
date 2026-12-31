@@ -97,7 +97,7 @@ test('Rules -> Issue tracker renders pill, loads config, switches provider forms
 
   const section = rulesP(w).querySelector('[data-set="tracker"]');
   assert.ok(section && !section.hidden, 'tracker section should be visible for ?group=tracker');
-  assert.equal(section.querySelectorAll('.tracker-prov-card').length, 5, 'all 5 providers must render');
+  assert.equal(section.querySelectorAll('.tracker-prov-card').length, 6, 'all 6 providers must render');
 
   // Auto-detect pre-fills GitLab coordinates.
   act(section, 'tracker-detect').click();

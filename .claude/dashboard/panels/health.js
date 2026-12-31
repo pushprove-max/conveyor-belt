@@ -339,7 +339,7 @@ window.DASH_APP.panel({
         const pxRow = route('API proxy', px, { works: 'ok', fails: 'bad' });
         if (pxRow) pxRow.next = `Start the proxy on ${ctx.machine}, or set the host file's claudeProxy to a proxy that runs. The blocked card shows its error.`;
       }
-      const tNames = { github: 'GitHub', gitlab: 'GitLab', 'azure-devops': 'Azure DevOps', linear: 'Linear', local: 'Local Markdown' };
+      const tNames = { github: 'GitHub', gitlab: 'GitLab', 'azure-devops': 'Azure DevOps', linear: 'Linear', jira: 'Jira', local: 'Local Markdown' };
       const tType = typeof r.trackerType === 'string' && r.trackerType ? r.trackerType : (r.trackerHealth && typeof r.trackerHealth.type === 'string' ? r.trackerHealth.type : 'github');
       const tName = tNames[tType] || tType;
       const th = r.trackerHealth && typeof r.trackerHealth === 'object' ? r.trackerHealth : null;

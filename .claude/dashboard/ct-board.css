@@ -444,7 +444,7 @@ dialog.rules-wf-modal::backdrop { background: var(--modal-scrim); }
   padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); border-radius: var(--radius-sm);
   background: var(--info-bg); border: 1px solid var(--border); font-size: var(--fs-sm);
 }
-.tracker-provider-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
+.tracker-provider-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
 @media (max-width: 960px) { .tracker-provider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .tracker-provider-grid { grid-template-columns: 1fr; } }
 .tracker-prov-card {

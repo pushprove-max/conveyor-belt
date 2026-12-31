@@ -147,6 +147,12 @@ if isinstance(draft_auth, dict):
         secret = tok
     elif method != "cli":
         fail_auth("no credentials configured")
+    if ttype == "jira" and secret is not None:
+        jira_user = draft_auth.get("user")
+        if jira_user:
+            env["JIRA_EMAIL"] = jira_user
+        else:
+            env.pop("JIRA_EMAIL", None)
 
 tmpdir = tempfile.mkdtemp(prefix="conveyor-proj-test-")
 try:
@@ -391,6 +397,8 @@ def _validate_auth_ref_fields(raw, tauth):
     for field in ('host', 'org'):
         if field in raw and raw[field] not in (None, ''):
             clean[field] = tauth._validate_opt_coord(raw[field], f'answers.authRef.{field}')
+    if 'user' in raw and raw['user'] not in (None, ''):
+        clean['user'] = tauth._validate_user_email(raw['user'], 'answers.authRef.user')
     if method == 'env':
         if 'envVar' not in raw:
             return None, "answers.authRef.method 'env' requires envVar"

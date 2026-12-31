@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom view tests for Jira configuration and connection testing in Rules -> Issue tracker
+// (parts/rules-tracker.js, parts/rules-tracker-pack.js): provider selection, Cloud vs Server/DC
+// Email visibility & auth.user payload, JQL scope helper & validation errors, connection test
+// matching issue count & label space warning, 2-click Save with active-card 409 guard, and
+// non-admin read-only masking.
+import assert from 'node:assert/strict';
+import { cases, full, deliver, settle, act, rulesP, panel } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+function jsonRes(status, data) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(JSON.stringify(data)),
+    json: () => Promise.resolve(data),
+  });
+}
+
+function mockTrackerFetch(w, handlers) {
+  const calls = [];
+  const orig = w.fetch;
+  w.fetch = (url, opts = {}) => {
+    const u = String(url);
+    if (u.startsWith('/api/tracker/')) {
+      const method = (opts.method || 'GET').toUpperCase();
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ method, url: u, body });
+      const key = `${method} ${u.split('?')[0]}`;
+      if (handlers[key]) return handlers[key](u, body, opts);
+      return jsonRes(404, { error: `unmocked ${key}` });
+    }
+    return orig ? orig(url, opts) : jsonRes(404, {});
+  };
+  return calls;
+}
+
+const baseConfig = (overrides = {}) => ({
+  repo: 'sample',
+  isAdmin: true,
+  configured: false,
+  tracker: { type: 'github' },
+  authRefs: [],
+  activeCards: 0,
+  activeCardIds: [],
+  detected: null,
+  remoteUrl: 'https://github.com/example/sample.git',
+  ...overrides,
+});
+
+// Bug caught: Jira provider missing or Cloud/Server toggle failing to show/hide Email and control auth.user in test payload and preview.
+test('Rules -> Issue tracker selects Jira, toggles Cloud vs Server/DC Email visibility, and sends user only for Cloud', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  const calls = mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/test': (_u, body) => jsonRes(200, {
+      ok: true,
+      type: 'jira',
+      checks: [
+        { name: 'auth', ok: true, detail: `authenticated on ${body.tracker.host}` },
+        { name: 'access', ok: true, detail: `project ${body.tracker.project}; 14 open issues match` },
+        { name: 'labels', ok: true, detail: 'warning: pack label(s) contain spaces (disallowed by Jira): needs review' },
+        { name: 'visibility', ok: true, detail: 'private' },
+      ],
+    }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  act(sec(), 'tracker-pick-jira').click();
+  await settle();
+
+  const jiraCard = act(sec(), 'tracker-pick-jira');
+  assert.equal(jiraCard.getAttribute('aria-checked'), 'true');
+  assert.equal(jiraCard.querySelector('.tracker-prov-icon').textContent, 'JR');
+  assert.ok(sec().querySelector('.tracker-forge-pair'), 'Jira standalone tracker must show Git Forge pairing');
+
+  // Cloud (v3) is default: Email input is visible.
+  assert.equal(act(sec(), 'tracker-jira-deploy-cloud').getAttribute('aria-pressed'), 'true');
+  const emailEl = act(sec(), 'tracker-jira-email');
+  assert.ok(emailEl && emailEl.tagName === 'INPUT', 'Cloud mode must show Email input');
+
+  act(sec(), 'tracker-host').value = 'https://example.atlassian.net';
+  act(sec(), 'tracker-host').dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-project').value = 'CHK';
+  act(sec(), 'tracker-project').dispatchEvent(new w.Event('input'));
+  emailEl.value = 'dev@example.com';
+  emailEl.dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-queue-filter').value = 'labels = "conveyor"';
+  act(sec(), 'tracker-queue-filter').dispatchEvent(new w.Event('input'));
+
+  // Inline JQL scope helper wraps with project = "CHK".
+  assert.match(sec().querySelector('.tracker-jql-scope').textContent, /project = "CHK" AND \(labels = "conveyor"\)/);
+
+  // Token preview keeps .conveyor/project.json secret-free and includes user in auth preview.
+  act(sec(), 'tracker-auth-token').click();
+  await settle();
+  const tokInp = act(sec(), 'tracker-token-input');
+  const rawTok = 'jira-cloud-secret-9999';
+  tokInp.value = rawTok;
+  tokInp.dispatchEvent(new w.Event('input'));
+  const packJson = JSON.parse(sec().querySelector('.tracker-code-block').textContent);
+  assert.equal(packJson.tracker.type, 'jira');
+  assert.equal(packJson.tracker.project, 'CHK');
+  assert.equal(packJson.tracker.queueFilter, 'labels = "conveyor"');
+  assert.equal(packJson.tracker.forge, 'auto');
+  assert.ok(!JSON.stringify(packJson).includes(rawTok), 'pack preview must not leak token');
+
+  act(sec(), 'tracker-code-auth').click();
+  await settle();
+  const authPreview = sec().querySelector('.tracker-code-block').textContent;
+  assert.match(authPreview, /"user": "dev@example\.com"/);
+  assert.ok(!authPreview.includes(rawTok), 'auth preview must mask token');
+
+  // Test connection surfaces matching issue count and warns about space-containing pack label.
+  act(sec(), 'tracker-test').click();
+  await settle(); await settle();
+  const testCallCloud = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/test').at(-1);
+  assert.equal(testCallCloud.body.auth.user, 'dev@example.com');
+  assert.match(act(sec(), 'tracker-jira-summary').textContent, /14 open issues match/);
+  assert.match(act(sec(), 'tracker-jira-summary').className, /tracker-banner-warn/);
+  const labelRow = Array.from(sec().querySelectorAll('.tracker-test-item')).find((el) => el.querySelector('strong').textContent === 'labels');
+  assert.equal(labelRow.querySelector('.chip').textContent, 'Warn');
+
+  // Toggle to Server / Data Center (v2): clears stale test result, hides Email, warns on *.atlassian.net, omits auth.user.
+  act(sec(), 'tracker-jira-deploy-server').click();
+  await settle();
+  assert.equal(sec().querySelector('[data-act="tracker-jira-email"]'), null, 'Server/DC mode must hide Email input');
+  assert.equal(sec().querySelector('[data-act="tracker-jira-summary"]'), null, 'deployment switch must clear stale test result');
+  assert.equal(act(sec(), 'tracker-jira-host-warn').hidden, false, 'atlassian.net with Server/DC must warn user');
+
+  act(sec(), 'tracker-host').value = 'https://jira.example.com';
+  act(sec(), 'tracker-host').dispatchEvent(new w.Event('input'));
+  assert.equal(act(sec(), 'tracker-jira-host-warn').hidden, true);
+  act(sec(), 'tracker-test').click();
+  await settle(); await settle();
+  const testCallServer = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/test').at(-1);
+  assert.equal('user' in testCallServer.body.auth, false, 'Server/DC auth payload must omit user');
+});
+
+// Bug caught: invalid JQL (ORDER BY, unbalanced parens, unclosed quote) saved silently or failed to show inline error and server error.
+test('Rules -> Issue tracker surfaces invalid JQL syntax errors inline and from Test connection', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/test': () => jsonRes(200, {
+      ok: false,
+      type: 'jira',
+      checks: [
+        { name: 'auth', ok: false, detail: 'invalid tracker.queueFilter: ORDER BY is not allowed in JQL clause' },
+        { name: 'access', ok: false, detail: 'skipped until authenticated' },
+        { name: 'labels', ok: false, detail: 'skipped until authenticated' },
+        { name: 'visibility', ok: false, detail: 'fail-closed to public until verified' },
+      ],
+    }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  act(sec(), 'tracker-pick-jira').click();
+  await settle();
+
+  const qf = act(sec(), 'tracker-queue-filter');
+  const errEl = () => act(sec(), 'tracker-jql-error');
+
+  qf.value = 'labels = "conveyor" ORDER BY created DESC';
+  qf.dispatchEvent(new w.Event('input'));
+  assert.equal(errEl().hidden, false);
+  assert.match(errEl().textContent, /ORDER BY/);
+  assert.equal(act(sec(), 'tracker-save').disabled, true, 'invalid JQL must disable Save');
+
+  // Test connection still surfaces backend validation message in the summary banner.
+  act(sec(), 'tracker-test').click();
+  await settle(); await settle();
+  assert.match(act(sec(), 'tracker-jira-summary').textContent, /ORDER BY is not allowed/);
+
+  qf.value = 'priority in (High, Highest';
+  qf.dispatchEvent(new w.Event('input'));
+  assert.equal(errEl().hidden, false);
+  assert.match(errEl().textContent, /unbalanced parentheses/i);
+  assert.equal(act(sec(), 'tracker-save').disabled, true);
+
+  qf.value = 'labels = "unclosed';
+  qf.dispatchEvent(new w.Event('input'));
+  assert.equal(errEl().hidden, false);
+  assert.match(errEl().textContent, /unclosed string quote/i);
+
+  // Saved numeric filter ID clears the error and shows filter = <id> scope.
+  qf.value = '1024';
+  qf.dispatchEvent(new w.Event('input'));
+  assert.equal(errEl().hidden, true);
+  assert.match(sec().querySelector('.tracker-jql-scope').textContent, /filter = 1024/);
+  assert.equal(act(sec(), 'tracker-save').disabled, false);
+});
+
+// Bug caught: switching to Jira skipped 2-click confirm or left Save enabled after 409 active-cards response.
+test('Rules -> Issue tracker enforces 2-click Save confirmation and 409 active-card guard for Jira', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  let shouldConflict = false;
+  const calls = mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/config': (_u, body) => (shouldConflict
+      ? jsonRes(409, { error: 'Cards running.', activeCardIds: ['c-42'] })
+      : jsonRes(200, { ok: true, switched: true, tracker: body.tracker, heldIssues: 7, authRefs: [] })),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  act(sec(), 'tracker-pick-jira').click();
+  await settle();
+  act(sec(), 'tracker-host').value = 'https://example.atlassian.net';
+  act(sec(), 'tracker-host').dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-project').value = 'CHK';
+  act(sec(), 'tracker-project').dispatchEvent(new w.Event('input'));
+
+  // First click arms switch only.
+  act(sec(), 'tracker-save').click();
+  await settle();
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+  assert.equal(act(sec(), 'tracker-save').dataset.armed, 'tracker-switch');
+  assert.match(act(sec(), 'tracker-save').textContent, /Confirm switch to Jira/);
+
+  // Second click posts switch and holds open issues.
+  act(sec(), 'tracker-save').click();
+  await settle(); await settle();
+  const posts = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.tracker.type, 'jira');
+  assert.match(sec().querySelector('.tracker-banner-ok').textContent, /Held 7 open issue/);
+
+  // Fresh 409 conflict case blocks switching and disables Save.
+  shouldConflict = true;
+  const w2 = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w2, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/config': () => jsonRes(409, { error: 'Cards running.', activeCardIds: ['c-42'] }),
+  });
+  deliver(w2, full());
+  await settle(); await settle();
+  const sec2 = () => rulesP(w2).querySelector('[data-set="tracker"]');
+  act(sec2(), 'tracker-pick-jira').click();
+  await settle();
+  act(sec2(), 'tracker-host').value = 'https://jira.example.com';
+  act(sec2(), 'tracker-host').dispatchEvent(new w2.Event('input'));
+  act(sec2(), 'tracker-project').value = 'OPS';
+  act(sec2(), 'tracker-project').dispatchEvent(new w2.Event('input'));
+  act(sec2(), 'tracker-save').click();
+  await settle();
+  act(sec2(), 'tracker-save').click();
+  await settle(); await settle();
+  assert.equal(act(sec2(), 'tracker-save').disabled, true);
+  assert.equal(act(sec2(), 'tracker-save').textContent, 'Blocked: 1 card running');
+  assert.match(sec2().querySelector('.tracker-save-note').textContent, /c-42/);
+});
+
+// Bug caught: non-admin viewers saw editable Jira fields, token inputs, or Save/Test/Remove controls.
+test('Rules -> Issue tracker renders read-only masked Jira view for non-admin users', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({
+      isAdmin: false,
+      configured: true,
+      tracker: { type: 'jira', host: 'https://example.atlassian.net', project: 'CHK', queueFilter: 'labels = "conveyor"', forge: 'auto', authRef: 'jira-main' },
+      authRefs: [{ ref: 'jira-main', type: 'jira', method: 'token', host: 'https://example.atlassian.net', user: 'dev@example.com', token: '****77ab' }],
+    })),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = rulesP(w).querySelector('[data-set="tracker"]');
+  assert.equal(sec.querySelector('input[type="password"]'), null, 'non-admin must not see token input');
+  assert.equal(sec.querySelector('[data-act="tracker-save"]'), null, 'non-admin must not see save button');
+  assert.equal(sec.querySelector('[data-act="tracker-test"]'), null, 'non-admin must not see test button');
+  assert.equal(sec.querySelector('[data-act^="tracker-auth-remove-"]'), null, 'non-admin must not see remove button');
+  assert.equal(act(sec, 'tracker-jira-deploy-cloud').disabled, true);
+  assert.equal(act(sec, 'tracker-jira-deploy-server').disabled, true);
+  assert.equal(act(sec, 'tracker-host').disabled, true);
+  assert.equal(act(sec, 'tracker-project').disabled, true);
+  assert.equal(act(sec, 'tracker-jira-email').disabled, true);
+  assert.equal(act(sec, 'tracker-queue-filter').disabled, true);
+  assert.match(sec.querySelector('.tracker-readonly').textContent, /\*\*\*\*77ab/);
+  assert.match(sec.querySelector('.tracker-readonly').textContent, /dev@example\.com/);
+});
+
+// Bug caught (E1): editing Jira Cloud email or switching Cloud vs Server/DC on a saved token profile left Save enabled and sent stale auth on Test/Save.
+test('Rules -> Issue tracker requires token re-entry when Jira email or deployment changes on a saved token profile', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  const calls = mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({
+      configured: true,
+      tracker: { type: 'jira', host: 'https://example.atlassian.net', project: 'CHK', forge: 'auto', authRef: 'jira-main' },
+      authRefs: [{ ref: 'jira-main', type: 'jira', method: 'token', host: 'https://example.atlassian.net', user: 'old@example.com', token: '****99aa' }],
+    })),
+    'POST /api/tracker/test': () => jsonRes(200, { ok: true, type: 'jira', checks: [{ name: 'auth', ok: true, detail: 'ok' }] }),
+    'POST /api/tracker/config': (_u, body) => jsonRes(200, { ok: true, switched: false, tracker: body.tracker, authRefs: [{ ref: 'jira-main', type: 'jira', method: 'token', host: body.tracker.host, ...(body.auth?.user ? { user: body.auth.user } : {}), token: '****88bb' }] }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  assert.equal(act(sec(), 'tracker-save').disabled, true, 'saved Jira profile starts clean');
+
+  // Change Cloud email without re-entering token -> Save disabled, Test blocked with error (no stale request).
+  const email = act(sec(), 'tracker-jira-email');
+  email.value = 'new@example.com';
+  email.dispatchEvent(new w.Event('input'));
+  assert.equal(act(sec(), 'tracker-save').disabled, true, 'changing email without token must disable Save');
+  assert.match(sec().querySelector('.tracker-save-note').textContent, /Re-enter your token/i);
+  act(sec(), 'tracker-test').click();
+  await settle();
+  assert.equal(calls.filter((c) => c.url === '/api/tracker/test').length, 0, 'Test must not send stale saved profile');
+  assert.match(sec().querySelector('.tracker-test-box .tracker-banner-bad').textContent, /Re-enter your token/i);
+
+  // Re-enter token -> Save enables and sends auth.user.
+  const tok = act(sec(), 'tracker-token-input');
+  tok.value = 'new-jira-token-88bb';
+  tok.dispatchEvent(new w.Event('input'));
+  assert.equal(act(sec(), 'tracker-save').disabled, false);
+  act(sec(), 'tracker-save').click();
+  await settle(); await settle();
+  const saveCall = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config').at(-1);
+  assert.equal(saveCall.body.auth.user, 'new@example.com');
+  assert.equal(saveCall.body.auth.token, 'new-jira-token-88bb');
+
+  // Toggle to Server/DC without token -> Save disabled again, Test blocked.
+  act(sec(), 'tracker-jira-deploy-server').click();
+  await settle();
+  assert.equal(act(sec(), 'tracker-save').disabled, true, 'switching deployment without token must disable Save');
+  act(sec(), 'tracker-test').click();
+  await settle();
+  assert.equal(calls.filter((c) => c.url === '/api/tracker/test').length, 0, 'Server/DC toggle must not test stale Cloud profile');
+});
+
+// Bug caught (E6): renderJiraTestBanner dropped failed visibility/labels check details when auth and access passed.
+test('Rules -> Issue tracker summary banner includes failed visibility and labels checks', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/test': () => jsonRes(200, {
+      ok: false,
+      type: 'jira',
+      checks: [
+        { name: 'auth', ok: true, detail: 'ok' },
+        { name: 'access', ok: true, detail: 'project CHK; 14 open issues match' },
+        { name: 'labels', ok: false, detail: 'label probe rejected' },
+        { name: 'visibility', ok: false, detail: 'anonymous HTTP 500' },
+      ],
+    }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  act(sec(), 'tracker-pick-jira').click();
+  await settle();
+  act(sec(), 'tracker-test').click();
+  await settle(); await settle();
+  const banner = act(sec(), 'tracker-jira-summary');
+  assert.match(banner.className, /tracker-banner-bad/);
+  assert.match(banner.textContent, /Visibility failed: anonymous HTTP 500/);
+  assert.match(banner.textContent, /Labels failed: label probe rejected/);
+});
+
+// Bug caught (E5): Health tNames omitted jira and rendered lowercase "Issue tracker (jira)".
+test('Telemetry -> Health displays capitalized Jira provider name', async () => {
+  const d = full();
+  d.panels.health.data.records = [{
+    ...d.panels.health.data.records[0],
+    repo: 'sample',
+    trackerType: 'jira',
+    trackerHealth: { type: 'jira', ok: true, reached: true, readAt: '1' },
+    gh: true,
+    ghReached: true,
+  }];
+  const w = v2({ tab: 'overview', open: ['health'] });
+  deliver(w, d);
+  w.history.replaceState(null, '', '?tab=overview&view=health');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  const text = panel(w, 'health').textContent;
+  assert.match(text, /Issue tracker \(Jira\)/);
+  assert.doesNotMatch(text, /Issue tracker \(jira\)/);
+});
+
+// Bug caught (E2): Add Project wizard skipped Jira live hints, coord/JQL/email validation, and draft reload of jiraDeploy/authUser.
+test('Add Project wizard updates Jira hints live, validates coords/JQL/email, and restores jiraDeploy/authUser on reload', async () => {
+  const draft = {
+    step: 2,
+    maxStep: 2,
+    flow: 'add',
+    target: '/srv/repos/sample',
+    mode: 'folder',
+    inspectResult: { name: 'sample', commit: 'a'.repeat(40), questions: [], remoteUrl: 'https://github.com/example/sample.git' },
+    inspectedTarget: '/srv/repos/sample',
+    projectName: 'sample',
+    qAnswers: {},
+    tracker: {
+      draft: { type: 'jira', host: '', project: '', queueFilter: '', forge: 'auto', stateMap: { done: 'Done', canceled: 'Canceled' } },
+      authMethod: 'env',
+      authRef: 'jira-sample',
+      envVar: 'JIRA_API_TOKEN',
+      jiraDeploy: 'cloud',
+      authUser: '',
+    },
+    needsToken: false,
+  };
+  const w = v2({ query: '?tab=rules&view=add-project' });
+  w.sessionStorage.setItem('conveyor-project-wizard-draft', JSON.stringify(draft));
+  mockTrackerFetch(w, {});
+  const origFetch = w.fetch;
+  w.fetch = (url, opts) => {
+    if (String(url).startsWith('/api/projects/logins')) return jsonRes(200, { logins: [] });
+    return origFetch(url, opts);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  const root = () => w.document.getElementById('project-wizard');
+
+  // Empty host/project fails Next.
+  act(root(), 'pw-next').click();
+  await settle();
+  assert.match(root().textContent, /Enter the Jira site URL and project key/);
+
+  // Live JQL scope, JQL error, and atlassian.net warning update on input inside wizard.
+  act(root(), 'tracker-host').value = 'https://example.atlassian.net';
+  act(root(), 'tracker-host').dispatchEvent(new w.Event('input'));
+  act(root(), 'tracker-project').value = 'CHK';
+  act(root(), 'tracker-project').dispatchEvent(new w.Event('input'));
+  act(root(), 'tracker-queue-filter').value = 'labels = "x" ORDER BY created DESC';
+  act(root(), 'tracker-queue-filter').dispatchEvent(new w.Event('input'));
+  assert.match(root().querySelector('.tracker-jql-scope').textContent, /project = "CHK"/);
+  assert.equal(act(root(), 'tracker-jql-error').hidden, false);
+  act(root(), 'pw-next').click();
+  await settle();
+  assert.match(root().textContent, /ORDER BY/);
+
+  // Fix JQL, leave Cloud email blank -> Next asks for email.
+  act(root(), 'tracker-queue-filter').value = 'labels = "x"';
+  act(root(), 'tracker-queue-filter').dispatchEvent(new w.Event('input'));
+  assert.equal(act(root(), 'tracker-jql-error').hidden, true);
+  act(root(), 'pw-next').click();
+  await settle();
+  assert.match(root().textContent, /Enter your Jira Cloud email address/);
+
+  // Fill email and confirm draft persists jiraDeploy/authUser; toggle to server and confirm host warning updates.
+  act(root(), 'tracker-jira-email').value = 'dev@example.com';
+  act(root(), 'tracker-jira-email').dispatchEvent(new w.Event('input'));
+  const savedCloud = JSON.parse(w.sessionStorage.getItem('conveyor-project-wizard-draft'));
+  assert.equal(savedCloud.tracker.jiraDeploy, 'cloud');
+  assert.equal(savedCloud.tracker.authUser, 'dev@example.com');
+  act(root(), 'tracker-jira-deploy-server').click();
+  await settle();
+  assert.equal(act(root(), 'tracker-jira-host-warn').hidden, false);
+  const savedServer = JSON.parse(w.sessionStorage.getItem('conveyor-project-wizard-draft'));
+  assert.equal(savedServer.tracker.jiraDeploy, 'server');
+  assert.equal(root().querySelector('[data-act="tracker-jira-email"]'), null);
+
+  // Reloading from saved draft restores jiraDeploy='server' (Email hidden).
+  const w2 = v2({ query: '?tab=rules&view=add-project' });
+  w2.sessionStorage.setItem('conveyor-project-wizard-draft', JSON.stringify(savedServer));
+  const origFetch2 = w2.fetch;
+  w2.fetch = (url, opts) => (String(url).startsWith('/api/projects/logins') ? jsonRes(200, { logins: [] }) : origFetch2(url, opts));
+  deliver(w2, full());
+  await settle(); await settle();
+  assert.equal(w2.document.getElementById('project-wizard').querySelector('[data-act="tracker-jira-email"]'), null);
+});

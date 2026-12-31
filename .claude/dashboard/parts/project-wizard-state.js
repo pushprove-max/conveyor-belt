@@ -69,6 +69,8 @@
       authMethod: st.authMethod,
       authRef: st.authRef,
       envVar: st.envVar,
+      jiraDeploy: st.jiraDeploy === 'server' ? 'server' : 'cloud',
+      authUser: strOr(st.authUser),
       template: st.template,
       advOpen: Boolean(st.advOpen),
     };
@@ -119,6 +121,8 @@
       st.authMethod = ['saved', 'token', 'env'].includes(dt.authMethod) ? dt.authMethod : 'cli';
       st.authRef = strOr(dt.authRef);
       st.envVar = strOr(dt.envVar);
+      st.jiraDeploy = dt.jiraDeploy === 'server' ? 'server' : 'cloud';
+      st.authUser = strOr(dt.authUser);
       st.template = strOr(dt.template, 'Agile');
       st.advOpen = Boolean(dt.advOpen);
       st.detected = normalizeDetected(inspectResult && inspectResult.tracker);
@@ -247,13 +251,17 @@
     return ok;
   }
 
-  function trackerCoordError(d, hasRemote) {
+  function trackerCoordError(d, hasRemote, tf) {
     const req = {
       github: () => (!(d.repo || '').trim() && !hasRemote ? 'Enter a GitHub repository (owner/repository).' : null),
       gitlab: () => (!(d.repo || '').trim() ? 'Enter a GitLab project path.' : null),
       'azure-devops': () => (!(d.org || '').trim() || !(d.project || '').trim()
         ? 'Enter the Azure DevOps organization and project name.' : null),
       linear: () => (!(d.team || '').trim() ? 'Enter a Linear team key.' : null),
+      jira: () => {
+        if (!(d.host || '').trim() || !(d.project || '').trim()) return 'Enter the Jira site URL and project key.';
+        return tf && typeof tf.validateJiraQueueFilter === 'function' ? tf.validateJiraQueueFilter(d.queueFilter) : null;
+      },
     };
     return req[d.type] ? req[d.type]() : null;
   }
@@ -289,7 +297,7 @@
     return found ? 'A login with this name exists. Use it, or choose another name.' : '';
   }
 
-  function validateTracker(st, inspectResult, fieldErrors, W) {
+  function validateTracker(st, inspectResult, fieldErrors, W, tf) {
     fieldErrors.delete('tracker');
     fieldErrors.delete('token');
     const d = st.draft;
@@ -299,10 +307,15 @@
     }
     const hasRemote = Boolean(inspectResult && inspectResult.remoteUrl)
       || Boolean(W && W.flow === 'create' && (W.homeChoice === 'github' || (W.homeChoice === 'url' && strOr(W.homeUrl).trim())));
-    const coordErr = trackerCoordError(d, hasRemote);
+    const coordErr = trackerCoordError(d, hasRemote, tf);
     if (coordErr) { fieldErrors.set('tracker', coordErr); return false; }
     if (W ? !usesAuthPayload(W, st) : d.type === 'local') return true;
     if (loginError(st)) return false;
+    const isJiraCloud = d.type === 'jira' && (tf && typeof tf.jiraDeployOf === 'function' ? tf.jiraDeployOf(st) : (st.jiraDeploy === 'server' ? 'server' : 'cloud')) === 'cloud';
+    if (isJiraCloud && st.authMethod !== 'saved' && !(st.authUser || '').trim()) {
+      fieldErrors.set('tracker', 'Enter your Jira Cloud email address.');
+      return false;
+    }
     if (st.authMethod === 'token' && !st.tokenDraft.trim()) {
       fieldErrors.set('token', 'Enter your token to continue.');
       return false;

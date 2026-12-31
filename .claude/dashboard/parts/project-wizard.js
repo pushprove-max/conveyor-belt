@@ -128,6 +128,7 @@
     return {
       loaded: true, loading: false, isAdmin: true, configured: false, saved: null, draft,
       authMethod: 'cli', authRef: '', envVar: 'GH_TOKEN', tokenDraft: '',
+      jiraDeploy: 'cloud', authUser: '',
       authRefs: [], activeCards: 0, activeCardIds: [], detected: null, remoteUrl: null,
       testResult: null, testTime: null, testError: null, testing: false, detecting: false,
       saving: false, advOpen: false, armed: false, armTimer: null, template: 'Agile',
@@ -204,6 +205,8 @@
       auth: tf.buildAuthPayload(st),
       remoteUrl: currentRemoteUrl(st),
       authOnly: testAuthOnly(st),
+      jiraDeploy: st.draft.type === 'jira' ? (st.jiraDeploy || 'cloud') : null,
+      authUser: st.draft.type === 'jira' ? (st.authUser || '').trim() : null,
     });
   }
 
@@ -545,7 +548,7 @@
         else finishRepository(W.createOptions, 'empty');
       } else runInspect(btn);
     } else if (W.step === 2) {
-      if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W)) { render(); return; }
+      if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W, trackerForm())) { render(); return; }
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     } else if (W.step === 3) {
       if (!ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { render(); return; }
@@ -570,7 +573,7 @@
       for (let s = W.step; s < idx; s += 1) {
         if (s === 1 && !canLeaveRepo()) { W.step = 1; render(); return; }
         if (s === 1 && W.flow === 'create') pc.syncCreateTracker();
-        if (s === 2 && !ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W)) { W.step = 2; render(); return; }
+        if (s === 2 && !ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W, trackerForm())) { W.step = 2; render(); return; }
         if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { W.step = 3; render(); return; }
       }
     }

@@ -10,96 +10,9 @@
   'use strict';
 
   let S, ARM_MS, button, draw, relength;
-
-  const PROVIDERS = [
-    {
-      id: 'github', name: 'GitHub', icon: 'GH',
-      tagline: 'GitHub.com or Enterprise Server',
-      badges: ['Auto-close', 'PRs', 'GraphQL'],
-      keySample: '#42',
-      cliLabel: 'Reuse gh CLI login',
-      defaultEnv: 'GH_TOKEN',
-      defaultRef: 'gh-default',
-      standalone: false,
-      caps: [
-        ['Close on push', 'Automatic', 'ok', 'Closes #N on default branch push'],
-        ['Approvals', 'Body, Comment, Label', 'ok', 'Full edit-history attribution'],
-        ['Sub-issues', 'Native sub-issues', 'ok', 'GitHub parent/subIssues API'],
-        ['Pull Requests', 'Integrated', 'ok', 'Supports Land as: PR & Releases'],
-      ],
-    },
-    {
-      id: 'gitlab', name: 'GitLab', icon: 'GL',
-      tagline: 'GitLab.com or Self-Hosted',
-      badges: ['Auto-close', 'MRs', 'Subgroups'],
-      keySample: '#42',
-      cliLabel: 'Reuse glab CLI login',
-      defaultEnv: 'GITLAB_TOKEN',
-      defaultRef: 'gitlab-main',
-      standalone: false,
-      caps: [
-        ['Close on push', 'Automatic', 'ok', 'Closes #N on default branch push'],
-        ['Approvals', 'Comment & Label', 'warn', 'Body history on Premium/Ultimate'],
-        ['Sub-issues', 'Work Item Tasks', 'ok', 'Native Tasks with body-note fallback'],
-        ['Merge Requests', 'Integrated', 'ok', 'Supports Land as: PR & Releases'],
-      ],
-    },
-    {
-      id: 'azure-devops', name: 'Azure DevOps', icon: 'AZ',
-      tagline: 'Boards Work Items + Repos',
-      badges: ['Auto-close', 'PRs', 'WIQL'],
-      keySample: '#1284',
-      cliLabel: 'Reuse az CLI login',
-      defaultEnv: 'AZDO_PAT',
-      defaultRef: 'azdo-main',
-      standalone: false,
-      caps: [
-        ['Close on push', 'Automatic', 'ok', 'Fixes #N via Azure Repos link'],
-        ['Approvals', 'Comment & Tags', 'warn', 'Tracked via Work Item Updates API'],
-        ['Sub-issues', 'Parent/Child Links', 'ok', 'Native ADO Hierarchy links'],
-        ['Markdown mode', 'Markdown + HTML read', 'ok', 'Markdown on write; converts legacy HTML on read'],
-      ],
-    },
-    {
-      id: 'linear', name: 'Linear', icon: 'LN',
-      tagline: 'Team Workspace (GraphQL)',
-      badges: ['Standalone', 'ENG-123', 'Sub-issues'],
-      keySample: 'ENG-42',
-      cliLabel: null,
-      defaultEnv: 'LINEAR_API_KEY',
-      defaultRef: 'linear-main',
-      standalone: true,
-      caps: [
-        ['Close on push', 'Explicit API close', 'warn', 'Conveyor moves issue to Done on push'],
-        ['Approvals', 'Comment & Label', 'warn', 'Private team workspace by default'],
-        ['Sub-issues & Deps', 'Native GraphQL', 'ok', 'Parent/children and blocks relations'],
-        ['Git Forge', 'Pairs with remote', 'warn', 'GitHub/GitLab/ADO PRs or plain git'],
-      ],
-    },
-    {
-      id: 'local', name: 'Local Markdown', icon: 'MD',
-      tagline: 'Offline files + Board composer',
-      badges: ['Offline', '0 rate limits', 'Any Git'],
-      keySample: '#14',
-      cliLabel: null,
-      defaultEnv: '',
-      defaultRef: '',
-      standalone: true,
-      caps: [
-        ['Close on push', 'Explicit local update', 'ok', 'Updates frontmatter state to closed'],
-        ['Approvals', 'Owner local trust', 'ok', 'No untrusted-outsider friction'],
-        ['Sub-issues', 'Body notes / TACARDS', 'ok', 'Built-in umbrella tracking'],
-        ['Web UI', 'Built into Board', 'ok', 'Create, edit and comment in Board'],
-      ],
-    },
-  ];
-
-  const ADO_PRESETS = {
-    Agile: { open: 'New, Active', closed: 'Closed', notPlanned: 'Removed' },
-    Basic: { open: 'To Do, Doing', closed: 'Done', notPlanned: 'Done' },
-    Scrum: { open: 'New, Approved, Committed', closed: 'Done', notPlanned: 'Removed' },
-  };
-  const PROVIDER_BY_ID = new Map(PROVIDERS.map((p) => [p.id, p]));
+  let PROVIDERS, ADO_PRESETS, PROVIDER_BY_ID;
+  let jiraDeployOf, savedJiraAuth, validateJiraQueueFilter, syncJiraHints, isLabelWarning, renderJiraTestBanner, renderJiraConnection;
+  let toPackTracker, renderCapabilities, renderPreview;
   const STORE = new Map();
 
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -111,6 +24,7 @@
       STORE.set(repo, {
         loaded: false, loading: false, isAdmin: false, configured: false, snapKey: '',
         saved: { type: 'github' }, draft: null, authMethod: 'cli', authRef: '', envVar: '', tokenDraft: '',
+        jiraDeploy: 'cloud', authUser: '',
         authRefs: [], activeCards: 0, activeCardIds: [], detected: null, remoteUrl: null,
         testResult: null, testTime: null, testing: false, detecting: false, saving: false,
         codeTab: 'pack', advOpen: false, armed: false, armTimer: null, error: null, notice: null,
@@ -139,6 +53,10 @@
       out.stateMap = Object.assign({ done: 'Done', canceled: 'Canceled' }, out.stateMap || {});
       out.forge ||= 'auto';
     },
+    jira: (out) => {
+      out.stateMap = Object.assign({ done: 'Done', canceled: 'Canceled' }, out.stateMap || {});
+      out.forge ||= 'auto';
+    },
     local: (out) => { out.storage ||= 'state'; out.forge ||= 'none'; },
   };
 
@@ -148,8 +66,6 @@
     TRACKER_DEFAULTS[out.type](out);
     return out;
   }
-
-  let toPackTracker, renderCapabilities, renderPreview;
 
   function startFb(btn, key, repo, running, done) {
     if (!window.ACT_FEEDBACK || !btn) return null;
@@ -167,6 +83,7 @@
       gitlab: () => ({ type, host: dt.type === 'gitlab' ? det.host || 'gitlab.com' : 'gitlab.com', repo: dt.type === 'gitlab' ? dt.repo || det.slug || '' : '', useWorkItems: true }),
       'azure-devops': () => ({ type, org: dt.org || '', project: dt.project || repo, repo: dt.repo || '', workItemType: 'Issue', markdownFields: ['System.Description'], stateMap: Object.assign({}, ADO_PRESETS.Agile) }),
       linear: () => ({ type, team: 'ENG', syncPriority: true, stateMap: { done: 'Done', canceled: 'Canceled' }, forge: 'auto' }),
+      jira: () => ({ type, host: '', project: '', stateMap: { done: 'Done', canceled: 'Canceled' }, forge: 'auto' }),
       local: () => ({ type, storage: 'state', path: '.conveyor/issues', autoCommit: false, forge: 'none' }),
     };
     return fromTracker((byType[type] || byType.local)());
@@ -176,9 +93,10 @@
     const p = provOf(tracker.type);
     const authRef = tracker.authRef || '';
     const found = refs.find((r) => r.ref === authRef);
-    if (found) return { authRef, authMethod: found.method, envVar: found.envVar || p.defaultEnv };
-    if (tracker.type === 'local') return { authRef: '', authMethod: 'cli', envVar: '' };
-    return { authRef, authMethod: p.cliLabel ? 'cli' : 'env', envVar: p.defaultEnv };
+    const jira = tracker.type === 'jira' ? savedJiraAuth(tracker, refs) : { jiraDeploy: 'cloud', authUser: '' };
+    if (found) return { authRef, authMethod: found.method, envVar: found.envVar || p.defaultEnv, ...jira };
+    if (tracker.type === 'local') return { authRef: '', authMethod: 'cli', envVar: '', ...jira };
+    return { authRef, authMethod: p.cliLabel ? 'cli' : 'env', envVar: p.defaultEnv, ...jira };
   }
 
   function syncAuthFromSaved(st) {
@@ -190,8 +108,20 @@
     return st.authRefs.find((r) => r.ref === ref && r.type === st.draft.type && r.method === 'token' && r.token);
   }
 
+  function jiraAuthMetaDirty(st) {
+    if (!st || !st.draft || st.draft.type !== 'jira') return false;
+    const found = savedToken(st, st.draft.authRef);
+    if (!found) return false;
+    const refBase = st.saved && st.saved.type === 'jira' && st.saved.authRef === st.draft.authRef ? st.saved : st.draft;
+    const savedMeta = savedJiraAuth(refBase, st.authRefs);
+    const curDeploy = jiraDeployOf(st);
+    const curUser = curDeploy === 'cloud' ? (st.authUser || '').trim() : '';
+    return curDeploy !== savedMeta.jiraDeploy || curUser !== savedMeta.authUser;
+  }
+
   function needsToken(st) {
-    return st.authMethod === 'token' && !st.tokenDraft.trim() && !savedToken(st, st.draft.authRef);
+    if (st.authMethod !== 'token' || st.tokenDraft.trim()) return false;
+    return !savedToken(st, st.draft.authRef) || jiraAuthMetaDirty(st);
   }
 
   function buildAuthPreview(st) {
@@ -206,6 +136,7 @@
     const entry = { type: d.type };
     if (d.host) entry.host = d.host;
     if (d.org) entry.org = d.org;
+    if (d.type === 'jira' && jiraDeployOf(st) === 'cloud' && (st.authUser || '').trim()) entry.user = st.authUser.trim();
     if (st.authMethod === 'env') {
       entry.method = 'env';
       entry.envVar = (st.envVar || p.defaultEnv).trim();
@@ -213,7 +144,7 @@
       entry.method = 'token';
       const found = savedToken(st, ref);
       if (st.tokenDraft.trim()) entry.token = '**** (masked on save; saved to 0600 file only)';
-      else if (found) entry.token = `${found.token} (keep existing or enter new token)`;
+      else if (found && !jiraAuthMetaDirty(st)) entry.token = `${found.token} (keep existing or enter new token)`;
       else entry.token = '**** (saved to 0600 file only)';
     }
     return JSON.stringify({ version: 1, refs: { [ref]: entry } }, null, 2);
@@ -224,6 +155,10 @@
     if (st.tokenDraft.trim()) return true;
     const auth = savedAuth(st.saved, st.authRefs);
     if (st.authMethod !== auth.authMethod || st.envVar !== auth.envVar) return true;
+    if (st.draft.type === 'jira' && st.saved.type === 'jira') {
+      const curUser = jiraDeployOf(st) === 'cloud' ? (st.authUser || '').trim() : '';
+      if (jiraDeployOf(st) !== auth.jiraDeploy || curUser !== auth.authUser) return true;
+    }
     const savedNorm = JSON.stringify(toPackTracker(st.saved, st.saved));
     const draftNorm = JSON.stringify(toPackTracker(st.draft, st.saved));
     return savedNorm !== draftNorm;
@@ -358,11 +293,13 @@
     const p = provOf(d.type);
     const ref = (st.authRef || d.authRef || p.defaultRef).trim();
     if (!ref) return null;
+    const jiraUser = d.type === 'jira' && jiraDeployOf(st) === 'cloud' && (st.authUser || '').trim() ? { user: st.authUser.trim() } : {};
+    const scope = { ...(d.host ? { host: d.host.trim() } : {}), ...(d.org ? { org: d.org } : {}), ...jiraUser };
     if (st.authMethod === 'env') {
-      return { ref, type: d.type, method: 'env', ...(d.host ? { host: d.host } : {}), ...(d.org ? { org: d.org } : {}), envVar: (st.envVar || p.defaultEnv).trim() };
+      return { ref, type: d.type, method: 'env', ...scope, envVar: (st.envVar || p.defaultEnv).trim() };
     }
     if (st.authMethod === 'token' && st.tokenDraft.trim()) {
-      return { ref, type: d.type, method: 'token', ...(d.host ? { host: d.host } : {}), ...(d.org ? { org: d.org } : {}), token: st.tokenDraft.trim() };
+      return { ref, type: d.type, method: 'token', ...scope, token: st.tokenDraft.trim() };
     }
     return null;
   }
@@ -370,6 +307,14 @@
   function runTest(repo, btn) {
     const st = stateOf(repo);
     if (st.testing || !st.isAdmin) return;
+    if (st.authMethod === 'token' && !st.tokenDraft.trim() && jiraAuthMetaDirty(st)) {
+      window.ACT_FEEDBACK?.clear?.(testFbKey(repo, st));
+      st.testResult = null;
+      st.testTime = null;
+      st.testError = 'Re-enter your token to test the changed Jira email or deployment mode.';
+      redrawTracker(st);
+      return;
+    }
     st.testing = true; st.error = null; st.notice = null;
     const fb = startFb(btn, testFbKey(repo, st), repo, 'Testing', 'Tested');
     redrawTracker();
@@ -434,6 +379,7 @@
   function runSave(repo, btn) {
     const st = stateOf(repo);
     if (st.saving || !st.isAdmin || !isDirty(st) || needsToken(st)) return;
+    if (st.draft.type === 'jira' && validateJiraQueueFilter(st.draft.queueFilter)) return;
     const switching = isSwitching(st);
     if (switching && st.activeCards > 0) return;
     const retrying = window.ACT_FEEDBACK?.stateOf?.(fbKeyOf(repo, 'save'))?.phase === 'bad';
@@ -508,24 +454,31 @@
     if (!note || !save) return;
     const dirty = isDirty(st), switching = isSwitching(st), pname = provOf(st.draft.type).name;
     const oldName = provOf(st.saved.type).name, blocked = switching && st.activeCards > 0;
+    const jqlErr = st.draft.type === 'jira' ? validateJiraQueueFilter(st.draft.queueFilter) : null;
     const saveKey = fbKeyOf(repo, 'save');
     save.dataset.focus = saveKey;
     const fbPhase = window.ACT_FEEDBACK?.stateOf?.(saveKey)?.phase;
     // Clear before updating the button so ACT_FEEDBACK.clear() does not restore stale disabled/label state.
     const cleared = Boolean(fbPhase) && (
       blocked ||
+      Boolean(jqlErr) ||
       (dirty && !st.saving && fbPhase === 'ok') ||
       ((!dirty || needsToken(st)) && fbPhase !== 'ok' && !st.saving)
     );
     if (cleared) window.ACT_FEEDBACK?.clear?.(saveKey);
     if (disc) disc.disabled = !dirty || st.saving;
     delete save.dataset.armed;
-    if (!dirty || needsToken(st)) {
+    if (jqlErr) {
+      save.disabled = true;
+      save.className = 'btn tracker-btn-primary';
+      save.textContent = switching ? `Switch to ${pname}…` : 'Save tracker settings';
+      note.textContent = jqlErr;
+    } else if (!dirty || needsToken(st)) {
       save.disabled = true;
       save.className = 'btn tracker-btn-primary';
       save.textContent = 'Save tracker settings';
       note.replaceChildren();
-      fillText(note, dirty ? 'Enter your token to save the tracker settings.' : `Saved configuration active for ${repo} (${pname}).`);
+      fillText(note, dirty ? (jiraAuthMetaDirty(st) ? 'Re-enter your token to save the changed Jira email or deployment mode.' : 'Enter your token to save the tracker settings.') : `Saved configuration active for ${repo} (${pname}).`);
     } else if (blocked) {
       save.disabled = true;
       save.className = 'btn';
@@ -548,13 +501,37 @@
       save.textContent = 'Save tracker settings';
       note.textContent = `Unsaved changes for ${repo}. Ready to save.`;
     }
-    if (!blocked && !cleared) window.ACT_FEEDBACK?.apply?.(save, saveKey);
+    if (!blocked && !jqlErr && !cleared) window.ACT_FEEDBACK?.apply?.(save, saveKey);
+  }
+
+  function clearTest(repo, st) {
+    st.testResult = null;
+    st.testTime = null;
+    st.testError = null;
+    window.ACT_FEEDBACK?.clear?.(testFbKey(repo, st));
   }
 
   function syncLive(el, repo, st) {
+    const root = el && el.closest ? el.closest('.tracker-set, .onboard-body') : null;
+    if (root && st.draft && st.draft.type === 'jira') syncJiraHints(root, st, fillText);
     if (st && typeof st.onInput === 'function') { st.onInput(el); return; }
-    const root = el && el.closest ? el.closest('.tracker-set') : null;
     if (!root) return;
+    if (st.draft.type === 'jira') {
+      const tKey = testFbKey(repo, st);
+      if (st.testResult || st.testTime || window.ACT_FEEDBACK?.stateOf?.(tKey)?.phase) {
+        clearTest(repo, st);
+        const testBtn = root.querySelector('[data-act="tracker-test"]');
+        if (testBtn && !st.testing) {
+          testBtn.disabled = false;
+          testBtn.classList.remove('is-ok');
+          testBtn.textContent = 'Test connection';
+        }
+        root.querySelector('[data-act="tracker-jira-summary"]')?.remove();
+        root.querySelector('.tracker-test-list')?.remove();
+        const ts = root.querySelector('.tracker-ts');
+        if (ts) ts.textContent = 'Not checked yet';
+      }
+    }
     const pre = root.querySelector('.tracker-code-block');
     if (pre) pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft, st.saved) }, null, 2) : buildAuthPreview(st);
     syncSaveBar(root.querySelector('.tracker-save-bar'), repo, st);
@@ -595,7 +572,7 @@
     if (!st.isAdmin) {
       const refEntry = st.authRefs.find((r) => r.ref === d.authRef);
       const summary = refEntry
-        ? `${refEntry.ref} (${refEntry.method}${refEntry.token ? `, ${refEntry.token}` : refEntry.envVar ? `, ${refEntry.envVar}` : ''})`
+        ? `${refEntry.ref} (${refEntry.method}${refEntry.user ? `, ${refEntry.user}` : ''}${refEntry.token ? `, ${refEntry.token}` : refEntry.envVar ? `, ${refEntry.envVar}` : ''})`
         : d.authRef ? `${d.authRef} (profile not found on host)` : p.cliLabel ? 'Host CLI sign-in' : 'Configured on build host';
       box.append(makeField(h, 'Authentication (read-only)', h('span', 'tracker-readonly', summary), 'Sign in as an admin to edit credentials.', true));
       return box;
@@ -679,6 +656,8 @@
         makeField(h, 'Linear Team key', textInput(h, repo, st, 'tracker-team', d.team, 'ENG', ro, (v) => { d.team = v; clearArm(st); }), `Issues show as \`${d.team || 'ENG'}-42\` with team number \`42\` internally.`),
         makeField(h, 'Filter by Linear Project (optional)', textInput(h, repo, st, 'tracker-project', d.project, 'All issues in team', ro, (v) => { d.project = v; clearArm(st); })),
       );
+    } else if (d.type === 'jira') {
+      return renderJiraConnection(h, repo, st, { makeField, textInput, selectInput, btnOf, fillText, clearArm, clearTest: () => clearTest(repo, st), redrawTracker });
     } else {
       const seg = h('div', 'tracker-seg');
       [['state', 'State folder (<state>/local-issues)'], ['repo', 'Inside repository (.conveyor/issues/)']].forEach(([val, label]) => {
@@ -717,7 +696,7 @@
     det.addEventListener('toggle', () => { st.advOpen = det.open; });
     const sum = h('summary', null, 'Advanced mapping & defaults');
     const template = d.type === 'azure-devops' && azureTemplate(d.stateMap);
-    const chipTxt = d.type === 'azure-devops' ? `${template} workflow` : d.type === 'linear' ? `Done: ${(d.stateMap && d.stateMap.done) || 'Done'}` : d.type === 'local' ? 'Zero network calls' : 'Defaults active';
+    const chipTxt = d.type === 'azure-devops' ? `${template} workflow` : d.type === 'linear' ? `Done: ${(d.stateMap && d.stateMap.done) || 'Done'}` : d.type === 'jira' ? `REST ${jiraDeployOf(st) === 'cloud' ? 'v3 (ADF)' : 'v2 (PAT)'}` : d.type === 'local' ? 'Zero network calls' : 'Defaults active';
     sum.append(chipOf(st, chipTxt, 'quiet'));
     const body = h('div', 'tracker-adv-body tracker-form-grid');
     if (d.type === 'github') {
@@ -748,6 +727,8 @@
         makeField(h, 'Canceled state name', textInput(h, repo, st, 'tracker-sm-canceled', sm.canceled, 'Canceled', ro, (v) => { sm.canceled = v; clearArm(st); })),
         makeField(h, 'Priority mapping', selectInput(h, repo, st, 'tracker-sync-prio', [['true', 'Map Urgent/High/Medium/Low to P0/P1/P2/P3'], ['false', 'Use explicit P0/P1/P2 labels only']], String(d.syncPriority !== false), ro, (v) => { d.syncPriority = v === 'true'; clearArm(st); }), null, true),
       );
+    } else if (d.type === 'jira') {
+      body.append(makeField(h, 'Jira API notes', h('span', 'tracker-hint', 'Cloud uses REST v3 with ADF bodies; Server / Data Center uses REST v2 with text bodies. Done and Canceled transitions are discovered by name or ID.'), null, true));
     } else {
       body.append(makeField(h, 'Local trust', h('span', 'tracker-hint', 'Local Markdown issues are always trusted as owner-authored with zero API rate limits.'), null, true));
     }
@@ -810,11 +791,14 @@
       box.append(ok);
     }
     const checks = st.testResult && Array.isArray(st.testResult.checks) ? st.testResult.checks : [];
+    const jiraSummary = renderJiraTestBanner(h, st, checks);
+    if (jiraSummary) box.append(jiraSummary);
     if (checks.length) {
       const listEl = h('div', 'tracker-test-list');
       checks.forEach((c) => {
+        const warn = isLabelWarning(c);
         const item = h('div', 'tracker-test-item');
-        item.append(chipOf(st, c.ok ? 'OK' : 'Fail', c.ok ? 'ok' : 'bad'));
+        item.append(chipOf(st, !c.ok ? 'Fail' : warn ? 'Warn' : 'OK', !c.ok ? 'bad' : warn ? 'warn' : 'ok'));
         const txt = h('div');
         txt.append(h('strong', null, c.name), h('span', null, c.detail || ''));
         item.append(txt);
@@ -969,9 +953,13 @@
   }
 
   window.DASH_APP.part('rules-tracker', (shared) => {
-    ({ toPackTracker, renderCapabilities, renderPreview } = window.DASH_APP.use('rules-tracker-pack', shared));
+    ({
+      PROVIDERS, ADO_PRESETS, jiraDeployOf, savedJiraAuth, validateJiraQueueFilter, syncJiraHints,
+      isLabelWarning, renderJiraTestBanner, renderJiraConnection, toPackTracker, renderCapabilities, renderPreview,
+    } = window.DASH_APP.use('rules-tracker-pack', shared));
+    PROVIDER_BY_ID = new Map(PROVIDERS.map((p) => [p.id, p]));
     ({ S, ARM_MS, button, draw, relength } = shared);
     return { rulesTracker, ensureTrackerLoaded, trackerToPack: toPackTracker,
-      trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, makeField, selectInput, renderAdvanced, renderTestBox, clearArm, apiJson } };
+      trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, jiraDeployOf, validateJiraQueueFilter, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, makeField, selectInput, renderAdvanced, renderTestBox, clearArm, apiJson } };
   });
 })();
