@@ -157,7 +157,7 @@ plandraftof() {
 # ran too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
 planbatchfresh() {
   local o x
-  [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
+  [ -f "${planlistroot:-$PLANS/$1/artifacts}/decision/batch" ] || { echo false; return 0; }
   o=$(jq -r 'if .batchStale then "stale" else .draftOf // empty end' "$PLANS/$1/plan.json") || return 1
   [ -n "$o" ] || { echo true; return 0; }
   [ "$o" != stale ] || { echo false; return 0; }

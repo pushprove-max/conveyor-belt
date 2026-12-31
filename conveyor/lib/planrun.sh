@@ -605,10 +605,10 @@ planstart() {
 # (its key's artifactManifestSha, prvmanifest(), lib/planreview.sh: a turn of talk alone, which raises planRev, leaves
 # it valid), and a filing journal done (commands/plan-file.sh).
 plansaved() {
-  local d=$PLANS/$1 f n b dec sha mk=false rv=false fl=false
+  local d=$PLANS/$1 a=${planlistroot:-$PLANS/$1/artifacts} f n b dec sha mk=false rv=false fl=false
   dec=$(plandecticked "$1" "$2") || return 1
-  for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
-  if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && b=$(pfbatch "$d/artifacts/decision/batch") && [ -n "$b" ] \
+  for f in "$a"/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
+  if [ "$mk" = false ] && [ -f "$a/decision/batch" ] && b=$(pfbatch "$a/decision/batch") && [ -n "$b" ] \
     && jq -e '.mockup == null' <<<"$b" > /dev/null && [ "$(pfuiats "$b" 2> /dev/null)" = '[]' ]; then mk=true; fi
   n=$(prvlast "$1")
   if [ "$n" -gt 0 ]; then
@@ -634,10 +634,10 @@ plandecticked() {
 # <id>: the plan's mockup artifacts as a JSON
 # array of {name, sha256, from?}, the one written last at the end (by mtime, then name); [] with none.
 planmockups() {
-  local f s t m talk=$PLANS/$1/messages.jsonl
-  m=$(for f in "$PLANS/$1"/artifacts/mockup/*; do
+  local a=${planlistroot:-$PLANS/$1/artifacts} f s t m talk=$PLANS/$1/messages.jsonl
+  m=$(for f in "$a"/mockup/*; do
     [ -f "$f" ] || continue
-    t=$(p_mtimens "$f") && s=$(planartifactsha "$PLANS/$1/artifacts" "mockup/${f##*/}") && jq -cn --arg n "${f##*/}" --arg s "$s" --arg t "$t" '{name: $n, sha256: $s, t: $t}' || exit 1
+    t=$(p_mtimens "$f") && s=$(planartifactsha "$a" "mockup/${f##*/}") && jq -cn --arg n "${f##*/}" --arg s "$s" --arg t "$t" '{name: $n, sha256: $s, t: $t}' || exit 1
   done) || return 1
   [ -n "$m" ] && [ -f "$talk" ] || talk=/dev/null
   jq -cs --slurpfile talk "$talk" 'sort_by(.t, .name) | map(del(.t) | . as $v
@@ -653,12 +653,12 @@ plandecread() { jq -nc --rawfile dec "$1" "$PLANDECJQ"'try ($dec | fromjson | if
 # manifest gives it (prvmanifest(), lib/planreview.sh), so the Board can tell a decision a round reviewed from one
 # saved again since.
 plandecisions() {
-  local x s out=() names=() shas=()
+  local a=${planlistroot:-$PLANS/$1/artifacts} x s out=() names=() shas=()
   while IFS= read -r x; do
-    out+=("$(plandecread "$PLANS/$1/artifacts/decision/$x")") || return 1
-    s=$(planartifactsha "$PLANS/$1/artifacts" "decision/$x") || return 1
+    out+=("$(plandecread "$a/decision/$x")") || return 1
+    s=$(planartifactsha "$a" "decision/$x") || return 1
     names+=("$x") shas+=("$s")
-  done < <(plandecnames "$PLANS/$1")
+  done < <(plandecnames "${a%/artifacts}")
   [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[],"shas":[]}'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs --argjson n "${#names[@]}" --args '{decisions: ., names: $ARGS.positional[:$n], shas: $ARGS.positional[$n:]}' "${names[@]}" "${shas[@]}"
 }
@@ -705,18 +705,18 @@ planround() {
 # with no approval line outside one, or a claim in a text the fence reader refuses), missing (no `Benefit:` or
 # `Guards:` line with text, as heldcheck() refuses, commands/parts.sh) or ok.
 planbatch() {
-  local d=$PLANS/$1 b p line mk mn ms='' mf ui rs='[]' x k t y tb=() ns=() out=()
+  local d=$PLANS/$1 a=${planlistroot:-$PLANS/$1/artifacts} b p line mk mn ms='' mf ui rs='[]' x k t y tb=() ns=() out=()
   if [ -f "$d/filing/batch.json" ]; then
     b=$(<"$d/filing/batch.json") && line=$(jq -r '"Plan: \(.plan.name) \(.plan.sha256[0:12])"' <<<"$b") || return 1
     mn=$(jq -r '.mockup.name // empty' <<<"$b") && ms=$(jq -r '.mockup.sha256 // empty' <<<"$b") && mf=$d/filing/mockup.html || return 1
     [ ! -f "$d/filing/journal.json" ] || x=$(jq -r '.issues[] | select(.state == "filed") | .number' "$d/filing/journal.json") || return 1
     [ -z "${x:-}" ] || mapfile -t ns <<<"$x"
   else
-    [ -f "$d/artifacts/decision/batch" ] || { echo null; return 0; }
+    [ -f "$a/decision/batch" ] || { echo null; return 0; }
     # The filing's own reader (pfbatch, commands/plan-file.sh): a batch it refuses is refused here, not an error of the list.
-    b=$(pfbatch "$d/artifacts/decision/batch") || b=''
-    p=$(jq -r '.plan // empty' <<<"${b:-null}") && mn=$(jq -r '.mockup // empty' <<<"${b:-null}") && mf=$d/artifacts/mockup/$mn || return 1
-    if ! { [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] && { [ -z "$mn" ] || [ -f "$mf" ]; }; }; then
+    b=$(pfbatch "$a/decision/batch") || b=''
+    p=$(jq -r '.plan // empty' <<<"${b:-null}") && mn=$(jq -r '.mockup // empty' <<<"${b:-null}") && mf=$a/mockup/$mn || return 1
+    if ! { [ -n "$b" ] && [ -f "$a/decision/$p" ] && { [ -z "$mn" ] || [ -f "$mf" ]; }; }; then
       if [ "${2-}" = list ] && [ -n "$b" ] && [ -n "$mn" ] && [ ! -f "$mf" ]; then
         jq -cn --arg m "$mn" '{batch: "refused", batchMissingMockup: $m}'
       else
@@ -724,9 +724,9 @@ planbatch() {
       fi
       return 0
     fi
-    line=$(planartifactsha "$d/artifacts" "decision/$p") || return 1
+    line=$(planartifactsha "$a" "decision/$p") || return 1
     line="Plan: $p ${line:0:12}"
-    [ -z "$mn" ] || ms=$(planartifactsha "$d/artifacts" "mockup/$mn") || return 1
+    [ -z "$mn" ] || ms=$(planartifactsha "$a" "mockup/$mn") || return 1
   fi
   # Each title and body to a NUL (jq -j), as $(...) would drop a body's last line ends.
   mk=$(jq '.mockup != null' <<<"$b") && x=$(jq '.issues | length' <<<"$b") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' <<<"$b") \
@@ -788,17 +788,20 @@ planh1() {
 }
 # <id>: the plan's automatic title as JSON, PLANTITLE characters at most: the leading `# ` H1 heading of
 # artifacts/decision/plan when saved, else, when the plan has no name of its own, the first H1 of its spec
-# (planspecfile()) outside fenced and HTML blocks (planmarked()), else the first line of the first user message of its talk (no CR of a CRLF
+# (planspectext()) outside fenced and HTML blocks (planmarked()), else the first line of the first user message of its talk (no CR of a CRLF
 # ending), trimmed on a word boundary with `…` (hard cut at PLANTITLE - 1 with `…` only for a single unbroken token
-# longer than PLANTITLE); null when none exists. A line that is not JSON is skipped, as planshared() does.
+# longer than PLANTITLE); null when none exists. A line that is not JSON is skipped, as planshared() does. A spec that its
+# reader refuses gives no title, with why on stderr: it does not stop the list of the other plans.
 plantitle() {
-  local p=$PLANS/$1/artifacts/decision/plan m=$PLANS/$1/messages.jsonl h=''
+  local p=${planlistroot:-$PLANS/$1/artifacts}/decision/plan m=$PLANS/$1/messages.jsonl h='' s rc=0
   if [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; then h=$(planh1 false < "$p") || return 1; fi
-  if [ -z "$h" ] && p=$(planspecfile "$1") && jq -e '.name == null' "$PLANS/$1/plan.json" > /dev/null; then
-    h=$(planh1 false < "$p") || return 1
+  if [ -z "$h" ] && planspecfile "$1" > /dev/null && jq -e '.name == null' "$PLANS/$1/plan.json" > /dev/null; then
+    s=$(planspectext "$1") || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 2 ] || return 1
+    h=$(planh1 false <<<"$s") || return 1
     # A heading that is not the first line can be a line of a code or HTML block: only then is the fence reader started.
-    if [ -z "$h" ] && grep -q '^#[[:blank:]]' "$p"; then
-      p=$(planmarked "$(<"$p")" nohtml) && h=$(planh1 true <<<"$p") || return 1
+    if [ -z "$h" ] && grep -q '^#[[:blank:]]' <<<"$s"; then
+      s=$(planmarked "$s" nohtml) && h=$(planh1 true <<<"$s") || return 1
     fi
   fi
   [ -z "$h" ] || { printf '%s\n' "$h"; return 0; }

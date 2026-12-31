@@ -7,6 +7,8 @@ PLANSPECBYTES=300000 # the largest spec artifact accepted (planspecpy(), planspe
 #   validate <raw> <path|-> <out> <has_n> <name> <has_sp> <sp> <has_ss> <ss>  -> writes exact bytes to <out>; prints meta JSON
 #   sha      <id>  <plan folder>                                               -> prints the sha256 of spec.md, nothing with none
 #   read     <id>  <plan folder>                                               -> prints {name, sha256, bytes, updatedAt, sourcePath, sourceSessionId, markdown}
+#   text     <id>  <plan folder>                                               -> prints the bytes of spec.md, not checked against its record
+#   manifest <artifacts folder>                                              -> prints {artifact (spec/<name>), sha256} of each spec, one a line
 read -r -d '' PLANSPECPY <<'PY' || true
 import hashlib, json, os, sys
 
@@ -22,6 +24,10 @@ def die(msg):
 
 def bad_ctrl(s):
     return any(ord(c) < 32 or ord(c) == 127 or c in "\u2028\u2029" for c in s)
+
+def spec_dir(plan, base="artifacts"):
+    # The state folder can be a relative path (stateDir in the host file), and the opener takes only an absolute one.
+    return nofollow.directory(os.path.realpath(plan), f"{base}/spec")
 
 def read_spec(dir_fd, name, label):
     # No max_bytes: the opener's refusal does not give the file's size, which the owner needs to cut the spec.
@@ -76,7 +82,7 @@ if mode == "validate":
 elif mode == "read":
     pid, plan = sys.argv[4:]
     try:
-        with nofollow.directory(plan, "artifacts/spec") as dir_fd:
+        with spec_dir(plan) as dir_fd:
             data = read_spec(dir_fd, "spec.md", "spec artifact")
     except FileNotFoundError:
         die(f"plan {pid} has no attached spec")
@@ -101,13 +107,31 @@ elif mode == "read":
 elif mode == "sha":
     pid, plan = sys.argv[4:]
     try:
-        with nofollow.directory(plan, "artifacts/spec") as dir_fd:
+        with spec_dir(plan) as dir_fd:
             with os.fdopen(nofollow.open_regular(dir_fd, "spec.md", single_link=False, label="spec artifact"), "rb") as f:
-                print(hashlib.sha256(f.read()).hexdigest())
+                # One byte over the limit is enough: no stored spec is that long, so the hash of a longer file matches none.
+                print(hashlib.sha256(f.read(limit + 1)).hexdigest())
     except FileNotFoundError:
         pass  # no spec.md in place: the caller reads the empty output as that
     except (OSError, ValueError) as e:
         die(f"the last change of the spec of plan {pid} is not finished, and its spec cannot be read: {e}. Put the real artifacts/spec/spec.md back")
+elif mode == "text":
+    pid, plan = sys.argv[4:]
+    try:
+        with spec_dir(plan) as dir_fd:
+            sys.stdout.buffer.write(read_spec(dir_fd, "spec.md", "spec artifact"))
+    except (OSError, ValueError) as e:
+        die(f"the spec of plan {pid} cannot be read for its title: {e}. Put the real artifacts/spec/spec.md back")
+elif mode == "manifest":
+    parent, base = os.path.split(sys.argv[4])
+    try:
+        with spec_dir(parent, base) as dir_fd:
+            for name in sorted(os.listdir(dir_fd)):
+                if not name.startswith("."):  # a staged write of planspecstore() starts with a dot
+                    sha = hashlib.sha256(read_spec(dir_fd, name, "spec artifact")).hexdigest()
+                    print(json.dumps({"artifact": f"spec/{name}", "sha256": sha}))
+    except (OSError, ValueError) as e:
+        die(f"the specs in {parent}/{base}/spec cannot be read: {e}. Put the real files back")
 else:
     die(f"unknown spec mode: {mode}")
 PY
@@ -210,10 +234,15 @@ planspecset() {
 # <id>: return JSON {name, sha256, bytes, updatedAt, sourcePath, sourceSessionId, markdown} for artifacts/spec/spec.md.
 planspecread() { planspecpy read "$1" "$PLANS/$1"; }
 
-# <id>: the path of the plan's spec when it is a regular file with bytes in it, no link; else nothing, exit 1.
+# <id>: the text of its spec.md as it is now, for the title in plan list. Exit 2, with why, when the reader refuses it.
+planspectext() { planspecpy text "$1" "$PLANS/$1"; }
+
+# <id>: the path of the plan's spec when it is a regular file with bytes in it, no link and in no linked folder of the plan;
+# else nothing, exit 1.
 planspecfile() {
-  local f=$PLANS/$1/artifacts/spec/spec.md
-  [ ! -L "${f%/*}" ] && [ ! -L "$f" ] && [ -f "$f" ] && [ -s "$f" ] && printf '%s\n' "$f"
+  local a=${planlistroot:-$PLANS/$1/artifacts}
+  local f=$a/spec/spec.md
+  [ ! -L "$a" ] && [ ! -L "${f%/*}" ] && [ ! -L "$f" ] && [ -f "$f" ] && [ -s "$f" ] && printf '%s\n' "$f"
 }
 
 # [--title <text>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] [--cli <cli> --model <model>

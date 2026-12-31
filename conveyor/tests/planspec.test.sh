@@ -93,7 +93,7 @@ t_planspecstale() {
   pf_recorddraft
   pf_round '[]'
   msha=$(p_sha256 < "$spec")
-  fx_in '. "$HERE/lib/planreview.sh" && prvmanifest "$ST/plans/'"$PFID"'/artifacts"'
+  fx_in '. "$HERE/lib/planspec.sh" && . "$HERE/lib/planreview.sh" && prvmanifest "$ST/plans/'"$PFID"'/artifacts"'
   [ "$RC" = 0 ] && jq -e --arg s "$msha" 'any(.[]; .artifact == "spec/spec.md" and .sha256 == $s)' "$T/$CASE/run.out" >/dev/null \
     || fail "prvmanifest omitted spec/spec.md: $(cat "$T/$CASE/run.out")"
   loop plan list | jq -e '.[0] | .batchFresh == true and .saved.review == true and .round.stale == false' >/dev/null \

@@ -28,7 +28,7 @@ pf_generated() {
 }
 pf_recorddraft() {
   local of record=$ST/plans/$PFID/plan.json
-  of=$( . "$SRC/lib/planreview.sh" && . "$SRC/lib/plandraft.sh" && PLANS=$ST/plans plandraftof "$PFID" ) &&
+  of=$( HERE=$SRC && . "$SRC/lib/planspec.sh" && . "$SRC/lib/planreview.sh" && . "$SRC/lib/plandraft.sh" && PLANS=$ST/plans plandraftof "$PFID" ) &&
     jq --arg of "$of" '.draftOf = $of | del(.batchStale)' "$record" > "$record.new" && mv "$record.new" "$record" || fail "record draft inputs"
 }
 # The setup of a plain-plan filing case (pf_setup's artifacts plus decision/plain, decision/batch with no mockup,
@@ -137,7 +137,7 @@ pf_plain() {
 # prvmanifest()), with those findings.
 pf_round() {
   local d=$ST/plans/$PFID m rc=0 err
-  m=$( . "$SRC/lib/planreview.sh" && m=$(prvmanifest "$d/artifacts") && p_sha256 <<<"$m" ) 2> "$T/$CASE/pf-round.err" || rc=$?
+  m=$( HERE=$SRC && . "$SRC/lib/planspec.sh" && . "$SRC/lib/planreview.sh" && m=$(prvmanifest "$d/artifacts") && p_sha256 <<<"$m" ) 2> "$T/$CASE/pf-round.err" || rc=$?
   if [ "$rc" != 0 ] || ! [[ $m =~ ^[0-9a-f]{64}$ ]]; then
     err=$(cat "$T/$CASE/pf-round.err" 2>/dev/null); rm -f "$T/$CASE/pf-round.err"
     fail "the artifacts' manifest could not be read: $m $err"

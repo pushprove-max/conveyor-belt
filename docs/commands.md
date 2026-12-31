@@ -1474,6 +1474,12 @@ Plans:
   the plan names the symlink, fails and keeps `plan.json` as it was. `plan list` still works: it names the symlink on
   standard error and shows the metadata of the last spec that was saved in full. Put the real file or folder back, then
   run the command again.
+  At any time, if a spec or a folder above it in the plan is a symlink, or a spec is over 300,000 bytes, `plan list` says
+  why on standard error, shows `saved.review` as `false` and shows a batch that Conveyor drafted as not fresh. A review of
+  a plan with such a batch does not start. The title in `plan list` does not come from such a spec. Put the real file or
+  folder back.
+  If the `artifacts` folder of a plan is a symlink, `plan list` also shows the plan with no decisions, no mockups and no
+  batch. The other plans do not change.
 - With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan spec`, `plan recover`, `plan resend`, `plan repair`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder

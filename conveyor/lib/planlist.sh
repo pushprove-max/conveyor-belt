@@ -230,11 +230,20 @@ planartifactsha() {
     p_sha256 < "$1/$2"
   fi
 }
+# Each reader of the row takes the artifacts from planlistroot. With a link in the place of the artifacts folder, where the
+# spec is, it is /dev/null, which has no file in it, so no reader goes behind the link; the manifest then matches no review.
+# Bug: a file behind the link that cannot be read ended the list of all the plans before a word of the link. A link in the
+# place of the decision or mockup folder is followed, as plan review does.
 planlistrow() {
   local planlistroot=$PLANS/$1/artifacts manifest entries entry decisions
   local -A planhashes=()
-  manifest=$(prvmanifest "$planlistroot") || return 1
-  entries=$(jq -r '.[] | .sha256 + .artifact' <<<"$manifest") || return 1
+  if [ -L "$planlistroot" ]; then
+    plandie "the artifacts of plan $1 cannot be read: $planlistroot is a symlink. Put the real folder back" || :
+    planlistroot=/dev/null manifest='[{"artifact":null,"sha256":null}]'
+  else
+    manifest=$(prvmanifest "$planlistroot" list) || return 1
+  fi
+  entries=$(jq -r '.[] | select(.sha256 != null) | .sha256 + .artifact' <<<"$manifest") || return 1
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     planhashes[${entry:64}]=${entry:0:64}

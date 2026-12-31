@@ -57,14 +57,23 @@ prvsave() {
   t=$f.$BASHPID
   jq -c "${@:4}" --arg now "$(clock)" "($3) | .updated = \$now" "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
 }
-# <artifacts folder>: its manifest, a JSON array of {artifact (decision/<name>, mockup/<name> or spec/<name>), sha256}, by name.
+# <artifacts folder> [list]: its manifest, a JSON array of {artifact (decision/<name>, mockup/<name> or spec/<name>), sha256}, by name.
+# The specs are read with no link followed (planspecpy(), lib/planspec.sh). When they are refused, it says why on stderr and
+# fails; with list, for plan list, {artifact: "spec", sha256: null} stands for them, so the manifest matches no review or draft.
 prvmanifest() {
-  local f m s
-  m=$(for f in "$1"/decision/* "$1"/mockup/* "$1"/spec/*; do
+  local f m s specs='' rc=0
+  # A linked artifacts folder is refused also when the folder behind it has no spec: the plan's own spec can be hidden so.
+  # The specs come first, so that a linked artifacts folder is named before a file behind it is opened.
+  if [ -L "$1" ] || [ -L "$1/spec" ] || [ -e "$1/spec" ]; then
+    specs=$(planspecpy manifest "$1") || rc=$?
+    if [ "$rc:${2-}" = 2:list ]; then specs='{"artifact":"spec","sha256":null}'
+    elif [ "$rc" != 0 ]; then return 1; fi
+  fi
+  m=$(for f in "$1"/decision/* "$1"/mockup/*; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     s=$(p_sha256 < "$f") && jq -cn --arg a "${f#"$1"/}" --arg s "$s" '{artifact: $a, sha256: $s}' || exit 1
   done) || return 1
-  jq -sc 'sort_by(.artifact)' <<<"$m"
+  jq -sc 'sort_by(.artifact)' <<<"$m $specs"
 }
 # A round stale by an accept (or a legacy round with no staleBy whose staleWhy ends with the accept text).
 PRVSTALEACCEPT='def accepttail: "was accepted: the plan must change and be reviewed again"; def acceptwhy($id): "the finding \($id) \(accepttail)"; def stalebyaccept: .stale == true and ((.staleBy == "accept") or ((.staleBy == null) and (.staleWhy | type == "string") and (.staleWhy | endswith(accepttail))));'
