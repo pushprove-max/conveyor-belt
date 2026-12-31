@@ -517,8 +517,9 @@ test('Voice settings: clears apiKeyRef on Clear saved key and omits inactive-mod
   }
 });
 
-// Bug it catches: E7 - stale cachedConfig surviving HTTP 409 and blocking cross-tab engine switches.
-test('Voice dictation: HTTP 409 invalidates cachedConfig without silent fallback on the failed attempt', async () => {
+// Bug it catches: E7 - mid-recording switch to browser returning HTTP 409 silently falling back to Browser Speech
+// instead of failing explicitly and clearing any in-flight config request.
+test('Voice dictation: HTTP 409 fails without silent fallback and refetches fresh config on next start()', async () => {
   let hostEngine = 'local';
   let configFetches = 0;
   let browserStarts = 0;
@@ -546,18 +547,11 @@ test('Voice dictation: HTTP 409 invalidates cachedConfig without silent fallback
     const input = w.document.querySelector('#manual');
     const handle = w.VOICE_MIC.attach(input, { key: 'e7-test', targetName: 'e7-test' });
 
-    // First dictation populates cachedConfig with local.
+    // Start recording while host engine is local, then another tab switches host engine to browser mid-recording.
     await handle.session.start();
-    handle.session.stop();
-    await settle();
-    await settle();
     assert.equal(configFetches, 1);
-    assert.equal(handle.session.state.phase, 'ready');
-    handle.session.cancel();
-
-    // Another tab switches host engine to browser; next attempt hits 409 and must error (no silent fallback) while clearing cache.
+    assert.equal(handle.session.state.phase, 'recording');
     hostEngine = 'browser';
-    await handle.session.start();
     handle.session.stop();
     await settle();
     await settle();
@@ -567,10 +561,95 @@ test('Voice dictation: HTTP 409 invalidates cachedConfig without silent fallback
 
     // Subsequent dictation refetches GET /api/voice/config and uses browser mode.
     await handle.session.start();
-    assert.equal(configFetches, 2, 'HTTP 409 must invalidate cachedConfig for the next dictation');
+    assert.equal(configFetches, 2, 'next start() must fetch fresh /api/voice/config after HTTP 409');
     assert.equal(browserStarts, 1);
     assert.equal(handle.session.state.engine, 'browser');
     handle.destroy();
+  } finally {
+    dom.window.close();
+  }
+});
+
+// Bug it catches: F1/E7 - getConfig() caching cachedConfig across start() calls, leaving /terminal stuck
+// in browser mode, stuck on local instead of endpoint, or sending a stale language override after cross-tab saves.
+test('Voice dictation: cross-tab switches out of browser, between local and endpoint, and language changes apply on next start()', async () => {
+  let hostCfg = { engine: 'browser', language: 'en', localCmd: 'whisper-cli', localAvailable: true };
+  let configFetches = 0;
+  let browserStarts = 0;
+  const postedPayloads = [];
+  const dom = new JSDOM('<!doctype html><html><body><div class="chat-comp"><div class="chat-cbox"><div class="chat-input"></div><div class="chat-cbar"><div class="chat-cacts"><button class="chat-submit-btn">Send</button></div></div></div></div></body></html>', { runScripts: 'dangerously' });
+  try {
+    const w = dom.window;
+    installFakeMedia(w);
+    w.SpeechRecognition = class {
+      start() { browserStarts += 1; }
+      stop() {}
+    };
+    w.fetch = async (url, opts = {}) => {
+      if (url === '/api/voice/config') {
+        configFetches += 1;
+        return jsonReply({ ...hostCfg });
+      }
+      if (url === '/api/voice/transcribe') {
+        postedPayloads.push(JSON.parse(opts.body));
+        return jsonReply({ text: 'ok' });
+      }
+      return jsonReply({}, 404);
+    };
+    w.eval(readDash('parts/voice-mic-rules.js'));
+    w.eval(readDash('parts/voice-mic.js'));
+    const micBtn = w.document.querySelector('.chat-cacts [data-voice-target="terminal-chat"]');
+    assert.ok(micBtn);
+    const clickCancel = () => {
+      const cancelBtn = Array.from(w.document.querySelectorAll('.vm-bar .vm-act-btn')).find((b) => b.textContent === 'Cancel');
+      assert.ok(cancelBtn, 'expected Cancel button');
+      cancelBtn.click();
+    };
+
+    // 1. Start in browser mode (default).
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    assert.equal(configFetches, 1);
+    assert.equal(browserStarts, 1);
+    clickCancel();
+
+    // 2. Another tab saves local mode with language 'fr'.
+    hostCfg = { engine: 'local', language: 'fr', localCmd: 'whisper-cli', localAvailable: true };
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    assert.equal(configFetches, 2, 'must refetch /api/voice/config after cross-tab switch out of browser mode');
+    assert.equal(browserStarts, 1, 'must not stay stuck in browser mode');
+    assert.match(w.document.querySelector('.vm-status').textContent, /Local Whisper/);
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    await settle();
+    assert.equal(postedPayloads.length, 1);
+    assert.equal(postedPayloads[0].language, 'fr');
+    clickCancel();
+
+    // 3. Another tab saves endpoint mode with language 'de'.
+    hostCfg = { engine: 'endpoint', language: 'de', endpointUrl: 'https://api.example.com/v1/audio/transcriptions', model: 'whisper-1' };
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    assert.equal(configFetches, 3, 'must refetch /api/voice/config after cross-tab switch from local to endpoint');
+    assert.match(w.document.querySelector('.vm-status').textContent, /OpenAI Endpoint/);
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    await settle();
+    assert.equal(postedPayloads.length, 2);
+    assert.equal(postedPayloads[1].language, 'de');
+    clickCancel();
+
+    // 4. Another tab clears language to auto-detect ('').
+    hostCfg = { engine: 'endpoint', language: '', endpointUrl: 'https://api.example.com/v1/audio/transcriptions', model: 'whisper-1' };
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    assert.equal(configFetches, 4, 'must refetch /api/voice/config after cross-tab language clear');
+    micBtn.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    await settle();
+    assert.equal(postedPayloads.length, 3);
+    assert.equal('language' in postedPayloads[2], false, 'must not keep sending stale cached language override');
   } finally {
     dom.window.close();
   }

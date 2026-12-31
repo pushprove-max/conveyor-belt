@@ -13,7 +13,6 @@
   const { MAX_SECONDS, HOLD_MS, TARGET_RATE, modeLabel, formatElapsed, mixToMono, downsampleLinear, encodeWav16kMono, bytesToBase64, insertPlan, engineErrorText } = rules;
   const LEVEL_BARS = 5;
 
-  let cachedConfig = null;
   let configPromise = null;
   const savedCursors = new Map();
   const autoHandles = new Set();
@@ -67,18 +66,13 @@
   }
 
   function clearConfigCache() {
-    cachedConfig = null;
     configPromise = null;
   }
 
   function getConfig(force = false) {
-    if (!force && cachedConfig) return Promise.resolve({ ok: true, status: 200, data: cachedConfig, error: '' });
     if (!force && configPromise) return configPromise;
     const p = requestJson('GET', '/api/voice/config').then((res) => {
-      if (configPromise === p) {
-        configPromise = null;
-        if (res.ok && res.data && typeof res.data === 'object') cachedConfig = res.data;
-      }
+      if (configPromise === p) configPromise = null;
       return res;
     });
     configPromise = p;
@@ -87,7 +81,7 @@
 
   function saveConfig(patch) {
     return requestJson('POST', '/api/voice/config', patch).then((res) => {
-      if (res.ok && res.data && typeof res.data === 'object') cachedConfig = res.data;
+      if (res.ok && res.data && typeof res.data === 'object') clearConfigCache();
       return res;
     });
   }
