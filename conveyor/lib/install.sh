@@ -569,7 +569,7 @@ stalenote() { # [live]
 # nothing and a service of before runs the repo's own checkout's conveyor.sh, from that conveyor.sh (the repo is then
 # recorded as run from its checkout), and that repo becomes a record of the host file (hostadd) if it is not one: a systemd user unit on Linux, a launchd agent on macOS, both
 # named conveyor-machine. Either names this bash and a filtered PATH (service_build_path: drops ~/.claude/ and missing
-# folders, keeps an existing file's PATH and appends only needed tools), as a service starts with a bare PATH (gh, jq, git,
+# folders, keeps an existing file's PATH and appends needed tools and the user's language tool folders), as a service starts with a bare PATH (gh, jq, git,
 # claude, codex, and on macOS the GNU tools), and the data and config folders this was called with, where the loops
 # find their installs and the host file. Each project's loop restarts itself on its own pack's pin.
 # It replaces the per-project services of before: each other user unit or agent that runs Conveyor's `serve` has its

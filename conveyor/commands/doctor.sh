@@ -23,5 +23,7 @@ shift
 case $#:${1-} in
   0:) doctor ;;
   1:--no-project-commands) doctor --no-project-commands ;;
-  *) echo "usage: conveyor.sh doctor [--no-project-commands]" >&2; exit 2 ;;
+  # The check of the project's tools alone, on this machine: a doctor on another machine asks for it over ssh.
+  1:--project-tools) . "$HERE/lib/doctor.sh" && tooldoctor --here ;;
+  *) echo "usage: conveyor.sh doctor [--no-project-commands | --project-tools]" >&2; exit 2 ;;
 esac

@@ -455,6 +455,163 @@ finally:
   return 0
 }
 
+# The program that a shell starts first for <command>, past variables set before it and the wrappers env, exec, nohup,
+# time and timeout <time>. Fails for any other shape (a shell builtin such as cd or command, a variable, a quoted
+# program, a PATH the command sets itself): what it starts is then not known without running it. A command that first
+# ends itself with an error when `command -v <tool>` finds nothing needs that tool.
+toolword() { # <command>
+  local s=$1
+  local need_re='^[[:space:]]*command[[:space:]]+-v[[:space:]]+([A-Za-z0-9._+-]+)[[:space:]]*(>[[:space:]]*/dev/null[[:space:]]*(2>&1[[:space:]]*)?)?\|\|[[:space:]]*(\{[^{}]*[;[:space:]])?exit[[:space:]]+[1-9]'
+  local set_re='^([A-Za-z_][A-Za-z0-9_]*)=("[^"\\`(]*"|'"'[^']*'"'|[^[:space:]"'"'"'\\`;&|()<>]*)[[:space:]]+(.*)$'
+  local wrap_re='^(env|exec|nohup|time|timeout[[:space:]]+[0-9.]+[smhd]?)[[:space:]]+([^-[:space:]].*)$'
+  local word_re='^(~/)?([A-Za-z0-9._+/-]+)([[:space:];&|].*)?$'
+  if [[ $s =~ $need_re ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; return 0; fi
+  while :; do
+    s=${s#"${s%%[![:space:]]*}"}
+    if [[ $s =~ $set_re ]]; then
+      [ "${BASH_REMATCH[1]}" != PATH ] || return 1
+      s=${BASH_REMATCH[3]}
+    elif [[ $s =~ $wrap_re ]]; then s=${BASH_REMATCH[2]}
+    else break; fi
+  done
+  # A wrapper still here has options, which can take values: the program after them is not known.
+  case ${s%%[[:space:]]*} in env|nohup|timeout) return 1 ;; esac
+  [[ $s =~ $word_re ]] || return 1
+  s=${BASH_REMATCH[1]:+$HOME/}${BASH_REMATCH[2]}
+  # A clean bash is asked, as this one has the engine's functions and may have jq loaded as a builtin.
+  ! env -i "$BASH" --norc -c 'case $(type -t -- "$1") in builtin|keyword) ;; *) exit 1 ;; esac' _ "$s" || return 1
+  printf '%s\n' "$s"
+}
+
+# The PATH of the user's login shell, started with a clean environment, so this shell's own PATH is not in it. What the
+# shell's startup files print is passed over. Fails when SHELL is not set or the shell gives no PATH in 10 s.
+loginpath() {
+  local o
+  [ -n "${SHELL:-}" ] && [ -x "$SHELL" ] || return 1
+  o=$(timeout 10 env -i HOME="${HOME:-}" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="$SHELL" TERM=dumb \
+    "$SHELL" -lc 'printf "\nconveyor-path=%s\n" "$PATH"' 2>/dev/null </dev/null) || return 1
+  o=$(sed -n 's/^conveyor-path=//p' <<<"$o" | tail -n 1)
+  [ -n "$o" ] && printf '%s\n' "$o"
+}
+
+# tooldoctor() for a project whose loop runs on the build machine the host file names: the engine of the project's
+# checkout there makes the check (doctor --project-tools), over ssh in a login shell, as an operator there would. Each
+# line it prints names the machine. With no answer, a `missing:` line says why, as the cards' tools are then not known.
+remotetools() { # <needed tools>
+  local t m cmd out rc=0 lines why
+  t=$(host_ssh_target "$HOST") \
+    || { echo "missing: a valid ssh target in the host file $HOST, to look for the project's tools ($1) on the build machine; fix: correct its ssh setting"; return 1; }
+  declare -F lanenote_remote_match >/dev/null || . "${BASH_SOURCE[0]%/*}/lanenote.sh" || return 1
+  m=$(lanenote_remote_match "$HOST" "$MAIN") \
+    || { echo "missing: the project's checkout on the build machine $t, to look for its tools ($1): $t does not answer over ssh, or not exactly one record of $HOST has this project's git remote there; fix: check ssh $t and the records"; return 1; }
+  m=${m#*$'\t'}
+  cmd=$(CONVEYOR_MAIN=$MAIN bash -c '. "$1" > /dev/null && engine_at "$2"' _ "$HERE/foreman/lib.sh" "$m") && [ -n "$cmd" ] || return 1
+  # Homebrew's folders first: a Mac's ssh session can have only /usr/bin, with no jq and bash 3.2.
+  printf -v cmd 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; %s && CONVEYOR_MAIN=%q bash "$e" doctor --project-tools' "$cmd" "$m"
+  printf -v cmd 'bash -lc %q' "$cmd"
+  out=$(timeout -k 2 60 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$t" "$cmd" 2>&1 </dev/null) || rc=$?
+  lines=$(grep -E '^(missing|not checked|note): ' <<<"$out" | sed -E "s/^(missing|not checked|note): /\1: on the build machine $t: /")
+  [ -z "$lines" ] || printf '%s\n' "$lines"
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" != 1 ] || ! grep -q '^missing: ' <<<"$lines" || return 1
+  why=$(grep . <<<"$out" | tail -n 1 | cut -c1-200)
+  case $rc in 124|137) why='no answer in 60 s' ;; esac
+  echo "missing: an answer from the build machine $t on the project's tools ($1): ${why:-exit $rc}; fix: check ssh $t, and update Conveyor in $m there if it does not know doctor --project-tools"
+  return 1
+}
+
+# doctor()'s check that the loop finds the project's tools: the program of each command of the pack (toolword) and the
+# tool a manifest in the project's root needs. It starts none of them. A name is looked up on the PATH of the machine's
+# running Conveyor, read from its process (p_env), as a unit file written since it started is not what it runs with;
+# else on the PATH in the service's file; with no service, on this shell's, which it says. A path is looked up in the
+# project. When the loop runs on another machine, the check is made there (remotetools), except with --here, which that
+# machine is asked with. One `missing:` line for each tool not found, and 1 when there is one.
+tooldoctor() { # [--here]
+  local tc tfc tf ws l c n=0 i w u='' pid='' p='' where d at login='' why fix rc=0 err hrc=0
+  local -a labels=() cmds=() order=() unread=() dirs=() udirs=()
+  local -A need=()
+  packget test.command tc test.fileCommand tfc test.full tf worktree.setup ws lint l \
+    || { echo "missing: readable test, worktree and lint fields in the pack $PACK; fix: correct them"; return 1; }
+  labels=(test.command test.fileCommand test.full worktree.setup); cmds=("$tc" "$tfc" "$tf" "$ws")
+  while IFS= read -r c; do
+    n=$((n + 1)); labels+=("lint command $n"); cmds+=("$(jq -r '.run // empty' <<<"$c")")
+  done < <([ -z "$l" ] || jq -c '.commands // [] | .[]' <<<"$l")
+  for i in "${!cmds[@]}"; do
+    [[ ${cmds[i]} == *[![:space:]]* ]] || continue
+    w=$(toolword "${cmds[i]}") || { unread+=("${labels[i]}"); continue; }
+    [ -n "${need[$w]:-}" ] || order+=("$w")
+    need[$w]+="${need[$w]:+, }${labels[i]}"
+  done
+  for c in Cargo.toml:cargo go.mod:go; do
+    [ -f "$MAIN/${c%%:*}" ] || continue
+    w=${c#*:}
+    [ -n "${need[$w]:-}" ] || order+=("$w")
+    need[$w]+="${need[$w]:+, }${c%%:*}"
+  done
+  if [ "${1:-}" != --here ] && [ ${#order[@]} != 0 ]; then
+    declare -F host_is_remote >/dev/null || . "${BASH_SOURCE[0]%/*}/hostlocal.sh" || return 1
+    err=$(host_is_remote "$HOST" 2>&1) || hrc=$?
+    case $hrc in
+      0) remotetools "${order[*]}"; return ;;
+      1) ;;
+      *) echo "missing: a valid host file, to know which machine to look for the project's tools on (${err##*$'\n'}); fix: correct $HOST"; return 1 ;;
+    esac
+  fi
+  [ ${#unread[@]} = 0 ] || { printf -v w '%s, ' "${unread[@]}"; echo "not checked: the program of ${w%, }: it cannot be read from the command without running it"; }
+  [ ${#order[@]} != 0 ] || return 0
+
+  u=$(services | cut -f1 | grep -E '/conveyor-machine\.(service|plist)$' | sed -n 1p)
+  [ -z "$u" ] || IFS=$'\t' read -r _ pid _ < <(machinestate)
+  if [ -n "$pid" ]; then
+    where="the PATH of the machine's running Conveyor (pid $pid)"
+    p=$(p_env "$pid" PATH) && [ -n "$p" ] \
+      || { echo "missing: $where, which could not be read, to look for the project's tools (${order[*]}); fix: run conveyor.sh doctor again, as the user that runs it"; return 1; }
+  elif [ -n "$u" ]; then
+    where="the PATH of the service $u"
+    [[ $u == *.plist ]] && w=Darwin || w=Linux
+    p=$(service_existing_path "$u" "$w") && [ -n "$p" ] \
+      || { echo "missing: a PATH that can be read in the service's file $u, to look for the project's tools (${order[*]}); fix: run conveyor.sh install-service in $MAIN, which writes it"; return 1; }
+  else
+    p=$PATH; where="this shell's PATH"
+    echo "note: this machine has no conveyor-machine service, so the project's tools are looked for on this shell's PATH"
+  fi
+  p=$(PATH=$p; p_path; printf '%s' "$PATH") # as conveyor.sh sets it when the service starts it
+
+  mapfile -t udirs < <(service_user_dirs)
+  for w in "${order[@]}"; do
+    if [[ $w == */* ]]; then
+      at=$w; [[ $w == /* ]] || at=$MAIN/${w#./}
+      [ ! -f "$at" ] || [ ! -x "$at" ] || continue
+      if [ ! -e "$at" ] && [ -n "$ws" ] && git -C "$MAIN" check-ignore -q -- "$at" 2>/dev/null; then
+        echo "not checked: $w, for ${need[$w]}: git ignores it and it is not in $MAIN; worktree.setup may make it in each card's worktree"
+        continue
+      fi
+      rc=1; echo "missing: $w, for ${need[$w]}: $at is not a program that can run; fix: add it and make it executable, or correct the command in $PACK"
+      continue
+    fi
+    ! service_has_tool "$p" "$w" || continue
+    rc=1; at=''; why=''
+    [ -n "$login" ] || login=$(loginpath) || login=none
+    if [ "$login" = none ]; then why=" (the PATH of your login shell could not be read)"
+    else
+      IFS=':' read -r -a dirs <<<"$login"
+      for d in "${dirs[@]}"; do ! service_has_tool "$d" "$w" || { at=$d; why=", but in $d, which is on the PATH of your login shell"; break; }; done
+    fi
+    [ -n "$at" ] || for d in "${udirs[@]}"; do ! service_has_tool "$d" "$w" || { at=$d; why=", but in $d"; break; }; done
+    if [ -z "$at" ]; then fix="install $w in a folder of that PATH, then run conveyor.sh doctor again"
+    elif [ -z "$u" ]; then fix="put $at on this shell's PATH, then run conveyor.sh doctor again"
+    else
+      fix=''
+      grep -qxF -- "$at" <<<"$(printf '%s\n' "${udirs[@]}")" || fix="add $at to the PATH in $u, then "
+      # launchd keeps the file it loaded until the agent is taken out; systemd reads it again at a restart.
+      if [[ $u == *.plist ]]; then fix+="run launchctl bootout gui/$(id -u)/conveyor-machine while no card runs, then conveyor.sh install-service in $MAIN"
+      else fix+="run conveyor.sh install-service in $MAIN, then conveyor.sh machine-restart, which waits for the cards that run"; fi
+    fi
+    echo "missing: $w, for ${need[$w]}: it is not on $where$why; fix: $fix"
+  done
+  return $rc
+}
+
 # Advisory check for doctor() and setup(): notes when a root ESLint flat config does not ignore conveyor/state/**,
 # so project lint does not walk Conveyor's state folder (issue #3990). Never fails doctor or setup.
 eslint_state_note() { # [<checkout dir>]

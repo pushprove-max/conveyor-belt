@@ -2281,6 +2281,8 @@ doctor() {
   spinedoctor || { bad=1; build_bad=1; }
   # Each of the pack's lint commands, tried once (lintdoctor(), lib/lint.sh): nothing when the pack has no lint field.
   lintdoctor ${no_cmd:+--no-project-commands} || { bad=1; build_bad=1; }
+  # The programs the project's commands and manifests need, on the running service's PATH (tooldoctor(), lib/doctor.sh).
+  { declare -F tooldoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && tooldoctor || { bad=1; build_bad=1; }
   { declare -F eslint_state_note >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && eslint_state_note "$MAIN"
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.

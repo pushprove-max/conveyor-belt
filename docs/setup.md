@@ -685,6 +685,17 @@ the issue asks for that change.
 - `board readiness: ready` or `board readiness: not ready`
 - `build readiness: ready`, `build readiness: not ready`, `build readiness: not ready (Board-only hold; seats are not configured yet)`, or `build readiness: not checked (jq and git are required)`
 
+`conveyor.sh doctor` also looks for the programs that your project's cards need: the program that each command in
+`.conveyor/project.json` starts (`test.command`, `test.fileCommand`, `test.full`, `worktree.setup` and the lint
+commands), `cargo` when the project's root has a `Cargo.toml`, and `go` when it has a `go.mod`. It does not start
+them. It looks on the `PATH` that the `conveyor-machine` service runs with, not on your shell's, and it looks for a
+path such as `./gradlew` in the project. For each program it cannot find, it prints a `missing:` line with the
+program, what needs it and the fix, and build readiness is `not ready`. If your login shell finds the program, the
+line names the folder. When the machine has no service, `doctor` looks on your shell's `PATH` and says so. When the
+host file names a separate build machine, `doctor` makes this check there over ssh, and each line names that machine. If
+the build machine does not answer, build readiness is `not ready`. When `doctor` cannot tell which program a command
+starts, for example `cd app && npm test`, it prints a `not checked:` line.
+
 When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, route, and live
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
@@ -975,7 +986,9 @@ no unit file, and prints foreground commands instead ([WSL2](#wsl2)). Install it
 When the service already runs, `install-service` writes its file on the project's commit. It leaves out of the
 service's `PATH` every folder under `~/.claude/` and every folder that does not exist. When the unit file already
 exists, `install-service` starts from its `PATH` and appends only existing folders outside `~/.claude/` that hold a
-tool Conveyor needs and that the old `PATH` lacks. If a folder under `~/.claude/` is the only place that holds a tool
+tool Conveyor needs and that the old `PATH` lacks. At the end of the `PATH`, it adds the standard folders of language
+tools that exist: `$CARGO_HOME/bin` (or `~/.cargo/bin`), `$GOPATH/bin` (or `~/go/bin`) and `/usr/local/go/bin`. A
+service that already runs uses a new `PATH` only after it starts again. If a folder under `~/.claude/` is the only place that holds a tool
 Conveyor needs, `install-service` still leaves it out and prints a warning naming the missing tool. If the running service is
 on an older commit, or runs with no commit (for example from a checkout), `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
 bootout` and `launchctl bootstrap` on macOS. For an older commit, the restart stops every project's loop and the cards the service runs. Conveyor

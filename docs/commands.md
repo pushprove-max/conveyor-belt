@@ -1768,6 +1768,8 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)). Pass `doctor --no-project-commands` to skip the pack's runnable lint
   commands: `doctor` prints `lint command <n> (<run>): not run (--no-project-commands)` for each one and does not
   count skipped commands as faults.
+  `doctor --project-tools` only checks that Conveyor finds the project's tools on this machine
+  ([Setup](setup.md#setup)). With a separate build machine, `doctor` runs it there over ssh.
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
   track, as a card's Test step stops at that file when the step runs. It shows a `warning`
   line when the rule Skip the Test step is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows

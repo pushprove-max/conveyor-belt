@@ -176,13 +176,27 @@ service_dir_adds_tool() { # <dir> <cur_path> <host_os> <tools...>
   return 1
 }
 
+# The user's standard folders of language tools that exist on this machine, one a line: cargo's, each GOPATH entry's
+# bin (GOPATH is a list, as PATH is), and Go's own. service_build_path() puts them on the service's PATH; tooldoctor()
+# (lib/doctor.sh) reads them to say that install-service adds one.
+service_user_dirs() {
+  local d
+  local -a gp=()
+  IFS=':' read -r -a gp <<<"${GOPATH:-${HOME:+$HOME/go}}"
+  for d in "${CARGO_HOME:-${HOME:+$HOME/.cargo}}" "${gp[@]}" "${P_HOSTROOT:-}/usr/local/go"; do
+    [[ $d == /* ]] && [ -d "$d/bin" ] && printf '%s\n' "$d/bin"
+  done
+  return 0
+}
+
 # Builds the service unit PATH from <unit-file>'s existing PATH (if any) and <caller-path> for <host_os>.
 # Omits empty, nonexistent, and ~/.claude/ folders; appends caller folders only when they add a needed tool
-# missing from an existing unit PATH; warns on stderr naming any needed tool left missing by omitting ~/.claude/.
+# missing from an existing unit PATH, then the user's standard tool folders (service_user_dirs), last so no tool in use
+# changes; warns on stderr naming any needed tool left missing by omitting ~/.claude/.
 service_build_path() { # <unit-file> <caller-path> <host_os>
   local unit=$1 caller=$2 os=$3 craw='' creal='' existing='' has_existing=0
   local tools_out='' out='' omitted='' d nd x dup spec pkg t
-  local -a tool_arr=() ex_dirs=() caller_dirs=() out_dirs=() omitted_dirs=() missing=()
+  local -a tool_arr=() ex_dirs=() caller_dirs=() user_dirs=() out_dirs=() omitted_dirs=() missing=()
   if [ -n "${HOME:-}" ]; then
     craw=$(service_norm_dir "$HOME/.claude")
     creal=$(p_realpath "$craw") || creal=''
@@ -220,6 +234,14 @@ service_build_path() { # <unit-file> <caller-path> <host_os>
     out_dirs+=("$d")
     out=$(IFS=':'; printf '%s' "${out_dirs[*]}")
   done
+  mapfile -t user_dirs < <(service_user_dirs)
+  for d in "${user_dirs[@]}"; do
+    ! service_is_claude_dir "$d" "$craw" "$creal" || continue
+    nd=$(service_norm_dir "$d"); dup=0
+    for x in "${out_dirs[@]}"; do [ "$(service_norm_dir "$x")" != "$nd" ] || { dup=1; break; }; done
+    [ "$dup" = 1 ] || out_dirs+=("$d")
+  done
+  out=$(IFS=':'; printf '%s' "${out_dirs[*]}")
   if [ "${#omitted_dirs[@]}" -gt 0 ]; then
     omitted=$(IFS=':'; printf '%s' "${omitted_dirs[*]}")
     for t in "${tool_arr[@]}"; do
