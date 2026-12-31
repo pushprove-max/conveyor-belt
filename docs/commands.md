@@ -1777,6 +1777,9 @@ Lanes and the Foreman:
   Other paths and text pass without a check. The pack setting `review.pageFiles` names paths that need a design or a reason.
   For several views use `--view-click`, `--omit-view` and `--last`. Run `research-file --mockup-update <issue> <file>`
   to replace the design. See [Lane files](lanes.md#lane-files).
+  `research-file --plan <spec.md> [--title <title>] [--mockup <file.html>] [--shot <file>]...` makes a plan from a Markdown
+  spec on the project's Conveyor host. `research-file --plan <spec.md> --update <planId> [--rev <rev>]` replaces the spec
+  of a plan. Both print the plan's id and its Board address, and run no model.
   `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
   `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or

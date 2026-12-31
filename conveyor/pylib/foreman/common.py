@@ -236,15 +236,17 @@ def record_of(slug, recs):
     return record_find(slug, recs)[0]
 
 
-def record_find(slug, recs):
+def record_find(slug, recs, *, on_host=False):
     """(record_of, [the records of recs whose main was read neither here nor on the host file's ssh target]): with
-    the record None and such a record listed, that record may hold the repository (as one named apart from it does)."""
+    the record None and such a record listed, that record may hold the repository (as one named apart from it does).
+    on_host, for a write to the ssh target: only a main read there counts, as a checkout at the same path here, or a
+    record's name, can be of another project."""
     n, other, unread = slug.lower(), set(), []
     for rec, main in recs:
         if not main:
             continue
         # A folder here with no checkout in it (as an empty folder at a path of the belt's host is) is read on the host.
-        s = repo_slug(main) if os.path.exists(os.path.join(main, ".git")) else None
+        s = repo_slug(main) if not on_host and os.path.exists(os.path.join(main, ".git")) else None
         s = s or host_slug(main)
         if not s:
             if host_ssh():
@@ -253,6 +255,8 @@ def record_find(slug, recs):
         if s == n:
             return (rec, main), []
         other.add(rec)
+    if on_host:
+        return None, unread
     name = n.split("/", 1)[-1]
     found = next(((rec, main) for rec, main in recs if rec.lower() == name and rec not in other), None)
     return found, ([] if found else unread)
@@ -447,8 +451,10 @@ def host_ssh(*, strict=False):
 
 
 def engine_at(main):
-    """A shell command that goes to the record's main checkout and sets e to the engine ask runs there."""
-    return (f"cd {shlex.quote(main)} && if jq -e \".plugin == null\" .conveyor/project.json >/dev/null 2>&1; then "
+    """A shell command that goes to the record's main checkout and sets e to the engine ask runs there. A Mac's SSH shell
+    has no Homebrew folder on its PATH, and jq runs before the engine can set its own (as in remote_url_command())."""
+    return (f"cd {shlex.quote(main)} && PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" && "
+            "if jq -e \".plugin == null\" .conveyor/project.json >/dev/null 2>&1; then "
             "e=$PWD/conveyor/conveyor.sh; else p=$(if jq -e .plugin.follow .conveyor/project.json >/dev/null 2>&1; "
             f"then jq -er {shlex.quote(PIN)} .git/conveyor-engine.json; else jq -er {shlex.quote(PINNED)} "
             ".conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi")

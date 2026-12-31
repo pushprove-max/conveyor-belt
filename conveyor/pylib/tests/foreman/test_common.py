@@ -733,6 +733,21 @@ class EngineAt(Base):
         r = subprocess.run(["bash", "-c", common.engine_at(m) + ' && printf %s "$e"'], capture_output=True, text=True, check=False)
         self.assertNotEqual(r.returncode, 0, "a main with no pack names no engine")
 
+    def test_ask_finds_jq_of_homebrew(self):
+        # Bug caught: over SSH a Mac's PATH has no Homebrew folder, so jq is not found and no engine starts.
+        m = self.t + "/main"
+        os.makedirs(m + "/bin")
+        os.makedirs(m + "/conveyor")
+        with open(m + "/bin/jq", "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\nprintf %s "$PATH" > {m}/seen\n')
+        os.chmod(m + "/bin/jq", 0o755)
+        with open(m + "/conveyor/conveyor.sh", "w", encoding="utf-8") as f:
+            f.write('echo "ran $*"\n')
+        with mock.patch.dict(os.environ, PATH=f"{m}/bin:/usr/bin:/bin"):
+            self.assertEqual(common.ask("alpha", m, "status"), (0, "ran status\n"))
+        with open(m + "/seen", encoding="utf-8") as f:
+            self.assertEqual(f.read().split(":")[-2:], ["/opt/homebrew/bin", "/usr/local/bin"])
+
 
 class AskRun(Base):
     def test_askrun(self):

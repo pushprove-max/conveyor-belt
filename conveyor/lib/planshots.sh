@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
+PLANSHOTBYTES=5242880 # the largest screenshot of a plan (planshotadd(), lanes/research-file --plan)
+PLANSHOTCOUNT=8 # the most screenshots of a plan (planshotchange(), lanes/research-file --plan)
 # Save references under the launch lock before the first prompt reads them.
 planfirst() {
   local id=$1 message=$2
@@ -23,7 +25,7 @@ planshotchange() {
   planidle "$2" || return
   [[ ! -L $PLANS/$2 && ! -L $d ]] || { plandie "Cannot change screenshots through a link."; return; }
   if [ "$1" = add ]; then
-    jq -e '(.shots | length) < 8' "$f" >/dev/null || { plandie "Remove a screenshot before adding a ninth."; return; }
+    jq -e --argjson max "$PLANSHOTCOUNT" '(.shots | length) < $max' "$f" >/dev/null || { plandie "Remove a screenshot before adding a ninth."; return; }
     planshotadd "$2" "$3" "$4" "$d"
     return
   fi
@@ -51,7 +53,7 @@ planmoveshots() {
   PLANS=${stage%/*} planwrite "${stage##*/}" '.shots[].path |= ($dir + (split("/") | last))' --arg dir "$dst/attachments/"
 }
 planshotadd() (
-  local id=$1 name=$2 src=$3 d=$4 tmp sig ext shot path max=5242880
+  local id=$1 name=$2 src=$3 d=$4 tmp sig ext shot path max=$PLANSHOTBYTES
   [[ $src = /* ]] || src=$CALLED/$src
   [[ -f $src && -n $name ]] || { plandie "Give a screenshot name and a readable image file."; return; }
   umask 077
