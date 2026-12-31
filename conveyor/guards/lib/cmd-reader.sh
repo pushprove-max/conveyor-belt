@@ -511,7 +511,7 @@ sub parse_shell {
       if ($i + 1 < $len) {
         if ($research) {
           $word_lit_var = 1 if $n eq "\$";
-          $word_lit_tilde = 1 if ($word eq "" || $word =~ /^-/) && $n eq "~";
+          $word_lit_tilde = 1 if $word eq "~" || (($word eq "" || $word =~ /^-/) && $n eq "~");
         }
         $word .= $n; $i++; $prev = $n;
       }
@@ -521,11 +521,13 @@ sub parse_shell {
     if ($c eq "\x27") {
       if ($word_assign eq "") { $word_assign = "no" }
       elsif ($word_assign eq "ok") { $word_rhs_sq = 1 }
+      $word_lit_tilde = 1 if $research && $word eq "~";
       $mode = "sq"; $have_word = 1; $word_quoted = 1; next;
     }
     if ($c eq "\"") {
       if ($word_assign eq "") { $word_assign = "no" }
       elsif ($word_assign eq "ok" && $word =~ /=(?:~[^\/:]*)?\z/) { $word_rhs_dq_prefix = 1 }
+      $word_lit_tilde = 1 if $research && $word eq "~";
       $mode = "dq"; $have_word = 1; $word_quoted = 1; next;
     }
     if ($c eq "#" && $comment_prev{$prev}) { $mode = "comment"; next }
@@ -559,7 +561,7 @@ sub parse_shell {
       my $dec = decode_ansi($raw);
       if ($research) {
         $word_lit_var = 1 if index($dec, "\$") >= 0;
-        $word_lit_tilde = 1 if ($word eq "" || $word =~ /^-/) && substr($dec, 0, 1) eq "~";
+        $word_lit_tilde = 1 if $word eq "~" || (($word eq "" || $word =~ /^-/) && substr($dec, 0, 1) eq "~");
       }
       $word .= $dec;
       $i = $j;
@@ -570,6 +572,7 @@ sub parse_shell {
     if ($c eq "\$" && $n eq "\"") {
       if ($word_assign eq "") { $word_assign = "no" }
       elsif ($word_assign eq "ok" && $word =~ /=(?:~[^\/:]*)?\z/) { $word_rhs_dq_prefix = 1 }
+      $word_lit_tilde = 1 if $research && $word eq "~";
       $have_word = 1;
       $word_quoted = 1;
       $mode = "dq";

@@ -158,13 +158,13 @@ has_option_value() {
     *=*|--no-*|--silent|--verbose|--global|-g|-s|-q|-v) return 1 ;;
   esac
   case "$2" in
-    ''|-*|install|i|add|ci|pkg|pip|run) return 1 ;;
+    ''|-*|install|i|add|ci|pkg|pip|run|global) return 1 ;;
     *) return 0 ;;
   esac
 }
 
 check_npm_cmd() { # <ci_only> <argv...>
-  local ci_only=$1 prog=${2##*/} i d ed dm to ci_dirs prefix='' sub='' global=0
+  local ci_only=$1 prog=${2##*/} i d dm to ci_dirs prefix='' sub='' global=0
   local dest_dirs=() dest_metas=() has_dest=0 META_OFF=0
   shift 2
   case "$prog" in
@@ -175,7 +175,6 @@ check_npm_cmd() { # <ci_only> <argv...>
       done
       if [ -z "${d+x}" ]; then
         INSTALL_DIR=""
-        cd_active=0
         if [ "$prog" = cd ]; then
           if [ "$IS_RESEARCH" = 1 ] && { research_home_tainted || [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; }; then
             UNREAD='~'
@@ -206,7 +205,6 @@ check_npm_cmd() { # <ci_only> <argv...>
       [ "$IS_RESEARCH" = 1 ] && [ "${cmd_chain:-}" = r ] && return 0
       UNREAD=popd
       INSTALL_DIR=""
-      cd_active=0
       return 0 ;;
     npm) ;;
     *) return 0 ;;
@@ -588,7 +586,7 @@ check_raw_text() {
 
 scan_cmd_records() { # <cmd_text> <ci_only:0|1>
   local ci_only=${2:-0} kind argc ri word INSTALL_DIR="" CD_RESOLVED RESEARCH_STATE=""
-  local cmd_chain=x cd_active=0 read_mode=""
+  local cmd_chain=x read_mode=""
   local -a RESEARCH_TAINTS=() RESEARCH_VARS=() CMD_META=()
   if [ "$IS_RESEARCH" = 1 ]; then
     INSTALL_DIR=$NPM_CWD
@@ -620,7 +618,7 @@ scan_cmd_records() { # <cmd_text> <ci_only:0|1>
       var)
         [ ${#argv[@]} -gt 0 ] && { RESEARCH_VARS+=("${argv[0]}"); RESEARCH_STATE=""; } ;;
       brk)
-        [ "$IS_RESEARCH" = 1 ] && { INSTALL_DIR=""; cd_active=0; [ "${argv[0]-}" != cwd ] || UNREAD=${UNREAD:-"unknown cwd"}; } ;;
+        [ "$IS_RESEARCH" = 1 ] && { INSTALL_DIR=""; [ "${argv[0]-}" != cwd ] || UNREAD=${UNREAD:-"unknown cwd"}; } ;;
       meta)
         cmd_chain=${argv[0]:-x}
         CMD_META=("${argv[@]:1}") ;;

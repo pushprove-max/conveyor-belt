@@ -279,28 +279,25 @@ research_cd_cmd() { # <prog> <dir_word> <dir_meta>
   local -a bases=("${NPM_DIRS[@]}") dirs=()
   if [ -n "$INSTALL_DIR" ]; then
     bases=("$INSTALL_DIR")
-    [ "$cd_active" = 1 ] && eff_unread=""
+    eff_unread=""
   fi
   if ed=$(research_expand "$d" "$dm") && to=$(research_resolve_one "$d" "$dm" "$eff_unread" "${bases[@]}"); then
     while IFS= read -r p; do
-      [ -n "$p" ] && [ -d "$p" ] || { UNREAD=${d:-"unknown cwd"}; INSTALL_DIR=""; cd_active=0; return 0; }
+      [ -n "$p" ] && [ -d "$p" ] || { UNREAD=${d:-"unknown cwd"}; INSTALL_DIR=""; return 0; }
       dirs+=("$p")
     done <<<"$to"
     if [ "${#dirs[@]}" -eq 0 ]; then
-      UNREAD=${d:-"unknown cwd"}; INSTALL_DIR=""; cd_active=0; return 0
+      UNREAD=${d:-"unknown cwd"}; INSTALL_DIR=""; return 0
     fi
     if [ "$prog" = cd ] && [ "$cmd_chain" = a ] && cd_resolve "$INSTALL_DIR" "$ed" 1 ""; then
       INSTALL_DIR=$CD_RESOLVED
-      cd_active=1
     else
       INSTALL_DIR=""
-      cd_active=0
     fi
     NPM_DIRS+=("${dirs[@]}")
   else
     UNREAD=${d:-"unknown cwd"}
     INSTALL_DIR=""
-    cd_active=0
   fi
 }
 
@@ -335,7 +332,7 @@ research_check_install() { # <kind>
     eff_unread=${eff_unread:-"non-top-level command"}
   elif [ -n "$INSTALL_DIR" ]; then
     base_dirs=("$INSTALL_DIR")
-    [ "$cd_active" = 1 ] && eff_unread=""
+    eff_unread=""
   fi
   case "$kind" in
     npm)

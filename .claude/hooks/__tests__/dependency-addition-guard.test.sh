@@ -673,8 +673,17 @@ for cmd in \
   check "research refuses install after unresolved cd/pushd (E20): $cmd" rc=2 \
     "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/has-pkg")"
 done
+# Bug (#4687, E20): HOME sits inside $R/bench/has-pkg so check_walk would allow it without the missing-HOME check.
 check "research refuses install after bare cd with missing HOME (E20)" rc=2 \
-  "$(HOME="$T/no-such-home" run_research "cd; npm install left-pad" "$R" "$T/tmp" "$R/bench/has-pkg")"
+  "$(HOME="$R/bench/has-pkg/no-such-home" run_research "cd; npm install left-pad" "$R" "$T/tmp" "$R/bench/has-pkg")"
+# Cleanup regression (F2/F4): removing cd_active preserves clearing eff_unread after an explicit absolute cd chain.
+check "research allows install after explicit cd chain following source brk (F2/F4)" rc=0 \
+  "$(run_research "source ./go.sh; cd \"$R/bench/has-pkg\" && npm install left-pad" "$R" "$T/tmp" "$R/bench/has-pkg")"
+# Bug (#4687, E11/F3): unlisted boolean flag before yarn global add must not swallow global as its value.
+check "research refuses yarn --cwd --force global add (F3)" rc=2 \
+  "$(run_research "yarn --cwd \"$R/bench/has-pkg\" --force global add tool")"
+check "research refuses yarn --force global add from report cwd (F3)" rc=2 \
+  "$(run_research "yarn --force global add tool" "$R" "$T/tmp" "$R/bench/has-pkg")"
 # Bug (#4687, E18): env -S/--split-string must keep v/t metadata so literal $VAR and ~ are not expanded.
 for cmd in \
   "BENCH=$R/bench; env -S 'npm install --prefix \$BENCH/cg-pkg left-pad'" \
@@ -709,9 +718,17 @@ done
 # Bug (#4687, E4): quoted or flag-embedded ~ is not expanded as HOME, and tainted HOME disables ~ expansion.
 check "research allows unquoted ~/ reports destination" rc=0 \
   "$(HOME="$T" run_research 'npm install --prefix ~/reports/research/bench/cg-pkg left-pad')"
+# Bug (F1): quote after the slash still expands ~ in bash, unlike partly-quoted tilde prefixes below.
+check "research allows quote after ~/ slash (F1)" rc=0 \
+  "$(HOME="$T" run_research 'npm install --prefix ~/"reports/research/bench/cg-pkg" left-pad')"
 for cmd in \
   'npm install --prefix "~/reports/research/bench/cg-pkg" left-pad' \
   "npm install --prefix '~/reports/research/bench/cg-pkg' left-pad" \
+  'npm install --prefix ~"/reports/research/bench/cg-pkg" left-pad' \
+  "npm install --prefix ~'/reports/research/bench/cg-pkg' left-pad" \
+  'npm install --prefix ~\/reports/research/bench/cg-pkg left-pad' \
+  "npm install --prefix ~\$'/reports/research/bench/cg-pkg' left-pad" \
+  'npm install --prefix ~$"/reports/research/bench/cg-pkg" left-pad' \
   'npm install --prefix=~/reports/research/bench/cg-pkg left-pad' \
   'BENCH="~/reports/research/bench"; npm install --prefix "$BENCH/cg-pkg" left-pad' \
   "HOME=$T/fake; npm install --prefix ~/reports/research/bench/cg-pkg left-pad"; do
