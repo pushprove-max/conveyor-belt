@@ -806,8 +806,8 @@ test('Rules refresh keeps controls, avoids stale clicks and scrolls only by the 
   const controls = (part) => Array.from(d.querySelectorAll(`${part} :is(button,input,select,textarea,a[href],summary)`));
   const parts = ['.rules-subnav-views', '.rules-summary', '.rules-index', '#panel-rules .rules-row'];
   const before = parts.map(controls);
-  const check = (except) => parts.forEach((part, i) => {
-    const kept = (node) => !except || !except.contains(node);
+  const check = (except, added) => parts.forEach((part, i) => {
+    const kept = (node) => !except || (node !== added && !except.contains(node));
     const now = controls(part).filter(kept), was = before[i].filter(kept);
     assert.ok(was.length, part);
     assert.equal(now.length, was.length, part);
@@ -831,7 +831,10 @@ test('Rules refresh keeps controls, avoids stale clicks and scrolls only by the 
   const changed = clone(live);
   changed.panels.rules.data.control.guard = 80;
   next(w, changed);
-  check(guard.closest('.rules-row'));
+  // The Accounts row shows the same weekly guard: 80 is not one of its presets, so it gains that one choice.
+  const added = d.querySelector('[data-rule="claude-guard-pool"] [data-act="policy-guard-80"]');
+  assert.equal(added?.getAttribute('aria-pressed'), 'true');
+  check(guard.closest('.rules-row'), added);
   assert.equal(guard.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(calls, [[0, 637]]);
   guard.click();

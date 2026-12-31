@@ -1154,7 +1154,8 @@ test('#plan-bar styles notices by tone, adds Close dismiss when idle, and scroll
   // On-screen error notice must not call scrollIntoView.
   barRect = { top: 40, bottom: 90, left: 0, right: 600, width: 600, height: 50 };
   w.plansReply = () => reply([{ ...PLAN, id: 'fedcba987654', planRev: 1, state: 'done', run: 1 }])();
-  advance(w, 2000);
+  // The Start button takes no press while it shows "Started", for 2.5 seconds after the good start above.
+  advance(w, 2500);
   await settle(); await settle();
   $(w, '#plan-back').click();
   w.fetch = (url, opt) => (opt && url === 'api/plans'
