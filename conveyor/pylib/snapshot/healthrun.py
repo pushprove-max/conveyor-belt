@@ -13,6 +13,7 @@ from .. import daycost, dispatch, views
 from . import acts, health, healthin, hostcli, procs, records, remoteci, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, localmidnight, todate
+from .rellimit import held as relheld
 from .timesplan import timesadd
 from .upnext import graph
 
@@ -366,6 +367,40 @@ def pushwait(f):
     return v if isinstance(v, dict) and isinstance(v.get("at"), str) and fromdate_or(v["at"]) is not None else None
 
 
+def slowpush(f, p, red, r, old, ctx, now):
+    """pushSlow (health.pushslow()), with what works on each of its failed files; git is read only for a slow push."""
+    slow = health.pushslow(p, f.tun("pushSlowMin"), now)
+    if slow is None or not slow["failed"]:
+        return slow
+
+    def after(*spec):
+        out = healthin.git(f, "rev-list", f"{p['sha']}..refs/heads/{f.o['branch']}", "--", *spec)
+        return None if out is None else out.split()
+
+    def specs(x):
+        # The file, the files its main-red case names (checkheld() reads them too) and those the push record links to it.
+        named = [q for e in red if e["check"] == x[:100] for q in e.get("paths", [])]
+        return [f":(top,literal){q}" for q in (x, *named)] + ((p["files"].get("links") or {}).get(x) or [])
+    past = after()
+    return {**slow, "failed": [health.pushfixing(x, after(*specs(x)), past, red, r, old, ctx) for x in slow["failed"]]}
+
+
+def latehold(f, c):
+    """Whether the owed push is held by the owner (the rule Push when a card lands is off), by a release run, or by the
+    rule Push after a combined test run (its run is not due, or a check of its last run failed). c: the control record."""
+    rules = c.get("rules") if isinstance(c, dict) else None
+    rules = rules if isinstance(rules, dict) else {}
+    held = (pushwait(f) or {}).get("held")
+    return rules.get("push") is False or relheld(f) or (
+        rules.get("pushbatch") is True and held is not None and held in (f.o.get("pushbatchwait"), f.o.get("pushbatchfix")))
+
+
+def latepush(f, c, p, un, red, r, old, ctx, now):
+    """health's pushSlow and pushLate, of a snapshot's build and of a kept snapshot's push read now (acts.endedrows())."""
+    late = health.pushlate(r, un, f.tun("pushWaitMin"), now)
+    return {"pushSlow": slowpush(f, p, red, r, old, ctx, now), "pushLate": None if late is None or latehold(f, c) else late}
+
+
 def tunables(f):
     t = {k: f.tun(k) for k in ("stuck", "sessionStuck", "caseStuck", "waitLimitMin", "poll", "idle")}
     return {"stuck": t["stuck"], "sstuck": t["sessionStuck"], "casestuck": t["caseStuck"], "waitlimit": t["waitLimitMin"],
@@ -472,7 +507,8 @@ def body(f, k, c, r, old, v):
         tr = None
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
-    error = health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only, "recheck": fixrecheck(f)})
+    ctx = {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only, "recheck": fixrecheck(f)}
+    error = health.pusherror(r, old, set(v["ahead"]), red, ctx)
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "only": m.says["only"] if m.only else None,
@@ -491,6 +527,7 @@ def body(f, k, c, r, old, v):
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
            "ahead": len(v["ahead"]) if v["has_base"] else None,
            "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "ahead": len(v["ahead"]) if v["has_base"] else None},
+           **latepush(f, c, m.pushing, un, red, r, old, ctx, now),
            "pushLast": v["pl"],
            "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),
            "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,

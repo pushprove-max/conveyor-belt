@@ -308,6 +308,12 @@ Some pack settings that this site names:
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
   because the pre-push hook stopped its checks at its time limit, and between two tries of an idle merge that GitHub
   refused.
+- `tunables.pushSlowMin`: the minutes that one push can run before the Foreman gets a wake about it. The default is
+  20 and the minimum is 1. While the same push runs, the wake comes again each time that many minutes pass
+  ([Foreman](foreman.md)).
+- `tunables.pushWaitMin`: the minutes that the oldest landed commit can wait for a push before the Foreman gets a wake,
+  when at least two pushes failed or were stopped since it landed. The default is 60 and the minimum is 1. The wake
+  comes again each time that many minutes pass.
 - `tunables.minFreeDiskGb`: the free disk floor, in GB, of the folder that holds the card worktrees. The default is
   3. Before each pick, the loop reads the free space of that folder. When it is under the floor, no new card starts,
   and the loop's state, `foreman status` and the Board's health say `paused: free disk <n> GB under the <floor> GB

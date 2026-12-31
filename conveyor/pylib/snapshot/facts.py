@@ -59,7 +59,10 @@ The keys, each <key>=<value>, as the shell has them:
   healsfixre                 HEALSFIXRE (lib/control.sh), what a finding `heals fix` takes holds one of, case
                               ignored; left out: selfheals' fixable gives no ids (heals.fixable())
   healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no
-                              heals.fix.estimate; left out: selfheals' fixable gives no estimate then"""
+                              heals.fix.estimate; left out: selfheals' fixable gives no estimate then
+  pushbatchwait pushbatchfix  PUSHBATCHWAIT and PUSHBATCHFIX (lib/paths.sh), why the rule Push after a combined test run
+                              holds a push (its run is not due, or a check of its last run failed), as the push worker
+                              records it (healthrun.latehold()); empty or left out: no push is known to be held so"""
 import json
 import os
 import re
@@ -78,7 +81,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "machineupdate", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",
-        "movedout", "healsfixre", "healsfixest", "panel")
+        "movedout", "healsfixre", "healsfixest", "pushbatchwait", "pushbatchfix", "panel")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",

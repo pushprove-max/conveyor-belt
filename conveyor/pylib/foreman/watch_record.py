@@ -214,7 +214,9 @@ def keepkeys(rec, hist=True):
     again for the same check; while a follow-up is still in the queue (queue.cards), its file-change keys: a released
     card has no fileChanged (parts.fufiles() reads held cards only), so a hold again on the same commit woke again;
     while a card is open on the belt (belt, landed not true), its longwait:<card> key, so an intervening poll while it
-    runs between waits does not drop the key and let a later wait (with carried wait time) wake again."""
+    runs between waits does not drop the key and let a later wait (with carried wait time) wake again; while a push
+    runs, its pushslow: keys, and while a landing is the oldest not pushed, its pushlate: keys: a kept snapshot of an
+    earlier time, or a hold that came and went, woke again for a turn already told."""
     v = _last(rec)
     h = v.get("health") if v is not None else None
     # An unreadable push record hides both rows and skips the history read.
@@ -225,7 +227,11 @@ def keepkeys(rec, hist=True):
     if not hist or unknown:
         keep.append("owed:")
     if unknown:
-        keep.extend(["push(:|$)", "pushtimeout:", "pushbusy:", "prmerge:"])
+        keep.extend(["push(:|$)", "pushtimeout:", "pushbusy:", "prmerge:", "pushslow:", "pushlate:"])
+    elif isinstance(h, dict):
+        p, un = h.get("pushing"), h.get("unpushed")
+        keep += [re.escape(f"pushslow:{p.get('started')}:{p.get('pid')}:")] if isinstance(p, dict) else []
+        keep += [re.escape(f"pushlate:{un[0].get('card')}:")] if isinstance(un, list) and un and isinstance(un[0], dict) else []
     if v is None:
         return "|".join(keep)
     q = v.get("queue")

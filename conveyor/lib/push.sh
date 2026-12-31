@@ -1089,8 +1089,8 @@ idleone() {
 # The push record of push()'s push (pproc, its process; else this shell's) of <commit>, since now, at <stage>, with
 # started, when the push began (pstart; else now), which a new stage leaves as it was, and base, the commits the remote
 # held when it began (pushone()'s before), so its cards are known after $PUSHED moves and before their pushed lines: tests,
-# the test files run before the push (pushtests(), hookalone()); ready, the push worktree, its dependencies and a test
-# slot being got; hook, git push and its pre-push hook running; ended, git push
+# the test files run before the push (pushtests()); retry, the files that failed there or in the hook (hookalone()) run
+# again; ready, the push worktree, its dependencies and a test slot being got; hook, git push and its pre-push hook running; ended, git push
 # failed and the push goes on to its end or to a next try; pushed, the remote holds the commit and the push ends.
 # Before tests, worktree, choosing and checking name the preparation steps (pushupdate()).
 pushing() { # <commit> <stage>
@@ -1417,7 +1417,6 @@ runpushed() { # [push held for a batch]
 pushbatch() { # [card: only defer work when automatic pushes are on too]
   ctl | jq -e --arg mode "${1:-}" '.rules | .pushbatch == true and ($mode != "card" or .push == true)' >/dev/null
 }
-PUSHBATCHWAIT='the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)'
 # The run of the rule Push after a combined test run is due, as the control record's rules.pushbatchwhen says: a number
 # of landings, when that many of the landings in main are not at origin (atorigin()); a UTC time of day (HH:MM), when
 # one of them landed before that time last came (today's, once it has passed, else yesterday's), now as clock() has
@@ -1508,7 +1507,7 @@ pushturn() {
     elif checkheld "$check"; then
       why="its last push failed its check on main's commit; no push starts until main moves"
       [ -z "$heldfix" ] || why="its last push failed its check, and fix card $heldfix for it is running; no push starts until that card lands, closes or blocks"
-      [ "$check" != batchcheck ] || why="the batch waits for main to move and each fix card to close or land. A landing that changes a failed test or a linked file also clears a blocked card's hold"
+      [ "$check" != batchcheck ] || why=$PUSHBATCHFIX
     elif status=$? && [ "$status" != 1 ]; then
       pushstep=checkheld
       return "$status"

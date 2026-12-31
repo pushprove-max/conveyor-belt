@@ -569,6 +569,12 @@ PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote
 PUSHING=${STATE%/*}/pushing       # the push in progress: {pid, since, sha}, while the loop's push job runs
 # shellcheck disable=SC2034 # read by lib/push.sh and lib/views.sh, which conveyor.sh sources beside this file
 PUSHWAIT=${STATE%/*}/pushwait     # the push worker's last decision (pushheld(), lib/push.sh)
+# Why the rule Push after a combined test run holds a push (pushturn()): its run is not due, or a check of its last run
+# failed. The snapshot knows those holds by these texts.
+# shellcheck disable=SC2034 # read by lib/push.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
+PUSHBATCHWAIT='the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)'
+# shellcheck disable=SC2034 # as PUSHBATCHWAIT
+PUSHBATCHFIX="the batch waits for main to move and each fix card to close or land. A landing that changes a failed test or a linked file also clears a blocked card's hold"
 # shellcheck disable=SC2034 # read by lib/push.sh and lib/views.sh, which conveyor.sh sources beside this file
 LANDPR=${STATE%/*}/landingpr.json # the pull request of Land as pr and its last merge (prstate(), lib/push.sh)
 MAINTEST=${STATE%/*}/maintest.json # the whole test on main (maintest()): its last run, its last pass and what fails now

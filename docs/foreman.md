@@ -612,6 +612,17 @@ seconds again:
   whether Conveyor filed a fix card or why none was filed (repair is off, a fix card is open, a landed fix is not in
   that push yet, a newer push is now the last one, two landed fixes in a row failed and the check is in **Needs you**,
   the check is missing or unreadable, or filing failed). With repair off, no card is filed and the wake stays.
+- A push takes too long: one push has run for the minutes in the pack setting `tunables.pushSlowMin`, in any stage. The
+  wake gives the time, the stage, the test files that run, the failed files and the commits that wait. For each failed
+  file, it names each later commit on main that changes the file or a file linked to it, or that comes from its fix
+  card. It also names each fix card that is still open. The wake comes again each time the same push has run that long
+  again.
+- Landed work waits while pushes fail: the oldest landed commit that is not pushed has waited for the minutes in
+  `tunables.pushWaitMin`, and at least two pushes failed or were stopped since it landed. The wake names those pushes
+  and why each one failed. It comes again each time that many minutes pass. There is no such wake while the
+  **Push on landing** rule is off, while a release run holds pushes, or while the rule **Push after a combined test
+  run** holds the push: its run is not due, or a check of its last run failed. When both of these wakes are due at
+  once, the second one comes at the next poll.
 - No loop runs: the wake is `no loop is running`. It comes only when two polls in a row find no loop and a new
   `conveyor.sh health` read does not report `"loop": true`. If `health` fails to read or leaves out a boolean `loop`,
   the watcher keeps the wake. Before the Stop hook delivers a pending no-loop wake, it reads `conveyor.sh health` again.

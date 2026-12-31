@@ -547,7 +547,7 @@
       }
     },
     "tunables": {
-      "description": "The loop's timings, in seconds (waitLimitMin: in minutes), free disk floor (minFreeDiskGb: in GB) and sleep setting.",
+      "description": "The loop's timings, in seconds (waitLimitMin, pushSlowMin and pushWaitMin: in minutes), free disk floor (minFreeDiskGb: in GB) and sleep setting.",
       "type": "object",
       "default": {},
       "additionalProperties": false,
@@ -564,6 +564,8 @@
         "closeWait": { "description": "After a push, GitHub is given this long to show a landed card's issue closed.", "type": "integer", "minimum": 0, "default": 60 },
         "pushRetry": { "description": "A failed push is tried again at least this often.", "type": "integer", "minimum": 1, "default": 600 },
         "pushTimeout": { "type": "integer", "minimum": 1, "default": 900 },
+        "pushSlowMin": { "description": "The Foreman gets a wake when one push has run for this many minutes, and again each time it has run that long again.", "type": "integer", "minimum": 1, "default": 20 },
+        "pushWaitMin": { "description": "The Foreman gets a wake when the oldest landing not pushed has waited this many minutes and at least two pushes failed or were stopped since it landed, and again each time this many minutes pass.", "type": "integer", "minimum": 1, "default": 60 },
         "buildTimeout": { "type": "integer", "minimum": 1, "default": 3600 },
         "reviewTimeout": { "type": "integer", "minimum": 1, "default": 900 },
         "reviewPause": { "description": "A review that ended with no verdict, and a build, fix, rebase or review ended for no progress, runs once more after this pause.", "type": "integer", "minimum": 0, "default": 60 },
