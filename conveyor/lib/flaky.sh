@@ -58,7 +58,8 @@ flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, n
 # for it). Closed with a time: kept; open, or closed with no time: taken off; unread: left as it was.
 # flakyoff() keeps a case off by such an entry only when the entry is newer than the closing, and the entry's time is
 # taken before this read, so the snapshot's off agrees with it, until the issue closes again: flakyreclosed() reads it
-# again then, and so does each card test step (flakyoff(), which keeps what it read), and the snapshot's GitHub step
+# again then, and so does each card test step that selects the case's file (flakyoff(), which keeps what it read; not
+# one whose change touches that file), and the snapshot's GitHub step
 # (flakyreopened()): it takes the kept time off when it sees the issue open, and reads again a closing older than an
 # entry of its case.
 flakyclosed() { # <the record> <the added entries, a JSON array>; sets FLAKYREC to the record (it reads each issue
@@ -100,7 +101,7 @@ flakyreclosed() { # <issue>
 # the snapshot shows off by that entry) is read again from GitHub (flakyclosed()), so a reopen and a second close
 # between two of these steps keeps the second closing time. Else the first closing time stays, and the snapshot, which
 # does not ask GitHub for it, marks off a case that an entry between the two closings no longer keeps off, until a
-# card test step reads the issue (flakyoff()). With no closing time, the next close counts with none, as flakyoff()
+# card test step that selects the case's file reads the issue (flakyoff()). With no closing time, the next close counts with none, as flakyoff()
 # then reads it. No closedAt in the record: no program runs (the snapshot's own step).
 flakyreopened() { # <file of the open issues>
   local lock rec r0 u e r=''
@@ -532,20 +533,24 @@ PASSEDAGAIN='def passedagain($l): if ($l | type) != "object" then [] else
 # line names the file. What it read of a case's issue is kept as its closedAt (flakysetat(), as flakyclosed() keeps
 # it), so the snapshot's off follows what card test steps do after the issue closes again on GitHub. The record is read
 # again and written under flaky()'s lock, so an entry another writer added meanwhile stays; a record that cannot be
-# locked or written keeps what it had, and the next card test step tries again. Nothing in a file the card's change
+# locked or written keeps what it had, and the next card test step that selects the file tries again. Nothing in a file the card's change
 # touches (cardstaged()) is kept off: the card's own test runs (#2906); with a change that cannot be read, nothing is.
 # Nor does a line an earlier run's list left for a case in such a file keep it off, on the record or aged out of it: the
 # `ok` (a case it kept off shows as passed) or `off` line of the case, the `pass` or `off` line of a whole file, as the list is read again.
-flakyoff() { # <worktree>
-  local rec c n f k s add='' saw='' u lock own drop='' rows; local -A st=()
+# With <test files>, only the cases of those files are kept off and have their issues read, so a card whose files the
+# record does not name asks GitHub nothing; the lines of the card's own files still go. With none, the whole record is.
+flakyoff() { # <worktree> [<test files, one a line>]
+  local rec c n f k s add='' saw='' u lock own drop='' rows ns; local -A st=()
   rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || return 0
   own=$(cardstaged "$1") && own=$(jq -r '.[]' <<<"$own") || return 0
   rows=$(jq -r '. as $r | [(.entries[]? | select(.card == null or .note == null) | .case), (.filed[]?.case) | strings
       | (capture("^(?<f>.+?): (?<k>.+)$") // (select(. as $c | any($r.filed[]?; .case == $c and .issue != null)) | {f: ., k: "-"}))] | unique[] as $x
     | (if $x.k == "-" then $x.f else "\($x.f): \($x.k)" end) as $c
     | ([$r.filed[]? | select(.case == $c) | .issue][-1] // "-") as $n | [$c, $n, $x.f, $x.k] | @tsv' <<<"$rec") || rows='' # "-": no issue filed, or no case: a whole file (a tab IFS would join an empty field)
+  [ -z "${2:-}" ] || rows=$(awk -F'\t' 'FILENAME == ARGV[1] { o[$0] = 1; next } $3 in o' <(printf '%s\n' "$own" "$2") <(printf '%s\n' "$rows"))
   # The issues of the rows outside the card's change, read together (flakyghall()): st[<issue>] is `<state>\t<closedAt>`.
-  flakyghall st "$(awk -F'\t' 'FILENAME == ARGV[1] { o[$0] = 1; next } $2 != "-" && !($3 in o) { print $2 }' <(printf '%s\n' "$own") <(printf '%s\n' "$rows"))"
+  ns=$(awk -F'\t' 'FILENAME == ARGV[1] { o[$0] = 1; next } $2 != "-" && !($3 in o) { print $2 }' <(printf '%s\n' "$own") <(printf '%s\n' "$rows"))
+  [ -z "$ns" ] || flakyghall st "$ns"
   while IFS=$'\t' read -r c n f k; do
     [ -n "$f" ] || continue
     if grep -qxF -e "$f" <<<"$own"; then # a file of the card's change: its own test runs (#2906)

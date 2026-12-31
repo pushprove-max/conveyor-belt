@@ -502,8 +502,8 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
       PREPASS=()
       [ -n "$TEST_FILES" ] || return 0
     fi
-    # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
-    [ -n "${2:-}" ] || flakyoff "$1"
+    # A card's run keeps the flaky cases of its files off (flakyoff()): the full suite and the whole test on main run them.
+    [ -n "${2:-}" ] || flakyoff "$1" "$TEST_FILES"
     if [ "${3:-}" = pretest ] && [ -n "${BUGPASS[0]:-}" ]; then proofkeep "$1" || return 1; fi
     [ "$r" != 2 ] || manifest=''
     return 0

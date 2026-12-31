@@ -2960,7 +2960,8 @@ file with no issue filed, or a case with no file, is never kept off. The snapsho
 entries in the last seven days, and the cases that card test steps keep off (by an older entry, or by an open flaky
 issue even after all its entries age out). Each has its count (its
 entries in those seven days), the issue filed for it, `closed` (true when that issue is closed) and `off` (true when
-card test steps keep it off, also when you use Keep a case off after its issue is closed). Each card test step keeps
+card test steps keep it off, also when you use Keep a case off after its issue is closed). Each card test step reads
+from GitHub only the flaky issues of the test files it selects, and none when the record names none of those files. It keeps
 the closing time it reads, so `off` changes after the issue is closed again on GitHub. The Board's Health panel draws
 the cases with entries in the last seven days as its "Flaky tests" line, and the Tests page says "Kept off as flaky"
 only for a case with `off` true. When

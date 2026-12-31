@@ -325,8 +325,8 @@
 #   no issue to close when true), off (flakyoff() keeps it off card test steps: with an issue filed, while that issue is
 #   open or the open issues are not listed; with none, or with it closed, when it is a case and one entry is not a
 #   card's that passed on main, and with it closed that entry is newer than the closedAt its filed item keeps,
-#   flakyclosed(), lib/flaky.sh, read again as Put back closes it, flakyreclosed(), and as each card test step reads
-#   it, flakyoff(), and by the GitHub step, flakyreopened(), which takes it off when it sees the issue open again and
+#   flakyclosed(), lib/flaky.sh, read again as Put back closes it, flakyreclosed(), and as a card test step that selects
+#   its file reads it, flakyoff(), and by the GitHub step, flakyreopened(), which takes it off when it sees the issue open again and
 #   reads again a closing older than an entry: a case kept off again after Put back).
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
