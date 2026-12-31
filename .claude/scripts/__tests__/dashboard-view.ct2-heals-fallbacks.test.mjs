@@ -52,7 +52,8 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   await post('stop', 'fallback-audit-stop', [id], id);
 
   const a = finding('swallowed-error', 'Hides failure', 1);
-  a.caller = { path: 'src/app.js', startLine: 7, endLine: 7, quote: 'write(read());' };
+  a.site.quote = 'x'.repeat(1024);
+  a.caller = { path: 'src/app.js', startLine: 7, endLine: 7, quote: '😀' + 'x'.repeat(1022) + '…' };
   const b = finding('default-fallback', 'Masks missing', 2);
   const c = finding('silent-degrade', 'Silent degrade', 3);
   const verified = { ...finding('error-coerced', 'Hides failure', 4), status: 'Verified', filedIssue: 42 };
@@ -65,6 +66,12 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   assert.match(detail(), /Trigger: Reading config fails.*Hidden effect: The caller overwrites settings.*Fallback site.*Caller \/ impact/s);
   const quotes = () => Array.from(get('.vfy-card').querySelectorAll('.sh-ssot-src'), el => el.textContent);
   assert.deepEqual(quotes(), [a.site.quote, a.caller.quote]);
+  // Bug caught: quotePaneEl() limited cut-quote warnings to SSOT Drift, marking clipped fallback quotes Verified.
+  const cutCaller = get('.vfy-card [data-side="caller / impact"]');
+  assert.match(cutCaller.textContent, /Quote may be cut/);
+  assert.doesNotMatch(cutCaller.textContent, /Verified/);
+  assert.equal(cutCaller.querySelector('button'), null);
+  assert.ok(get('.vfy-card [data-side="fallback site"] button'), 'an unclipped quote at the limit stays copyable');
   get('[data-cond="Masks missing"]').click();
   assert.deepEqual(quotes(), [b.site.quote]);
   assert.doesNotMatch(detail(), /Caller \/ impact|Quote not read/);

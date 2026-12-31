@@ -47,7 +47,7 @@ window.DASH_APP.part('heals-quotes', () => {
       : h('code', 'sh-at', locStr);
     head.append(h('strong', null, label), ...(loc?.symbol ? [h('code', 'sh-key', loc.symbol)] : []), placeEl);
     // shortcut: _audit_preview has no quote cut flag, use one if the snapshot adds it.
-    if (lines.length && inst.cfg.key === 'ssot' && loc.quote.endsWith('…') && [...loc.quote].length === 1024) {
+    if (lines.length && loc.quote.endsWith('…') && [...loc.quote].length === 1024) {
       head.append(S.ctx.chip('Quote may be cut. Check the source file.', 'warn'));
     } else if (lines.length) {
       const copy = window.DASH_APP.text.rawButton(loc.quote, 'Copy', 'btn-xs');

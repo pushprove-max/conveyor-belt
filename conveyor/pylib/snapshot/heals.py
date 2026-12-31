@@ -630,8 +630,9 @@ def _audit_cov(v):
 
 def _audit_preview(item):
     """Limit the snapshot copy of each location and card, including standalone run cards."""
-    for obj, key, limit in ((item, "quote", 1024), (item.get("canonical"), "quote", 1024),
-                            (item.get("copy"), "quote", 1024), (item, "body", 3000), (item.get("card"), "body", 3000)):
+    for obj, key, limit in ((item, "quote", 1024),
+                            *((v, "quote", 1024) for v in item.values() if isinstance(v, dict)),
+                            (item, "body", 3000), (item.get("card"), "body", 3000)):
         if not isinstance(obj, dict):
             continue
         value = obj.get(key)

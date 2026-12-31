@@ -46,6 +46,8 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   await send('stop', 'guard-audit-stop', [id], id);
 
   const a = finding(1, 'guard-blocks-feature', 'Breaks feature', true);
+  a.guard.quote = 'x'.repeat(1024);
+  a.conflict.quote = '😀' + 'x'.repeat(1022) + '…';
   const b = finding(2, 'guard-contradiction', 'Contradicts guard');
   const c = finding(3, 'guard-false-positive', 'False positive');
   const d = finding(4, 'guard-breaks-recovery', 'Breaks feature', true);
@@ -59,6 +61,12 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   $(w, '[data-cond="Breaks feature"]').click();
   assert.match($(w, '.sh-ssot-detail').textContent, /Trigger: Save a draft.*Broken functionality: The draft is lost.*Guard.*Conflicting feature \/ guard/s);
   assert.deepEqual(Array.from($(w, '.vfy-card').querySelectorAll('.sh-ssot-src'), el => el.textContent), [a.guard.quote, a.conflict.quote]);
+  // Bug caught: quotePaneEl() limited cut-quote warnings to SSOT Drift, marking clipped guard quotes Verified.
+  const cutConflict = $(w, '.vfy-card [data-side="conflicting feature / guard"]');
+  assert.match(cutConflict.textContent, /Quote may be cut/);
+  assert.doesNotMatch(cutConflict.textContent, /Verified/);
+  assert.equal(cutConflict.querySelector('button'), null);
+  assert.ok($(w, '.vfy-card [data-side="guard"] button'), 'an unclipped quote at the limit stays copyable');
   assert.match($(w, '.vfy-card.sev-P1').textContent, /Files held/);
   act('open').click();
   assert.equal(act('file-queue').disabled, true);

@@ -6156,7 +6156,7 @@ The filed count includes cards that still need verification. Under **Open**, sea
 as you type. **Reset** clears the search and the priority or condition filter.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
-If **SSOT Drift** warns that a quote may be cut, open the source file to copy the full code.
+If an audit view warns that a quote may be cut, open the source file to copy the full code.
 Open **Preview card spec** to edit one card, or select **Expand all specs** to review all visible cards.
 To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as intentional**.
 
