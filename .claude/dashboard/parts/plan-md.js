@@ -342,9 +342,10 @@
   // after the last block (a closing "<!-- end -->", a fence after "1. ") made every block of the answer code.
   // live: the answer is still being written: a fenced block that no fence closes and that
   // runs to the end of the text, as this part reads its fences, shows as the line "writing a block" in its place.
-  function el(h, text, to, live) {
+  // whole: draw text over MAX as Markdown too, for a text whose own reader limits its size (a plan's spec).
+  function el(h, text, to, live, whole) {
     const s = String(text ?? '');
-    if (s.length > MAX) return h('div', 'plan-md', s);
+    if (s.length > MAX && !whole)return h('div', 'plan-md', s);
     const lines = s.replace(/\r\n?/g, '\n').split('\n');
     let seen = { decisions: 0, fenced: new Set(), live: Boolean(live) }, box = draw(h, lines, to, seen);
     const cut = to && to.kind ? lines.findIndex((x, n) => !seen.fenced.has(n) && odd(lines, n)) : -1;

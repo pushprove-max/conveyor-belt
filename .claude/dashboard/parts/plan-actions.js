@@ -133,6 +133,7 @@
       row.append(chip);
     }
     row.append(h('span', 'chip chip-quiet plan-id-chip', plan.id));
+    if (window.PLAN_SPEC.seeded(plan)) row.append(h('span', 'board-from', `rev ${plan.planRev}`), ctx.chip('Spec imported', 'info'));
     if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
     const recorded = api.seatWords(plan);
     if (recorded && !CT().planSameSeat(plan, seat)) {
@@ -184,6 +185,18 @@
     }
     return detail;
   }
+  // Escape and a click outside the dialog's box call close(), which draws the page without it.
+  function bindDismiss(dialog, close) {
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+    });
+  }
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
@@ -191,15 +204,7 @@
       start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      api.disarm();
-    });
-    dialog.addEventListener('click', (event) => {
-      if (event.target !== dialog) return;
-      const { left, right, top, bottom } = dialog.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) api.disarm();
-    });
+    bindDismiss(dialog, api.disarm);
     const title = h('h2', null, titles[a.act]);
     title.id = 'plan-confirm-title';
     head.append(title, api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, api.disarm));
@@ -328,12 +333,13 @@
     const D = window.PLAN_DEC;
     const unsent = D.unsentCustom(D.stateOf(dr, p.id), D.decisionsOf(p).list);
     const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
-    const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
+    const inputs = `${p.spec ? 'the attached spec, ' : ''}saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
     const resumeDraft = CT().planRunResumable(p, p.draftRun) && showRetry(p) && !got.body.message;
+    const revise = Boolean(got.body.message && p.batch != null);  // the first draft of a seeded plan can have notes too
     const label = resumeDraft
       ? `Resume the unanswered draft of plan ${p.id}.${warning} No estimate. No review will start.`
-      : got.body.message
+      : revise
         ? `Revise the draft of plan ${p.id}.${warning} No estimate. No review will start.`
         : `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`;
     return {
@@ -341,7 +347,7 @@
       label,
       body: got.body,
       more: {
-        title: got.body.message ? 'Revise plan' : undefined,
+        title: revise ? 'Revise plan' : undefined,
         reseat, unsent, hadReview: D.staleKind(p) === 'review',
       },
     };
@@ -406,6 +412,8 @@
     resend: ['Asking', 'Asked'],
     repair: ['Starting fix', 'Fix started'],
     choice: ['Saving', 'Saved'],
+    spec: ['Updating', 'Updated'],
+    'spec-sync': ['Syncing', 'Synced'],
   };
   const stopKey = (repo, planId, body) => `plan:${repo}:${planId}:stop:${body?.round ? `r${body.round}` : `n${body?.run ?? ''}`}`;
   const fileFbKey = (repo, planId) => `plan:${repo}:${planId}:file`;
@@ -700,15 +708,7 @@
       paint();
       ctx.focusQuiet(document.getElementById('plan-discard') || document.getElementById('plan-brief'));
     };
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      close();
-    });
-    dialog.addEventListener('click', (event) => {
-      if (event.target !== dialog) return;
-      const { left, right, top, bottom } = dialog.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
-    });
+    bindDismiss(dialog, close);
     const parts = [];
     if (info.hasBrief || info.hasIdea) parts.push('the plan brief');
     if (info.hasIssue) parts.push(`issue ${dr.record}`);
@@ -818,9 +818,10 @@
   }
   const isBudgetContinue = (state, plan) => state.mode === 'continue' || CT().planAtCap(plan);
   const budgetCanSubmit = (host, plan, state) => Boolean(state && state.id === plan.id && !state.saving && !host.dr.busy && !host.r.failed && !host.r.readOnly);
-  async function postBudget(ctx, repo, plan, usd) {
-    const res = await ctx.post(`api/plans/${encodeURIComponent(plan.id)}/budget`, { repo, rev: plan.planRev, usd });
-    if (res.ok) return;
+  // Send act of plan with fields. A refusal throws with the server's words and status.
+  async function postPlan(ctx, repo, plan, act, fields) {
+    const res = await ctx.post(`api/plans/${encodeURIComponent(plan.id)}/${act}`, { repo, rev: plan.planRev, ...fields });
+    if (res.ok) return res;
     const text = String(await res.text() || '').trim() || `The server answered ${res.status}.`;
     throw Object.assign(new Error(text), { status: res.status });
   }
@@ -857,7 +858,7 @@
     paint();
     let handedOff = false;
     try {
-      await postBudget(ctx, repo, plan, parsed.usd);
+      await postPlan(ctx, repo, plan, 'budget', { usd: parsed.usd });
       await reread(repo);
       if (dr.budgetDialog !== state) return;
       handedOff = finishBudget(host, plan, state, parsed.usd, isContinue);
@@ -920,12 +921,7 @@
     dialog.id = 'plan-budget-dialog'; heading.id = 'plan-budget-heading';
     dialog.setAttribute('aria-labelledby', heading.id);
     const close = () => { if (!saving) api.closeBudget(); };
-    dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
-    dialog.addEventListener('click', (event) => {
-      if (event.target !== dialog || saving) return;
-      const { left, right, top, bottom } = dialog.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
-    });
+    bindDismiss(dialog, close);
     const spent = spendAmount(plan), hasCap = Number.isFinite(plan.planusd) && plan.planusd > 0;
     const label = h('label', 'plan-name', 'New cost limit (USD)'), input = h('input', 'field');
     input.id = 'plan-budget-input'; input.type = 'number'; input.step = '0.5'; input.min = '0.01';
@@ -947,5 +943,5 @@
       budgetAddsRow(h, ctx, api, dialog, input, state, plan, spent, hasCap, off), actions, error);
     return dialog;
   }
-  window.PLAN_ACTIONS = { banners, stopButton, bar, barTone, barDismissible, barOffScreen, issueNumber, appendIssueLink, filingStatus, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm, OPPOSITE_ACT, PLAN_VERBS, stopKey, fileFbKey, startFb, filingItemsOf, fileOutcomes, syncFilingFb, clearFileCtrl, startSendFb, finishSendFb };
+  window.PLAN_ACTIONS = { bindDismiss, postPlan, banners, stopButton, bar, barTone, barDismissible, barOffScreen, issueNumber, appendIssueLink, filingStatus, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm, OPPOSITE_ACT, PLAN_VERBS, stopKey, fileFbKey, startFb, filingItemsOf, fileOutcomes, syncFilingFb, clearFileCtrl, startSendFb, finishSendFb };
 })();

@@ -150,17 +150,21 @@
       e.preventDefault();
       add(files);
     });
-    card.addEventListener('dragover', (e) => {
+    bindDrop(card, add);
+    return picker;
+  }
+  // Give the files dropped on box to add().
+  function bindDrop(box, add) {
+    box.addEventListener('dragover', (e) => {
       e.preventDefault();
-      card.classList.add('drag-over');
+      box.classList.add('drag-over');
     });
-    card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
-    card.addEventListener('drop', (e) => {
+    box.addEventListener('dragleave', () => box.classList.remove('drag-over'));
+    box.addEventListener('drop', (e) => {
       e.preventDefault();
-      card.classList.remove('drag-over');
+      box.classList.remove('drag-over');
       add(e.dataTransfer?.files || []);
     });
-    return picker;
   }
   function thumbnails(h, api, shots, removeShot) {
     const { button } = api;
@@ -460,5 +464,5 @@
     });
     return { clipped, length: value.length };
   }
-  window.PLAN_START = { el, armStart, startProblem, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation, prefillBrief };
+  window.PLAN_START = { el, bindDrop, armStart, startProblem, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation, prefillBrief };
 })();

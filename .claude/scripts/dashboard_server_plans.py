@@ -773,9 +773,13 @@ class Plans:
             plans = json.loads(text)
         except ValueError:
             return self.reply(502, f'the host gave no {what}')
-        return self.json_reply(200, plans, {'Cache-Control': 'no-store',
-                                            'X-Plan-Access': 'write' if _auth.is_admin(user) else 'read',
-                                            'X-Plan-Release': 'write' if can_release(user) else 'read'})
+        headers = {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if _auth.is_admin(user) else 'read',
+                   'X-Plan-Release': 'write' if can_release(user) else 'read'}
+        try:
+            headers['X-Plan-Spec-Bytes'] = str(plan_spec_max())
+        except _auth.Refused as e:  # the page turns its spec changes off with this reason (offWhy() of parts/plan-spec.js)
+            headers['X-Plan-Spec-Error'] = urllib.parse.quote(str(e))
+        return self.json_reply(200, plans, headers)
 
     def plan_preview(self):
         user = self.authed()

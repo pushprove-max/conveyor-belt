@@ -60,6 +60,8 @@
         const prevList = r.list;
         r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
         r.noRelease = res.headers?.get('X-Plan-Release') !== 'write';
+        r.specBytes = Number(res.headers?.get('X-Plan-Spec-Bytes')) || null;  // the most bytes of a spec, or null with why
+        r.specWhy = r.specBytes ? '' : decodeURIComponent(res.headers?.get('X-Plan-Spec-Error') || 'The server gave no spec limit.');
         r.list = list;
         r.failures = 0;
         r.stale = r.failed = null;

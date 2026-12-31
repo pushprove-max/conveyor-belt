@@ -484,6 +484,8 @@
   }
   const activeSeat = (dr, plan) => {
     const current = dr.screen === 'work' ? plan : null;
+    // A plan seeded with no seat needs one on its first turn (plango() in lib/planlaunch.sh): start from the Planner's.
+    if (current && !current.cli) dr.reseat[current.id] ??= plannerSeat(dr);
     return current ? dr.reseat[current.id] || current : plannerSeat(dr);
   };
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
@@ -516,7 +518,7 @@
   function screen(name, id = null, stage, repo = view.repo) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(repo);
-    Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, specDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
     if (id) {
       if (!targetRepoOf(dr, view)) dr.startRepo = repo;
@@ -600,14 +602,16 @@
     } else {
       window.PLAN_LIVE.readTalk(liveApi(), view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { repo: view.repo, plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
-        document: (draft) => {
+        document: (draft, message) => {
           screen('work', plan.id, 'document');
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
-            armDraft(plan);
+            armDraft(plan, message);
           }
         }, run: more, pick: decide, pickRecommended, custom: customize, turn, paint, go: goDecision })];
     }
-    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body);
+    const repo = view.repo, spec = window.PLAN_SPEC.view(h, ctx, { plan, repo, dr, seat, busy, button, read: r, reread,
+      paint: () => redraw(repo), redrawFb: () => redrawFb(repo), draft: armDraft });
+    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...spec, ...body);
     if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
     return right;
   }
@@ -735,7 +739,7 @@
   }
   function workSnap(dr, plan, mockup = null, now = Date.now()) {
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
-    const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
+    const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale), spec: window.PLAN_SPEC?.snap(dr, plan) ?? null };
     if (!id) return base;
     if (!isDocStage(stage)) return { ...base, ...decSnap(dec) };
     return { ...base, ...reviewSnap(dr, id, plan), file: fileSnap(dr.file?.[id], plan, now), mockup };
@@ -760,7 +764,7 @@
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
     window.PLAN_FILE?.visibleRuleOf ? window.PLAN_FILE.visibleRuleOf(d) : null] : null);
-  const readSnap = (r) => [Array.isArray(r.list), r.failed || r.stale || null, Boolean(r.stale), Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy)];
+  const readSnap = (r) => [Array.isArray(r.list), r.failed || r.stale || null, Boolean(r.stale), Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy), r.specBytes ?? null, r.specWhy || ''];
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
     seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),
@@ -825,7 +829,7 @@
       return true;
     }
     const dr = draftOf(repo);
-    Object.assign(dr, { screen: 'list', open: null, armed: null, budgetDialog: null, reviewOpen: false,
+    Object.assign(dr, { screen: 'list', open: null, armed: null, budgetDialog: null, specDialog: null, reviewOpen: false,
       last: to.id || dr.last, note: to.text ? { word: 'Not opened', tone: 'warn', text: to.text } : null });
     return false;
   }
@@ -838,7 +842,7 @@
       dr.missing = dr.open;
       dr.screen = 'list';
       dr.open = null;
-      dr.armed = null; dr.budgetDialog = null;
+      dr.armed = null; dr.budgetDialog = null; dr.specDialog = null;
     }
     const previousTarget = view.target?.repo;
     view.target = dr.screen === 'work' ? { repo, d: view.d } : composerTarget(dr);
@@ -902,7 +906,7 @@
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
     if (lostHost || (view && !same)) {
       window.PLAN_ACTIONS.dropLive(draftOf(prevRepo));
-      const prev = Object.assign(draftOf(prevRepo), { discardConfirm: false, budgetDialog: null });
+      const prev = Object.assign(draftOf(prevRepo), { discardConfirm: false, budgetDialog: null, specDialog: null });
       window.PLAN_ACTIONS.dropArm(prev, null, draftOf(next.repo));
     }
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same

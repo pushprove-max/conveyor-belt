@@ -790,12 +790,12 @@
       () => setCopyState(api, st, rev, 'error'),
     );
   }
-  function downloadMarkdown(h, p, markdown) {
+  function downloadMarkdown(h, markdown, name) {
     if (!window.URL || typeof window.URL.createObjectURL !== 'function' || typeof window.Blob !== 'function') return;
     const url = window.URL.createObjectURL(new window.Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
     const a = h('a');
     a.href = url;
-    a.download = markdownFilename(p);
+    a.download = name;
     document.body.append(a);
     try {
       a.click();
@@ -811,7 +811,7 @@
     copyBtn.setAttribute('aria-live', 'polite');
     if (ms.title) copyBtn.title = ms.title;
     const dlBtn = api.button(h, 'Download .md', 'btn btn-quiet', 'plan-md-download', ms.disabled,
-      () => downloadMarkdown(h, p, ms.markdown));
+      () => downloadMarkdown(h, ms.markdown, markdownFilename(p)));
     if (ms.disabled && ms.title) dlBtn.title = ms.title;
     return [copyBtn, dlBtn];
   }
@@ -950,5 +950,5 @@
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleRuleOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleRuleOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, downloadMarkdown, el };
 })();

@@ -30,7 +30,7 @@
     if (a.act === 'review' && dec) dec.stale = false;
     if (status !== 202) return;
     if (a.act === 'draft') {
-      if (a.body.message) delete dr.reviseText[a.id];
+      if (a.body.message) delete dr.reviseText?.[a.id];  // a seeded plan's first draft has notes and no Revise box yet
       if (dec && !a.hadReview) dec.stale = false;
     } else if (a.act === 'step') {
       if (dec && a.staleKind && a.sentCustom && Object.keys(a.sentCustom).length) dec.stale = true;

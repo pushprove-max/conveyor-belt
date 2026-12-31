@@ -1468,6 +1468,41 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 }
 .plan-studio .plan-decisions { gap: 10px; }
 .plan-studio .plan-reply { background: var(--surface-2); }
+/* The Source spec card, the Update spec dialog and the next steps of a plan made from a spec (parts/plan-spec.js). */
+.plan-spec { min-width: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); overflow: hidden; }
+.plan-spec-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  padding: 9px 12px; background: var(--surface-2);
+}
+.plan-spec-head > .plan-bar-row { min-width: 0; }
+.plan-spec-head h2 { margin: 0; font-size: var(--fs-sm); font-weight: 700; }
+.plan-spec-name { max-width: 100%; font-family: var(--mono); white-space: normal; overflow-wrap: anywhere; }
+.plan-spec-body { max-height: 420px; overflow: auto; padding: 11px 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.plan-spec-body > .plan-md { font-size: var(--fs-sm); }
+.plan-spec-body .plan-md-h { font-size: var(--fs-md); }
+.plan-canvas .plan-bar:is(.plan-spec-banner, .plan-spec-seeded) {
+  flex-flow: row wrap; align-items: center; justify-content: space-between; border-width: 1px; border-radius: 9px; font-size: var(--fs-sm);
+}
+.plan-spec-drop {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px; text-align: center;
+  border: 1.5px dashed var(--border-strong); border-radius: 9px; background: var(--surface-2);
+}
+.plan-confirm.drag-over .plan-spec-drop { background: var(--info-bg); border-color: var(--accent); }
+.plan-spec-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.plan-spec-steps > label { font-size: var(--fs-xs); color: var(--muted); }
+.plan-spec-steps > textarea { font-family: inherit; }
+.plan-spec-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
+.plan-spec-choice {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--bg);
+}
+.plan-spec-choice:first-child { border-color: var(--accent); }
+.plan-spec-choice h3 { margin: 0; font-size: var(--fs-sm); font-weight: 700; }
+.plan-spec-choice .plan-start-foot { margin-top: auto; padding-top: 6px; }
+.plan-spec-choice .btn-ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-line); }
+@media (max-width: 680px) {
+  .plan-spec-next { grid-template-columns: minmax(0, 1fr); }
+}
 .plan-studio .doc-header { text-align: left; }
 .plan-studio .doc-header h2 { font-size: 14.5px; letter-spacing: normal; }
 .plan-studio .doc-desc { margin: 0; }

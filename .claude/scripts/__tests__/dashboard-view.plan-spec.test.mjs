@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan links: /?repo=<repo>&plan=<id>#plan/<step> opens a saved plan, or says why it does not.
+// Plan links: /?repo=<repo>&plan=<id>#plan/<step> opens a saved plan, or says why it does not. Then the spec of a
+// plan: the Source spec card, Sync from file, Update spec (.md) and the next steps of a seeded plan.
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, cases, advance, $ } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -136,4 +137,345 @@ test('leaving Plan before the list loads drops the link', async () => {
   assert.equal(param(w, 'plan'), LINKED.id);
   $(w, '#nav-queue').click();
   assert.equal(param(w, 'plan'), null);
+});
+
+const sha = (c) => c.repeat(64);
+// A spec sent from a terminal session: spec-sync refuses one with no session (term_plan_sync()).
+const SPEC = { name: 'auth-redesign-spec.md', sha256: sha('a'), bytes: 18842, updatedAt: PLAN.updated, sourcePath: '/work/auth-redesign-spec.md', sourceSessionId: 'ct-1' };
+const BARE = { ...SPEC, sourcePath: null, sourceSessionId: null };
+const MOST = 1000;  // the spec limit this host gives, not the engine's, so a limit copied into the page fails
+// Review round 1, done on the draft as `plan list` gives it (planround()).
+const ROUND = { round: 1, state: 'done', key: { planRev: 1 }, stale: false, manifest: [], decisionIds: {}, findings: [],
+  seats: [{ seat: 1, role: 'reviewer', cli: 'codex', model: 'gpt-6.2-sol', effort: 'high', lens: 'general', status: 'ok' }] };
+const saved = (o) => ({ decision: true, mockup: false, review: false, filed: false, ...o });
+const DRAFTED = { ...LINKED, spec: SPEC, round: ROUND, saved: saved({ review: true }) };
+// A seeded plan as planseed() makes it: no seat, no run and no decision.
+const SEEDED = { id: LINKED.id, title: 'Auth redesign', planRev: 1, planusd: 5, state: 'seeded', run: 0, created: PLAN.created, updated: PLAN.updated,
+  reason: null, spent: 0, spec: BARE, decisions: [], batch: null, saved: saved() };
+// The Board open on plan, a host that keeps it (w.host.plan) and the text of its spec (w.host.text). w.host.spec, when
+// set, answers a read of the spec; w.host.post answers a POST, which w.sent keeps.
+async function openSpec(plan, access = 'write') {
+  const w = v2({ query: `?repo=b&plan=${plan.id}#plan/decisions` }), { fetch } = w;
+  w.TextDecoder = TextDecoder;  // jsdom has none
+  w.host = { plan, text: '## Settled choices\n\nUse **passkeys**.\n', reads: 0 };
+  w.sent = [];
+  w.plansReply = () => ({ ...ok([structuredClone(w.host.plan)]), headers: new w.Headers({ 'X-Plan-Access': access, 'X-Plan-Spec-Bytes': String(MOST) }) });
+  w.fetch = (url, opt) => {
+    if (/^api\/plans\/[0-9a-f]{12}\/spec\?repo=b$/.test(url)) {
+      w.host.reads++;
+      return Promise.resolve(w.host.spec?.() ?? ok({ ...w.host.plan.spec, markdown: w.host.text }));
+    }
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
+    w.sent.push({ url, body: JSON.parse(opt.body) });
+    const [status, body] = w.host.post(url);
+    return Promise.resolve({ ok: status < 300, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+  };
+  deliver(w, twoProjects());
+  await settle(); await settle();
+  return w;
+}
+const click = async (w, id) => { $(w, id).click(); await settle(); await settle(); };
+const NEXT = { ...SPEC, sha256: sha('b'), bytes: 512 };
+// The host's side of a spec change: planspecstore() raises planRev, and makes the draft and the review stale.
+const respec = (w, spec = NEXT) => () => {
+  w.host.plan = { ...w.host.plan, planRev: 2, spec, batchFresh: false, batchStale: true, saved: saved(),
+    round: { ...ROUND, stale: true, staleBy: null, staleWhy: 'the spec spec.md changed: planRev 2' } };
+  w.host.text = '# New text\n';
+  return [200, { plan: LINKED.id, rev: 2, changed: true, message: 'Spec updated · rev 2' }];
+};
+const file = (w, name, parts) => new w.File(parts, name);
+async function drop(w, ...files) {
+  const e = new w.Event('drop', { bubbles: true, cancelable: true });
+  e.dataTransfer = { files };
+  $(w, '#plan-spec-dialog').dispatchEvent(e);
+  await settle(); await settle();
+}
+const chips = (w) => Array.from(w.document.querySelectorAll('.plan-spec-head .chip')).map((x) => x.textContent);
+
+// Bug it catches: a failed read looks like an empty spec, or Retry shows the old failure again.
+test('Source spec reads its Markdown on Show preview, and Retry reads it again after a failure', async () => {
+  const w = await openSpec({ ...DRAFTED, mockups: [{ name: 'v1', sha256: sha('c') }] });
+  assert.match($(w, '.plan-spec-head').textContent, /auth-redesign-spec\.md.*18\.4 KiB · sha aaaaaaaa.*Mockup v1 attached/);
+  assert.equal(w.host.reads, 0, 'a folded preview reads nothing');
+  w.host.spec = () => ({ ok: false, status: 409, text: async () => 'spec.md was changed by hand' });
+  await click(w, '#plan-spec-preview');
+  assert.match($(w, '#plan-spec-body [role=alert]').textContent, /Could not read the spec\. spec\.md was changed by hand/);
+  delete w.host.spec;
+  await click(w, '#plan-spec-retry');
+  assert.equal($(w, '#plan-spec-body strong').textContent, 'passkeys');
+  assert.equal($(w, '#plan-spec-preview').textContent, 'Hide preview');
+  await click(w, '#plan-spec-preview');
+  assert.equal($(w, '#plan-spec-body'), null);
+});
+
+// Bug it catches: Download saves a rendered or renamed copy, or needs an open preview.
+test('Download .md saves the text of the spec under its own name with the preview folded', async () => {
+  const w = await openSpec(DRAFTED), got = {};
+  w.URL.createObjectURL = (blob) => { got.blob = blob; return 'blob:spec'; };
+  w.URL.revokeObjectURL = () => {};
+  w.HTMLAnchorElement.prototype.click = function save() { got.name = this.download; };
+  await click(w, '#plan-spec-download');
+  assert.equal(got.name, SPEC.name);
+  assert.equal(await got.blob.text(), w.host.text);
+  assert.equal($(w, '#plan-spec-body'), null);
+  w.host.plan = { ...w.host.plan, spec: { ...NEXT, name: 'newer.md' } };
+  w.host.text = '# From another tab\n';
+  await click(w, '#plan-spec-download');
+  assert.deepEqual([got.name, await got.blob.text()], ['newer.md', w.host.text], 'a second download reads the spec again');
+});
+
+// Bug it catches: a preview shown again keeps the text read before another tab replaced the spec, until the next list.
+test('Show preview reads the spec again each time', async () => {
+  const w = await openSpec(DRAFTED);
+  await click(w, '#plan-spec-preview');
+  await click(w, '#plan-spec-preview');
+  w.host.plan = { ...w.host.plan, planRev: 2, spec: NEXT };
+  w.host.text = '# From another tab\n';
+  await click(w, '#plan-spec-preview');
+  assert.equal(w.host.reads, 2);
+  assert.match($(w, '#plan-spec-body').textContent, /From another tab/);
+});
+
+// Bug it catches: a sync that finds the same text leaves an open preview on its old error.
+test('a sync with no change reads an open preview again after a failed read', async () => {
+  const w = await openSpec(DRAFTED);
+  w.host.spec = () => ({ ok: false, status: 502, text: async () => 'the host did not answer' });
+  await click(w, '#plan-spec-preview');
+  assert.ok($(w, '#plan-spec-body [role=alert]'));
+  delete w.host.spec;
+  w.host.post = () => [200, { plan: LINKED.id, rev: 1, changed: false, message: 'Spec unchanged' }];
+  await click(w, '#plan-spec-sync');
+  assert.equal($(w, '#plan-spec-body [role=alert]'), null);
+  assert.equal($(w, '#plan-spec-body strong').textContent, 'passkeys');
+});
+
+// Bug it catches: a spec the host accepts, over the 200,000 characters of an answer (parts/plan-md.js MAX), shows raw Markdown.
+test('the preview draws a spec of 210,000 characters as Markdown', async () => {
+  const w = await openSpec(DRAFTED);
+  w.host.text = `# Scope\n\n${'x'.repeat(209991)}`;
+  await click(w, '#plan-spec-preview');
+  assert.equal(w.host.text.length, 210000);
+  assert.equal($(w, '#plan-spec-body .plan-md-h').textContent, 'Scope');
+});
+
+// Bug it catches: after a sync the page keeps the old list, the old preview text or a draft shown as current.
+test('Sync from file sends the shown revision and refreshes the plan, the open preview and the stale marks', async () => {
+  const w = await openSpec(DRAFTED);
+  await click(w, '#plan-spec-preview');
+  assert.deepEqual(chips(w), [SPEC.name], 'nothing is stale yet');
+  w.host.post = respec(w);
+  await click(w, '#plan-spec-sync');
+  assert.deepEqual(w.sent, [{ url: `api/plans/${LINKED.id}/spec-sync`, body: { repo: 'b', rev: 1 } }]);
+  assert.equal($(w, '#plan-spec-body h1, #plan-spec-body .plan-md-h').textContent, 'New text');
+  assert.deepEqual(chips(w), [SPEC.name, 'Draft outdated', 'Review stale']);
+  assert.match($(w, '.plan-spec-banner').textContent, /Spec updated · Draft outdated · Review stale\./);
+  assert.match($(w, '#plan-bar').textContent, /Spec updated · rev 2/);
+  $(w, '#plan-spec-redraft').click();
+  assert.match($(w, '.plan-confirm').textContent, /This replaces the existing draft/);
+});
+
+// Bug it catches: a refused sync is silent, or a spec with no source path offers a sync that has nothing to read.
+test('a refused sync says why, and a spec with no source path has no Sync', async () => {
+  const w = await openSpec(DRAFTED);
+  w.host.post = () => [409, 'The file is no longer there.'];
+  await click(w, '#plan-spec-sync');
+  assert.match($(w, '#plan-bar').textContent, /refused.*The file is no longer there\./);
+  assert.equal($(w, '#plan-spec-sync').disabled, false);
+  const bare = await openSpec({ ...DRAFTED, spec: BARE });
+  assert.equal($(bare, '#plan-spec-sync'), null);
+  assert.ok($(bare, '#plan-spec-update'));
+});
+
+// Bug it catches: the reader replaces a spec with no word of the draft and review it makes stale.
+test('Update spec warns, sends the dropped file at the shown revision and refreshes the plan', async () => {
+  const w = await openSpec(DRAFTED);
+  await click(w, '#plan-spec-update');
+  assert.equal($(w, '.plan-spec-warn').textContent, 'A new spec makes the saved draft outdated and the review stale. Re-draft before you file.');
+  assert.equal($(w, '#plan-spec-replace').disabled, true, 'no file yet');
+  await drop(w, file(w, 'new-spec.md', ['# New text\n']));
+  assert.match($(w, '.plan-spec-picked').textContent, /new-spec\.md.*11 B/);
+  w.host.post = respec(w, { ...NEXT, name: 'new-spec.md', sourcePath: null, sourceSessionId: null });
+  await click(w, '#plan-spec-replace');
+  assert.deepEqual(w.sent, [{ url: `api/plans/${LINKED.id}/spec`,
+    body: { repo: 'b', rev: 1, spec: { name: 'new-spec.md', markdown: '# New text\n' } } }]);
+  assert.equal($(w, '#plan-spec-dialog'), null);
+  assert.deepEqual(chips(w), ['new-spec.md', 'Draft outdated', 'Review stale']);
+});
+
+// Bug it catches: a plan with nothing to make stale still warns, so the warning means nothing.
+test('Update spec gives no warning on a plan with no draft or review', async () => {
+  const w = await openSpec(SEEDED);
+  await click(w, '#plan-spec-update');
+  assert.ok($(w, '#plan-spec-dialog'));
+  assert.equal($(w, '.plan-spec-warn'), null);
+});
+
+// Bug it catches: while a second file reads, Replace sends the first one, or a redraw in that time keeps the wrong name.
+test('Replace spec waits for the last picked file and sends the one the dialog shows', async () => {
+  const w = await openSpec(DRAFTED);
+  await click(w, '#plan-spec-update');
+  await drop(w, file(w, 'first.md', ['# First\n']));
+  assert.match($(w, '.plan-spec-picked').textContent, /first\.md/);
+  let give;
+  const text = new TextEncoder().encode('# Second\n');
+  await drop(w, { name: 'second.md', size: text.length, arrayBuffer: () => new Promise((done) => { give = () => done(text); }) });
+  assert.equal($(w, '.plan-spec-picked'), null, 'the first file is gone while the second reads');
+  assert.equal($(w, '#plan-spec-replace').disabled, true);
+  assert.match($(w, '#plan-spec-dialog').textContent, /Reading second\.md…/);
+  w.host.plan = { ...w.host.plan, spent: 0.5 };
+  advance(w, 31000);
+  await settle(); await settle();
+  give();
+  await settle(); await settle();
+  assert.match($(w, '.plan-spec-picked').textContent, /second\.md/);
+  w.host.post = respec(w);
+  await click(w, '#plan-spec-replace');
+  assert.deepEqual(w.sent.map((x) => x.body.spec), [{ name: 'second.md', markdown: '# Second\n' }]);
+});
+
+// Bug it catches: the page lets the reader send a spec that the server refuses, as it cannot read its own limit.
+test('Sync, Update and an open dialog go off with the reason while the server cannot read its spec limit', async () => {
+  const w = await openSpec(DRAFTED), why = 'Cannot read the spec limit: /é/planspec.sh';
+  await click(w, '#plan-spec-update');
+  await drop(w, file(w, 'a.md', ['# A\n']));
+  assert.equal($(w, '#plan-spec-replace').disabled, false);
+  const { plansReply } = w;
+  w.plansReply = () => ({ ...plansReply(), headers: new w.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Spec-Error': encodeURIComponent(why) }) });
+  advance(w, 31000);
+  await settle(); await settle();
+  for (const id of ['sync', 'update', 'choose', 'replace']) assert.equal($(w, `#plan-spec-${id}`).disabled, true, id);
+  assert.ok($(w, '.plan-spec-drop').textContent.includes(why));
+  assert.ok($(w, '.plan-spec-head [role=alert]').textContent.includes(why));
+  w.plansReply = plansReply;
+  advance(w, 31000);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-spec-replace').disabled, false, 'the next list with a limit turns them on');
+  assert.equal($(w, '.plan-spec-head [role=alert]'), null);
+});
+
+// Bug it catches: the text gives way to a short "Reading" line during a second read, so a browser scrolls the preview to its top.
+for (const id of ['download', 'sync']) {
+  test(`an open preview keeps its text and its place while ${id} reads the same spec again`, async () => {
+    const w = await openSpec(DRAFTED);
+    w.URL.createObjectURL = () => 'blob:spec';
+    w.URL.revokeObjectURL = () => {};
+    w.HTMLAnchorElement.prototype.click = () => {};
+    await click(w, '#plan-spec-preview');
+    $(w, '#plan-spec-body').scrollTop = 40;
+    let give;
+    w.host.spec = () => new Promise((done) => { give = () => done(ok({ ...SPEC, markdown: w.host.text })); });
+    w.host.post = () => [200, { plan: LINKED.id, rev: 1, changed: false, message: 'Spec unchanged' }];
+    await click(w, `#plan-spec-${id}`);
+    assert.equal(w.host.reads, 2);
+    assert.equal($(w, '#plan-spec-body strong')?.textContent, 'passkeys', 'the text stays during the read');
+    assert.equal($(w, '#plan-spec-body').scrollTop, 40);
+    give();
+    await settle(); await settle();
+    assert.equal($(w, '#plan-spec-body').getAttribute('aria-busy'), 'false');
+    assert.equal($(w, '#plan-spec-body').scrollTop, 40);
+  });
+}
+
+// Bug it catches: a file the host refuses is sent, or its refusal gives no reason.
+test('Update spec refuses a file that is no Markdown text the host takes', async () => {
+  const w = await openSpec(DRAFTED);
+  await click(w, '#plan-spec-update');
+  for (const [name, part, why] of [
+    ['a.pdf', 'x', /a\.pdf is not a \.md/],
+    ['a.md', 'x'.repeat(MOST + 1), /a\.md has 1,001 bytes\. A spec can have up to 1,000\./],
+    ['a.md', new Uint8Array([0xff, 0xfe]), /a\.md is not UTF-8 text/],
+    ['a.md', ' \n', /a\.md is empty/],
+  ]) {
+    await drop(w, file(w, name, [part]));
+    assert.match($(w, '#plan-spec-dialog [role=alert]').textContent, why);
+    assert.equal($(w, '#plan-spec-replace').disabled, true);
+  }
+  await drop(w, file(w, 'a.md', ['x'.repeat(MOST)]));
+  assert.equal($(w, '#plan-spec-replace').disabled, false);
+});
+
+// Bug it catches: a poll closes the dialog, loses the picked file, or moves its revision so it writes over another save.
+test('a refresh keeps the dialog and its file, and refuses Replace once the plan changed', async () => {
+  const w = await openSpec(DRAFTED);
+  await click(w, '#plan-spec-update');
+  await drop(w, file(w, 'new-spec.md', ['# New text\n']));
+  w.host.plan = { ...w.host.plan, planRev: 2 };
+  advance(w, 31000);
+  await settle(); await settle();
+  assert.match($(w, '.plan-spec-picked').textContent, /new-spec\.md/);
+  assert.match($(w, '#plan-spec-dialog [role=alert]').textContent, /This plan changed/);
+  assert.equal($(w, '#plan-spec-replace').disabled, true);
+  await click(w, '#plan-cancel');
+  assert.equal($(w, '#plan-spec-dialog'), null);
+});
+
+// Bug each catches: a spec control that the host refuses stays on, or a reader who can only read loses the preview.
+for (const [why, plan, access] of [
+  ['the Board is read-only', DRAFTED, 'read'],
+  ['filing has started', { ...DRAFTED, frozen: true }],
+  ['a run is live', { ...DRAFTED, state: 'running', run: 2, live: { kind: 'chat', run: 2, alive: true, startedAt: PLAN.updated } }],
+]) {
+  test(`Sync and Update are off and the preview works while ${why}`, async () => {
+    const w = await openSpec(plan, access);
+    assert.equal($(w, '#plan-spec-sync').disabled, true);
+    assert.equal($(w, '#plan-spec-update').disabled, true);
+    assert.equal($(w, '#plan-spec-download').disabled, false);
+    await click(w, '#plan-spec-preview');
+    assert.equal($(w, '#plan-spec-body strong').textContent, 'passkeys');
+  });
+}
+
+// Bug it catches: the title row of a plan made from a spec does not say so, or a plan with a draft still says it.
+test('the title row shows the revision and Spec imported on a seeded plan alone', async () => {
+  const w = await openSpec(SEEDED);
+  assert.match($(w, '.plan-head').textContent, /fedcba987654rev 1.*Spec imported/);
+  assert.doesNotMatch($(await openSpec(DRAFTED), '.plan-head').textContent, /Spec imported/);
+});
+
+const STARTED = () => [202, { plan: LINKED.id, run: 1, runId: `${LINKED.id}.1` }];
+function steer(w, text) {
+  $(w, '#plan-spec-steer').value = text;
+  $(w, '#plan-spec-steer').dispatchEvent(new w.Event('input', { bubbles: true }));
+}
+
+// Bug it catches: a plan seeded with no seat sends none, which `plan step` refuses, or the notes are lost.
+test('Surface open decisions confirms, then sends turn 1 with the notes and the Planner seat', async () => {
+  const w = await openSpec(SEEDED);
+  assert.equal($(w, '#plan-spec-body strong').textContent, 'passkeys', 'the preview starts open');
+  assert.equal($(w, '#plan-reply'), null, 'there is no planner to reply to yet');
+  steer(w, 'Focus on section 4.');
+  w.host.post = STARTED;
+  $(w, '#plan-spec-surface').click();
+  assert.equal(w.sent.length, 0);
+  assert.equal($(w, '#plan-confirm-title').textContent, 'Surface open decisions');
+  await click(w, '#plan-confirm');
+  assert.equal(w.sent.length, 1);
+  const { url, body } = w.sent[0];
+  assert.equal(url, `api/plans/${LINKED.id}/step`);
+  assert.equal(body.rev, 1);
+  assert.match(body.message, /^Plan from the attached spec\..*\n\nFocus on section 4\.$/);
+  assert.ok(body.seat.cli && body.seat.model && body.seat.effort);
+});
+
+// Bug it catches: a first draft with notes throws on the missing Revise text, so its start is never reported.
+test('Draft plan & issues confirms, then sends a direct draft run with the notes', async () => {
+  const w = await openSpec(SEEDED);
+  steer(w, 'Two issues at most.');
+  w.host.post = STARTED;
+  $(w, '#plan-spec-draft').click();
+  assert.equal(step(w), 'draft');
+  assert.equal($(w, '#plan-confirm-title').textContent, 'Draft issues');
+  assert.match($(w, '.plan-confirm').textContent, /from the attached spec/);
+  await click(w, '#plan-confirm');
+  assert.equal(w.sent[0].url, `api/plans/${LINKED.id}/draft`);
+  assert.equal(w.sent[0].body.message, 'Two issues at most.');
+  assert.ok(w.sent[0].body.seat.cli);
+  assert.match($(w, '#plan-bar').textContent, /Started the draft of the issues of plan/);
+});
+
+// Bug it catches: the draft runs on a plan whose choices the host does not call settled (saved.decision).
+test('Draft plan & issues is off until the host says the choices are settled', async () => {
+  const w = await openSpec({ ...SEEDED, saved: saved({ decision: false }) });
+  assert.equal($(w, '#plan-spec-draft').disabled, true);
+  assert.equal($(w, '#plan-spec-surface').disabled, false);
 });

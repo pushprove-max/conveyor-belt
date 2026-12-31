@@ -2134,6 +2134,33 @@ If the link cannot open the plan, **1. Brief & Plans** shows an amber **Not open
 - `The plan ID in this link is not valid.` Use the 12-character ID, with only digits and the lowercase letters `a` to `f`.
 - `The project <repo> in this link is not on this Board.` Check the project name, or open the link on the Board that has the project.
 
+A plan with an attached spec shows a **Source spec** card in **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**.
+The card gives the file name, the size, the first 8 characters of the file's SHA-256 hash and the newest mockup, if there is one.
+
+- **Show preview** reads the spec and shows it as formatted Markdown. **Hide preview** folds it. If the read fails, the card shows the reason and **Retry**.
+- **Download .md** saves the spec under its own file name.
+- **Sync from file** reads the spec again from its source path. You see it only when the spec has a source path. Point to the button to see the path.
+  The Board reads the file on the machine of the terminal session that the spec came from, and that session must still run. If it has ended, use **Update spec (.md)**.
+- **Update spec (.md)** opens a dialog. Choose a `.md`, `.markdown` or `.txt` file, or drop one on the dialog, then click **Replace spec**. The file must be UTF-8 text. The dialog shows the size limit.
+
+The dialog warns you when a new spec makes the saved draft outdated or the review stale.
+If the plan changes while the dialog is open, **Replace spec** goes off. Click **Cancel** and open the dialog again.
+A file you pick in the browser has no source path. After you replace the spec with a different text, **Sync from file** goes away.
+
+**Sync from file** and **Update spec (.md)** are off in read-only mode, during a run and after filing starts. The preview and the download stay on.
+They are also off when the Board's server cannot read its size limit for a spec. The card then shows the reason.
+After a change, the Board reads the plans again and refreshes an open preview.
+The card shows **Draft outdated** or **Review stale** when the draft or review no longer matches the plan.
+If the spec is the reason, a banner above the card says so. When the draft is outdated, click **Re-draft plan & issues** in the banner to use the new spec.
+
+A plan made from a spec with `conveyor.sh plan seed` has no run and no decisions at first. Its title row shows the revision and **Spec imported**. **2. Decisions** opens with the preview shown and two ways to continue.
+You can type **Steering notes** first. The Board sends them with the run you choose.
+
+- **Surface open decisions →** asks the planner for decisions only on the choices that the spec leaves open.
+- **Draft plan & issues →** opens **3. Draft & Review** and drafts the plan and its issues without decisions.
+
+Both are paid runs and ask you to confirm. If the plan has no planner yet, the run uses the **Planner** menus.
+
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. When the plan has a saved mockup, **Saved Mockup** opens in **Design Mode (Pick)** inside a sandboxed preview frame (`sandbox="allow-scripts"` with no same-origin access and a closed Shadow DOM overlay).
@@ -2209,7 +2236,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Draft plan →**, **Draft plan & issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run optional review**. Buttons that draft, re-draft or revise a plan show **Paid run**. On other planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run optional review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Surface open decisions →**, **Draft plan →**, **Draft plan & issues**, **Draft plan & issues →**, **Re-draft plan & issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run optional review**. Buttons that draft, re-draft or revise a plan show **Paid run**. On other planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run optional review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
