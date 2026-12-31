@@ -605,6 +605,8 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 .insp-loop-end { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 /* ---- the Account & Security dialog (parts/ct-account.js) ---- */
+/* No child shrinks: a card that hides its overflow (.conn-card) would be cut, and the body would have nothing to scroll. */
+#account-body > * { flex-shrink: 0; }
 .acc-tabs { width: fit-content; flex-wrap: wrap; max-width: 100%; }
 .acc-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
 .acc-pane { display: flex; flex-direction: column; gap: 8px; }
