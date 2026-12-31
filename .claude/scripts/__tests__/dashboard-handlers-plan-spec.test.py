@@ -307,6 +307,11 @@ class TerminalPlanBridge(PlanSpecCase):
         linked = self.seed(source={'sourcePath': os.path.join(folder, 'linked', 'login.md'), 'sourceSessionId': 'ct-1'})
         dh.write(path, '# New')
         self.assert_refused(dh.post(f'/api/plans/{linked}/spec-sync', {'repo': 'sample', 'rev': 1}, self.adm), 403, 'symlink')
+        # Bug it catches: linked/.. erased as text, so the sync saves the login.md beside a link to another tree.
+        os.symlink(PROJ, os.path.join(folder, 'away'))
+        away = self.seed(source={'sourcePath': os.path.join(folder, 'away', '..', 'login.md'), 'sourceSessionId': 'ct-1'})
+        self.assert_refused(dh.post(f'/api/plans/{away}/spec-sync', {'repo': 'sample', 'rev': 1}, self.adm), 403, 'symlink')
+        self.assertEqual(self.read(away)['markdown'], SPEC, 'a refused sync changed the spec')
         os.remove(path)
         self.assert_refused(dh.post(sync, {'repo': 'sample', 'rev': 1}, self.adm), 404, 'File not found')
         dh.write(path, 'a' * (ds.plan_spec_max() + 1))
@@ -454,27 +459,47 @@ class TerminalPlanBridge(PlanSpecCase):
             for name, data in files.items():
                 with open(os.path.join(m.disk, name), 'wb') as f:
                     f.write(data)
-            for name, to in (('link.md', 'good.md'), ('link.html', 'good.html'), ('linked', '.')):
+            for name, to in (('link.md', 'good.md'), ('link.html', 'good.html'), ('linked', '.'), ('link-away', PROJ)):
                 os.symlink(to, os.path.join(m.disk, name))
             os.mkdir(os.path.join(m.disk, 'folder.md'))
             os.mkfifo(os.path.join(m.disk, 'pipe.md'))
-            for name, code in (('link.md', 403), ('linked/good.md', 403), ('folder.md', 403), ('pipe.md', 403), ('gone.md', 404), ('big.md', 413),
+            os.mkdir(os.path.join(m.disk, 'locked'))
+            os.chmod(os.path.join(m.disk, 'locked'), 0o444)  # can be listed, not entered
+            # Bugs the .. paths catch: link-away/.., gone/.. or locked/.. erased as text, so the good.md beside it is saved, and
+            # a missing folder looked up through link-away, so the refusal does not name the link.
+            for name, code in (('link.md', 403), ('linked/good.md', 403), ('link-away/../good.md', 403), ('link-away/.git/../../good.md', 403),
+                               ('link-away/missing/../../good.md', 403), ('locked/../good.md', 403), ('gone/../good.md', 404),
+                               ('good.md/../good.md', 403), ('folder.md', 403), ('pipe.md', 403), ('gone.md', 404), ('big.md', 413),
                                ('latin.md', 400), ('nul.md', 400), ('blank.md', 400), ('good.html', 400)):
+                if name.startswith('locked') and os.geteuid() == 0:
+                    continue  # root enters every folder
                 path = os.path.join(m.folder, name)
                 for body in ({'path': path, 'preview': True}, {'repo': 'sample', 'path': path}):
                     with self.subTest(sid=sid, name=name, body=sorted(body)):
                         r = self.bridge(sid, body)
                         self.assertEqual(r.status, code, r)
                         self.assertEqual('symlink' in r.text, name.startswith('link'), r)
-            for page in ('link.html', 'linked/good.html'):
+            for page in ('link.html', 'linked/good.html', 'link-away/../good.html'):
                 self.assert_refused(self.bridge(sid, {'repo': 'sample', 'path': good, 'includeMockupPath': os.path.join(m.folder, page)}), 403, 'symlink')
-            r = self.bridge(sid, {'path': 'good.md', 'preview': True})
-            self.assertEqual(r.status, 200, r)
-            self.assertEqual(r.json()['spec']['path'], good, 'a path in the session folder')
+            private = os.path.join(m.disk, 'private')
+            os.mkdir(private)
+            dh.write(os.path.join(private, 'in.md'), '# In')
+            os.chmod(private, 0o111)  # can be entered, not listed
+            self.addCleanup(os.chmod, private, 0o755)
+            # Bug it catches: a path through a real folder refused, with a .. or because the folder cannot be listed.
+            for path in ('good.md', 'folder.md/../good.md', 'private/../good.md'):
+                with self.subTest(sid=sid, path=path):
+                    r = self.bridge(sid, {'path': path, 'preview': True})
+                    self.assertEqual(r.status, 200, r)
+                    self.assertEqual(r.json()['spec']['path'], good, 'a path in the session folder')
+            # The file is read before the plan is looked for. A preview would list the folder.
+            self.assert_refused(self.bridge(sid, {'repo': 'sample', 'path': 'private/in.md', 'targetPlanId': NOBODY, 'targetRev': 1}), 409, 'is no plan')
         # A home folder that the system reaches through a link is no unsafe path.
         with mock.patch.dict(os.environ, HOME=os.path.join(machines[0].folder, 'linked')):
             r = self.bridge('ct-1', {'path': '~/good.md', 'preview': True})
             self.assertEqual((r.status, r.json()['spec']['path']), (200, good), r)
+            # Bug it catches: the linked home folder, allowed above, also allowed when a .. removes it.
+            self.assert_refused(self.bridge('ct-1', {'path': '~/../good.md', 'preview': True}), 403, 'symlink')
         target = {'repo': 'sample', 'path': good, 'targetPlanId': NOBODY, 'targetRev': 1}
         for body in ({'repo': 'sample', 'path': good, 'markdown': 'a'}, {'repo': 'sample'}, {'path': good}, {**target, 'title': 'New'},
                      {k: v for k, v in target.items() if k != 'targetRev'}, {'repo': 'sample', 'path': good, 'includeMockupPath': good},

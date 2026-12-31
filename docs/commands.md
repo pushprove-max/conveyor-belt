@@ -1351,7 +1351,7 @@ Plans:
   `inSync` is `true` for a plan that already has the same text. The preview uses the session's project unless you send
   `repo`. Send `fromSession` set to `true` in place of `path` to preview the newest `.md` file in the session's folder.
   Conveyor refuses a path that goes through a symlink. It allows one only for your home folder or a folder directly in
-  `/`, such as `/tmp` on macOS. An `.html` mockup has `oversize` set to `true` if it is over the mockup
+  `/`, such as `/tmp` on macOS. It refuses every path with `..` directly after a symlink. An `.html` mockup has `oversize` set to `true` if it is over the mockup
   size limit of the Conveyor host.
   Without `preview`, send `repo` and either `path` or your own `markdown`. This makes a plan, with an optional `title` and
   `includeMockupPath`. To update a plan, send `targetPlanId` and `targetRev` in place of these two fields.
