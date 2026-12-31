@@ -310,10 +310,11 @@ pushunfiled() { # <file> <the landing that broke it, as mainredprepare() takes i
     ($names[0] | map(.name) | unique) - [.reds[] | select(.card | IN($ARGS.positional[])) | .cases[]? | select(.case == $f) | .failed[]?] | .[]' "$MAINRED" --args "${cards[@]}")
 }
 # Whether a commit after the landing <sha>, up to the pushed one, can hide a repair of <file> and a second break: any
-# that changed a file can, as no list of what a test reads is complete. Yes when git cannot tell.
+# that changed a file can, as no list of what a test reads is complete. Yes when git cannot tell. git rev-list, as git log
+# obeys the user's log.follow, which leaves out every merge.
 pushrebroken() { # <file> <sha>
   local out
-  out=$(git log --full-history --format=%H "$2..$sha" -- :/) \
+  out=$(git rev-list --full-history "$2..$sha" -- :/) \
     || { echo "conveyor: the commits after ${2:0:12} could not be read, so the fix card of $1 names no landing" >&2; return 0; }
   [ -n "$out" ]
 }
