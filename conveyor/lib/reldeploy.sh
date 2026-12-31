@@ -173,7 +173,7 @@ reldeploy() { # <commit> <its branch on GitHub> [1: a retry, `release-run deploy
     # GitHub starts a workflow on a branch, never on a commit, so the branch must still be at the commit: a pull request
     # merged on GitHub during the suite would else be deployed. The release hold still stands, so no push of ours moves
     # it between this read and the start; rd_wait() cancels a run on another commit.
-    now=$(</dev/null cc_gh gh_run --timeout 20 api "repos/$slug/git/ref/heads/$(sa_uri "$ref")" 2>&1) && now=$(jq -er '.object.sha | strings' <<<"$now" 2>&1) \
+    now=$(sa_uri "$ref" 2>&1) && now=$(</dev/null cc_gh gh_run --timeout 20 api "repos/$slug/git/ref/heads/$now" 2>&1) && now=$(jq -er '.object.sha | strings' <<<"$now" 2>&1) \
       || { rd_fail unverified "could not start: the head of $ref on GitHub could not be read: $(sa_err_line "$now")"; return 1; }
     [ "$now" = "$sha" ] || { rd_fail unverified "could not start: $ref on GitHub is at ${now:0:12} now, not at ${sha:0:12}, which the suite tested: run the release again"; return 1; }
     now=$(cc_gh ghc_dispatch "$slug" "$wf" "$yml" "$ref" "$id" "$sha" details 2>&1) || { rd_fail unverified "could not start: $(sa_err_line "${now#conveyor: github-checks: }")"; return 1; }
