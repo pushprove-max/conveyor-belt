@@ -110,7 +110,7 @@ req_need_gh() {
   fi
   case $tt in
     ''|github) return 0 ;;
-    local|gitlab|azure-devops|linear) ;;
+    local|gitlab|azure-devops|linear|jira) ;;
     *) return 0 ;;
   esac
   [ "$fg" != none ] || return 1

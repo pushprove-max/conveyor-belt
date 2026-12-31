@@ -183,7 +183,7 @@ def _validate_auth(raw, tracker_type):
         ref = tauth._validate_ref(raw.get('ref'))
         entry = {
             k: v for k, v in raw.items()
-            if k != 'ref' and not (k in ('host', 'org') and v in (None, ''))
+            if k != 'ref' and not (k in ('host', 'org', 'user') and v in (None, ''))
         }
         entry.setdefault('type', tracker_type)
         clean_entry = tauth._validate_entry(entry, 'auth')
@@ -312,6 +312,28 @@ def augment_tracker_checks(ttype, cfg, vis, checks):
                 extra.append({"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"})
         if extra:
             checks = list(checks) + extra
+    if ttype == "jira" and checks:
+        by_n = {c.get("name"): c for c in checks if isinstance(c, dict)}
+        forge_c = by_n.get("forge")
+        updated = list(checks)
+        if "access" in by_n:
+            if isinstance(forge_c, dict):
+                f_ok = bool(forge_c.get("ok"))
+                f_txt = f"forge: {forge_c.get('detail') or 'failed'}" if not f_ok else (forge_c.get("detail") or "forge ok")
+                updated = [
+                    {**c, "ok": bool(c.get("ok")) and f_ok, "detail": f"{c.get('detail')}; {f_txt}" if c.get("detail") else f_txt}
+                    if isinstance(c, dict) and c.get("name") == "access" else c
+                    for c in updated
+                ]
+        elif not bool(by_n.get("auth", {}).get("ok")):
+            updated.append({"name": "access", "ok": False, "detail": "skipped until authenticated"})
+        elif isinstance(forge_c, dict) and not forge_c.get("ok"):
+            updated.append({"name": "access", "ok": False, "detail": f"forge: {forge_c.get('detail') or 'failed'}"})
+        else:
+            updated.append({"name": "access", "ok": False, "detail": "project not checked"})
+        if "visibility" not in by_n:
+            updated.append({"name": "visibility", "ok": vis in ("public", "private"), "detail": (f"{vis} (Jira project); paired forge controls repo visibility" if vis in ("public", "private") else "fail-closed to public until verified")})
+        checks = updated
     return checks
 '''
 
@@ -352,9 +374,14 @@ def safe_refs():
     except tauth.AuthError as e:
         return [], str(e)
 
-def _run_test_path(cfg, root, remote, env=None, secret=None):
+def _run_test_path(cfg, root, remote, env=None, secret=None, user=None):
     try:
-        run_env = tcli._token_env(cfg, secret, base_env=env) if secret else env
+        run_env = tcli._token_env(cfg, secret, base_env=env) if secret else (dict(env) if env is not None else dict(os.environ))
+        if cfg.get("type") == "jira" and secret:
+            if user:
+                run_env["JIRA_EMAIL"] = user
+            else:
+                run_env.pop("JIRA_EMAIL", None)
         host, repo, vis, checks = tcli._run_test_checks(cfg, root, remote=remote, env=run_env)
     except (tbase.TrackerError, tauth.AuthError) as e:
         detail = tcli._redact_secret(str(e), secret) if secret else str(e)
@@ -401,10 +428,10 @@ def test_tracker(engine, root, payload):
                     {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
                 ]
             else:
-                host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, secret=tok)
+                host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, secret=tok, user=draft_auth.get("user"))
         elif method == "token" and draft_auth.get("token"):
             tok = draft_auth["token"]
-            host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, secret=tok)
+            host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, secret=tok, user=draft_auth.get("user"))
         else:
             checks = [
                 {"name": "auth", "ok": False, "detail": "no credentials configured"},
@@ -421,7 +448,9 @@ def test_tracker(engine, root, payload):
         repo = cfg.get("project")
     ms = int((time.monotonic() - t0) * 1000)
     by_name = {("access" if c.get("name") == "repo" else c.get("name")): c for c in checks if isinstance(c, dict)}
-    all_ok = all(bool(by_name.get(k, {}).get("ok")) for k in ("auth", "access", "labels", "visibility"))
+    all_ok = all(bool(by_name.get(k, {}).get("ok")) for k in ("auth", "access", "labels", "visibility")) and all(
+        bool(c.get("ok")) for c in checks if isinstance(c, dict)
+    )
     out({"ok": all_ok, "type": ttype, "host": host, "repo": repo, "visibility": vis, "latencyMs": ms, "checks": checks})
 
 _PACKSET_SH = (
@@ -469,6 +498,8 @@ def save_config(engine, root, payload):
             args += ["--host", auth_entry["host"]]
         if auth_entry.get("org"):
             args += ["--org", auth_entry["org"]]
+        if auth_entry.get("user"):
+            args += ["--user", auth_entry["user"]]
         if auth_entry["method"] == "env":
             args += ["--env-var", auth_entry["envVar"]]
         stdin_tok = None

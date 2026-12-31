@@ -29,7 +29,7 @@ AUTH_DIR = "conveyor"
 AUTH_FILE = "tracker-auth.json"
 LOCK_FILE = "tracker-auth.lock"
 STORE_VERSION = 1
-AUTH_TYPES = ("github", "gitlab", "azure-devops", "linear", "local")
+AUTH_TYPES = ("github", "gitlab", "azure-devops", "linear", "jira", "local")
 AUTH_METHODS = ("cli", "env", "token")
 TOKEN_HOST_ENV = "CONVEYOR_TRACKER_TOKEN_HOST"
 MAX_BYTES = 256 * 1024
@@ -37,12 +37,13 @@ MAX_TOKEN_BYTES = 16 * 1024
 MAX_FIELD_LEN = 253
 
 _TOP_KEYS = frozenset({"version", "refs"})
-_ENTRY_KEYS = frozenset({"type", "host", "org", "method", "envVar", "token"})
+_ENTRY_KEYS = frozenset({"type", "host", "org", "user", "method", "envVar", "token"})
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_USER_EMAIL_RE = re.compile(r"^[^@:\s]+@[^@:\s]+\.[^@:\s]+$")
 _USAGE = (
-    "usage: conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local>"
-    " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin] [--new]\n"
+    "usage: conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|jira|local>"
+    " --method <cli|env|token> [--host <host>] [--org <org>] [--user <email>] [--env-var <NAME>] [--token-stdin] [--new]\n"
     "       conveyor.sh tracker auth list [--json]\n"
     "       conveyor.sh tracker auth remove <ref>"
 )
@@ -109,6 +110,13 @@ def _validate_opt_coord(value: object, field: str) -> str:
     return value
 
 
+def _validate_user_email(value: object, field: str) -> str:
+    clean = _validate_opt_coord(value, field)
+    if not _USER_EMAIL_RE.fullmatch(clean):
+        raise AuthError(f"invalid {field}: expected an email address without whitespace or ':'")
+    return clean
+
+
 def _validate_env_var(value: object) -> str:
     if not isinstance(value, str) or not _ENV_VAR_RE.fullmatch(value):
         raise AuthError(f"invalid envVar {value!r}: expected a shell identifier")
@@ -164,6 +172,8 @@ def _validate_entry(entry: object, label: str) -> dict:
     for field in ("host", "org"):
         if field in entry:
             clean[field] = _validate_opt_coord(entry[field], f"{label}.{field}")
+    if "user" in entry:
+        clean["user"] = _validate_user_email(entry["user"], f"{label}.user")
     clean.update(_validate_method_fields(entry, method))
     return clean
 
@@ -298,6 +308,7 @@ def set_ref(
     method: str,
     host: str | None = None,
     org: str | None = None,
+    user: str | None = None,
     env_var: str | None = None,
     token: str | None = None,
     new: bool = False,
@@ -310,6 +321,8 @@ def set_ref(
         raw["host"] = host
     if org is not None:
         raw["org"] = org
+    if user is not None:
+        raw["user"] = user
     if env_var is not None:
         raw["envVar"] = env_var
     if token is not None:
@@ -424,10 +437,10 @@ def _validate_set_opts(opts: dict) -> dict:
 def _parse_set_args(args: list[str]) -> dict:
     if not args:
         raise _UsageError("auth set requires <ref>")
-    opts: dict = {"ref": args[0], "tracker_type": None, "method": None, "host": None, "org": None, "env_var": None}
+    opts: dict = {"ref": args[0], "tracker_type": None, "method": None, "host": None, "org": None, "user": None, "env_var": None}
     opts["token_stdin"] = False
     switches = {"--token-stdin": "token_stdin", "--new": "new"}
-    value_flags = {"--type": "tracker_type", "--method": "method", "--host": "host", "--org": "org", "--env-var": "env_var"}
+    value_flags = {"--type": "tracker_type", "--method": "method", "--host": "host", "--org": "org", "--user": "user", "--env-var": "env_var"}
     idx = 1
     while idx < len(args):
         flag = args[idx]
@@ -451,7 +464,7 @@ def _parse_set_args(args: list[str]) -> dict:
 
 def _format_entry(item: dict) -> str:
     details = []
-    for field in ("host", "org", "envVar", "token"):
+    for field in ("host", "org", "user", "envVar", "token"):
         if field in item:
             details.append(f"{field}={item[field]}")
     suffix = "\t" + " ".join(details) if details else ""

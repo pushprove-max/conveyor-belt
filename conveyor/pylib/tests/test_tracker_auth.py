@@ -138,7 +138,7 @@ class TrackerAuthStore(unittest.TestCase):
         # Bug caught: store accepted invalid refs/methods/fields or silently repaired corrupt JSON.
         bad_calls = [
             {"ref": "../bad", "tracker_type": "github", "method": "cli"},
-            {"ref": "r1", "tracker_type": "jira", "method": "cli"},
+            {"ref": "r1", "tracker_type": "bogus", "method": "cli"},
             {"ref": "r1", "tracker_type": "github", "method": "oauth"},
             {"ref": "r1", "tracker_type": "github", "method": "cli", "env_var": "X"},
             {"ref": "r1", "tracker_type": "github", "method": "cli", "token": "secret"},
@@ -149,6 +149,8 @@ class TrackerAuthStore(unittest.TestCase):
             {"ref": "r1", "tracker_type": "linear", "method": "token", "token": ""},
             {"ref": "r1", "tracker_type": "linear", "method": "token", "token": "bad\nline"},
             {"ref": "r1", "tracker_type": "linear", "method": "token", "token": "tok-secret-1", "env_var": "NO"},
+            {"ref": "r1", "tracker_type": "jira", "method": "token", "token": "tok-secret-2", "user": "not-an-email"},
+            {"ref": "r1", "tracker_type": "jira", "method": "token", "token": "tok-secret-2", "user": "a:b@example.com"},
             {"ref": "r1", "tracker_type": "local", "method": "cli", "host": "bad host"},
         ]
         for kwargs in bad_calls:

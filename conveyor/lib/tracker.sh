@@ -142,9 +142,9 @@ UNESCAPE_TRACE="$_UNESCAPE_DEFS"' def go: [match(_urx; "g")] as $m
     else ($m | map({o: .offset, l: .length, r: (.captures | map({key: .name, value: .string}) | from_entries | _urep)})) as $e
     | dec as $d | if $d == . then empty else $e, ($d | go) end end; [go]'
 
-# Tracker issue key pattern (e.g. ENG-42): uppercase prefix starting with a letter, hyphen, positive integer.
+# Tracker issue key pattern (e.g. ENG-42 or DEV_OPS-42): uppercase prefix starting with a letter, hyphen, positive integer.
 # shellcheck disable=SC2034 # read by commands/release-prep.sh, lib/claim.sh and lib/push.sh
-TRACKER_KEY_RE='[A-Z][A-Z0-9]*-[1-9][0-9]*'
+TRACKER_KEY_RE='[A-Z][A-Z0-9_]*-[1-9][0-9]*'
 # jq filter normalizing one trimmed line to a tracker key, positive integer string, or empty.
 # shellcheck disable=SC2034 # read by commands/release-prep.sh
 TRACKER_REF_JQ='if test("^'"$TRACKER_KEY_RE"'$") then . elif test("^[0-9]+$") then (tonumber | select(. >= 1) | tostring) else empty end'

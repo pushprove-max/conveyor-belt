@@ -608,7 +608,7 @@ prtext() { # <text>
 # title, D<n> lines and unmet items a closing word's issue is named without its # (DWNOCLOSE, lib/dwopen.sh), so the merge closes only the Closes lines' issues. Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
-  local n out text url car all forge=0 linear=0 team='' rows keymap='{}' cid cnum ckey ctr entries=()
+  local n out text url car all forge=0 keyed=0 keyprefix='' keyfield='' rows keymap='{}' cid cnum ckey ctr entries=()
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "the open pull request from $LANDING could not be read: ${out:0:600}"; return 1; }
   url=$(jq -r '.[0].url // "" | strings' <<<"$out" 2>/dev/null)
@@ -616,10 +616,10 @@ landpr() { # <"card issue sha" of each card this push carries>...
   all=$(stdb ask lines cards 2>/dev/null) || all=''
   if _push_use_forge; then
     forge=1
-    if [ "$(_tracker_type)" = linear ]; then
-      linear=1
-      packget tracker.team team 2>/dev/null || team=''
-    fi
+    case $(_tracker_type) in
+      linear) keyed=1; keyfield=tracker.team; packget tracker.team keyprefix 2>/dev/null || keyprefix='' ;;
+      jira) keyed=1; keyfield=tracker.project; packget tracker.project keyprefix 2>/dev/null || keyprefix='' ;;
+    esac
   fi
   rows=$(jq -rs --argjson n "$n" --argjson car "$car" '. as $all | $ARGS.positional as $new
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
@@ -629,9 +629,9 @@ landpr() { # <"card issue sha" of each card this push carries>...
     || { echo "the pull request's body could not be made from the card records"; return 1; }
   while IFS=$'\t' read -r cid cnum ckey; do
     [ -n "$cid" ] && [ "$cnum" != 0 ] || continue
-    if [ "$linear" = 1 ] && [ -z "$ckey" ]; then
-      [ -n "$team" ] && ckey="${team}-${cnum}" \
-        || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and tracker.team is not set"; return 1; }
+    if [ "$keyed" = 1 ] && [ -z "$ckey" ]; then
+      [ -n "$keyprefix" ] && ckey="${keyprefix}-${cnum}" \
+        || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and $keyfield is not set"; return 1; }
     fi
     ctr=$(closetrailer "$cnum" "$ckey" 2>&1) || { echo "the pull request's body could not be made for card $cid: $ctr"; return 1; }
     entries+=("$cid"$'\t'"${ctr#* }"$'\t'"$ctr")

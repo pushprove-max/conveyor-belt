@@ -761,6 +761,203 @@ class TrackerRoutes(unittest.TestCase):
             self.assertNotIn('40', ctl['released'])
             self.assertTrue({12, 19}.isdisjoint(ctl.get('handHeld', [])))
 
+    def test_jira_connection_test_and_save_pass_user_and_open_count(self):
+        # Bug caught: dashboard_server_tracker dropping Jira auth.user during draft test or save, or missing open count.
+        import base64
+        import http.server
+        import threading
+
+        email = 'bot@example.com'
+        tok = 'jira-draft-secret-7777'
+        expected = 'Basic ' + base64.b64encode(f'{email}:{tok}'.encode()).decode('ascii')
+
+        class _H(http.server.BaseHTTPRequestHandler):
+            def _run(self):
+                n = int(self.headers.get('Content-Length') or '0')
+                if n:
+                    self.rfile.read(n)
+                auth = self.headers.get('Authorization', '')
+                if self.path == '/rest/api/3/project/PROJ' and not auth:
+                    code, body = 403, {'errorMessages': ['denied']}
+                elif auth != expected:
+                    code, body = 401, {'errorMessages': ['unauthorized']}
+                elif self.path == '/rest/api/3/myself':
+                    code, body = 200, {'accountId': 'u1', 'displayName': 'Bot'}
+                elif self.path == '/rest/api/3/project/PROJ':
+                    code, body = 200, {'key': 'PROJ'}
+                elif self.path == '/rest/api/3/search/jql':
+                    code, body = 200, {
+                        'issues': [
+                            {'id': '1', 'key': 'PROJ-1', 'fields': {'summary': 'One'}},
+                            {'id': '2', 'key': 'PROJ-2', 'fields': {'summary': 'Two'}},
+                            {'id': '3', 'key': 'PROJ-3', 'fields': {'summary': 'Three'}},
+                        ],
+                        'isLast': True,
+                    }
+                else:
+                    code, body = 404, {'errorMessages': [self.path]}
+                data = json.dumps(body).encode('utf-8')
+                self.send_response(code)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = _run
+            do_POST = _run
+
+            def log_message(self, _fmt, *_args):
+                return None
+
+        srv = http.server.HTTPServer(('127.0.0.1', 0), _H)
+        thr = threading.Thread(target=srv.serve_forever, daemon=True)
+        thr.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(thr.join, 5)
+        self.addCleanup(srv.shutdown)
+        base_url = f'http://127.0.0.1:{srv.server_address[1]}'
+
+        with tempfile.TemporaryDirectory() as td:
+            xdg = os.path.join(td, 'xdg')
+            xdg_data = os.path.join(td, 'data')
+            repo = os.path.join(td, 'repo')
+            os.makedirs(os.path.join(repo, '.conveyor'))
+            subprocess.run(['git', 'init', '-q', repo], check=True)
+            with open(os.path.join(repo, '.conveyor', 'project.json'), 'w', encoding='utf-8') as f:
+                json.dump(_minimal_pack(), f, indent=2)
+            env_extra = {'XDG_CONFIG_HOME': xdg, 'XDG_DATA_HOME': xdg_data}
+
+            dst = __import__('dashboard_server_tracker')
+            clean_auth, aerr = dst._validate_auth(
+                {'ref': 'jira-main', 'type': 'jira', 'method': 'token', 'host': base_url, 'user': email, 'token': tok},
+                'jira',
+            )
+            self.assertIsNone(aerr)
+            self.assertEqual(clean_auth['user'], email)
+
+            rtest = _host_exec_local('test', {
+                'tracker': {'type': 'jira', 'host': base_url, 'project': 'PROJ', 'forge': 'none'},
+                'auth': clean_auth,
+            }, repo, env_extra)
+            self.assertEqual(rtest.returncode, 0, rtest.stdout + rtest.stderr)
+            res = json.loads(rtest.stdout)
+            self.assertTrue(res['ok'], res)
+            self.assertEqual(res['visibility'], 'private')
+            by_name = {c['name']: c for c in res['checks']}
+            self.assertIn('3 open issues match', by_name['access']['detail'])
+            self.assertNotIn(tok, rtest.stdout)
+
+            rsave = _host_exec_local('save', {
+                'tracker': {'type': 'jira', 'host': base_url, 'project': 'PROJ', 'forge': 'none', 'authRef': 'jira-main'},
+                'auth': clean_auth,
+            }, repo, env_extra)
+            self.assertEqual(rsave.returncode, 0, rsave.stdout + rsave.stderr)
+            saved = json.loads(rsave.stdout)
+            self.assertEqual(saved['authSaved'], 'jira-main')
+            self.assertEqual(saved['authRefs'][0]['user'], email)
+            self.assertNotIn(tok, rsave.stdout)
+
+    def test_jira_forge_failure_and_server_draft_ignores_ambient_jira_email(self):
+        # Bug caught (E1, E2): Jira Test connection returned ok:true when forge pairing failed on an unsupported remote,
+        # and leaked ambient host JIRA_EMAIL into Server/DC draft token/env tests (switching PAT to Cloud Basic/v3).
+        import http.server
+        import threading
+
+        pat = 'jira-server-pat-8888'
+        seen = []
+
+        class _H(http.server.BaseHTTPRequestHandler):
+            def _run(self):
+                n = int(self.headers.get('Content-Length') or '0')
+                if n:
+                    self.rfile.read(n)
+                auth = self.headers.get('Authorization', '')
+                seen.append((self.command, self.path, auth))
+                if self.path == '/rest/api/2/project/OPS' and not auth:
+                    code, body = 403, {'errorMessages': ['denied']}
+                elif auth != f'Bearer {pat}':
+                    code, body = 401, {'errorMessages': ['expected Bearer PAT']}
+                elif self.path == '/rest/api/2/myself':
+                    code, body = 200, {'name': 'svc', 'displayName': 'Service'}
+                elif self.path == '/rest/api/2/project/OPS':
+                    code, body = 200, {'key': 'OPS'}
+                elif self.path == '/rest/api/2/search':
+                    code, body = 200, {
+                        'startAt': 0, 'maxResults': 50, 'total': 2,
+                        'issues': [
+                            {'id': '1', 'key': 'OPS-1', 'fields': {'summary': 'One'}},
+                            {'id': '2', 'key': 'OPS-2', 'fields': {'summary': 'Two'}},
+                        ],
+                    }
+                else:
+                    code, body = 404, {'errorMessages': [self.path]}
+                data = json.dumps(body).encode('utf-8')
+                self.send_response(code)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = _run
+            do_POST = _run
+
+            def log_message(self, _fmt, *_args):
+                return None
+
+        srv = http.server.HTTPServer(('127.0.0.1', 0), _H)
+        thr = threading.Thread(target=srv.serve_forever, daemon=True)
+        thr.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(thr.join, 5)
+        self.addCleanup(srv.shutdown)
+        base_url = f'http://127.0.0.1:{srv.server_address[1]}'
+
+        dst = __import__('dashboard_server_tracker')
+        with tempfile.TemporaryDirectory() as td:
+            xdg = os.path.join(td, 'xdg')
+            repo = os.path.join(td, 'repo')
+            os.makedirs(os.path.join(repo, '.conveyor'))
+            subprocess.run(['git', 'init', '-q', repo], check=True)
+            subprocess.run(['git', '-C', repo, 'remote', 'add', 'origin', 'https://git.example.org/acme/app.git'], check=True)
+            with open(os.path.join(repo, '.conveyor', 'project.json'), 'w', encoding='utf-8') as f:
+                json.dump(_minimal_pack(), f, indent=2)
+
+            # E1: unsupported remote with default forge='auto' must fail ok and surface forge error in normalized access check.
+            env_bad_forge = {'XDG_CONFIG_HOME': xdg, 'JIRA_EMAIL': 'ambient@example.com'}
+            rf = _host_exec_local('test', {
+                'tracker': {'type': 'jira', 'host': base_url, 'project': 'OPS', 'forge': 'auto'},
+                'auth': {'ref': 'jira-srv', 'type': 'jira', 'method': 'token', 'host': base_url, 'token': pat},
+            }, repo, env_bad_forge)
+            self.assertEqual(rf.returncode, 0, rf.stdout + rf.stderr)
+            fres = json.loads(rf.stdout)
+            self.assertFalse(fres['ok'], fres)
+            norm_f = {c['name']: c for c in dst._normalize_checks(fres['checks'])}
+            self.assertFalse(norm_f['access']['ok'], norm_f)
+            self.assertIn('forge:', norm_f['access']['detail'])
+            self.assertIn('2 open issues match', norm_f['access']['detail'])
+            self.assertTrue(all(p.startswith('/rest/api/2/') for _m, p, _a in seen), seen)
+            self.assertFalse(any(a.startswith('Basic ') for _m, _p, a in seen), seen)
+
+            # E2: both token and env draft Server tests ignore ambient JIRA_EMAIL and return the open-issue count.
+            for draft_auth, extra_env in (
+                ({'ref': 'jira-srv', 'type': 'jira', 'method': 'token', 'host': base_url, 'token': pat}, {}),
+                ({'ref': 'jira-srv-e', 'type': 'jira', 'method': 'env', 'host': base_url, 'envVar': 'TEST_JIRA_PAT'}, {'TEST_JIRA_PAT': pat}),
+            ):
+                seen.clear()
+                env_ok = {'XDG_CONFIG_HOME': xdg, 'JIRA_EMAIL': 'ambient@example.com', **extra_env}
+                rt = _host_exec_local('test', {
+                    'tracker': {'type': 'jira', 'host': base_url, 'project': 'OPS', 'forge': 'none'},
+                    'auth': draft_auth,
+                }, repo, env_ok)
+                self.assertEqual(rt.returncode, 0, rt.stdout + rt.stderr)
+                tres = json.loads(rt.stdout)
+                self.assertTrue(tres['ok'], tres)
+                norm = {c['name']: c for c in dst._normalize_checks(tres['checks'])}
+                self.assertIn('2 open issues match', norm['access']['detail'])
+                self.assertTrue(all(p.startswith('/rest/api/2/') for _m, p, _a in seen), seen)
+                self.assertFalse(any(a.startswith('Basic ') for _m, _p, a in seen), seen)
+                self.assertNotIn(pat, rt.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

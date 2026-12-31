@@ -100,7 +100,7 @@ Some pack settings that this site names:
   **Health** shows the reason from the first check that failed. If a tracker update times out, the Board reports
   the error. It keeps the issue list only if the update saved it before the timeout. Keep only non-secret
   provider fields in this block:
-  - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
+  - `type`: `github` (default), `gitlab`, `azure-devops`, `linear`, `jira` or `local`.
   - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
     `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
     subgroups for GitLab such as `group/sub/repo`. `project` is the provider project name or ID. `org` is the
@@ -115,7 +115,12 @@ Some pack settings that this site names:
     `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. For `linear`, `stateMap` accepts only `done`
     and `canceled` (defaulting to the team's first `completed` and `canceled` issue states). `markdownFields` lists
     provider field names that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
-    `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
+    `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments). For `jira`, `stateMap`
+    accepts `done` and `canceled` and picks matching transition IDs when closing issues.
+  - `queueFilter`: optional scope for `jira` open-issue listing. Set it to a saved numeric filter ID or a JQL clause
+    without `ORDER BY` or unbalanced parentheses. Conveyor wraps the clause as
+    `project = "<project>" AND (<jql>) AND statusCategory != Done` and keeps open-issue reconciliation independent of
+    it.
   - GitHub credentials: without `authRef`, Conveyor uses the signed-in `gh` CLI for `tracker.host` (default
     `github.com`). With an `authRef`, Conveyor uses that profile for `tracker test` and the project's GitHub calls,
     passing `GH_TOKEN` (`GH_ENTERPRISE_TOKEN` for another host than `github.com`) only to each `gh` call and never
@@ -134,6 +139,11 @@ Some pack settings that this site names:
     another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
     --host <base_url>` and set `tracker.authRef`. Conveyor never forwards Linear's `tracker.authRef` to a paired Git
     forge driver.
+  - Jira credentials: for Jira Cloud (`*.atlassian.net`), save an `authRef` with `--type jira --host <base_url>
+    --user <email> --method <env|token>` (or pass `--token-stdin` with `JIRA_EMAIL` during `tracker test`).
+    For Jira Server or Data Center, omit `--user` and pass a Bearer personal access token. Jira uses REST v3 with ADF
+    on Cloud and REST v2 with text bodies on Server and Data Center. It reports `create_label`, `edit_history`,
+    `close_on_push`, and `forge` as `no` in `conveyor.sh tracker capabilities`.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. For `linear`, `syncPriority` (default `true`) syncs
     Linear `priority` values (`1` Urgent to `P0`, `2` High to `P1`, `3` Medium to `P2`, `4` Low to `P3`, `0` No
     priority) with `P0`-`P3` labels in both directions. For other tracker types, Conveyor checks `syncPriority` in the
