@@ -15,6 +15,7 @@ const UPDATE_VERSIONS = read('parts/update-versions.js');
 const UPDATE_SCOPE = read('parts/update-scope.js');
 const UPDATE_MODAL = read('parts/update-modal.js');
 const OVERLAYS = read('parts/ct-overlays.js');
+const ACT_FEEDBACK_RULES = read('parts/act-feedback-rules.js');
 const ACT_FEEDBACK = read('parts/act-feedback.js');
 const ACCOUNT_REMOTE = read('parts/ct-account-remote.js');
 const ACCOUNT = read('parts/ct-account.js');
@@ -39,6 +40,7 @@ ${UPDATE_VERSIONS}
 ${UPDATE_SCOPE}
 ${UPDATE_MODAL}
 ${OVERLAYS}
+${ACT_FEEDBACK_RULES}
 ${ACT_FEEDBACK}
 ${ACCOUNT_REMOTE}
 ${ACCOUNT}

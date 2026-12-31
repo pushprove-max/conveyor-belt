@@ -23,14 +23,29 @@
   const WHO = { code: 'the code', judge: 'the judge', owner: 'the owner' };
   const DISMISS_MAX = 400; // the most ids POST /control dismiss takes in one request (dashboard_server.py control_ok)
   const DAY = 86400000, KEEP = 7 * DAY, WARN = 2 * DAY; // a line leaves the panel KEEP after its time; WARN before, it says so
-  // What the owner did with a line since the page loaded, through every redraw: said (the host's answer), busy (sent,
+  // What the owner did with a line since the page loaded, through every redraw: busy (sent,
   // no answer yet) and gone (dismissed here: {time, by}, until a snapshot has the line in its rest).
   // filed: the lines the host filed here, greyed until a list shows them built.
-  const said = new Map(), busy = new Set(), gone = new Map(), filed = new Set();
-  let allSaid = ''; // the host's answer to a bulk dismissal, when it refused
+  const busy = new Set(), gone = new Map(), filed = new Set();
+  const bulkTargets = new Map();
+  const BULK_ACTS = ['dismiss-selected', 'dismiss-all', 'dismiss-every'];
+  const DISMISS_WORDS = { done: 'dismissed', notDone: 'not dismissed', notSent: 'not sent', skipped: 'skipped',
+    activeChip: 'Dismissing', doneChip: 'Dismissed', badChip: 'Not dismissed', waitChip: 'Waiting',
+    notSentChip: 'Not sent', skipChip: 'Skipped', noRefLink: true };
   // By button: the keys of the lines the first click named. A second click sends
   // them only while they are still its targets, so a click never dismisses lines its count did not name.
   const allArmed = {};
+  const bulkKeyOf = (act) => `declined:bulk:${act}`;
+  const bulkFocusOf = (act) => `declined-bulk:${act}`;
+  const activeBulkFor = (k) => {
+    const af = window.ACT_FEEDBACK;
+    if (!af) return null;
+    for (const act of BULK_ACTS) {
+      const bk = bulkKeyOf(act), st = af.stateOf(bk);
+      if (st && st.itemStates?.has(k)) return bk;
+    }
+    return null;
+  };
   const key = (x) => `${x.repo}:${x.id}`;
   // More than 7 days old at now, the page's clock: a line of the snapshot's lines turns so before the next snapshot moves
   // it to the rest. A line with no readable time is not. Date.now is the clock ctx.now reads (app.js); count() has no ctx.
@@ -377,6 +392,7 @@
         check.addEventListener('change', () => {
           if (check.checked) selected.add(item.targetKey);
           else selected.delete(item.targetKey);
+          clearDoneSelection();
           picks.refreshSelection();
         });
         const card = h('div', 'declined-summary'), body = h('div', 'declined-body');
@@ -403,66 +419,143 @@
         else expiry(meta, x);
         ctx.patchRow(body.firstChild, meta);
         ctx.patch(body.querySelector('button.declined-pick'), [T.fill(h('strong'), title, null, new Set(), 'declined')]);
+        const prevSlot = body.querySelector(':scope > .af-state');
+        if (prevSlot) prevSlot.remove();
         const at = h('div', 'declined-location');
         if (location) at.append(h('code', null, location), ' · ');
         at.append(ctx.since(x.time, ' ago'));
-        ctx.patchRow(body.lastChild, at);
+        const locEl = body.querySelector(':scope > .declined-location');
+        if (locEl) ctx.patchRow(locEl, at);
+        const af = window.ACT_FEEDBACK, bk = activeBulkFor(item.targetKey);
+        const slot = bk && af ? af.rowState(item, bk, item.targetKey, null, x.repoUrl, false) : null;
+        if (slot) body.append(slot);
+        else item.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
         rows(item.lastChild, [x]);
       };
       // Every line, for a reason that names a finding of another card: memoized by (d.lines, d.rest), read by each row (near).
       const ix = indexOf(d.lines, d.rest);
       // Marks lines dismissed on the host, one request a project of at most DISMISS_MAX lines (more lines, more
       // requests); then the panel is drawn again without them.
-      const dismiss = (xs, done) => {
+      const dismiss = (xs, done, opts = {}) => {
+        const af = window.ACT_FEEDBACK, ctrl = opts.ctrl || null;
         const by = new Map();
         xs.forEach((x) => by.set(x.repo, (by.get(x.repo) || []).concat(x)));
         xs.forEach((x) => busy.add(key(x)));
+        const outcomes = new Map(xs.map((x) => [key(x), { state: 'filing' }]));
+        const failedKeys = [];
+        let answered = 0;
+        ctrl?.progress({ completed: 0, outcomes });
+        if (opts.bulk) ctx.redraw();
         const parts = [];
         by.forEach((ys, repo) => { for (let i = 0; i < ys.length; i += DISMISS_MAX) parts.push([repo, ys.slice(i, i + DISMISS_MAX)]); });
         return Promise.all(parts.map(([repo, ys]) => ctx.post('control', { action: 'dismiss', args: ys.map((y) => y.id), repo })
           .then(answer, noAnswer).then((r) => {
-            ys.forEach((y) => busy.delete(key(y)));
-            if (r.ok) ys.forEach((y) => gone.set(key(y), { time: new Date().toISOString(), by: 'you' }));
+            ys.forEach((y) => {
+              const yk = key(y);
+              busy.delete(yk);
+              if (r.ok) {
+                gone.set(yk, { time: new Date().toISOString(), by: 'you' });
+                outcomes.set(yk, { state: 'filed' });
+              } else {
+                const reason = r.localError || `Not dismissed: ${r.said}`;
+                outcomes.set(yk, { state: 'not-filed', reason });
+                failedKeys.push(yk);
+              }
+            });
+            answered += ys.length;
+            if (answered < xs.length) {
+              ctrl?.progress({ completed: answered, outcomes });
+              ctx.redraw();
+            }
             return r;
-          }))).then((rs) => { done(rs.filter((r) => !r.ok)); ctx.redraw(); });
+          }))).then((rs) => {
+            const bad = rs.filter((r) => !r.ok);
+            if (!bad.length) {
+              const firstOk = rs[0]?.said;
+              const detail = firstOk && firstOk !== 'ok' && !/^the build machine answered \d+$/.test(firstOk)
+                ? firstOk
+                : (xs.length === 1 ? 'Dismissed for good. The reviewer still does not raise it again.' : `${xs.length} findings dismissed.`);
+              ctrl?.ok({ count: xs.length, note: detail });
+            } else if (!opts.bulk && xs.length === 1) {
+              ctrl?.fail({ reason: outcomes.get(key(xs[0]))?.reason || bad[0].localError || `Not dismissed: ${bad[0].said}` });
+            } else {
+              const doneCount = xs.length - failedKeys.length;
+              const sum = af?.rules?.summaryText(doneCount, failedKeys.length, 0, 0, DISMISS_WORDS) || '';
+              const firstReason = outcomes.get(failedKeys[0])?.reason || '';
+              ctrl?.fail({
+                outcomes,
+                retryKeys: failedKeys,
+                summary: sum,
+                reason: failedKeys.length === 1 && firstReason ? firstReason : (firstReason ? `${sum}: ${firstReason}` : sum),
+              });
+            }
+            if (typeof done === 'function') done(bad);
+            ctx.redraw();
+          });
       };
       const rowActions = (x, k, li) => {
-        const box = h('div', 'answer'), note = h('p', 'answer-note');
-        note.setAttribute('aria-live', 'polite');
+        const af = window.ACT_FEEDBACK;
+        const buildKey = `declined:${k}:build`, buildFocus = `declined-build:${k}`;
+        const dismissKey = `declined:${k}:dismiss`, dismissFocus = `declined-dismiss:${k}`;
+        const box = h('div', 'answer');
         // "Build this finding (costs a build)" files it as an issue, so it costs a build: it asks for a second click (ctx.twice: the first click arms it for 5 s). Dismiss
         // cannot be undone: a second click too.
         const b = h('button', 'btn btn-primary', 'Build this finding (costs a build)'), off = h('button', 'btn btn-quiet', 'Dismiss (do not build)');
         b.type = 'button'; off.type = 'button';
         b.dataset.act = 'build'; off.dataset.act = 'dismiss';
-        // The row and its note on the page: the row drawn in place keeps its own, and these buttons may be a later draw's.
+        b.dataset.focus = buildFocus; off.dataset.focus = dismissFocus;
+        // The row on the page: the row drawn in place keeps its own, and these buttons may be a later draw's.
         const draw = () => {
-          const at = b.closest('li') || li, n = at.querySelector(':scope > .answer-note') || note;
-          b.disabled = busy.has(k); off.disabled = busy.has(k);
+          const at = b.closest('li') || li;
+          const bPhase = af?.stateOf(buildKey)?.phase, dPhase = af?.stateOf(dismissKey)?.phase;
+          b.disabled = busy.has(k) && bPhase !== 'bad';
+          off.disabled = busy.has(k) && dPhase !== 'bad';
           // Filed, the line is greyed in place and its buttons go, until the list no longer shows it.
           at.classList.toggle('is-pending', filed.has(k));
           b.hidden = filed.has(k); off.hidden = filed.has(k);
-          n.textContent = said.get(k) || '';
+          if (b.isConnected) af?.apply(b, buildKey);
+          if (off.isConnected) af?.apply(off, dismissKey);
         };
-        ctx.twice(b, 'spend', 'Click again to file it as an issue', () => {
-          if (busy.has(k)) return;
-          busy.add(k); said.set(k, 'Sending…'); draw();
+        const runBuild = (btn = null) => {
+          if (busy.has(k) || af?.isRunning(buildKey)) return;
+          const ctrl = af?.start({
+            key: buildKey, focus: buildFocus, btn, repo: x.repo, multiRepo: true, page: 'Declined', dest: 'live', sub: 'declined',
+            running: 'Filing', done: 'Filed', onDraw: () => ctx.redraw(), onRetry: () => runBuild(),
+          });
+          busy.add(k); draw();
           ctx.post('control', { action: 'build', args: [x.id], repo: x.repo })
             .then(answer, noAnswer)
             .then((r) => {
-              if (!r.ok) busy.delete(k); else filed.add(k);
-              said.set(k, r.ok ? 'Filed as an issue: Conveyor builds it in its turn. The line shows this in about a minute.' : r.localError || `Not filed: ${r.said}`);
+              if (!r.ok) {
+                busy.delete(k);
+                ctrl?.fail({ reason: r.localError || `Not filed: ${r.said}` });
+                draw();
+                ctx.redraw();
+                return;
+              }
+              filed.add(k);
+              const msg = r.said && r.said !== 'ok' && !/^the build machine answered \d+$/.test(r.said)
+                ? r.said
+                : 'Filed as an issue: Conveyor builds it in its turn. The line shows this in about a minute.';
+              ctrl?.ok({ note: msg });
               draw();
             });
-        });
-        ctx.twice(off, 'final', 'Click again: dismiss it for good', () => {
-          if (busy.has(k)) return;
-          said.set(k, 'Sending…'); draw();
-          dismiss([x], (bad) => said.set(k, bad.length ? bad[0].localError || `Not dismissed: ${bad[0].said}` : ''));
+        };
+        const runSingleDismiss = (btn = null) => {
+          if (busy.has(k) || af?.isRunning(dismissKey)) return;
+          const ctrl = af?.start({
+            key: dismissKey, focus: dismissFocus, btn, repo: x.repo, multiRepo: true, page: 'Declined', dest: 'live', sub: 'declined',
+            running: 'Dismissing', done: 'Dismissed', onDraw: () => ctx.redraw(), onRetry: () => runSingleDismiss(),
+          });
+          dismiss([x], null, { ctrl });
           draw();
-        });
-        draw();
+        };
+        const bSt = af?.stateOf(buildKey), dSt = af?.stateOf(dismissKey);
+        if (!bSt || bSt.phase === 'ok') ctx.twice(b, 'spend', 'Click again to file it as an issue', () => runBuild(b));
+        if (!dSt || dSt.phase === 'ok') ctx.twice(off, 'final', 'Click again: dismiss it for good', () => runSingleDismiss(off));
         box.append(b, off);
-        li.append(box, note);
+        draw();
+        li.append(box);
       };
       const row = (x, ns) => {
         const k = key(x);
@@ -531,18 +624,26 @@
       clear.type = 'button';
       clear.addEventListener('click', () => {
         selected.clear();
+        const af = window.ACT_FEEDBACK, bk = bulkKeyOf('dismiss-selected');
+        if (af && !af.isRunning(bk)) { af.clear(bk); bulkTargets.delete(bk); }
         picks.refreshSelection();
       });
       const selected = picks.selected ||= new Set();
       const available = new Set(all.filter((x) => open(x, ctx.now())).map(key));
       for (const id of selected) if (!available.has(id)) selected.delete(id);
       const ui = window.DASH_APP.use('verify-ui', ctx);
+      const clearDoneSelection = () => {
+        const af = window.ACT_FEEDBACK, bk = bulkKeyOf('dismiss-selected');
+        const ph = af?.stateOf(bk)?.phase;
+        if (ph === 'ok' || ph === 'bad') { af.clear(bk); bulkTargets.delete(bk); }
+      };
       picks.refreshSelection = () => {
         for (const item of picks.children) item.firstChild.firstChild.checked = selected.has(item.targetKey);
         const visible = drawn.filter((x) => open(x, ctx.now())).map(key);
         ctx.patch(tools, [ui.selToolbarEl(visible, selected, (next) => {
           selected.clear();
           for (const id of next) selected.add(id);
+          clearDoneSelection();
           picks.refreshSelection();
         })]);
         drawAll();
@@ -565,34 +666,77 @@
         { act: 'dismiss-all', label: 'Dismiss all shown', where: 'shown', targets: () => drawn.filter((x) => open(x, ctx.now()) && !busy.has(key(x))) },
         { act: 'dismiss-every', label: 'Dismiss all', where: 'in the panel, drawn or not', targets: () => (view ? [] : shown(d, ctx.now()).filter((x) => open(x, ctx.now()) && !busy.has(key(x)))) },
       ];
+      const liveBtn = (u) => (u === selection ? (dock.querySelector('[data-act="dismiss-selected"]') || u.b) : (actions.querySelector(`[data-act="${u.act}"]`) || u.b));
       const drawAll = () => {
+        const af = window.ACT_FEEDBACK;
         let ask = '';
         bulks.forEach((u) => {
           u.xs = u.targets();
+          const bk = bulkKeyOf(u.act);
+          const b = liveBtn(u);
+          if (af?.isActive(bk)) {
+            u.b.dataset.focus = bulkFocusOf(u.act);
+            b.dataset.focus = bulkFocusOf(u.act);
+            return;
+          }
           if (allArmed[u.act] && allArmed[u.act] !== ids(u.xs)) allArmed[u.act] = null;
           const on = Boolean(allArmed[u.act]);
           const n = u.xs.length === 1 ? 'the line' : `the ${u.xs.length} lines`;
-          u.b.textContent = on ? `Click again to dismiss ${n} for good` : u === selection ? `Dismiss ${u.xs.length}` : `${u.label} (${u.xs.length})`;
-          u.b.setAttribute('aria-pressed', String(on));
-          u.b.toggleAttribute('data-armed', on);
+          const text = on ? `Click again to dismiss ${n} for good` : u === selection ? `Dismiss ${u.xs.length}` : `${u.label} (${u.xs.length})`;
+          for (const el of new Set([u.b, b])) {
+            el.textContent = text;
+            el.setAttribute('aria-pressed', String(on));
+            el.toggleAttribute('data-armed', on);
+            el.disabled = false;
+          }
           if (on) ask = `Click again to dismiss ${n} ${u.where}: they leave the panel, and the reviewer still does not raise them again.`;
         });
-        note0(ask || allSaid);
-        ctx.patch(actions, bulks.filter((u) => u !== selection && u.xs.length).map((u) => u.b));
-        dock.hidden = !selection.xs.length;
+        note0(ask);
+        const keepVisible = (bk) => Boolean(af?.isRunning(bk) || af?.stateOf(bk)?.phase === 'bad');
+        ctx.patch(actions, bulks.filter((u) => u !== selection && (u.xs.length || keepVisible(bulkKeyOf(u.act)))).map((u) => u.b));
+        bulks.forEach((u) => {
+          const bk = bulkKeyOf(u.act);
+          if (u !== selection && af?.isActive(bk) && u.b.isConnected) af.apply(u.b, bk);
+        });
+        const dockActive = keepVisible(bulkKeyOf(selection.act));
+        dock.hidden = !selection.xs.length && !dockActive;
         count.textContent = `${selection.xs.length} declined findings selected`;
+      };
+      const startBulk = (u, xs, retry = false) => {
+        const af = window.ACT_FEEDBACK, bk = bulkKeyOf(u.act), focus = bulkFocusOf(u.act);
+        if (af?.isRunning(bk)) return;
+        bulkTargets.set(bk, xs);
+        u.b.dataset.focus = focus;
+        const repos = new Set(xs.map((x) => x.repo));
+        const ctrl = af?.start({
+          key: bk, focus, btn: retry ? null : u.b, repo: repos.size === 1 ? xs[0].repo : '', multiRepo: true, page: 'Declined', dest: 'live', sub: 'declined',
+          running: 'Dismissing', done: (n) => `${n} dismissed`,
+          itemNoun: ['finding', 'findings'], itemWords: DISMISS_WORDS,
+          items: xs.map(key), hasRows: true, customOutcomes: true, retry,
+          onDraw: () => ctx.redraw(),
+          onRetry: (retryKeys) => {
+            const prev = bulkTargets.get(bk) || [];
+            const set = new Set(retryKeys);
+            const nextXs = prev.filter((x) => set.has(key(x)) && open(x, ctx.now()) && !gone.has(key(x)) && !busy.has(key(x)));
+            if (nextXs.length) startBulk(u, nextXs, true);
+          },
+        });
+        dismiss(xs, null, { ctrl, bulk: true });
       };
       bulks.forEach((u) => {
         u.b = btn('', u.act, u !== selection);
-        u.b.addEventListener('click', () => {
+        u.b.dataset.focus = bulkFocusOf(u.act);
+        u.b.onclick = () => {
+          const af = window.ACT_FEEDBACK, bk = bulkKeyOf(u.act);
+          if (af?.isRunning(bk)) return;
           const xs = u.targets();
           if (!xs.length) return;
           // One button armed at a time, so the note says what the next click sends.
           if (allArmed[u.act] !== ids(xs)) { bulks.forEach((o) => { allArmed[o.act] = null; }); allArmed[u.act] = ids(xs); drawAll(); return; }
-          bulks.forEach((o) => { allArmed[o.act] = null; o.b.disabled = true; });
-          allSaid = 'Sending…'; note0(allSaid);
-          dismiss(xs, (bad) => { allSaid = bad.map((r) => r.localError || `Not dismissed: ${r.said}`).join('; '); });
-        });
+          bulks.forEach((o) => { allArmed[o.act] = null; });
+          drawAll();
+          startBulk(u, xs, false);
+        };
       });
       selection.b.classList.add('btn-armed');
       ctx.patch(dock, [count, clear, selection.b]);
@@ -614,7 +758,12 @@
       // first new row. A row kept whose line, the lines its reason may name, its answer or its "Expires in" note (tick)
       // changed shows it as drawn now. An unchanged one is left as it is, so the F-number explanation the
       // owner opened stays open.
-      const sig = (x, ns) => { const k = key(x); return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), said.get(k) || '', soon(Date.parse(x.time) + KEEP - ctx.now())]); };
+      const sig = (x, ns) => {
+        const k = key(x), af = window.ACT_FEEDBACK;
+        const bp = af?.stateOf(`declined:${k}:build`)?.phase || '';
+        const dp = af?.stateOf(`declined:${k}:dismiss`)?.phase || '';
+        return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), bp, dp, soon(Date.parse(x.time) + KEEP - ctx.now())]);
+      };
       const rows = (list, ls) => ctx.list(list, ls, key, (x) => {
         const ns = near(x, ix);
         return Object.assign(row(x, ns), { sig: sig(x, ns), fresh: true });
@@ -649,6 +798,7 @@
       }
       parts.push(dock);
       ctx.patch(el, parts);
+      window.ACT_FEEDBACK?.sync(el);
     },
     // Each second: an unchanged snapshot does not draw the panel again, so the clock moves "Expires in" on. A line drawn
     // that comes within 2 days of leaving, or past it, has the panel drawn again (its note comes or goes); else the text

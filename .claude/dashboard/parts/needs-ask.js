@@ -489,5 +489,169 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls }));
+  const BATCH_WORDS = { done: 'done', notDone: 'failed', notSent: 'not sent', skipped: 'skipped',
+    activeChip: 'Running', doneChip: 'Done', badChip: 'Failed', waitChip: 'Waiting',
+    notSentChip: 'Not sent', skipChip: 'Skipped', noRefLink: true };
+  const BATCH_KEY = 'needs:run-safe', BATCH_FOCUS = 'needs-run-safe';
+  // Keep successful controls out of the next batch while the snapshot still lists their cards.
+  function drawBatch(el, ctx, controls, controlSaid) {
+    const af = window.ACT_FEEDBACK;
+    let bar = el.querySelector('.batch-bar');
+    const bodyLabel = (body) => [body.action, ...(Array.isArray(body.args) ? body.args : [])].filter(Boolean).join(' ');
+    const paint = () => {
+      if (!bar) return;
+      for (const key of bar.sent) if (!bar.controls.has(key)) bar.sent.delete(key);
+      const st = af?.stateOf(BATCH_KEY);
+      const hasVisibleFailure = (st?.items || []).some((k) => st.itemStates.get(k)?.state === 'not-filed' && bar.controls.has(k));
+      const hasRetryable = (st?.retryKeys || []).some((k) => bar.controls.has(k) && !bar.sent.has(k));
+      if (st?.phase === 'bad' && !hasRetryable && !hasVisibleFailure) {
+        af.clear(BATCH_KEY);
+      }
+      const cur = af?.stateOf(BATCH_KEY);
+      const run = bar.querySelector('#btn-run-safe');
+      const list = bar.querySelector('.batch-items');
+      const remaining = bar.controls.size - bar.sent.size;
+      if (cur) {
+        const retryable = (cur.retryKeys || []).filter((k) => bar.controls.has(k) && !bar.sent.has(k));
+        run.dataset.focus = BATCH_FOCUS;
+        run.disabled = cur.phase === 'bad' ? retryable.length === 0 : true;
+        af.apply(run, BATCH_KEY);
+        if (cur.phase === 'bad' && !retryable.length) {
+          run.disabled = remaining === 0 || bar.running;
+          run.textContent = `Run ${remaining} Safe Recommended`;
+          run.onclick = remaining > 0 ? () => runBatch(null) : null;
+        }
+      } else {
+        run.textContent = `Run ${remaining} Safe Recommended`;
+        run.disabled = remaining === 0 || bar.running;
+        run.onclick = () => runBatch(null);
+      }
+      if (list) {
+        const showList = Boolean(cur && cur.items.length && (cur.phase === 'run' || cur.phase === 'bad'));
+        list.hidden = !showList;
+        if (showList) {
+          list.replaceChildren();
+          for (const k of cur.items) {
+            const body = bar.lastBodies.get(k) || bar.controls.get(k);
+            if (!body) continue;
+            const li = ctx.h('li', 'af-card');
+            li.dataset.item = k;
+            const lab = ctx.h('span', 'batch-item-label');
+            if (body.repo) lab.append(ctx.tag(body.repo), ' ');
+            lab.append(ctx.text.fill(ctx.h('span'), bodyLabel(body), null, new Set(), 'notes'));
+            li.append(lab);
+            const slot = af.rowState(li, BATCH_KEY, k, null, null, false);
+            if (slot) li.append(slot);
+            list.append(li);
+          }
+        }
+      }
+      bar.hidden = remaining === 0 && !cur?.phase?.match(/^(run|bad)$/);
+    };
+    const runBatch = async (retryKeys) => {
+      if (bar.running || af?.isRunning(BATCH_KEY)) return;
+      const filter = retryKeys ? new Set(retryKeys.map(String)) : null;
+      const runList = Array.from(bar.controls.entries())
+        .filter(([k]) => !bar.sent.has(k) && (!filter || filter.has(k)));
+      if (!runList.length) { paint(); return; }
+      for (const [k, body] of runList) bar.lastBodies.set(k, body);
+      const keys = runList.map(([k]) => k);
+      const ctrl = af?.start({
+        key: BATCH_KEY, focus: BATCH_FOCUS, btn: retryKeys ? null : bar.querySelector('#btn-run-safe'),
+        repo: '', page: 'Needs you', dest: '', sub: '',
+        running: 'Running', done: (n) => `${n} ${n === 1 ? 'action' : 'actions'} done`,
+        itemNoun: ['action', 'actions'], itemWords: BATCH_WORDS,
+        items: keys, hasRows: true, customOutcomes: true, retry: Boolean(retryKeys),
+        onDraw: () => { if (bar.isConnected) paint(); },
+        onRetry: (ks) => runBatch(ks),
+      }) || null;
+      const outcomes = new Map(keys.map((k) => [k, { state: 'waiting' }]));
+      const failedKeys = [];
+      let answered = 0, doneCount = 0, failedCount = 0, skippedCount = 0;
+      bar.running = true;
+      ctrl?.progress({ completed: 0, outcomes });
+      paint();
+      for (const [key, body] of runList) {
+        if (!bar.isConnected) break;
+        if (bar.sent.has(key)) {
+          outcomes.set(key, { state: 'skipped', reason: 'Already sent' });
+          skippedCount += 1;
+          answered += 1;
+          ctrl?.progress({ completed: answered, outcomes });
+          paint();
+          continue;
+        }
+        if (!bar.controls.has(key)) {
+          outcomes.set(key, { state: 'skipped', reason: 'No longer in Needs you' });
+          skippedCount += 1;
+          answered += 1;
+          ctrl?.progress({ completed: answered, outcomes });
+          paint();
+          continue;
+        }
+        outcomes.set(key, { state: 'filing' });
+        ctrl?.progress({ completed: answered, outcomes });
+        paint();
+        const result = await bar.send(key, body);
+        if (result.ok) {
+          outcomes.set(key, { state: 'filed' });
+          doneCount += 1;
+        } else {
+          outcomes.set(key, { state: 'not-filed', reason: result.localError || result.said || 'Refused' });
+          failedCount += 1;
+          // A taken reply (such as 5xx "ruling NOT logged") must never be retried or sent twice.
+          if (!result.taken) failedKeys.push(key);
+        }
+        answered += 1;
+        ctrl?.progress({ completed: answered, outcomes });
+        if (bar.isConnected) paint();
+      }
+      bar.running = false;
+      if (failedCount) {
+        const firstReason = Array.from(outcomes.values()).find((v) => v.state === 'not-filed')?.reason || '';
+        const sum = af?.rules?.summaryText(doneCount, failedCount, 0, skippedCount, BATCH_WORDS) || '';
+        const reason = failedCount === 1 && firstReason ? firstReason : (firstReason ? `${sum}: ${firstReason}` : sum);
+        ctrl?.fail({
+          outcomes,
+          retryKeys: failedKeys,
+          summary: sum,
+          reason,
+        });
+      } else {
+        ctrl?.ok({
+          count: doneCount,
+          doneText: !doneCount && skippedCount ? 'Nothing done' : undefined,
+          note: skippedCount ? `${skippedCount} skipped` : '',
+        });
+      }
+      if (bar.isConnected) paint();
+    };
+    if (!bar) {
+      bar = ctx.h('div', 'batch-bar');
+      bar.sent = new Set();
+      bar.running = false;
+      bar.lastBodies = new Map();
+      // Reserve the recommendation before either the row or the batch can send it twice.
+      bar.send = async (key, body) => {
+        bar.sent.add(key);
+        paint();
+        const result = await controlSaid(ctx, body);
+        if (!result.taken) bar.sent.delete(key);
+        if (bar.isConnected) paint();
+        return result;
+      };
+      const run = ctx.h('button', 'btn btn-sm');
+      run.type = 'button';
+      run.id = 'btn-run-safe';
+      run.dataset.focus = BATCH_FOCUS;
+      const list = ctx.h('ul', 'af-list batch-items');
+      list.hidden = true;
+      bar.append(run, list);
+      el.prepend(bar);
+    }
+    bar.controls = controls;
+    paint();
+    return bar;
+  }
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls, drawBatch }));
 })();

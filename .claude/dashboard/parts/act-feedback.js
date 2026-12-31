@@ -1,12 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared inline action feedback and real multi-item filing progress (index.html loads this right after
-// parts/ct-overlays.js). Keeps action state by key across redraws, snapshots, project switches and tab switches.
+// parts/act-feedback-rules.js). Keeps action state by key across redraws, snapshots, project switches and tab switches.
 // Buttons lock width on press, show a ring (and "Filing M of N" + fill bar when items have real counts), turn green
 // with "✓ <done>" for 2.5 s on success, or show "Try again" / "Try the K again" with the failure reason beside them
 // (below on phones). A lost answer never says "Not done" or "Not filed": later snapshots complete the count.
 // While the button is out of view or another view is open, the toast stack shows the same count, bar and Show button.
 (() => {
   'use strict';
+  const {
+    parseFailedKey,
+    summaryText,
+    countsOf,
+    classifyPartial,
+    hasReloadFiling,
+    runningLabel,
+    toastTitle,
+    verbs,
+    doneLabel,
+    buttonRetryLabel,
+    lostText,
+  } = window.ACT_FEEDBACK_RULES;
   const OK_MS = 2500;
   const TOAST_OK_MS = 6000;
   const POLL_MS = 2000;
@@ -14,175 +27,6 @@
   const states = new Map();       // key -> action state
   const byFocus = new Map();      // data-focus -> key
   let viewObs = null, inSync = false;
-
-  // ---- pure rules (tested directly in dashboard-logic.act-feedback.test.mjs) ----
-
-  function parseFailedKey(items, text) {
-    if (!items.length || typeof text !== 'string' || !text) return null;
-    const set = new Set(items.map(String));
-    for (const m of text.matchAll(/\bcard\s+([A-Za-z0-9_.-]+)\b/gi)) {
-      if (set.has(m[1])) return m[1];
-    }
-    return null;
-  }
-
-  function summaryText(filed, notFiled, notSent) {
-    const parts = [];
-    if (filed > 0) parts.push(`${filed} filed`);
-    if (notFiled > 0) parts.push(`${notFiled} not filed`);
-    if (notSent > 0) parts.push(`${notSent} not sent`);
-    return parts.join(', ');
-  }
-
-  function countsOf(items, itemStates, completed = 0) {
-    const total = items.length;
-    let filed = 0, notFiled = 0, notSent = 0, currentKey = null;
-    const retryKeys = [];
-    for (const k of items) {
-      const s = itemStates.get(k);
-      if (s && s.state === 'filed') filed += 1;
-      else {
-        if (currentKey === null) currentKey = k;
-        if (s && s.state === 'not-filed') { notFiled += 1; retryKeys.push(k); }
-        else if (s && s.state === 'not-sent') { notSent += 1; retryKeys.push(k); }
-      }
-    }
-    const done = Math.max(filed, Math.min(total, completed || 0));
-    const showNum = total > 0 ? Math.min(done + 1, total) : 0;
-    const fillPct = total > 0 ? Math.max(0, Math.min(100, (100 * done) / total)) : 0;
-    return { total, filed, done, notFiled, notSent, retryKeys, currentKey, showNum, fillPct };
-  }
-
-  function classifyPartial(items, readRef, reason, explicitKey) {
-    const itemStates = new Map();
-    const unfiled = [];
-    let filedCount = 0;
-    for (const raw of items) {
-      const k = String(raw);
-      const ref = readRef ? readRef(k) : null;
-      if (ref && ref.state === 'filed') {
-        itemStates.set(k, { state: 'filed', ref: ref.ref || '', url: ref.url || '' });
-        filedCount += 1;
-      } else {
-        unfiled.push(k);
-      }
-    }
-    let failedKey = explicitKey != null ? String(explicitKey) : parseFailedKey(unfiled, reason);
-    if (!failedKey || !unfiled.includes(failedKey)) failedKey = unfiled[0] || null;
-    let sawFail = false;
-    const retryKeys = [];
-    let notFiledCount = 0, notSentCount = 0;
-    for (const k of unfiled) {
-      if (k === failedKey && !sawFail) {
-        sawFail = true;
-        itemStates.set(k, { state: 'not-filed', reason: reason || 'Could not be filed.' });
-        notFiledCount += 1;
-      } else {
-        itemStates.set(k, { state: 'not-sent' });
-        notSentCount += 1;
-      }
-      retryKeys.push(k);
-    }
-    return {
-      itemStates,
-      filedCount,
-      notFiledCount,
-      notSentCount,
-      retryKeys,
-      summary: summaryText(filedCount, notFiledCount, notSentCount),
-    };
-  }
-
-  function hasReloadFiling(items, readFiled) {
-    if (!Array.isArray(items) || !items.length || typeof readFiled !== 'function') return false;
-    let filed = 0;
-    for (const k of items) if (readFiled(String(k))) filed += 1;
-    return filed > 0 && filed < items.length;
-  }
-
-  function runningLabel(st, c) {
-    const verb = st.running || 'Working';
-    return c.total > 0 ? `${verb} ${c.showNum} of ${c.total}` : verb;
-  }
-
-  function toastTitle(st, c) {
-    if (st.phase === 'run') {
-      const noun = st.itemNoun ? st.itemNoun[1] : 'items';
-      return c.total > 0 ? `${st.running || 'Working'} ${noun}: ${c.showNum} of ${c.total}` : (st.running || 'Working');
-    }
-    if (st.phase === 'ok') return st.doneText || doneLabel(st, c.total);
-    if (st.phase === 'lost') return 'No answer from the build machine';
-    if (st.phase === 'bad' && st.taken) return st.takenTitle || 'Recorded with warning';
-    if (st.hasRows && c.total > 0 && (c.notFiled > 0 || c.notSent > 0)) return `${c.filed} filed, ${c.notFiled + c.notSent} not filed`;
-    return `${st.running || 'Action'} failed`;
-  }
-
-  const VERBS = {
-    retry: ['Retrying', 'Retried'],
-    'retry-fresh': ['Starting over', 'Started'],
-    'retry-land': ['Landing', 'Queued to land'],
-    'comment-retry': ['Retrying', 'Retried'],
-    fix: ['Fixing', 'Fixed'],
-    unblock: ['Holding', 'Held'],
-    release: ['Releasing', 'Released'],
-    queue: ['Queuing', 'Queued'],
-    hold: ['Holding', 'Held'],
-    close: ['Closing', 'Closed'],
-    approve: ['Approving', 'Approved'],
-    decline: ['Declining', 'Declined'],
-    decide: ['Answering', 'Answered'],
-    answer: ['Answering', 'Answered'],
-    send: ['Sending', 'Sent'],
-    shut: ['Shutting', 'Shut'],
-    'stop-card': ['Stopping', 'Stopped'],
-    'skip-tests-land': ['Stopping tests', 'Started'],
-    'skip-tests-fix': ['Stopping tests', 'Started'],
-    'start-over': ['Starting over', 'Started'],
-    resume: ['Resuming', 'Started'],
-    rules: ['Enabling', 'Enabled'],
-    depends: ['Removing', 'Removed'],
-    'whole-dismiss': ['Dismissing', 'Dismissed'],
-    'ask-push': ['Asking', 'Asked'],
-    'push-now': ['Pushing', 'Started'],
-    'merge-pr': ['Merging', 'Started'],
-    standing: ['Saving', 'Saved'],
-    part: ['Saving', 'Saved'],
-    'undo-auto': ['Undoing', 'Undone'],
-    add: ['Adding', 'Added'],
-    remove: ['Removing', 'Removed'],
-    'card-issue': ['Filing', 'Filed'],
-  };
-  function verbs(action, args) {
-    if (action === 'retry' && Array.isArray(args)) {
-      if (args.includes('--fresh')) return VERBS['retry-fresh'];
-      if (args.includes('--land')) return VERBS['retry-land'];
-    }
-    return VERBS[action] || ['Working', 'Done'];
-  }
-
-  function doneLabel(st, count) {
-    if (typeof st.done === 'function') return st.done(count);
-    if (typeof st.done === 'string' && st.done) return st.done;
-    return 'Done';
-  }
-
-  function buttonRetryLabel(st, c) {
-    if (st.hasRows && c.total > 0 && c.retryKeys.length > 0 && c.retryKeys.length < c.total) {
-      return `Try the ${c.retryKeys.length} again`;
-    }
-    return 'Try again';
-  }
-
-  function lostText(st, c) {
-    if (st.lostMsg) return st.lostMsg;
-    if (c && c.total > 0 && st.hasRows) {
-      return `No answer came back. ${c.filed} of ${c.total} are filed. The Board checks the next snapshot.`;
-    }
-    if (c && c.total > 0 && c.filed > 0) {
-      return `No answer came back. ${c.filed} of ${c.total} done so far. The Board checks the next snapshot.`;
-    }
-    return 'No answer came back. The Board checks the next snapshot.';
-  }
 
   // ---- DOM helpers ----
   const h = (tag, cls, text) => {
@@ -340,8 +184,19 @@
     return null;
   }
 
+  function applyOutcomes(st, outcomes) {
+    if (!outcomes) return;
+    const entries = outcomes instanceof Map ? outcomes.entries() : Object.entries(outcomes);
+    for (const [k, v] of entries) {
+      if (v && typeof v === 'object') st.itemStates.set(String(k), { ...v });
+    }
+  }
+
   function syncItems(st) {
     if (!st.items.length) return countsOf([], st.itemStates, st.completed);
+    if (st.customOutcomes && (st.phase === 'run' || st.phase === 'bad')) {
+      return countsOf(st.items, st.itemStates, st.completed);
+    }
     let newlyFiled = false;
     if (st.phase === 'bad' && st.hasRows) {
       for (const k of st.items) {
@@ -448,7 +303,7 @@
         el: st.toastEl,
         tone: 'run',
         title: toastTitle(st, c),
-        detail: metaDetail(st, c),
+        detail: st.okMsg || metaDetail(st, c),
         pct: c.total > 0 ? c.fillPct : null,
         show: () => showTarget(st),
         closeable: false,
@@ -472,7 +327,7 @@
         el: st.toastEl,
         tone: 'ok',
         title: toastTitle(st, c),
-        detail: st.doneDetail || metaDetail(st, c),
+        detail: st.doneDetail || st.okMsg || metaDetail(st, c),
         action: act,
         closeable: Boolean(st.doneAction),
         duration: dur,
@@ -491,7 +346,7 @@
         el: st.toastEl,
         tone: st.phase === 'bad' && !st.taken ? 'bad' : 'warn',
         title: toastTitle(st, c),
-        detail: metaDetail(st, c),
+        detail: st.okMsg || metaDetail(st, c),
         show: visible ? null : () => showTarget(st),
         closeable: true,
         duration: null,
@@ -509,16 +364,21 @@
     st.toastDoneShown = false;
     const b = findByFocus(st.focus);
     if (b && onSameView(st)) paintButton(b, st);
-    updateToast(st);
     st.okTimer = window.setTimeout(() => {
       st.okTimer = null;
       const onDraw = st.onDraw;
       clearState(st.key);
       if (typeof onDraw === 'function') onDraw();
     }, OK_MS);
+    const refresh = () => {
+      if (typeof st.onDraw === 'function') st.onDraw();
+      updateToast(st);
+    };
     if (typeof st.onDraw === 'function') {
-      if (inSync) window.queueMicrotask(st.onDraw);
-      else st.onDraw();
+      if (inSync) window.queueMicrotask(refresh);
+      else refresh();
+    } else {
+      updateToast(st);
     }
   }
 
@@ -555,6 +415,8 @@
       done: opts.done || 'Done',
       kind: opts.kind || 'button',
       itemNoun: opts.itemNoun || ['item', 'items'],
+      itemWords: opts.itemWords || null,
+      customOutcomes: Boolean(opts.customOutcomes),
       doneAction: opts.doneAction || null,
       doneDetail: opts.doneDetail ? String(opts.doneDetail) : '',
       doneDuration: typeof opts.doneDuration === 'number' ? opts.doneDuration : undefined,
@@ -576,6 +438,7 @@
       summary: '',
       retryKeys: [],
       doneText: '',
+      okMsg: '',
       width: opts.kind === 'toggle' ? 0 : width,
       origLabel: (sameFocus && prev.origLabel) || (btn ? btn.textContent : ''),
       origNodes: (sameFocus && prev.origNodes) || (btn && opts.kind !== 'toggle' && btn.childNodes ? Array.from(btn.childNodes, (n) => n.cloneNode(true)) : null),
@@ -615,32 +478,37 @@
     updateToast(st);
     return {
       key: st.key,
-      progress({ completed, refs, currentKey } = {}) {
+      progress({ completed, refs, currentKey, outcomes, summary } = {}) {
         if (states.get(st.key) !== st || st.phase !== 'run') return;
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
+        if (outcomes) applyOutcomes(st, outcomes);
+        if (typeof summary === 'string') st.summary = summary;
         if (typeof completed === 'number' && Number.isFinite(completed)) st.completed = Math.max(st.completed, completed);
-        syncItems(st);
-        if (currentKey && !st.refs.has(String(currentKey))) {
-          for (const k of st.items) {
-            if (st.itemStates.get(k)?.state === 'filing') st.itemStates.set(k, { state: 'waiting' });
+        if (!st.customOutcomes) {
+          syncItems(st);
+          if (currentKey && !st.refs.has(String(currentKey))) {
+            for (const k of st.items) {
+              if (st.itemStates.get(k)?.state === 'filing') st.itemStates.set(k, { state: 'waiting' });
+            }
+            st.itemStates.set(String(currentKey), { state: 'filing' });
           }
-          st.itemStates.set(String(currentKey), { state: 'filing' });
         }
         const b = findByFocus(st.focus);
         if (b) paintButton(b, st);
         updateToast(st);
       },
-      ok({ count, refs, doneText, detail, action, duration, forceToast, keepDisabled } = {}) {
+      ok({ count, refs, doneText, note, detail, action, duration, forceToast, keepDisabled } = {}) {
         if (states.get(st.key) !== st) return;
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
         for (const k of st.items) {
           const cur = st.itemStates.get(k);
-          if (!cur || cur.state !== 'filed') {
+          if (!cur || (cur.state !== 'filed' && cur.state !== 'skipped')) {
             const live = readItemMerged(st, k);
             st.itemStates.set(k, { state: 'filed', ref: live?.ref || '', url: live?.url || '' });
           }
         }
         if (doneText) st.done = doneText;
+        st.okMsg = note ? String(note) : '';
         if (detail !== undefined) st.doneDetail = detail ? String(detail) : '';
         if (action !== undefined) st.doneAction = action || null;
         if (duration !== undefined) st.doneDuration = duration;
@@ -648,7 +516,7 @@
         if (keepDisabled !== undefined) st.keepDisabled = Boolean(keepDisabled);
         finishOk(st, typeof count === 'number' ? count : (st.total || 1));
       },
-      fail({ reason, failedKey, refs, taken, takenTitle, forceToast } = {}) {
+      fail({ reason, failedKey, refs, outcomes, retryKeys, summary, taken, takenTitle, forceToast } = {}) {
         if (states.get(st.key) !== st) return;
         stopPoll(st);
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
@@ -659,7 +527,16 @@
         st.taken = Boolean(taken);
         if (takenTitle) st.takenTitle = String(takenTitle);
         if (forceToast !== undefined) st.forceToast = Boolean(forceToast);
-        if (st.total > 0 && st.hasRows) {
+        if (outcomes) {
+          st.customOutcomes = true;
+          st.itemStates = new Map();
+          applyOutcomes(st, outcomes);
+          const c = countsOf(st.items, st.itemStates, st.completed);
+          st.retryKeys = Array.isArray(retryKeys) ? retryKeys.map(String) : c.retryKeys;
+          st.summary = typeof summary === 'string'
+            ? summary
+            : summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords);
+        } else if (st.total > 0 && st.hasRows) {
           const res = classifyPartial(st.items, (k) => readItemMerged(st, k), st.reason, st.failedKey);
           st.itemStates = res.itemStates;
           st.retryKeys = res.retryKeys;
@@ -668,8 +545,8 @@
         st.toastDismissed = false;
         const b = findByFocus(st.focus);
         if (b && onSameView(st)) paintButton(b, st);
-        updateToast(st);
         if (typeof st.onDraw === 'function') st.onDraw();
+        updateToast(st);
       },
       lost({ refs, msg } = {}) {
         if (states.get(st.key) !== st) return null;
@@ -806,7 +683,8 @@
       txt.setAttribute('role', 'status');
       btn.replaceChildren(txt);
       clearSibling(btn, 'af-why');
-      clearSibling(btn, 'af-sum');
+      if (st.okMsg) putSibling(btn, 'af-sum', st.okMsg, 'status');
+      else clearSibling(btn, 'af-sum');
       btn.onclick = noopClick;
     } else if (st.phase === 'bad') {
       if (st.taken) {
@@ -820,14 +698,14 @@
         btn.textContent = buttonRetryLabel(st, c);
         if (st.hasRows && c.total > 0) {
           clearSibling(btn, 'af-why');
-          putSibling(btn, 'af-sum', summaryText(c.filed, c.notFiled, c.notSent), 'status');
+          putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
         } else {
           clearSibling(btn, 'af-sum');
           putSibling(btn, 'af-why', st.reason, 'alert');
         }
         if (typeof st.onRetry === 'function') {
           const retryClick = () => {
-            const keys = st.hasRows && c.total > 0 ? c.retryKeys.slice() : [];
+            const keys = st.hasRows && c.total > 0 ? (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()) : [];
             st.onRetry(keys);
           };
           ownClick.add(retryClick);
@@ -838,7 +716,7 @@
       }
     } else if (st.phase === 'lost') {
       btn.disabled = false;
-      btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} filed` : (st.origLabel || btn.textContent);
+      btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} ${st.itemWords?.done || 'filed'}` : (st.origLabel || btn.textContent);
       clearSibling(btn, 'af-why');
       putSibling(btn, 'af-sum', lostText(st, c), 'status');
       restoreClick(btn);
@@ -933,25 +811,35 @@
     li.classList.remove('is-now', 'is-bad', 'is-done', 'is-wait');
     if (!info) return null;
     const slot = h('span', 'af-state');
+    const w = st?.itemWords || null;
     if (info.state === 'waiting') {
       li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip('Waiting', 'quiet'));
+      slot.append(window.DASH_APP.chip(w?.waitChip || 'Waiting', 'quiet'));
     } else if (info.state === 'filing') {
       li.classList.add('is-now');
-      slot.append(ringEl(), h('span', null, 'Filing'));
+      slot.append(ringEl(), h('span', null, w?.activeChip || 'Filing'));
       slot.setAttribute('role', 'status');
     } else if (info.state === 'filed') {
       li.classList.add('is-done');
-      slot.append(window.DASH_APP.chip('Filed', 'ok'), linkForRef(info.ref || filedRef, repoUrl));
+      slot.append(window.DASH_APP.chip(w?.doneChip || 'Filed', 'ok'));
+      if (!w?.noRefLink || info.ref || filedRef) slot.append(linkForRef(info.ref || filedRef, repoUrl));
+    } else if (info.state === 'skipped') {
+      li.classList.add('is-wait');
+      slot.append(window.DASH_APP.chip(w?.skipChip || 'Skipped', 'quiet'));
+      if (info.reason) {
+        const why = h('span', 'af-sum');
+        fillText(why, info.reason);
+        slot.append(why);
+      }
     } else if (info.state === 'not-filed') {
       li.classList.add('is-bad');
       const why = h('span', 'af-why');
-      fillText(why, info.reason || 'Not filed.');
+      fillText(why, info.reason || (w ? 'Not done.' : 'Not filed.'));
       why.setAttribute('role', 'alert');
-      slot.append(window.DASH_APP.chip('Not filed', 'bad'), why);
+      slot.append(window.DASH_APP.chip(w?.badChip || 'Not filed', 'bad'), why);
     } else if (info.state === 'not-sent') {
       li.classList.add('is-wait');
-      slot.append(window.DASH_APP.chip('Not sent', 'quiet'));
+      slot.append(window.DASH_APP.chip(w?.notSentChip || 'Not sent', 'quiet'));
     }
     return slot;
   }

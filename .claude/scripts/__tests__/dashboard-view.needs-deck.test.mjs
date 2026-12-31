@@ -1058,3 +1058,91 @@ test('retrying a failed Custom instruction with new text clears the old failure 
   w.ACT_FEEDBACK.onSnapshot();
   assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null);
 });
+
+// Bug it catches (D4): Run N Safe Recommended did not count answered actions, show item outcomes/refusal reasons,
+// retry only failed actions, or prevent a batch and row press from sending the same recommendation twice.
+test('Run Safe Recommended counts answered actions, shows outcomes and reasons, retries only failed, and prevents duplicate sends', async () => {
+  const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
+  cards.length = 0;
+  const add = (issue, action, args) => cards.push({
+    repo: 'sample', since: d.updatedAt, issue, card: `c4-${issue}`, title: `Card ${issue}`,
+    triage: { safe: true, recommended: { action, args } },
+  });
+  add(21, 'comment-retry', [21, 'First']);
+  add(22, 'shut', ['c4-22']);
+  add(23, 'push-now', []);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const deck = $(w, '.needs-deck-canvas');
+  const run = $(w, '#btn-run-safe');
+  const pending = [];
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return new Promise((resolve) => pending.push({ body, resolve }));
+  };
+  run.click();
+  await settle();
+  assert.match(run.textContent, /Running 1 of 3/);
+  // Pressing the in-flight row's button must not send a second POST.
+  const rowBtn = [...deck.querySelectorAll('[data-group="blocked"] .rec-btn')].find((b) => b.textContent.includes('comment-retry'));
+  rowBtn.click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'batch and row press did not double-send the in-flight item');
+  // Item 1 succeeds: count advances to 2 of 3.
+  pending.shift().resolve({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.match(run.textContent, /Running 2 of 3/);
+  // Item 2 refuses with a reason.
+  pending.shift().resolve({ ok: false, status: 409, text: async () => 'card still active' });
+  await settle(); await settle();
+  assert.match(run.textContent, /Running 3 of 3/);
+  // Item 3 succeeds.
+  pending.shift().resolve({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  const bar = $(w, '.needs-deck-canvas .batch-bar');
+  assert.equal(bar.hidden, false, 'batch bar stays visible after partial failure');
+  assert.equal(run.textContent, 'Try the 1 again');
+  assert.equal(bar.querySelector('.af-sum').textContent, '2 done, 1 failed');
+  const items = Array.from(bar.querySelectorAll('.batch-items > li'));
+  assert.equal(items.length, 3);
+  assert.match(items[1].textContent, /Failed.*card still active/);
+  // Retry sends only item 2 (the failed shut).
+  w.posts.length = 0;
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    w.posts.push({ url, body });
+    return { ok: true, status: 200, text: async () => 'ok' };
+  };
+  run.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo: 'sample', action: 'shut', args: ['c4-22'] } }]);
+  assert.equal(bar.hidden, true, 'bar hides once retry completes the failed action');
+  assert.match(w.document.querySelector('#toast-stack').textContent, /1 action done/);
+});
+
+// Bug it catches (E7): a 5xx "ruling NOT logged" reply (taken: true, ok: false) cleared BATCH_KEY in paint()
+// and hid the failure reason, or allowed resending an already-taken action.
+test('Run Safe Recommended keeps taken 5xx ruling NOT logged failure visible and blocks resending it', async () => {
+  const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
+  cards.length = 0;
+  cards.push({
+    repo: 'sample', since: d.updatedAt, issue: 31, card: 'c4-31', title: 'Card 31',
+    triage: { safe: true, recommended: { action: 'shut', args: ['c4-31'] } },
+  });
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  w.fetch = async (url, init) => {
+    w.posts.push({ url, body: JSON.parse(init.body) });
+    return { ok: false, status: 500, text: async () => 'done, but ruling NOT logged' };
+  };
+  const run = $(w, '#btn-run-safe');
+  run.click();
+  await settle(); await settle();
+  const bar = $(w, '.needs-deck-canvas .batch-bar');
+  assert.equal(bar.hidden, false, 'batch bar stays visible for taken failure');
+  assert.equal(run.disabled, true, 'taken action cannot be retried or resent');
+  assert.match(bar.querySelector('.batch-items').textContent, /Failed.*ruling NOT logged/);
+  assert.match(w.ACT_FEEDBACK.stateOf('needs:run-safe').reason, /ruling NOT logged/);
+  run.click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'clicking disabled bar button does not resend taken action');
+});

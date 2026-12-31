@@ -1346,6 +1346,17 @@ Use the boxes to select open lines. **Select all visible** checks every open lin
 shows how many lines you selected, even when you switch to **Show every line**.
 Click **Dismiss n** twice to dismiss just those lines.
 
+While a bulk dismiss runs (**Dismiss n**, **Dismiss all shown (n)**, or **Dismiss all (n)**), the button
+counts each finding as the build machine answers (`Dismissing M of N`). Each row shows its state
+(**Dismissing**, **Dismissed**, or **Not dismissed** with the refusal reason). If any finding fails,
+the button changes to **Try again** or **Try the N again** and sends only the failed findings.
+When you change your checkbox selection after a finished dismiss, the bar returns to its normal label.
+
+**Build this finding (costs a build)** and single **Dismiss (do not build)** show inline progress
+(`Filing` then `Filed`, or `Dismissing` then `Dismissed`), the build machine's answer beside the button,
+and **Try again** on failure. When you scroll away or the row leaves, a toast shows the same status and
+result.
+
 **Dismiss all shown (n)** dismisses the open lines in view for good. **Dismiss all (n)** dismisses
 every line in **Open ≤7d**, including lines beyond the current page.
 Click the button, then click it again. If the lines that the button counts change before the second click,
@@ -1803,8 +1814,13 @@ If a Claude picker recommends an answer that breaks a limit, the Board shows `no
 The green bar counts safe actions across all tabs for the projects in **Show**. Conveyor skips items with a guardrail.
 To review the whole batch, choose **All**. If the button reads **Run 3 Safe Recommended**, one click runs all three
 actions, even if the current tab shows only one.
+While the batch runs, the button counts answered actions (`Running M of N`) and lists each action with its state
+(**Waiting**, **Running**, **Done**, **Failed**, or **Skipped**) and refusal reason.
+If an action fails and the build machine did not take it, the button changes to **Try again** or **Try the N again**
+and sends only the failed actions. An action that the build machine already took (including a `ruling NOT logged`
+error) stays out of retries so the batch and row buttons cannot send it twice. Its failure reason stays visible.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
-The bar disappears when no safe actions remain.
+The bar disappears when no safe actions remain and no failure needs attention.
 
 **Autopilot Log & Rulings drawer**
 
@@ -4141,9 +4157,14 @@ anything else. **Clear** unchecks all rows and hides the bar. An action that doe
 - **Depends on…** skips a card with no GitHub issue, and an issue that is in the list you typed.
 - **Close issue** skips a card with no GitHub issue.
 
-**Start now**, **Hold** and **Queue** act on a card with no GitHub issue by its card id. After the action, the
+**Start now**, **Hold** and **Queue** act on a card with no GitHub issue by its card id. While an action runs on
+multiple rows, the pressed button counts answered items (**Starting M of N**, **Queuing M of N**, **Holding M of N**,
+**Updating M of N**, or **Closing M of N**) and each row shows its state (**Waiting**, the active or done state,
+**Skipped** with its reason, or the failed state with the build machine's reason). After the action ends, the
 line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
-reason from the build machine. When you picked another project before the action ended, the line starts with the tag of
+reason from the build machine. If any row failed, the button changes to **Try again** or **Try the N again** and
+sends only the failed rows. Changing the selection clears a completed button label so you can start the next action
+at once. When you picked another project before the action ended, the line starts with the tag of
 the project the action acted in. The issues that it did leave the selection. The others stay selected. The selection
 stays when the Board updates. An issue that is no longer in Held or Queue leaves it. When GitHub does not list the
 open issues, the selected issues stay selected, and an action skips them and says why. The cards with no GitHub
@@ -5563,7 +5584,11 @@ row leaves the table at once. The next diff scan leaves the warning out while it
 warning has no line, so it has no **Dismiss**. Under the table, **Dismissed Warnings** lists the dismissed warnings, each
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
 table until the next refresh shows the updated record (when more than 20 active warnings remain, a kept warning past
-the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
+the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the button shows
+**Try again** with the refusal reason beside it. A refused **File a fix card** restores your checked rows
+and shows **Try again** with the reason. **Dismiss**, **Keep**, and **File a fix card** show inline progress
+(`Dismissing` then `Dismissed`, `Keeping` then `Kept`, or `Filing` then `Filed`) and show the build machine's
+result beside the button, or in a toast when the button is out of view. Each
 sends the commit and the tag of the scan the page shows, so the build machine refuses it once a scan of another
 commit or tag has run: reload and check the warning again. A dismiss of a warning that is already dismissed is refused too, so it never replaces the
 reason given first. A dismiss or a keep also moves the warning in the last scan's record, so every tab shows it once

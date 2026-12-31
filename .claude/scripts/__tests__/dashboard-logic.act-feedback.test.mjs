@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const win = {};
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: win });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: win });
 const R = win.ACT_FEEDBACK.rules;
 
@@ -74,4 +75,25 @@ test('verbs maps actions and retry flags to action-specific running and done lab
   assert.deepEqual(Array.from(V('stop-card', ['c1'])), ['Stopping', 'Stopped']);
   assert.deepEqual(Array.from(V('undo-auto', ['r1'])), ['Undoing', 'Undone']);
   assert.deepEqual(Array.from(V('unknown-act')), ['Working', 'Done']);
+});
+
+// Bug it catches: custom action labels and skipped items were reported as "filed"/"not filed" or included in retry keys.
+test('summaryText, countsOf and toastTitle honor itemWords and keep skipped items out of retryKeys', () => {
+  const words = { done: 'held', notDone: 'not held', notSent: 'not sent', skipped: 'skipped' };
+  const items = ['1', '2', '3', '4'];
+  const map = new Map([
+    ['1', { state: 'filed' }],
+    ['2', { state: 'skipped', reason: 'already held' }],
+    ['3', { state: 'not-filed', reason: 'refused' }],
+    ['4', { state: 'waiting' }],
+  ]);
+  const c = R.countsOf(items, map, 0);
+  assert.equal(c.filed, 1);
+  assert.equal(c.skipped, 1);
+  assert.equal(c.notFiled, 1);
+  assert.equal(c.done, 2);
+  assert.equal(c.showNum, 3);
+  assert.deepEqual(Array.from(c.retryKeys), ['3']);
+  assert.equal(R.summaryText(c.filed, c.notFiled, c.notSent, c.skipped, words), '1 held, 1 skipped, 1 not held');
+  assert.equal(R.toastTitle({ phase: 'bad', hasRows: true, itemWords: words }, c), '1 held, 1 not held');
 });

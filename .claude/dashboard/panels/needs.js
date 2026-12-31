@@ -194,46 +194,6 @@ function needsWalkRow(ctx, btn, again, g) {
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
 }
-// Keep successful controls out of the next batch while the snapshot still lists their cards.
-function drawBatch(el, ctx, controls) {
-  let bar = el.querySelector('.batch-bar');
-  if (!bar) {
-    bar = ctx.h('div', 'batch-bar');
-    bar.sent = new Set();
-    // Reserve the recommendation before either the row or the batch can send it twice.
-    bar.send = async (key, body) => {
-      bar.sent.add(key);
-      drawBatch(el, ctx, bar.controls);
-      const result = await controlSaid(ctx, body);
-      if (!result.taken) bar.sent.delete(key);
-      if (bar.isConnected) drawBatch(el, ctx, bar.controls);
-      return result;
-    };
-    const run = ctx.h('button', 'btn btn-sm');
-    run.type = 'button';
-    run.id = 'btn-run-safe';
-    const note = ctx.h('span', 'hint');
-    note.setAttribute('role', 'status');
-    bar.append(run, note);
-    el.prepend(bar);
-    run.addEventListener('click', async () => {
-      run.disabled = true;
-      note.replaceChildren();
-      for (const [key, body] of bar.controls) {
-        if (!bar.isConnected) break;
-        if (bar.sent.has(key) || !bar.controls.has(key)) continue;
-        const result = await bar.send(key, body);
-        if (!result.ok) ctx.text.fill(note, result.said);
-      }
-      run.disabled = false;
-    });
-  }
-  bar.controls = controls;
-  for (const key of bar.sent) if (!controls.has(key)) bar.sent.delete(key);
-  bar.firstElementChild.textContent = `Run ${controls.size - bar.sent.size} Safe Recommended`;
-  bar.hidden = controls.size === bar.sent.size;
-  return bar;
-}
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
@@ -333,7 +293,8 @@ const needsPanel = {
     if (onlyForeman) {
       if (!calm) { calm = ctx.state('empty', 'Nothing needs you', 'The Foreman has the blocked cards below.'); calm.classList.add('foreman-only-empty'); el.prepend(calm); }
     } else if (calm) calm.remove();
-    const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls({ ...items, foremanHas: [] }, isGiven));
+    const askPart = window.DASH_APP.use('needs-ask', {});
+    const bar = askPart.drawBatch(el, ctx, window.CT_SHELL.safeControls({ ...items, foremanHas: [] }, isGiven), controlSaid);
     const sendChoice = (ctx, body, row) => {
       if (!row) return controlSaid(ctx, body);
       const [key] = window.CT_SHELL.safeControls({ rows: [row] }, isGiven).keys();
@@ -360,10 +321,9 @@ const needsPanel = {
       const unnamed = !(c.issue > 0) && !(typeof c.name === 'string' && c.name) && typeof c.card === 'string' && c.card;
       return ctx.issueLink(unnamed ? { ...c, name: `card ${c.card}` } : c);
     };
-    const askPart = window.DASH_APP.use('needs-ask', {});
     const decPart = window.DASH_APP.use('needs-decisions', {});
     const yesActions = (c, before = false) => decPart.yesActions(ctx, controlSaid, c, before);
-    const decisionRow = (x) => decPart.decisionRow(ctx, askPart, saidOf, sendChoice, x);
+    const decisionRow = (x) => decPart.decisionRow(ctx, window.DASH_APP.use('needs-ask', {}), saidOf, sendChoice, x);
     const cardRow = (kind) => (c) => {
       if (kind === 'blocked' && onMain(c)) return opsCard(c, 'onMain');
       const li = h('li', 'row'), head = h('div', 'row-main');
