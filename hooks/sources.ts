@@ -201,7 +201,7 @@ export type Drafts = { repo: string; tag: string; versions: string[] }
 export type Push = {
   repo: string; unpushed: number; batch: boolean; unknown?: string
   running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean } | null
-  last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string } | null
+  last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string; stopped: { by: string; why: string } | null } | null
 }
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
@@ -485,7 +485,7 @@ const pushOf =(repo: string, j: any): Push => {
     repo, batch: j.control?.rules?.pushbatch === true, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
     unknown: one(r?.unknown),
     running: r && !r.unknown && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true } : null,
-    last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log) } : null,
+    last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log), stopped: l.stopped ? { by: one(l.stopped.by), why: one(l.stopped.why) } : null } : null,
   }
 }
 // The open landing pull request of Land as pr, the snapshot's health.landingPr ({number, url, merge, cards, carried},
@@ -1875,6 +1875,7 @@ const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (sna
   const ahead = l.ahead ? [`main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote`] : []
   if (!l.started) return wrap([`✗ ${of}${who} started no push${l.why ? `: ${l.why}` : ''}`, ...ahead], C.bad)
   const at = l.sha ? ` ${l.sha.slice(0, 12)}` : ''
+  if (l.stopped) return wrap([`${of}${who} of${at} stopped by ${l.stopped.by}: ${l.stopped.why}`, ...log(l.log), ...ahead], C.you)
   if (!l.ok) return wrap([`✗ ${of}${who} of${at} failed${l.check ? `: ${l.check} failed` : ''}`, ...log(l.log), ...ahead], C.bad)
   return wrap([`✓ ${of}${who} of${at} passed ${since(l.at, s.now)} ago`, ...ahead], ahead.length && !p.batch ? C.you : C.ok)
 })

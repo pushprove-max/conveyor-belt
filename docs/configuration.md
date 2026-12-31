@@ -307,7 +307,7 @@ Some pack settings that this site names:
   the computer awake, the loop warns once and the cards continue.
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
   because the pre-push hook stopped its checks at its time limit, and between two tries of an idle merge that GitHub
-  refused.
+  refused. After `push-stop`, the next push also waits this time, unless main has moved.
 - `tunables.pushSlowMin`: the minutes that one push can run before the Foreman gets a wake about it. The default is
   20 and the minimum is 1. While the same push runs, the wake comes again each time that many minutes pass
   ([Foreman](foreman.md)).

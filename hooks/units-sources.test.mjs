@@ -416,6 +416,14 @@ test('two-project push lines name the session project and the other project for 
     }
   }
 })
+test('a push that push-stop ended shows who stopped it and why, not a failure', () => {
+  // Bug: Pulse dropped the result's stopped field, so a manual stop showed as "✗ Push of ... failed".
+  const s = state({ health: { pushLast: { time: ago(5), by: 'loop', started: true, sha: 'd2a0c5bd0c04', ok: false, check: null, ahead: 1, stopped: { by: 'sam', why: 'a fix is on main' } } } })
+  for (const [view, out] of viewsOf(s)) {
+    assert.match(out, /Push of d2a0c5bd0c04 stopped by sam: a fix is on main/, `${view}:\n${out}`)
+    assert.doesNotMatch(out, /d2a0c5bd0c04 failed/, `${view}:\n${out}`)
+  }
+})
 test('an unreadable push reports the error instead of a running hook or zero landings', async () => {
   const { actionsOf } = await import('./actions.ts')
   const s = state({ control: { mode: 'run' }, health: { pushing: { unknown: 'Cannot read push records' }, unpushed: null } })

@@ -123,7 +123,8 @@ def pushes(q, lines, args):
                 break
         return
     tip, ran, prefix, on, allchecks, disabled = args
-    p = next((r for r in reversed(lines) if r.get("step") == "push"), {})
+    # A push that push-stop ended says nothing of the checks: the result before it stands.
+    p = next((r for r in reversed(lines) if r.get("step") == "push" and r.get("result") != "stopped"), {})
     reason = p.get("reason") or ""
     if p.get("batchChecks"):
         on, disabled = "true", ""

@@ -586,6 +586,16 @@ Tests:
   refusal to `pushnow.log` and the last-push record. If Conveyor cannot write an issue reference in the pull
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
+- `push-stop [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push of a full test run. It ends
+  the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
+  worktrees of the push, and records the push as stopped, with who stopped it and the reason you give. It blames no
+  landed card and makes no fix card. Before it signals a process, it checks the process number and start time.
+  - It refuses with exit 2, gives the reason and stops nothing when no push runs, when the recorded process is gone, when
+    `git push` to GitHub has started (the pre-push hook runs inside `git push`), or while the push writes its result or
+    a fix card.
+  - When main has moved since the stopped push, the loop starts the next push at once. When main has not moved, the next
+    push waits for the time in the pack's `tunables.pushRetry`, counted from the stop. The rules that hold a push still
+    apply. The next push runs the same tests as it would without the stop.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). Manual `pr merge` is never blocked by `push.ci`. It fails with GitHub's reason when GitHub refuses the merge. When no pull
   request is open and the last one is merged, it says `pull request #<n> is already merged (<time>, by <who>)` and

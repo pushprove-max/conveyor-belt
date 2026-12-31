@@ -211,9 +211,9 @@
          idleSec: ([$smp[] | select(.slots == 0 and (.queued | type) == "number")] | if length == 0 then null else map(select(.queued > 0)) | length * $every end),
          idleUnreadSec: ([$smp[] | select(.slots == 0 and (.queued | type) != "number")] | length * $every),
          heldSec: ([$smp[] | select(.state != "running" and (.cap | type) == "number" and .slots < .cap)] | length * $every)} end),
-       pushes: {ok: ([$pu[] | select(.step == "pushed") | .head // .time] | unique | length), failed: ([$pu[] | select(.step == "push")] | length),
+       pushes: {ok: ([$pu[] | select(.step == "pushed") | .head // .time] | unique | length), failed: ([$pu[] | select(.step == "push" and .result != "stopped")] | length),
          sec: ([$pu[] | select(.step == "pushed")] | group_by(.head // .time) | map(.[0].sec | numbers) | spread),
-         failSec: ([$pu[] | select(.step == "push") | .sec | numbers] | spread)},
+         failSec: ([$pu[] | select(.step == "push" and .result != "stopped") | .sec | numbers] | spread)},
        host: (if ($smp | length) == 0 then null else {loadMax: ([$smp[].load | numbers] | max), memUsedMaxKb: ([$smp[].memUsedKb | numbers] | max),
          diskFreeMinKb: ([$smp[].diskFreeKb | numbers] | min)} end)};
     # The figures by running hour (metrics.rates): h24 (the current clock hour and the 23 before it, a bucket an hour)

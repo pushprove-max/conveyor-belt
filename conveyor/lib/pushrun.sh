@@ -432,12 +432,14 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       why+="${fat[$f]:+; ${fat[$f]}})"
       pushupdate search '' done
     done
+    [ $((${#bad[@]} + ${#recovered[@]})) = 0 ] || pushshut pushclosing true
     if [ ${#failures[@]} != 0 ] && ! PUSHRED=1 mainredbatch "$c" "$sha" "${failures[@]}"; then
       why+="; could not record one or more failed files for the main-fix card"
     fi
     [ -n "$SLOT_HOME" ] || slot_free
     if [ ${#recovered[@]} != 0 ]; then
       PUSHFLAKY=$(flakypush "$sha" '' 'run before the push' "${recovered[@]}") || echo "conveyor: could not finish recording flaky files for $sha" >&2
+      [ ${#bad[@]} != 0 ] || pushshut pushclosing false
     fi
   fi
   if [ ${#bad[@]} = 0 ] && [ -n "$batch" ]; then
@@ -607,6 +609,24 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running>
     else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), running: ($r | l), skipped: $skipped, links: ((.files.links // {}) + $links)} end |
     if $resume != "" then .files.resume = $resume else . end' "$PUSHING" > "$t" &&
     mv -f "$t" "$PUSHING" || { echo "conveyor: could not update $PUSHING for $1" >&2; rm -f "$t"; }
+}
+# Runs <command> with the lock that push-stop (commands/push-stop.sh) holds from its read of the push record to the end
+# of its work. The push writes the stage hook and closing under it, so push-stop ends the push before `git push` starts
+# or its result is written, or finds that it may not. `pushshut :` waits for a push-stop under way.
+pushshut() { # <command> [<argument>...]
+  local gate rc
+  { exec {gate}>>"$PUSHED.gate"; } 2>/dev/null && flock "$gate" || { echo "conveyor: the lock $PUSHED.gate could not be taken" >&2; return 1; }
+  "$@"; rc=$?
+  exec {gate}>&-
+  return "$rc"
+}
+# closing in the push record: the push files issues or fix cards, or writes its result, and push-stop does not end it
+# part way. The next stage (pushing()) clears it.
+pushclosing() { # <true | false>
+  local t=$PUSHING.$BASHPID
+  [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
+  jq -c --argjson on "$1" '.closing = $on' "$PUSHING" > "$t" && mv -f "$t" "$PUSHING" \
+    || { echo "conveyor: could not write closing in $PUSHING" >&2; rm -f "$t"; return 1; }
 }
 # The test files a failed pre-push hook names as failing (hookalone()), one a line: each test file of <commit>
 # (testtracked(), lib/issues.sh) that a line of the hook's output names, whole or after a /, on a line that says it
