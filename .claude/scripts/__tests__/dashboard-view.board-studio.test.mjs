@@ -1249,3 +1249,36 @@ test('Queue Studio issuesNow: newer Pause answer keeps unsaved held row in Held 
   w.DASH_APP.control.answered(null, 'sample', { ...CONTROL, mode: 'pause', held: [], startSeen: [99] }, tRelease, false);
   assert.equal(bcard(w, 99).dataset.col, 'queue', 'newer control reply with #99 in startSeen moves #99 to Up Next');
 });
+
+// Bug it catches (#4700): clicking Start now in a phone row could open the Inspector drawer or leave the open
+// Inspector's Start now button out of sync with the row's button across redraws.
+test('Queue Studio: row Start now does not open Inspector drawer and stays in sync with open Inspector', async () => {
+  const narrow = v2({ list: ['board'], query: '?tab=overview&view=board', width: 390 });
+  next(narrow, studioData());
+  const rowBtn = () => bcard(narrow, 20).querySelector('.board-moves [data-act="now"]');
+  assert.ok(rowBtn(), 'row Start now exists at 390px');
+  rowBtn().click();
+  assert.equal(narrow.posts.length, 0, 'first click sends nothing');
+  assert.equal(rowBtn().dataset.armed, '', 'row Start now armed');
+  assert.equal(narrow.document.querySelector('#overlay-bg > .board-inspector-drawer'), null, 'first click does not open drawer');
+  narrow.reply = record({ ...CONTROL, held: [77] }, T0 + 1000);
+  rowBtn().click();
+  await settle(); await settle();
+  assert.equal(narrow.document.querySelector('#overlay-bg > .board-inspector-drawer'), null, 'second click does not open drawer');
+  assert.deepEqual(narrow.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
+
+  const wide = v2({ list: ['board'], query: '?tab=overview&view=board', width: 1280 });
+  next(wide, studioData());
+  const wideRowBtn = () => bcard(wide, 20).querySelector('.board-moves [data-act="now"]');
+  const inspBtn = () => insp(wide).querySelector('[data-act="now"]');
+  assert.ok(wideRowBtn() && inspBtn(), 'both row and Inspector Start now exist for #20');
+  wideRowBtn().click();
+  assert.equal(wide.posts.length, 0, 'arming row Start now sends nothing');
+  assert.equal(wideRowBtn().dataset.armed, '', 'row Start now armed');
+  assert.equal(inspBtn().dataset.armed, '', 'Inspector Start now armed in sync');
+  assert.equal(inspBtn().getAttribute('aria-pressed'), 'true');
+  wide.reply = record({ ...CONTROL, held: [77] }, T0 + 2000);
+  inspBtn().click();
+  await settle(); await settle();
+  assert.deepEqual(wide.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
+});

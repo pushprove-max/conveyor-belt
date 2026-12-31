@@ -161,7 +161,7 @@
       + ' The Board shows its card when it starts.';
   }
   // The card's keys, its drag and phone move buttons act on the card as the last draw gave it (card.item): the Board
-  // keeps a card's node through a refresh (rows(), parts/board-rows.js). Inspector-only controls (Depends on…, Start now,
+  // keeps a card's node through a refresh (rows(), parts/board-rows.js). Inspector-only controls (Depends on…,
   // Edit/Pick for me, Show the change, Remove the label) live in parts/board-inspector.js.
   function moves(card, item, col) {
     const h = S.ctx.h, acts = h('div', 'board-moves');
@@ -173,6 +173,11 @@
     if (ordered) {
       acts.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
         button('Move down', 'btn-quiet', 'down', `Move ${t} down`, () => shift(item, 1)));
+    }
+    if (startable(item)) {
+      const sn = startNow(item);
+      sn.classList.add('btn-primary');
+      acts.append(sn);
     }
     card.append(acts);
     card.tabIndex = 0;
@@ -187,12 +192,23 @@
       if (!fn) return;
       e.preventDefault(); fn();
     });
+    // Non-draggable controls (buttons, inputs) dispatch dragstart with e.target set to the draggable card <li>,
+    // so track the press target on pointerdown/mousedown and clear it on pointer release or dragend.
+    const NO_DRAG = 'a, button, input, select, summary, .sel-box';
+    let noDrag = false;
+    const markPress = (e) => { noDrag = Boolean(e.target && e.target.closest && e.target.closest(NO_DRAG)); };
+    const clearPress = () => { noDrag = false; };
+    card.addEventListener('pointerdown', markPress);
+    card.addEventListener('mousedown', markPress);
+    card.addEventListener('pointerup', clearPress);
+    card.addEventListener('mouseup', clearPress);
     card.setAttribute('draggable', 'true');
     card.addEventListener('dragstart', (e) => {
+      if (noDrag || (e.target && e.target.closest && e.target.closest(NO_DRAG))) { e.preventDefault(); return; }
       S.dragging = { item: card.item || item, col }; card.classList.add('dragging');
       if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(item.issue)); }
     });
-    card.addEventListener('dragend', () => { S.dragging = null; card.classList.remove('dragging'); elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
+    card.addEventListener('dragend', () => { noDrag = false; S.dragging = null; card.classList.remove('dragging'); elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
   }
   // Effective dependsOn list for item: snapshot's open.issues dependsOn with any pending S.depSaid ops applied until
   // retire(read) clears them when a snapshot read at or after X-Answered-At arrives.

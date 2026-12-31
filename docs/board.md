@@ -4287,7 +4287,8 @@ Select a card in **Up Next, Build Order** or **Held Back** to open its **Issue I
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
-The **Issue Inspector** also has **Start now**, at every screen width. Use it to build one issue next.
+The **Issue Inspector** also has **Start now**, at every screen width. On a phone, the row of each card that can start
+in **Up Next, Build Order** and **Held Back** also has **Start now** at the end of its buttons. Use it to build one issue next.
 If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
 **Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
