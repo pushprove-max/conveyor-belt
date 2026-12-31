@@ -210,6 +210,23 @@ halt() { # <pid> <card> lines
     kill -TERM "${targets[@]}" 2>/dev/null; echo "$p $c"
   done
 }
+# A card that halt() ended: its issue goes back to the queue, its work removed. One with a run on GitHub
+# (<worktree>.github, lib/cardchecks.sh) is given back as revive() gives back a card whose process was gone, its work and
+# that run kept, so its next card goes on with the run. Bug: the next card started a second run beside the first one.
+stoppedback() { # <card> <issue>
+  local c=$1 n=$2 wt=$CARDS/$1 id=$2
+  stopped "$c" "$n"
+  if [ -s "$wt.github" ]; then
+    [ "$n" != 0 ] || id=$c
+    gonewt "$c" "$wt" "$(cardstep "$c")" && ( block "$c" "$n" "$wt" "$GONE" ) && locked retry "$id" \
+      && echo "conveyor: stopped card $c, its work and its GitHub check kept; issue #$n is back in the queue" \
+      || echo "conveyor: stopped card $c, but it was not given back to the queue: \`retry $id\` gives it back" >&2
+    rm -f "$CARDS/$c.exit"; return
+  fi
+  clean "$wt"; rm -f "$CARDS/$c.exit"
+  locked moveout '.card == $c' --arg c "$c" && echo "conveyor: stopped card $c; issue #$n is back in the queue" \
+    || echo "conveyor: stopped card $c, but its lines could not be moved out of the card records: retry #$n by hand" >&2
+}
 # <pid>: it and every process under it, each stopped before the processes under it are looked for, so none can start
 # another unseen; KILL then ends them all, and none of them runs a handler that starts one more.
 freeze() { local k; kill -STOP "$1" 2>/dev/null; echo "$1"; for k in $(pgrep -P "$1"); do freeze "$k"; done; }

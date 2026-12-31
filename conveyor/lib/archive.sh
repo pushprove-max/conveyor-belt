@@ -200,6 +200,7 @@ archiverun() {
     esac
   fi
   locked sweepreviewed "$d" || echo "conveyor: the archive run could not remove old reviewed tree refs" >&2
+  cc_sweep_branches || echo "conveyor: the archive run could not delete each old branch of a card's GitHub check" >&2 # lib/cardchecks.sh
   rm -rf "$d"; return 0
 }
 # Under the records' lock. 3 when the records were rewritten since the read: another inode, shorter than the part

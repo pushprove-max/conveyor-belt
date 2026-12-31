@@ -10,6 +10,7 @@
 . "$HERE/lib/relnotes.sh" || exit 1
 . "$HERE/lib/claimflag.sh" || exit 1
 . "$HERE/lib/cardmainred.sh" || exit 1
+. "$HERE/lib/cardchecks.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -144,14 +145,21 @@ cardlanding() {
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
     # that ran no test (the rule Skip the Test step, as cardtest() read it: tskip).
     [ -z "$mk" ] || [ -n "$tskip" ] || t=$(ranproof "$wt" "$mk") || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "test: $t"; return; }
-    # Take back a claim given away during Test. Leave the fit of a passed change to the locked landing.
+    # The change runs on GitHub, when a workflow is chosen for the cards and the change is in the chosen folders (lib/cardchecks.sh).
+    go=end; cardghchecks; sx=$?
+    case $go in '') go=end ;; again) go=end; continue ;; next) return ;; end) return $sx ;; *) return ;; esac
+    # Take back a claim given away during Test or GitHub checks. Leave the fit of a passed change to the locked landing.
     if [ -n "$away" ] || { [ "${HIDDENAT:-}" = 0 ] && [ -z "$HIDDENREC" ] && [ -z "$tskip" ]; }; then
       [ -n "$away" ] && [ "$away" = "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ] || caught=1
       old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); away=''
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue" passed; rc=$?
       [ $rc != 1 ] || return
       [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
-      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || fitpassed "$wt" "$issue" "$n" || continue
+      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || fitpassed "$wt" "$issue" "$n" || {
+        # Off the cap while it was on GitHub: it waits for room before its tests run again.
+        [ ! -s "$wt.github" ] || { rm -f "$wt.nocap"; caphold "$c" "$n" "$wt" test "must run its tests again on the newer main"; }
+        continue
+      }
     fi
     go=end; cardland; sx=$?
     if [ "$go" = again ] && [ "${t:-}" = "$STALE" ]; then
@@ -571,7 +579,7 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
     if [ -s "$CARDS/$c.capheld" ]; then [ ! -e "$CARDS/$c.idle" ] || continue
     elif [ -e "$CARDS/$c.capheld" ]; then held+=("$c"); continue
     elif [ -e "$CARDS/$c.idle" ] && jq -e '(.waits.on | type) == "string" and (.waited | type) == "object"' "$CARDS/$c.live" >/dev/null 2>&1; then lent+=("$c"); continue; fi
-    read -r s 2>/dev/null < "$CARDS/$c.nocap" && [ "$s" = land ] && continue
+    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = land ] || [ "$s" = github ]; } && continue
     n=$((n + 1))
   done <<<"$1"
   [ ${#held[@]} != 0 ] && [ "$n" -lt "$2" ] || return 0
@@ -704,6 +712,7 @@ landfinish() {
     gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
   fi
   [ -z "$notesctl" ] || cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
+  cc_land_cleanup "$wt"
   landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
   go=landed
 }

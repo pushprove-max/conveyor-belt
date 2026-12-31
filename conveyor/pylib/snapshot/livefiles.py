@@ -74,14 +74,13 @@ def testouts(cards):
 
 
 def offcaps(cards):
-    """{<card>: true} of each card in its land step that does not wait."""
+    """{<card>: true} of each card in its land or github step (github stays off-cap even with .idle)."""
     out = {}
     for p in sorted(glob.glob(os.path.join(glob.escape(cards), "*.nocap"))):
         c = os.path.basename(p).rsplit(".", 1)[0]
-        if not os.path.exists(os.path.join(cards, f"{c}.idle")):
-            s = (readtext(p) or "").split("\n", 1)[0]
-            if s == "land":
-                out[c] = True
+        s = (readtext(p) or "").split("\n", 1)[0]
+        if s == "github" or (s == "land" and not os.path.exists(os.path.join(cards, f"{c}.idle"))):
+            out[c] = True
     return out
 
 

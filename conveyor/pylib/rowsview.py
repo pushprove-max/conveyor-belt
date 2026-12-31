@@ -53,8 +53,8 @@ def wholeend(x):
     return g(x, "step") == "whole" and g(x, "result") in ("kept", "none", "failed")
 
 
-STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "fit": 5, "land": 5, "landing": 5}
-START_STEP = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "fit": "fit", "land": "landing"}
+STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "github": 4, "fit": 5, "land": 5, "landing": 5}
+START_STEP = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "github": "github", "fit": "fit", "land": "landing"}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 # A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
 OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ", re.MULTILINE)
@@ -628,6 +628,8 @@ def _at(s, consts):
         return "review"
     if ls == "test":
         return "fix" if g(l, "result") == "fail" else "review" if g(l, "before") == "review" else "landing"
+    if ls == "github":
+        return "fix" if g(l, "result") == "fail" else "landing"
     if ls == "decision":
         log = s.get("log") or []
         if not isinstance(log, list):

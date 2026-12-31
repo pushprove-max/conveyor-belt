@@ -35,7 +35,7 @@ comp_init_lists() {
   COMP_SUITE_MACHINE='check workflow'
   COMP_SUITE_MACHINE_WF='show add'
   COMP_SUITE_MACHINE_KINDS='local ssh devbox actions'
-  COMP_GH_CHECKS='list show setup'
+  COMP_GH_CHECKS='list show setup skip'
   COMP_GH_CHECKS_PURPOSES='card deploy'
   COMP_GH_CHECKS_MODES='new use write'
   COMP_LOGIN='claude codex opencode agy gh'
@@ -132,6 +132,7 @@ _conveyor_complete() {
       elif [ "\$cword" -eq 4 ]; then
         case "\${COMP_WORDS[2]:-}" in
           show | setup) COMPREPLY=( \$(compgen -W "\$gh_checks_modes" -- "\$cur") ) ;;
+          skip) COMPREPLY=( \$(compgen -W "--by" -- "\$cur") ) ;;
         esac
       fi ;;
     login)
@@ -232,6 +233,7 @@ _conveyor() {
       elif (( CURRENT == 5 )); then
         case "\${words[3]-}" in
           show | setup) compadd -a gh_checks_modes ;;
+          skip) compadd -- --by ;;
         esac
       fi ;;
     login)

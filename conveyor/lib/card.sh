@@ -786,6 +786,8 @@ resumeplan() {
       # Its commit trailers, the COVERED-BY lines of its replies (speedproof.sh hollowproof()), their STABILISED lines (speedproof.sh stabilised()) their docs answers and hints, and their `Assumed: ` lines (assumedkeep(), lib/donewhen.sh) come with its patch (a card that
       # lands from it has no session to write them again, its deleted hollow cases are checked again on them, a fix whose reply names no cause keeps them, and the review of the kept patch is shown the guesses it is built on); so do, whatever the patch, the findings its judge found outside its change and the kinds it gave the findings (judged()), which this card files when it lands. So does the record of its proved test files (bugcase.sh bugkeep()): a session of this card that changes one has it proved again before the review (bugreproof()).
       [ "$mode" = stale ] || for t in trailers covered stabilised assumed docskept docsadvice bugproved; do cp "$fromk/$from.$t" "$wt.$t" 2>/dev/null || cp "$CARDS/$from.$t" "$wt.$t" 2>/dev/null; done; for t in outside effects; do cp "$fromk/$from.$t" "$wt.$t" 2>/dev/null || cp "$CARDS/$from.$t" "$wt.$t" 2>/dev/null || :; done
+      # The run of its GitHub check (lib/cardchecks.sh) goes over to this card, or ends when its change is not taken up.
+      cc_adopt "$wt" "$fromk/$from.github" "$CARDS/$from.github"; [ "$mode" != stale ] || cc_drop "$wt.github" || :
     fi
   fi
   # A kept patch lands unreviewed only on the issue its review read (keptway(): the body its card kept when it stopped for the yes, on a landing conflict, or in its Test step). A body changed

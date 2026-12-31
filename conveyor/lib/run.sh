@@ -172,7 +172,7 @@ cardsrun() {
 }
 # How many open cards of the project that are not the loop's own run in a process of their own, alive: a `land-branch`
 # card runs in that command's process (landbranch(), lib/lane.sh). Each counts against the cap (turncount()), as the
-# loop's own card does, but one in its land step and not waiting (offcap()). One counts by its worktree line, or its
+# loop's own card does, but one in its land step and not waiting, or in its GitHub step (offcap()). One counts by its worktree line, or its
 # split check's start line, naming its process (pid and start), as revive() reads them. Bug: the loop left a
 # land-branch card out of the count, and with the cap full started another card beside it. The records are read anew,
 # not as the loop kept them (turncards()): the pick counts again under the records' lock (pick(), lib/pickserver.sh),
@@ -184,7 +184,7 @@ cardsother() { # <the loop's own cards, one a line>
   rows=$(recordask cardsother </dev/null) || return 1
   while IFS=$'\t' read -r c n p t; do
     [ -n "$c" ] && ! grep -qxF -- "$c" <<<"$1" && p_alive "$p" "$t" || continue
-    { read -r s < "$CARDS/$c.nocap" && [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } 2>/dev/null || echo "$c"
+    { read -r s < "$CARDS/$c.nocap" && { [ "$s" = github ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; }; }; } 2>/dev/null || echo "$c"
   done <<<"$rows"
 }
 # Wait for the timer, one of the loop's cards (mine), the
@@ -433,9 +433,7 @@ turnended() {
       wait "$p" 2>/dev/null; while kill -0 "$p" 2>/dev/null; do sleep 0.1; done
       read -r c n <<<"${mine[$p]}"; unset 'mine[$p]' 'took[$p]' 'ranon[$p]' 'kids[$p]'
       slotended "$c"
-      stopped "$c" "$n"; clean "$CARDS/$c"; rm -f "$CARDS/$c.exit"
-      locked moveout '.card == $c' --arg c "$c" && echo "conveyor: stopped card $c; issue #$n is back in the queue" \
-        || echo "conveyor: stopped card $c, but its lines could not be moved out of the card records: retry #$n by hand" >&2
+      stoppedback "$c" "$n"
     done < <(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done | locked halt)
     stdbkeeps
   fi

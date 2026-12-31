@@ -525,7 +525,7 @@ class Grown(Shape):
     answer: AStr = ABSENT
 
 
-Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
+Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "github", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
                "amend", "decision", "warm", "land", "fit", "loopend", "whole", "relnotes", "ask"]
 # Past records still contribute to a card's cost.
@@ -696,7 +696,10 @@ class CardRecord(Shape):
     overlap: Annotated[str, nonempty] = ABSENT  # partial coverage and evidence for the build brief
     overlapAhead: Annotated[str, nonempty] = ABSENT
     issue_key: Annotated[str, nonempty] = key("key", ABSENT)  # the picked line's: tracker issue key (e.g. ENG-42) when provided by the tracker
-    url: str | None = ABSENT  # the picked line's: tracker issue URL (or null when offline/local) when provided by the tracker
+    url: str | None = ABSENT  # the picked line's: tracker issue URL (or null when offline/local) when provided by the tracker; github line's: run URL
+    runId: AStr = ABSENT  # github line's: GitHub Actions run id
+    commit: AStr = ABSENT  # github line's: commit SHA pushed to conveyor/ci/<card>
+    skippedBy: AStr = ABSENT  # github line's: who skipped the card's GitHub checks
     parent: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # the picked line's: a local review follow-up's parent issue (fupickfields(), lib/splithelpers.sh)
     rootIssue: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # the picked line's: a local review follow-up's root issue (splitroot(), lib/splithelpers.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -782,7 +785,7 @@ def card_rules(r):
         step != "bugproof" or (result == "skipped" and g("speed") is None) or (result == "wide" and g("speed") is None and g("wide") is not None)
         or (g("speed") is not None and (result == proof if proof else result in ("ok", "fail"))),
         g("speed") is None or step == "bugproof",
-        step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
+        step != "start" or of in ("build", "review", "fix", "test", "github", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of in ("review", "split", "hollow") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
         step != "warm" or result in ("ok", "failed"),
         "notesMissing" not in r or (step == "landed" and bool(g("notesMissing").strip())),
@@ -805,7 +808,9 @@ def card_rules(r):
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start" or (of in ("test", "land") and g("waitFor") is None),  # HOLDSWAITS, lib/waits.sh
-        all(k not in r or step == "picked" for k in ("lockSec", "serverSec", "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue")),
+        all(k not in r or step == "picked" for k in ("lockSec", "serverSec", "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue")),
+        "url" not in r or step in ("picked", "github"),
+        all(k not in r or step == "github" for k in ("runId", "commit", "skippedBy")),
         "reloadSec" not in r or step == "start", "answerAt" not in r or (step == "start" and of == "build"),
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),

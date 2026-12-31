@@ -310,26 +310,28 @@ ghc_save_state() { # <file> <json>
   mkdir -p "${1%/*}" && printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
 }
 
+# Starts the workflow on <ref>, with those of its inputs conveyor_run, commit and files that its file <yml> has. Used by
+# setup's test run and by the check of a card (cc_dispatch(), lib/cardchecks.sh).
+ghc_dispatch() { # <slug> <wf_path> <yml> <ref> <conveyor_run> <commit>
+  local slug=$1 wf_path=$2 yml=$3 wf_file=${2##*/} info payload out
+  info=$(printf '%s' "$yml" | ghc_yaml inspect "$wf_file" 2>&1) \
+    && payload=$(jq -c --arg ref "$4" --arg id "$5" --arg sha "$6" '
+      {conveyor_run: $id, commit: $sha, files: ""} as $all | (.inputs // []) as $has
+      | {ref: $ref, inputs: ($all | with_entries(select(.key | IN($has[]))))}' <<<"$info" 2>&1) \
+    || { echo "conveyor: github-checks: could not inspect $wf_path: $(sa_err_line "${payload:-$info}")" >&2; return 1; }
+  out=$(printf '%s' "$payload" | gh_write api "repos/$slug/actions/workflows/$wf_file/dispatches" -X POST --input - 2>&1) \
+    || { echo "conveyor: github-checks: could not start $wf_file: $(sa_err_line "$out")" >&2; return 1; }
+}
+
 ghc_dispatch_test_run() { # <slug> <base> <wf_path> <yml> -> echoes run_id
-  local slug=$1 base=$2 wf_path=$3 yml=$4 base_enc base_ref base_sha wf_file run_id info inputs payload out
+  local slug=$1 base=$2 wf_path=$3 yml=$4 base_enc base_ref base_sha run_id
   base_enc=$(sa_uri "$base") || return 1
   base_ref=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${base_enc}" 2>&1) \
     || { echo "conveyor: github-checks setup: could not read $base head: $(sa_err_line "$base_ref")" >&2; return 1; }
   base_sha=$(jq -er '.object.sha | strings | select(length > 0)' <<<"$base_ref" 2>/dev/null) \
     || { echo "conveyor: github-checks setup: could not parse $base commit SHA" >&2; return 1; }
-  info=$(printf '%s' "$yml" | ghc_yaml inspect "${wf_path##*/}" 2>&1) \
-    || { echo "conveyor: github-checks setup: could not inspect $wf_path: $(sa_err_line "$info")" >&2; return 1; }
-  wf_file=${wf_path##*/}
   run_id="ghc-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-  inputs=$(jq -cn --arg id "$run_id" --arg sha "$base_sha" --argjson decl "$(jq -c '.inputs // []' <<<"$info")" '
-    reduce $decl[] as $k ({};
-      if $k == "conveyor_run" then .[$k] = $id
-      elif $k == "commit" then .[$k] = $sha
-      elif $k == "files" then .[$k] = ""
-      else . end)')
-  payload=$(jq -cn --arg ref "$base" --argjson inp "$inputs" '{ref: $ref, inputs: $inp}')
-  out=$(printf '%s' "$payload" | gh_write api "repos/$slug/actions/workflows/$wf_file/dispatches" -X POST --input - 2>&1) \
-    || { echo "conveyor: github-checks setup: could not start test run for $wf_file: $(sa_err_line "$out")" >&2; return 1; }
+  ghc_dispatch "$slug" "$wf_path" "$yml" "$base" "$run_id" "$base_sha" || return 1
   printf '%s\n' "$run_id"
 }
 

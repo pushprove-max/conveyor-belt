@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh github-checks list [--json] | show card new [--os linux,windows,macos] | show <card|deploy> use <file> | show deploy write | setup <card|deploy> ...`
+# `conveyor.sh github-checks list [--json] | show card new [--os linux,windows,macos] | show <card|deploy> use <file> | show deploy write | setup <card|deploy> ... | skip <card> [--by <who>]`
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -9,7 +9,7 @@
 . "$HERE/lib/githubchecks.sh" || exit 1
 
 ghc_usage() {
-  echo "usage: conveyor.sh github-checks list [--json] | show card new [--os linux,windows,macos] | show <card|deploy> use <file> | show deploy write | setup card new [--os linux,windows,macos] | setup <card|deploy> use <file> | setup deploy write" >&2
+  echo "usage: conveyor.sh github-checks list [--json] | show card new [--os linux,windows,macos] | show <card|deploy> use <file> | show deploy write | setup card new [--os linux,windows,macos] | setup <card|deploy> use <file> | setup deploy write | skip <card> [--by <who>]" >&2
 }
 
 shift
@@ -74,6 +74,18 @@ case ${1:-} in
         ;;
       *) ghc_usage; exit 2 ;;
     esac
+    ;;
+  skip)
+    shift
+    [ $# = 1 ] || { [ $# = 3 ] && [ "${2:-}" = --by ] && [ -n "${3:-}" ]; } || { ghc_usage; exit 2; }
+    . "$HERE/lib/cardchecks.sh" || exit 1
+    . "$HERE/lib/lane.sh" || exit 1
+    if ! owneronly github-checks 2>/dev/null; then
+      echo "conveyor: github-checks skip is refused from a card session or Foreman; nothing changed" >&2
+      exit 2
+    fi
+    names || exit 1
+    cc_skip_cmd "$1" "${3:-}"
     ;;
   *)
     ghc_usage

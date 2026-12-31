@@ -3064,6 +3064,35 @@ Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-che
 `conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
 workflow files without manual YAML edits, and run resumable setup.
 
+When `cardChecksWorkflow` is set, Conveyor runs that workflow for each card after Review and Test, before the card
+lands. A card whose change has no file in `cardChecksPaths` lands with no run. The step of the card's records is
+`github`. Conveyor pushes the change to the branch `conveyor/ci/<card>`, and in a public repository the privacy check
+first reads the change and each commit of `main` that is not on GitHub yet. It then starts the workflow on that branch,
+with the card's id as `conveyor_run`, and reads the run every 20 seconds. The workflow file is the one in the card's
+change. The remote must push to the repository that it fetches from: with another push URL, the card is blocked and
+nothing is pushed.
+
+While a card waits on GitHub, it takes no place under **Cards at once** and holds none of its files, so other cards
+build and land. `cardChecksWait` sets how many cards run on GitHub at once. The other cards wait for their turn.
+
+- The run passes: the card lands. When `main` moved and the change still fits, no second run starts. When a session
+  changes the code, the new change runs on GitHub again.
+- The run fails: one session gets the failed job, its failed step and the end of the log (6,000 characters at most) and
+  fixes the change. The new change runs on GitHub again. These sessions count with those for failed tests. With
+  `cardChecksRepair` off, the card is blocked with the link of the run.
+- The run is cancelled or does not start, or GitHub gives no answer 6 times in a row: Conveyor starts the run again
+  once. If that fails too, the card is blocked with the reason and the link.
+- The run goes past `testTimeout` in `.conveyor/project.json`: Conveyor cancels it and blocks the card. A run that
+  ended after that time does not count.
+- The loop stops or starts again during the wait, also after `conveyor.sh control stop`: the issue's next card takes up
+  the change and goes on with the same run. The run keeps its place under `cardChecksWait`.
+
+To land a card without its check, run `conveyor.sh github-checks skip <card>`. The card's records name who did it.
+
+Conveyor deletes the branch when the card lands, is blocked or is shut. A card that stopped with the loop keeps its
+branch for the card that takes its work up. Each hour, Conveyor deletes the `conveyor/ci/` branches that no open card
+uses. It touches no other branch.
+
 Manual `conveyor.sh pr merge` (and the Board's **Merge** button) is never blocked by `push.ci`.
 
 Example workflow for a project using `push.ci: ["Gate"]`:
