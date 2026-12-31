@@ -85,6 +85,7 @@
     healsView();
     if (cur.dest === 'plan') syncPlan(true);
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
+    if (DA.rulesAutomations && typeof DA.rulesAutomations.redraw === 'function') DA.rulesAutomations.redraw();
     // Panels of the active tab deferred while hidden under data-ct-off draw immediately once shown again (unless collapsed).
     if (tab === app.tab) {
       ids.forEach((id) => {
@@ -453,8 +454,8 @@
   // here (?repo=) apart from Show's filter, which Filter whole Board sets to it.
   function steerFacts(at = cur) {
     const d = destOf(at.dest), repos = app.repoNames();
-    // Setup edits the Rules project without displaying the Rules panel.
-    const view = at.dest === 'rules' && at.sub === 'setup' ? 'rules' : at.sub;
+    // Setup and Schedules edit or view the Rules project without displaying the Rules panel.
+    const view = at.dest === 'rules' && (at.sub === 'setup' || at.sub === 'automations') ? 'rules' : at.sub;
     const ones = shownPanels(at.dest, view, idsOn(d[2])).filter((id) => app.modules.has(id) && app.holdsOne(app.modules.get(id)));
     if (app.projectOnly() || repos.length < 2 || !ones.length) return null;
     const held = app.partData(app.partOf(ones[0]));
@@ -772,6 +773,7 @@
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
     }
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
+    if (DA.rulesAutomations && typeof DA.rulesAutomations.redraw === 'function') DA.rulesAutomations.redraw();
   } });
   DA.update = upd;
   DA.redrawSub = drawSub;
@@ -779,6 +781,7 @@
     const reset = DA.projectWizard && typeof DA.projectWizard.resetIfJob === 'function' ? DA.projectWizard.resetIfJob() : false;
     go('rules', 'add-project', true, false, null, reset ? { job: null } : null);
   };
+  DA.openPlanBrief = () => go('plan', 'brief');
   const term = CT_TERM.create({
     app: () => app,
     CT,

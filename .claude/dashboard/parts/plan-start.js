@@ -433,5 +433,31 @@
       label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
     confirm();
   }
-  window.PLAN_START = { el, armStart, startProblem, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation };
+  // Prefill the New idea brief composer for repo without filing an issue or starting a plan run.
+  function prefillBrief(repo, text) {
+    const dr = window.PLAN_STATE.draftOf(repo);
+    const max = CT().PLAN_MESSAGE_MAX || 40000;
+    const raw = typeof text === 'string' ? text : '';
+    const clipped = raw.length > max;
+    const value = clipped ? raw.slice(0, max) : raw;
+    Object.assign(dr, {
+      screen: 'list',
+      open: null,
+      wait: null,
+      waitBrief: '',
+      source: 'prompt',
+      record: '',
+      brief: value,
+      idea: value,
+      briefTouched: false,
+      startError: '',
+      startRepo: repo,
+      composing: true,
+      armed: null,
+      note: clipped ? { word: 'trimmed', tone: 'warn', text: `Findings were trimmed to ${max.toLocaleString('en-US')} characters to fit the plan brief limit.` } : null,
+      prefillSeq: (dr.prefillSeq || 0) + 1,
+    });
+    return { clipped, length: value.length };
+  }
+  window.PLAN_START = { el, armStart, startProblem, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation, prefillBrief };
 })();

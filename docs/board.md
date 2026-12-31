@@ -1267,8 +1267,9 @@ controls to read about the steps, the count and the pause buttons.
   example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
   inspector shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
   step**.
-- **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
-  at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
+- **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**, **Model prices** and
+  **Schedules**, one at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects),
+  [Rules presets](#rules-presets), [Schedules & Automations](#schedules--automations)).
   **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
   The model chip takes the color of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
@@ -1706,8 +1707,8 @@ Board shortcuts. A badge on a destination counts what to look at there:
 
 The ribbon under the tiles holds the views of the destination, each with its count where it has one. **Push &
 Checks** counts the commits that landed and are not pushed. **Lanes** counts the lanes set up, of the project that
-**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has six views: **All
-projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model Prices**. Its **Lanes** view
+**Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has seven views: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**,
+**Model Prices** and **Schedules**. Its **Lanes** view
 says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
 panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
@@ -3238,8 +3239,8 @@ and closes the form. Check the issue list before you file it again.
 Until you set up the project, the Rules tab opens on **Setup Wizard**
 ([Set up a new repository](#set-up-a-new-repository)).
 
-The tabs at the top open **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**
-and **Model Prices**. Admins can open **+ Add project** to start the project wizard.
+The tabs at the top open **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**,
+**Model Prices** and **Schedules**. Admins can open **+ Add project** to start the project wizard.
 The tabs show the daily dollar limit, the rules that differ from the preset, the cards at once, the presets,
 the rules to review and the models with no price. The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
@@ -4031,6 +4032,30 @@ no row in the editor. A line names them, and a save keeps them as they are.
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets. When you have no saved presets yet, a line above
 the list says "No saved presets yet."
+
+### Schedules & Automations
+
+Open **Schedules** in the **Rules** tab (`?tab=rules&view=automations`) to manage gate-checked scheduled automations
+for the active project. Each schedule runs a shell **Gate command** in a detached worktree of `HEAD` before any model
+call. Exit `0` runs the read-only investigation and passes the gate output as evidence. Exit `1` skips the run at `$0`. Any
+other exit code marks the run as **Gate failed · $0**.
+
+The list on the left shows each schedule's name, cadence, CLI and model, output action (**Findings → Plan** or **File
+1 held issue**), and last status chip (**Findings**, **Skipped · $0.00**, or **Gate failed · $0.00**). On narrow
+screens (`700px` and below), the list and detail pane stack in one column.
+
+Select a schedule to inspect its settings and run history:
+
+- Admins can click **New schedule** to create one, edit cadence (`daily` or `weekly`), time, timezone, CLI, model,
+  effort, daily budget, gate preset or custom **Gate command**, prompt, and **Output action** (**Findings report
+  (Open in Plan)** or **File 1 held issue**), then click **Save**.
+- Admins can click **Run now** to run the gate and schedule immediately, **Pause** or **Resume** to toggle scheduled
+  runs, and **Delete** twice to confirm deletion of the schedule and its history.
+- Run history shows each run's status chip, cost, duration, trigger, short commit SHA, and findings summary or error.
+  Completed findings runs show **Open findings in Plan**, which opens the Plan tab with the report prefilled in the
+  brief composer and files no issue.
+- Non-admin viewers see read-only schedules, gate commands, and run findings. The Board hides **New schedule**,
+  **Save**, **Run now**, **Pause**, **Resume**, and **Delete**.
 
 ## Queued cards with no GitHub issue
 

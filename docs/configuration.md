@@ -3214,6 +3214,29 @@ For an Antigravity, Claude or OpenCode review, Conveyor also checks `AGENTS.md` 
 is a symbolic link to a file outside the worktree, cannot be read, or changes while Conveyor reads it, Conveyor stops
 the review before it starts.
 
+## Schedules & Automations
+
+Conveyor stores scheduled automations per project under the project's state folder (`automations/<id>/definition.json`, `state.json`, and `runs/`). Manage them from the **Rules** tab (**Schedules** view, `?tab=rules&view=automations`) or with `conveyor.sh automation` ([Commands](commands.md#scheduled-automations)).
+
+Each schedule accepts these fields:
+
+- `id`: lowercase identifier using letters, digits, `-`, or `_` (1 to 64 characters).
+- `name`: display name for the schedule.
+- `cadence`: `daily` or `weekly`.
+- `day`: weekday (`mon` to `sun` or `1` to `7`) when `cadence` is `weekly`. Omit it for `daily`.
+- `time`: run time in 24-hour `HH:MM` format.
+- `timezone`: IANA timezone name. Defaults to `UTC`.
+- `cli`: `claude`, `codex`, `opencode`, or `antigravity`.
+- `model` and `effort`: optional overrides for the selected CLI.
+- `gateCmd`: shell command run in a detached worktree of `HEAD` before any model call. Exit `0` runs the read-only investigation and passes stdout as evidence. Exit `1` skips the run at `$0`. Any other exit code marks the run as `gate-failed` at `$0`.
+- `gateTimeoutSec`: positive integer timeout in seconds for the gate command.
+- `budgetUsd`: optional daily dollar limit for the automation. Set a number of `0` or greater.
+- `action`: `plan` (saves a findings report and offers **Open findings in Plan**) or `held-issue` (files one held issue when findings exist).
+- `prompt`: instructions sent to the investigation run when the gate exits `0`.
+- `enabled`: boolean controlling scheduled runs.
+
+Admins manage schedules through `/api/automations`, `/api/automations/<id>/run`, `/api/automations/<id>/toggle`, and `DELETE /api/automations/<id>`. Any signed-in viewer can read definitions and run history. `GET /api/automations/<id>/runs` includes each run's status badge, cost, gate outcome, and bounded Markdown report contents when the report exists inside the automation's `runs/` folder. Symlinks and paths outside `runs/` are refused, and missing or unreadable reports return an explicit `findingsError`.
+
 ## Privacy
 
 Conveyor's state stays on your machine. The card records, the declined list, the decisions and the Board's users are

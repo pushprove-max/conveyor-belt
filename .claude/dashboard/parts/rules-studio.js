@@ -17,7 +17,8 @@
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
   // Lanes shows the Rules panel with its Belt concurrency card alone (lanesIndex, parts/rules-lanes.js).
   const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['lanes', 'Lanes', 'rules', 'cards at once, each a lane'], ['presets', 'Presets', 'rules-presets', 'presets'],
-    ['setup', 'Setup Wizard', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine-all', 'projects']];
+    ['setup', 'Setup Wizard', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'],
+    ['automations', 'Schedules', null, 'scheduled automations'], ['projects', 'Projects', 'machine-all', 'projects']];
   const KEYS = VIEWS.map(([k]) => k);
   let sh;  // the Rules part's shared parts (panels/rules.js)
   // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= or ?group= at
@@ -27,6 +28,7 @@
   const N = { nav: null, undo: null, d: null, ctx: null, rule: ['rule', 'group'].some((k) => new URLSearchParams(window.location.search).has(k)), shown: null, setupFor: null, busy: false, undoRepo: null };
   const onTab = () => window.DASH_APP.tab === 'rules' && !!N.d && !!sh.S.d && !N.ctx.picking();
   const isWizard = () => window.DASH_APP.tab === 'rules' && !!N.ctx && N.ctx.param('view') === 'add-project';
+  const isAutomations = () => window.DASH_APP.tab === 'rules' && !!N.ctx && N.ctx.param('view') === 'automations';
   const record = () => (sh.S.d && sh.S.d.repo !== null ? sh.ctl() : null);
   function viewNow() {
     const v = N.ctx.param('view');
@@ -44,6 +46,7 @@
     if (k === 'presets') return sh.PANELS.find((x) => x[0] === 'rules-presets')[4](S.d);
     if (k === 'setup') return c ? sh.onbTodo(c).length : null;
     if (k === 'prices') return S.d.prices && typeof S.d.prices === 'object' ? sh.priceFacts(S.d.prices).unpriced.length : null;
+    if (k === 'automations') return window.DASH_APP.rulesAutomations?.count?.(S.d.repo) ?? null;
     return document.querySelector('.allp-matrix tbody')?.rows.length ?? null;
   }
   // View v shown: kept in the address (a reload or a link keeps it).
@@ -142,7 +145,7 @@
     side.append(find, preset);
     if (p) side.append(N.ctx.chip(p.drift ? `${p.drift} modified from preset` : 'Matches preset', p.drift ? 'warn' : 'quiet'));
     const out = [views, side, tiles()];
-    if (v === 'add-project') return out;
+    if (v === 'add-project' || v === 'automations') return out;
     // Setup Wizard with no setup to show (its line and its box hidden) for a project set up (its record confirms
     // a rule: onbSetUp): the Setup complete card, whose Back to Rules shows the Rules view. It sends nothing. A record
     // that confirms none (an older engine's, with no onboarded key, which cannot save one) gets a line, not the card.
@@ -204,7 +207,7 @@
     // Projects), or one collapsed (data-collapsed, set at the click: its body hides once it has folded), from the bar, whose own line under it says the answer (BAR). Bug: it
     // went from the Rules panel, so in Presets the host's refusal was said in a hidden panel.
     line.addEventListener('click', () => {
-      const p = isWizard() ? null : VIEWS.find(([k]) => k === viewNow())[2], at = sh.S.at.get(p);
+      const p = isWizard() || isAutomations() ? null : VIEWS.find(([k]) => k === viewNow())[2], at = sh.S.at.get(p);
       sh.S.from = at && !at.el.closest('[hidden], [data-collapsed="true"]') ? p : sh.BAR;
       N.undoRepo = sh.S.d.repo;
     }, true);
@@ -212,13 +215,13 @@
     if (!note.isConnected) N.undo.append(note);
     if (at) sh.placed(N.undo, () => [line], sh.lock, at.ctx); else { sh.lock(line); N.undo.replaceChildren(line, note); }
   }
-  function paintWizard(grid, ctx) {
+  function paintOverlayView(grid, ctx, viewName) {
     if (sh.OB && sh.OB.box) { sh.OB.open = false; ctx.setHidden(sh.OB.box, true); }
     if (sh.OB && sh.OB.line) ctx.setHidden(sh.OB.line, true);
-    ctx.setAttr(grid, 'data-rules-view', 'add-project');
+    ctx.setAttr(grid, 'data-rules-view', viewName);
     grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', 'true'));
     N.setupFor = null;
-    N.shown = 'add-project';
+    N.shown = viewName;
   }
   function paintNow(grid, ctx) {
     const on = onTab(), at = Array.from(sh.S.at.values()).find((p) => p.ctx && typeof p.ctx.list === 'function');
@@ -227,17 +230,18 @@
       N.content = ctx.h('div', 'rules-subnav-content');
       N.nav.append(N.content);
       N.nav.id = 'rules-subnav'; N.nav.setAttribute('aria-label', 'Rules views'); N.nav.hidden = true;
-      // On a direct Add project link the wizard can mount before the setup line.
-      document.querySelector('#project-wizard, #onboard-line, #grid').before(N.nav);
+      // On a direct Add project or Schedules link the overlay can mount before the setup line.
+      document.querySelector('#rules-automations, #project-wizard, #onboard-line, #grid').before(N.nav);
     }
     if (N.nav) ctx.setHidden(N.nav, !on);
     undoBar(ctx, on, at);
-    if (isWizard()) {
+    if (isWizard() || isAutomations()) {
+      const viewName = isWizard() ? 'add-project' : 'automations';
       if (on) {
-        if (at) sh.placed(N.content, () => parts('add-project'), () => {}, at.ctx);
-        else N.content.replaceChildren(...parts('add-project'));
+        if (at) sh.placed(N.content, () => parts(viewName), () => {}, at.ctx);
+        else N.content.replaceChildren(...parts(viewName));
       }
-      paintWizard(grid, ctx);
+      paintOverlayView(grid, ctx, viewName);
       return;
     }
     // Once: a ?rule= or ?group= left in the address must not hold every later pick. Rules shows, and opens when it is collapsed,

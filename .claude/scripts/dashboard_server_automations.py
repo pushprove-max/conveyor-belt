@@ -157,6 +157,103 @@ fi
 '''
 
 
+# Inner bash 5.1+ script for GET /api/automations/<id>/runs: appends safe, bounded report markdown and summary
+# from $st/automations/<id>/runs/*.md without modifying core engine scripts.
+_RUNS_INNER_SCRIPT = r'''
+set -euo pipefail
+engine=$1
+record=$2
+id=$3
+st=$(CONVEYOR_MAIN=$record bash "$engine/conveyor/conveyor.sh" state-dir)
+[ -n "$st" ] || { echo "conveyor: state folder could not be named" >&2; exit 1; }
+raw=$(CONVEYOR_MAIN=$record bash "$engine/conveyor/conveyor.sh" automation history "$id" --json) || exit $?
+python3 -S -c '
+import json, os, re, sys
+
+raw = sys.stdin.read()
+st, auto_id = sys.argv[1], sys.argv[2]
+runs = json.loads(raw)
+if not isinstance(runs, list):
+    sys.stdout.write(raw)
+    sys.exit(0)
+runs_dir = os.path.realpath(os.path.join(st, "automations", auto_id, "runs"))
+cap = 65536
+
+def extract_findings(text):
+    m = re.search(r"(?m)^##[ \t]+Findings[ \t]*$", text)
+    if not m:
+        return text.strip()
+    rest = text[m.end():]
+    fence_char = ""
+    fence_len = 0
+    pos = 0
+    cut = None
+    for line in rest.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        fm = re.match(r"^[ ]{0,3}(`{3,}|~{3,})", stripped)
+        if fm:
+            marker = fm.group(1)
+            if not fence_char:
+                fence_char, fence_len = marker[0], len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and stripped[fm.end():].strip() == "":
+                fence_char, fence_len = "", 0
+        elif not fence_char and re.fullmatch(r"##[ \t]+Gate evidence[ \t]*", stripped):
+            cut = pos
+        pos += len(line)
+    return (rest[:cut] if cut is not None else rest).strip()
+
+def summarize(text):
+    for line in text.splitlines():
+        s = re.sub(r"^[#>*`\-\s]+", "", line).strip()
+        if s:
+            return s[:177] + "..." if len(s) > 180 else s
+    return ""
+
+for idx, rec in enumerate(runs):
+    if idx >= 50 or not isinstance(rec, dict):
+        continue
+    rp = rec.get("reportPath")
+    status = rec.get("status")
+    want_findings = status == "findings" or rec.get("planReady") is True
+    if not isinstance(rp, str) or not rp:
+        if want_findings:
+            rec["findingsError"] = "Report path is missing."
+        continue
+    if os.path.islink(rp):
+        rec["findingsError"] = "Refused symlink report file."
+        continue
+    real_rp = os.path.realpath(rp)
+    try:
+        inside = os.path.commonpath([runs_dir, real_rp]) == runs_dir
+    except ValueError:
+        inside = False
+    if not inside or not real_rp.endswith(".md"):
+        rec["findingsError"] = "Refused report path outside automation runs folder."
+        continue
+    if not os.path.isfile(real_rp):
+        if want_findings:
+            rec["findingsError"] = "Report file is missing."
+        continue
+    try:
+        with open(real_rp, "rb") as fh:
+            data = fh.read(cap + 1)
+    except OSError as exc:
+        rec["findingsError"] = f"Report could not be read: {exc.strerror or exc}"
+        continue
+    truncated = len(data) > cap
+    text = data[:cap].decode("utf-8", errors="replace")
+    findings = extract_findings(text)
+    rec["reportMarkdown"] = text
+    rec["findingsMarkdown"] = findings
+    rec["findingsSummary"] = summarize(findings)
+    if truncated:
+        rec["reportTruncated"] = True
+
+sys.stdout.write(json.dumps(runs, ensure_ascii=False, separators=(",", ":")) + "\n")
+' "$st" "$id" <<<"$raw"
+'''
+
+
 def status_badge(status):
     """Return UI badge metadata ({label, tone}) for a known automation run status, else None."""
     badge = STATUS_BADGES.get(status) if isinstance(status, str) else None
@@ -362,12 +459,80 @@ def _conv_cmd(engine, record, subargs):
     )
 
 
+# Inner bash 5.1+ script for GET /api/automations: enriches each item's state with lastUsd, lastSpendKnown,
+# and gateExit from its last run record under $st/automations/<id>/runs/<lastRunId>.json.
+_LIST_INNER_SCRIPT = r'''
+set -euo pipefail
+engine=$1
+record=$2
+st=$(CONVEYOR_MAIN=$record bash "$engine/conveyor/conveyor.sh" state-dir)
+[ -n "$st" ] || { echo "conveyor: state folder could not be named" >&2; exit 1; }
+raw=$(CONVEYOR_MAIN=$record bash "$engine/conveyor/conveyor.sh" automation list --json) || exit $?
+python3 -S -c '
+import json, os, re, sys
+
+raw = sys.stdin.read()
+st = sys.argv[1]
+items = json.loads(raw)
+if not isinstance(items, list):
+    sys.stdout.write(raw)
+    sys.exit(0)
+id_re = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+rid_re = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+for item in items:
+    if not isinstance(item, dict):
+        continue
+    auto_id = item.get("id")
+    state = item.get("state")
+    if not isinstance(auto_id, str) or not id_re.fullmatch(auto_id) or not isinstance(state, dict):
+        continue
+    rid = state.get("lastRunId")
+    if not isinstance(rid, str) or not rid_re.fullmatch(rid):
+        continue
+    runs_dir = os.path.realpath(os.path.join(st, "automations", auto_id, "runs"))
+    run_path = os.path.join(runs_dir, rid + ".json")
+    if os.path.islink(run_path):
+        continue
+    real_path = os.path.realpath(run_path)
+    try:
+        inside = os.path.commonpath([runs_dir, real_path]) == runs_dir
+    except ValueError:
+        inside = False
+    if not inside or not os.path.isfile(real_path):
+        continue
+    try:
+        with open(real_path, "r", encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(rec, dict):
+        continue
+    if isinstance(rec.get("usd"), (int, float)) and not isinstance(rec.get("usd"), bool):
+        state["lastUsd"] = rec["usd"]
+    if isinstance(rec.get("spendKnown"), bool):
+        state["lastSpendKnown"] = rec["spendKnown"]
+    if isinstance(rec.get("gateExit"), int) and not isinstance(rec.get("gateExit"), bool):
+        state["gateExit"] = rec["gateExit"]
+
+sys.stdout.write(json.dumps(items, ensure_ascii=False, separators=(",", ":")) + "\n")
+' "$st" <<<"$raw"
+'''
+
+
 def list_script(engine, record):
-    return _conv_cmd(engine, record, ['automation', 'list', '--json'])
+    q = shlex.quote
+    return (
+        f'{_base.portable_path(engine)}{_base.OWNER_ENV}'
+        f'CONVEYOR_MAIN={q(record)} bash -c {q(_LIST_INNER_SCRIPT)} _ {q(engine)} {q(record)}'
+    )
 
 
 def runs_script(engine, record, auto_id):
-    return _conv_cmd(engine, record, ['automation', 'history', auto_id, '--json'])
+    q = shlex.quote
+    return (
+        f'{_base.portable_path(engine)}{_base.OWNER_ENV}'
+        f'bash -c {q(_RUNS_INNER_SCRIPT)} _ {q(engine)} {q(record)} {q(auto_id)}'
+    )
 
 
 def run_script_cmd(engine, record, auto_id):

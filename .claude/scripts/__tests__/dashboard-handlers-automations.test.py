@@ -65,7 +65,22 @@ def _write_findings_run(state_dir, auto_id, run_id='r20261230T120000Z-1-1'):
     runs_dir = Path(state_dir, 'automations', auto_id, 'runs')
     runs_dir.mkdir(parents=True, exist_ok=True)
     md = runs_dir / f'{run_id}.md'
-    md.write_text('# Drift audit\n\n## Findings\n\n- Found drift.\n', encoding='utf-8')
+    md.write_text(
+        '# Drift audit\n\n'
+        '## Findings\n\n'
+        'Intro line.\n\n'
+        '## Checkout timeout\n\n'
+        '- Found drift.\n\n'
+        '```markdown\n'
+        '## Gate evidence\n'
+        'quoted example inside findings\n'
+        '```\n\n'
+        '## Gate evidence\n\n'
+        '```text\n'
+        'raw gate output\n'
+        '```\n',
+        encoding='utf-8',
+    )
     rec = {
         'id': run_id,
         'automationId': auto_id,
@@ -295,13 +310,56 @@ class AutomationsApiTest(unittest.TestCase):
         self.assertEqual(by_status['findings'], {'label': 'Findings', 'tone': 'warn'})
         self.assertEqual(by_status['skipped'], {'label': 'Skipped', 'tone': 'muted'})
         self.assertEqual(by_status['gate-failed'], {'label': 'Gate failed', 'tone': 'error'})
+        findings_entry = next(entry for entry in hist['runs'] if entry['status'] == 'findings')
+        # Bug it catches: extract_findings() truncating at the first ## heading or fenced ## Gate evidence inside findings.
+        self.assertIn('Intro line.', findings_entry['findingsMarkdown'])
+        self.assertIn('## Checkout timeout', findings_entry['findingsMarkdown'])
+        self.assertIn('- Found drift.', findings_entry['findingsMarkdown'])
+        self.assertIn('quoted example inside findings', findings_entry['findingsMarkdown'])
+        self.assertNotIn('raw gate output', findings_entry['findingsMarkdown'])
+        self.assertEqual(findings_entry['findingsSummary'], 'Intro line.')
+        self.assertIn('# Drift audit', findings_entry['reportMarkdown'])
 
-        # List view also enriches state.badge with lastStatus.
+        # Missing report file and symlink outside runs/ must report findingsError explicitly.
+        runs_dir = Path(_state_dir_for(self.repo1), 'automations', 'gate-check', 'runs')
+        outside_md = Path(h.M, 'secret-outside.md')
+        outside_md.write_text('do not leak\n', encoding='utf-8')
+        symlink_md = runs_dir / 'r-sym.md'
+        symlink_md.symlink_to(outside_md)
+        sym_rec = {
+            'id': 'r-sym',
+            'automationId': 'gate-check',
+            'status': 'findings',
+            'reportPath': str(symlink_md),
+            'planReady': True,
+            'startedAt': '2026-12-30T11:00:00Z',
+        }
+        missing_rec = {
+            'id': 'r-miss',
+            'automationId': 'gate-check',
+            'status': 'findings',
+            'reportPath': str(runs_dir / 'does-not-exist.md'),
+            'planReady': True,
+            'startedAt': '2026-12-30T10:00:00Z',
+        }
+        (runs_dir / 'r-sym.json').write_text(json.dumps(sym_rec), encoding='utf-8')
+        (runs_dir / 'r-miss.json').write_text(json.dumps(missing_rec), encoding='utf-8')
+        r_err = h.get('/api/automations/gate-check/runs?repo=sample', jar=self.member_jar)
+        self.assertEqual(r_err.status, 200, r_err)
+        by_id = {entry['id']: entry for entry in self._json_of(r_err)['runs']}
+        self.assertIn('symlink', by_id['r-sym']['findingsError'].lower())
+        self.assertNotIn('do not leak', json.dumps(by_id['r-sym']))
+        self.assertIn('missing', by_id['r-miss']['findingsError'].lower())
+
+        # List view also enriches state.badge, lastUsd, lastSpendKnown, and gateExit from the real last run record.
         r = h.get('/api/automations?repo=sample', jar=self.member_jar)
         self.assertEqual(r.status, 200, r)
         item = self._json_of(r)['automations'][0]
         self.assertEqual(item['state']['lastStatus'], 'gate-failed')
         self.assertEqual(item['state']['badge'], {'label': 'Gate failed', 'tone': 'error'})
+        self.assertEqual(item['state']['lastUsd'], 0)
+        self.assertIs(item['state']['lastSpendKnown'], True)
+        self.assertEqual(item['state']['gateExit'], 2)
 
     def test_remote_ssh_host_script_does_not_probe_record_locally(self):
         # Bug it catches: automation routes failing on two-machine SSH setups where records[].main only exists remotely
