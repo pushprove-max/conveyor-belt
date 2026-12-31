@@ -22,15 +22,17 @@ test('linkOf: the link shows while the server lists it; used, replaced, missing 
   assert.equal(R.linkOf([{ user: '__proto__', setupExpires: 100 }], links, '__proto__'), null, 'a user named __proto__');
 });
 
-// Bug it catches: Remote access tab missing for admins/LOCAL, leaked to members, or displacing the default first tab.
-test('tabsOf: includes remote last for admins and LOCAL, omits it for members and unknown roles, preserves defaults', () => {
+// Bug it catches: Remote access or Voice tab missing for admins/LOCAL, Remote access leaked to members, or displacing the default first tab.
+test('tabsOf: includes remote for admins/LOCAL and voice for signed-in users, preserves defaults', () => {
   const adminTabs = plain(R.tabsOf({ role: 'admin', local: false }));
-  assert.deepEqual(adminTabs.map(([id]) => id), ['me', 'users', 'nologin', 'remote']);
+  assert.deepEqual(adminTabs.map(([id]) => id), ['me', 'users', 'nologin', 'remote', 'voice']);
   assert.deepEqual(adminTabs[3], ['remote', 'Remote access']);
+  assert.deepEqual(adminTabs[4], ['voice', 'Voice']);
   const localTabs = plain(R.tabsOf({ role: 'admin', local: true }));
-  assert.deepEqual(localTabs.map(([id]) => id), ['users', 'nologin', 'me', 'remote']);
+  assert.deepEqual(localTabs.map(([id]) => id), ['users', 'nologin', 'me', 'remote', 'voice']);
   assert.deepEqual(localTabs[3], ['remote', 'Remote access']);
-  assert.deepEqual(plain(R.tabsOf({ role: 'member' })), [['me', 'Your account']]);
+  assert.deepEqual(localTabs[4], ['voice', 'Voice']);
+  assert.deepEqual(plain(R.tabsOf({ role: 'member' })), [['me', 'Your account'], ['voice', 'Voice']]);
   assert.deepEqual(plain(R.tabsOf(null)), [['me', 'Your account']]);
 });
 

@@ -18,6 +18,9 @@ const OVERLAYS = read('parts/ct-overlays.js');
 const ACT_FEEDBACK_RULES = read('parts/act-feedback-rules.js');
 const ACT_FEEDBACK_DOM = read('parts/act-feedback-dom.js');
 const ACT_FEEDBACK = read('parts/act-feedback.js');
+const VOICE_MIC_RULES = read('parts/voice-mic-rules.js');
+const VOICE_MIC = read('parts/voice-mic.js');
+const ACCOUNT_VOICE = read('parts/ct-voice.js');
 const ACCOUNT_REMOTE = read('parts/ct-account-remote.js');
 const ACCOUNT = read('parts/ct-account.js');
 const TOP = read('parts/ct-top.js');
@@ -44,6 +47,9 @@ ${OVERLAYS}
 ${ACT_FEEDBACK_RULES}
 ${ACT_FEEDBACK_DOM}
 ${ACT_FEEDBACK}
+${VOICE_MIC_RULES}
+${VOICE_MIC}
+${ACCOUNT_VOICE}
 ${ACCOUNT_REMOTE}
 ${ACCOUNT}
 ${TOP}

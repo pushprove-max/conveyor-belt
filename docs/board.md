@@ -1776,7 +1776,20 @@ On the right of the strip:
   **New code**, and **Cancel**), Home Screen steps for iPhone and iPad, and a security note that states whether the
   paired device gets terminal access. On this device with no users yet, pairing creates the first admin account inline;
   with multiple users, **Pair as** picks the account; accounts with MFA ask for an authenticator or recovery code before
-  showing the QR. The trusted devices list lets an admin revoke paired devices.
+  showing the QR. The trusted devices list lets an admin revoke paired devices. **Voice** configures voice dictation
+  for Plan briefs, GitHub issue notes, plan revisions, mockup notes, `/terminal` Chat, Needs You `Custom…` answers, and
+  diff or screenshot notes. Any signed-in user can open **Voice** and test the microphone; only an admin can change
+  host settings and click **Save settings**. Choose one of three explicit modes: **Browser (Instant)** uses the
+  browser's `SpeechRecognition` API directly with no host install; **Local Host Whisper** captures audio in the browser,
+  encodes a 16 kHz mono WAV clip in memory (no `ffmpeg` needed), and posts it to this Board host's configured
+  `whisper-cli`, `mlx_whisper`, or `faster-whisper` command; **OpenAI Endpoint** encodes the same WAV clip in memory
+  and sends it through this Board host to the configured HTTPS endpoint (loopback HTTP is allowed). Conveyor never
+  falls back silently from one mode to another. A saved API key stays masked; leave the key box blank to keep it, or
+  click **Clear saved key** and save to remove it. On every supported text field, tap the microphone button to start
+  and tap **Stop** to finish, or hold for at least 350 ms to talk after permission is granted. The recording bar shows
+  live audio levels, the elapsed time against the 2-minute limit, **Insert text**, **Cancel**, and **Retry** (which
+  resends the same in-memory clip after a transient error). **Insert text** places editable text at the saved cursor
+  position, dispatches an `input` event so drafts stay in sync, and never sends the message for you.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
