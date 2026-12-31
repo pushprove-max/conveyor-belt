@@ -396,6 +396,15 @@ test('push preparation does not appear as a running hook in either view', () => 
   }
 })
 
+// Bug it catches: /pulse dropped the push record's files, so a search showed no run, commit, bar or time of its run.
+test('a push search shows its run, commit, bar and the time of the run beside that of the search', () => {
+  const pushing = { stage: 'search', since: ago(17), sha: '42501dea4', files: { chosen: ['a.test.sh'], done: [], failed: ['a.test.sh'],
+    now: 'a.test.sh', started: ago(1), run: 4, of: 6, commit: 'fb77d53dc0123456' } }
+  for (const [view, out] of viewsOf(state({ health: { pushing } }))) {
+    assert.match(out, /Finding the cause since .* · 17m\b.*\n *Looking for the landing that broke 1 file: run 4 of at most 6, at fb77d53dc\n *▰▰▰▰▰▱▱▱▱▱\n *Now: a\.test\.sh · 1m\b/, view)
+  }
+})
+
 test('two-project push lines name the session project and the other project for passed, failed and running pushes', () => {
   // Bug (#3955): boardFrom() parses the session project with an empty repo so its cards show no project name, and
   // pushLines() used `${p.repo}: ` without falling back to snap.own, drawing `: Push of ...` for the own project.

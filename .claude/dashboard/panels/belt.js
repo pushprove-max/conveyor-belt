@@ -393,7 +393,7 @@
         ctx.text.measure('Commit', push.commit || 'not known'));
     }
     meta.append(times, ctx.chip(push.tag, push.tone));
-    if (push.running) meta.append(ctx.since(push.started));
+    if (push.running) meta.append(ctx.since(push.at));
     meta.append(...window.UNITS.pushWarning(h, push));
     if (waiting) meta.append(ctx.text.measure(...push.facts[0]));
     else for (const value of push.text.split(' · ')) meta.append(h('span', null, value));

@@ -265,6 +265,21 @@ pushrules() {
   [ -n "${PUSHBY:-}" ] || [ "$(jq -r '.rules.push' <<<"$cr")" != false ] \
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
+# pushone()'s run before the push on <commit>, which is the one pushed then (at). When main dealt with a failed file while
+# the run looked for the landing that broke it (pushtests() exit 3), it runs again at once on that main. The files that
+# passed alone on the first commit stay with the push (beforemerge). A full test run's push (PUSHBY full) runs no test
+# file here, so it searches nothing and stays on the commit that run had.
+pushtested() { # <card> <issue> <commit>
+  local m=$3 r
+  while :; do
+    r=0
+    pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || r=$?
+    [ $r != 0 ] || { at=$m; return 0; }
+    [ $r = 3 ] || return 1
+    beforemerge+=$PUSHFLAKY m=$PUSHMOVED
+    echo "conveyor: the push starts again on main at ${m:0:12}" >&2
+  done
+}
 pushone() { # <card> <issue> [<commit>]
   local PUSHFLAKY='' beforemerge='' PUSHPASS='[]'
   local wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo
@@ -278,9 +293,7 @@ pushone() { # <card> <issue> [<commit>]
   # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
   at=${want:-refs/heads/$BRANCH}
   sha=$want
-  if [ -n "$want" ] || sha=$(mainsha); then
-    pushing "$sha" worktree; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
-  fi
+  if [ -n "$want" ] || sha=$(mainsha); then pushtested "$1" "$2" "$sha" || return 1; fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
   # code: the same commit is pushed again through the hook, once (rh), never with --no-verify, as a hook that exited at
   # its first failed test never ran its later checks. When it passes, the files go on the flaky-test record (ff, fl:
@@ -315,8 +328,8 @@ pushone() { # <card> <issue> [<commit>]
     # Main is the merge with the remote's commits now (remerge()): a tree the run before the push has not run on, so it
     # runs there (pushtests()) before the merge is pushed, and a file that fails on it holds the push as on main's commit.
     at=refs/heads/$BRANCH
-    beforemerge=$PUSHFLAKY
-    if m=$(mainsha); then pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
+    beforemerge+=$PUSHFLAKY
+    if m=$(mainsha); then pushtested "$1" "$2" "$m" || return 1; fi
   done
   [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
   pushing "$sha" tests; m=$(hookalone "$sha" "$out") || { [ -z "$m" ] || out+=$'\n'"conveyor: $m"; break; }

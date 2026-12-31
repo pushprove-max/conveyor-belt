@@ -59,7 +59,9 @@ passed before with the same inputs. The bar counts the files checked. It starts 
 **Testing** shows how many files ran, how many Conveyor skipped and how many it needs to check again.
 **Checking failures** runs those files again, each alone. You see how many finished, passed or failed again.
 **Finding the cause** looks for the landing that broke each file that failed twice.
-Pulse and Live Floor list those files. **Now** names the current file and shows how long it has run.
+You see the number of the run and its commit, such as "run 2 of at most 6, at fb77d53dc". In this step, the time at the
+end of the first line is the time of the whole search, and the bar counts runs.
+Pulse and Live Floor list those files. **Now** names the current file and shows how long this run of it has taken.
 The bar starts again at each step and disappears when the last file finishes.
 When the checks pass, look for **Push to GitHub**.
 

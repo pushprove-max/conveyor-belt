@@ -2267,7 +2267,22 @@ With batching on and `pushbatchtests` set to `all`, every test file runs. After 
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.
-For each file that fails twice, Conveyor checks earlier landings in turn to find the one that broke it.
+For each file that fails twice, Conveyor first reads the record of failed tests on main. If the record has each
+failed case and an open fix card for it, no search runs. The push line names the landing, when it is known, and that card,
+and the file gets no second fix card. Otherwise Conveyor runs the file on the commit before the oldest landing in the push.
+If the file fails there too, no landing in this push broke it. If it passes, each further run halves the landings that
+are left, so 21 landings need 6 runs at most. If a landing took the file or its failed cases out and a later one put them
+back, Conveyor searches only the later landings. It does the same after a landing that the record names as the fix of
+those cases. If the file broke twice in one push and the record has no fix between, the push line can name the earlier
+landing. When other commits follow the named landing, the push line says "if it broke only once since the last push".
+The fix card names that landing too, unless one of those commits changed a file. Then the fix card names no landing, but
+it still links the test file to the files that the landing changed. If an open fix card has the whole file but not the case that failed now, the search runs
+and that case gets its own fix card.
+A case that ran out of time gets the same time limit in each run. If a run cannot start, the push line says why the
+landing is not known. A run has only the failed cases if `test.fileCommand` can run a case by name. As each run starts
+and after the last one, Conveyor looks at main. If a later landing changed the test file, or the fix card of a failed
+case landed, the search ends, Conveyor files nothing, and the push starts again on the new main. A fix card of the whole
+file counts only for the cases that had failed when Conveyor filed it.
 The next push runs the failed and unfinished files and the test files that later landings changed.
 For each later card without an issue that left its tests to the push, it also runs the files linked to its changes.
 Other files that passed stay out, even if they passed on the second try or the run
@@ -2310,6 +2325,8 @@ its push's log to `pushnow.log` in the state folder. While a push runs, the Boar
 (under the belt) show the commit and what runs. Before the tests, look for "Getting the worktree ready",
 "Choosing the test files" and "Checking which test files can be skipped". After the tests, **Checking failures**
 runs each failed file alone. **Finding the cause** looks for the landing that broke each file that failed twice.
+It shows the number of the run, the most runs the search can need, the commit under test, and the time of this run beside
+the time of the whole search.
 Next come the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of

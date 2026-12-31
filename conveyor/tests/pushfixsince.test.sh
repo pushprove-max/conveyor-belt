@@ -3,8 +3,8 @@
 # timeout: 120
 # Engine cases of a push's failed file that main, or another fix card, deals with before its own fix card starts
 # (issue 4793): redpushdrop() and redprune(), lib/redfix.sh, through the pick (redfix(), pick(), redpick()) and the push
-# turn (checkheld()). The fixtures are pushtests.test.sh's (redbatch, batchlanding, pushnow, PUSHTURN), in
-# helpers/pushtests.sh.
+# turn (checkheld()); and the search for the landing that broke it (pushsearch(), lib/pushrun.sh). The fixtures are
+# pushtests.test.sh's (redbatch, batchlanding, pushnow, PUSHTURN), in helpers/pushtests.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -113,6 +113,407 @@ t_pushfixleft() {
   [ "$RC" = 0 ] && jq -e --arg s "$l2" 'any(.reds[]; .sha == $s)' "$ST/mainred.json" >/dev/null ||
     fail "the late failure was not filed: $(cat "$T/$CASE/run.out" "$ST/mainred.json")"
   nofix cf
+}
+# The search for the landing that broke a failed file (pushsearch(), lib/pushrun.sh), through the push itself.
+# lib/cart.test.js names its failing case, total, and <case> too. c2 breaks it, and <landings> after c2 change nothing.
+# <early> as in pushfix.
+searchfix() { # <landings> [<early>] [<case>]
+  local i
+  pushfix true "${2:-}"
+  echo 'grep -qx good lib/cart.js || { printf "FAIL [%s]: cart.js is not good\n" total '"${3:-}"'; exit 1; }' > "$R/lib/cart.test.js"
+  git -C "$R" commit -qa --amend -m c2 && tip=$(git -C "$R" rev-parse HEAD) || fail "name the case"
+  sed "s/$l2/$tip/" "$ST/cards.jsonl" > "$ST/extra" && mv "$ST/extra" "$ST/cards.jsonl" || fail "landing c2"
+  l2=$tip
+  for ((i = 3; i < 3 + $1; i++)); do
+    git -C "$R" commit -qm "c$i" --allow-empty && tip=$(git -C "$R" rev-parse HEAD) &&
+      jq -c --arg s "$tip" --argjson i "$i" 'select(.card == "c2") | .card = "c\($i)" | .issue = $i | .sha = $s' "$ST/cards.jsonl" > "$ST/extra" &&
+      cat "$ST/extra" >> "$ST/cards.jsonl" || fail "landing c$i"
+  done
+}
+# main is red on <case> of lib/cart.test.js at c2, which broke it, and the fix card cf is picked.
+redcase() { # <case>
+  jq -n --arg s "$l2" --arg c "lib/cart.test.js: $1" '{reds: [{sha: $s, card: "cf", cases: [{case: $c, file: "lib/cart.test.js", by: "c9",
+    files: ["lib/cart.test.js"], last: "", landing: {sha: $s, card: "c2", issue: 2}, links: {}}]}]}' > "$ST/mainred.json" || fail "red record"
+  fx_in 'record cf 0 picked ok'
+  [ "$RC" = 0 ] || fail "fix card cf: $(cat "$T/$CASE/run.out")"
+}
+# The same for the whole file, in which only the case other had failed.
+redwhole() {
+  redcase other
+  jq '.reds[0].cases[0] |= (.case = .file | .failed = ["other"])' "$ST/mainred.json" > "$ST/extra" && mv "$ST/extra" "$ST/mainred.json" || fail "whole file"
+}
+# Bug it catches: the push looked for the landing that broke a case whose landing and fix card the red-main record had,
+# and gave the file a second fix card.
+t_pushsearchknown() {
+  local tip reason
+  searchfix 1
+  redcase total
+  pushnow 'push c3 3'
+  reason=$(st 'select(.step == "push") | .reason')
+  [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$tip" "$tip")" ] ||
+    fail "a search ran for a known cause: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [[ $reason == *"broken by the landing ${l2:0:12} of c2"*"its fix card is cf"* ]] || fail "the reason lacks the landing or cf: $reason"
+  jq -e '[.reds[].card] == ["cf"]' "$ST/mainred.json" >/dev/null || fail "a second fix card is due: $(cat "$ST/mainred.json")"
+}
+# Bug it catches: a newer entry of the whole file, from another landing, was named for a case that an older entry names.
+t_pushsearchnamed() {
+  local tip reason
+  searchfix 1
+  redcase total
+  jq --arg s "$tip" '.reds += [{sha: $s, card: "cw", cases: [{case: "lib/cart.test.js", file: "lib/cart.test.js", by: "c3", files: ["lib/cart.test.js"], last: "",
+    landing: {sha: $s, card: "c3", issue: 3}, links: {}}]}]' "$ST/mainred.json" > "$ST/extra" && mv "$ST/extra" "$ST/mainred.json" || fail "whole-file entry"
+  fx_in 'record cw 0 picked ok'
+  pushnow 'push c3 3'
+  reason=$(st 'select(.step == "push") | .reason')
+  [[ $reason == *"broken by the landing ${l2:0:12} of c2"*"its fix card is cf"* && $reason != *cw* ]] || fail "not the entry of the case: $reason $(cat "$T/$CASE/push.out")"
+}
+# Bug it catches: 21 landings could need 22 runs, as the file ran at each one from the newest back.
+t_pushsearchhalves() {
+  local tip c0
+  searchfix 19 early
+  c0=$(git -C "$R" rev-parse "$l1^") || fail "the commit before c1"
+  # The file passes at c0, which has no cart.js yet.
+  echo 'git rev-parse HEAD >> "$STUB/ran"; [ ! -e lib/cart.js ] || bash "$1"' > "$STUB/one"
+  pushnow 'pushstages; push c21 21'
+  tail -n +3 "$STUB/ran" > "$STUB/search"
+  [ "$(head -n 1 "$STUB/search")" = "$c0" ] && [ "$(wc -l < "$STUB/search")" -le 6 ] ||
+    fail "want c0 ($c0) first and at most 6 runs: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${l2:0:12} of c2"* ]] || fail "wrong landing: $(st 'select(.step == "push")')"
+  # Bug it catches: any later commit, also one that changed no file, took the landing and its link off the fix card.
+  jq -e --arg s "$l2" '.reds[0].cases[0] | .landing.sha == $s and .landing.card == "c2" and .links == {"lib/cart.js": ["lib/cart.test.js"]}' "$ST/mainred.json" >/dev/null ||
+    fail "the fix card lost landing c2 or its link: $(cat "$ST/mainred.json" "$T/$CASE/push.out")"
+  # What the Board shows: the runs in order, each with the commit it is at.
+  [ "$(jq -r 'select(.files.run) | "\(.files.run) \(.files.of <= 6) \(.files.commit)"' "$STUB/stages")" = "$(awk '{ print NR, "true", $0 }' "$STUB/search")" ] ||
+    fail "wrong run numbers: $(cat "$STUB/stages")"
+}
+# Bug it catches: the halving names a neighbour of the landing, or needs a 7th run, for some place of 21. The real push
+# above has one place; here each place has an answer from arithmetic in place of a test run.
+t_pushsearchany() {
+  setup '[]'
+  fx_in 'sha=s21; for i in $(seq 1 21); do lands+=("s$i c$i $i"); done
+    pushholds() { :; } # each commit has the file
+    pushbroken() { searched=$((searched + 1)); place=${2#s}; [ "$place" != 1^ ] || place=0; [ "$place" -ge "$broke" ]; }
+    for broke in $(seq 0 21); do
+      searched=0; pushsearch f 0 || exit 4
+      want="s$broke c$broke $broke"; [ $broke != 0 ] || want=1
+      [ "$old$by" = "$want" ] && [ $searched -le 6 ] && { [ $broke != 0 ] || [ $searched = 1 ]; } ||
+        { echo "broken at $broke: $old$by after $searched runs"; exit 5; }
+    done'
+  [ "$RC" = 0 ] || fail "search (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Bugs it catches: a run of the search had every case of the file, and a landing from before the case was written failed
+# with a runner that refuses a name it does not have, so an older landing was named.
+t_pushsearchcases() {
+  local tip broke
+  pushfix true
+  git -C "$R" rm -q lib/cart.test.js && echo 't_old() { :; }' > "$R/lib/cart.test.sh" && git -C "$R" add lib || fail "case file"
+  batchlanding old 3
+  echo 't_total() { false; }' >> "$R/lib/cart.test.sh"
+  batchlanding broke 4
+  broke=$tip
+  batchlanding later 5
+  # The stand-in runner runs the cases of its list, else each case, and fails for a case that the file does not have.
+  printf '%s\n' 'want=$(cut -f3 "${CONVEYOR_TEST_RERUN:-/dev/null}" | paste -sd,)' 'echo "$(git rev-parse HEAD) $want" >> "$STUB/ran"' \
+    'if grep -q "^t_total" "$1"; then echo "FAIL [total]: no"; exit 1; fi' '[ -z "$want" ]' > "$STUB/one"
+  pushnow 'push later 5'
+  [ "$(cat "$STUB/ran")" = "$(printf '%s \n%s \n%s total' "$tip" "$tip" "$broke")" ] || fail "wrong runs or cases: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${broke:0:12} of broke"* ]] || fail "wrong landing: $(st 'select(.step == "push")')"
+}
+# c3 takes lib/cart.test.js out, and c4 puts it back failing. Then the push of c4. The search ran once, before c1.
+searchgap() {
+  git -C "$R" rm -q lib/cart.test.js || fail "take the file out"
+  batchlanding gone 3
+  git -C "$R" checkout -q "$l2" -- lib/cart.test.js || fail "put the file back"
+  batchlanding back 4
+  pushnow 'push back 4'
+  [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$tip" "$tip" "$(git -C "$R" rev-parse "$l1^")")" ] ||
+    fail "want one run of the search, before c1: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# Bug it catches: an older landing was named for a file that a later landing took out, so cleared, and a newer one put
+# back failing.
+t_pushsearchgap() {
+  local tip
+  pushfix true early
+  # The file passes at c0, which has no cart.js yet.
+  echo 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; [ ! -e lib/cart.js ] || bash "$1"' > "$STUB/one"
+  searchgap
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${tip:0:12} of back)"* ]] || fail "wrong landing: $(st 'select(.step == "push")')"
+}
+# Bug it catches: with such a gap the commit before the oldest landing did not run, so the landing that put the file back
+# was named for a file that failed before all of them.
+t_pushsearchgapold() {
+  local tip
+  pushfix true early
+  searchgap
+  [[ $(st 'select(.step == "push") | .reason') == *"it failed before the landings since the last push too"* ]] || fail "a landing was named: $(st 'select(.step == "push")')"
+}
+# Bug it catches: a file that broke, that a fix card repaired and that broke again was put on the first break.
+t_pushsearchfixed() {
+  local tip
+  searchfix 1 early
+  redcase total
+  echo good > "$R/lib/cart.js"
+  batchlanding cf 0
+  echo bad > "$R/lib/cart.js"
+  batchlanding again 5
+  echo 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; [ ! -e lib/cart.js ] || bash "$1"' > "$STUB/one"
+  pushnow 'push again 5'
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${tip:0:12} of again"* ]] ||
+    fail "wrong landing: $(st 'select(.step == "push")') $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# Bug it catches: a landed fix card of the whole file, which never had the case that fails now, was read as its repair, so
+# the search left out the landing that broke it.
+t_pushsearchfixedother() {
+  local tip
+  searchfix 1 early
+  redwhole
+  batchlanding cf 0
+  batchlanding later 5
+  echo 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; [ ! -e lib/cart.js ] || bash "$1"' > "$STUB/one"
+  pushnow 'push later 5'
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${l2:0:12} of c2"* ]] ||
+    fail "wrong landing: $(st 'select(.step == "push")') $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# A repair that no record has, which so few runs cannot see. Bugs it catches: the push line gave the first break as the
+# cause without its condition, and the record and the fix card's issue named that landing for the second break.
+t_pushsearchtwice() {
+  local tip
+  searchfix 3 early
+  # The repair and the second break are in a file that the test does not name and c2 did not change.
+  echo bypass > "$R/lib/cart-mode" && git -C "$R" add lib/cart-mode || fail "the repair"
+  batchlanding ordinary 6
+  echo off > "$R/lib/cart-mode"
+  batchlanding again 7
+  echo 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; [ ! -e lib/cart.js ] || grep -sqx bypass lib/cart-mode || bash "$1"' > "$STUB/one"
+  pushnow 'push again 7'
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${l2:0:12} of c2, if it broke only once since the last push)"* ]] ||
+    fail "want c2 with its condition: $(st 'select(.step == "push")') $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  jq -e '.reds[0].cases[0] | (has("landing") | not) and .failed == ["total"] and .links == {"lib/cart.js": ["lib/cart.test.js"]}' "$ST/mainred.json" >/dev/null ||
+    fail "the record names a landing, or lacks the failed case or the link: $(cat "$ST/mainred.json")"
+  fx_in 'cd "$R" && redissue '"$tip"
+  [ "$RC" = 0 ] && [[ $(cat "$T/$CASE/run.out") != *"The landing that broke it"* && $(cat "$T/$CASE/run.out") == *"to the files that a landing which broke it changed"*": lib/cart.js."* ]] ||
+    fail "the fix card's issue names a landing, or not its link: $(cat "$T/$CASE/run.out")"
+}
+# main is red on lib/cart.test.js as a whole at c2, where <failed> failed in it, and its fix card cw is picked. Then the
+# push of c3, where total fails.
+wholefix() { # <failed, a JSON array>
+  searchfix 1
+  jq -n --arg s "$l2" --argjson failed "$1" '{reds: [{sha: $s, card: "cw", cases: [{case: "lib/cart.test.js", file: "lib/cart.test.js", by: "c9",
+    files: ["lib/cart.test.js"], last: "", push: true, $failed}]}]}' > "$ST/mainred.json" || fail "whole-file entry"
+  fx_in 'record cw 0 picked ok'
+  [ "$RC" = 0 ] || fail "fix card cw: $(cat "$T/$CASE/run.out")"
+  pushnow 'push c3 3'
+}
+# Bug it catches: the fix card of a whole file was named for a case that had not failed when it was filed, with no search
+# run, and no fix card got that case.
+t_pushsearchnewcase() {
+  local tip
+  wholefix '["other"]'
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${l2:0:12} of c2, if"* ]] || fail "no search ran for total: $(st 'select(.step == "push")')"
+  jq -e --arg s "$tip" '.reds | length == 2 and (.[1] | .sha == $s and .card == null and ([.cases[].case] == ["lib/cart.test.js: total"]))' "$ST/mainred.json" >/dev/null ||
+    fail "total is due for no fix card: $(cat "$ST/mainred.json")"
+  # A later card that fails total on main too: its test line names c2, as c3 changed no file.
+  fx_in 'cd "$R" && verdicts c9 "$R" "{\"files\":[{\"file\":\"lib/cart.test.js\",\"cases\":[{\"name\":\"total\"}]}]}"'
+  jq -se 'last | [.verdicts[].verdict] == ["main"] and .brokeMain == "c2"' "$T/$CASE/run.out" >/dev/null ||
+    fail "want the failure as main's, broken by c2: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a case that the whole file's fix card does have was searched for, and got a second fix card.
+t_pushsearchwholecase() {
+  local tip
+  wholefix '["other", "total"]'
+  [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$tip" "$tip")" ] && jq -e '[.reds[].card] == ["cw"]' "$ST/mainred.json" >/dev/null ||
+    fail "a search ran, or a second fix card is due: $(cat "$STUB/ran" "$ST/mainred.json" "$T/$CASE/push.out")"
+}
+# Bug it catches: a landing raised the file's time limit, so the search gave a case that ran out of time a shorter one at
+# the landings before it, and one of those was named.
+t_pushsearchcaselimit() {
+  local tip
+  searchfix 0 early
+  echo good > "$R/lib/cart.js"
+  sed -i '1i #!/usr/bin/env bash\n# timeout: 60' "$R/lib/cart.test.js" || fail "limit of 60 s"
+  batchlanding low 3
+  sed -i 's/^# timeout: 60$/# timeout: 120/' "$R/lib/cart.test.js" && echo slow > "$R/lib/cart.js" || fail "limit of 120 s"
+  batchlanding high 4
+  # A runner with a limit a case: the case needs 90 s, and more once cart.js is slow.
+  printf '%s\n' 'n=$(sed -n "s/^# timeout: //p" "$1"); echo "$(git rev-parse HEAD) ${n:-none}" >> "$STUB/ran"' \
+    '[ -e lib/cart.js ] || exit 0; ! grep -qx slow lib/cart.js && [ "${n:-0}" -ge 90 ] && exit 0' \
+    'mkdir -p "$CONVEYOR_TEST_LOG/cases/timedout" && echo "{\"file\":\"$1\",\"case\":\"total\"}" > "$CONVEYOR_TEST_LOG/cases/timedout/total"; exit 1' > "$STUB/one"
+  pushnow 'push high 4'
+  [ "$(cut -d' ' -f2 "$STUB/ran" | sort -u)" = 120 ] || fail "a run had another limit: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${tip:0:12} of high"* ]] || fail "wrong landing: $(st 'select(.step == "push")')"
+}
+# Bug it catches: an older landing had the test file as a link, and giving it the time limit of the pushed commit wrote
+# that line into the file the link names, outside the search's worktree.
+t_pushsearchlimitlink() {
+  local tip shared=$T/$CASE/shared.js
+  pushfix true
+  printf '%s\n' '#!/usr/bin/env bash' '# timeout: 60' true > "$shared"
+  cp "$shared" "$STUB/shared.was" && ln -sf "$shared" "$R/lib/cart.test.js" || fail "link"
+  batchlanding link 3
+  rm "$R/lib/cart.test.js" && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 120' 'exec sleep 30' > "$R/lib/cart.test.js" || fail "own file" # sleep: the time limit of 1 s ends it
+  batchlanding own 4
+  # The file passes at each landing before own, so the search runs at the landing with the link.
+  echo 'echo "$(git rev-parse HEAD) $(sed -n "s/^# timeout: //p" "$1")" >> "$STUB/ran"; ! grep -q "^exec" "$1" || bash "$1"' > "$STUB/one"
+  pushnow 'TEST_TIMEOUT=1; push own 4'
+  cmp "$shared" "$STUB/shared.was" || fail "the search wrote through the link: $(cat "$shared")"
+  grep -qx "$(git -C "$R" rev-parse "$tip^") 120" "$STUB/ran" || fail "the landing with the link did not run with the limit of 120 s: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# Bug it catches: a run that the host kept from starting was read as a failed test, so the push said that the file failed
+# before its landings.
+t_pushsearchhost() {
+  local reason
+  pushfix true 1
+  printf '%s\n' '[ "$(git rev-parse HEAD)" = "'"$l2"'" ] || { printf "TESTRUN host\t%s\tno room\n" "$1" >> "$CONVEYOR_TEST_LOG/one"; exit 2; }' 'exit 1' > "$STUB/one"
+  pushnow 'pushchanged() { echo lib/cart.test.js; }; push c2 2'
+  reason=$(st 'select(.step == "push") | .reason')
+  [[ $reason == *"the landing that broke it is not known"*"a problem of the host, not of a test: no room"* ]] || fail "wrong reason: $reason $(cat "$T/$CASE/push.out")"
+}
+# Bug it catches: a machine that got busy gave the retry of a file that ran out of time a longer limit, and the search
+# kept that one, or its own, in place of the first run's.
+t_pushsearchlimit() {
+  pushfix true
+  echo 'echo "$CONVEYOR_LOAD_FACTOR" >> "$STUB/ran"; grep -qx good lib/cart.js || exec sleep 30' > "$STUB/one" # sleep: the time limit of 1 s or 2 s ends it
+  pushnow 'TEST_TIMEOUT=1
+    loadfactor() { if [ -s "$STUB/ran" ]; then echo 2; else echo 1; fi; }
+    push c2 2'
+  [ "$(paste -sd, "$STUB/ran")" = 1,2,1 ] || fail "the search did not keep the first run's time limit: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# The same for a case of a file that ran side by side with another: its limit had the load as the file started (2), not
+# that of the batch (1) or of the retry (3).
+t_pushsearchsidelimit() {
+  local tip
+  pushfix true
+  echo true > "$R/lib/b.test.js" && git -C "$R" add lib || fail "second file"
+  batchlanding b 3
+  printf '%s\n' '[ "$1" = lib/cart.test.js ] || exit 0' 'echo "$CONVEYOR_LOAD_FACTOR" >> "$STUB/ran"; ! grep -qx good lib/cart.js || exit 0' \
+    'mkdir -p "$CONVEYOR_TEST_LOG/cases/timedout" && echo "{\"file\":\"$1\",\"case\":\"total\"}" > "$CONVEYOR_TEST_LOG/cases/timedout/total"; exit 1' > "$STUB/one"
+  # Report a free slot even on a busy or one-core host so the push runs the files side by side.
+  pushnow 'slot_used() { echo 0; }
+    loadlive() { echo 1; }
+    loadfactor() { if [ -d "$CARDS/pushtest.firstlog" ]; then echo 3; elif [ -s "$CARDS/pushtest.testlog/files" ]; then echo 2; else echo 1; fi; }
+    push b 3'
+  [ "$(paste -sd, "$STUB/ran")" = 2,3,2,2 ] || fail "the search did not keep the case's first time limit: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# While the search's run at <commit> is under way, <card> lands <change> on main under the records lock.
+landsduring() { # <commit> <card> <change>
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"' "R=$R CARDLINES=$ST/cards.jsonl" \
+    'if [ "$(git rev-parse HEAD)" = '"$1"' ] && [ ! -e "$STUB/fixed" ]; then' \
+    '  ( flock 9 && cd "$R" && '"$3"' && git commit -qam fix --allow-empty && s=$(git rev-parse HEAD) &&' \
+    '    jq -c --arg s "$s" "select(.card == \"c2\") | .card = \"'"$2"'\" | .issue = 0 | .sha = \$s" "$CARDLINES" > "$STUB/line" &&' \
+    '    cat "$STUB/line" >> "$CARDLINES" && echo "$s" > "$STUB/fixed" ) 9>> "$CARDLINES"' \
+    'fi' 'bash "$1"' > "$STUB/one"
+}
+# After the search's runs at <commit>..., the last of which a fix landed in, the push ran on that fix and filed nothing.
+# An entry of lib/cart-all.test.js alone is one that a case put there: no push here runs that file.
+startedagain() { # <commit>...
+  local fixed
+  fixed=$(cat "$STUB/fixed") || fail "the fix did not land: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$tip" "$tip" "$@" "$fixed")" ] ||
+    fail "a run started after the fix landed, or the push did not start again on it: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  pushedto "$fixed"
+  [ -z "$(st 'select(.step == "push")')" ] &&
+    jq -e 'all(.reds[]?; .card == "cf" or [.cases[].case] == ["lib/cart-all.test.js"])' "$ST/mainred.json" >/dev/null ||
+    fail "a search with no use was filed: $(st 'select(.step == "push")') $(cat "$ST/mainred.json")"
+}
+# What must stay true: no run starts once main dealt with the failure, and the next run is of that main. The other
+# writer is the landing of cf, while the first run of the search is under way. cf is the fix card of one of the two
+# failed cases, so its record alone gives no answer.
+t_pushsearchmoved() {
+  local tip
+  searchfix 3 '' other
+  redcase other
+  landsduring "$l2" cf 'echo good > lib/cart.js'
+  pushnow 'push c5 5'
+  startedagain "$l2"
+}
+# The same when a suite runner reported the case, so the record has it under the runner, with lib/cart.test.js as the file
+# that defines it. Bug it catches: only the runner was compared with the failed file, so the search went on.
+t_pushsearchmovedrunner() {
+  local tip
+  searchfix 3 '' other
+  redcase other
+  jq '.reds[0].cases[0] |= (.case = "lib/cart-all.test.js: other" | .file = "lib/cart-all.test.js")' "$ST/mainred.json" > "$ST/extra" &&
+    mv "$ST/extra" "$ST/mainred.json" || fail "case of the runner"
+  landsduring "$l2" cf 'echo good > lib/cart.js'
+  pushnow 'push c5 5'
+  startedagain "$l2"
+}
+# What must stay true: a full test run's push (fullpush(), lib/fulltest.sh) pushes the commit of that run and no other,
+# while lib/cart.test.js fails there and a fix is on main. Bug it catches: such a push ran the failed file, searched for
+# its landing and started again on the newer main, which the full run never tested.
+t_pushsearchfullrun() {
+  local tip
+  redbatch
+  rm "$STUB/ran"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  pushnow 'fullpush '"$l2"' c2 2'
+  pushedto "$l2"
+  [ ! -e "$STUB/ran" ] || fail "the push ran a test file: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+# The same for a landing while the search writes its first run on the push record, the last step before that run. Bug it
+# catches: main was read before that write, or with the records lock free after it, so a run with no more use started.
+t_pushsearchmovedstart() {
+  local tip
+  searchfix 3
+  echo '{"reds":[]}' > "$ST/mainred.json"
+  landsduring "$l2" repair 'echo true > lib/cart.test.js'
+  # The landing alone, as a writer of its own: the lines of the stand-in runner but its first and last.
+  sed '1d;$d' "$STUB/one" > "$STUB/land"
+  echo 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1"' > "$STUB/one"
+  # A landing that gets the lock as the search's run looks at main (it is in the run's worktree) could end before the start.
+  pushnow 'eval "orig_$(declare -f pushupdate)"; eval "orig_$(declare -f pushmoved)"
+    pushupdate() { orig_pushupdate "$@"; [ "$1 ${5:-}" != "search '"$l2"'" ] || ( cd "$CARDS/pushtest.at" && bash "$STUB/land" ); }
+    pushmoved() { [ "$PWD" != "$CARDS/pushtest.at" ] || if flock -n "$STATE" true; then echo free; else echo held; fi >> "$STUB/lock"; orig_pushmoved "$@"; }
+    push c5 5'
+  startedagain
+  [ "$(cat "$STUB/lock")" = held ] || fail "a landing could end between the look at main and the start: $(cat "$STUB/lock")"
+}
+# The same for a landing that changes the failed file while the last run of the search is under way. Bug it catches: main
+# was read before each run alone, so the answer of the last run was filed.
+t_pushsearchmovedlast() {
+  local tip
+  searchfix 3
+  echo '{"reds":[]}' > "$ST/mainred.json"
+  landsduring "$l1" repair 'echo true > lib/cart.test.js'
+  pushnow 'push c5 5'
+  startedagain "$l2" "$l1"
+}
+# A fix card that never had the case that fails now lands during the first run: the search goes on and names landing c2.
+searchwenton() {
+  landsduring "$l2" cf true
+  pushnow 'push c5 5'
+  [ -e "$STUB/fixed" ] && [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$tip" "$tip" "$l2" "$l1")" ] ||
+    fail "the search did not go on: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+  [[ $(st 'select(.step == "push") | .reason') == *"broken by the landing ${l2:0:12} of c2"* ]] || fail "wrong landing: $(st 'select(.step == "push")')"
+}
+# Bug it catches: the fix card of another case of the file, which did not fail, ended the search when it landed.
+t_pushsearchothercase() {
+  local tip
+  searchfix 3
+  redcase other
+  searchwenton
+}
+# The same for a fix card of the whole file that never had the case that fails now. Its landing changes no test file.
+t_pushsearchotherwhole() {
+  local tip
+  searchfix 3
+  redwhole
+  searchwenton
+}
+# The fix card of the whole file does have one of the two cases that fail, and ends the search. Its entry left another
+# file for the next pick (redpending()). Bug it catches: the landed case then lost which cases had failed in it.
+t_pushsearchmovedwhole() {
+  local tip
+  searchfix 3 '' other
+  redwhole
+  jq '.reds[0].cases += [{case: "lib/cart-all.test.js", file: "lib/cart-all.test.js", by: "c9", files: ["lib/cart-all.test.js"], last: ""}]' \
+    "$ST/mainred.json" > "$ST/extra" && mv "$ST/extra" "$ST/mainred.json" || fail "second file"
+  fx_in 'cd "$R" && redpending cf "[{\"name\": \"lib/cart.test.js\"}]"'
+  [ "$RC" = 0 ] || fail "redpending: $(cat "$T/$CASE/run.out")"
+  landsduring "$l2" cf 'echo good > lib/cart.js'
+  pushnow 'push c5 5'
+  startedagain "$l2"
 }
 # Bug it catches: a failure an engine before issue 4793 filed has no push mark, so the pick did not check it against main.
 t_pushfixunmarked() {

@@ -298,6 +298,19 @@ test('a long retry only warns on a lost heartbeat or a gone process, never on a 
   assert.match(pushAge(before(1), true), /No sign from the push.*gone/);
 });
 
+// Bug it catches: a search showed the files done (0 of 1) and the time of the whole push, as if one test had hung.
+test('a search shows the run, its commit and its time, and the first line the time of the search', () => {
+  const pushing = { stage: 'search', since: '2026-12-31T12:32:55Z', started: '2026-12-31T12:10:00Z', sha: '42501dea4', cards: [],
+    files: { chosen: ['a'], done: [], failed: ['a'], now: 'a', started: '2026-12-31T12:49:00Z', run: 2, of: 6, commit: 'fb77d53dc0123456' } };
+  const read = () => window.UNITS.beltRows({ cards: [], pushes: [{ repo: 'one', unpushed: [], pushing }] })[0].batchPush.push;
+  let p = read();
+  assert.equal(p.text, 'Looking for the landing that broke 1 file: run 2 of at most 6, at fb77d53dc');
+  assert.deepEqual([p.bar.done, p.bar.chosen, p.at, p.fileStarted], [1, 6, pushing.since, pushing.files.started]);
+  pushing.stale = true;
+  p = read();
+  assert.deepEqual([p.tag, p.bar, p.at], ['Push stopped', null, pushing.started]);
+});
+
 test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
   const repo = 'one';
   const cards = ['todo', 'now'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,
