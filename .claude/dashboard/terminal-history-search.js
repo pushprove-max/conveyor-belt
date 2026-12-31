@@ -270,6 +270,16 @@
       await actions.activateSession(item.liveSessionId);
     }
 
+    function finishBusy(ref, seq) {
+      busyRefs.delete(ref);
+      if (!open || !state.unlocked || state.unloading) return false;
+      if (seq !== reqSeq) {
+        if (!loading && items.some((it) => it.ref === ref)) render();
+        return false;
+      }
+      return true;
+    }
+
     async function resumeItem(item) {
       if (!item || !item.ref || busyRefs.has(item.ref) || !state.unlocked) return;
       const seq = reqSeq;
@@ -278,8 +288,7 @@
       render();
       try {
         const session = await actions.postJson(`/api/terms/history/${encodeURIComponent(item.ref)}/resume`, {});
-        busyRefs.delete(item.ref);
-        if (!open || !state.unlocked || state.unloading || seq !== reqSeq) return;
+        if (!finishBusy(item.ref, seq)) return;
         if (!session || !session.id) {
           error = 'Server returned no resumed session.';
           render();
@@ -288,8 +297,7 @@
         if (!state.sessions.some((s) => s.id === session.id)) state.sessions.push(session);
         await actions.activateSession(session.id);
       } catch (err) {
-        busyRefs.delete(item.ref);
-        if (!open || !state.unlocked || state.unloading || seq !== reqSeq) return;
+        if (!finishBusy(item.ref, seq)) return;
         error = err && err.message ? err.message : 'Could not resume session.';
         render();
       }
@@ -312,8 +320,7 @@
       render();
       try {
         const session = await actions.postJson('/api/terms', payload);
-        busyRefs.delete(item.ref);
-        if (!open || !state.unlocked || state.unloading || seq !== reqSeq) return;
+        if (!finishBusy(item.ref, seq)) return;
         if (!session || !session.id) {
           error = 'Server returned no terminal session.';
           render();
@@ -328,8 +335,7 @@
         if (!state.unlocked || state.unloading) return;
         actions.showNotice(copied ? 'Started fresh session and copied context prompt.' : 'Started fresh session.');
       } catch (err) {
-        busyRefs.delete(item.ref);
-        if (!open || !state.unlocked || state.unloading || seq !== reqSeq) return;
+        if (!finishBusy(item.ref, seq)) return;
         error = err && err.message ? err.message : 'Could not start fresh session.';
         render();
       }

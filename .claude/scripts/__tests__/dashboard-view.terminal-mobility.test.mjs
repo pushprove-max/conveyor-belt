@@ -834,3 +834,79 @@ test('E5 & E6: Open live primary CSS exists, handoff checks live state & lock af
     page.close();
   }
 });
+
+test('F1: stale resume and start-fresh responses re-enable buttons when a newer search still shows the item', async () => {
+  // Catches F1: returning on seq !== reqSeq after busyRefs.delete(item.ref) without render() leaves Resume and Start fresh disabled.
+  let pendingPost = null;
+  let searchCall = 0;
+
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url === '/api/terms' && method === 'GET') return capResp([baseSession({ id: 'term-1', agentState: 'idle' })], { mode: 'admin-mfa' });
+      if (url === '/me') return jsonResp({ user: 'admin', role: 'admin', local: true });
+      if (url.startsWith('/api/terms/history/search')) {
+        searchCall += 1;
+        return jsonResp({
+          scope: 'managed',
+          items: [{
+            ref: 'ms_1', cli: 'codex', lane: 'lane-fast', project: 'sample',
+            title: `Search ${searchCall}`, lastSeen: new Date().toISOString(),
+            capability: 'resumable', resumable: true,
+          }],
+          truncated: false,
+          scanned: 1,
+        });
+      }
+      if (url === '/api/terms/history/ms_1/resume' && method === 'POST') return pendingPost.promise;
+      if (url === '/api/terms' && method === 'POST') return pendingPost.promise;
+      return jsonResp({});
+    },
+  });
+  try {
+    const getButtons = () => {
+      const card = page.doc.querySelector('.srail-hist-item[data-history-ref="ms_1"]');
+      const buttons = [...card.querySelectorAll('button')];
+      return {
+        resume: buttons.find((b) => b.textContent === 'Resume'),
+        fresh: buttons.find((b) => b.textContent === 'Start fresh with context'),
+      };
+    };
+
+    page.doc.getElementById('btn-rail-history').click();
+    await settle();
+    await settle();
+
+    const searchInput = page.doc.getElementById('srail-hist-search');
+    const cases = [
+      { label: 'resume reject', btn: 'resume', finish: (d) => d.reject(new Error('stale resume boom')) },
+      { label: 'resume resolve', btn: 'resume', finish: (d) => d.resolve(jsonResp(baseSession({ id: 'term-stale-resume' }))) },
+      { label: 'start-fresh reject', btn: 'fresh', finish: (d) => d.reject(new Error('stale fresh boom')) },
+      { label: 'start-fresh resolve', btn: 'fresh', finish: (d) => d.resolve(jsonResp(baseSession({ id: 'term-stale-fresh' }))) },
+    ];
+
+    for (const c of cases) {
+      pendingPost = deferred();
+      getButtons()[c.btn].click();
+      await settle();
+
+      const expectedSearch = searchCall + 1;
+      searchInput.value = `query ${expectedSearch}`;
+      searchInput.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+      await settle();
+
+      assert.equal(getButtons().resume.disabled, true, `${c.label}: Resume should be disabled while request is in flight`);
+      assert.equal(getButtons().fresh.disabled, true, `${c.label}: Start fresh should be disabled while request is in flight`);
+
+      c.finish(pendingPost);
+      await settle();
+
+      assert.equal(page.doc.getElementById('srail-hist-err').hidden, true, `${c.label}: stale response must not show error`);
+      assert.match(page.doc.getElementById('srail-hist-list').textContent, new RegExp(`Search ${expectedSearch}`));
+      assert.equal(getButtons().resume.disabled, false, `${c.label}: Resume must re-enable after stale response`);
+      assert.equal(getButtons().fresh.disabled, false, `${c.label}: Start fresh must re-enable after stale response`);
+    }
+  } finally {
+    page.close();
+  }
+});
