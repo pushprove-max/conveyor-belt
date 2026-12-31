@@ -243,9 +243,12 @@ planlistrow() {
   local record why mode
   record=$(planfindings "$1" list) || return 1
   # A replacement of the spec that stopped part way, until the next command ends it (planspecsettle()): the metadata here is
-  # that of the bytes in place.
+  # that of the bytes in place. When planspecsha() refuses them (a link), it says why on stderr, and the metadata is that of
+  # the last finished spec: one such plan does not stop the list of the others.
   if [[ $record == *'"specWas":'* ]]; then
-    record=$(jq -c --arg sha "${planhashes[spec/spec.md]-}" 'if has("specWas") and .spec.sha256 != $sha then .spec = .specWas else . end | del(.specWas)' <<<"$record") || return 1
+    local specsha
+    specsha=$(planspecsha "$1") || specsha=''
+    record=$(jq -c --arg sha "$specsha" 'if has("specWas") and .spec.sha256 != $sha then .spec = .specWas else . end | del(.specWas)' <<<"$record") || return 1
   fi
   mode=$(jq -r --arg filing "$PLANFILINGFAIL" 'if any(.draftPoints[]?; .kind == "unreadable") then "answer"
     elif .state == "failed" and ((.reason // "") | startswith($filing)) then "recover"

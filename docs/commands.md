@@ -1453,7 +1453,9 @@ Plans:
   files, stale revisions, active runs, active reviews, and plans where filing has started. When the content changes,
   Conveyor saves the new bytes, updates the spec metadata in `plan.json`, adds 1 to `planRev`, makes `batchFresh`
   `false`, and marks the latest review round stale. When the bytes match the stored spec, Conveyor prints
-  `Spec unchanged` and changes nothing.
+  `Spec unchanged` and keeps the spec text and `planRev`. If an earlier replacement stopped part way, the command first
+  corrects the spec metadata in `plan.json`. If the new text was already in place, it also marks the latest review round
+  stale.
   Each chat, mockup or draft turn gives the planner the whole spec, under "Author-provided spec". The planner treats
   the choices in the spec as settled and asks you only about the open ones. If the spec file is missing, is a symlink
   or was changed by hand, the turn does not start. Run `plan spec` again, then `plan resume`. If the plan was seeded
@@ -1463,8 +1465,14 @@ Plans:
   `sourceSessionId`, and `markdown`. It computes `sha256` and `bytes` from `artifacts/spec/spec.md` and uses `null`
   when `sourcePath` or `sourceSessionId` is not set. It exits 2 if the spec is missing, a symlink, not a regular file,
   or over 300,000 bytes, or if `spec.md` was changed by hand. If `plan spec` fails while it saves, `plan read-spec`
-  still prints the spec from before, but `planRev` can be 1 higher and `batchFresh` `false`. Run `plan spec` again to
-  finish the update, or save a new draft to keep the spec from before.
+  usually still prints the spec from before, but `planRev` can be 1 higher and `batchFresh` `false`. Run `plan spec`
+  again to finish the update, or save a new draft to keep the spec from before. If you had already put the new text into
+  `spec.md` by hand, the spec from before is gone. `plan read-spec` then exits 1 until Conveyor can mark the latest
+  review round stale. After that, it prints the new spec with its new metadata.
+  If `plan spec` stopped part way and the spec or a folder above it in the plan is now a symlink, each command that locks
+  the plan names the symlink, fails and keeps `plan.json` as it was. `plan list` still works: it names the symlink on
+  standard error and shows the metadata of the last spec that was saved in full. Put the real file or folder back, then
+  run the command again.
 - With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan spec`, `plan recover`, `plan resend`, `plan repair`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
@@ -1553,8 +1561,9 @@ Plans:
   state of each issue: `null` before a filing.
 - `plan artifact <id> decision|mockup|spec <name> <file | ->` keeps a decision, a mockup or a spec of the plan, in
   `artifacts/` of its folder. It refuses symlinks and non-regular files. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
-  text again changes nothing. A spec follows the rules of `plan spec`: the plan must be idle, with no filing started. The
-  name `spec.md` replaces the spec that `plan read-spec` prints, and its metadata.
+  decision or mockup text again changes nothing. A spec follows the rules of `plan spec`, also for the same text again: the
+  plan must be idle, with no filing started. The name `spec.md` replaces the spec that `plan read-spec` prints, and its
+  metadata.
 - `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
   6 reviewers, and then with a Judge if you give one. The Judge is not one of the 6. Reviewers on CLIs other than Codex
   run at the same time. Then each Codex reviewer runs on its own. Each seat is

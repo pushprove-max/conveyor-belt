@@ -5,6 +5,7 @@ PLANSPECBYTES=300000 # the largest spec artifact accepted (planspecpy(), planspe
 
 # Shared reader and validator for spec artifacts, over the no-follow opener of pylib/nofollow.py.
 #   validate <raw> <path|-> <out> <has_n> <name> <has_sp> <sp> <has_ss> <ss>  -> writes exact bytes to <out>; prints meta JSON
+#   sha      <id>  <plan folder>                                               -> prints the sha256 of spec.md, nothing with none
 #   read     <id>  <plan folder>                                               -> prints {name, sha256, bytes, updatedAt, sourcePath, sourceSessionId, markdown}
 read -r -d '' PLANSPECPY <<'PY' || true
 import hashlib, json, os, sys
@@ -97,6 +98,16 @@ elif mode == "read":
         "sourceSessionId": spec.get("sourceSessionId"),
         "markdown": text,
     }, ensure_ascii=False))
+elif mode == "sha":
+    pid, plan = sys.argv[4:]
+    try:
+        with nofollow.directory(plan, "artifacts/spec") as dir_fd:
+            with os.fdopen(nofollow.open_regular(dir_fd, "spec.md", single_link=False, label="spec artifact"), "rb") as f:
+                print(hashlib.sha256(f.read()).hexdigest())
+    except FileNotFoundError:
+        pass  # no spec.md in place: the caller reads the empty output as that
+    except (OSError, ValueError) as e:
+        die(f"the last change of the spec of plan {pid} is not finished, and its spec cannot be read: {e}. Put the real artifacts/spec/spec.md back")
 else:
     die(f"unknown spec mode: {mode}")
 PY
@@ -114,17 +125,23 @@ planspecval() {
   planspecpy validate "$raw" "$f" "$out" "$@"
 }
 
+# <id>: the sha256 of the spec.md in place while its replacement is not finished, nothing when there is none. Exit 2, with why,
+# when it is behind a link or is no regular file. One no-follow open both checks and reads. Bug: a folder swapped for a link
+# after a check of its own still gave the hash of a file outside the plan.
+planspecsha() { planspecpy sha "$1" "$PLANS/$1"; }
+
 # <id>: end a replacement of spec.md that stopped part way: the record has specWas only while one is not finished. With the new
 # bytes in place the review is stale (the bytes can be in place before it is: spec.md changed by hand to the file given) and
 # specWas goes; without them the spec before is the record's spec again. The caller holds the plan's lock: planlocked() runs
 # this before each command, so .spec is always the last spec stored. Bug: with specWas kept after a finished replacement,
 # that spec put back by hand and attached again was "unchanged", and the newer spec's draft and review stayed fresh.
+# A link on the way to spec.md is refused with the record as it was. Bug: the hash of a file outside the plan settled it.
 planspecsettle() {
-  local f=$PLANS/$1/artifacts/spec/spec.md r=$PLANS/$1/plan.json rev sha=''
+  local r=$PLANS/$1/plan.json rev sha
   [ -f "$r" ] || return 0
   rev=$(jq -r 'if has("specWas") then .planRev else empty end' "$r") || return 1
   [ -n "$rev" ] || return 0
-  if [ -f "$f" ] && [ ! -L "$f" ]; then sha=$(p_sha256 < "$f") || return 1; fi
+  sha=$(planspecsha "$1") || return
   if jq -e --arg sha "$sha" '.spec.sha256 == $sha' "$r" > /dev/null; then
     prvstale "$1" "the spec spec.md changed: planRev $rev" && planwrite "$1" 'del(.specWas)'
   else
