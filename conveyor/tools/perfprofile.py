@@ -33,6 +33,7 @@ from pylib.privacy import PrivacyError, scan_file
 from pylib.snapshot.facts import writeatomic
 from ssotaudit_scan import prepare_files
 
+OUTSIDE_RX = os.path.join(os.path.dirname(HERE), 'lib', 'outside-source.rx')
 MAX_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 200_000  # entries, V8 nodes, V8 samples, stack lines or pstats functions of one file
 MAX_NESTING = 32  # brackets of a JSON file
@@ -288,9 +289,13 @@ def _symbol(name, line, scopes):
 
 
 def _check_private(entries):
-    """Refuse a path or symbol that the project's privacy check refuses: Git can track a file with a private name."""
+    """Refuse a path or symbol that the project's privacy check refuses, or that holds a link or a person's handle.
+
+    Git can track a file with a private name. Only perfprivate() (lib/codeaudit-profile.sh) also knows people's names."""
     texts = sorted({entry[key] for entry in entries for key in ('path', 'symbol') if key in entry})
     try:
+        with open(OUTSIDE_RX, encoding='utf-8') as f:  # pitfallnamed() (lib/pitfalls.sh) reads it too
+            outside = re.compile(f.read().rstrip('\n'))
         with tempfile.NamedTemporaryFile() as f:
             f.write('\n'.join([*texts, '']).encode('utf-8', 'surrogateescape'))
             f.flush()
@@ -299,6 +304,8 @@ def _check_private(entries):
         raise ProfileError('the privacy check of the profile could not be made') from None
     if hits:
         raise ProfileError(f'a path or symbol of the profile fails the privacy check: {hits[0].rpartition(": ")[2]}')
+    if any(map(outside.search, texts)):
+        raise ProfileError('a path or symbol of the profile fails the privacy check: it holds an email, a link or a handle')
 
 
 def _build(found, root, commit, written):

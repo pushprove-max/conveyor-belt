@@ -13,6 +13,7 @@ pp_code() {
   printf 'function heavy() {\n  return 1;\n}\nheavy();\n' > "$1/src/app one.js"
   printf 'def one():\n    def says():\n        return 1\n    return says()\n\n\ndef two():\n    def says():\n        return 2\n    return says()\n' > "$1/src/twins.py"
   cp "$1/src/work.py" "$1/src/me@example.com.py"
+  cp "$1/src/work.py" "$1/src/@someone.py"
   git -C "$1" add -A && git -C "$1" commit -qm 'the profiled code' || fail "the code could not be committed"
   echo 'x = 1' > "$1/src/new.py"
 }
@@ -155,12 +156,12 @@ t_perfprofilequeue() {
   wait_until "[ \"\$(tarec $later .state)\" = done ]" "cat '$ta/$later.json'" || fail "the queued audit is not done"
   jq -e '(.findings | length == 2) and all(.findings[]; .measured.state == "stale")' "$ta/$later.json" > /dev/null || fail "a profile that expired in the queue was used: $(cat "$ta/$later.json")"
 
-  # The tool's own check passes this tracked path: only psprivate() refuses its handle.
-  cp "$R/app/store.py" "$R/app/@someone.py" && git -C "$R" add app && git -C "$R" commit -qm 'a private path' || fail "commit failed"
-  jq --arg s "$(git -C "$R" rev-parse HEAD)" '.commit = $s | .entries[0].path = "app/@someone.py"' "$ST/perf/profiles/run.json" > "$ST/perf/profiles/handle.json"
-  pp_audit --profile handle.json
-  grep -qF 'the profile is not used: a path or function name in it names a person, an email' "$T/$CASE/err" && ! grep -qF someone "$T/$CASE/err" \
-    && jq -e '.profile.used == false and (.profile.warning | contains("someone") | not) and all(.findings[]; has("measured") | not)' "$ta/$id.json" > /dev/null || fail "a private path was kept: $(cat "$T/$CASE/err" "$ta/$id.json")"
+  # The tool's own check passes this tracked path: only psprivate() refuses the name of a commit's author.
+  cp "$R/app/store.py" "$R/app/Some One.py" && git -C "$R" add app && GIT_AUTHOR_NAME='Some One' git -C "$R" commit -qm 'a private path' || fail "commit failed"
+  jq --arg s "$(git -C "$R" rev-parse HEAD)" '.commit = $s | .entries[0].path = "app/Some One.py"' "$ST/perf/profiles/run.json" > "$ST/perf/profiles/named.json"
+  pp_audit --profile named.json
+  grep -qF 'the profile is not used: a path or function name in it names a person, an email' "$T/$CASE/err" && ! grep -qF 'Some One' "$T/$CASE/err" \
+    && jq -e '.profile.used == false and (.profile.warning | contains("Some One") | not) and all(.findings[]; has("measured") | not)' "$ta/$id.json" > /dev/null || fail "a private path was kept: $(cat "$T/$CASE/err" "$ta/$id.json")"
 }
 
 # <single | batch> <label> <why>: files the record's two cards that way; each issue has the label and the measured lines.
@@ -228,10 +229,10 @@ t_perfexport() {
   ! grep -qF 'work.py' "$err" || fail "perf-export src/run.prof printed a captured path: $(cat "$err")"
   git -C "$R" checkout -q -- src/work.py
 
-  # A tracked path that holds a handle passes the tracked-file match and the tool's own check: only psprivate() refuses it.
-  cp "$at/work.py" "$at/@someone.py"
-  git -C "$R" add src/@someone.py && git -C "$R" commit -qm 'a private path' || fail "commit failed"
-  (cd "$R" && python3 -m cProfile -o src/run.prof src/@someone.py) > /dev/null || fail "no second pstats file"
+  # A tracked path with the name of a commit's author passes the tool's own check: only psprivate() refuses it.
+  cp "$at/work.py" "$at/Some One.py"
+  git -C "$R" add 'src/Some One.py' && GIT_AUTHOR_NAME='Some One' git -C "$R" commit -qm 'a private path' || fail "commit failed"
+  (cd "$R" && python3 -m cProfile -o src/run.prof 'src/Some One.py') > /dev/null || fail "no second pstats file"
   ! (cd "$R" && loop perf-export src/run.prof "$out") > "$err" 2>&1 && grep -qF 'names a person, an email' "$err" \
     || fail "perf-export src/run.prof kept a private path: $(cat "$err")"
   [ "$(cat "$out")" = "$was" ] || fail "a refused export changed the output file"

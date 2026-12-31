@@ -92,13 +92,14 @@ pitfallrule() { # <group json> <the control record, or "">
 # What <line> names that a proposed rule must not: the project (REPO, lib/paths.sh), a person (a login of the
 # pack's owners, a name of two words or more that main's commits give as their author) or an outside source (a URL,
 # an e-mail address or an @login), each word matched whole and in any case. Prints the first such, else nothing.
+# lib/outside-source.rx is the pattern of an outside source; tools/perfprofile.py reads it too.
 pitfallnamed() { # <line>
   local ns
   ns=$({ printf '%s\n' "$REPO"; jq -r '.[]? | if type == "string" then . else .login? | strings end' <<<"${PACKOWNERS:-[]}"
     git -C "$MAIN" log --format=%an 2>/dev/null | grep ' ' || :; } | sort -u) || return 1
-  jq -rn --arg l "$1" --arg ns "$ns" "$RX"'($l | ascii_downcase) as $d
+  jq -rn --arg l "$1" --arg ns "$ns" --rawfile outside "$CODE/lib/outside-source.rx" "$RX"'($l | ascii_downcase) as $d
     | ([$ns | split("\n")[] | select(test("[A-Za-z0-9]")) | select(ascii_downcase as $w | $d | test("(^|[^a-z0-9])" + ($w | rx) + "($|[^a-z0-9])"))] | first)
-      // ([$l | scan("https?://[^[:space:]]+|www\\.[^[:space:]]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]+|(?<![A-Za-z0-9])@[A-Za-z0-9][A-Za-z0-9-]*")] | first) // empty'
+      // ([$l | scan($outside | rtrimstr("\n"))] | first) // empty'
 }
 # The report: each group with its proposed line. Fails when the records cannot be read, or a line could not be had
 # (the group is printed with why).

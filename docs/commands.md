@@ -938,7 +938,7 @@ Tests:
   A file over 512 KiB is not read, so its functions have no symbol. Its top-level code has the symbol `<module>`.
   Only files that Git tracks at the `HEAD` commit get an entry. Code that ran from a path with `..` or through a symbolic link gets none, because the link can change after the run. The time of all other code stays in `total`, so you can see the share of each entry.
   The command writes nothing and exits 1 if a profiled file differs from `HEAD`, if the file is over 64 MiB or 200,000 functions, or if a time is negative or not finite.
-  It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address. The project's own name is allowed.
+  It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address or a handle such as `@name`. The project's own name is allowed.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read
