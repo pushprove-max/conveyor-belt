@@ -334,13 +334,13 @@ def _repo_at(records, main):
 
 
 def _board_checkout(main, *, copy):
-    """Verify the checkout on the Board's machine of the project whose build host folder is main. copy makes it when
-    there is none. Refused, ValueError or OSError gives the reason."""
+    """Verify and return the checkout on the Board's machine of the project whose build host folder is main. copy makes
+    it when there is none. Refused, ValueError or OSError gives the reason."""
     meta = _term_foreman._term_host_meta()
     repo = _repo_at(meta['recordsMap'], main)
     if repo is None:
         raise ValueError(f'conveyor/host.json has no record for {main}')
-    _project_checkout.remote_project_checkout(repo, meta, copy=copy, wizard=True)
+    return _project_checkout.remote_project_checkout(repo, meta, copy=copy, wizard=True)[0]
 
 
 def _copy_here(job_id, main):
@@ -379,7 +379,8 @@ def start_copy(job_id, target_dir):
 def _copy_state(target_dir, job_id):
     """The state of the copy, from the address that the project has on the build host now. After a failed copy the reason
     has the copy's error and the error of this check. BuildHostSilent when no copy failed and the address is not known:
-    neither done nor failed would be true, and the wizard reads the job again."""
+    neither done nor failed would be true, and the wizard reads the job again. A done copy has a reason when Claude Code
+    still asks to trust it."""
     fault = None
     queued = False
     try:
@@ -391,7 +392,7 @@ def _copy_state(target_dir, job_id):
         return COPY_RUNNING
     failed = last if last is not COPY_DONE else None
     try:
-        _board_checkout(target_dir, copy=False)
+        checkout = _board_checkout(target_dir, copy=False)
     except (_auth.Refused, ValueError, OSError) as e:
         if failed is None and isinstance(e, _project_checkout.BuildHostSilent):
             raise
@@ -399,7 +400,7 @@ def _copy_state(target_dir, job_id):
         if earlier and earlier != reason:
             reason = f'{earlier.rstrip(".")}. A new check of the checkout also failed: {reason}'
         return {'state': 'failed', 'reason': reason}
-    return COPY_DONE
+    return {**COPY_DONE, 'reason': _project_checkout.trust_fault(checkout)}
 
 
 def read_job(host, target, engine, job_id, exec_fn):

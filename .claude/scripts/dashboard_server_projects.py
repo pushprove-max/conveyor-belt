@@ -781,9 +781,9 @@ class Projects:
                 return self._projects_reply_err(502, f'{host} returned an invalid login list: {e}')
         elif not isinstance(data, dict):
             return self._projects_reply_err(502, f'{host} returned an unexpected JSON shape')
-        elif 'folderBase' not in data:
-            base = _default_folder_base(records)
-            if base:
+        else:
+            data['copiesHere'] = target is not None  # the Board copies the project from the build host to its own machine
+            if 'folderBase' not in data and (base := _default_folder_base(records)):
                 data['folderBase'] = base
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 

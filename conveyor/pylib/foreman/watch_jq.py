@@ -258,6 +258,25 @@ PROBLEMS_BODY = r'''
               "push ran out of time: the pre-push hook killed its checks\($how), so the check it stopped gave no result and no fix card is made\(if .loop == true then ", and nothing is asked of you" else "" end)"] end
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
+    # A push that has run for the pack's tunables.pushSlowMin minutes (health pushSlow, pylib/snapshot/health.py
+    # pushslow()), in any stage: once each time it has run that long again (turn), by the time health was read.
+    (. as $h | .pushSlow | objects | (.failed | map("\(.file) ("
+          + ((if .commits == null then ["the later commits could not be read"] elif .commits == [] then [] else ["later commit \(.commits | map(.[0:12]) | join(", "))"] end)
+             + (.cards | map("fix card \(if .card == null then "not picked yet" else "\(ref), \(.state)" end)"))
+             | if . == [] then "no later commit or fix card" else join("; ") end) + ")")) as $failed
+      | ["pushslow:\($h.pushing.started):\($h.pushing.pid):\(.turn)", "slow push", "",
+         ("a push has run for \(.minutes) minutes: commit \($h.pushing.sha | tostring | .[0:12]), stage \($h.pushing.stage); "
+          + (if .running != [] then "running \(.running | join(", "))" else "its record names no running test file" + (($h.pushing.line | strings | "; its last output: " + one) // "") end)
+          + "; failed files: \(if $failed == [] then "none recorded" else $failed | join(", ") end); waiting: "
+          + (if $h.pushing.ahead == null then "the count of commits is not known" else "\($h.pushing.ahead) commit(s) not pushed" end)
+          + (($h.unpushed | arrays | select(. != []) | " (\(map(ref) | join(", ")))") // "") | squeeze)]),
+    # Landed work that waits past the pack's tunables.pushWaitMin while pushes fail (health pushLate, health.py
+    # pushlate(); a hold of the owner, a release or the batch rule gives none, healthrun.py latehold()): once each time
+    # it has waited that long again.
+    (.pushLate | objects
+      | ["pushlate:\(.card):\(.turn)", "landed work waits", ref,
+         ("\(ref) landed \(.minutes) minutes ago as \(.sha | tostring | .[0:12]) and is not pushed; \(.tries | length) pushes failed or were stopped since: "
+          + (.tries | map("\(.time) of \((.sha | strings | select(. != "") | .[0:12]) // "a commit not recorded"): \(.why)") | join("; ")) | squeeze)]),
     # A file can pass alone after failing before the push or in its hook. Wake once per push. Only an issue
     # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh,
     # and, for a kept snapshot read after a `control release`, snapprint() in conveyor/commands/snapshot.sh) is

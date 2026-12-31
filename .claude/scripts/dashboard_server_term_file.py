@@ -247,17 +247,38 @@ def _term_file_parse_range(header_val, total_len):
 def _term_file_open_nofollow(nofollow, path):
     """(the real path, a descriptor) of the regular file at an absolute path, with nofollow (conveyor/pylib/nofollow.py).
     ValueError when the file or a folder of the path is a link. Only the home folder and a folder directly in / can be
-    reached through one (/home, or /tmp of macOS): the system makes those. A .. goes up in the text of the path, never
-    through a link. It also runs on the build host, by its source text."""
-    path = '/' + os.path.normpath(path).lstrip('/')
-    folder, name = os.path.split(path)
-    base = os.path.normpath(os.path.expanduser('~'))
-    if base == '/' or not (folder + '/').startswith(base + '/'):
-        base = '/' + folder.split('/')[1]
-    rel = folder[len(base):].strip('/')
-    with nofollow.directory(base, rel) as dir_fd:
-        return (os.path.join(os.path.realpath(base), rel, name),
-                nofollow.open_regular(dir_fd, name, single_link=False, label='file'))
+    reached through one (/home, or /tmp of macOS): the system makes those. A .. goes up only from a real folder, never
+    from a link, those two included. Each part, .. too, is opened from the folder before it, never worked out as text, so
+    the path means what it means to the system. It also runs on the build host, by its source text."""
+    # A handle that needs search permission only, as a step through a folder does: a folder can be entered but not listed.
+    step = getattr(os, 'O_PATH', getattr(os, 'O_SEARCH', os.O_RDONLY)) | os.O_DIRECTORY
+    home = [p for p in os.path.normpath(os.path.expanduser('~')).split('/') if p]
+    *folders, name = [p for p in path.split('/') if p not in ('', '.')] or ['']
+    at, linked, real = [], 0, '/'  # the names of the open folder, how many of them lead to the last link, its real path
+    fd = os.open('/', step)
+    try:
+        for i, part in enumerate(folders):
+            flags = step | os.O_NOFOLLOW
+            if part == '..':
+                if at and len(at) == linked:
+                    raise ValueError(f"directory {'/' + '/'.join(at)!r}: symlink")
+                at, real = at[:-1], os.path.dirname(real)
+            else:
+                system = not at or len(at) < len(home) and (at + folders[i:])[:len(home)] == home
+                at, real = [*at, part], os.path.join(real, part)
+                if system and stat.S_ISLNK(os.lstat(part, dir_fd=fd).st_mode):
+                    flags, linked, real = step, len(at), os.path.realpath(real)
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                raise
+            except OSError as e:
+                raise nofollow._open_err(e, fd, part, '/' + '/'.join(at), True, label='directory') from None
+            os.close(fd)
+            fd = child
+        return os.path.join(real, name), nofollow.open_regular(fd, name, single_link=False, label='file')
+    finally:
+        os.close(fd)
 
 
 def _term_file_nofollow():

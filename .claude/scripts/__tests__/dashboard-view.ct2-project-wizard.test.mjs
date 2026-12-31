@@ -1357,6 +1357,58 @@ test('Back to a finished job shows no state of the copy before a new read', asyn
   assert.ok(copyStep().textContent.includes(other));
 });
 
+// Opens Review with GET /api/projects/options still out. Returns { w, answer }: answer(reply) ends that read.
+async function reviewBeforeOptions() {
+  let end;
+  const options = new Promise((resolve) => { end = resolve; });
+  const { w } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      'GET /api/projects/options': () => options,
+    },
+  });
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const owner = act(wiz(w), 'pw-q-owner');
+  owner.value = 'team-a';
+  owner.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.ok(act(wiz(w), 'pw-start'), 'Review is open');
+  const answer = async (reply) => { end(await reply); await settle(); await settle(); };
+  return { w, answer };
+}
+
+const TRUST = "Claude Code will trust the copy. The project's own settings and hooks can run commands.";
+const COPY_TRUST = `If the Board's machine has no checkout of this project, the Board makes a copy and ${TRUST} A checkout that is there already keeps its trust setting.`;
+
+// Bug caught: the user confirmed Review with no word that Claude Code will trust the copy. Or Review promised it, and
+// let the user confirm, before the server said whether the Board makes a copy. Or it promised trust for a checkout that
+// is there already: copiesHere is true for that one too, and setup does not change its trust.
+for (const copiesHere of [true, false]) {
+  test(`Review waits for the server, then ${copiesHere ? 'says that Claude Code will trust the copy' : 'says nothing of a copy that the Board does not make'}`, async () => {
+    const { w, answer } = await reviewBeforeOptions();
+    assert.ok(!wiz(w).textContent.includes(TRUST));
+    assert.match(wiz(w).textContent, /Checking whether the Board copies this project/);
+    assert.equal(act(wiz(w), 'pw-start').disabled, true);
+    await answer(jsonRes(200, { starters: ['empty'], questions: [], copiesHere }));
+    assert.equal(wiz(w).textContent.includes(COPY_TRUST), copiesHere);
+    assert.equal(wiz(w).textContent.includes('will trust'), copiesHere);
+    assert.doesNotMatch(wiz(w).textContent, /Checking whether the Board copies/);
+    assert.equal(act(wiz(w), 'pw-start').disabled, false);
+  });
+}
+
+// Bug caught: the read failed, and Review kept its promise of trust with no word of the failure.
+test('Review shows why it could not check for a copy, and what Claude Code does if there is one', async () => {
+  const { w, answer } = await reviewBeforeOptions();
+  await answer(jsonRes(502, { error: 'options down' }));
+  assert.ok(wiz(w).textContent.includes(
+    `Could not check whether the Board copies this project to its own machine: options down. If it does, ${TRUST}`));
+  assert.equal(act(wiz(w), 'pw-start').disabled, false);
+});
+
 // Bug caught (D4): inspected commands interpreted as HTML/backticks instead of plain text, approval checkbox defaulted on,
 // command list/checkbox shown with no commands, submitted start request omitted reviewed {commit, commands},
 // re-inspecting a changed commit kept old approval, or finish page hid "The project's own commands were not run.".

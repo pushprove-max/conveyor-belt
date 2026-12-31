@@ -50,6 +50,11 @@ record's own:
     neither once the owner stopped the run's wait (its waitStopped)
   a push that failed its check (health's pushError.kind check), at once and again for each commit it fails on: the
     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once; a new block on the same commit wakes on its own (pushblock.py pushsame())
+  a push that has run for the pack's tunables.pushSlowMin minutes, in any stage (health's pushSlow), and again each time it
+    has run that long again; landed work that has waited tunables.pushWaitMin minutes for a push while two pushes or more
+    failed or were stopped (health's pushLate), and again each time that many minutes pass: not while automatic pushes
+    are off, a release run holds pushes, or the rule Push after a combined test run holds the push (its run is not due,
+    or a check of its last run failed). A poll wakes for one of these at most; the next poll wakes for the next
   a card's test step that refused a full run of its tests (health's refused: the engine's tests()), once a test line
   the machine hold (health's machineHold: the engine's mainred.sh machinehold()), once a hold, naming the controls and the cases that fail
   a merge of the landing pull request that GitHub refused (health's landingPr.merge), once a refusal, with GitHub's reason
@@ -109,7 +114,9 @@ BARE = re.compile(r" \(as of [0-9]{2}:[0-9]{2}Z\)$")
 TAIL = re.compile(r"^( \(as of [0-9]{2}:[0-9]{2}Z\))?(; (the review-retry of #[0-9]+ failed|#[0-9]+ was retried \(review-retry\), "
                   r"but the act was not logged|review-retry left it for the owner): .*)?$")
 SINCE = re.compile(r" is blocked since (?P<t>[0-9T:-]+Z):")
-QUIET = ("suite ended", "release started again", "kind no lane takes", "push fix in flight", "push timed out")  # status lines with no "needs you"
+LATE = ("slow push", "landed work waits")
+# Status lines with no "needs you". A late push is the Foreman's to handle, not the owner's.
+QUIET = ("suite ended", "release started again", "kind no lane takes", "push fix in flight", "push timed out", *LATE)
 
 
 def wake(rows):
@@ -523,6 +530,10 @@ class Poll:
         self.holdlandings()
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
+        # One late push row a poll: the waiter relays all that is pending in one turn, and each of these is due its own.
+        # The others stay unreported, so the next poll wakes for them.
+        wait = [x for x in new if f(x, 2) in LATE][1:]
+        self.cur, new = ([x for x in xs if x not in wait] for xs in (self.cur, new))
         # A new wake also names each blocked card an earlier wake holds that no session has got (reminders()).
         if new and ended():
             return 2

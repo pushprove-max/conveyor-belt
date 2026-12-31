@@ -513,7 +513,8 @@ def endedrows(changed, st, kept, now, args):
     with records.redheld(f) as raw_red:
         red = records.redpush(raw_red)
         old = healthrun.healthlines(records.ask(st, [("lines", ["retried"])])[0]) if red else []
-        error = health.pusherror(changed, old, set(ahead), red, {**ctx, "ctl": ctl, "recheck": healthrun.fixrecheck(f)})
+        fixctx = {**ctx, "ctl": ctl, "recheck": healthrun.fixrecheck(f)}
+        error = health.pusherror(changed, old, set(ahead), red, fixctx)
     ahead_count = len(ahead) if has_base else None
     push = healthrun.pushcards(f, changed, running, nt)
     if push is not None:
@@ -526,6 +527,7 @@ def endedrows(changed, st, kept, now, args):
     current = health.withnames({"ahead": ahead_count, "unpushed": pending, "pushing": push, "pushLast": last,
                                 "landingPr": health.landingpr(changed, lp), "landingMerged": health.landingmerged(changed, lm),
                                 "pushError": healthrun.pushcards(f, changed, error, nt),
+                                **healthrun.latepush(f, ctl, running, pending, red, changed, old, fixctx, f.clock()),
                                 **health.pushfailures(changed, pending)}, names)
     health.pushtitles(current, changed, old, previous)
     ft_cards = ftcards(f)
@@ -550,6 +552,9 @@ def endedrows(changed, st, kept, now, args):
     from .snapneeds import pushitem
     _, yes, lintyes = f.names()
     result = {"pushNow": current, "pushRows": pushitem({**current, **ctx}, ctl, (yes, lintyes))}
+    if len(health.pushtries(changed, pending)) > 1:
+        # pushLate then turns on the clock, the release lock and the push worker's hold: snapupdate() keeps no such result.
+        result["pushTimed"] = True
     if ft_cases is not None and ft_cases != cases:
         result["ftCases"] = ft_cases
         result["ftRun"] = {k: ft_last.get(k) for k in ("time", "started", "sha", "id")}

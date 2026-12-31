@@ -615,9 +615,13 @@ maplinked() { # <test file> <commit> <worktree>
 testdocs() { # <test file> <commit> <its text>
   local dx='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])'
   grep -oE "[A-Za-z0-9_.*-]+$dx" <<<"$3" | sed 's|^|:(top,glob)**/|'
-  { maplinked "$1" "$2" . | sed 's/^/:(top,literal)/'
-    linkspecs "$1" "$2"
-  } | grep -E "($dx|\\*)\$|^:\\(top,glob\\)"
+  testlinked "$1" "$2" | grep -E "($dx|\\*)\$|^:\\(top,glob\\)"
+}
+# The files linked to <test file>, as git pathspecs: those the test map (maplinked()) or the links of <commit>
+# (linkspecs()) give it. Run in the main checkout.
+testlinked() { # <test file> <commit>
+  maplinked "$1" "$2" . | sed 's/^/:(top,literal)/'
+  linkspecs "$1" "$2"
 }
 # The keys of the links of <commit> (.conveyor/test-links.json) that link <test file>, as git pathspecs: a key with a *
 # (LINKRX, lib/prompts.sh) as a glob, whose * and ** git reads as the links do (its ? and [ escaped), any other key as
@@ -635,9 +639,7 @@ linkspecs() { # <test file> <commit>
 testinputs() { # <test file> <commit> <its text>
   printf ':(top,literal)%s\n' "$1"
   grep -oE '[A-Za-z0-9_.*-]+\.[A-Za-z][A-Za-z0-9]*' <<<"$3" | grep -vE '^\*\.' | sort -u | sed 's|^|:(top,glob)**/|'
-  { maplinked "$1" "$2" . | sed 's/^/:(top,literal)/'
-    linkspecs "$1" "$2"
-  } | sort -u
+  testlinked "$1" "$2" | sort -u
 }
 
 # The files of <lines> (one a line), the first 12 joined by ", ", and how many more there are.

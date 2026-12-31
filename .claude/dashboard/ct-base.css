@@ -826,7 +826,6 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
     min-width: 44px; min-height: 44px;
   }
   :is(.plan-studio, .plan-confirm, .plan-review-drawer) :is(input, select, textarea, select.field) { font-size: 16px; }
-  .quick-picks { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
   .options-grid { grid-template-columns: 1fr; }
 }
 @container panel-col (max-width: 700px) {
@@ -834,7 +833,6 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
     min-width: 44px; min-height: 44px;
   }
   :is(.plan-studio, .plan-confirm, .plan-review-drawer) :is(input, select, textarea, select.field) { font-size: 16px; }
-  .quick-picks { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
   .options-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 900px) {

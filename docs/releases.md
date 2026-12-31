@@ -465,10 +465,20 @@ the release starts nothing on GitHub here.
 - Conveyor keeps the pass for the commit. The next release of the same commit uses it and starts no new run. A new
   commit needs a new run.
 - `release --anyway` goes over a failed suite only. The deployment test must still pass.
+- `release-prep <version>` and `release-run prep <version>` can start while a release waits for its deployment test. The
+  release keeps its wait. If the test ends first, the release goes on when `release-prep` ends. Until then, no card lands.
+  A second `release` or `release-run <version>` is refused until both have ended.
+- The record of that `release-prep` is `release/prep.json` in the cards folder, and `release-run prep` writes its output to
+  `release/prep.log`. The Board does not show this run. `release-run stop <version>` stops it by its version. When both
+  runs have the same version, the first stop ends the release and the second ends `release-prep`.
+- After the wait, the release reads the `conveyor/release-suite` status of its commit again. When that `release-prep`
+  posted a failure there, or the status cannot be read, the release stops with nothing tagged. `release --anyway` does
+  not read the status again.
+- If the suite of that `release-prep` fails, no fix cards come from it, and `release --anyway` does not go over it. Run
+  `release-prep` again after the release has ended.
 
-The Board's Release panel shows the workflow, the GitHub run with its link, the jobs done and the result in the step
-**Deployment test**, before **Release**. The
-record of the release (`release/run.json` in the cards folder) has the same facts in `deploy`.
+The Board's Release panel shows the workflow, the link to the GitHub run, the jobs done while it runs, and the result in
+the step **Deployment test**, before **Release**. The record of the release (`release/run.json` in the cards folder) has the same facts in `deploy`.
 
 ### After a failed deployment test
 

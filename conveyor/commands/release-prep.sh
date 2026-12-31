@@ -378,16 +378,25 @@ relfirst() { # <version> <commit>
 }
 # The release lock (its descriptor RELLK), held until the command ends, then the release hold (relhold(),
 # lib/push.sh): no card lands on main while the command runs. 1: either could not be made; 2: another run holds the lock.
+# While a release waits on its deployment test, release-prep runs beside it, with a lock and a record of its own
+# (relbeside(), lib/reldeploy.sh). No other run starts until both have ended.
 # Run by release-run (releasego()), it takes the lock that run holds, by the descriptor CONVEYOR_RELEASE_LOCK names
 # when that is open on the lock file: the flock of that same open file holds, where a new open of it would be refused.
+# prep.lock is for release-prep alone, and flock is asked of either: an open descriptor by itself holds no lock. With
+# prep.lock comes the release hold, which releasego() took too: without it, relbeside() says whether a release waits.
+# Both must be held before they are asked of the descriptors (relpreps(), relheld()): free, nobody took them for this
+# run, which is then one like any other. The release's record does not say it: that release can end after releasego()
+# looked, and its record must stay as it is, for `release-run deploy again`.
 RELLK=''
 rellock() { # <command name> <version>
-  local d=${CONVEYOR_RELEASE_LOCK:-}
-  unset CONVEYOR_RELEASE_LOCK
+  local d=${CONVEYOR_RELEASE_LOCK:-} h=${CONVEYOR_RELEASE_HOLD_FDS:-}
+  unset CONVEYOR_RELEASE_LOCK; h=${h%% *}
+  if [ "$1" = release-prep ] && p_fdis "$d" "$CARDS/release/prep.lock" && [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ] \
+    && p_fdis "$h" "$RELHOLD" && relpreps && relheld && flock -n "$h" && flock -n "$d"; then RELLK=$d; relbesiderec; relhold "$1" "$2"; return; fi
   if p_fdis "$d" "$CARDS/release/lock"; then RELLK=$d
   else mkdir -p "$CARDS/release" && { exec {RELLK}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: $1: its lock could not be made; nothing run" >&2; return 1; }
   fi
-  flock -n "$RELLK" || { echo "conveyor: $1: release-prep or release is already running; this one is not started" >&2; return 2; }
+  { flock -n "$RELLK" && ! relpreps; } || { [ "$1" = release-prep ] && relbeside && exec {RELLK}>&- && RELLK=$RELPREPLK && relbesiderec; } || { echo "conveyor: $1: release-prep or release is already running; this one is not started" >&2; return 2; }
   relhold "$1" "$2"
 }
 # The suite's mode: the flag the command is given (release-prep, release-run), else empty: relsuite() takes the record's suiteMode.
@@ -901,12 +910,12 @@ release() { # <version>
 # relwaitend(), lib/relskip.sh), which the run writes its exit to and removes: ended, run.log is printed (on stderr when
 # it failed) and this shell ends as the run did; still running, one line says so.
 releasego() { # <version> [prep: release-prep alone | anyway <who> | again: `release-run deploy again`]
-  local ok='' lk d='' re='' RDOWN=() # re: 1 for again; RDOWN: its --allow-commit arguments (rd_again(), lib/reldeploy.sh)
+  local ok='' lk d='' re='' log=$CARDS/release/run.log RDOWN=() # log: prep.log beside a release that waits, whose own output goes on in run.log; re: 1 for again; RDOWN: its --allow-commit arguments (rd_again(), lib/reldeploy.sh)
   # The release lock, taken here, before run.log is opened, and kept by the run's process (CONVEYOR_RELEASE_LOCK, its
   # descriptor, for its release-prep and release, rellock()): a second release-run, while the first waits for its
   # hold (a push under way), is refused, and does not wait behind it nor write over its run.log.
   relother release-run "$1" || return 1; { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: release-run: its lock could not be made; nothing run" >&2; return 1; }
-  flock -n "$lk" || { exec {lk}>&-; echo "conveyor: release-run: release-prep or release is already running; this one is not started" >&2; return 2; }; relother release-run "$1" || { exec {lk}>&-; return 1; } # here, not only in run.log; and before the lock (above), as a lock taken for a moment refuses the release-run relfixes() starts a waiting run with
+  { flock -n "$lk" && ! relpreps; } || { [ "${2:-}" = prep ] && relbeside && exec {lk}>&- && lk=$RELPREPLK log=$CARDS/release/prep.log; } || { exec {lk}>&-; echo "conveyor: release-run: release-prep or release is already running; this one is not started" >&2; return 2; }; relother release-run "$1" || { exec {lk}>&-; return 1; } # here, not only in run.log; and before the lock (above), as a lock taken for a moment refuses the release-run relfixes() starts a waiting run with
   if [ "${2:-}" = again ]; then # what it runs is read under the lock: rd_again(), lib/reldeploy.sh
     rd_again "$1" || { exec {lk}>&-; return 1; }; ok=$RDSHA re=1
     if [ -n "$RDBY" ]; then set -- "$1" anyway "$RDBY"; else set -- "$1"; fi
@@ -926,13 +935,13 @@ releasego() { # <version> [prep: release-prep alone | anyway <who> | again: `rel
     # and released again without the owner's second press.
     if [ "${2:-}" = anyway ]; then CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" --anyway --by "$3" "${RDOWN[@]}"
     elif [ -n "$ok" ]; then CONVEYOR_RELEASE_SHA=$ok CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" "${RDOWN[@]}"
-    else bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" "${RDOWN[@]}"; fi ) >"$CARDS/release/run.log" 2>&1 < /dev/null 8>&- &
+    else bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") CONVEYOR_RELEASE_RETEST=$re bash "$HERE/conveyor.sh" release "$1" "${RDOWN[@]}"; fi ) >"$log" 2>&1 < /dev/null 8>&- &
   exec {lk}>&- # the run's process holds the lock now
   if [ -n "$d" ] && relwaitend; then
     if [ "$RELWAITRC" = 0 ]; then cat "$CARDS/release/run.log"; else cat "$CARDS/release/run.log" >&2; fi
     return "$RELWAITRC"
   fi
-  if [ "${2:-}" = prep ]; then echo "conveyor: release-run: release-prep $1 is running, and nothing is released; its output is in $CARDS/release/run.log"
+  if [ "${2:-}" = prep ]; then echo "conveyor: release-run: release-prep $1 is running, and nothing is released; its output is in $log"
   elif [ "${2:-}" = anyway ]; then echo "conveyor: release-run: release $1 is running over release-prep's failed suite, by $3; its output is in $CARDS/release/run.log"
   elif [ -n "$ok" ]; then echo "conveyor: release-run: release $1 is running, with the suite that passed on ${ok:0:12}; its output is in $CARDS/release/run.log"
   else echo "conveyor: release-run: release-prep $1 is running, then release $1 once its suite passes; their output is in $CARDS/release/run.log"; fi

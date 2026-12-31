@@ -891,7 +891,7 @@ Tests:
 - `concurrency-audit dismiss <pair id> --why <reason>` dismisses a finding. `concurrency-audit restore <pair id>` opens it again.
 - `concurrency-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and head without candidate caps.
   A missing file, missing symbol, parse error or new ID under the same detector, path and owner gives `Could not verify`. A matching finding gives `Still present`. When the finding is gone, it gives `Verified`.
-- `testaction perf-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Performance** at a pinned commit.
+- `testaction perf-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off] [--profile <name>]` runs **Performance** at a pinned commit.
   It reads only tracked production files in Python, JS/TS, Shell, Go, Rust and SQL. It never runs or times the code. `--area` filters the reported candidates only.
   It finds linear lookups and full copies in loops, database queries and process starts for each item, repeated full reads, limits applied after a full load, and startup work that only one branch uses.
   A candidate needs a costly operation, an input that makes it grow, and no protection such as an index, a batch or a limit.
@@ -903,8 +903,21 @@ Tests:
   `Same result:` reads `a test compares all results and side effects of <function>, with their types, order and errors, before and after the fix`. In place of `<function>`, put the name of the function of the finding in backticks.
   Conveyor rejects a card with other text in either bullet, and the refusal gives the text to use.
   Findings stay under `testactions/perf/findings.json` in the state folder. Use `testaction perf-audit stop <id>` to stop the audit.
+  `--profile <name>` ranks the findings with a profile that you measured. Without it, the audit reads no profile and no test times.
+  The scan always reads the pinned code alone. When the scan has ended, the audit leaves out the candidates that you dismissed or filed, so that the model does not judge them again.
+  Put the file in the `perf/profiles` folder of the state folder (`conveyor.sh state-dir` prints that folder), and give its name there, such as `run.json`. It can be an export of `perf-export`, a V8 `.cpuprofile` file or a `.folded` file of collapsed stacks.
+  A finding becomes **Measured hot** (P1) when all of these are true:
+  - The profile names the commit that the audit pinned. Only a `.json` profile names its commit.
+  - The profile is at most 7 days old, both when the audit starts to run and when you file the card.
+  - The cost belongs to the function of the finding, or to the lines of its site. A cost on a line of another function does not count.
+  - The cost is at least 5% of the profile's total, and at least 100 ms of CPU or wall time, 16 MiB allocated or read, 100 queries or 100 samples. Written bytes have no limit here, so they never make a finding hot.
+
+  Hot findings come first in the audit. The finding keeps its own condition, such as **Repeated work**, and its card gives the measured cost and share, for example `480 ms CPU in this function · 24% of profile`. This is the cost of the function, not the time that a fix saves.
+  A profile that names another commit, or no commit, cannot make a finding hot. If the file of the finding is the same in the other commit, the card shows the cost as context only. If the file changed, or the profile is more than 7 days old, the card says `Profile is out of date`.
+  If the profile is missing, is not valid, is over 64 MiB, is outside the folder (also through a symbolic link), or has a path or function name that the privacy check refuses, the audit runs without it and prints a warning. The warning does not repeat the name.
+  A profile never changes a pair ID or the result of `perf-audit verify`.
 - `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
-  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Repeated work** (P2) and **Startup work** (P2) before **Large input** (P3).
+  files the proposed cards. Each card gets the priority of its finding: **Measured hot** (P1), **Repeated work** (P2), **Startup work** (P2) or **Large input** (P3). With `--batch`, Conveyor groups findings by area, and each batch gets the highest priority of its findings. `--prio` replaces these priorities.
   The text you give with `--edit` must pass the same checks for its finding. If it does not, Conveyor files nothing.
 - `perf-audit dismiss <pair id> --why <reason>` dismisses a finding. `perf-audit restore <pair id>` opens it again.
   A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID. A change to a comment keeps the ID.
@@ -919,13 +932,13 @@ Tests:
 - `perf-export <prof> <out>` converts a Python `cProfile` file (pstats data) to a performance profile in JSON, and writes it to `<out>`. An existing `<out>` file is replaced.
   Use it only on a file that you made and trust. Python loads this format with `marshal`, and a harmful file can crash Python or do worse.
   Run your program from the top folder of the checkout, for example `python3 -m cProfile -o run.prof app.py`. Then run `perf-export` in the same checkout, at the same commit.
-  Use the default timer of `cProfile`, which measures wall time. A pstats file does not name its timer, so the command cannot find a different one. Do not export a profile made with a CPU timer such as `time.process_time`, because the export would call its times wall time.
-  The export has the version, commit, capture time, source, metric (`wall_us`, microseconds), total and entries. The capture time is when the pstats file was last written.
+  Use a timer that counts in seconds: the default timer of `cProfile`, which measures wall time, or a CPU timer such as `time.process_time`. A pstats file does not name its timer, so the export does not say which kind of time it has.
+  The export has the version, commit, capture time, source, metric (`time_us`, microseconds of wall or CPU time), total and entries. The capture time is when the pstats file was last written.
   Each entry gives a path, its own time in `self` and the number of calls. It gives the line when there is one, and the symbol when the file at that commit has exactly one that matches.
   A file over 512 KiB is not read, so its functions have no symbol. Its top-level code has the symbol `<module>`.
   Only files that Git tracks at the `HEAD` commit get an entry. Code that ran from a path with `..` or through a symbolic link gets none, because the link can change after the run. The time of all other code stays in `total`, so you can see the share of each entry.
   The command writes nothing and exits 1 if a profiled file differs from `HEAD`, if the file is over 64 MiB or 200,000 functions, or if a time is negative or not finite.
-  It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address. The project's own name is allowed.
+  It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address or a handle such as `@name`. The project's own name is allowed.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read
@@ -1338,7 +1351,7 @@ Plans:
   `inSync` is `true` for a plan that already has the same text. The preview uses the session's project unless you send
   `repo`. Send `fromSession` set to `true` in place of `path` to preview the newest `.md` file in the session's folder.
   Conveyor refuses a path that goes through a symlink. It allows one only for your home folder or a folder directly in
-  `/`, such as `/tmp` on macOS. An `.html` mockup has `oversize` set to `true` if it is over the mockup
+  `/`, such as `/tmp` on macOS. It refuses every path with `..` directly after a symlink. An `.html` mockup has `oversize` set to `true` if it is over the mockup
   size limit of the Conveyor host.
   Without `preview`, send `repo` and either `path` or your own `markdown`. This makes a plan, with an optional `title` and
   `includeMockupPath`. To update a plan, send `targetPlanId` and `targetRev` in place of these two fields.
@@ -1777,6 +1790,9 @@ Lanes and the Foreman:
   Other paths and text pass without a check. The pack setting `review.pageFiles` names paths that need a design or a reason.
   For several views use `--view-click`, `--omit-view` and `--last`. Run `research-file --mockup-update <issue> <file>`
   to replace the design. See [Lane files](lanes.md#lane-files).
+  `research-file --plan <spec.md> [--title <title>] [--mockup <file.html>] [--shot <file>]...` makes a plan from a Markdown
+  spec on the project's Conveyor host. `research-file --plan <spec.md> --update <planId> [--rev <rev>]` replaces the spec
+  of a plan. Both print the plan's id and its Board address, and run no model.
   `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
   `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or
@@ -2045,7 +2061,8 @@ GitHub and releases:
   `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite, no remote CI checks and no deployment test
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
-  stops the run only when the run is of that version. Both cancel the run's deployment test on GitHub, and exit with 3
+  stops the run only when the run is of that version. It also stops a `release-prep` of that version that runs while a
+  release waits for its [deployment test](releases.md#the-deployment-test). Both cancel the run's deployment test on GitHub, and exit with 3
   when the release is stopped but GitHub did not cancel that test.
   `release-run stop <since>` is the **Stop** of a run that an older version of Conveyor left waiting for its notes card. It ends only the wait of the run
   that started at `<since>`. If that run has started again, it stops nothing.

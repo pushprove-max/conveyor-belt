@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""New terminal for a project of a remote build host: the Board's model list and the project copy that a start or the
-Add a project wizard makes."""
+"""New terminal for a project of a remote build host: the project copy that a start or the Add a project wizard makes."""
 import contextlib
 import datetime
+import importlib.util
 import json
 import os
 import shutil
@@ -16,95 +16,13 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
-from term_lane_helpers import add_worktree, init_main_repo
+from remote_projects_helpers import MODELS, URL, RemoteProjectsCase
+from term_lane_helpers import add_worktree, init_main_repo, write_fake_login_shell
 
-URL = 'git@git.example.com:acme/shop.git'
 JOB = 'pa-20261231T010000Z-101-1'
-MODELS = {'claude': ['claude-fable-5-2'], 'codex': ['gpt-c'], 'opencode': None, 'antigravity': ['gemini-4-neon-low']}
 
 
-class RemoteProjects(unittest.TestCase):
-    def setUp(self):
-        dh.fresh()
-        top = tempfile.mkdtemp(prefix='rp.')
-        self.addCleanup(shutil.rmtree, top, True)
-        self.parent = os.path.join(top, 'checkouts')
-        self.board = init_main_repo(os.path.join(self.parent, 'board'))
-        self.dest = os.path.join(self.parent, 'shop')
-        self.origin = os.path.join(top, 'origin.git')
-        source = init_main_repo(os.path.join(top, 'source'))
-        subprocess.run(['git', 'clone', '-q', '--bare', source, self.origin], check=True)
-        # git's ssh transport runs this in place of ssh: a real clone from the bare repository, with no network.
-        self.ssh = os.path.join(top, 'fake-ssh')
-        self._transport(f'exec git-upload-pack {self.origin}')
-        self.enterContext(mock.patch.dict(os.environ, {
-            'CONVEYOR_MAIN': self.board, 'XDG_DATA_HOME': os.path.join(top, 'data'), 'GIT_SSH_COMMAND': self.ssh,
-        }))
-        self.enterContext(mock.patch.dict(ds._TERM_CATALOG_RUN, {'ended': float('-inf'), 'error': ''}))
-        self.hosts = {'host': 'buildbox', 'ssh': 'buildbox', 'main': '/srv/shop',
-                      'records': [{'repo': 'shop', 'main': '/srv/shop'}]}
-        self._write_hosts()
-        self.remote_answer = (0, URL + '\n', '')
-        self.clis_answer = (0, '')
-        self.clis_doc = {'clis': MODELS, 'faults': {'opencode': 'opencode did not give its models: timed out'}}
-        self.ran = []
-        self.sessions = []
-        self.real_run = ds.run_script
-        self.enterContext(mock.patch.object(ds, 'run_script', side_effect=self._run))
-        self.enterContext(mock.patch.object(ds, 'term_list_sessions', return_value=[]))
-        self.enterContext(mock.patch.object(ds._term_host, 'term_host_status_sessions', return_value=([], None)))
-        self.enterContext(mock.patch.object(ds._term, '_term_create_session', side_effect=self._session))
-        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
-        _, self.jar = dh.login()
-        self.assertEqual(dh.call('POST', '/api/terms/unlock', {}, dh.page(), self.jar, self.jar).status, 200)
-
-    def _write_hosts(self):
-        dh.write(os.path.join(self.board, 'conveyor', 'host.json'), json.dumps(self.hosts))
-
-    def _transport(self, line):
-        dh.write(self.ssh, f'#!/bin/sh\n{line}\n', mode=0o755)
-
-    def _run(self, args, timeout, env=None, stdin=None):
-        """run_script() with the build host's address and `conveyor.sh clis` answered here. git runs for real."""
-        self.ran.append(list(args))
-        if args[0] == 'ssh':
-            # Only shop's own folder has shop's address: a read of another folder finds no remote there.
-            if args[-1] != ds._term_local_checkout_mod().remote_url_command('/srv/shop'):
-                return subprocess.CompletedProcess(args, 2, '', "error: No such remote 'origin'")
-            return subprocess.CompletedProcess(args, *self.remote_answer)
-        if args[-1] == 'clis':
-            self.assertEqual(env['CONVEYOR_MAIN'], self.board)
-            if self.clis_answer[0] == 0:
-                self._report(time.time(), self.clis_doc)
-            return subprocess.CompletedProcess(args, self.clis_answer[0], '', self.clis_answer[1])
-        if 'create' in args:
-            main, fast = env['CONVEYOR_MAIN'], 'fast' in args
-            add_worktree(main, main + ('-fast-lane' if fast else '-research'), 'fast-lane', detach=not fast)
-            return subprocess.CompletedProcess(args, 0, '', '')
-        return self.real_run(args, timeout, env=env, stdin=stdin)
-
-    def _report(self, at, doc):
-        dh.write(os.path.join(self.board, 'conveyor', 'state', 'clis.json'), json.dumps({**doc, 'at': at}))
-
-    def _session(self, **kw):
-        self.sessions.append(kw)
-        return {'id': 'ct-0123456789ab', 'kind': kw['kind'], 'repo': kw['repo'], 'label': kw['label'],
-                'owner': kw['owner'], **kw['extra_fields']}
-
-    def _start(self, **more):
-        return dh.post('/api/terms', {'kind': 'foreman', 'repo': 'shop', 'cli': 'claude', **more}, self.jar)
-
-    def _count(self, word):
-        return sum(1 for args in self.ran if word in args)
-
-    def _refused(self, status):
-        """A refused start: its one-line text. No session, no temporary folder."""
-        r = self._start()
-        text = r.body.decode()
-        self.assertEqual((r.status, self.sessions, text.strip().count('\n')), (status, [], 0), text)
-        self.assertEqual([n for n in os.listdir(self.parent) if n.startswith('.')], [])
-        return text
-
+class RemoteProjects(RemoteProjectsCase):
     def test_foreman_start_copies_the_project_once_and_starts_in_it(self):
         # Bug: with no checkout on the Board's machine, the start failed with "no verified local checkout".
         self.assertEqual(dh.get('/api/terms', self.jar).json()['copyRepos'], ['shop'])
@@ -465,6 +383,376 @@ class RemoteProjects(unittest.TestCase):
         self.assertEqual(self.sessions[0]['cwd'], os.path.realpath(self.dest))
         self.assertEqual(self._count('clone'), 1)
 
+    def _claude_home(self, doc):
+        """A user's home with a signed-in Claude Code whose settings are doc. Returns the settings file."""
+        home = os.path.join(os.path.dirname(self.parent), 'claude-home')
+        os.makedirs(os.path.join(home, '.claude'))
+        self.enterContext(mock.patch.dict(os.environ, {'HOME': home}))
+        path = os.path.join(home, '.claude.json')
+        dh.write(path, json.dumps(doc))
+        return path
+
+    @staticmethod
+    def _json(path):
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+
+    def test_wizard_copy_is_trusted_in_each_claude_account(self):
+        # Bug: Claude Code asked to trust the new copy with "No, exit" selected, so Enter ended the project's first Foreman.
+        doc = {'theme': 'därk', 'projects': {'/srv/yes': {'hasTrustDialogAccepted': True, 'allowedTools': ['x']},
+                                             '/srv/no': {'hasTrustDialogAccepted': False}}}
+        path = self._claude_home(doc)
+        home = os.path.dirname(path)
+        files = [path]
+        for name in ('work', 'inherited', 'service'):
+            files.append(os.path.join(home, name, '.claude.json'))
+            dh.write(files[-1], json.dumps(doc))
+        # Bug: an account that only the terminal service's unit names was skipped, and its lane asked.
+        self.term_env = {'CLAUDE_CONFIG_DIR': os.path.join(home, 'service')}
+        # The account "gone" has no folder on this machine. "alias" is the default login by another path.
+        os.symlink(os.path.join(home, '.claude'), os.path.join(home, 'alias'))
+        self.hosts['accounts'] = [{'name': n, 'configDir': f'~/{n}'} for n in ('work', 'gone', 'alias')]
+        with (mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': os.path.join(home, 'inherited')}),
+              self._finished_job() as (poll, step)):
+            poll()
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+        trusted = {os.path.realpath(self.dest): {'hasTrustDialogAccepted': True}}
+        for file in files:
+            self.assertEqual(self._json(file), {**doc, 'projects': {**doc['projects'], **trusted}}, file)
+            self.assertFalse(os.path.lexists(file + '.lock'), file)
+        self.assertFalse(os.path.lexists(os.path.join(home, 'gone')))
+        # Bug: the alias got a file of its own, which neither the engine nor Claude Code reads for the default login.
+        self.assertEqual(os.listdir(os.path.join(home, '.claude')), [])
+
+    def test_second_start_waits_until_the_copy_is_trusted(self):
+        # Bug: a second tab's start found the copy in its place while the first one still waited for Claude Code's lock,
+        # and opened Claude Code at the trust question. No session may open in the copy before its trust is saved.
+        path = self._claude_home({})
+        lock = path + '.lock'
+        os.mkdir(lock)
+        reached = threading.Event()  # the second start asked for the copy's lock, or opened its session without it
+        statuses, trusted = [], []
+
+        class CopyLock:
+            def __init__(self):
+                self.lock, self.asked = threading.Lock(), 0
+
+            def __enter__(self):
+                self.asked += 1
+                if self.asked == 2:
+                    reached.set()
+                self.lock.acquire()
+
+            def __exit__(self, *_):
+                self.lock.release()
+
+        def opened(**kw):
+            trusted.append(self._json(path).get('projects'))
+            reached.set()
+            return self._session(**kw)
+
+        second = threading.Thread(target=lambda: statuses.append(self._start().status))
+
+        def claude_ends(_seconds):
+            second.start()
+            self.assertTrue(reached.wait(timeout=30))
+            os.rmdir(lock)
+
+        clock = mock.Mock(monotonic=time.monotonic, sleep=mock.Mock(side_effect=claude_ends))
+        with (mock.patch.object(ds._project_checkout, 'time', clock),
+              mock.patch.dict(ds._project_checkout._COPY_LOCKS, {'shop': CopyLock()}),
+              mock.patch.object(ds._term, '_term_create_session', side_effect=opened)):
+            statuses.append(self._start().status)
+            second.join(timeout=30)
+        self.assertEqual(statuses, [201, 201])
+        self.assertEqual(trusted, [{os.path.realpath(self.dest): {'hasTrustDialogAccepted': True}}] * 2)
+
+    def test_terminal_service_that_is_down_is_started_to_read_its_account(self):
+        # Bug it catches: the first terminal starts the service, and its account was not known when the copy was made.
+        path = self._claude_home({})
+        service = os.path.join(os.path.dirname(path), 'service', '.claude.json')
+        dh.write(service, '{}')
+        self.term_runs, self.term_env = False, {'CLAUDE_CONFIG_DIR': os.path.dirname(service)}
+        self.assertNotIn('trustFault', self._start().json())
+        self.assertTrue(self._json(service)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def test_default_login_with_no_config_folder_is_trusted(self):
+        # Bug it catches: with ~/.claude moved aside, ~/.claude.json was skipped with no word, and Claude Code asked.
+        path = self._claude_home({'numStartups': 1})
+        os.rmdir(os.path.join(os.path.dirname(path), '.claude'))
+        self.assertNotIn('trustFault', self._start().json())
+        self.assertEqual(self._json(path), {
+            'numStartups': 1, 'projects': {os.path.realpath(self.dest): {'hasTrustDialogAccepted': True}}})
+
+    def test_account_of_the_login_profile_is_trusted(self):
+        # Bug it catches: a Fast lane runs in a login shell, and the account that only its profile names was skipped.
+        home = os.path.dirname(self._claude_home({}))
+        profile = os.path.join(home, 'profile', '.claude.json')
+        dh.write(profile, '{}')
+        dh.write(os.path.join(home, '.bash_profile'), 'echo welcome\nexport CLAUDE_CONFIG_DIR="$HOME/profile"\n')
+        r = self._start(kind='lane-fast')
+        self.assertEqual(r.status, 201, r.body)
+        self.assertNotIn('trustFault', r.json())
+        self.assertTrue(self._json(profile)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def test_login_profile_is_the_one_of_the_terminal_service(self):
+        # Bug it catches: the Board read the profile of its own shell and environment. Here the Board has Zsh, whose
+        # profile names no account, and the service has Bash and a variable that its profile uses.
+        home = os.path.dirname(self._claude_home({}))
+        zsh = os.path.join(home, 'zsh')
+        write_fake_login_shell(zsh, '"$HOME/.zprofile"')
+        profile = os.path.join(home, 'a "$b\\c', '.claude.json')
+        dh.write(profile, '{}')
+        dh.write(os.path.join(home, '.bash_profile'), 'export CLAUDE_CONFIG_DIR="$ACCOUNT"\n')
+        self.term_env = {'ACCOUNT': os.path.dirname(profile), 'TEXT': 'a\nACCOUNT="/wrong"; export ACCOUNT;\n'}
+        with mock.patch.dict(os.environ, {'SHELL': zsh}):
+            r = self._start(kind='lane-fast')
+        self.assertEqual(r.status, 201, r.body)
+        self.assertNotIn('trustFault', r.json())
+        self.assertTrue(self._json(profile)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def _lane_trusts(self, profile, board_env):
+        """The accounts of "board" and "service" that trust the copy after a Fast lane start of a Board with board_env.
+        profile is the login profile's text."""
+        home = os.path.dirname(self._claude_home({}))
+        for name in ('board', 'service'):
+            dh.write(os.path.join(home, name, '.claude.json'), '{}')
+        dh.write(os.path.join(home, '.bash_profile'), profile)
+        with mock.patch.dict(os.environ, board_env):
+            r = self._start(kind='lane-fast')
+        self.assertEqual(r.status, 201, r.body)
+        self.assertNotIn('trustFault', r.json())
+        return [n for n in ('board', 'service') if self._json(os.path.join(home, n, '.claude.json'))]
+
+    def test_variable_that_tmux_updates_has_the_value_of_the_board(self):
+        # Bug it catches: tmux gives a new session the Board's value of each variable in update-environment, and the
+        # trust went to the account that the service's value names.
+        self.term_env, self.term_update = {'ACCOUNT': 'service'}, ['DISPLAY', 'ACCOUNT']
+        profile = 'export CLAUDE_CONFIG_DIR="$HOME/$ACCOUNT"\n'
+        self.assertEqual(self._lane_trusts(profile, {'ACCOUNT': 'board'}), ['board'])
+
+    def _wildcard_trusts(self, version):
+        self.term_version = version
+        self.term_env, self.term_update = {'ACCOUNT': 'service'}, ['ACC*']
+        profile = 'export CLAUDE_CONFIG_DIR="$HOME/$ACCOUNT"\n'
+        return self._lane_trusts(profile, {'ACCOUNT': 'board', 'ACCENT': 'x'})
+
+    def test_pattern_gives_each_variable_that_it_matches(self):
+        # Bug it catches: a pattern of update-environment was taken for a name, or gave only its first match.
+        self.assertEqual(self._wildcard_trusts('3.4'), ['board'])
+
+    def test_pattern_gives_only_its_first_match_before_tmux_3_4(self):
+        # Bug it catches: tmux 3.2 and 3.3 copy only ACCENT here and keep the service's ACCOUNT, and the check took both.
+        self.assertEqual(self._wildcard_trusts('3.3a'), ['service'])
+
+    def test_variable_that_tmux_removes_and_path_are_those_of_the_session(self):
+        # Bug it catches: a variable of update-environment that the Board does not have stayed in the check, or PATH was
+        # the service's. tmux removes the first and takes the Board's PATH.
+        self.term_env = {'CB_TEST_ACCOUNT': 'service', 'PATH': '/usr/bin:/bin'}
+        self.term_update = ['CB_TEST_ACCOUNT']
+        profile = ('case "$PATH" in */board-bin) at=board ;; *) at=service ;; esac\n'
+                   'export CLAUDE_CONFIG_DIR="$HOME/${CB_TEST_ACCOUNT:-$at}"\n')
+        self.assertEqual(self._lane_trusts(profile, {'PATH': os.environ['PATH'] + ':/board-bin'}), ['board'])
+
+    def test_login_profile_that_fails_gives_its_reason(self):
+        # Bug it catches: a profile that ends the login shell hid the account it names, and the start said nothing.
+        path = self._claude_home({})
+        dh.write(os.path.join(os.path.dirname(path), '.bash_profile'), 'echo "no network drive" >&2\nexit 3\n')
+        self.assertIn("Could not read the login shell's Claude account: no network drive", self._start().json()['trustFault'])
+        self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def test_retry_does_not_trust_a_checkout_that_replaced_the_copy(self):
+        # Bug it catches: the failure was kept by path, so the retry trusted a clone that the user put there.
+        path = self._claude_home({})
+        dh.write(path, '{')
+        self.assertIn(path, self._start().json()['trustFault'])
+        os.rename(self.dest, self.dest + '-aside')
+        subprocess.run(['git', 'clone', '-q', self.origin, self.dest], check=True)
+        subprocess.run(['git', '-C', self.dest, 'remote', 'set-url', 'origin', URL], check=True)
+        dh.write(path, '{"projects": {}}')
+        r = self._start()
+        self.assertEqual(r.status, 201, r.body)
+        self.assertNotIn('trustFault', r.json())
+        self.assertEqual(self._json(path), {'projects': {}})
+
+    def test_retry_does_not_trust_a_backup_that_replaced_the_copy(self):
+        # Bug it catches: the files in .git that allow a retry came back with a backup, so the retry trusted a checkout
+        # that the Board did not make.
+        path = self._claude_home({})
+        dh.write(path, '{')
+        self.assertIn(path, self._start().json()['trustFault'])
+        aside = self.dest + '-aside'
+        os.rename(self.dest, aside)
+        shutil.copytree(aside, self.dest, symlinks=True)
+        dh.write(path, '{"projects": {}}')
+        r = self._start()
+        self.assertEqual(r.status, 201, r.body)
+        self.assertNotIn('trustFault', r.json())
+        self.assertEqual(self._json(path), {'projects': {}})
+        # Bug it catches: a check that also refuses the Board's own copy after a move away and back.
+        shutil.rmtree(self.dest)
+        os.rename(aside, self.dest)
+        self.assertEqual(self._start().status, 201)
+        self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def _restore_snapshot(self):
+        """Put a Btrfs snapshot of the copy at the copy's path. A test cannot make a subvolume: this copies the folder,
+        and gives its marker the numbers that a snapshot has, the same inode and change time and another filesystem ID."""
+        copy_file = os.path.join(os.path.realpath(self.dest), '.git', 'conveyor-copy')
+        real_stat, real_statvfs = os.stat, os.statvfs
+        kept, volume = real_stat(copy_file), real_statvfs(copy_file).f_fsid
+        os.rename(self.dest, self.dest + '-aside')
+        shutil.copytree(self.dest + '-aside', self.dest, symlinks=True)
+        self.enterContext(mock.patch.object(
+            os, 'stat', lambda p, *a, **kw: kept if p == copy_file else real_stat(p, *a, **kw)))
+        self.enterContext(mock.patch.object(
+            os, 'statvfs', lambda p: mock.Mock(f_fsid=volume + 1) if p == copy_file else real_statvfs(p)))
+
+    def test_retry_does_not_trust_a_snapshot_that_replaced_the_copy(self):
+        # Bug it catches: a Btrfs snapshot keeps the inode and the change time, so the retry trusted a restored checkout.
+        path = self._claude_home({})
+        dh.write(path, '{')
+        self.assertIn(path, self._start().json()['trustFault'])
+        self._restore_snapshot()
+        dh.write(path, '{"projects": {}}')
+        r = self._start()
+        self.assertEqual(r.status, 201, r.body)
+        self.assertNotIn('trustFault', r.json())
+        self.assertEqual(self._json(path), {'projects': {}})
+
+    def test_snapshot_restored_while_the_retry_waits_is_not_trusted(self):
+        # Bug it catches: the retry checked the copy before its wait for Claude Code's lock, and then trusted the folder
+        # that a person had restored during the wait. The reason that it saved let the next start trust that folder.
+        path = self._claude_home({})
+        dh.write(path, '{')
+        self.assertIn(path, self._start().json()['trustFault'])
+        dh.write(path, '{"projects": {}}')
+        os.mkdir(path + '.lock')
+
+        def restored(_seconds):
+            self._restore_snapshot()
+            os.rmdir(path + '.lock')
+
+        clock = mock.Mock(monotonic=time.monotonic, sleep=mock.Mock(side_effect=restored))
+        with mock.patch.object(ds._project_checkout, 'time', clock):
+            self.assertEqual(self._start().status, 201)
+        clock.sleep.assert_called_once()
+        self.assertEqual(self._json(path), {'projects': {}})
+        self.assertEqual(self._start().status, 201)
+        self.assertEqual(self._json(path), {'projects': {}})
+
+    def _restarted_checkout(self):
+        """The module that saves the trust, as a restarted Board loads it."""
+        spec = importlib.util.spec_from_file_location('restarted_project_checkout', ds._project_checkout.__file__)
+        restarted = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(restarted)
+        return restarted
+
+    def test_restarted_board_trusts_its_copy_when_the_settings_are_repaired(self):
+        # Bug it catches: the proof that the Board made the copy was in its memory, so after a restart the user had to
+        # answer Claude Code.
+        path = self._claude_home({})
+        dh.write(path, '{')
+        self.assertIn(path, self._start().json()['trustFault'])
+        dh.write(path, '{"projects": {}}')
+        with mock.patch.object(sys.modules['dashboard_server_term_lane'], '_project_checkout', self._restarted_checkout()):
+            self.assertNotIn('trustFault', self._start().json())
+        self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def test_retry_does_not_trust_a_copy_whose_trust_file_does_not_read(self):
+        # Bug it catches: a file that does not say who made the checkout was taken for a yes.
+        path = self._claude_home({'projects': {}})
+        subprocess.run(['git', 'clone', '-q', self.origin, self.dest], check=True)
+        subprocess.run(['git', '-C', self.dest, 'remote', 'set-url', 'origin', URL], check=True)
+        dh.write(os.path.join(self.dest, '.git', 'conveyor-trust.json'), '{')
+        self.assertIn('Could not read whether Claude Code trusts this folder', self._start().json()['trustFault'])
+        self.assertEqual(self._json(path), {'projects': {}})
+
+    def test_start_says_why_claude_code_asks_to_trust_the_copy(self):
+        # Bug: only the server's log had the reason, and the person at New terminal saw a question with none.
+        path = self._claude_home({})
+        os.remove(path)
+        os.mkdir(path)  # stops root too
+        self.term_fault = 'conveyor-term: refusing symlink socket: /run/tmux.sock\n'
+        self.hosts['records'][0]['lanes'] = {'research': {'cli': 'claude', 'model': 'claude-fable-5-2'}}
+        self._write_hosts()
+        self._report(time.time(), {'clis': MODELS})
+        for kind in ('foreman', 'lane-fast', 'lane-research'):
+            with self.subTest(kind=kind):
+                r = self._start(kind=kind)
+                self.assertEqual(r.status, 201, r.body)
+                self.assertIn(f'{path}: Is a directory', r.json()['trustFault'])
+                self.assertIn('refusing symlink socket', r.json()['trustFault'])
+        self.assertNotIn('trustFault', self._start(cli='codex').json())
+        # Bug it catches: the reason stayed after its cause was gone.
+        os.rmdir(path)
+        self.term_fault = ''
+        self.assertNotIn('trustFault', self._start().json())
+        self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+
+    def test_answer_of_no_is_kept_for_a_copy(self):
+        # Bug it catches: a copy at a path that the user did not trust before turned that answer into yes.
+        doc = {'projects': {os.path.realpath(self.dest): {'hasTrustDialogAccepted': False}}}
+        path = self._claude_home(doc)
+        self.assertEqual(self._start().status, 201)
+        self.assertEqual(self._json(path), doc)
+
+    def test_checkout_that_was_there_before_is_not_trusted(self):
+        # Bug it catches: a folder that Conveyor did not make was trusted without the user's answer.
+        path = self._claude_home({'projects': {}})
+        subprocess.run(['git', 'clone', '-q', self.origin, self.dest], check=True)
+        subprocess.run(['git', '-C', self.dest, 'remote', 'set-url', 'origin', URL], check=True)
+        self.assertEqual(self._start().status, 201)
+        self.assertEqual(self._count('clone'), 0)
+        self.assertEqual(self._json(path), {'projects': {}})
+
+    def test_trust_waits_for_a_claude_code_that_writes_its_settings(self):
+        # Bug it catches: the file was read before Claude Code's own write ended, and that change was then lost.
+        path = self._claude_home({'numStartups': 1})
+        lock = path + '.lock'
+        os.mkdir(lock)
+
+        def other_ends(_seconds):
+            dh.write(path, json.dumps({'numStartups': 2}))
+            os.rmdir(lock)
+
+        clock = mock.Mock(monotonic=time.monotonic, sleep=mock.Mock(side_effect=other_ends))
+        with mock.patch.object(ds._project_checkout, 'time', clock):
+            self.assertEqual(self._start().status, 201)
+        clock.sleep.assert_called_once()
+        self.assertEqual(self._json(path), {
+            'numStartups': 2, 'projects': {os.path.realpath(self.dest): {'hasTrustDialogAccepted': True}}})
+
+    def test_failed_trust_write_shows_its_reason_and_the_copy_is_done(self):
+        # Bug it catches: a setting that cannot be written failed the copy, or was lost with no word to the user.
+        path = self._claude_home({})
+        os.remove(path)
+        os.mkdir(path)  # stops root too
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            registered, [(_, state, reason)] = step()
+            self.assertEqual((registered, state), (True, 'done'))
+            self.assertIn('Claude Code will ask whether to trust this folder.', reason)
+            self.assertIn(f'{path}: Is a directory', reason)
+            self.assertEqual(ds.read_pending(), [])
+            self.assertEqual(self._start().status, 201)
+
+    def test_restarted_board_still_shows_why_the_copy_is_not_trusted(self):
+        # Bug it catches: the reason was in the server's memory, so after a restart the step was done with none.
+        path = self._claude_home({})
+        dh.write(path, '{')
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            before = step()
+            self.assertIn(path, before[1][0][2])
+            # A restart: no copy of this server, and a new load of the module that saves the trust.
+            ds._COPIES.clear()
+            with mock.patch.object(ds._projects_pending, '_project_checkout', self._restarted_checkout()):
+                self.assertEqual(step(), before)
+
     def test_registered_project_waits_for_its_copy_to_start(self):
         # Bug: between the poller's write of the record and its start of the copy, the step showed as failed, and the
         # page then stopped its reads. The page reads the job at that point here.
@@ -703,72 +991,6 @@ class RemoteProjects(unittest.TestCase):
         self.remote_answer = (2, '', "error: No such remote 'origin'")
         self.assertEqual(ds._connectors._default_tell_fn('shop', 'hello'),
                          (False, 'could not verify git remote identity for shop'))
-
-    def _open(self):
-        r = dh.post('/api/terms/models', {}, self.jar)
-        self.assertEqual(r.status, 200, r.body)
-        return r.json()
-
-    def test_model_list_is_the_boards_and_is_read_again_after_ten_minutes(self):
-        # Bug: a project with no checkout had no models and no reason, and an old checkout had an old list.
-        self.assertEqual(dh.get('/api/terms', self.jar).json()['models']['shop']['claude'], [])
-        self.assertEqual(self._count('clis'), 0, 'GET /api/terms ran the CLIs')
-        got = self._open()
-        self.assertEqual(got['models']['shop']['claude'], ['claude-fable-5-2'])
-        self.assertEqual(got['models']['shop']['antigravity'], ['gemini-4-neon'])
-        self.assertEqual(got['modelFaults'], {'opencode': 'opencode did not give its models: timed out'})
-        self._open()
-        self.assertEqual(self._count('clis'), 1)
-        self._report(time.time() - 601, self.clis_doc)
-        self._open()
-        self.assertEqual(self._count('clis'), 2)
-
-    def test_start_checks_the_model_in_the_boards_list(self):
-        # Bug: the start read the project's own clis.json, which a new checkout does not have.
-        self._report(time.time() - 3600, {'clis': MODELS})
-        self.assertEqual(self._start(model='claude-old').status, 400)
-        self.assertEqual(self._start(model='claude-fable-5-2', effort='nope').status, 400)
-        self.assertEqual(self._start(model='claude-fable-5-2').status, 201)
-        self.assertEqual(self._count('clis'), 0, 'a start needs a list, not a new one')
-
-    def test_failed_read_gives_the_reason_and_cli_default_starts(self):
-        # Bug: a list that could not be read showed only "CLI default", with no reason.
-        self.clis_answer = (1, 'conveyor: the control record cannot be read\n')
-        faults = self._open()['modelFaults']
-        self.assertEqual(sorted(faults), ['antigravity', 'claude', 'codex', 'opencode'])
-        self.assertIn('the control record cannot be read', faults['claude'])
-        self.assertEqual(self._start().status, 201)
-        self.clis_answer = (0, '')
-        self.clis_doc = {'clis': {'claude': ['claude-fable-5-2']}}
-        faults = self._open()['modelFaults']
-        self.assertNotIn('claude', faults)
-        self.assertIn('not installed on this machine', faults['codex'])
-
-    def test_board_on_the_build_host_works_as_before(self):
-        # Bug: the copy or the Board's list was used on one machine, where each checkout has its own report.
-        shop = init_main_repo(os.path.join(self.parent, 'local-shop'))
-        dh.write(os.path.join(shop, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {'claude': ['claude-opus-5-5']}}))
-        self._report(time.time(), {'clis': MODELS})
-        self.hosts = {'local': True, 'main': self.board, 'records': [
-            {'repo': 'shop', 'main': shop}, {'repo': 'gone', 'main': os.path.join(self.parent, 'gone')}]}
-        self._write_hosts()
-        got = self._open()
-        self.assertEqual(got, {k: v for k, v in dh.get('/api/terms', self.jar).json().items() if k in got})
-        self.assertEqual(got['models'], {'shop': {'claude': ['claude-opus-5-5'], 'codex': [], 'opencode': [], 'antigravity': []}})
-        self.assertEqual(set(got), {'models', 'efforts', 'researchSetup'})
-        self.assertEqual(self._start(model='claude-opus-5-5').status, 201)
-        self.assertEqual(self.sessions[0]['cwd'], os.path.realpath(shop))
-        self.assertEqual(self._start(repo='gone').status, 409)
-        self.assertEqual((self._count('clis'), self._count('clone'), self._count('ssh')), (0, 0, 0))
-
-    def test_models_route_needs_terminal_access_and_an_empty_body(self):
-        # Bug: a user with no terminal access could make the Board run every CLI.
-        self.assertEqual(dh.post('/api/terms/models', {'x': 1}, self.jar).status, 400)
-        self.assertEqual(dh.post('/api/terms/models', {}, {}).status, 401)
-        self.assertIsNone(dh.cli_add('viewer', dh.PW + '!', admin=False))
-        _, viewer = dh.login(user='viewer', password=dh.PW + '!')
-        self.assertEqual(dh.post('/api/terms/models', {}, viewer).status, 403)
-        self.assertEqual(self._count('clis'), 0)
 
 
 if __name__ == '__main__':

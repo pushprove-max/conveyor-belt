@@ -364,7 +364,7 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
     label = f'{repo} fast lane ({label_cli})'
     env_args = _term_lane_env_args(main_real)
     extra_options = (('@conveyor_cli', cli),)
-    extra_fields = {'cli': cli}
+    extra_fields = {'cli': cli, **_project_checkout.trust_fields(cli, main_real)}
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
@@ -648,7 +648,7 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
     label = f'{repo} research lane ({cli})'
     exec_args = ['lane', 'research', 'exec', '--cli', cli]
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
-    extra_fields = {'cli': cli, 'mode': mode}
+    extra_fields = {'cli': cli, 'mode': mode, **_project_checkout.trust_fields(cli, main_real)}
     if model:
         m_flag, e_flag = _term_research_exec_flags(cli, model, effort, raw_agy)
         exec_args.extend(['--model', m_flag])

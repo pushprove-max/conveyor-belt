@@ -7,13 +7,15 @@
 # again after the pack's pushRetry time (pushturn(): checkheld() holds only a failed check); and health counts the
 # time-outs in a row on one commit (pushError.timeouts, health(), lib/views.sh), which the Foreman's wake reads. A hook
 # that fails a check on its own is still a failed check. The fixtures are pushflaky.test.sh's (pfix, pnow), in
-# helpers/pushflaky.sh, and pushtests.test.sh's (STUBPUSH), in helpers/pushtests.sh.
+# helpers/pushflaky.sh, and pushtests.test.sh's (STUBPUSH), in helpers/pushtests.sh. And the engine's part of the
+# Foreman's wakes for a slow push and for late landed work: what the push record and the kept snapshot give them.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
 
 # The push sampled an idle machine before launching its files. Their own waits expired under load.
 t_pushfileload() {
@@ -101,4 +103,101 @@ t_pushtimeoutthree() {
   done
   [ "$(loop health | jq -c '.pushError | [.kind, .timeouts]')" = '["timeout",3]' ] \
     || fail "three time-outs in a row on c1's commit are not counted 3: $(loop health | jq -c .pushError)"
+}
+
+# Bug it catches: the reason the push worker records when the batch rule holds a push (PUSHBATCHWAIT) did not reach the
+# snapshot (SNAPARGS, lib/snapshot.sh), so the Foreman was woken for landed work that waits for the batch by design.
+# With the rule off, the same record gives pushLate. The watcher's part is test_watch_push_delay.py's.
+t_pushlatebatch() {
+  local s l1 base out
+  pfix
+  for s in 1 2; do
+    fx_in "record c1 1 push fail '{\"sha\":\"$l1\",\"reason\":\"no remote\",\"sec\":1,\"kind\":\"transport\"}'"
+    [ "$RC" = 0 ] || fail "failed push $s could not be recorded: $(cat "$T/$CASE/run.out")"
+  done
+  loop control rules push=on pushbatch=on pushbatchwhen=5 > /dev/null || fail "the batch rule could not be set"
+  # shellcheck disable=SC2016 # run by pnow in the loop's shell; batchdue: an empty queue would make the batch due
+  pnow eval "$STUBPUSH"'batchdue() { return 1; }; nopack="" new="" pusher=""; pushturn'
+  [ ! -e "$STUB/pushcalls" ] && jq -e '.held | startswith("the rule Push after a combined test run")' "$ST/pushwait" > /dev/null \
+    || fail "the worker did not hold the push for the batch: $(cat "$ST/pushwait" "$T/$CASE/push.out" 2>&1)"
+  out=$(loop snapshot --fresh | jq -c .health.pushLate)
+  [ "$out" = null ] || fail "a push the batch rule holds is reported late: $out"
+  loop control rules pushbatch=off > /dev/null || fail "the batch rule could not be turned off"
+  out=$(loop snapshot --fresh | jq -c '.health.pushLate | [.card, (.tries | length), .tries[0].why]')
+  [ "$out" = '["c1",2,"no remote"]' ] || fail "landed work behind two failed pushes is not reported late: $out"
+}
+
+# Bug it catches: a kept snapshot's correction read a second before the limit was kept (snapupdate()) and read again
+# after it, so the late landing gave no wake; and it was read again across a release hold, which changes no input of its
+# key. Bug it catches too: with Push on landing turned off after the build, the kept rule still said on, so the Foreman
+# was woken for a push the owner holds. No build runs here: each read corrects the one kept snapshot.
+t_pushlatekept() {
+  local base l1 m hold before
+  pfix
+  loop control rules push=on > /dev/null || fail "the push rule could not be turned on"
+  loop snapshot --live --fresh > /dev/null || fail "no kept snapshot"
+  for m in 10 30; do keptline c1 1 push "2026-11-18T10:$m:00Z" "{\"result\":\"fail\",\"kind\":\"transport\",\"sha\":\"$l1\",\"reason\":\"no remote\"}"; done
+  before=$(cksum "$ST/snapshot.live.json")
+  local -x CONVEYOR_SNAPWHY=kept
+  lateat() { CONVEYOR_NOW=$(jq -rn --arg t "2026-11-18T$1Z" '$t | fromdate') loop snapshot --live | jq -c '.health.pushLate | if . == null then null else .minutes end'; }
+  [ "$(lateat 10:59:59)" = null ] || fail "the landing is late a second before the limit"
+  [ "$(lateat 11:00:00)" = 60 ] || fail "the read before the limit was given again after it"
+  exec {hold}>>"$ST/release.hold" && flock "$hold" || fail "no release hold"
+  [ "$(lateat 11:00:01)" = null ] || fail "the late landing was given again during a release hold"
+  exec {hold}>&-
+  [ "$(lateat 11:00:02)" = 60 ] || fail "the read during the release hold was given again after it"
+  loop control rules push=off > /dev/null || fail "the push rule could not be turned off"
+  [ "$(lateat 11:00:03)" = null ] || fail "a push the owner holds is late in the kept snapshot"
+  [ "$(cksum "$ST/snapshot.live.json")" = "$before" ] || fail "a build ran, so no kept snapshot was read"
+}
+
+# Bug it catches: while a file the pre-push hook named ran again alone, the push record named no file and no failure, so
+# the Foreman's wake for a slow push had neither, nor the files linked to it, whose later commits can be its fix.
+t_pushslowhook() {
+  local base l1
+  pfix
+  mkdir -p "$R/.conveyor" && echo '{"lib/a.sh":["lib/a.test.sh"]}' > "$R/.conveyor/test-links.json" \
+    && git -C "$R" add -f .conveyor/test-links.json && git -C "$R" commit -qm links || fail "the link could not be committed"
+  printf 'cp "%s" "$STUB/at"; bash "$1"\n' "$ST/pushing" > "$STUB/one"
+  touch "$STUB/a-fails"
+  pnow
+  jq -e '.stage == "retry" and (.files | .now == "lib/a.test.sh" and .chosen == [.now] and .done == [] and
+      (.links["lib/a.test.sh"] | index(":(top,literal)lib/a.sh") != null))' "$STUB/at" > /dev/null \
+    || fail "the push record does not name the file that runs again alone: $(cat "$STUB/at" "$T/$CASE/push.out" 2>&1)"
+}
+
+# Bug it catches: the wake named one of the files that run side by side, as the push record did not say which ones do.
+# Each file ends only once the record has named both, so with no such record both run past their wait and fail.
+t_pushslowside() {
+  local d=$T/$CASE f
+  setup '[]'
+  mkdir -p "$d/wt" "$d/wt.testlog" && touch "$d/wt/"{a,b}.test.sh && mkfifo "$d/wt/"{a,b}.test.sh.go || fail "cannot make the push worktree"
+  printf '%s\n' 'read -r -t 30 <> "$1.go"' > "$d/wt/one"
+  fx_in 'work=${STUB%/*}/wt; pproc=$BASHPID before=() how=side trace="" bad=()
+    pushing "$(git -C "$R" rev-parse HEAD)" tests
+    eval "orig_$(declare -f pushprog)"
+    pushprog() {
+      orig_pushprog "$@"
+      [ ! -e "$STUB/both" ] && jq -e ".files.running == [\"a.test.sh\", \"b.test.sh\"]" "$PUSHING" > /dev/null || return 0
+      cp "$PUSHING" "$STUB/both"; echo go > "$work/a.test.sh.go"; echo go > "$work/b.test.sh.go"
+    }
+    slot_pool && slot_first && slot_mine
+    pushside "$work" "bash one" a.test.sh b.test.sh && [ ${#bad[@]} = 0 ] && cp "$PUSHING" "$STUB/end"'
+  [ "$RC" = 0 ] && jq -e '.files | .running == ["a.test.sh", "b.test.sh"] and .done == []' "$STUB/both" > /dev/null \
+    && jq -e '.files | .running == [] and .done == .chosen' "$STUB/end" > /dev/null \
+    || fail "the push record does not name both files that run: $(cat "$STUB/both" "$STUB/end" "$d/run.out" "$d/wt.log" 2>&1)"
+}
+
+# Bug it catches: a file that runs alone was not named as running, and with the first chosen file named in its place, a
+# run that still waited for its test slot named one too.
+t_pushslowone() {
+  local base l1 l2
+  pushfix true
+  printf '[ -e "$STUB/at" ] || cp "%s" "$STUB/at"; bash "$1"\n' "$ST/pushing" > "$STUB/one"
+  # The first record with the chosen files is the one a run has while it waits for its slot.
+  pushnow 'pushstages; push c2 2'
+  jq -es 'map(select(.stage == "tests" and .files.chosen == ["lib/cart.test.js"]))[0].files.running == []' "$STUB/stages" > /dev/null \
+    || fail "a run with no slot yet names a running file: $(cat "$STUB/stages" "$T/$CASE/push.out" 2>&1)"
+  jq -e '.stage == "tests" and .files.running == ["lib/cart.test.js"]' "$STUB/at" > /dev/null \
+    || fail "the file that runs alone is not named: $(cat "$STUB/at" "$T/$CASE/push.out" 2>&1)"
 }

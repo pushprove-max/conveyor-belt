@@ -6,6 +6,7 @@ a host command fails here. The terminal sessions are real ones of an isolated tm
 second server, the build host's, whose files are at their paths only while an ssh command runs (machines())."""
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -214,6 +215,26 @@ class PlanSpecRoutes(PlanSpecCase):
         self.assertNotIn('conveyor.sh', dh.read(os.path.join(F, 'ssh-calls')), 'a refused payload reached the engine')
         self.assertEqual(self.read(self.seed(full))['bytes'], most, 'a spec at the limit was not saved whole')
 
+    def test_a_seed_refused_before_its_body_is_read_ends_the_connection(self):
+        # Bug it catches: the unread seed body parsed as the next request of the connection, when the host gives no mockup limit.
+        dh.write(os.path.join(F, 'ssh-down'), '')
+        body = json.dumps({'repo': 'sample', 'spec': spec()}).encode()
+        cookie, plans = ('Cookie', self.adm.header()), '/api/plans?repo=sample'
+        raw = b''
+        for line, head, sent in (('POST /api/plans/seed', [*dh.page(), cookie, ('Content-Length', str(len(body)))], body),
+                                 (f'GET {plans}', [('Host', dh.H), cookie], b'')):
+            raw += (f'{line} HTTP/1.1\r\n' + ''.join(f'{k}: {v}\r\n' for k, v in head) + '\r\n').encode() + sent
+        h = ds.Handler.__new__(ds.Handler)
+        h.server, h.client_address, h.directory, h.request = dh.SERVER, ('127.0.0.1', 50000), dh.OUT, None
+        h.rfile, h.wfile, h.close_connection = io.BytesIO(raw), io.BytesIO(), True
+        h.handle()
+        head, _, rest = h.wfile.getvalue().decode().partition('\r\n\r\n')
+        self.assertRegex(head, r'\AHTTP/1\.1 502 ')
+        self.assertIn('\r\nConnection: close', head)
+        self.assertEqual(rest, 'buildhost did not answer', 'the unread body was answered as a request')
+        os.remove(os.path.join(F, 'ssh-down'))
+        self.assertEqual(dh.get(plans, self.adm).status, 200, 'the Plan GET fails on a new connection too')
+
     def test_seed_can_start_the_first_run(self):
         # Bugs it catches: a launch at the wrong revision or with no message, and a failed launch that hides the plan it left.
         for launch, message, want in (('step', None, ds.PLAN_SPEC_START), ('step', 'Keep it small.', 'Keep it small.'), ('draft', None, '')):
@@ -286,6 +307,11 @@ class TerminalPlanBridge(PlanSpecCase):
         linked = self.seed(source={'sourcePath': os.path.join(folder, 'linked', 'login.md'), 'sourceSessionId': 'ct-1'})
         dh.write(path, '# New')
         self.assert_refused(dh.post(f'/api/plans/{linked}/spec-sync', {'repo': 'sample', 'rev': 1}, self.adm), 403, 'symlink')
+        # Bug it catches: linked/.. erased as text, so the sync saves the login.md beside a link to another tree.
+        os.symlink(PROJ, os.path.join(folder, 'away'))
+        away = self.seed(source={'sourcePath': os.path.join(folder, 'away', '..', 'login.md'), 'sourceSessionId': 'ct-1'})
+        self.assert_refused(dh.post(f'/api/plans/{away}/spec-sync', {'repo': 'sample', 'rev': 1}, self.adm), 403, 'symlink')
+        self.assertEqual(self.read(away)['markdown'], SPEC, 'a refused sync changed the spec')
         os.remove(path)
         self.assert_refused(dh.post(sync, {'repo': 'sample', 'rev': 1}, self.adm), 404, 'File not found')
         dh.write(path, 'a' * (ds.plan_spec_max() + 1))
@@ -433,27 +459,47 @@ class TerminalPlanBridge(PlanSpecCase):
             for name, data in files.items():
                 with open(os.path.join(m.disk, name), 'wb') as f:
                     f.write(data)
-            for name, to in (('link.md', 'good.md'), ('link.html', 'good.html'), ('linked', '.')):
+            for name, to in (('link.md', 'good.md'), ('link.html', 'good.html'), ('linked', '.'), ('link-away', PROJ)):
                 os.symlink(to, os.path.join(m.disk, name))
             os.mkdir(os.path.join(m.disk, 'folder.md'))
             os.mkfifo(os.path.join(m.disk, 'pipe.md'))
-            for name, code in (('link.md', 403), ('linked/good.md', 403), ('folder.md', 403), ('pipe.md', 403), ('gone.md', 404), ('big.md', 413),
+            os.mkdir(os.path.join(m.disk, 'locked'))
+            os.chmod(os.path.join(m.disk, 'locked'), 0o444)  # can be listed, not entered
+            # Bugs the .. paths catch: link-away/.., gone/.. or locked/.. erased as text, so the good.md beside it is saved, and
+            # a missing folder looked up through link-away, so the refusal does not name the link.
+            for name, code in (('link.md', 403), ('linked/good.md', 403), ('link-away/../good.md', 403), ('link-away/.git/../../good.md', 403),
+                               ('link-away/missing/../../good.md', 403), ('locked/../good.md', 403), ('gone/../good.md', 404),
+                               ('good.md/../good.md', 403), ('folder.md', 403), ('pipe.md', 403), ('gone.md', 404), ('big.md', 413),
                                ('latin.md', 400), ('nul.md', 400), ('blank.md', 400), ('good.html', 400)):
+                if name.startswith('locked') and os.geteuid() == 0:
+                    continue  # root enters every folder
                 path = os.path.join(m.folder, name)
                 for body in ({'path': path, 'preview': True}, {'repo': 'sample', 'path': path}):
                     with self.subTest(sid=sid, name=name, body=sorted(body)):
                         r = self.bridge(sid, body)
                         self.assertEqual(r.status, code, r)
                         self.assertEqual('symlink' in r.text, name.startswith('link'), r)
-            for page in ('link.html', 'linked/good.html'):
+            for page in ('link.html', 'linked/good.html', 'link-away/../good.html'):
                 self.assert_refused(self.bridge(sid, {'repo': 'sample', 'path': good, 'includeMockupPath': os.path.join(m.folder, page)}), 403, 'symlink')
-            r = self.bridge(sid, {'path': 'good.md', 'preview': True})
-            self.assertEqual(r.status, 200, r)
-            self.assertEqual(r.json()['spec']['path'], good, 'a path in the session folder')
+            private = os.path.join(m.disk, 'private')
+            os.mkdir(private)
+            dh.write(os.path.join(private, 'in.md'), '# In')
+            os.chmod(private, 0o111)  # can be entered, not listed
+            self.addCleanup(os.chmod, private, 0o755)
+            # Bug it catches: a path through a real folder refused, with a .. or because the folder cannot be listed.
+            for path in ('good.md', 'folder.md/../good.md', 'private/../good.md'):
+                with self.subTest(sid=sid, path=path):
+                    r = self.bridge(sid, {'path': path, 'preview': True})
+                    self.assertEqual(r.status, 200, r)
+                    self.assertEqual(r.json()['spec']['path'], good, 'a path in the session folder')
+            # The file is read before the plan is looked for. A preview would list the folder.
+            self.assert_refused(self.bridge(sid, {'repo': 'sample', 'path': 'private/in.md', 'targetPlanId': NOBODY, 'targetRev': 1}), 409, 'is no plan')
         # A home folder that the system reaches through a link is no unsafe path.
         with mock.patch.dict(os.environ, HOME=os.path.join(machines[0].folder, 'linked')):
             r = self.bridge('ct-1', {'path': '~/good.md', 'preview': True})
             self.assertEqual((r.status, r.json()['spec']['path']), (200, good), r)
+            # Bug it catches: the linked home folder, allowed above, also allowed when a .. removes it.
+            self.assert_refused(self.bridge('ct-1', {'path': '~/../good.md', 'preview': True}), 403, 'symlink')
         target = {'repo': 'sample', 'path': good, 'targetPlanId': NOBODY, 'targetRev': 1}
         for body in ({'repo': 'sample', 'path': good, 'markdown': 'a'}, {'repo': 'sample'}, {'path': good}, {**target, 'title': 'New'},
                      {k: v for k, v in target.items() if k != 'targetRev'}, {'repo': 'sample', 'path': good, 'includeMockupPath': good},

@@ -110,7 +110,7 @@
     const label = DEPLOY_SAID[d.status] || 'Not known';
     const started = num(d.startedAt) ? d.startedAt * 1000 : NaN, of = int0(d.of), done = int0(d.done);
     return {
-      status: d.status, running, label, workflow: fileOf(d.workflow), sha: sha7(d.sha), release: String(d.conveyorRun || ''), runId: String(d.runId || ''), url: d.url,
+      status: d.status, running, label, workflow: fileOf(d.workflow), sha: sha7(d.sha), release: String(d.conveyorRun || ''), url: d.url,
       started, secs: Math.max(0, (Date.parse(d.ended) - started) / 1000), of, done, job: String(d.job || ''), step: String(d.step || ''),
     };
   }
@@ -133,23 +133,21 @@
     }
     return { state: 'todo', label: '', none: skipped ? 'not run' : 'runs after the suite', block: '' };
   }
-  // Its drawn parts, as the approved mockup has them: the line, then the jobs with a bar, where it failed, the reasons,
-  // and the buttons. stop: the panel's Stop while the test runs, else null; acts: deployActs().
+  // Its drawn parts, as the approved mockup has them: the line, then the jobs with a bar while it runs, where it failed,
+  // the reasons, and the buttons. stop: the panel's Stop while the test runs, else null; acts: deployActs().
   function deployParts(h, ctx, d, workflow, st, reasons, stop, acts) {
     const line = ctx.text.fill(h('span'), `${d ? d.workflow : fileOf(workflow) || 'The workflow'} · ${d ? `${d.running ? 'running on ' : ''}${d.sha}` : st.none}`);
     line.dataset.figure = 'deploy';
     if (!d) return { line, extra: [reasons] };
     if (d.running && num(d.started)) line.append(' · ', ctx.since(new Date(d.started).toISOString(), ' so far'));
     else if (num(d.secs)) line.append(` · ${ctx.dur(d.secs)}`);
-    if (d.runId) line.append(` · run ${d.runId}`);
-    const count = d.of ? h('strong', 'num', `${d.done} of ${d.of} jobs`) : null;
+    const count = d.running && d.of ? h('strong', 'num', `${d.done} of ${d.of} jobs`) : null;
     const bar = d.running && d.of ? progressBar(h, (d.done / d.of) * 100, 'var(--accent)') : null;
-    const at = d.job ? h(d.running ? 'p' : 'ul', d.running ? 'row-meta' : 'release-reasons') : null;
+    const at = !d.running && d.job ? h('ul', 'release-reasons') : null;
     if (at) {
-      const said = d.running ? ` runs${d.step ? ` "${d.step}"` : ''}` : ` ${d.status === 'failed' ? 'failed' : 'stopped'}${d.step ? ` at "${d.step}"` : ''}`;
-      const box = d.running ? at : h('li');
-      box.append(h('code', 'why-code', d.job), said);
-      if (box !== at) at.append(box);
+      const li = h('li');
+      li.append(h('code', 'why-code', d.job), ` ${d.status === 'failed' ? 'failed' : 'stopped'}${d.step ? ` at "${d.step}"` : ''}`);
+      at.append(li);
     }
     const tools = h('div', 'release-tools'), gh = openLink(h, d.url);
     tools.append(...acts);

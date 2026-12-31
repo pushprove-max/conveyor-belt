@@ -126,6 +126,17 @@ Run `research-file --mockup-update <issue> <file>` for each open issue after the
 The issue keeps its list of views.
 The lane tells you once when a changed mockup belongs to an issue already built or closed.
 
+To send a Markdown spec to Plan, run `research-file --plan <spec.md>`. You can add `--title <title>`,
+`--mockup <file.html>` and up to eight `--shot <file>`. The plan is made on the Conveyor host of this project, on this
+machine or over SSH. No model runs, so it costs $0.00. The command prints the plan's id, the project and an
+`Open in Plan:` address. Add that address to your Board's own address to open the plan.
+To replace the spec of a plan, add `--update <planId>`. With `--rev <rev>` too, the update is refused if the plan
+changed after that revision. An update changes only the spec, so it takes no title, mockup or screenshot.
+Each file must be an untracked file under `reports/` or a file outside the project's checkouts. A path with
+a symbolic link in it, a hard link, a file that is not a regular file and a file over the size limit of
+[`plan seed`](commands.md) are refused.
+If the connection to the host is lost, the command says that the plan is not confirmed. Look in Plan before you try again.
+
 Every CLI runs shell commands through `research-bash` and checks issue filing. The guard blocks
 edits outside the writable folders and edits to tracked files. To read an issue, file held issues or message
 the Foreman, sessions use `research-file` through the filer outside the sandbox.

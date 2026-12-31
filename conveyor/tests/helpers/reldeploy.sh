@@ -47,6 +47,8 @@ EOF
 D=$STUB/dt.json G="$STUB/../origin"
 put() { exec 9> "$D.lock"; flock 9; jq -c "$@" "$D" > "$D.new" && mv "$D.new" "$D"; }
 ep=''; for x; do case $x in repos/o/r/*) ep=${x#repos/o/r}; break ;; esac; done
+# The next post of the suite's status waits, when the case asks (prepblock): the case acts while a release-prep runs.
+if [[ " $* " == *" context=conveyor/release-suite "* ]] && mv "$STUB/blockpost" "$STUB/blockpost.done" 2>/dev/null; then echo posts 1<> "$STUB/posts"; read -r _ < "$STUB/postgo"; fi
 [ "$1" = api ] && [ -n "$ep" ] || exec "$STUB/gh.fixture" "$@"
 echo "$ep" >> "$STUB/dt.calls"
 case $ep in
@@ -81,4 +83,11 @@ dtblock() {
 }
 dtwaits() { local x; read -r -t 120 x <&7 && [ "$x" = waits ] || fail "the release did not wait on GitHub: $(cat "$T/$CASE/cards/release/run.log" "$RUN" 2>&1)"; exec 7<&-; }
 dtgo() { echo go > "$STUB/go"; }
+# The run of dtblock passes on GitHub.
+dtpass() { dtset '.runs[0] += {status: "completed", conclusion: "success"} | .jobs[1] += {status: "completed", conclusion: "success"} | .jobs[1].steps[0].conclusion = "success"'; }
+# The next release-prep, of 1.2.0 with its notes saved, waits at the end of its suite until prepgo. prepwaits returns
+# once it waits there.
+prepblock() { mkdir -p "$ST/release" && printf '# 1.2.0\n\n## Fixes\n\n- A fix\n' > "$ST/release/1.2.0.md" && mkfifo "$STUB/posts" "$STUB/postgo" && : > "$STUB/blockpost" && exec 6<> "$STUB/posts" || fail "the release-prep's wait could not be set up"; }
+prepwaits() { local x; read -r -t 120 x <&6 && [ "$x" = posts ] || fail "no release-prep ran: $(cat "$STUB/prep.out" "$T/$CASE/cards/release/prep.log" 2>&1)"; exec 6<&-; }
+prepgo() { echo go > "$STUB/postgo"; }
 tagged() { [ -n "$(git -C "$T/$CASE/origin" tag -l "$1")" ]; }

@@ -70,7 +70,7 @@ TERM_CLI_BINARY = {
 TERM_PANE_PS_ARGV = ('ps', '-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'tpgid=', '-o', 'stat=', '-o', 'comm=')
 _PERMISSION = re.compile(r'\b(?:Allow once|Allow always|Yes, allow|Yes, proceed|Press enter to confirm or esc to cancel)\b'
                          r'|\bDo you want to proceed\?')
-_PROMPT = re.compile(r'\[Y/n\]|\[y/N\]|\(y/n\)|\b(?:Esc to cancel|Enter to confirm|Press Enter to continue|Take over / Leave it)\b')
+_PROMPT = re.compile(r'\[Y/n\]|\[y/N\]|\(y/n\)|\b(?:Esc to cancel|[Ee]nter to confirm|Press Enter to continue|Take over / Leave it)\b')
 _WAIT_TARGETS = frozenset({'idle', 'waiting', 'done', 'exit'})
 _WAIT_INTERVAL_SEC = 1.0
 _BATCH_TIMEOUT_SEC = 2.0

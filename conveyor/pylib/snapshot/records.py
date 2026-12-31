@@ -114,7 +114,8 @@ def redheld(f):
 
 def redpush(v):
     """Return [{check, card}] from main-red as redheld() does. Include each push check, each post check
-    as "batch <check>" and each case file cut to 100 characters."""
+    as "batch <check>" and each case file cut to 100 characters, with paths, the other files main-red links to that
+    case, when it has some."""
     out = []
     try:
         for r in (v or {}).get("reds") or []:
@@ -124,8 +125,10 @@ def redpush(v):
                 out.append({"check": r["push"].get("check"), "card": r.get("card")})
             out += [{"check": "batch " + check, "card": r.get("card")}
                     for check in (r.get("post") or {}).get("checks") or [] if isinstance(check, str)]
-            out += [{"check": c["file"][:100], "card": r.get("card")} for c in r.get("cases") or []
-                    if isinstance(c, dict) and isinstance(c.get("file"), str)]
+            for c in r.get("cases") or []:
+                if isinstance(c, dict) and isinstance(c.get("file"), str):
+                    paths = [*(c.get("files") or []), *(c.get("links") or {})]
+                    out.append({"check": c["file"][:100], "card": r.get("card"), **({"paths": paths} if paths else {})})
     except (AttributeError, TypeError):
         return []
     return out

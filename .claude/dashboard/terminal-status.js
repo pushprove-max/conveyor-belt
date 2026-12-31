@@ -651,6 +651,7 @@
 
   function watchTerms(state, fetchJson, readTerms, updateActivity, syncNotice, onAcked, onBrowserUrl) {
     state.loadTermsSeq = 0;
+    state.lockSeq = 0; // goes up at each lock, so that an answer from before one is known also after a new unlock
     let loading = false;
     let lastReturn = -Infinity;
     let timer;
@@ -669,6 +670,7 @@
 
     function lock() {
       invalidate();
+      state.lockSeq += 1;
       state.unlocked = false;
       syncPolling();
     }

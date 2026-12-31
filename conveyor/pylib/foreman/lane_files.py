@@ -12,7 +12,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
+from .. import nofollow
 from ..fences import Unparsed, unfenced
 from ..snapshot.cards import DEPLINE, DEPREF, cardbaddeps
 from ..snapshot.facts import research_reports
@@ -24,7 +26,10 @@ For ## Controls include ## Data and name the writer.
 Write Depends on: #12 alone on its line. Include every fact. Attach existing local files (under ~ or $HOME, untracked files under reports/, or an absolute path outside the project) with --attach <file> (up to 10) or --mockup <file>.
 For review.pageFiles give --mockup <file> or --no-mockup "<reason>". Name each --view-click "<click > click>" (initial for the first view) or --omit-view "<view>" and finish with --last.
 `conveyor.sh shots` captures only 1280px, 660px, 390px; do not require uncaptured viewport widths unless the issue defines a custom check command.
-Run research-file --mockup-update <issue> <file> after changes. Example: research-file "Update tabs" --mockup reports/research/tabs.html --last < body.md"""
+Run research-file --mockup-update <issue> <file> after changes. Example: research-file "Update tabs" --mockup reports/research/tabs.html --last < body.md
+To send a Markdown spec to Plan at no cost, run research-file --plan <spec.md> [--title <title>] [--mockup <file.html>] [--shot <file>]... It prints the plan's id and its Board address.
+To replace the spec of that plan, run research-file --plan <spec.md> --update <planId> [--rev <rev>]. With --rev, a plan that changed since that revision is refused.
+Each file must be an untracked file under reports/ or a file outside the project's checkouts, with no symbolic link in its path."""
 MOCK = "mockup.html"
 COMPARE = '- Compare with `node "$CONVEYOR_ENGINE/../.claude/scripts/mockup-diff.mjs" "$PWD.mockup.html" '
 PICTURES = '- Take pictures with `bash "$CONVEYOR_ENGINE"/conveyor.sh shots "$PWD.mockup.html" '
@@ -111,33 +116,165 @@ def record(root, args):
             os.replace(folder / ".bundle", root / (args[2] + ".bundle"))
         if args[0] != "attachments":
             os.replace(folder / ".approved", root / (args[2] + ".html"))
+    elif args == ["plan"]:
+        sys.exit(plan_run(json.load(sys.stdin)))
     else:
         raise ValueError("invalid lane file request")
 
 
-def store(target, *args, files=None):
-    with tempfile.NamedTemporaryFile() as data:
-        if files is not None:
-            data.write(json.dumps(files).encode())
-            data.flush()
+def send(target, *args, data=None, **options):
+    """`conveyor.sh mockup --lane <args>` where the record is, with data as JSON on its stdin: (exit, output). An ssh
+    target takes the options of common.ask()."""
+    with tempfile.NamedTemporaryFile() as f:
+        if data is not None:
+            f.write(json.dumps(data).encode())
+            f.flush()
         cmd = ("mockup", "--lane", *args)
         if target:
             host, repo, main = target.split("\t")
             common.HOSTF = common.host_file()
             common.CONVEYOR_MAIN = os.environ["CONVEYOR_MAIN"]
-            rc, out = common.ask(repo, main, *cmd, infile=data.name, merge=True, host=host)
-            if rc:
-                raise ValueError("remote mockup store failed: " + out)
-        else:
-            data.seek(0)
-            proc = subprocess.run(["bash", str(Path(__file__).parents[2] / "conveyor.sh"), *cmd],
-                                  stdin=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
-            if proc.returncode:
-                raise ValueError("mockup store failed: " + proc.stdout)
-            out = proc.stdout
-        if files and not re.fullmatch(r"lane-[\w-]+", out.strip()):
-            raise ValueError("unexpected mockup store result: " + out)
-        return out.strip()
+            return common.ask(repo, main, *cmd, infile=f.name, merge=True, host=host, **options)
+        f.seek(0)
+        proc = subprocess.run(["bash", common.ENGINE, *cmd],
+                              stdin=f, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        return proc.returncode, proc.stdout
+
+
+def store(target, *args, files=None):
+    rc, out = send(target, *args, data=files)
+    if rc:
+        raise ValueError(("remote " if target else "") + "mockup store failed: " + out)
+    if files and not re.fullmatch(r"lane-[\w-]+", out.strip()):
+        raise ValueError("unexpected mockup store result: " + out)
+    return out.strip()
+
+
+def plan_file(path, limit, label, roots, tracked_cache):
+    """{name, data} of a file for Plan, and its real path. The path rules are check()'s. A link in any part of the path is
+    refused, less the first folder below /, which only the system can link (macOS links /tmp and /var). abspath() drops
+    `link/..` as text, but the system goes to the parent of the link's target. So that first folder is resolved, and the
+    links before a `..` are refused, ahead of it."""
+    whole = os.path.join(os.getcwd(), path)
+    top, _, below = whole.lstrip("/").partition("/")
+    if below:
+        parts = below.split("/")
+        top = os.path.realpath("/" + top)
+        whole = "/".join([top, *parts])
+        for end in range(1, len(parts) - parts[::-1].index("..") if ".." in parts else 0):
+            part = "/".join([top, *parts[:end]])
+            if os.path.islink(part):
+                raise ValueError(f"{label} {part!r}: symlink")
+    folder, name = os.path.split(os.path.abspath(whole))
+    top, _, below = folder.lstrip("/").partition("/")
+    top = os.path.realpath("/" + top)
+    real = os.path.join(top, below, name)
+    if not _outside_project(real, roots, _report_roots(roots), tracked_cache):
+        raise ValueError(f"{label} {path!r} is a project file. Give an untracked file under reports/ or a file outside the checkouts")
+    with nofollow.directory(top, below) as fd:
+        data = nofollow.read_regular_file(fd, name, limit, label=label)
+    return {"name": name, "data": base64.b64encode(data).decode()}, real
+
+
+def plan_client(limits, args):
+    """Print the request of research-file --plan. limits: the engine's, in bytes, of a spec, a mockup and a screenshot,
+    then its count of screenshots, which plan_check() holds."""
+    spec_max, mockup_max, shot_max, _ = limits
+    p = argparse.ArgumentParser(prog="research-file", allow_abbrev=False, add_help=False)
+    p.add_argument("--plan", required=True, metavar="<spec.md>")
+    p.add_argument("--title")
+    p.add_argument("--mockup", metavar="<file.html>")
+    p.add_argument("--shot", action="append", default=[], metavar="<file>")
+    p.add_argument("--update", metavar="<planId>")
+    p.add_argument("--rev", type=int)
+    a = p.parse_args(args)
+    if not a.plan.lower().endswith((".md", ".markdown")):
+        p.error("--plan takes a Markdown file (.md or .markdown)")
+    if a.update is None and a.rev is not None:
+        p.error("--rev needs --update <planId>")
+    if a.update is not None and (a.title is not None or a.mockup is not None or a.shot):
+        p.error("--update replaces only the spec: leave out --title, --mockup and --shot")
+    roots, cache = _checkout_roots(os.environ["CONVEYOR_MAIN"]), {}
+    req = {}
+    req["spec"], req["source"] = plan_file(a.plan, spec_max, "spec", roots, cache)
+    if a.mockup is not None:
+        req["mockup"] = plan_file(a.mockup, mockup_max, "mockup", roots, cache)[0]
+    if a.shot:
+        req["shots"] = [plan_file(x, shot_max, "screenshot", roots, cache)[0] for x in a.shot]
+    req.update({k: v for k, v in (("title", a.title), ("update", a.update), ("rev", a.rev)) if v is not None})
+    print(json.dumps({"plan": req}))
+
+
+def plan_check(limits, req):
+    """Refuse a request from the sandbox that is not of plan_client()'s form or is over its limits, before any file of it
+    is sent or written. The engine checks what the values hold."""
+    spec_max, mockup_max, shot_max, shot_count = limits
+    keys = {"rev", "update"} if isinstance(req, dict) and "update" in req else {"title", "mockup", "shots"}
+    if not isinstance(req, dict) or not {"spec", "source"} <= req.keys() <= {"spec", "source"} | keys \
+            or not isinstance(req.get("shots", []), list) \
+            or not all(isinstance(req.get(k, ""), str) for k in ("source", "title", "update")) \
+            or type(req.get("rev", 0)) is not int:
+        raise ValueError("invalid plan request")
+    shots = req.get("shots", [])
+    if len(shots) > shot_count:
+        raise ValueError(f"a plan takes at most {shot_count} screenshots")
+    for label, limit, f in (("spec", spec_max, req["spec"]), *([("mockup", mockup_max, req["mockup"])] if "mockup" in req else []),
+                            *(("screenshot", shot_max, x) for x in shots)):
+        if not isinstance(f, dict) or f.keys() != {"name", "data"} or not all(isinstance(x, str) for x in f.values()):
+            raise ValueError("invalid file in the plan request")
+        if len(base64.b64decode(f["data"], validate=True)) > limit:
+            raise ValueError(f"the {label} in the plan request is over {limit} bytes")
+
+
+def plan_run(req):
+    """On the record's host: `conveyor.sh plan seed`, or `plan spec` for an update, with the request's files. Its exit."""
+    with tempfile.TemporaryDirectory(prefix="conveyor-plan-") as tmp:
+        def put(name, f):
+            path = Path(tmp) / name
+            path.write_bytes(base64.b64decode(f["data"], validate=True))
+            return str(path)
+
+        cmd = ["spec", req["update"]] if "update" in req else ["seed"]
+        if "rev" in req:
+            cmd += ["--rev", str(req["rev"])]
+        cmd += ["--name", req["spec"]["name"], "--source-path", req["source"]]
+        if "title" in req:
+            cmd += ["--title", req["title"]]
+        if "mockup" in req:
+            cmd += ["--mockup", put("mockup", req["mockup"])]
+        for i, shot in enumerate(req.get("shots", [])):
+            cmd += ["--shot", shot["name"], put(f"shot{i}", shot)]
+        return subprocess.run(["bash", common.ENGINE, "plan", *cmd, put("spec", req["spec"])], check=False).returncode
+
+
+def plan(limits, target, req):
+    """Send a plan request to the record's host. Exit 3 when the host can have done it but its answer does not say so."""
+    plan_check(limits, req)
+    if target:
+        repo = target.split("\t")[1]
+    else:
+        common.HOSTF = common.host_file()
+        common.CONVEYOR_MAIN = os.environ["CONVEYOR_MAIN"]
+        main = os.path.realpath(common.CONVEYOR_MAIN)
+        # The Board opens a plan by its record's name, so a plan made with no record has no address there.
+        repo = next((r for r, m in common.records(quiet=True) or [] if os.path.realpath(m) == main), None)
+        if repo is None:
+            raise ValueError(f"no record in {common.HOSTF} names {main}; nothing was sent to Plan")
+    rc, out = send(target, "plan", data=req, limit=90)
+    out = out.strip()
+    if rc in (124, 137, 255) or not out:
+        print(f"the Conveyor host did not confirm the plan (exit {rc}). Check Plan before trying again" + (f": {out}" if out else ""))
+        sys.exit(3)
+    if rc:
+        raise ValueError(out)
+    last = out.splitlines()[-1]
+    number = req.get("update", last)
+    if not re.fullmatch("Spec .+" if "update" in req else "[0-9a-f]{12}", last):
+        print(f"the Conveyor host's answer could not be read. Check Plan before trying again: {out}")
+        sys.exit(3)
+    print(f"Plan {number} in {repo}: " + (last if "update" in req else "created · rev 1"))
+    print("Cost: $0.00. No model ran.")
+    print(f"Open in Plan: /?repo={quote(repo, safe='')}&plan={number}#plan/decisions")
 
 
 def activity(event, cmd, fast):
@@ -280,6 +417,14 @@ def _is_tracked(real, roots, tracked_cache):
     return Path(real).relative_to(root).as_posix() in tracked_cache[root]
 
 
+def _outside_project(real, roots, report_roots, tracked_cache):
+    """Whether real is in no checkout of the project, or is an untracked file of a reports folder."""
+    return not any(_is_under(real, r) for r in roots) or (
+        any(_is_under(real, r) for r in report_roots)
+        and not _is_tracked(real, roots, tracked_cache)
+    )
+
+
 def check(body, req, names, directory):
     pack = Path(os.environ["CONVEYOR_MAIN"]) / ".conveyor/project.json"
     pages = json.loads(pack.read_text()).get("review", {}).get("pageFiles", [])
@@ -348,10 +493,7 @@ def check(body, req, names, directory):
             if roots is None or report_roots is None:
                 roots = _checkout_roots(pack.parents[1])
                 report_roots = _report_roots(roots)
-            if not any(_is_under(real, r) for r in roots) or (
-                any(_is_under(real, r) for r in report_roots)
-                and not _is_tracked(real, roots, tracked_cache)
-            ):
+            if _outside_project(real, roots, report_roots, tracked_cache):
                 bad.append(f"line {i}: {path}")
     if bad:
         raise ValueError("add --attach <file> for: " + ", ".join(bad))
@@ -488,6 +630,10 @@ def main(args):
             print(HELP)
         elif mode == "prepare":
             prepare(json.load(sys.stdin), Path(rest[0]), rest[1])
+        elif mode == "plan-client":
+            plan_client([int(x) for x in rest[:4]], rest[4:])
+        elif mode == "plan":
+            plan([int(x) for x in rest[:4]], rest[4], json.load(sys.stdin)["plan"])
         elif mode == "bind":
             folder, target, number = rest
             request = json.load(sys.stdin)

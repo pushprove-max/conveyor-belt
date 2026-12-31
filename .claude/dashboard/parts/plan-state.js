@@ -93,6 +93,19 @@
     const active = live.filter((p) => !p.archivedAt);
     return active.find((p) => window.CT_SHELL.planBusy([p])) || active[0];
   }
+  // What a plan link (ask: the address's {plan, repo, step}) opens on the page of project repo: {id, stage}, or {text},
+  // why it opens nothing. null while the list of the link's project is not read, or is old.
+  function linked(ask, repo, hostRepos, r) {
+    if (!r.list || r.busy || r.failed || r.stale) return null;
+    if (ask.repo && ask.repo !== repo) {
+      return hostRepos?.includes(ask.repo) ? null : { text: `The project ${ask.repo} in this link is not on this Board.` };
+    }
+    if (!window.CT_SHELL.planSaved({ id: ask.plan }).plan) return { text: 'The plan ID in this link is not valid.' };
+    const plan = window.CT_SHELL.planInView(r.list, ask.plan);
+    if (!plan) return { text: `Plan ${ask.plan} was not found in ${repo}.` };
+    if (plan.deletedAt) return { text: `Plan ${ask.plan} is in Trash — restore it to open.` };
+    return { id: plan.id, stage: workflowSteps({ sections: {} }, plan, r.list).steps[ask.step]?.stage || 'list' };
+  }
   function stepDone(plan, list, done) {
     if (!plan) return { list: false, 2: false, document: false, file: false };
     const saved = window.CT_SHELL.planSaved(plan);
@@ -108,7 +121,7 @@
     const done = plan ? D.decidedOf(list, D.revisitOf(plan), dr?.dec?.[plan.id]) : 0;
     const hasDraft = Boolean(plan && (plan.batch != null || plan.filing));
     const sec = dr.sections[dr.open];
-    const cur = dr.screen !== 'work' ? 'list' : sec === 'file' && !hasDraft ? 'document' : sec || 2;
+    const cur = dr.screen !== 'work' ? 'list' : sec || 2;
     const review = window.PLAN_REVIEW, { round, bad, left } = review.roundOf(plan);
     const batch = window.PLAN_FILE.batchOf(plan);
     const steps = {
@@ -116,7 +129,8 @@
       decisions: { id: 'plan-stage-2', stage: 2, off: !plan, count: `${done}/${list.length}` },
       draft: { id: 'plan-document', stage: 'document', off: !plan,
         count: bad || left ? '—' : review.selectionOf(null, plan?.id, round).openIds.length },
-      file: { id: 'plan-file-step', stage: 'file', off: !hasDraft, count: batch.error || batch.refused ? '—' : batch.list.length,
+      // A plan link opens this step with no draft too: its tab is then on, as it is the step in view.
+      file: { id: 'plan-file-step', stage: 'file', off: !hasDraft && cur !== 'file', count: batch.error || batch.refused ? '—' : batch.list.length,
         title: plan && !hasDraft ? 'Draft the plan first to run preflight and file issues.' : '' },
     };
     const complete = stepDone(plan, list, done);
@@ -166,6 +180,6 @@
     el.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' ', label);
     return el;
   }
-  window.PLAN_STATE = { selected, subbar, publishTabs, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint,
+  window.PLAN_STATE = { selected, linked, subbar, publishTabs, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint,
     shownRepos, running, nextPoll };
 })();

@@ -13,6 +13,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
+from term_lane_helpers import write_fake_login_shell
 
 REAL_TMUX = shutil.which('tmux')
 
@@ -33,29 +34,6 @@ def _init_repo_with_lanes(base, name):
     subprocess.run(['git', '-C', main, 'worktree', 'add', '-q', '-b', 'fast-lane', fast_wt], check=True)
     subprocess.run(['git', '-C', main, 'worktree', 'add', '-q', '--detach', res_wt], check=True)
     return main, fast_wt, res_wt
-
-
-def _write_fake_login_shell(path, profile_expr, rewrite_path=''):
-    """Write a hermetic POSIX shell stub simulating `-l -c` profile sourcing without reading host /etc profiles."""
-    dh.write(
-        path,
-        '#!/bin/sh\n'
-        'mode=""\n'
-        'cmd=""\n'
-        'while [ "$#" -gt 0 ]; do\n'
-        '  case "$1" in\n'
-        '    -l) mode=login; shift ;;\n'
-        '    -c) cmd="$2"; shift 2 ;;\n'
-        '    *) shift ;;\n'
-        '  esac\n'
-        'done\n'
-        'if [ "$mode" = login ]; then\n'
-        f'{rewrite_path}'
-        f'  [ -r {profile_expr} ] && . {profile_expr}\n'
-        'fi\n'
-        'exec /bin/sh -c "$cmd"\n',
-        mode=0o755,
-    )
 
 
 def _read_fifo_kv(testcase, rfd, timeout, msg):
@@ -162,7 +140,7 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
 
         # Fake zsh simulates macOS /etc/zprofile path_helper reordering PATH and ~/.zprofile adding login_bin and running `set --`.
         fake_zsh = os.path.join(base, 'zsh')
-        _write_fake_login_shell(
+        write_fake_login_shell(
             fake_zsh,
             '"${ZDOTDIR:-$HOME}/.zprofile"',
             '  PATH="/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"; export PATH\n',
@@ -231,7 +209,7 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
         os.makedirs(login_bin)
         fake_bash = os.path.join(base, 'bash')
         # Hermetic stub for bash -l -c so host /etc/profile and /etc/profile.d/* are never read.
-        _write_fake_login_shell(fake_bash, '"$HOME/.bash_profile"')
+        write_fake_login_shell(fake_bash, '"$HOME/.bash_profile"')
         dh.write(os.path.join(home_dir, '.bash_profile'),
                  f'set -- clobbered\nPATH="{login_bin}:$PATH"; export PATH\n')
         return home_dir, login_bin, fake_bash

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# research-file <title> < <body> | --view <issue> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> --
+# research-file <title> < <body> | --view <issue> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> |
+# --plan <spec.md> [--title <title>] [--mockup <file.html>] [--shot <file>]... [--update <planId> [--rev <rev>]] --
 # Both lanes use this command. Run --help for the file and view options. Inside research-bash
 # it sends requests to the filer outside the sandbox on file descriptors 7 and 6. When invoked
 # directly in a non-Claude research worktree with no fd 7/6 pipe open, it runs serve() in the research worktree with
@@ -24,8 +25,10 @@
 # Foreman's pending wakes (foreman/tell.sh), which the sandbox cannot write either.
 # A request {ask} asks another installed CLI/model for a read-only review outside the sandbox (lanes/research-ask
 # --serve-one), without holding filing.lock; it answers with a JSON line, {ok, rc, stdout, stderr}.
+# A request {plan} makes a plan from a spec, or replaces the spec of one, on the record's host (pylib/foreman/lane_files.py
+# plan(), then conveyor.sh mockup --lane plan there), also without holding filing.lock.
 # Other requests answer with a JSON line, {ok, out} (plus done: true when an edit or release ran before a later error,
-# or unknown: true when a release stopped before its outcome was known).
+# or unknown: true when a release or a plan request stopped before its outcome was known).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # Run in bash 5.1 or newer (macOS ships 3.2, whose here-strings write to /tmp outside research-bash's TMPDIR).
@@ -64,6 +67,27 @@ prepare1() {
   elif jq -e 'has("edit")' <<<"$out" >/dev/null; then edit1 "$out"
   else file1 "$out"; fi
 }
+plan_files() { # <mode> [argument]...: lane_files of that mode, given the engine's own limits of a plan's files first
+  local CODE=${HERE%/lanes} MOCKUP_MAX
+  . "$CODE/lib/planspec.sh" && . "$CODE/lib/planshots.sh" && . "$CODE/commands/mockup.sh" '' || return 1
+  lane_files "$1" "$PLANSPECBYTES" "$MOCKUP_MAX" "$PLANSHOTBYTES" "$PLANSHOTCOUNT" "${@:2}"
+}
+plan_request() { # --plan <spec.md> [option]...: the request for plan1
+  local main
+  main=$(main_dir) || { echo "research-file: cannot find the project's main checkout" >&2; return 1; }
+  CONVEYOR_MAIN=$main plan_files plan-client "$@"
+}
+plan1() {
+  local slug target out rc
+  slug=$(worktree_slug) || slug='' # release_target says so where the target needs one
+  target=$(release_target "$CONVEYOR_MAIN" "$slug" 2>&1) || { reply false "$target"; return; }
+  out=$(plan_files plan "$target" <<<"$1" 2>&1); rc=$?
+  case $rc in
+    0) reply true "$out" ;;
+    3) reply false "$out" false true ;;
+    *) reply false "$out" ;;
+  esac
+}
 bind1() {
   local out
   out=$(lane_files bind "$CONVEYOR_FOREMAN_DIR" "$target" "$2" <<<"$1" 2>&1) || { reply false "issue #$2 changed but mockup link failed: $out" true; return 1; }
@@ -79,6 +103,7 @@ serve() {
     if jq -e 'type == "object" and has("tell")' <<<"$req" >/dev/null 2>&1; then tell1 "$req" 5>&-
     elif jq -e 'type == "object" and has("ask")' <<<"$req" >/dev/null 2>&1; then ask1 "$req" 5>&-
     elif jq -e 'type == "object" and has("view")' <<<"$req" >/dev/null 2>&1; then view1 "$req" 5>&-
+    elif jq -e 'type == "object" and has("plan")' <<<"$req" >/dev/null 2>&1; then plan1 "$req" 5>&-
     elif flock 5; then
       if jq -e 'type == "object" and has("release")' <<<"$req" >/dev/null 2>&1; then release1 "$req" 5>&-
       else prepare1 "$req" 5>&-; fi
@@ -105,6 +130,7 @@ print(repo_slug(sys.argv[2]) or "")
 ' "${HERE%/lanes}" "$m" 2>/dev/null) || return 1
   [ -n "$s" ] && printf '%s\n' "$s"
 }
+# A local target needs no slug, so a project whose remote is a folder of this machine has one with <slug> empty.
 release_target() { # <main> <slug> -> empty (local), "<host>\t<repo>\t<remote_main>" (remote), or exit 1 with error
   python3 -IS -c '
 import os, sys
@@ -125,11 +151,14 @@ except (OSError, ValueError) as e:
     sys.exit(1)
 if not host:
     sys.exit(0)
+if not slug:
+    print(f"could not determine the GitHub repository of the worktree, to find its record on {host}", file=sys.stderr)
+    sys.exit(1)
 recs = common.records(quiet=True, require_record=True)
 if recs is None:
     print(f"the records of {common.HOSTF} are not understood", file=sys.stderr)
     sys.exit(1)
-rec, unread = common.record_find(slug, recs)
+rec, unread = common.record_find(slug, recs, on_host=True)
 if rec is None:
     if unread:
         names = ", ".join(unread)
@@ -369,7 +398,7 @@ direct() { # <request json>
   (cd "$top" && CONVEYOR_LANE=research CONVEYOR_MAIN=$main CONVEYOR_FOREMAN_DIR=$fd serve <<<"$1")
 }
 
-U="usage: research-file <title> < <body> | --view <issue> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message>"
+U="usage: research-file <title> < <body> | --view <issue> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> | --plan <spec.md> [--title <title>] [--mockup <file.html>] [--shot <file>]... [--update <planId> [--rev <rev>]]"
 case ${1:-}:$# in
   --serve:1) serve; exit ;;
   --mockup-state:2)
@@ -381,6 +410,7 @@ case ${1:-}:$# in
     [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "$U" >&2; exit 2; }
     what='not read'
     req=$(jq -cn --argjson n "$2" '{view: $n}') || exit 1 ;;
+  --plan:*) what='not sent to Plan'; req=$(plan_request "$@") || exit 1 ;;
   --release:*)
     [ $# -ge 2 ] || { echo "$U" >&2; exit 2; }
     for x in "${@:2}"; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || { echo "$U" >&2; exit 2; }; done

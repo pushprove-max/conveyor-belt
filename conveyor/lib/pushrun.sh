@@ -362,7 +362,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     fi
   fi
   if [ ${#fs[@]} != 0 ]; then
-    pushprog "$(printf '%s\n' "${fs[@]}")" '' ''
+    pushprog "$(printf '%s\n' "${fs[@]}")" '' '' ''
     [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
     # More than one file, and a slot of the pool free beside the run's own: side by side (pushside()); else one at a time.
     if [ ${#fs[@]} -gt 1 ] && [ -n "$fc" ] && [ $((SLOT_N - $(slot_used))) -gt 0 ]; then
@@ -376,9 +376,11 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     else
       i=0
       for f in "${fs[@]}"; do
+        pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]:0:i}")" "$(printf '%s\n' "${bad[@]}")" "$f"
         pushfile "$wt" "$f" || bad+=("$f")
-        i=$((i + 1)); pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]:0:i}")" "$(printf '%s\n' "${bad[@]}")"
+        i=$((i + 1))
       done
+      pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${bad[@]}")" ''
     fi
     # Save first attempts only, even when another file failed. A retry can clear the push but earns no pass.
     if [ -n "$trace" ]; then
@@ -443,7 +445,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     elif [ ${#retry[@]} != 0 ]; then
       local completed
       completed=$(printf '%s\n' "${fs[@]}")
-      pushprog "$completed" "$completed" ''
+      pushprog "$completed" "$completed" '' ''
     fi
     CONVEYOR_CHECKS_BASE=$base postreport "$base" "$base" "$sha" "$wt" "$wt.testlog" pushtest "$rows" || rc=$?
     rm -rf "$wt.checks" "$wt.lint"
@@ -539,17 +541,21 @@ pushfile() { # <worktree> <test file> [<fresh>]
 # and what pushfile() gives one file: its time limit too, testTimeout times the load factor. Their output is added to
 # <worktree>.log, in the files' order. Each file with no `-- ok` line is added to the caller's bad for a retry.
 # While they run, and at their end, the
-# push record names the files done and failed (pushprog()).
+# push record names the files done, failed and running (pushprog()).
 pushside() { # <worktree> <test.fileCommand> <file>...
-  local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID push_load_live; shift 2
+  local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID push_load_live ended; shift 2
   push_load_live=$(loadlive)
   lf=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$lf" "$LOADSCALE")
-  # While the files run, the push record names those whose end line the run's log has (pushprog()), each second.
+  # While the files run, the push record names those whose end line the run's log has, and as running those with only
+  # the `== <file>` line of their start (pushprog()), each second.
   # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends. It holds none of the
   # push's descriptors above 2 save BASH_XTRACEFD (closefds(), lib/slots.sh: the test slot's lock above all), and it ends of itself once the
   # push's shell is gone: a push killed with SIGKILL never ends it, and it must not hold the slot until a person does.
-  ( closefds; while kill -0 "$me" 2>/dev/null && sleep 1; do pushprog "$(printf '%s\n' "$@")" "$(sed -nE 's/^-- (ok|FAIL|timeout) //p' "$l" 2>/dev/null)" \
-      "$(sed -nE 's/^-- (FAIL|timeout) //p' "$l" 2>/dev/null)"; done ) & wp=$!
+  ( closefds; while kill -0 "$me" 2>/dev/null && sleep 1; do
+      ended=$(sed -nE 's/^-- (ok|FAIL|timeout) //p' "$l" 2>/dev/null)
+      pushprog "$(printf '%s\n' "$@")" "$ended" "$(sed -nE 's/^-- (FAIL|timeout) //p' "$l" 2>/dev/null)" \
+        "$(sed -n 's/^== //p' "$l" 2>/dev/null | grep -vxF -f <(printf '%s\n' "$ended"))"
+    done ) & wp=$!
   # fileeach()'s own limit of a file is the number its FILELIMIT program prints: here testTimeout, for every file. It
   # never grows (CONVEYOR_LOAD_LIVE empty: fe_grow(), lib/fileeach.sh), as pushfile()'s run of one file and the line
   # below that names the limit ($s) keep it.
@@ -563,31 +569,42 @@ pushside() { # <worktree> <test.fileCommand> <file>...
     ! grep -qxF -- "-- ok $f" "$l" 2>/dev/null || continue
     bad+=("$f")
   done
-  pushprog "$(printf '%s\n' "$@")" "$(printf '%s\n' "$@")" "$(printf '%s\n' "${bad[@]}")"
+  pushprog "$(printf '%s\n' "$@")" "$(printf '%s\n' "$@")" "$(printf '%s\n' "${bad[@]}")" ''
 }
 # In $PUSHING, files holds checked and total during cache checks. For tests it holds the skipped count
-# and the lists chosen, done and failed. Chosen follows run order. Done and failed follow completion
+# and the lists chosen, done, failed and running, with none running while the run waits for a test slot. Chosen
+# follows run order. Done and failed follow completion
 # order until pushside() writes them in run order at the end. Retry and search take the previous
 # failures as their chosen files. Search keeps the repeat failures. Only an active file has a start.
+# links: of each file that failed, the files linked to it (testlinked(), read once a file), as the Foreman's wake for a
+# slow push names the later commits that change one (slowpush(), pylib/snapshot/healthrun.py).
 # Only update this push's record. An idle merge has none of its own.
-pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each>
+pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each> <running, a line each>
   pushupdate tests "$@"
 }
-pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> | <file> | "" <result>]
+pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running> | <file> | "" <result>]
   local t=$PUSHING.$BASHPID # this shell's own: the watcher's write never meets the run's
+  local f at had links='{}'
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
-  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
+  if [ -n "${4:-}" ]; then
+    at=$(jq -r '.sha' "$PUSHING") had=$(jq -r '.files.links // {} | keys[]' "$PUSHING")
+    while IFS= read -r f; do
+      ! grep -qxF -- "$f" <<<"$had" || continue
+      links=$(jq -c --arg f "$f" --arg p "$(testlinked "$f" "$at" < /dev/null)" '.[$f] = ($p | split("\n") | map(select(. != "")))' <<<"$links")
+    done <<<"$4"
+  fi
+  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --arg r "${5:-}" --argjson links "$links" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
     def l: split("\n") | map(select(. != ""));
     (.stage != $stage) as $new |
     if $new then .since = (now | todate) | .stage = $stage else . end |
     if $stage == "retry" or $stage == "search" then
       .files |= (
-        if $new then {chosen: .failed, done: [], failed: (if $stage == "search" then .failed else [] end)} else . end |
+        if $new then {chosen: .failed, done: [], failed: (if $stage == "search" then .failed else [] end), links: (.links // {})} else . end |
         if $c != "" then .now = $c | .started = (now | todate)
         else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started) end)
     elif $c == "" and $skipped == 0 then del(.files)
     elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
-    else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), skipped: $skipped} end |
+    else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), running: ($r | l), skipped: $skipped, links: ((.files.links // {}) + $links)} end |
     if $resume != "" then .files.resume = $resume else . end' "$PUSHING" > "$t" &&
     mv -f "$t" "$PUSHING" || { echo "conveyor: could not update $PUSHING for $1" >&2; rm -f "$t"; }
 }
@@ -681,17 +698,27 @@ pushkind() { # <exit> <trace2 event file> <the hook's output>
 }
 # Each test file a failed pre-push hook names (hookfiles()) run again alone, once, on <commit>, as the run before the
 # push runs one (pushfile(); in a worktree of the commit, $CARDS/pushhook, its output in $CARDS/pushhook.log, on one
-# test slot). Prints the files, one a line, when every one passed alone. Fails when the hook names none (printing
-# nothing), and when a file failed alone too or the worktree or the slots could not be had (printing why).
+# test slot). The push record names them as failed, then at stage retry as they run (pushupdate()). Prints the files,
+# one a line, when every one passed alone. Fails when the hook names none (printing nothing), and when a file failed
+# alone too or the worktree or the slots could not be had (printing why).
 hookalone() { # <commit> <the hook's output>
   local wt=$CARDS/pushhook fs=() f bad=()
   mapfile -t fs < <(hookfiles "$1" "$2")
   [ ${#fs[@]} != 0 ] || return 1
+  f=$(printf '%s\n' "${fs[@]}")
+  pushprog "$f" "$f" "$f" ''
   rm -f "$wt.log"
   pushwt "$wt" "$1" && slot_pool || { pushwt "$wt"; echo "the test files the pre-push hook named could not be run alone: their worktree or the test slots could not be had"; return 1; }
   echo "conveyor: the pre-push hook of ${1:0:12} failed naming ${#fs[@]} test file(s); each runs alone, once" >&2
   [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
-  for f in "${fs[@]}"; do pushfile "$wt" "$f" || bad+=("$f"); done
+  for f in "${fs[@]}"; do
+    pushupdate retry "$f"
+    if pushfile "$wt" "$f"; then pushupdate retry '' passed
+    else
+      bad+=("$f")
+      pushupdate retry '' failed
+    fi
+  done
   [ -n "$SLOT_HOME" ] || slot_free
   pushwt "$wt"
   [ ${#bad[@]} = 0 ] || { echo "the pre-push hook named $(printf '%s, ' "${bad[@]}" | sed 's/, $//'), which fails alone too (its output: $wt.log)"; return 1; }

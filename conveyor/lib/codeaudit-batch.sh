@@ -18,7 +18,7 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
   jq -cn --arg id "$id" --arg c "${CARDS:-}" --argjson m "$m" --argjson bsize "$bsize" --argjson bmax "$bmax" --arg topic "$CA_TOPIC" --argjson priority "$CA_PRIORITY" \
     --argjson sides "$sides" --argjson sideLabels "$side_labels" \
     --slurpfile rec <(printf '%s' "$2") --slurpfile plan <(printf '%s' "$3") "$AREAJQ$DWSECT"'
-    def priolvl: ($priority[.condition // .finding.condition // ""] // 3);
+    def priolvl: ($priority[.ranked // .condition // .finding.condition // ""] // 3);
     def spanobj($f; $k): if $k != "" and ($f | type) == "object" then $f[$k] else null end;
     def sidelabel($k): (($sideLabels[$k] | strings | select(. != "")) // (($k[:1] | ascii_upcase) + $k[1:]));
     def txtfield($v; $label): if ($v | type) == "string" and $v != "" then "- \($label): \($v)" else empty end;

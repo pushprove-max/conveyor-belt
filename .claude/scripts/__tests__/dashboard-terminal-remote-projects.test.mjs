@@ -42,6 +42,7 @@ async function boot(answers, terms = {}) {
       if (url === '/api/terms' && method === 'GET') return jsonResp(capability);
       if (url === '/api/terms/models') return answers.models();
       if (url === '/api/terms/lock') return jsonResp({ unlocked: false });
+      if (url === '/api/terms/unlock') return jsonResp({ unlocked: true });
       if (url === '/api/terms' && method === 'POST') return answers.start(JSON.parse(opts.body));
       if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok' });
       throw new Error(`unexpected fetch: ${method} ${url}`);
@@ -280,7 +281,27 @@ test('A copy that fails with the dialog closed shows its reason on the page', as
   }
 });
 
-// Bug it catches: an answer after a lock put the model list and the new session back on the locked page.
+// Bug it catches: Claude Code asked to trust the copy, and only the server's log had the reason.
+test('A start whose copy could not be trusted opens its terminal and shows the reason', async () => {
+  const trustFault = 'Claude Code will ask whether to trust this folder. Could not write its setting in /x: Is a directory';
+  const page = await boot({
+    models: () => jsonResp(READ),
+    start: () => jsonResp({ id: 's-1', kind: 'foreman', repo: 'shop', cli: 'claude', label: 'shop foreman', trustFault }, 201),
+  });
+  try {
+    page.open();
+    await settle();
+    page.el('new-submit').click();
+    await settle();
+    assert.equal(page.el('modal-new').hidden, true);
+    assert.ok(page.el('term-notice').textContent.includes(trustFault));
+  } finally {
+    page.close();
+  }
+});
+
+// Bugs it catches: an answer after a lock put the model list and the new session back on the locked page, or showed the
+// path of Claude Code's settings there.
 test('Answers that come after a lock change nothing', async () => {
   const start = deferred();
   const read = deferred();
@@ -295,14 +316,50 @@ test('Answers that come after a lock change nothing', async () => {
     el('btn-lock-toggle').click();
     await settle();
     read.resolve(jsonResp(READ));
-    start.resolve(jsonResp({ id: 'ct-0123456789ab', kind: 'foreman', repo: 'shop', label: 'shop foreman' }, 201));
+    const trustFault = 'Could not write its setting in /x/.claude.json';
+    start.resolve(jsonResp({ id: 'ct-0123456789ab', kind: 'foreman', repo: 'shop', label: 'shop foreman', trustFault }, 201));
     await settle();
+    assert.ok(!page.doc.body.textContent.includes(trustFault));
     assert.equal(page.doc.querySelectorAll('#srail-list .sitem').length, 0);
     assert.equal(page.sockets.length, 0);
   } finally {
     page.close();
   }
 });
+
+// Bug it catches: an answer to a start from before a lock showed the path of Claude Code's settings after a new unlock.
+const LOCKS = {
+  'the Lock button': (page) => page.el('btn-lock-toggle').click(),
+  'the server': (page) => page.w.dispatchEvent(new page.w.Event('focus')), // the page reads the terminals again
+};
+for (const [who, lockPage] of Object.entries(LOCKS)) {
+  test(`A trust warning from before a lock by ${who} does not show after a new unlock`, async () => {
+    const start = deferred();
+    const page = await boot({ models: () => jsonResp(READ), start: () => start.promise }, { mode: 'admin-mfa' });
+    try {
+      const { el } = page;
+      page.open();
+      el('new-submit').click();
+      await settle();
+      el('new-cancel').click();
+      page.capability.unlocked = false;
+      lockPage(page);
+      await settle();
+      assert.equal(el('btn-lock-toggle').textContent, 'Unlock');
+      page.capability.unlocked = true;
+      el('btn-lock-toggle').click();
+      el('unlock-submit').click();
+      await settle();
+      assert.equal(el('btn-lock-toggle').textContent, 'Lock');
+      const trustFault = 'Could not write its setting in /x/.claude.json';
+      start.resolve(jsonResp({ id: 'ct-0123456789ab', kind: 'foreman', repo: 'shop', label: 'shop foreman', trustFault }, 201));
+      await settle();
+      assert.ok(!page.doc.body.textContent.includes(trustFault));
+    } finally {
+      page.close();
+    }
+  });
+}
 
 // Bug it catches: on one machine, opening the dialog sent a request that nothing there needs.
 test('With the Board on the build host the dialog reads nothing and says nothing new', async () => {

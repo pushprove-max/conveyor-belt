@@ -721,7 +721,26 @@ def _scan_sql(sf, emit):
             emit('late-limit', sf.path, '<sql>', ln, ln, 'subquery has no LIMIT before outer cap/aggregate', _line_of(sf.lines, ln))
 
 
-def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbounded=False):
+def select(candidates, exclude_ids=None, fingerprints=None):
+    """Rank the candidates, a `Measured hot` one first, and keep the open ones within the quotas.
+
+    Returns (kept, number handled, number over a quota)."""
+    ranked = sorted(candidates, key=lambda c: (c.get('measured', {}).get('state') != 'hot', c['priority'],
+                                               DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
+    # A handled candidate must not use up the quota of an open one, or no later scan shows the open one.
+    actionable, handled = auditcommon.filter_handled(ranked, exclude_ids or frozenset(), fingerprints)
+    kept, per_file, per_det, dropped = [], Counter(), Counter(), 0
+    for item in actionable:
+        if per_file[item['path']] >= PER_FILE or per_det[item['detector']] >= PER_DETECTOR:
+            dropped += 1
+            continue
+        per_file[item['path']] += 1
+        per_det[item['detector']] += 1
+        kept.append(item)
+    return kept, handled, dropped
+
+
+def scan(files, project, area=None, unbounded=False):
     """Run all 7 three-proof detectors over the production files in the area; the other files give only name facts."""
     supported = [sf for sf in files if sf.production and sf.lang in SUPPORTED_LANGS]
     sql_files = [sf for sf in supported if sf.lang == 'sql' and _is_in_area(sf.path, area)]
@@ -754,26 +773,13 @@ def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbound
 
     _set_pair_ids(raw_items, {sf.path: sf for sf in supported}, project)
     raw_items.sort(key=lambda c: (c['priority'], DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
-    total_before_quota = len(raw_items)
-    # A handled candidate must not use up the quota of an open one, or no later scan shows the open one.
-    actionable, handled = auditcommon.filter_handled(raw_items, exclude_ids or frozenset(), fingerprints)
-    if unbounded:
-        selected, quota_dropped = actionable, 0
-    else:
-        selected, per_file, per_det, quota_dropped = [], Counter(), Counter(), 0
-        for item in actionable:
-            if per_file[item['path']] >= PER_FILE or per_det[item['detector']] >= PER_DETECTOR:
-                quota_dropped += 1
-                continue
-            per_file[item['path']] += 1
-            per_det[item['detector']] += 1
-            selected.append(item)
+    selected, handled, quota_dropped = (raw_items, 0, 0) if unbounded else select(raw_items)
     return {
         'candidates': selected,
         'coverage': {
             'scannedFiles': len(scanned) + len(sql_files),
             'parseErrors': parse_errors,
-            'candidateGroupsTotal': total_before_quota,
+            'candidateGroupsTotal': len(raw_items),
             'handledGroups': handled,
             'quotaDropped': quota_dropped,
             'wholeTreeEnums': len(facts.enums),
@@ -788,11 +794,11 @@ def _skip_path(path, mode, extra_exts, extra_names):
         'nonProduction' if auditcommon.is_non_prod_path(path) else None)
 
 
-def scan_repo(root, sha, project=None, area=None, exclude_ids=None, fingerprints=None, unbounded=False):
+def scan_repo(root, sha, project=None, area=None, unbounded=False):
     """Load the tracked production blobs at the pinned commit SHA (docs and tests are never read) and run the scanner."""
     proj = project or os.path.basename(root) or 'repo'
     files, skipped = auditcommon.load_files(root, sha, None, extra_exts=EXTRA_EXTS, skip_path=_skip_path)
-    result = scan(files, proj, area=area, exclude_ids=exclude_ids, fingerprints=fingerprints, unbounded=unbounded)
+    result = scan(files, proj, area=area, unbounded=unbounded)
     coverage = result['coverage']
     skipped.setdefault('nonProduction', 0)
     skipped['parseErrors'] += coverage.pop('parseErrors')

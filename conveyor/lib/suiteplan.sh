@@ -461,7 +461,7 @@ spfilecheck() { # <all: 0|1>
 }
 spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]
   local id='' sel='' ed='{}' held='' queued='' lvl='' batch='' isbatch=0 prio='' lbls='' qerr=0 f rec plan todo=() moved_n=() moved=0 i c k n w ref body rc a lock fm why nocard r=0 act=${spact:-suite-plan} what pslockfd=''
-  local priority=''
+  local priority='' byrank='' # byrank: each card filed alone gets the priority of its wave, which a batch gets too
   what=${act/-/ }
   if [[ $act != suite-plan && $act != pattern-scan ]]; then
     ca_spec "$act" || { echo "conveyor: unknown filing action $act; nothing filed" >&2; return 2; }
@@ -478,6 +478,10 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
       elif $priority != null then .cards |= (arrays | map(. + {wave: ($priority[.condition] // 1), depends: []}))
       else . end' "$f" 2>/dev/null) \
     || { echo "conveyor: no $what $id; nothing filed" >&2; exec {lock}>&-; return 2; }
+  if [ -n "$priority" ] && [ "${CA_PROFILE:-false}" = true ]; then
+    byrank=1
+    rec=$(ca_rank "$rec") || { echo "conveyor: the measured costs of the $what $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
+  fi
   jq -e --arg priority "$priority" '
     (.state == "done" or ($priority != "" and (.state | IN("failed", "stopped", "timed out"))))
     and (.cards | arrays | length > 0)' <<<"$rec" > /dev/null \
@@ -545,6 +549,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
       | if $d == "" then .body elif $i == null then .body + "\n\n" + $d else $l[:$i] + [$d, ""] + $l[$i:] | join("\n") end' <<<"$k") \
       || { echo "conveyor: card $n of the $what $id: the record could not be read again; it and the cards after it were not filed" >&2; r=1; break; }
     a=''; [ "$nocard" = true ] || { a=$(filearea "" "$body") || a=''; }
+    [ -z "$byrank" ] || spfileopts "$c" "${lvl:-$w}"
     spfileone "$(jq -r .title <<<"$k")" "$body" "$a" "card $n of the $what $id" cards "Card $n, wave $w" || { r=1; break; }
     moved=$((moved + ${moved_n[$i]:-0}))
     rec=$(jq -c --arg n "$n" --arg v "$ref" '.filed[$n] = $v' "$f") && taput "$f" "$rec" \

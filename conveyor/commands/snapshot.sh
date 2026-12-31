@@ -586,6 +586,7 @@ snapactskey() {
 }
 # Publish the key sampled before snapacts with its result in one rename. A
 # record appended during the correction must miss this entry on the next read.
+# A result with pushTimed (endedrows()) is not kept: it can change with no change of the key.
 snapupdate() {
   local rr key='' last cache=$KEPT.acts GITHUB=${GITHUB:-$SNAPGH}
   if [ ! -e "$PUSHING" ]; then
@@ -601,7 +602,7 @@ snapupdate() {
   fi
   if rr=$(snapacts "$r") && [ -n "$rr" ]; then
     r=$rr
-    if [ -n "$key" ] && [ ! -e "$PUSHING" ]; then
+    if [ -n "$key" ] && [ ! -e "$PUSHING" ] && [[ $rr != *'"pushTimed":true'* ]]; then
       printf '%s\n' "$key" "$rr" > "$cache.$BASHPID" && mv -f "$cache.$BASHPID" "$cache" ||
         echo "conveyor: cannot save the snapshot correction in $cache" >&2
     fi
@@ -648,7 +649,7 @@ snapprint() {
   snapupdate
   if [ -n "$readrows" ]; then
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
-    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows, .ftCases, .ftRun)' <<<"$r"); fi
+    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows, .pushTimed, .ftCases, .ftRun)' <<<"$r"); fi
     printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
@@ -705,7 +706,7 @@ snapprint() {
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   [[ $r != *'"endBelt":{'* ]] || jf+="$kb$ENDEDNOW"
   jf+=' | (.health | objects) += ($r.pushNow // {pushing: {unknown: "Cannot read push records"}, pushLast: null,
-    pushError: null, pushFails: null, pushFailingSince: null, unpushed: null, landingPr: null, landingMerged: null})'
+    pushError: null, pushFails: null, pushFailingSince: null, pushSlow: null, pushLate: null, unpushed: null, landingPr: null, landingMerged: null})'
   # The same records read supplies the push panel and its one actionable row, including a replacement fix.
   jf+=' | ($r.pushRows // []) as $pushes
     | (.needsYou | objects | .blocked | arrays) |=

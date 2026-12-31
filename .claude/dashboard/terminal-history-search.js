@@ -333,7 +333,8 @@
         if (!open || !state.unlocked || state.unloading || seq !== reqSeq) return;
         await actions.activateSession(session.id);
         if (!state.unlocked || state.unloading) return;
-        actions.showNotice(copied ? 'Started fresh session and copied context prompt.' : 'Started fresh session.');
+        const started = copied ? 'Started fresh session and copied context prompt.' : 'Started fresh session.';
+        actions.showNotice(session.trustFault ? `${started} ${session.trustFault}` : started, session.id, Boolean(session.trustFault));
       } catch (err) {
         if (!finishBusy(item.ref, seq)) return;
         error = err && err.message ? err.message : 'Could not start fresh session.';

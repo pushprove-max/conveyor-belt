@@ -16,6 +16,7 @@ if ENGINE not in sys.path:
 import auditcommon
 import commitaudit as ca
 import perfaudit_scan as scan
+import perfprofile
 import ssotaudit
 import ssotaudit_gate as gate
 from concurrencyaudit_scan import _nonpy_scopes, _py_scopes
@@ -71,9 +72,15 @@ SAME_TEXT = 'a test compares all results and side effects of `{}`, with their ty
 LABEL_RE = re.compile(r'[*_`]*(Operation count|Same result)[*_`]*:[*_`]*\s*', re.IGNORECASE)
 
 
-def scan_candidates(root, sha, project, area, exclude_ids, fingerprints):
-    doc = scan.scan_repo(root, sha, project, area=area, exclude_ids=exclude_ids, fingerprints=fingerprints)
+def scan_candidates(root, sha, project, area, exclude_ids, fingerprints, scanned=None, profile=None, now=None):
+    """The candidates to judge: those of the pinned code (`scanned`, or a scan made here), without the handled ones.
+
+    A profile that perfprofile.prepare() made changes only their order and `measured`, by its age at the time `now`."""
+    doc = scanned or scan.scan_repo(root, sha, project, area=area, unbounded=True)
     candidates = doc.pop('candidates')
+    if profile:
+        perfprofile.measure(candidates, profile, root, sha, now)
+    candidates, doc['handledGroups'], doc['quotaDropped'] = scan.select(candidates, exclude_ids, fingerprints)
     for c in candidates:
         c['doneWhen'] = [f'- Operation count: {_count_text(c["detector"], c["path"], c["line"], "<limit>", "<size>")}',
                          f'- Same result: {SAME_TEXT.format(c["symbol"])}']
@@ -292,12 +299,27 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', context_path='
     return result(status, reason)
 
 
-if __name__ == '__main__':
+def main(argv):
     # The filing of an edited card (spfilecheck(), lib/suiteplan.sh) asks for the same proof as the judge gate.
-    if sys.argv[1:] == ['--check-card']:
+    if argv == ['--check-card']:
         given = json.load(sys.stdin)
         miss = _card_miss(given['body'], given['finding'])
         if miss:
             print(miss)
-        sys.exit(2 if miss else 0)
-    sys.exit(ssotaudit.main(scanner=scan_candidates, gate=sys.modules[__name__]))
+        return 2 if miss else 0
+    # ca_run() (lib/codeaudit.sh) gives these first, in this order: the finished `perfaudit_scan.py --unbounded` scan,
+    # then the prepared profile of `perf-audit --profile <name>` and the time now.
+    given = {}
+    if argv[:1] == ['--scanned']:
+        with open(argv[1], encoding='utf-8') as fh:
+            given['scanned'] = json.load(fh)
+        argv = argv[2:]
+    if argv[:1] == ['--profile']:
+        with open(argv[1], encoding='utf-8') as fh:
+            given.update(profile=json.load(fh), now=argv[2])
+        argv = argv[3:]
+    return ssotaudit.main(argv, scanner=partial(scan_candidates, **given), gate=sys.modules[__name__])
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

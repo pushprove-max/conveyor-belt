@@ -131,6 +131,9 @@ PROBLEM = (
     # A push the pre-push hook's own time budget ended: once a failure, then once a commit from the third in a row.
     (f"pushtimeout:abc:{T}\tpush timed out", snap({"pushFailingSince": T, "pushError": {"kind": "timeout", "sha": "abc", "time": T, "timeouts": 1}})),
     ("pushbusy:abc\tpush too busy", snap({"pushFailingSince": T, "pushError": {"kind": "timeout", "sha": "abc", "time": T, "timeouts": 3}})),
+    (f"pushslow:{T}:5:1\tslow push", snap({"pushing": {"pid": 5, "started": T, "sha": "abc", "stage": "hook", "ahead": 1},
+                                          "pushSlow": {"minutes": 20, "turn": 1, "running": [], "failed": []}})),
+    ("pushlate:c1:1\tlanded work waits", snap({"pushLate": dict(CARD, sha="abc", minutes=60, turn=1, tries=[])})),
     (f"pushflaky:{T}\t", snap({"pushFlaky": {"time": T, "issues": [7], "files": ["a.test.sh"]}})),
     (f"refused:c1:{T}\t", snap({"refused": [dict(CARD, reason="r")]})),
     (f"machine:{T}\t", snap({"machineHold": {"since": T, "controls": ["x"]}})),

@@ -51,7 +51,7 @@
   }
 
   function bodyReview(d) {
-    const { W, ps, pc, hEl, textField, trackerForm, ensureTracker } = d;
+    const { W, ps, pc, hEl, textField, fillText, trackerForm, ensureTracker } = d;
     const tf = trackerForm(), st = ensureTracker();
     const pack = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
     const isCreate = W.flow === 'create';
@@ -94,6 +94,8 @@
     out.push(list);
     const cmds = renderCommandsSection(d);
     if (cmds) out.push(cmds);
+    const trust = ps.copyTrust(W).text;
+    if (trust) out.push(fillText(hEl('p', 'tracker-banner tracker-banner-warn'), trust));
     return out;
   }
 

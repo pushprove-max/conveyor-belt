@@ -240,7 +240,9 @@ lane** or a configured **Research lane** is missing on this machine, a start of 
 machine's saved sign-in and asks no questions, so make sure this machine can clone the project. If the copy fails, the
 dialog shows the reason and leaves no checkout. If the folder already holds something else, the dialog shows its path
 and the Board does not change it. A project with no remote that this machine can reach shows "This project is only on
-the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text.
+the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text. Claude Code trusts the
+new copy without asking ([Add a project](setup.md#adding-a-project-from-the-board)). If the Board cannot save that
+trust, the terminal opens, a notice shows the reason, and Claude Code asks.
 
 For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
 and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active
@@ -2115,7 +2117,22 @@ The four tabs at the top of **Plan** show the steps. Each tab has a count.
 - **4. Preflight & File** counts the issues in the draft.
 
 Open a step with its tab or add `#plan/brief`, `#plan/decisions`, `#plan/draft` or `#plan/file` to the Board address.
-You need a selected plan for the last three tabs. The fourth tab stays off until you have a draft or filing record.
+You need a selected plan for the last three tabs. The fourth tab stays off until you have a draft or filing record, unless a plan link opens it.
+
+To link to one saved plan, use `/?repo=<repo>&plan=<id>#plan/<step>`, for example `/?repo=web-app&plan=0123456789ab#plan/decisions`.
+`<repo>` is the project name, and `<id>` is the 12-character plan ID shown in the open plan's header. `<step>` is `brief`, `decisions`, `draft` or `file`.
+The Board selects the project and opens the plan at that step after the plan list loads. `brief` selects the plan on **1. Brief & Plans**.
+If the plan has no draft or filing record, a `file` link opens **4. Preflight & File** with its actions off. Draft the plan in **3. Draft & Review** first.
+If you pick another project before the list loads, the Board drops the link.
+If the list cannot load, click **Retry list** and the link opens when the list loads.
+After the link opens, the Board removes the plan ID from the address. To use the link again, open the original link.
+
+If the link cannot open the plan, **1. Brief & Plans** shows an amber **Not opened** notice with the reason:
+
+- `Plan <id> is in Trash — restore it to open.` Click **Trash** in the saved plans, restore the plan, then open it.
+- `Plan <id> was not found in <repo>.` Check the project and the plan ID in the link.
+- `The plan ID in this link is not valid.` Use the 12-character ID, with only digits and the lowercase letters `a` to `f`.
+- `The project <repo> in this link is not on this Board.` Check the project name, or open the link on the Board that has the project.
 
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
@@ -4722,13 +4739,13 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    When `push.ci` is configured and **Remote checks** is On, Step 2 shows the **Remote checks** strip and stops before
    running the local suite if remote checks failed on the pushed commit.
 3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
-   holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, Step 3 shows
+   holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, this step shows
    the **Remote checks** strip for the candidate commit, including an identical-tree landing parent match on a merge
    commit. Running or failed remote checks refuse the release with a run or commit checks link. **Release without
    tests** skips the local full suite, remote checks and the deployment test.
 
-The step **Deployment test** shows the workflow, the commit, the time it takes, the GitHub run and the jobs done.
-**Open on GitHub** opens that run. While the test runs, **Stop** cancels it on GitHub and ends the release run. After a
+The step **Deployment test** shows the workflow, the commit and the time it takes. **Open on GitHub** opens the GitHub
+run. While the test runs, the step also shows the jobs done, and **Stop** cancels it on GitHub and ends the release run. After a
 failure, the step names the job and the step that failed, and **Release** waits. **Run it again** runs the release again
 with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
 When the card lands, the test does not start by itself: click **Run it again**
@@ -4848,11 +4865,11 @@ found no warnings, when the scan failed or when the project has no release tag.
   pass and runs `conveyor.sh release <version>` ([Releases](releases.md)). Else Conveyor runs
   `conveyor.sh release-prep <version>`, which runs the whole suite first, and runs `conveyor.sh release <version>` when
   the suite passes. The second click's text says which of the two occurs. When remote checks are set up for the
-  project, step 2 shows a stop notice if `release-prep` refused before the suite for red or pending checks, and step 3
-  shows the candidate's remote check status, any accepted identical-tree landing parent match, and a link to checks
+  project, step 2 shows a stop notice if `release-prep` refused before the suite for red or pending checks, and the step
+  **Release** shows the candidate's remote check status, any accepted identical-tree landing parent match, and a link to checks
   when pending or red. A live pending or red check refuses a normal release before the suite runs, with the check link.
   Release anyway and Release without tests, below, also start a release.
-- **Release without tests** sits in step 3 beside **Release** (and in the version box after a failed suite). It acts
+- **Release without tests** sits in the step **Release**, beside the button **Release** (and in the version box after a failed suite). It acts
   on the version of the last release run while that run is not released. Otherwise it acts on the version in the box.
   It skips the local full suite, remote checks and the deployment test, and a line below it says so. It does not show when that version
   is not higher than the newest tag, or when it is the version of the last release run and that run is released. It is
@@ -4861,7 +4878,7 @@ found no warnings, when the scan failed or when the project has no release tag.
   `conveyor.sh release-run skip <version>`, with you as `<who>`. After 5 seconds the button forgets the first click.
   The head of the panel then says "released without the test suite". See
   [A release without the test suite](releases.md#a-release-without-the-test-suite).
-- **Release anyway** shows in the version box and step 3 for a failed suite on the head of `main`. A release that was refused after that failed
+- **Release anyway** shows in the version box and the step **Release** for a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,
   and the release names you and the failures. The status of the suite stays failed

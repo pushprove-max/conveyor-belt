@@ -222,8 +222,11 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # lib/relfix.sh) takes no other card, even when the run moved on since.
 RELLIMITF=${STATE%/*}/release-limit.txt
 # Whether a release run is under way: a process of it holds the release lock (CARDS/release/lock), which release-run
-# takes before its release-prep and keeps to the end of its release (releasego(), commands/release-prep.sh).
-relunder() { [ -e "$CARDS/release/lock" ] && ! ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; }
+# takes before its release-prep and keeps to the end of its release (releasego(), commands/release-prep.sh). Or a
+# release-prep that began beside a release (relbeside(), lib/reldeploy.sh), which can outlive it, holds its own lock.
+relunder() { rellocked "$CARDS/release/lock" || relpreps; }
+relpreps() { rellocked "$CARDS/release/prep.lock"; }
+rellocked() { [ -e "$1" ] && ! ( flock -n 9 ) 9>>"$1" 2>/dev/null; } # <lock file>
 # The loop's code is stale and it would restart on the new commit (turncount(), lib/run.sh), but a release run is under
 # way: it waits for the run's end, as a restart can end the run's processes with the loop's and the run is lost
 # (issue 1868). True while it waits; said once a wait, when it begins.

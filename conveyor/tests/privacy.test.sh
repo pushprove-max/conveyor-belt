@@ -424,6 +424,7 @@ t_ghwrite() {
   # gh or gh_run, then any options before the command (gh --repo o/r issue comment ..., gh_run --timeout 10 ...), then the command.
   local g='(gh|gh_run)([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+'
   local w="$g(issue|pr)[[:space:]]+(comment|edit|create|close|reopen|delete|transfer|lock|unlock|pin|unpin|merge|review)|$g(label|release|repo)[[:space:]]+(create|edit|delete|upload|clone)"
+  w+='|pylib\.forge\.github[[:space:]]+exec' # gh_run's own runner, called past gh_run: the rules below cannot read its command
   # The lines of <file> the scan flags: a write, or a gh api call that is neither a graphql read (`-i` may come first)
   # nor a REST read, two gh api calls on one line, a method or a mutation. A REST read is the endpoint alone, then at
   # most a 2> redirect and the end of the line or of its $( ): a field or --input after it makes gh send a POST
@@ -433,11 +434,13 @@ t_ghwrite() {
   # which the scan, a line at a time, does not see. A comment line calls nothing.
   local rest='api[[:space:]]+("repos/[^[:space:]"]*"|repos/[^[:space:]"$`\\]*)([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
   local rl='api[[:space:]]+(-i[[:space:]]+)?rate_limit([[:space:]]+2>(&1|/dev/null))?([[:space:]]+<[[:space:]]*/dev/null)?[[:space:]]*(\)|$)'
+  # The read of the signed-in account's login (_pa_skeleton_login(), lib/projectcreate.sh), in this one form.
+  local us='api[[:space:]]+user[[:space:]]+--hostname[[:space:]]+"\$1"[[:space:]]+--jq[[:space:]]+\.login[[:space:]]*(\)|$)'
   local cl='^[^:]*:[0-9]+:[[:space:]]*#' # a comment line, as grep -nH prints it: <file>:<line>: then #
   flagged() {
     grep -nHE "$w" "$1"
     if grep -qE "${g}api" "$1"; then
-      grep -nHE "${g}api" "$1" | grep -vE "$cl|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest|$g$rl" || :
+      grep -nHE "${g}api" "$1" | grep -vE "$cl|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest|$g$rl|$g$us" || :
       grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" | grep -vE "$cl" || :
     fi
   }
@@ -452,21 +455,25 @@ t_ghwrite() {
   # unquoted $ or backtick expansion, which word splitting can make into fields. The backtick one has no space in it, so
   # only the endpoint's backtick rule refuses it (bug: with a space, a scan that let backticks in still flagged it). And
   # an unquoted endpoint that a backslash continues onto a line with an expansion (bug: the scan read the first line as
-  # a read). A graphql mutation is flagged too. The reads not flagged: graphql, graphql with -i
-  # (ghreset(), lib/ghlimit.sh), a REST endpoint alone (landingprs(), lib/push.sh) and a comment, also one that says
+  # a read). A graphql mutation is flagged too, and so are the login read with a field after it and a call of gh_run's
+  # runner itself (bug: the scan passed it, whatever its command was). The reads not flagged: graphql, graphql with -i
+  # (ghreset(), lib/ghlimit.sh), a REST endpoint alone (landingprs(), lib/push.sh), the login read (bug: the scan took
+  # it for a write, and main was red) and a comment, also one that says
   # mutation (bug: the mutation rule read comment lines, so a comment in lib/push.sh about the mutation check failed it).
   mkdir -p "$T/$CASE"; f=$T/$CASE/example
   for x in 'gh --repo owner/repo issue comment 7 --body x' 'gh -R o/r pr edit 1' 'gh --repo o/r api repos/o/r/issues -f title=x' \
     'gh_run issue comment 7 --body x' 'gh_run --timeout 10 -R o/r pr edit 1' 'gh_run --timeout 10 api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/x$X' 'gh api repos/o/r/x`y`' 'gh api "repos/o/r/x"$X' $'gh api repos/o/r/x\\\n$X' \
-    'gh api -i rate_limit -f x=1' \
+    'gh api -i rate_limit -f x=1' 'gh_run --timeout 60 api user --hostname "$1" --jq .login -f name=x' \
+    'pymod_run project pylib.forge.github exec --host "$1" -- api user -f name=x' \
     "gh api graphql -f query='mutation { closeIssue(input: {issueId: \"x\"}) { clientMutationId } }'"; do
     printf '%s\n' "$x" > "$f"; [ -n "$(flagged "$f")" ] || fail "the guard misses: $x"
   done
   for x in "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { issue(number: 7) { id } } }'" \
     "o=\$(gh api -i graphql -f query='{rateLimit{resetAt}}' 2>/dev/null < /dev/null) || :" \
     "o=\$(gh api -i rate_limit 2>/dev/null < /dev/null) || :" \
+    'login=$(gh_run --timeout 60 api user --hostname "$1" --jq .login) || login=' \
     'out=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
     'out=$(gh_run --timeout 10 api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
     '# the headers of one `gh api -i` call' '  # gh api reads the mutation check'"'"'s copy'; do

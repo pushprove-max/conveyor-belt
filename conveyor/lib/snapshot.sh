@@ -560,7 +560,8 @@ snapfacts() {
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
     "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$hd" "privshut=$PRIVSHUT"
-    "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
+    "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST" "pushbatchwait=$PUSHBATCHWAIT"
+    "pushbatchfix=$PUSHBATCHFIX")
 }
 # Build the whole lists on first use or when the live writer saw a change since the last history build.
 history() {

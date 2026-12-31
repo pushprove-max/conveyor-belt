@@ -8,6 +8,9 @@ its jq there makes it. rec and old are the card records and the retried lines as
                           the fact privshut (privshut())
   pusherror(rec, old, ahead, red, ctx)
                           pushError, its fix card's holder too (red: the main-red record's push entries)
+  pushslow(p, limit, now), pushfixing(file, own, past, red, rec, old, ctx), pushlate(rec, un, limit, now)
+                          pushSlow, an entry of its failed files, and pushLate: a push, or landed work, past the
+                          pack's tunables.pushSlowMin and tunables.pushWaitMin
   landingpr(rec, lp), landingmerged(rec, lm)
                           landingPr and landingMerged, of the landing pull request records (LANDPR)
   names(rec, old), withnames(v, names)
@@ -206,11 +209,75 @@ def unpushed(rec, ahead):
             for x in rec if x.get("step") == "landed" and x.get("sha") in ahead]
 
 
-def fails(rec, un):
-    """$fail: the failed pushes since the first landing not pushed."""
+def fails(rec, un, results=("fail",)):
+    """$fail: the failed pushes since the first landing not pushed (results: the push results that count)."""
     if not un:
         return []
-    return [x for x in rec if x.get("step") == "push" and x.get("result") == "fail" and (x.get("time") or "") >= un[0]["since"]]
+    return [x for x in rec if x.get("step") == "push" and x.get("result") in results and (x.get("time") or "") >= un[0]["since"]]
+
+
+def pushslow(p, limit, now):
+    """pushSlow: the push in progress p (healthin.pushing()) once it has run for limit minutes, else None: minutes, turn
+    (how many times limit it has run), running (the test files that run, none when the push record names none) and failed
+    (its failed test files; while they run again alone, those that have not passed yet)."""
+    if p is None or p.get("stale"):
+        return None
+    sec = now - fromdate(p["started"])
+    if sec < limit * 60:
+        return None
+    fs = p.get("files") or {}
+    chosen, done, failed = (fs.get(k) or [] for k in ("chosen", "done", "failed"))
+    if p.get("stage") == "retry":
+        failed = [x for x in chosen if x in failed or x not in done]
+    return {"minutes": int(sec // 60), "turn": int(sec // (limit * 60)),
+            "running": [fs["now"]] if fs.get("now") else fs.get("running") or [], "failed": failed}
+
+
+def pushfixing(file, own, past, red, rec, old, ctx):
+    """An entry of pushSlow's failed: what works on the failed test file since the commit the push tests. commits: of past
+    (main's commits after that one) those that change the file or one linked to it (own) or that a fix card of it landed,
+    None when git did not read; cards: its fix cards still open, blocked or queued (the main-red one, fixof(), whose
+    card and issue are None while it is not picked, and a Tests page card)."""
+    cs = cards(rec)
+    fix = fixof(file[:100], red, cs, old, ctx)
+    page = {x["card"] for x in rec if x.get("step") == "picked" and x.get("testFile") == file} - {g(fix, "card")}
+    fixes = ([fix] if fix else []) + [holder(c, cs, old) for c in sorted(page)]
+    ids = [x["card"] for x in fixes]
+    landed = {x.get("sha") for x in rec if x.get("step") == "landed" and x.get("card") in ids}
+    return {"file": file, "commits": None if own is None or past is None else [s for s in past if s in own or s in landed],
+            "cards": [{k: x.get(k) for k in ("card", "issue", "state")} for x in fixes
+                      if x["state"] not in ("landed", "pushed", "closed", "gone")]}
+
+
+def pushwhy(x):
+    """Why the push of the line x did not go through, on one line."""
+    names = x.get("failedChecks") or ([x["check"]] if x.get("check") else [])
+    if x.get("timedOut") is True:
+        return "the pre-push hook ran past its time limit"
+    if x.get("kind") == "check" and names:
+        return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "") + " failed"
+    why = " ".join((x.get("reason") or "").split())[:240] or "its record gives no reason"
+    return f"stopped: {why}" if x.get("result") == "stopped" else why
+
+
+def pushtries(rec, un):
+    """The pushes that failed or were stopped since the first landing not pushed."""
+    return fails(rec, un, ("fail", "stopped"))
+
+
+def pushlate(rec, un, limit, now):
+    """pushLate: the oldest landing not pushed, once it has waited limit minutes and two pushes or more failed or were
+    stopped since it landed, else None: its card, issue, sha and since, minutes, turn (1 when both first held, one more
+    each limit minutes after) and tries, those pushes."""
+    tries = pushtries(rec, un)
+    if len(tries) < 2:
+        return None
+    since = fromdate(un[0]["since"])
+    due = max(since + limit * 60, fromdate(tries[1]["time"]))
+    if now < due:
+        return None
+    return {**un[0], "minutes": int((now - since) // 60), "turn": int((now - due) // (limit * 60)) + 1,
+            "tries": [{"time": x["time"], "sha": x.get("sha"), "why": pushwhy(x)} for x in tries]}
 
 
 def foryes(x, yes, lintyes):

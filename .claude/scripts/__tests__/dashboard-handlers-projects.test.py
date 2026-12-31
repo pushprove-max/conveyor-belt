@@ -175,6 +175,8 @@ class ProjectsHandlerTests(unittest.TestCase):
             r_opts = dh.get('/api/projects/options', self.adm)
             self.assertEqual(r_opts.status, 200)
             self.assertEqual(r_opts.json().get('folderBase'), os.path.dirname(HM))
+            # Bug caught: Review did not know that the Board makes a copy, which Claude Code then trusts.
+            self.assertIs(r_opts.json()['copiesHere'], True)
             # A remote wizard must read the build host's names without returning credentials.
             logins = dh.get('/api/projects/logins', self.adm)
             self.assertEqual(logins.json(), {'logins': [{'ref': 'demo', 'type': 'github'}]})
