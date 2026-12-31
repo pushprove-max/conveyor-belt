@@ -654,6 +654,7 @@ test('Rules Option A manages standby-to-save pool order, review preference, Code
   assert.equal(clList.querySelector('[data-account="default"] [data-act="claude-acct-toggle-default"]').getAttribute('aria-pressed'), 'true');
   assert.equal(clList.querySelector('[data-account="second"] [data-act="claude-acct-toggle-second"]').getAttribute('aria-pressed'), 'false', 'newly added account starts Off (standby)');
   assert.equal(clList.querySelector('[data-account="reserve"] [data-act="claude-acct-toggle-reserve"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(clList.querySelector('[data-account="reserve"] .chip'), null, 'F1: excluded reserve row omits Standby chip to match mockup');
 
   // Empty pool cannot be saved.
   clList.querySelector('[data-act="claude-acct-toggle-default"]').click();
@@ -902,4 +903,108 @@ test('Card Inspector renders persisted multi-attempt rollover timeline, spend, a
   assert.match(items[2].textContent, /Claude · third/);
   assert.match(items[2].textContent, /\$1\.42/);
   assert.match(items[2].textContent, /\$0\.00 paid API fallback/);
+});
+
+// Bug it catches (F2): after HTTP 412 clean rebase, st.stale stayed set so stateOf() ignored later snapshots from
+// other tabs; and after HTTP 412 with failed record read, the banner falsely promised waiting for refresh would update baseline.
+test('Rules Option A accepts later snapshots after clean 412 rebase and gives honest guidance on failed record read', async () => {
+  let hostCtl = {
+    mode: 'run',
+    account: null,
+    reviewAccount: null,
+    accountOrder: null,
+    guard: 98,
+    guard5h: null,
+    codexGuard: null,
+    codexGuard5h: null,
+  };
+  let failRecord = false;
+  let staleNextSave = true;
+  const ctlCalls = [];
+  const { w } = bootAccounts({ role: 'admin', route: '?tab=rules', list: ['rules'] });
+  const origFetch = w.fetch.bind(w);
+  w.fetch = async (url, opt) => {
+    const u = String(url);
+    if (u === 'control' || u.endsWith('/control')) {
+      const body = JSON.parse(opt.body);
+      ctlCalls.push(body);
+      if (body.action === 'record') {
+        if (failRecord) return { ok: false, status: 500, headers: { get: () => null }, text: async () => 'host offline' };
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? String(Math.floor(T0 / 1000)) : null) },
+          text: async () => JSON.stringify(hostCtl),
+          json: async () => hostCtl,
+        };
+      }
+      if (body.action === 'account-policy') {
+        if (staleNextSave) {
+          staleNextSave = false;
+          hostCtl = { ...hostCtl, guard: 95 };
+          return {
+            ok: false,
+            status: 412,
+            headers: { get: () => null },
+            text: async () => 'conveyor: account-policy is stale (guard changed); nothing changed',
+          };
+        }
+        return { ok: false, status: 500, headers: { get: () => null }, text: async () => 'unexpected save' };
+      }
+    }
+    return origFetch(url, opt);
+  };
+
+  const d = full();
+  d.panels.rules.data.accounts = ['second'];
+  Object.assign(d.panels.rules.data.control, hostCtl);
+  deliver(w, d);
+  await settle(w);
+  const rulesEl = panel(w, 'rules');
+
+  // Subcase 1: Save guard=95 hits 412 because another tab already saved guard=95 (clean rebase).
+  rulesEl.querySelector('[data-act="policy-guard-95"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="account-policy-save"]').click();
+  await settle(w);
+  assert.equal(rulesEl.querySelector('.rules-policy-stale'), null, 'clean 412 rebase must not lock view with stale banner');
+  assert.match(rulesEl.querySelector('.rules-policy-saved').textContent, /already matches your draft/i);
+
+  // Another tab now saves guard=85 (custom value); incoming snapshot must update screen and clear the loaded banner.
+  hostCtl = { ...hostCtl, guard: 85 };
+  const s2 = full();
+  s2.updatedAt = iso(T0 + 5000);
+  s2.panels.rules.updatedAt = iso(T0 + 5000);
+  s2.panels.rules.data.accounts = ['second'];
+  Object.assign(s2.panels.rules.data.control, hostCtl);
+  next(w, s2);
+  await settle(w);
+  assert.equal(rulesEl.querySelector('[data-act="policy-guard-85"]')?.getAttribute('aria-pressed'), 'true', 'F2: view accepts later save after clean 412 rebase');
+  assert.equal(rulesEl.querySelector('.rules-policy-saved'), null, 'loaded banner clears when a newer remote save arrives');
+
+  // Subcase 2: Save guard=90 hits 412 and record read fails -> banner must not promise waiting for refresh advances baseline.
+  failRecord = true;
+  staleNextSave = true;
+  rulesEl.querySelector('[data-act="policy-guard-90"]').click();
+  await settle(w);
+  rulesEl.querySelector('[data-act="account-policy-save"]').click();
+  await settle(w);
+  const staleMsg = rulesEl.querySelector('.rules-policy-stale')?.textContent || '';
+  assert.match(staleMsg, /could not be read yet/i);
+  assert.match(staleMsg, /Reload saved/i);
+  assert.doesNotMatch(staleMsg, /wait for refresh/i, 'F2: failed record read must not tell user waiting for refresh updates baseline');
+  // Background refresh arriving while unresolved stale banner shows keeps user draft until Reload saved.
+  const s3 = full();
+  s3.updatedAt = iso(T0 + 10000);
+  s3.panels.rules.updatedAt = iso(T0 + 10000);
+  s3.panels.rules.data.accounts = ['second'];
+  Object.assign(s3.panels.rules.data.control, { ...hostCtl, guard: 98 });
+  next(w, s3);
+  await settle(w);
+  assert.equal(rulesEl.querySelector('[data-act="policy-guard-90"]').getAttribute('aria-pressed'), 'true', 'user draft preserved while stale banner is active');
+  // Clicking Reload saved clears the stale lock and restores saved policy.
+  rulesEl.querySelector('[data-act="account-policy-reload"]').click();
+  await settle(w);
+  assert.equal(rulesEl.querySelector('.rules-policy-stale'), null);
+  assert.equal(rulesEl.querySelector('[data-act="policy-guard-98"]').getAttribute('aria-pressed'), 'true');
 });

@@ -75,6 +75,7 @@
     cur.extraClaude = extraClaude;
     const dirty = rulesApi.isPolicyDirty(cur.baseline, cur.draft);
     if (!dirty && !cur.saving && !cur.stale) {
+      if (rulesApi.isPolicyDirty(cur.baseline, freshBase)) cur.saved = null;
       cur.baseline = freshBase;
       cur.draft = rulesApi.clonePolicy(freshBase);
     } else {
@@ -167,7 +168,8 @@
           st.baseline = rebased.baseline;
           st.draft = rebased.draft;
           if (!rulesApi.isPolicyDirty(st.baseline, st.draft)) {
-            st.stale = 'Another save already matches your draft. The latest saved policy was loaded.';
+            st.stale = null;
+            st.saved = 'Another save already matches your draft. The latest saved policy was loaded.';
           } else {
             const note = rebased.adopted.length
               ? ` Untouched fields were updated to the latest saved values (${rebased.adopted.join(', ')}).`
@@ -176,7 +178,7 @@
           }
           answeredRec = [latest.rec, latest.at];
         } else {
-          st.stale = 'Another save changed the account policy since you loaded this view. Your draft was kept; the latest saved baseline could not be read yet, so click Reload saved or wait for refresh before saving again.';
+          st.stale = 'Another save changed the account policy since you loaded this view. Your draft was kept; the latest saved baseline could not be read yet. Click Reload saved to discard your draft and refresh before saving again.';
         }
         st.error = null;
         window.DASH_APP.refresh?.();
@@ -227,9 +229,6 @@
       left.append(rank, title);
       if (Object.prototype.hasOwnProperty.call(pcts, disp)) {
         left.append(h('span', 'board-from', ` · ${pcts[disp]}% wk`));
-      }
-      if (!included) {
-        left.append(S.ctx.chip('Standby', 'quiet'));
       }
 
       const right = h('span', 'rules-order-acts');
