@@ -935,7 +935,7 @@ Tests:
   Use a timer that counts in seconds: the default timer of `cProfile`, which measures wall time, or a CPU timer such as `time.process_time`. A pstats file does not name its timer, so the export does not say which kind of time it has.
   The export has the version, commit, capture time, source, metric (`time_us`, microseconds of wall or CPU time), total and entries. The capture time is when the pstats file was last written.
   Each entry gives a path, its own time in `self` and the number of calls. It gives the line when there is one, and the symbol when the file at that commit has exactly one that matches.
-  A file over 512 KiB is not read, so its functions have no symbol. Its top-level code has the symbol `<module>`.
+  A file over 512 KiB is not read, so its functions have no symbol. Top-level code has the symbol `<module>` and no line, because `cProfile` does not say which of its lines used the time.
   Only files that Git tracks at the `HEAD` commit get an entry. Code that ran from a path with `..` or through a symbolic link gets none, because the link can change after the run. The time of all other code stays in `total`, so you can see the share of each entry.
   The command writes nothing and exits 1 if a profiled file differs from `HEAD`, if the file is over 64 MiB or 200,000 functions, or if a time is negative or not finite.
   It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address or a handle such as `@name`. The project's own name is allowed.

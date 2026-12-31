@@ -748,7 +748,8 @@ except PrivacyError as e: sys.stdout.write(str(e)); sys.exit(1)' "$accept_file" 
 }
 # Compatibility wrapper delegating every GitHub write through the unified tracker_write() privacy gate (lib/tracker.sh).
 gh_write() { PRIVACY_ACCEPT_FILE=${PRIVACY_ACCEPT_FILE:-} tracker_write gh "$@"; }
-# <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
+# <file | -> [<terms file>]: each "<line> <name>" the check finds in the file, or in standard input (privwords(),
+# prtext()); fails if not made.
 privhit() {
   local hits; hits=$("$HERE/privacy/check.sh" ${2:+--terms "$2"} "$1"); [ $? -le 1 ] || return 1
   jq -rn --arg h "$hits" --arg t "$1:" '$h | split("\n")[] | select(startswith($t)) | ltrimstr($t)
@@ -762,7 +763,7 @@ privhit() {
 # between them as the text has them. A second argument (any text) lets it run without a terms file it cannot read: the
 # built-in patterns only (privown()).
 privwords() {
-  local a t terms w l rc
+  local a terms w l rc
   local row=$PRIVROW
   ghnamed a "$1"
   # A terms file the host file names that cannot be read: its terms are unknown, so the check cannot be made (as
@@ -771,32 +772,32 @@ privwords() {
   # socket), and the check would fail again.
   terms=''; [ -n "${2:-}" ] || terms=$(termsfile)
   [ -n "$terms" ] || [ -n "${2:-}" ] || ! termsnamed || { echo "conveyor: privacy: the host file's terms file cannot be read" >&2; return 1; }
-  t=$(mktemp) || return 1
   # One line per word: the word, then each decoding of it (line breaks made spaces). jq reads the text from a file (bug: a big diff passed one argument over Linux's 128 KiB limit).
-  jq -rn --rawfile a <(printf '%s' "$a") "$row"' $a | [scan("\\S+")] | unique[] | row' > "$t" && l=$(privhit "$t" "$terms") \
+  # The check reads a pipe: a file in TMPDIR would keep the text it refuses when the command is killed.
+  l=$(jq -rn --rawfile a <(printf '%s' "$a") "$row"' $a | [scan("\\S+")] | unique[] | row' | privhit - "$terms") \
     && w=$(jq -rn --rawfile a <(printf '%s' "$a") --arg l "$l" '[$a | scan("\\S+")] | unique as $w
       | [$l | split("\n")[] | select(. != "") | capture("^(?<l>[0-9]+) (?<n>.*)") | {w: $w[(.l | tonumber) - 1], n}]
-      | unique_by(.w)[] | "\(.n)\t\(.w)"') || { rm -f "$t"; return 1; }
+      | unique_by(.w)[] | "\(.n)\t\(.w)"') || return 1
   # Each line of the text with the words found made "_": a line that still hits holds a hit of several words.
   local wins='($w | split("\n") | map(select(. != "") | split("\t") | {key: .[1], value: 1}) | from_entries) as $s
     | [$a | split("\n") | to_entries[] | .key as $k | .value | [scan("\\s+|\\S+")] | . as $tok
       | [range(length) | select($tok[.] | test("^\\S"))] as $p | {k: $k, tok: $tok, p: $p,
         masked: ([$tok[] | if $s[.] then "_" else . end] | join(""))}]'
-  jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$row$wins"'[] | .masked | row' > "$t" && l=$(privhit "$t" "$terms") || { rm -f "$t"; return 1; }
+  l=$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$row$wins"'[] | .masked | row' | privhit - "$terms") || return 1
   if [ -n "$l" ]; then
     # Every run of two or more words of those lines that holds no word found, each checked as a piece.
     local runs="$wins"' | ($l | split("\n") | map(select(. != "") | split(" ")[0] | tonumber - 1)) as $hl
       | [.[] | select(IN(.k; $hl[])) | . as $x | range($x.p | length) as $i | range($i + 1; $x.p | length) as $j
         | select(all($x.p[$i:$j + 1][]; $s[$x.tok[.]] | not))
         | {k: $x.k, i: $i, j: $j, r: ($x.tok[$x.p[$i]:$x.p[$j] + 1] | join(""))}]'
-    jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" "$row$runs"'[] | .r | row' > "$t" && rc=$(privhit "$t" "$terms") \
+    rc=$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" "$row$runs"'[] | .r | row' | privhit - "$terms") \
       && w+=$'\n'$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" --arg rc "$rc" "$runs"' as $r
         | [$rc | split("\n")[] | select(. != "") | capture("^(?<l>[0-9]+) (?<n>.*)") | $r[(.l | tonumber) - 1] + {n}]
         | unique_by(.k, .i, .j) | . as $h
         | .[] | . as $x | select(any($h[]; .k == $x.k and .i >= $x.i and .j <= $x.j and (.i != $x.i or .j != $x.j)) | not)
-        | "\(.n)\t\(.r)"') || { rm -f "$t"; return 1; }
+        | "\(.n)\t\(.r)"') || return 1
   fi
-  rm -f "$t"; printf '%s\n' "$w" | grep -v '^$'; return 0
+  printf '%s\n' "$w" | grep -v '^$'; return 0
 }
 # <text>: the text as gh_write posts it, with each word the privacy check flags (privwords()) written as a neutral
 # mark of what it is (<home path>, <email>, <private term>), and a whole private key as one <token>. Fails when the

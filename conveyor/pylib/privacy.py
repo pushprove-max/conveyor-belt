@@ -449,12 +449,27 @@ def _wait_pipeline(procs):
     return stdout
 
 
-def _run_pipeline(stages, src_path=None):
-    """Run a sequence of (cmd, env) stages piping stdout to stdin; raise PrivacyError on tool errors."""
+@contextlib.contextmanager
+def _open_src(src):
+    """Open the file at a path, or text given as bytes, for reading.
+
+    The bytes go to a file with no name: nothing has approved them yet, and a killed check must not leave them on disk."""
+    if isinstance(src, bytes):
+        with tempfile.TemporaryFile() as f:
+            f.write(src)
+            f.seek(0)
+            yield f
+    else:
+        with open(src, "rb") as f:
+            yield f
+
+
+def _run_pipeline(stages, src):
+    """Run a sequence of (cmd, env) stages on src, piping stdout to stdin; raise PrivacyError on tool errors."""
     procs = []
     try:
         with contextlib.ExitStack() as stack:
-            prev_out = stack.enter_context(open(src_path, "rb")) if src_path is not None else None
+            prev_out = stack.enter_context(_open_src(src))
             for cmd, env in stages:
                 p = subprocess.Popen(
                     cmd, stdin=prev_out, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
@@ -509,7 +524,7 @@ def _home_pipeline(rx, src):
         (["grep", "-anoE", "--", rx], None),
         (["grep", "-avE", r"^[0-9]+:/(Users|home)/dev\.*([^A-Za-z0-9._-].*)?$"], None),
     ]
-    return _run_pipeline(stages, src_path=src)
+    return _run_pipeline(stages, src)
 
 
 # grep -a: a file holding a NUL or bytes that are not text is still searched line by line; without it grep reports
@@ -517,7 +532,7 @@ def _home_pipeline(rx, src):
 def _scan_pattern(name, rx, src):
     # Each match alone (grep -o, as <line>:<match>), so an exception passes over that match, never its whole line.
     if name == "email":
-        raw = _run_pipeline([(["grep", "-anoE", "--", _email_pattern(rx), src], None)])
+        raw = _run_pipeline([(["grep", "-anoE", "--", _email_pattern(rx)], None)], src)
         found = set()
         for line in raw.split(b"\n"):
             head, sep, match = line.partition(b":")
@@ -527,7 +542,7 @@ def _scan_pattern(name, rx, src):
     elif name == "home path":
         raw = _home_pipeline(rx, src)
     else:
-        raw = _run_pipeline([(["grep", "-anE", "--", rx, src], None)])
+        raw = _run_pipeline([(["grep", "-anE", "--", rx], None)], src)
     return [f"{n}: {name}" for n in sorted(set(_grep_lines(raw)))]
 
 
@@ -608,7 +623,7 @@ def _scan_pattern_json(name, rx, src, shown, raw_lines, starts):
     if name == "home path":
         return _scan_home_json(shown, rx, src, raw_lines)
     pat = _email_pattern(rx) if name == "email" else rx
-    raw = _run_pipeline([(["grep", "-anobE", "--", pat, src], None)])
+    raw = _run_pipeline([(["grep", "-anobE", "--", pat], None)], src)
     hits = []
     for n, b_off, match in _parse_grep_ob(raw):
         if n < 1 or n > len(raw_lines):
@@ -633,7 +648,7 @@ def _scan_terms_json(src, shown, terms, raw_lines, starts):
     for _, opts, term in terms:
         if b"\0" in term:
             raise PrivacyError("privacy: the terms file cannot be read")
-        raw = _run_pipeline([(["grep", opts.replace("-anw", "-anobw", 1), "--", term, src], None)])
+        raw = _run_pipeline([(["grep", opts.replace("-anw", "-anobw", 1), "--", term], None)], src)
         for n, b_off, match in _parse_grep_ob(raw):
             if n < 1 or n > len(raw_lines):
                 continue
@@ -647,7 +662,7 @@ def _scan_terms_json(src, shown, terms, raw_lines, starts):
 
 
 def _scan_file_json(src, shown, terms, media):
-    with open(src, "rb") as fh:
+    with _open_src(src) as fh:
         raw_lines, starts = _split_file_lines(fh.read())
     hits = []
     for name, rx in PATTERNS:
@@ -682,7 +697,7 @@ def _scan_file_lines(src, shown, terms, media, *, vendored=False):
         for line_no, opts, term in terms:
             if b"\0" in term:
                 raise PrivacyError("privacy: the terms file cannot be read")
-            raw = _run_pipeline([(["grep", opts, "--", term, src], None)])
+            raw = _run_pipeline([(["grep", opts, "--", term], None)], src)
             found = _grep_lines(raw)
             if vendored:
                 passed += len(found)
@@ -693,7 +708,7 @@ def _scan_file_lines(src, shown, terms, media, *, vendored=False):
 
 
 def scan_file(src, shown, terms, *, as_json=False):
-    """Scan src (shown as shown in output) for built-in patterns and private terms."""
+    """Scan src, a path or the text as bytes (shown as shown in output), for built-in patterns and private terms."""
     # Compressed bytes can read as emails or private terms. OCR checks the rendered media where it is made (docs/demo/make.sh).
     media = bool(MEDIA_RE.search(shown))
     if as_json:
@@ -746,31 +761,26 @@ def _scan_inputs(files, terms, as_json=False, vendored=False):
     json_hits = []
     passed_notes = []
     try:
-        with tempfile.TemporaryDirectory() as d:
-            stdin_tmp = os.path.join(d, "stdin")
-            for f in files:
-                if f == "-":
-                    data = sys.stdin.buffer.read()
-                    with open(stdin_tmp, "wb") as fh:
-                        fh.write(data)
-                    src = stdin_tmp
-                elif not os.access(f, os.R_OK) or os.path.isdir(f):
-                    sys.stderr.write(f"privacy: {f} cannot be read\n")
-                    return 2
+        for f in files:
+            if f == "-":
+                src = sys.stdin.buffer.read()
+            elif not os.access(f, os.R_OK) or os.path.isdir(f):
+                sys.stderr.write(f"privacy: {f} cannot be read\n")
+                return 2
+            else:
+                src = f
+            if vendored:
+                out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=True)
+                if passed:
+                    passed_notes.append((f, passed))
+            else:
+                out = scan_file(src, f, terms, as_json=as_json)
+            if out:
+                if as_json:
+                    json_hits.extend(out)
                 else:
-                    src = f
-                if vendored:
-                    out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=True)
-                    if passed:
-                        passed_notes.append((f, passed))
-                else:
-                    out = scan_file(src, f, terms, as_json=as_json)
-                if out:
-                    if as_json:
-                        json_hits.extend(out)
-                    else:
-                        sys.stdout.write("\n".join(out) + "\n")
-                    hit = 1
+                    sys.stdout.write("\n".join(out) + "\n")
+                hit = 1
     except OSError as e:
         sys.stderr.write(f"privacy: {e}\n")
         return 2

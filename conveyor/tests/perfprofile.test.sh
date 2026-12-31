@@ -164,6 +164,71 @@ t_perfprofilequeue() {
     && jq -e '.profile.used == false and (.profile.warning | contains("Some One") | not) and all(.findings[]; has("measured") | not)' "$ta/$id.json" > /dev/null || fail "a private path was kept: $(cat "$T/$CASE/err" "$ta/$id.json")"
 }
 
+# <path> <program> <bash condition>: perf-audit asked with a profile of the tracked path, its whole process group killed
+# when it runs the program and the condition holds there. No file of the command may hold the path then.
+pp_cancel() {
+  local cut=$T/$CASE/cut tmp=$T/$CASE/tmp kept
+  rm -rf "$cut" "$tmp" && mkdir -p "$cut" "$tmp" || fail "no folders for the cancelled command"
+  jq --arg s "$(git -C "$R" rev-parse HEAD)" --arg p "$1" '.commit = $s | .entries[0].path = $p' "$ST/perf/profiles/run.json" > "$ST/perf/profiles/cancel.json"
+  printf '#!/usr/bin/env bash\nif %s; then : > "%s"; kill -KILL 0; fi\nexec "%s" "$@"\n' "$3" "$cut/reached" "$(type -P "$2")" > "$cut/$2"
+  chmod +x "$cut/$2" || fail "the $2 that cancels the command"
+  # set -m gives the command a process group of its own, so the kill does not reach this test.
+  ( set -m
+    PATH=$cut:$PATH TMPDIR=$tmp CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards \
+      bash "$SRC/conveyor.sh" testaction perf-audit --model claude:m:low --skeptic off --profile cancel.json < /dev/null > "$T/$CASE/err" 2>&1 &
+    wait "$!" ) 2> /dev/null
+  [ -e "$cut/reached" ] || fail "perf-audit with a profile of $1 was not cancelled at $2: $(cat "$T/$CASE/err")"
+  kept=$(grep -rlF "$1" "$tmp" "$ta")
+  [ -z "$kept" ] || fail "perf-audit with a profile of $1, cancelled at $2, left the path in $kept"
+}
+
+# Bug it catches: a step of the privacy check writes a path to a named file before the check approves it, so a command
+# that is cancelled there leaves a refused path on disk.
+t_perfprofilecancel() {
+  local ta store f CONVEYOR_NOW=1769938200
+  export CONVEYOR_NOW
+  pp_project
+  mkdir -p "$ta" "$XDG_CONFIG_HOME/conveyor"
+  for f in @someone 'Some One' Zed; do cp "$R/app/store.py" "$R/app/$f.py" || fail "no app/$f.py"; done
+  git -C "$R" add app && GIT_AUTHOR_NAME='Some One' git -C "$R" commit -qm 'private paths' || fail "commit failed"
+  # The scan of perfprofile.py, which refuses the handle.
+  pp_cancel 'app/@someone.py' grep '[[ $(ps -o args= -p "$PPID") == *perfprofile.py* ]]'
+  # The names that psprivate() looks for, which only that function knows. Bug: the prepared profile was written before it.
+  pp_cancel 'app/Some One.py' jq '[[ $* == *"Some One.py"* ]]'
+  # The words that psprivate() checks with the host's private terms, after the names.
+  echo 'case:Zed' > "$T/$CASE/terms"
+  jq -n --arg t "$T/$CASE/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "no host file"
+  pp_cancel 'app/Zed.py' grep '[[ $* == *" Zed"* ]]'
+}
+
+# Bug it catches: the profile, or its names, go to the privacy check in a here-string. Bash writes one that is longer than
+# a pipe holds (64 KiB) to a file in TMPDIR, which a command killed during the write leaves there. The JSON of large.json
+# is over 200 kB with one name, and names.json has 6000 names of over 100 kB, so in a here-string each is a regular file
+# on the standard input of the jq that reads it, or that runs in the loop over the names. No `ulimit -f` here: it also
+# stops the Test step's log of the files that a test reads (CONVEYOR_DEPS_OUT), which each program adds to.
+t_perfprivatefile() {
+  local watch='. "$HERE/lib/patternscan.sh"; . "$HERE/lib/codeaudit-profile.sh"
+    cd "$CONVEYOR_MAIN" || exit 1; export TMPDIR=$T/$CASE/tmp
+    jq() { [ ! -f /dev/stdin ] || echo "jq in ${FUNCNAME[1]}()" >> "$T/$CASE/filed"; command jq "$@"; }'
+  setup '[]'
+  perf_store
+  cp "$R/app/store.py" "$R/app/Some One.py" && git -C "$R" add app && GIT_AUTHOR_NAME='Some One' git -C "$R" commit -qm 'a private path' || fail "commit failed"
+  mkdir -p "$T/$CASE/tmp" "$ST/perf/profiles"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{version: 1, commit: $s, capturedAt: "2026-02-01T09:30:00Z", source: "json", metric: "cpu_us",
+    total: 2000000, entries: [range(1; 5001) | {path: "app/Some One.py", line: ., self: 1}]}' > "$ST/perf/profiles/large.json" || fail "no large profile"
+  fx_in "$watch"'
+    ca_profile large.json "$(git rev-parse HEAD)" "$T/$CASE/tmp/prepared" < /dev/null'
+  [ ! -e "$T/$CASE/filed" ] || fail "ca_profile large.json gave the profile to the check in a file: $(cat "$T/$CASE/filed")"
+  ! grep -rlF 'Some One' "$T/$CASE/tmp" || fail "ca_profile large.json left the path in TMPDIR"
+  [ "$RC" = 0 ] && grep -qF 'names a person, an email' "$T/$CASE/run.out" || fail "ca_profile large.json did not refuse the author name (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -n '{commit: null, capturedAt: "x", source: "json", metric: "cpu_us", entries: [range(6000) | {path: "app/Some One.py", symbol: "load_the_rows_\(.)"}]}' > "$T/$CASE/names.json"
+  fx_in "$watch"'
+    cat "$T/$CASE/names.json" | perfprivate'
+  [ ! -e "$T/$CASE/filed" ] || fail "perfprivate() gave the names of names.json to the check in a file: $(cat "$T/$CASE/filed")"
+  ! grep -rlF 'Some One' "$T/$CASE/tmp" || fail "perfprivate() < names.json left the names in TMPDIR"
+  [ "$RC" = 0 ] && grep -qF 'names a person, an email' "$T/$CASE/run.out" || fail "perfprivate() < names.json did not refuse the author name (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # <single | batch> <label> <why>: files the record's two cards that way; each issue has the label and the measured lines.
 pp_filed() {
   local how=() want=2 out
