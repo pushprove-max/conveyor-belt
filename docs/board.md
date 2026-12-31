@@ -586,10 +586,18 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
-  focus is not in another input field. Question text and option descriptions show line breaks, Markdown, and clickable
-  `http(s):` links that open in the page panel or a new tab by the same link rules; opening a link in an option description does not select the option. In the
-  conversation, a Claude question fold uses the heading `Question` and shows the chosen answer under the question once
-  you answer. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
+  focus is not in another input field. When Claude asks two to four questions in one call, the card shows one question
+  at a time with its place in the heading (such as `2 of 3 · Colors`), **Back** after the first question, **Next**
+  until the last question, and **Submit answer** on the last question. Choosing an option does not advance the card on
+  its own, **Next** stays off until the question has an answer, and all chosen answers stay when you move back, when
+  the page redraws, or when you switch tabs while the same prompt stays open. Nothing goes to the terminal until
+  **Submit answer**, which sends all answers in one request. Before each next question's keys and before the final
+  submit key, the server waits for that page in the terminal; if the expected page does not show, it sends no more
+  keys, leaves the prompt open, and the card stays with your answers and the error. Question text and option
+  descriptions show line breaks, Markdown, and clickable `http(s):` links that open in the page panel or a new tab by
+  the same link rules; opening a link in an option description does not select the option. In the conversation, a
+  Claude question fold uses the heading `Question` and shows the chosen answer under each question once you answer.
+  Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
   number plus `Enter` and `Tab` plus custom text plus `Enter` for the Foreman picker), consumes the prompt, and returns
   `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice

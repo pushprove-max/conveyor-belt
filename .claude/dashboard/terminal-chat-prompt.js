@@ -37,6 +37,25 @@
     parent.append(window.DASH_TERM_CHAT_MD.renderMarkdown(document, text, { sessionId, sessionHost, inlineImages: false }));
   }
 
+  const PROMPT_QUESTIONS_MAX = 4;
+
+  function normalizeChoices(rawChoices, keepNewlines) {
+    const choices = [];
+    if (!Array.isArray(rawChoices)) return choices;
+    for (const item of rawChoices.slice(0, 12)) {
+      if (!item || typeof item !== 'object') continue;
+      if (typeof item.id !== 'string' || !CHOICE_ID_RE.test(item.id)) continue;
+      const label = sanitizePromptText(item.label, 200);
+      if (!label) continue;
+      choices.push({
+        id: item.id,
+        label,
+        description: keepNewlines ? sanitizePromptMultiline(item.description, 200) : sanitizePromptText(item.description, 200),
+      });
+    }
+    return choices;
+  }
+
   function normalizeClientPrompt(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     if (typeof raw.id !== 'string' || !PROMPT_ID_RE.test(raw.id)) return null;
@@ -47,21 +66,26 @@
       : '';
     if (!cli) return null;
     const keepNewlines = raw.kind !== 'permission';
-    const choices = [];
-    if (Array.isArray(raw.choices)) {
-      for (const item of raw.choices.slice(0, 12)) {
-        if (!item || typeof item !== 'object') continue;
-        if (typeof item.id !== 'string' || !CHOICE_ID_RE.test(item.id)) continue;
-        const label = sanitizePromptText(item.label, 200);
-        if (!label) continue;
-        choices.push({
-          id: item.id,
-          label,
-          description: keepNewlines ? sanitizePromptMultiline(item.description, 200) : sanitizePromptText(item.description, 200),
+    const choices = normalizeChoices(raw.choices, keepNewlines);
+    let questions = null;
+    if (Object.prototype.hasOwnProperty.call(raw, 'questions')) {
+      if (raw.kind !== 'question' || !Array.isArray(raw.questions)
+        || raw.questions.length < 2 || raw.questions.length > PROMPT_QUESTIONS_MAX) {
+        return null;
+      }
+      questions = [];
+      for (const q of raw.questions) {
+        if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
+        questions.push({
+          header: sanitizePromptText(q.header, 120),
+          body: sanitizePromptMultiline(q.body, 800),
+          choices: normalizeChoices(q.choices, true),
+          multiSelect: q.multiSelect === true,
+          allowOther: q.allowOther === true,
         });
       }
     }
-    return {
+    const out = {
       id: raw.id,
       rev: raw.rev,
       kind: raw.kind,
@@ -73,10 +97,20 @@
       multiSelect: raw.multiSelect === true,
       allowOther: raw.allowOther === true,
     };
+    if (questions) out.questions = questions;
+    return out;
   }
 
   function isAmbiguousPrompt(prompt) {
-    if (!prompt || !Array.isArray(prompt.choices) || prompt.choices.length === 0) return true;
+    if (!prompt) return true;
+    if (prompt.kind === 'question' && Array.isArray(prompt.questions)) {
+      if (prompt.cli !== 'claude' || prompt.questions.length < 2 || prompt.questions.length > PROMPT_QUESTIONS_MAX) {
+        return true;
+      }
+      return prompt.questions.some((q) => !q || !Array.isArray(q.choices) || q.choices.length === 0
+        || q.choices.length > (q.allowOther ? 8 : 9));
+    }
+    if (!Array.isArray(prompt.choices) || prompt.choices.length === 0) return true;
     if (prompt.kind === 'pick') return prompt.cli !== 'foreman' || prompt.choices.length > 4;
     if (prompt.kind === 'permission') {
       if (prompt.cli === 'claude' || prompt.cli === 'opencode') {
@@ -87,15 +121,26 @@
     return prompt.kind !== 'question';
   }
 
-  function buildReplyBody({ prompt, action, choices = [], text = '', paneId = null }) {
+  function buildReplyBody({ prompt, action, choices = [], text = '', answers = null, paneId = null }) {
     const body = {
       promptId: prompt.id,
       rev: prompt.rev,
       action,
     };
-    if (Array.isArray(choices) && choices.length > 0) body.choices = choices.slice();
-    const cleanText = sanitizePromptText(text, 500);
-    if (cleanText) body.text = cleanText;
+    if (Array.isArray(answers) && answers.length > 0) {
+      body.answers = answers.map((a) => {
+        const entry = {};
+        if (Array.isArray(a.selected) && a.selected.length > 0) entry.choices = a.selected.slice();
+        else if (Array.isArray(a.choices) && a.choices.length > 0) entry.choices = a.choices.slice();
+        const clean = sanitizePromptText(a.otherText !== undefined ? a.otherText : (a.text || ''), 500);
+        if (clean) entry.text = clean;
+        return entry;
+      });
+    } else {
+      if (Array.isArray(choices) && choices.length > 0) body.choices = choices.slice();
+      const cleanText = sanitizePromptText(text, 500);
+      if (cleanText) body.text = cleanText;
+    }
     if (typeof paneId === 'string' && /^%[0-9]+$/.test(paneId)) body.paneId = paneId;
     return body;
   }
@@ -108,7 +153,7 @@
       || (typeof target.closest === 'function' && target.closest('[contenteditable]:not([contenteditable="false"])')));
   }
 
-  function promptKeyAction(ev, { prompt, composerEmpty, composerInput, phoneLayout }) {
+  function promptKeyAction(ev, { prompt, composerEmpty, composerInput, phoneLayout, activeQuestion = null }) {
     if (!ev || ev.type !== 'keydown' || phoneLayout || !prompt || isAmbiguousPrompt(prompt)) return null;
     if (prompt.kind !== 'question' && prompt.kind !== 'pick') return null;
     if (ev.isComposing || ev.keyCode === 229) return null;
@@ -118,7 +163,8 @@
     if (!/^[1-9]$/.test(key)) return null;
     if (ev.target && ev.target !== composerInput && isEditableTarget(ev.target)) return null;
     const index = Number(key) - 1;
-    if (index < 0 || index >= prompt.choices.length) return null;
+    const choices = activeQuestion && Array.isArray(activeQuestion.choices) ? activeQuestion.choices : prompt.choices;
+    if (index < 0 || index >= choices.length) return null;
     return { type: 'choice', index };
   }
 
@@ -134,6 +180,8 @@
       prompt: null,
       key: '',
       replySeq: 0,
+      step: 0,
+      answers: [],
       selected: [],
       otherText: '',
       submitting: false,
@@ -141,11 +189,17 @@
       dom: null,
       renderedKey: '',
       renderedMode: '',
+      renderedStep: -1,
     };
   }
 
-  function questionHeading(prompt) {
+  function questionHeading(prompt, info = null) {
     const cliLabel = CLI_LABELS[prompt.cli] || prompt.cli;
+    if (info && info.isMultiQ) {
+      const place = `${info.index + 1} of ${info.total}`;
+      if (info.q.header && !DEFAULT_TITLES.has(info.q.header)) return `? ${place} · ${info.q.header}`;
+      return `? ${place} · Question from ${cliLabel}`;
+    }
     if (prompt.title && !DEFAULT_TITLES.has(prompt.title)) return `? ${prompt.title}`;
     return `? Question from ${cliLabel}`;
   }
@@ -188,6 +242,7 @@
         errEl: null,
         optButtons: new Map(),
         actionButtons: [],
+        backBtn: null,
         submitBtn: null,
         otherInput: null,
       };
@@ -204,12 +259,32 @@
       return `pane ${idx}/${total}`;
     }
 
+    function activeStepInfo(p) {
+      const prompt = p.prompt;
+      if (prompt && prompt.kind === 'question' && Array.isArray(prompt.questions) && prompt.questions.length >= 2) {
+        const total = prompt.questions.length;
+        const index = Math.max(0, Math.min(p.step, total - 1));
+        if (!p.answers[index]) p.answers[index] = { selected: [], otherText: '' };
+        return { q: prompt.questions[index], ans: p.answers[index], index, total, isMultiQ: true };
+      }
+      return { q: prompt, ans: p, index: 0, total: 1, isMultiQ: false };
+    }
+
+    function hasValidQuestionAnswer(q, ans) {
+      if (!q || !ans) return false;
+      const hasOther = q.allowOther && sanitizePromptText(ans.otherText, 500).length > 0;
+      if (q.multiSelect) return ans.selected.length > 0 || hasOther;
+      return (ans.selected.length === 1 && !hasOther) || (ans.selected.length === 0 && hasOther);
+    }
+
     function canSubmitSelection(p) {
       const prompt = p.prompt;
       if (!prompt || p.submitting || isAmbiguousPrompt(prompt)) return false;
-      const hasOther = prompt.allowOther && sanitizePromptText(p.otherText, 500).length > 0;
-      if (prompt.multiSelect) return p.selected.length > 0 || hasOther;
-      return (p.selected.length === 1 && !hasOther) || (p.selected.length === 0 && hasOther);
+      const info = activeStepInfo(p);
+      if (info.isMultiQ && info.index === info.total - 1) {
+        return prompt.questions.every((q, i) => hasValidQuestionAnswer(q, p.answers[i]));
+      }
+      return hasValidQuestionAnswer(info.q, info.ans);
     }
 
     function syncInteractiveState(entry) {
@@ -220,21 +295,25 @@
         dom.errEl.textContent = p.error;
         dom.errEl.hidden = !p.error;
       }
-      const selSet = new Set(p.selected);
+      const info = activeStepInfo(p);
+      const selSet = new Set(info.ans.selected);
       for (const [cid, opt] of dom.optButtons.entries()) {
         const active = selSet.has(cid);
         opt.row.classList.toggle('sel', active);
         opt.row.classList.toggle('is-disabled', p.submitting);
-        if (p.prompt.multiSelect) opt.btn.setAttribute('aria-checked', String(active));
+        if (info.q.multiSelect) opt.btn.setAttribute('aria-checked', String(active));
         else opt.btn.setAttribute('aria-pressed', String(active));
         opt.btn.disabled = p.submitting;
       }
       if (dom.otherInput) {
-        if (dom.otherInput.value !== p.otherText) dom.otherInput.value = p.otherText;
+        if (dom.otherInput.value !== info.ans.otherText) dom.otherInput.value = info.ans.otherText;
         dom.otherInput.disabled = p.submitting;
       }
       for (const btn of dom.actionButtons) {
         btn.disabled = p.submitting;
+      }
+      if (dom.backBtn) {
+        dom.backBtn.disabled = p.submitting;
       }
       if (dom.submitBtn) {
         dom.submitBtn.disabled = !canSubmitSelection(p);
@@ -248,7 +327,7 @@
       return Boolean(p && p.key === submittedKey && p.replySeq === seq);
     }
 
-    async function sendReply(entry, action, choices = [], text = '') {
+    async function sendReply(entry, action, choices = [], text = '', answers = null) {
       const chat = entry && entry.chat;
       if (!chat) return;
       const p = chat.promptState;
@@ -261,7 +340,7 @@
       p.error = '';
       syncInteractiveState(entry);
       const paneId = chat.composer ? chat.composer.paneId : null;
-      const body = buildReplyBody({ prompt, action, choices, text, paneId });
+      const body = buildReplyBody({ prompt, action, choices, text, answers, paneId });
       try {
         await actions.postJson(`/api/terms/${encodeURIComponent(entry.id)}/chat/reply`, body);
       } catch (err) {
@@ -303,6 +382,7 @@
       dom.errEl = null;
       dom.optButtons.clear();
       dom.actionButtons = [];
+      dom.backBtn = null;
       dom.submitBtn = null;
       dom.otherInput = null;
     }
@@ -352,6 +432,7 @@
       dom.errEl = errEl;
       dom.optButtons.clear();
       dom.actionButtons = actionButtons;
+      dom.backBtn = null;
       dom.submitBtn = null;
       dom.otherInput = null;
     }
@@ -360,48 +441,66 @@
       const p = entry.chat.promptState;
       const prompt = p.prompt;
       if (!prompt || p.submitting) return;
-      if (prompt.multiSelect) {
-        const idx = p.selected.indexOf(cid);
-        if (idx >= 0) p.selected.splice(idx, 1);
-        else p.selected.push(cid);
+      const info = activeStepInfo(p);
+      if (info.q.multiSelect) {
+        const idx = info.ans.selected.indexOf(cid);
+        if (idx >= 0) info.ans.selected.splice(idx, 1);
+        else info.ans.selected.push(cid);
       } else {
-        p.selected = [cid];
-        p.otherText = '';
+        info.ans.selected = [cid];
+        info.ans.otherText = '';
       }
       p.error = '';
       syncInteractiveState(entry);
     }
 
+    function advanceOrSubmit(entry) {
+      const p = entry.chat.promptState;
+      if (!canSubmitSelection(p)) return;
+      const info = activeStepInfo(p);
+      if (info.isMultiQ && info.index < info.total - 1) {
+        p.step = info.index + 1;
+        p.error = '';
+        render(entry);
+        return;
+      }
+      if (info.isMultiQ) sendReply(entry, 'submit', [], '', p.answers);
+      else sendReply(entry, 'submit', p.selected, p.otherText);
+    }
+
     let optDescSeq = 0;
 
     function renderQuestion(entry, dom, prompt, phone) {
+      const p = entry.chat.promptState;
+      const info = activeStepInfo(p);
+      const q = info.q;
       const card = h(document, 'div', 'chat-prompt-card is-question');
       card.setAttribute('role', 'region');
       card.setAttribute('aria-label', 'Question from agent');
       const head = h(document, 'div', 'chat-prompt-head');
-      head.append(h(document, 'strong', 'chat-prompt-title is-accent', questionHeading(prompt)));
+      head.append(h(document, 'strong', 'chat-prompt-title is-accent', questionHeading(prompt, info)));
       if (!phone) {
-        const n = Math.min(prompt.choices.length, 9);
-        head.append(h(document, 'span', 'chat-prompt-meta', prompt.multiSelect ? 'Select all that apply' : `Keys 1–${n} or tap`));
+        const n = Math.min(q.choices.length, 9);
+        head.append(h(document, 'span', 'chat-prompt-meta', q.multiSelect ? 'Select all that apply' : `Keys 1–${n} or tap`));
       }
       card.append(head);
       const session = sessionOf(entry.id);
       const sessionHost = session && session.host;
-      if (prompt.body) {
+      if (q.body) {
         const bodyEl = h(document, 'div', 'chat-prompt-body');
-        appendRichText(bodyEl, prompt.body, entry.id, sessionHost);
+        appendRichText(bodyEl, q.body, entry.id, sessionHost);
         card.append(bodyEl);
       }
 
       const optButtons = new Map();
-      for (let i = 0; i < prompt.choices.length; i += 1) {
-        const c = prompt.choices[i];
-        const row = h(document, 'div', prompt.multiSelect ? 'chat-prompt-opt is-multi' : 'chat-prompt-opt');
+      for (let i = 0; i < q.choices.length; i += 1) {
+        const c = q.choices[i];
+        const row = h(document, 'div', q.multiSelect ? 'chat-prompt-opt is-multi' : 'chat-prompt-opt');
         const btn = h(document, 'button', 'chat-prompt-opt-hit');
         btn.type = 'button';
         btn.dataset.choiceId = c.id;
-        btn.setAttribute('role', prompt.multiSelect ? 'checkbox' : 'button');
-        if (prompt.multiSelect) {
+        btn.setAttribute('role', q.multiSelect ? 'checkbox' : 'button');
+        if (q.multiSelect) {
           const box = h(document, 'span', 'chat-prompt-check', '');
           box.setAttribute('aria-hidden', 'true');
           btn.append(box);
@@ -429,25 +528,25 @@
       }
 
       let otherInput = null;
-      if (prompt.allowOther) {
+      if (q.allowOther) {
         otherInput = h(document, 'input', 'chat-prompt-other');
         otherInput.type = 'text';
         otherInput.placeholder = 'Other (optional custom reply)…';
         otherInput.setAttribute('aria-label', 'Custom reply');
         otherInput.maxLength = 500;
         otherInput.addEventListener('input', () => {
-          const p = entry.chat.promptState;
-          p.otherText = otherInput.value;
-          if (!prompt.multiSelect && p.otherText.trim()) p.selected = [];
-          p.error = '';
+          const st = entry.chat.promptState;
+          const cur = activeStepInfo(st);
+          cur.ans.otherText = otherInput.value;
+          if (!cur.q.multiSelect && cur.ans.otherText.trim()) cur.ans.selected = [];
+          st.error = '';
           syncInteractiveState(entry);
         });
         otherInput.addEventListener('keydown', (ev) => {
           if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) {
             ev.preventDefault();
             ev.stopPropagation();
-            const p = entry.chat.promptState;
-            if (canSubmitSelection(p)) sendReply(entry, 'submit', p.selected, p.otherText);
+            advanceOrSubmit(entry);
           }
         });
         card.append(otherInput);
@@ -459,12 +558,28 @@
       card.append(errEl);
 
       const acts = h(document, 'div', 'chat-prompt-acts');
-      const submitBtn = h(document, 'button', 'tbtn btn-pri chat-prompt-submit', 'Submit answer');
+      let backBtn = null;
+      if (info.isMultiQ && info.index > 0) {
+        backBtn = h(document, 'button', 'tbtn chat-prompt-back', 'Back');
+        backBtn.type = 'button';
+        backBtn.addEventListener('click', () => {
+          const st = entry.chat.promptState;
+          if (st.submitting) return;
+          st.step = Math.max(0, info.index - 1);
+          st.error = '';
+          render(entry);
+        });
+        acts.append(backBtn);
+      }
+      const isNextStep = info.isMultiQ && info.index < info.total - 1;
+      const submitBtn = h(
+        document,
+        'button',
+        isNextStep ? 'tbtn btn-pri chat-prompt-next' : 'tbtn btn-pri chat-prompt-submit',
+        isNextStep ? 'Next' : 'Submit answer',
+      );
       submitBtn.type = 'button';
-      submitBtn.addEventListener('click', () => {
-        const p = entry.chat.promptState;
-        if (canSubmitSelection(p)) sendReply(entry, 'submit', p.selected, p.otherText);
-      });
+      submitBtn.addEventListener('click', () => advanceOrSubmit(entry));
       const termBtn = makeTerminalBtn(phone ? 'tbtn chat-prompt-term-btn is-full' : 'tbtn chat-prompt-term-btn');
       termBtn.addEventListener('click', () => onSwitchToTerminal(entry.id));
       acts.append(submitBtn);
@@ -477,6 +592,7 @@
       dom.errEl = errEl;
       dom.optButtons = optButtons;
       dom.actionButtons = [];
+      dom.backBtn = backBtn;
       dom.submitBtn = submitBtn;
       dom.otherInput = otherInput;
     }
@@ -493,17 +609,20 @@
           dom.dock.textContent = '';
           p.renderedKey = '';
           p.renderedMode = '';
+          p.renderedStep = -1;
         }
         return;
       }
       const phone = Boolean(state.phoneLayout);
       const mode = phone ? 'phone' : 'desktop';
-      if (p.renderedKey !== p.key || p.renderedMode !== mode) {
+      const step = activeStepInfo(p).index;
+      if (p.renderedKey !== p.key || p.renderedMode !== mode || p.renderedStep !== step) {
         if (isAmbiguousPrompt(prompt)) renderAmbiguous(entry, dom, prompt);
         else if (prompt.kind === 'permission') renderPermission(entry, dom, prompt, phone);
         else renderQuestion(entry, dom, prompt, phone);
         p.renderedKey = p.key;
         p.renderedMode = mode;
+        p.renderedStep = step;
       }
       syncInteractiveState(entry);
     }
@@ -518,10 +637,15 @@
         p.prompt = next;
         p.key = nextKey;
         p.replySeq += 1;
+        p.step = 0;
+        p.answers = next && Array.isArray(next.questions)
+          ? next.questions.map(() => ({ selected: [], otherText: '' }))
+          : [];
         p.selected = [];
         p.otherText = '';
         p.submitting = false;
         p.error = '';
+        p.renderedStep = -1;
       }
       render(entry);
     }
@@ -532,14 +656,16 @@
       const c = entry.chat.composer;
       const composerEmpty = !c || !c.draftText;
       const composerInput = c && c.dom ? c.dom.input : null;
+      const info = p.prompt ? activeStepInfo(p) : null;
       const act = promptKeyAction(ev, {
         prompt: p.prompt,
         composerEmpty,
         composerInput,
         phoneLayout: Boolean(state.phoneLayout),
+        activeQuestion: info ? info.q : null,
       });
       if (!act) return false;
-      const choice = p.prompt.choices[act.index];
+      const choice = info.q.choices[act.index];
       if (!choice) return false;
       ev.preventDefault();
       ev.stopPropagation();

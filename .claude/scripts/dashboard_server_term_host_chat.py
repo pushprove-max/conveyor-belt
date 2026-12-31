@@ -322,16 +322,20 @@ def term_host_chat_stop(session_id, actor, *, pane_id=None):
     )
 
 
-def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
-    """Verify active prompt and revision on a remote build-host session, deliver mapped keys, and consume it."""
-    io_mod, _, inspect_prompt_fn, procs_fn, _, _, send_keys_fn = _term_host_chat_ops(session_id)
+def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
+                         answers=None, pane_id=None):
+    """Verify active prompt and revision on a remote build-host session, deliver mapped keys
+    (verifying screens between multi-question steps), and consume on the final step."""
+    io_mod, _, inspect_prompt_fn, procs_fn, capture_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
 
-    def _deliver_and_consume(target_pane, specs, pid, prev):
-        send_keys_fn(target_pane, specs, consume_prompt=(pid, prev))
+    def _deliver_step(target_pane, specs, is_last):
+        send_keys_fn(target_pane, specs, consume_prompt=(prompt_id, rev) if is_last else None)
 
     return io_mod._chat_reply_with(
         session_id, actor, prompt_id=prompt_id, rev=rev, action=action, choices=choices, text=text,
-        pane_id=pane_id, inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn,
-        send_keys_fn=lambda tp, sp: _deliver_and_consume(tp, sp, prompt_id, rev),
+        answers=answers, pane_id=pane_id, inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn,
+        send_keys_fn=lambda tp, sp: _deliver_step(tp, sp, True),
+        send_step_fn=_deliver_step,
+        capture_fn=capture_fn,
         consume_fn=None,
     )

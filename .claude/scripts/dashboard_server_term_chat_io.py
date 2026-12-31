@@ -24,11 +24,12 @@ from dashboard_server_term_prompt import (
     TERM_CHAT_PROMPT_CHOICES_MAX,
     TERM_CHAT_PROMPT_ID_RE,
     TERM_CHAT_PROMPT_META_FMT,
+    TERM_CHAT_PROMPT_QUESTIONS_MAX,
     TERM_CHAT_PROMPT_TEXT_MAX_BYTES,
     PromptReplyError,
     needs_prompt_screen,
     parse_prompt_meta,
-    plan_prompt_reply,
+    plan_prompt_steps,
     resolve_active_prompt,
 )
 from dashboard_term_state import (
@@ -42,7 +43,7 @@ from dashboard_term_state import (
 
 TERM_CHAT_SEND_BODY = 256 * 1024
 TERM_CHAT_STOP_BODY = 1024
-TERM_CHAT_REPLY_BODY = 4096
+TERM_CHAT_REPLY_BODY = 8192
 TERM_CHAT_MAX_TEXT_BYTES = 128 * 1024
 TERM_CHAT_MAX_ATTACHMENTS = 20
 TERM_CHAT_MAX_PATH_LEN = 4096
@@ -182,11 +183,28 @@ def _parse_stop_body(body):
     return {'paneId': pane_id}
 
 
+def _parse_reply_choices_and_text(raw_choices, raw_text):
+    if not isinstance(raw_choices, list) or len(raw_choices) > TERM_CHAT_PROMPT_CHOICES_MAX:
+        return None
+    choices = []
+    seen = set()
+    for cid in raw_choices:
+        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or cid in seen:
+            return None
+        seen.add(cid)
+        choices.append(cid)
+    if not isinstance(raw_text, str):
+        return None
+    if raw_text and (len(raw_text.encode('utf-8')) > TERM_CHAT_PROMPT_TEXT_MAX_BYTES or _UNSAFE_TEXT_RE.search(raw_text)):
+        return None
+    return choices, raw_text.strip()
+
+
 def _parse_reply_body(body):
     """Strict semantic allowlist parser for POST /api/terms/<id>/chat/reply (rejects raw keys)."""
     if not isinstance(body, dict):
         return None
-    if not (set(body) <= {'promptId', 'rev', 'action', 'choices', 'text', 'paneId'}):
+    if not (set(body) <= {'promptId', 'rev', 'action', 'choices', 'text', 'answers', 'paneId'}):
         return None
     prompt_id = body.get('promptId')
     rev = body.get('rev')
@@ -197,21 +215,30 @@ def _parse_reply_body(body):
         return None
     if not (isinstance(action, str) and action in TERM_CHAT_PROMPT_ACTIONS):
         return None
-    raw_choices = body.get('choices', [])
-    if not isinstance(raw_choices, list) or len(raw_choices) > TERM_CHAT_PROMPT_CHOICES_MAX:
+    has_answers = 'answers' in body
+    if has_answers and ('choices' in body or 'text' in body):
         return None
+    answers = None
     choices = []
-    seen = set()
-    for cid in raw_choices:
-        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or cid in seen:
+    text = ''
+    if has_answers:
+        raw_answers = body.get('answers')
+        if not isinstance(raw_answers, list) or not (1 <= len(raw_answers) <= TERM_CHAT_PROMPT_QUESTIONS_MAX):
             return None
-        seen.add(cid)
-        choices.append(cid)
-    text = body.get('text', '')
-    if not isinstance(text, str):
-        return None
-    if text and (len(text.encode('utf-8')) > TERM_CHAT_PROMPT_TEXT_MAX_BYTES or _UNSAFE_TEXT_RE.search(text)):
-        return None
+        answers = []
+        for item in raw_answers:
+            if not isinstance(item, dict) or not (set(item) <= {'choices', 'text'}):
+                return None
+            parsed_item = _parse_reply_choices_and_text(item.get('choices', []), item.get('text', ''))
+            if parsed_item is None:
+                return None
+            ic, it = parsed_item
+            answers.append({'choices': ic, 'text': it})
+    else:
+        parsed_ct = _parse_reply_choices_and_text(body.get('choices', []), body.get('text', ''))
+        if parsed_ct is None:
+            return None
+        choices, text = parsed_ct
     pane_id = body.get('paneId')
     if pane_id is not None and not (isinstance(pane_id, str) and TERM_PANE_ID_RE.fullmatch(pane_id)):
         return None
@@ -220,7 +247,8 @@ def _parse_reply_body(body):
         'rev': rev,
         'action': action,
         'choices': choices,
-        'text': text.strip(),
+        'text': text,
+        'answers': answers,
         'paneId': pane_id,
     }
 
@@ -318,8 +346,10 @@ def _compose_pastes(text, attachments):
 
 def _wait_for_screen_change(capture_fn, target_pane, baseline, cancel_ev,
                             *, timeout=TERM_CHAT_PASTE_WAIT_MAX,
-                            interval=TERM_CHAT_PASTE_POLL_INTERVAL):
-    """Wait until capture_fn output differs from baseline, timeout expires, or cancel_ev is set."""
+                            interval=TERM_CHAT_PASTE_POLL_INTERVAL,
+                            match_fn=None):
+    """Wait until capture_fn output differs from baseline (and satisfies match_fn if given),
+    timeout expires, or cancel_ev is set."""
     if baseline is None:
         return cancel_ev.is_set(), None
     deadline = time.monotonic() + timeout
@@ -332,7 +362,7 @@ def _wait_for_screen_change(capture_fn, target_pane, baseline, cancel_ev,
         current = capture_fn(target_pane)
         if current is None:
             return cancel_ev.is_set(), None
-        if current != baseline:
+        if current != baseline and (match_fn is None or match_fn(current)):
             return cancel_ev.is_set(), current
 
 
@@ -427,9 +457,11 @@ def _chat_stop_with(session_id, actor, *, pane_id=None, inspect_fn, procs_fn, se
 
 
 def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
-                     pane_id=None, inspect_prompt_fn, procs_fn, send_keys_fn, consume_fn=None):
+                     answers=None, pane_id=None, inspect_prompt_fn, procs_fn, send_keys_fn,
+                     consume_fn=None, capture_fn=None, send_step_fn=None):
     """Under the per-session lock, verify pane, ownership, unconsumed status, promptId/rev,
-    map semantic answer to verified CLI keystrokes, deliver, and consume the prompt."""
+    map semantic answer to verified CLI keystrokes, deliver (verifying screens between multi-question
+    steps), and consume the prompt."""
     import dashboard_server_term_grants as _term_grants
     refuse = _term_grants._term_refuse
     state = _session_chat_state(session_id)
@@ -445,10 +477,44 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
         if active is None or active['id'] != prompt_id or active['rev'] != rev:
             raise refuse('prompt changed or is no longer active', 409, 'prompt-stale')
         try:
-            specs, key_labels = plan_prompt_reply(active, action=action, choices=choices, text=text)
+            steps = plan_prompt_steps(active, action=action, choices=choices, text=text, answers=answers)
         except PromptReplyError as exc:
             raise refuse(str(exc), exc.status, exc.reason) from None
-        send_keys_fn(target_pane, specs)
+        key_labels = []
+        if len(steps) == 1:
+            specs, _ = steps[0]
+            if send_step_fn is not None:
+                send_step_fn(target_pane, specs, True)
+            else:
+                send_keys_fn(target_pane, specs)
+            key_labels.extend(v for _, v in specs)
+        else:
+            if capture_fn is None:
+                raise refuse('could not verify terminal screen between questions; answer in terminal',
+                             409, 'screen-mismatch')
+            baseline = capture_fn(target_pane)
+            if baseline is None:
+                raise refuse('could not capture terminal screen before sending answers; answer in terminal',
+                             409, 'screen-mismatch')
+            cancel_ev = threading.Event()
+            for idx, (specs, expect) in enumerate(steps):
+                if expect is not None:
+                    label, match_fn = expect
+                    _, current = _wait_for_screen_change(
+                        capture_fn, target_pane, baseline, cancel_ev, match_fn=match_fn,
+                    )
+                    if current is None or current == baseline or (match_fn is not None and not match_fn(current)):
+                        raise refuse(
+                            f'expected screen "{label}" did not appear; stopped sending keys. Answer in Terminal.',
+                            409, 'screen-mismatch',
+                        )
+                    baseline = current
+                is_last = idx + 1 == len(steps)
+                if send_step_fn is not None:
+                    send_step_fn(target_pane, specs, is_last)
+                else:
+                    send_keys_fn(target_pane, specs)
+                key_labels.extend(v for _, v in specs)
         _mark_prompt_consumed(state, target_pane, prompt_id, rev)
         if consume_fn is not None:
             consume_fn(target_pane, prompt_id, rev)
@@ -563,18 +629,20 @@ def term_chat_stop(session_id, actor, *, pane_id=None):
     )
 
 
-def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
+def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
+                    answers=None, pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_reply(
             session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
-            choices=choices, text=text, pane_id=pane_id,
+            choices=choices, text=text, answers=answers, pane_id=pane_id,
         )
-    _, inspect_prompt_fn, procs_fn, _, _, send_keys_fn, consume_fn = _local_ops(session_id)
+    _, inspect_prompt_fn, procs_fn, capture_fn, _, send_keys_fn, consume_fn = _local_ops(session_id)
     return _chat_reply_with(
         session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
-        choices=choices, text=text, pane_id=pane_id,
-        inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn, send_keys_fn=send_keys_fn, consume_fn=consume_fn,
+        choices=choices, text=text, answers=answers, pane_id=pane_id,
+        inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn,
+        send_keys_fn=send_keys_fn, consume_fn=consume_fn, capture_fn=capture_fn,
     )
 
 
@@ -659,7 +727,7 @@ def term_chat_reply_post(handler, user, store, session_id):
         res = term_chat_reply(
             session_id, grant['user'],
             prompt_id=parsed['promptId'], rev=parsed['rev'], action=parsed['action'],
-            choices=parsed['choices'], text=parsed['text'], pane_id=parsed['paneId'],
+            choices=parsed['choices'], text=parsed['text'], answers=parsed['answers'], pane_id=parsed['paneId'],
         )
     except _auth.Refused as e:
         handler._term_audit('term-chat-reply', user, grant['user'], result='refused', status=e.code,

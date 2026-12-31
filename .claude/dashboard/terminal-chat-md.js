@@ -845,7 +845,6 @@
         const heading = 'Question';
         fold.append(RUN.renderFoldSummary(doc, heading, ev, opts));
         const body = h(doc, 'div', 'chat-fold-body');
-        body.append(renderMarkdown(doc, String(ev.text || ''), opts));
         const ans = ev.promptId
           ? list.find((other) => other && other !== ev && (
             (other.kind === 'tool' && other.callId === ev.promptId && other.status !== 'pending'
@@ -855,10 +854,35 @@
               && String(other.text || '').trim())
           ))
           : null;
-        let ansText = '';
-        if (ans) {
-          ansText = String(ans.kind === 'tool' ? ans.output : ans.text).trim();
-          body.append(h(doc, 'div', 'chat-prompt-answer', ansText));
+        const ansText = ans ? String(ans.kind === 'tool' ? ans.output : ans.text).trim() : '';
+        const qs = Array.isArray(ev.questions) && ev.questions.length > 1 ? ev.questions : null;
+        if (qs) {
+          const pairs = parsePromptAnswerPairs(ansText);
+          let matchedAny = false;
+          for (const q of qs) {
+            const qText = q && typeof q === 'object'
+              ? String(q.question || q.body || q.header || '').trim()
+              : String(q || '').trim();
+            if (!qText) continue;
+            body.append(renderMarkdown(doc, qText, opts));
+            if (pairs && pairs.has(qText)) {
+              matchedAny = true;
+              body.append(h(doc, 'div', 'chat-prompt-answer', pairs.get(qText)));
+            }
+          }
+          if (ansText && !matchedAny) {
+            body.append(h(doc, 'div', 'chat-prompt-answer', ansText));
+          } else if (pairs) {
+            const seen = new Set(qs.map((q) => (q && typeof q === 'object'
+              ? String(q.question || q.body || q.header || '').trim()
+              : String(q || '').trim())));
+            for (const [k, v] of pairs.entries()) {
+              if (!seen.has(k)) body.append(h(doc, 'div', 'chat-prompt-answer', `${k}: ${v}`));
+            }
+          }
+        } else {
+          body.append(renderMarkdown(doc, String(ev.text || ''), opts));
+          if (ansText) body.append(h(doc, 'div', 'chat-prompt-answer', ansText));
         }
         fold.append(body);
         const ansSig = DRAW ? DRAW.textHash(ansText) : ansText;
@@ -867,6 +891,20 @@
     }
     flushRun();
     return frag;
+  }
+
+  function parsePromptAnswerPairs(raw) {
+    if (!raw) return null;
+    let rest = raw.replace(/^User has answered your questions:\s*/i, '');
+    const map = new Map();
+    const re = /"((?:\\.|[^"\\])*)"="((?:\\.|[^"\\])*)"/g;
+    const unesc = (s) => s.replace(/\\(["\\])/g, '$1');
+    let m = re.exec(rest);
+    while (m) {
+      map.set(unesc(m[1]).trim(), unesc(m[2]));
+      m = re.exec(rest);
+    }
+    return map.size > 0 ? map : null;
   }
 
   window.DASH_TERM_CHAT_MD = Object.freeze({

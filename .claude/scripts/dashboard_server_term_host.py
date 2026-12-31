@@ -760,11 +760,12 @@ def term_host_chat_stop(session_id, actor, *, pane_id=None):
     return _host_chat.term_host_chat_stop(session_id, actor, pane_id=pane_id)
 
 
-def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
+def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
+                         answers=None, pane_id=None):
     import dashboard_server_term_host_chat as _host_chat
     return _host_chat.term_host_chat_reply(
         session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
-        choices=choices, text=text, pane_id=pane_id,
+        choices=choices, text=text, answers=answers, pane_id=pane_id,
     )
 
 
