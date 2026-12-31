@@ -102,6 +102,24 @@ ocwt() { # [<change>]
   echo '{}' > "$FXWT.settings"
 }
 
+# Writes the OpenCode of t_opencodebuild ($STUB/oc-cmd): two calls of the model. While the FIFO $STUB/go is there, the
+# first holds on it twice, before its command and after it, until the case has read the live record (for $LIVEHOLD
+# seconds at most, helpers/livehold.sh).
+ocbuildcmd() {
+  cat > "$STUB/oc-cmd" <<'EOF'
+ls -d "$PWD".code/*/conveyor > "$STUB/oc-code" 2> /dev/null
+go=''; [ ! -p "$STUB/go" ] || exec {go}<> "$STUB/go"
+echo '{"type":"step_start","timestamp":1,"sessionID":"s1","part":{"type":"step-start"}}'
+[ -z "$go" ] || read -r -t "$LIVEHOLD" -u "$go" _ || :
+echo '{"type":"tool_use","timestamp":2,"sessionID":"s1","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"echo two >> a.txt"}}}}'
+echo two >> a.txt
+echo '{"type":"step_finish","timestamp":3,"sessionID":"s1","part":{"type":"step-finish","cost":0.02,"tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":1000,"write":50}}}}'
+[ -z "$go" ] || { read -r -t "$LIVEHOLD" -u "$go" _ || :; exec {go}<&-; }
+echo '{"type":"text","timestamp":4,"sessionID":"s1","part":{"type":"text","text":"done"}}'
+echo '{"type":"step_finish","timestamp":5,"sessionID":"s1","part":{"type":"step-finish","cost":0.005,"tokens":{"input":10,"output":3,"reasoning":0,"cache":{"read":1100,"write":0}}}}'
+EOF
+}
+
 # Seed <worktree>.claudelast in the exact shape claudelast() (lib/claudelast.sh) writes for a finished OpenCode build,
 # so downstream warm-fix refusal and lost-session cases skip a redundant first build session.
 ocseedlast() { # [<worktree: $FXWT>] [<id: ses_1>] [<model: opencode:prov/mod-1>]

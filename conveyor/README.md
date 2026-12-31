@@ -973,7 +973,7 @@ why. The variables `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`, `OPENCODE_C
 `OPENCODE_PERMISSION` are removed from the session's environment.
 
 OpenCode's events fill the same live record as Claude's: turns (each `step_finish`, one call of the model), the
-action (the tool that ran last and what it names, or writing, or thinking), the last output, and usage: input, cache
+action (the tool that ran last and what it names, or writing, or thinking, which is also the first action once a step starts), the last output, and usage: input, cache
 writes and reads, output (reasoning counted in it) and cost, the dollars OpenCode reports. OpenCode reports no
 1-hour cache writes (0) and no effort; once a step reports no cost, cost is left out and the Board leaves the step
 unpriced. The Board prices an OpenCode step at the cost OpenCode reported, never at a list price, unless the pack
@@ -1078,7 +1078,8 @@ A build, fix or rebase session, a Codex review, a Codex judge and a Codex test a
 default, and a long session sends a larger prompt with each request.
 
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
-change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),
+change; not the notices Codex gives as error items), the action (the item it started last, a command with its text,
+or thinking from the start of the session until its first message, command or file change),
 the last output, and usage: the running total from the session file Codex keeps under its home while the turn runs,
 then the turn's own usage once it completes, as input, cache reads and output (reasoning counted in it).
 Session, review and judge records split input into fresh input, cache writes and cache reads. If Codex omits the write
@@ -1193,7 +1194,7 @@ date.
 | `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/askmodel.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/sessionread.jq` (`diag.compactions`) | none | not seen: no run has shown the compaction |
-| `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version) | none | not seen: no check run has read them |
+| `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version); `watch()` reads only the type and `subtype`, and shows "thinking" while there is no action | none | not seen: no check run has read them |
 | `type: "user"` with `message.content` items of `type: "tool_result"` (`tool_use_id`, `content`: a string or `text` items) | `jq/sessionread.jq` (`diag`: the size of each result, never its text) | none | not seen: no check run has read them |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
 | `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`), on a resumed session the session's totals so far | `jq/sessionread.jq` (less the totals before a resumed call); `watch()`; `lib/claudelast.sh`: `claudelast()`, `warmping()` and `clbase()` (the session's totals, `mu`); `lib/control.sh`: `askuse()` reads the model ID from the key for a `haiku` call | 2.1.334 | 2026-12-02 |
@@ -1233,7 +1234,8 @@ date.
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `pylib/snapshot/hostcli.py` `climodels()`, `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
-| `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
+| `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()`; `watch()` reads only the type, and shows "thinking" while there is no action | 0.171.0 | 2026-12-02 |
+| `turn.started` | `watch()`, which shows "thinking" while there is no action | none | not run with a live Codex |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` in Conveyor's Codex home or the user's, with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_usage_record` lines in the same session file, with `payload.usage.input_tokens` and `payload.usage.cached_input_tokens` | `jq/reviewread.jq` reads the first request for `cacheFirst` in `codexreview()`, `judgetry()` and `stopuse()` | none | not run with a live Codex |
 | `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
@@ -1266,7 +1268,7 @@ date.
 | `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()`; `lib/cliupdate.sh` (via `req_state()` and `ocmajor()`) | 2.4.1 | 2026-12-02 |
 | `opencode upgrade` | `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `opencode --help` of 2.4.1 lists it |
 | `opencode models`, one `<provider>/<model>` a line | `pylib/snapshot/hostcli.py` `climodels()` | 2.4.1 | 2026-12-02 |
-| `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
+| `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the types, and shows "thinking" for `step_start` while there is no action, and "writing" for `text` | 2.4.1 | 2026-12-02 |
 | `step_finish` with `part.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `part.cost` | `jq/opencoderead.jq`; `lib/session.sh`: `OCREVIEWREAD`, `watch()` | 2.4.1 | 2026-12-02 |
 | `tool_use` with `part.tool` | `jq/opencoderead.jq`; `OCREVIEWREAD`; `watch()` | 2.4.1 | 2026-12-02 |
 | `tool_use` with `part.state.input.command` | `watch()` | 2.4.1 | 2026-12-02: the `shell` tool gave `command` |
