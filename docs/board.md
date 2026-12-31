@@ -572,12 +572,12 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   count (for example, `246k tokens`) with no bar and no percentage. On screens
   960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
   sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
-- Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
-  paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
-  sends them through `/api/terms/<id>/chat/send`. Each picture path is pasted by itself with a trailing space
-  before your text so the CLI attaches it as a picture, and other file paths stay in the text. Between two pastes,
-  Conveyor waits until the pane screen changes, for up to 1 second, before it continues. Uploads in **Terminal** mode
-  still paste paths directly into the prompt.
+- Attach files with the paper clip button (**Attach a file**, or **Attach a photo or file** on phones), drag-and-drop
+  onto the Chat pane, or clipboard image paste. Chat stages attachments as removable pills (with whole previews
+  up to 96 px high for images and videos) and sends them through `/api/terms/<id>/chat/send`. Each picture path is
+  pasted by itself with a trailing space before your text so the CLI attaches it as a picture, and other file paths
+  stay in the text. Between two pastes, Conveyor waits until the pane screen changes, for up to 1 second, before it
+  continues. Uploads in **Terminal** mode still paste paths directly into the prompt.
 - On **Send**, your message appears at once in a dimmer bubble with its files, placed before transcript messages dated
   after its send, and the text box clears right away so you can keep typing. A message that starts with a slash command
   (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears

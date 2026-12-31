@@ -271,8 +271,9 @@
       fileInput.hidden = true;
 
       const cbar = h(document, 'div', 'chat-cbar');
-      const attachBtn = h(document, 'button', 'tbtn chat-attach-btn', '+ Attach');
+      const attachBtn = h(document, 'button', 'tbtn chat-attach-btn');
       attachBtn.type = 'button';
+      attachBtn.append(window.DASH_TERM_CHAT_RUN.kindSvg(document, 'attach', 'chat-attach-icon'));
 
       const cacts = h(document, 'span', 'chat-cacts');
       const stopBtn = h(document, 'button', 'tbtn btn-bad chat-stop-btn', isCoarsePointerNow() ? 'Stop' : 'Stop (Esc)');
@@ -594,7 +595,9 @@
       dom.input.disabled = !writable;
       syncTextareaHeight(entry, dom.input);
 
-      dom.attachBtn.textContent = phone ? '+ Photo / File' : '+ Attach';
+      const attachLabel = phone ? 'Attach a photo or file' : 'Attach a file';
+      dom.attachBtn.setAttribute('aria-label', attachLabel);
+      dom.attachBtn.title = attachLabel;
       dom.attachBtn.disabled = !writable || c.uploading;
 
       dom.stopBtn.textContent = coarse ? 'Stop' : 'Stop (Esc)';

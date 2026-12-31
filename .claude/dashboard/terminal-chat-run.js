@@ -618,6 +618,7 @@
     video: 'M2.5 4h8v8h-8zM10.5 6.5l3-1.5v6l-3-1.5',
     audio: 'M3 6.5h2.5L9 3.5v9L5.5 9.5H3zM11 6a2.5 2.5 0 0 1 0 4',
     file: 'M4 2h6l3 3v9H4zM10 2v3h3',
+    attach: 'M14.3 7.4l-6.1 6.1a4 4 0 0 1-5.7-5.7l6.1-6.1a2.7 2.7 0 0 1 3.8 3.8l-6.1 6.1a1.3 1.3 0 0 1-1.9-1.9l5.7-5.6',
   };
   const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
   const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;

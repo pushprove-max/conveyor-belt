@@ -7,6 +7,16 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+.chat-attach-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .chat-picker-btn {
   white-space: nowrap;
 }
@@ -351,6 +361,7 @@
   .chat-picker-form select {
     font-size: 16px;
   }
+  .chat-attach-btn,
   .chat-picker-btn,
   .chat-picker-pop .tbtn,
   .chat-picker-item-btn,
