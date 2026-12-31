@@ -1772,7 +1772,7 @@ Choose **Inspect diag & logs** for details. If the card has a log, choose
 
 Choose the green **Recommended** button or another action on the card. If the button opens an answer field,
 type your answer and choose **Run**.
-**Handled** means the build machine accepted the action. The card can still block again.
+The pressed button shows the progress (for example **Retrying**), then the result (**✓ Retried**). If the row leaves view or the build machine sends a note or Undo, the shared message shows it. The card can still block again.
 
 For a failed push, choose **Push now** or merge the open landing pull request.
 **Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
@@ -2516,8 +2516,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
   where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
   For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
-  **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. Only that row
-  shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
+  **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. The pressed button shows
+  progress and then the result, and notes appear in the shared message. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
   `conveyor.sh retry <issue>` to build it, or remove it from the `Depends on:` line. When the shut issue is an open

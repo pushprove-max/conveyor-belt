@@ -17,12 +17,12 @@ test('Undo sends the selected ruling once and marks only that row after success 
   assert.deepEqual(labels(), ['Undo', 'Undo']);
   buttons()[1].click();
   assert.ok(buttons()[1].disabled);
-  assert.deepEqual(labels(), ['Undo', 'Undo']);
+  assert.deepEqual(labels(), ['Undo', 'Undoing']);
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   buttons()[1].click();
   await settle();
   assert.deepEqual(w.posts, [{ url: 'control', body: { action: 'undo-auto', args: [second.id], repo: 'sample' } }]);
-  assert.deepEqual(labels(), ['Undo', 'Undone']);
+  assert.deepEqual(labels(), ['Undo', '✓ Undone']);
   assert.ok(buttons()[1].disabled);
   w.reply = { ok: false, status: 400, text: async () => 'Cannot undo this ruling' };
   buttons()[0].click();
@@ -269,4 +269,44 @@ test('Autopilot drawer reads and mutates the viewed non-steered project and neve
     assert.ok(drawer.querySelector('[aria-label="Remove beta-only"]').disabled);
     assert.ok([...drawer.querySelectorAll('input[type="checkbox"]')].every((b) => b.disabled));
   }
+});
+
+// Bug it catches (E4): retrying a failed keyword Remove or failed Undo after a panel refresh invoked a stale
+// origOnClick bound to the detached button, freezing the live Try again button with no progress label.
+test('Autopilot Retry after Remove failure and Undo failure across refresh runs on the live button', async () => {
+  const d = full(), part = d.panels.needs;
+  const ruling = { id: 'r-20261214-090000-s-abc123', source: 'standing', utc: d.updatedAt, answer: 'hold 42' };
+  part.data.autopilot = { on: true, handledToday: 1, standing: [], reserved: ['billing'], recentRulings: [ruling] };
+  const w = live({ open: ['needs'] }, d);
+  $(w, '#btn-autopilot-drawer').click();
+  const drawer = $(w, '#needs-autopilot');
+  const removeBtn = () => drawer.querySelector('[aria-label="Remove billing"]');
+  w.reply = { ok: false, status: 409, text: async () => 'Busy' };
+  removeBtn().click();
+  await settle();
+  assert.equal(removeBtn().textContent, 'Try again');
+  let resolveRemove;
+  w.reply = new Promise((r) => { resolveRemove = r; });
+  const liveRemove = removeBtn();
+  liveRemove.click();
+  assert.equal(liveRemove.textContent, 'Removing');
+  assert.ok(liveRemove.classList.contains('is-run'));
+  resolveRemove({ ok: true, status: 200, text: async () => 'Removed' });
+  await settle();
+
+  const undoBtn = () => [...drawer.querySelectorAll('.drow button')].find((b) => b.dataset.focus?.includes(':undo:'));
+  w.reply = { ok: false, status: 400, text: async () => 'Refused' };
+  undoBtn().click();
+  await settle();
+  assert.equal(undoBtn().textContent, 'Try again');
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  let resolveUndo;
+  w.reply = new Promise((r) => { resolveUndo = r; });
+  const liveUndo = undoBtn();
+  liveUndo.click();
+  assert.equal(liveUndo.textContent, 'Undoing');
+  assert.ok(liveUndo.classList.contains('is-run'));
+  resolveUndo({ ok: true, status: 200, text: async () => 'Undone' });
+  await settle();
+  assert.equal(liveUndo.textContent, '✓ Undone');
 });

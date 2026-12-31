@@ -40,6 +40,9 @@
 .b3v-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 4px 12px; border-radius: 9px; border: 1px solid var(--hair); background: var(--lift); font-size: 12px !important; font-weight: 600 !important; white-space: nowrap; }
 .b3v-btn:hover:not(:disabled) { border-color: var(--acc); background: rgba(147, 171, 255, .18); }
 .b3v-btn:active:not(:disabled) { transform: scale(.97); }
+.b3v .b3v-btn.is-run, .b3v .b3v-btn.is-run:disabled { opacity: 1; cursor: default; background: var(--lift); color: var(--t); border-color: var(--acc); position: relative; overflow: hidden; }
+.b3v .b3v-btn.is-ok, .b3v .b3v-btn.is-ok:disabled { opacity: 1; background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); border-color: var(--ok); }
+.b3v .af-sum { color: var(--m); }
 .b3v-dock { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 6; display: flex; justify-content: center; padding: 0 14px; pointer-events: none; }
 .b3v-dock-in { max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 14px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; pointer-events: auto; background: var(--glass); border: 1px solid rgba(139, 147, 255, .32);
   -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 12px 40px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06); }

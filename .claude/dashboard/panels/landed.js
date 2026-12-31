@@ -14,8 +14,6 @@
 // three chips show accepted findings, declined findings and fix rounds for those cards. The live part holds the
 // day's newest cards; the older ones come from the history (older below).
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once Save a record on GitHub filed an issue from it.
-// What Save a record on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
-const FILING = new Map();
 const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
 const INSPECT = window.DASH_APP.use('belt-inspect', {});  // the Card Inspector (parts/belt-inspect.js)
 // A row that is a landing, as the snapshot's landedCount (the head's Landed today tile) counts them: every row but the
@@ -126,9 +124,10 @@ window.DASH_APP.panel({
     const split = ctx.splitNotBuilt;
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
     // headings, lists, bold, code), and Save a record on GitHub, which files an issue with its title and raw body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
-    // once one is filed, its link. What the build machine answered shows under it (FILING) until a new part has the link.
+    // once one is filed, its link. Progress and the build machine's answer show through ACT_FEEDBACK.
     const record = (c) => {
-      const box = h('div', 'row-record'), text = h('details', 'row-body'), f = FILING.get(keyOf(c));
+      const af = window.ACT_FEEDBACK, fbKey = `landed:${keyOf(c)}:card-issue`;
+      const box = h('div', 'row-record'), text = h('details', 'row-body');
       text.append(h('summary', null, 'Card text'), typeof c.body === 'string' && c.body.trim() ? ctx.md(c.body) : h('p', 'row-body-text', 'no text'));
       box.append(text);
       // A card closed as already fixed landed nothing, nor did a split part shut as done on main (`shut <card> --done`:
@@ -144,17 +143,23 @@ window.DASH_APP.panel({
       }
       if (!fileable(c)) return box;
       const b = h('button', 'btn btn-quiet', 'Save a record on GitHub');
-      b.type = 'button'; b.dataset.act = 'card-issue'; b.disabled = !!(f && f.busy);
+      b.type = 'button'; b.dataset.act = 'card-issue'; b.dataset.focus = fbKey;
       b.setAttribute('aria-label', `Save a record on GitHub from card ${c.card}, with its title and text`);
       b.addEventListener('click', () => {
-        const done = (ok, t, error) => { FILING.set(keyOf(c), { said: error || (ok ? `Filed: ${t}` : `Not filed: ${t}`) }); ctx.redraw(); };
-        FILING.set(keyOf(c), { busy: true, said: 'Asking the build machine…' }); ctx.redraw();
+        const ctrl = af?.start({ key: fbKey, focus: fbKey, btn: b, repo: c.repo, page: 'Landed today', dest: 'live', sub: 'landed', multiRepo: true, running: 'Filing', done: 'Filed' });
         ctx.post('control', { action: 'card-issue', args: [c.card], repo: c.repo })
-          .then((r) => window.DASH_APP.textOrStatus(r).then((t) => done(r.ok, String(t).trim() || `the build machine answered ${r.status}`)),
-            (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError));
+          .then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
+            const said = String(t).trim() || `the build machine answered ${r.status}`;
+            if (r.ok) ctrl?.ok({ doneText: 'Filed', detail: `Filed: ${said}`, keepDisabled: true });
+            else ctrl?.fail({ reason: `Not filed: ${said}` });
+          }),
+          (e) => {
+            const msg = e?.localError || window.DASH_APP.NO_ANSWER;
+            ctrl?.lost({ msg });
+          });
       });
       box.append(b, h('span', 'row-record-help', "Makes a closed issue with this card's text and commit, so you can find it on GitHub later. It does not start new work."));
-      if (f && f.said) box.append(h('span', 'board-from', f.said));
+      af?.apply(b, fbKey);
       return box;
     };
     // Its reviews in order, one row a review (REVIEWS.row: the state chip, a mark a severity
@@ -255,7 +260,7 @@ window.DASH_APP.panel({
     };
     // The collector gives them newest first.
     const fill = (li, c) => {
-      const json = JSON.stringify([c, FILING.get(keyOf(c)) || null]);
+      const json = JSON.stringify(c);
       if (li.json === json && !ctx.whole) return;
       li.json = json;
       const parts = [];

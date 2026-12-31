@@ -90,6 +90,6 @@ test('Switching Needs You filters and opening Autopilot must not misroute contro
   assert.equal(drawer.hidden, false);
   const undo = button(drawer, 'Undo');
   await send(undo, post('undo-auto', ruling.id));
-  assert.equal(undo.textContent, 'Undone');
+  assert.equal(undo.textContent, '✓ Undone');
   assert.ok(undo.disabled);
 });

@@ -17,6 +17,32 @@ test('Landed never says Not filed when the filing timed out', async () => {
   const text = shown(w, 'landed').textContent;
   assert.match(text, /No answer from the Board/);
   assert.doesNotMatch(text, /Not filed/);
+  assert.equal(shown(w, 'landed').querySelector('.row-record .board-from'), null);
+});
+
+// Bug it catches (#4644 slice 2): Landed card-issue showed a legacy "Asking the build machine…" line instead of
+// Filing in the pressed button and Filed + host answer in the shared toast.
+test('Landed Save a record shows Filing in the button, then Filed and host answer in the shared message', async () => {
+  const data = full(), landed = data.panels.landed.data;
+  landed.cards = [{ ...landed.cards[0], issue: 0, url: null, repoUrl: 'https://github.com/example/project',
+    step: 'landed', sha: 'abc', body: 'Work', card: 'fix', name: 'Main is red (abc)' }];
+  const w = live({ query: '?tab=overview&view=landed', open: ['landed'] }, data);
+  let resolvePost;
+  w.reply = new Promise((resolve) => { resolvePost = resolve; });
+  const btn = shown(w, 'landed').querySelector('[data-act="card-issue"]');
+  btn.click();
+  assert.equal(btn.textContent, 'Filing');
+  assert.ok(btn.classList.contains('is-run'));
+  assert.equal(btn.disabled, true);
+  assert.equal(shown(w, 'landed').querySelector('.row-record .board-from'), null);
+  resolvePost(new Response('https://github.com/example/project/issues/88', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  assert.equal(btn.textContent, '✓ Filed');
+  assert.ok(btn.classList.contains('is-ok'));
+  const toast = w.document.querySelector('#toast-stack .toast.ok');
+  assert.ok(toast);
+  assert.match(toast.textContent, /Filed:.*issues\/88/);
 });
 
 test('Landed links the split parent instead of offering to file a duplicate and keeps earlier filings', () => {
@@ -113,4 +139,32 @@ test('Landed today keeps notes and rollout visible and preserves diagnostics, ca
   assert.equal(details.previousElementSibling.querySelector('.landed-rollout-row span').textContent, card.rollout[0].action);
   for (const fold of [details, track, record]) assert.ok(fold.isConnected && fold.open);
   assert.equal(w.document.activeElement, focus);
+});
+
+// Bug it catches (E7): switching views on the same tab hid #panel-landed with [data-ct-off], suppressing the
+// running toast and leaving Show unable to return to Landed Today.
+test('Landed card-issue shows running toast on same-tab view switch and Show returns to Landed Today', async () => {
+  const data = full(), landed = data.panels.landed.data;
+  landed.cards = [{ ...landed.cards[0], issue: 0, url: null, repoUrl: 'https://github.com/example/project',
+    step: 'landed', sha: 'abc', body: 'Work', card: 'fix', name: 'Main is red (abc)' }];
+  const w = live({ query: '?tab=overview&view=landed', open: ['landed'] }, data);
+  let resolvePost;
+  w.reply = new Promise((resolve) => { resolvePost = resolve; });
+  const btn = shown(w, 'landed').querySelector('[data-act="card-issue"]');
+  btn.click();
+  assert.equal(w.document.querySelector('#toast-stack .toast.run'), null);
+  w.CT_OVERLAYS.go('live', 'active');
+  await settle();
+  assert.ok(w.document.getElementById('panel-landed').hasAttribute('data-ct-off'));
+  const toast = w.document.querySelector('#toast-stack .toast.run');
+  assert.ok(toast, 'running toast shown when Landed is hidden under data-ct-off');
+  const showBtn = [...toast.querySelectorAll('button')].find((b) => b.textContent === 'Show');
+  assert.ok(showBtn);
+  showBtn.click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'landed');
+  assert.equal(w.document.getElementById('panel-landed').hasAttribute('data-ct-off'), false);
+  resolvePost(new Response('https://github.com/example/project/issues/88', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
 });

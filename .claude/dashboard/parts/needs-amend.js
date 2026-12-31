@@ -36,28 +36,35 @@
   const amendDone = (t, fresh) => `Done-when changed. ${fresh ? 'Retry or Retry fresh builds' : 'Retry builds'} ${t} against the new items.`;
   // The box for the blocked split part c, named t on the page; fresh: its row has Retry fresh (panels/needs.js hasFresh).
   function amendBox(c, t, ctx, fresh) {
-    const h = ctx.h, box = h('div', 'answer part-amend'), note = h('p', 'answer-note');
+    const h = ctx.h, af = () => window.ACT_FEEDBACK;
+    const box = h('div', 'answer part-amend'), note = h('p', 'answer-note');
     note.setAttribute('aria-live', 'polite');
+    note.hidden = true;
     const items = h('textarea', 'field');
     items.rows = 3; items.maxLength = MAX; items.placeholder = '- <new Done-when item>';
     items.setAttribute('aria-label', `New Done-when items of ${t}, one a line`);
+    const fbKey = `needs:amend:${c.repo}:${c.card}`;
     const b = h('button', 'btn', 'Change Done-when');
     b.type = 'button';
     b.dataset.act = 'part-amend';
+    b.dataset.focus = fbKey;
     b.addEventListener('click', () => {
       const why = typeof c.repo === 'string' && c.repo ? whyNot(items.value) : `the Board does not know which repository ${t} is in`;
-      if (why) { note.textContent = `Not sent: ${why}.`; return; }
-      b.disabled = true;
-      note.textContent = 'Sending…';
+      if (why) { note.textContent = `Not sent: ${why}.`; note.hidden = false; return; }
+      note.textContent = ''; note.hidden = true;
+      const ctrl = af()?.start({ key: fbKey, focus: fbKey, btn: b, repo: c.repo, page: 'Needs you', running: 'Saving', done: 'Saved',
+        onShow: () => window.CT_OVERLAYS?.showDock?.(true, 'all') });
       window.DASH_APP.controlSaid(ctx, { action: 'part', args: [c.card, 'amend', items.value], repo: c.repo })
         .then((r) => {
-          b.disabled = false;
-          // The host's refusal is drawn as a finding's text (app-text.js fill()): a part of it in backticks is a code span.
-          note.textContent = r.ok ? amendDone(t, fresh) : '';
-          if (!r.ok) window.DASH_APP.text.fill(note, r.localError || `Not done: ${r.said}`, null, new Set(), 'declined');
+          if (r.ok) {
+            ctrl?.ok({ doneText: 'Saved', detail: amendDone(t, fresh) });
+          } else {
+            ctrl?.fail({ reason: r.localError || `Not done: ${r.said}`, taken: r.taken, takenTitle: 'Saved with warning' });
+          }
         });
     });
     box.append(items, b, note);
+    af()?.apply(b, fbKey);
     return box;
   }
   window.DASH_APP.part('needs-amend', () => ({ amendBox, amendable, whyNot, amendDone }));

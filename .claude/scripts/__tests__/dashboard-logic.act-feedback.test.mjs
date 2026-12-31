@@ -62,3 +62,16 @@ test('parseFailedKey ignores card numbers already filed and picks the unfiled fa
   assert.equal(R.parseFailedKey(['3', '4'], 'card 1 was ok; card 4 failed'), '4');
   assert.equal(R.parseFailedKey(['3', '4'], 'card 1 failed'), null);
 });
+
+// Bug it catches: single actions fell back to generic Working/Done instead of action-specific labels.
+test('verbs maps actions and retry flags to action-specific running and done labels', () => {
+  const V = win.ACT_FEEDBACK.verbs;
+  assert.deepEqual(Array.from(V('retry', ['12'])), ['Retrying', 'Retried']);
+  assert.deepEqual(Array.from(V('retry', ['12', '--fresh'])), ['Starting over', 'Started']);
+  assert.deepEqual(Array.from(V('retry', ['12', '--land'])), ['Landing', 'Queued to land']);
+  assert.deepEqual(Array.from(V('whole-dismiss', ['12'])), ['Dismissing', 'Dismissed']);
+  assert.deepEqual(Array.from(V('card-issue', ['c1'])), ['Filing', 'Filed']);
+  assert.deepEqual(Array.from(V('stop-card', ['c1'])), ['Stopping', 'Stopped']);
+  assert.deepEqual(Array.from(V('undo-auto', ['r1'])), ['Undoing', 'Undone']);
+  assert.deepEqual(Array.from(V('unknown-act')), ['Working', 'Done']);
+});

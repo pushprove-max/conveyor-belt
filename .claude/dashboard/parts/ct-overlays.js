@@ -236,8 +236,9 @@
     }
     if (!el.isConnected) stack.append(el);
     if (el._afTimer) { window.clearTimeout(el._afTimer); el._afTimer = null; }
-    if (typeof opts.duration === 'number' && opts.duration > 0) {
-      el._afTimer = window.setTimeout(() => { el._afTimer = null; if (el.isConnected) el.remove(); }, opts.duration);
+    const dur = typeof opts.duration === 'number' ? opts.duration : (opts.action?.label === 'Undo' ? UNDO_MS : 0);
+    if (dur > 0) {
+      el._afTimer = window.setTimeout(() => { el._afTimer = null; if (el.isConnected) el.remove(); }, dur);
     }
     return el;
   }
@@ -419,6 +420,8 @@
   }
   window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, actionToast,
     go: (dest, sub) => env?.go?.(dest, sub),
+    showDock: (on, filter) => env?.showDock?.(on, filter),
+    projectOnly: () => env?.app?.projectOnly?.() || '',
     currentRepo: () => env?.app?.projectOnly?.() || env?.app?.param?.('repo') || env?.app?.partData?.('tests')?.repo || '',
     setProject: (repo) => env?.app?.setProject?.(repo),
     refreshTests: (repo) => env?.app?.askTests?.(repo),

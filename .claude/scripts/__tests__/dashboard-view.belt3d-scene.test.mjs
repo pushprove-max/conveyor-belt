@@ -250,6 +250,31 @@ test('belt3d: a failed push without a fix card cannot send Retry', async () => {
   } finally { w.close(); }
 });
 
+// Bug it catches (#4644 slice 2): 3D View card actions showed "Sending…" in an answer-note instead of
+// action-specific progress in the pressed button and result/host fact via ACT_FEEDBACK.
+test('belt3d: Retry shows Retrying after confirmation, then Retried and host fact in the shared message', async () => {
+  const { w } = await openPanel({ list: ['needs', 'belt3d'] });
+  try {
+    w.b3pick('sample:c2-13');
+    const retry = [...w.document.querySelectorAll('.b3-actions button')].find((b) => b.textContent === 'Retry');
+    assert.ok(retry);
+    assert.equal(w.document.querySelector('.b3-actions .answer-note'), null);
+    let resolvePost;
+    w.reply = new Promise((resolve) => { resolvePost = resolve; });
+    retry.click();
+    assert.match(retry.textContent, /^Click again to retry/);
+    retry.click();
+    assert.equal(retry.textContent, 'Retrying');
+    assert.ok(retry.classList.contains('is-run'));
+    resolvePost(new Response('retried #13', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+    await settle();
+    await settle();
+    assert.equal(retry.textContent, '✓ Retried');
+    assert.ok(retry.classList.contains('is-ok'));
+    assert.match(w.document.querySelector('#toast-stack .toast.ok').textContent, /retried #13/);
+  } finally { w.close(); }
+});
+
 test('belt3d: Test counts the stuck lane and inspector navigation follows the filter and focuses the crate', async () => {
   const { w, stage } = await openPanel();
   try {

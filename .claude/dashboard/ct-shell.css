@@ -485,15 +485,17 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
 .af-card.is-bad { background: var(--bad-bg); border-left-color: var(--bad); }
 .af-card.is-done label span, .af-card.is-wait label span { color: var(--muted); }
 .af-state { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.af-check { color: var(--ok); font-weight: 700; }
 .af-why { font-size: var(--fs-sm); color: var(--bad); }
 .af-sum { font-size: var(--fs-sm); color: var(--muted); }
 .af-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
 .btn.af-go { min-width: 260px; justify-content: center; position: relative; overflow: hidden; }
 .btn.af-one { min-width: 124px; justify-content: center; }
-.btn.is-run, .btn.is-run:disabled { opacity: 1; cursor: default; background: var(--surface-2); color: var(--text); border-color: var(--accent); position: relative; overflow: hidden; }
-.btn.is-run > * { position: relative; }
-.btn.is-run > .af-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .28; }
-.btn.is-ok, .btn.is-ok:disabled { opacity: 1; background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+:is(.btn, .chip).is-run, :is(.btn, .chip).is-run:disabled { opacity: 1; cursor: default; background: var(--surface-2); color: var(--text); border-color: var(--accent); position: relative; overflow: hidden; }
+.chip.is-run, .chip.is-ok { border: 1px solid var(--accent); }
+:is(.btn, .chip).is-run > * { position: relative; }
+:is(.btn, .chip).is-run > .af-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .28; }
+:is(.btn, .chip).is-ok, :is(.btn, .chip).is-ok:disabled { opacity: 1; background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
 .af-ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); flex: none; animation: afs .8s linear infinite; }
 .af-ctl-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); line-height: 1; flex: none; }
 .af-ctl-state.is-ok { color: var(--ok); font-weight: 700; }

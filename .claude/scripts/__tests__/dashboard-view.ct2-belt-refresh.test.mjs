@@ -32,13 +32,70 @@ test('Live Floor put the pause panel and help above the tiles and exposed Start 
   row.querySelector('[data-act="inspect"]').click();
   $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
   assert.ok($(w, '#card-inspect [data-act="skip-tests-land"]'));
+  assert.equal($(w, '#card-inspect .card-acts .answer-note'), null);
   const start = $(w, '#card-inspect [data-act="start-over"]');
+  let resolveStart;
+  w.reply = new Promise((resolve) => { resolveStart = resolve; });
   start.click();
   assert.ok(!w.posts.some((p) => p.url === 'control'));
   start.click();
+  assert.equal(start.textContent, 'Starting over');
+  assert.ok(start.classList.contains('is-run'));
+  resolveStart(new Response('started fresh', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
   await settle();
+  await settle();
+  assert.equal(start.textContent, '✓ Started');
+  assert.ok(start.classList.contains('is-ok'));
+  assert.match(w.document.querySelector('#toast-stack .toast.ok').textContent, /started fresh/);
+  w.reply = undefined;
   assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body),
     [{ action: 'start-over', args: [c.card], repo: c.repo }]);
+});
+
+// Bug it catches (E10): list row and Card Inspector shared data-focus for stop-card, so resolving from the Inspector
+// updated the background list button and left the Inspector button stuck on Stopping.
+test('Card Inspector Stop, keep work keeps its own data-focus from the Belt list row', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut'];
+  deliver(w, d);
+  const belt = shown(w, 'belt'), row = belt.querySelector(`li[data-key*="${c.card}"]`);
+  const listStop = row.querySelector('[data-act="stop-card"]');
+  row.querySelector('[data-act="inspect"]').click();
+  $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+  const inspStop = $(w, '#card-inspect [data-act="stop-card"]');
+  assert.notEqual(inspStop.dataset.focus, listStop.dataset.focus);
+
+  let resolveFail;
+  w.reply = new Promise((resolve) => { resolveFail = resolve; });
+  inspStop.click();
+  inspStop.click();
+  assert.equal(inspStop.textContent, 'Stopping');
+  assert.ok(inspStop.classList.contains('is-run'));
+  assert.equal(listStop.textContent, 'Stop & keep');
+  assert.ok(!listStop.classList.contains('is-run'));
+  resolveFail(new Response('busy', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  assert.equal(inspStop.textContent, 'Try again');
+  assert.ok(!inspStop.classList.contains('is-run'));
+  assert.match(inspStop.parentElement.querySelector(`.af-why[data-for-focus="${inspStop.dataset.focus}"]`).textContent, /Not done: busy/);
+  assert.equal(listStop.textContent, 'Stop & keep');
+  assert.equal(listStop.parentElement.querySelector('.af-why'), null);
+
+  let resolveOk;
+  w.reply = new Promise((resolve) => { resolveOk = resolve; });
+  inspStop.click();
+  inspStop.click();
+  assert.equal(inspStop.textContent, 'Stopping');
+  resolveOk(new Response('stopped and kept', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  assert.equal(inspStop.textContent, '✓ Stopped');
+  assert.ok(inspStop.classList.contains('is-ok'));
+  assert.equal(listStop.textContent, 'Stop & keep');
+  assert.ok(!listStop.classList.contains('is-ok'));
+  assert.match(w.document.querySelector('#toast-stack .toast.ok').textContent, /stopped and kept/);
+  w.reply = undefined;
 });
 
 test('List activity shows the session pulse and opens the same card, even after the worker changed tasks', () => {
