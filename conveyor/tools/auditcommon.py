@@ -80,8 +80,7 @@ def is_non_prod_path(path):
     return bool(TEST_NAME.search(path.rsplit('/', 1)[-1]))
 
 
-def skip_reason_path(path, mode, extra_exts=()):
-    """Return skip bucket name for a tracked regular path, or None to read its blob."""
+def _common_skip_path(path):
     parts = path.split('/')
     low_parts = [p.lower() for p in parts]
     low_base = parts[-1].lower()
@@ -89,12 +88,24 @@ def skip_reason_path(path, mode, extra_exts=()):
         return 'vendored'
     if low_base.endswith(GENERATED_SUFFIXES) or '.generated.' in low_base:
         return 'generated'
-    ext = os.path.splitext(low_base)[1]
-    if ext in BINARY_EXTS:
+    if os.path.splitext(low_base)[1] in BINARY_EXTS:
         return 'binary'
+    return None
+
+
+def skip_reason_path(path, mode, extra_exts=(), extra_names=()):
+    """Return skip bucket name for a tracked regular path, or None to read its blob."""
+    if reason := _common_skip_path(path):
+        return reason
+    parts = path.split('/')
+    low_parts = [p.lower() for p in parts]
+    low_base = parts[-1].lower()
+    ext = os.path.splitext(low_base)[1]
     if any(p in FIXTURE_DIRS for p in low_parts[:-1]) or FIXTURE_NAME.search(low_base):
         return 'fixtures'
-    if ext not in LANG_BY_EXT and ext not in extra_exts and not (ext == '' and mode == '100755'):
+    names = {n.lower() for n in extra_names} if extra_names else ()
+    if (ext not in LANG_BY_EXT and ext not in extra_exts and low_base not in names
+            and not (ext == '' and mode == '100755')):
         return 'nonSource'
     return None
 
@@ -109,12 +120,15 @@ def is_binary_bytes(raw):
     return ctrl * 10 > len(sample) * 3
 
 
-def detect_lang(path, text, extra_exts=()):
-    ext = os.path.splitext(path.lower())[1]
+def detect_lang(path, text, extra_exts=(), extra_names=()):
+    base = os.path.basename(path).lower()
+    ext = os.path.splitext(base)[1]
     if ext in LANG_BY_EXT:
         return LANG_BY_EXT[ext]
     if ext in extra_exts:
         return ext[1:]
+    if extra_names and base in {n.lower() for n in extra_names}:
+        return base.lstrip('.') or base
     first = text.split('\n', 1)[0]
     if not first.startswith('#!'):
         return None
@@ -193,8 +207,8 @@ def batch_read_blobs(root, oids):
     return blobs
 
 
-def load_files(root, sha, area, extra_exts=()):
-    """Load pinned sources plus any extra_exts (e.g. {".json", ".yaml"}) and return (files, skipped)."""
+def load_files(root, sha, area, extra_exts=(), extra_names=()):
+    """Load pinned sources plus any extra_exts/extra_names and return (files, skipped)."""
     skipped = {k: 0 for k in ('symlinks', 'nonRegular', 'vendored', 'generated', 'binary',
                               'tooLarge', 'nonSource', 'fixtures', 'parseErrors')}
     pending = []
@@ -203,7 +217,7 @@ def load_files(root, sha, area, extra_exts=()):
             skipped['symlinks'] += 1
         elif mode not in ('100644', '100755') or typ != 'blob':
             skipped['nonRegular'] += 1
-        elif reason := skip_reason_path(path, mode, extra_exts):
+        elif reason := skip_reason_path(path, mode, extra_exts, extra_names):
             skipped[reason] += 1
         elif size > MAX_BLOB_BYTES:
             skipped['tooLarge'] += 1
@@ -211,10 +225,59 @@ def load_files(root, sha, area, extra_exts=()):
             pending.append((path, oid))
     pending.sort(key=lambda item: item[0].encode('utf-8', 'surrogateescape'))
     blobs = batch_read_blobs(root, list(dict.fromkeys(oid for _, oid in pending)))
-    return _decode_blobs(pending, blobs, skipped, extra_exts), skipped
+    return _decode_blobs(pending, blobs, skipped, extra_exts, extra_names), skipped
 
 
-def _decode_blobs(pending, blobs, skipped, extra_exts=()):
+def load_corpus(root, sha, extra_exts=(), extra_names=()):
+    """Load all tracked text blobs (prod, tests, configs, docs, workflows, fixtures) and symlink targets across repo."""
+    skipped = {k: 0 for k in ('symlinks', 'nonRegular', 'vendored', 'generated', 'binary',
+                              'tooLarge', 'nonSource', 'fixtures', 'parseErrors')}
+    pending = []
+    for mode, typ, oid, size, path in list_tree(root, sha, None):
+        if mode == '120000' and typ == 'blob':
+            if size > MAX_BLOB_BYTES:
+                skipped['tooLarge'] += 1
+            else:
+                pending.append((path, oid, mode))
+        elif mode not in ('100644', '100755') or typ != 'blob':
+            skipped['nonRegular'] += 1
+        elif reason := _common_skip_path(path):
+            skipped[reason] += 1
+        elif size > MAX_BLOB_BYTES:
+            skipped['tooLarge'] += 1
+        else:
+            pending.append((path, oid, mode))
+    pending.sort(key=lambda item: item[0].encode('utf-8', 'surrogateescape'))
+    blobs = batch_read_blobs(root, list(dict.fromkeys(oid for _, oid, _ in pending)))
+    scanned = []
+    for path, oid, mode in pending:
+        raw = blobs.get(oid)
+        if raw is None:
+            skipped['tooLarge'] += 1
+            continue
+        if is_binary_bytes(raw):
+            skipped['binary'] += 1
+            continue
+        text = raw.decode('utf-8', 'replace')
+        lines = tuple(text.splitlines())
+        if mode == '120000':
+            scanned.append(ScannedFile(path, 'symlink', text, lines, False))
+            continue
+        if is_generated_text(lines):
+            skipped['generated'] += 1
+            continue
+        detected = detect_lang(path, text, extra_exts, extra_names)
+        lang = detected or os.path.splitext(path.lower())[1].lstrip('.') or 'text'
+        is_prod = (
+            detected is not None
+            and not is_non_prod_path(path)
+            and skip_reason_path(path, mode, extra_exts, extra_names) is None
+        )
+        scanned.append(ScannedFile(path, lang, text, lines, is_prod))
+    return scanned, skipped
+
+
+def _decode_blobs(pending, blobs, skipped, extra_exts=(), extra_names=()):
     scanned = []
     for path, oid in pending:
         raw = blobs.get(oid)
@@ -225,7 +288,7 @@ def _decode_blobs(pending, blobs, skipped, extra_exts=()):
             skipped['binary'] += 1
             continue
         text = raw.decode('utf-8', 'replace')
-        lang = detect_lang(path, text, extra_exts)
+        lang = detect_lang(path, text, extra_exts, extra_names)
         if lang is None:
             skipped['nonSource'] += 1
             continue
@@ -371,6 +434,7 @@ class AuditSpec:
     parse_skip: Callable[[str], dict] | None = None
     text_fields: tuple = (('SUMMARY', 'summary'),)
     extra_exts: frozenset = frozenset()
+    extra_names: frozenset = frozenset()
 
     @property
     def labels(self):
@@ -705,7 +769,7 @@ def _load_pinned_blobs(root, sha, paths):
     return entries, batch_read_blobs(root, list(dict.fromkeys(oids)))
 
 
-def _verify_quote(side_name, loc, entries, blobs, extra_exts=()):
+def _verify_quote(side_name, loc, entries, blobs, extra_exts=(), extra_names=()):
     path, start, end, quote = loc['path'], loc['startLine'], loc['endLine'], loc['quote']
     entry = entries.get(path)
     if entry is None:
@@ -726,5 +790,5 @@ def _verify_quote(side_name, loc, entries, blobs, extra_exts=()):
         return f'{side_name} quote at {path}:{start}-{end} is blank', False
     if quote.encode('utf-8') != expected:
         return f'{side_name} quote does not match pinned-SHA blob {path}:{start}-{end} byte-for-byte', False
-    is_prod = (not is_non_prod_path(path)) and (skip_reason_path(path, mode, extra_exts) is None)
+    is_prod = (not is_non_prod_path(path)) and (skip_reason_path(path, mode, extra_exts, extra_names) is None)
     return None, is_prod

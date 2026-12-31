@@ -497,9 +497,16 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   # landed or verified finding (ca_held()), is not filed (spfileheld()).
   spfileheld "$act" "$(jq -c .todo <<<"$plan")" || { rc=$?; exec {lock}>&-; return "$rc"; }
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
-  if [ "$act" = guard-audit ] && jq -e 'any(.todo[]; .forceHeld)' <<<"$plan" >/dev/null; then
+  if [ -n "$priority" ] && { [ "${CA_FORCE_HELD:-false}" = true ] || jq -e --slurpfile rec <(printf '%s' "$rec") '
+      ([.todo[].pairId | strings] | unique) as $pids
+      | any(.todo[]; .forceHeld == true)
+        or any($rec[0].findings | arrays // [] | .[]; (.pairId | IN($pids[])) and .forceHeld == true)' <<<"$plan" >/dev/null; }; then
     if [ -n "$queued" ]; then
-      echo "conveyor: a selected guard change needs owner review. File it with --held instead of --queue" >&2
+      if [ "$act" = guard-audit ]; then
+        echo "conveyor: a selected guard change needs owner review. File it with --held instead of --queue" >&2
+      else
+        echo "conveyor: a selected $CA_LABEL finding needs owner review. File it with --held instead of --queue" >&2
+      fi
       exec {lock}>&-
       return 2
     fi

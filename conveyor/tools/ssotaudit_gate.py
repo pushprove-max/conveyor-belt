@@ -118,7 +118,7 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind
     for label in spec.labels:
         key = label.lower()
         if key in f:
-            err, prod = _verify_quote(key, f[key], entries, blobs, spec.extra_exts)
+            err, prod = _verify_quote(key, f[key], entries, blobs, spec.extra_exts, spec.extra_names)
             if err:
                 return f'FINDING {pid}: {err}'
             production |= prod

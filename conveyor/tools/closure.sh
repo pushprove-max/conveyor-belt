@@ -194,11 +194,15 @@ VAR = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
 DECL = re.compile(r"^\s*(?:export |readonly |local )?([A-Za-z_]\w*)=([\x27\"]?)([\w./ -]*)\2\s+#\s*closure: load\s*$", re.M)
 
 def loads(path, raw, text):
-    decls = {n: v for n, _, v in DECL.findall(raw)} if "closure:" in raw else {}
+    decls = {}
+    if "closure:" in raw:
+        for n, _, v in DECL.findall(raw):
+            decls.setdefault(n, []).append(v)
     out, used = set(), set()
-    for n, v in sorted(decls.items()):
-        if len(v.split()) != 1:
-            sys.exit("closure: %s: the declaration of %s must hold one name, as the load reads it as one path" % (path, n))
+    for n, vals in sorted(decls.items()):
+        for v in vals:
+            if len(v.split()) != 1:
+                sys.exit("closure: %s: the declaration of %s must hold one name, as the load reads it as one path" % (path, n))
     for m in LOAD.finditer(text) if "@@D:" in text else ():
         load = os.path.normpath(m.group(1) + m.group(2))
         names = set(VAR.findall(m.group(2)))
@@ -207,11 +211,12 @@ def loads(path, raw, text):
         if len(names) != 1 or not names <= set(decls):
             sys.exit("closure: %s: the computed load %s has no table and no declaration" % (path, load))
         used |= names
-        w = decls[min(names)]
-        t = norm(VAR.sub(lambda _: w, load))
-        if t not in files:
-            sys.exit("closure: %s: the declaration of %s names %s, but %s is missing or untracked" % (path, min(names), w, t))
-        out.add(t)
+        name = min(names)
+        for w in decls[name]:
+            t = norm(VAR.sub(lambda _: w, load))
+            if t not in files:
+                sys.exit("closure: %s: the declaration of %s names %s, but %s is missing or untracked" % (path, name, w, t))
+            out.add(t)
     for n in sorted(set(decls) - used):
         sys.exit("closure: %s: no computed load reads the declaration of %s" % (path, n))
     return out
