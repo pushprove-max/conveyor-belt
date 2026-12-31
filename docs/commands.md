@@ -806,7 +806,7 @@ Tests:
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
-  `fallback-audit`, `guard-audit` or `deadcode-audit` before `stop`.
+  `fallback-audit`, `guard-audit`, `deadcode-audit` or `contract-audit` before `stop`.
 - `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
@@ -841,6 +841,17 @@ Tests:
 - `deadcode-audit verify [<pair id>]` checks landed deletions on the default branch. A deleted symbol or module
   with no test still naming it, or a symbol with a new live reference, gives `Verified`. A deleted symbol or module
   that a test still names, or one that moved, gives `Could not verify`. One that is still unreferenced gives `Still present`.
+- `testaction contract-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Contract Drift** at a pinned commit.
+  It scans the full repository so cross-area producer and consumer pairs stay matched, and uses `--area` to filter candidates only.
+  It finds route, JSON payload, CLI flag and environment-name mismatches. Each proposed fix card requires a focused cross-boundary test in its `## Done when` section.
+  Use `testaction contract-audit stop <id>` to stop the audit.
+- `contract-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Breaks call** (P1) and
+  **Missing requirement** (P1) before **Incompatible response** (P2).
+- `contract-audit dismiss <pair id> --why <reason>` dismisses a finding. `contract-audit restore <pair id>` opens it again.
+- `contract-audit verify [<pair id>]` checks landed fixes on the default branch by replaying the stored witness.
+  When both sides resolve and align, it gives `Verified`. When the mismatch remains, it gives `Still present`.
+  When either side is missing, unreadable or ambiguous, it gives `Could not verify`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read

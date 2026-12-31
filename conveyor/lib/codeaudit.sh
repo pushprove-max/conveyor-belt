@@ -56,6 +56,47 @@ END CARD"
 ca_spec() { # <action>
   case ${1:-} in
     guard-audit) ca_guardspec ;;
+    contract-audit)
+      CA_SUB=contracts
+      CA_STORE=$CA_SUB/findings.json
+      CA_LOCK=$CA_SUB/findings.lock
+      CA_PAIRRX='^(route-drift|payload-key-drift|cli-flag-drift|env-name-drift):[0-9a-f]{16}$'
+      CA_TOOL=contractaudit.py # closure: load
+      CA_LABEL='Contract Drift'
+      CA_TOPIC='Contract drift'
+      CA_PRIORITY='{"Breaks call": 1, "Missing requirement": 1, "Incompatible response": 2}'
+      CA_SIDES='["producer","consumer"]' CA_SIDE_LABELS='{}' CA_FORCE_HELD=false
+      CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
+      CA_PROMPT="Judge cross-boundary contract and API drift at the pinned commit. Read only. Never edit files, file issues or change state.
+Ignore handled pairIds. For intentional adapters, dynamic dispatches or false positives, give one line:
+SKIP: <pairId> | <one-line reason>
+
+For each real mismatch give both evidence spans with exact pinned lines at the listed producer and consumer locations and their symbols.
+Use separate, non-overlapping spans. Name no person, email address, link, handle or home path.
+In each proposed fix card's ## Done when section, require a focused cross-boundary test covering both sides of the contract.
+
+FINDING: <pairId>
+KIND: <HTTP/WS route | JSON payload | CLI flag | Env/config>
+CONDITION: <Breaks call | Missing requirement | Incompatible response>
+FIX: <ALIGN-CONSUMER | ALIGN-PRODUCER | REMOVE-STALE>
+SUMMARY: <one line, up to 300 characters>
+MISMATCH: <one line, up to 300 characters>
+IMPACT: <one line, up to 300 characters>
+PRODUCER: <path>:<startLine>-<endLine> | <symbol>
+PRODUCER QUOTE:
+<exact lines>
+END QUOTE
+CONSUMER: <path>:<startLine>-<endLine> | <symbol>
+CONSUMER QUOTE:
+<exact lines>
+END QUOTE
+END FINDING
+
+CARD: <one-line title>
+FOR: <pairId>
+<issue body with ## Cause, ## Design and ## Done when with at least one bullet including a focused cross-boundary test>
+END CARD"
+      ;;
     deadcode-audit)
       CA_SUB=deadcode
       CA_STORE=$CA_SUB/findings.json

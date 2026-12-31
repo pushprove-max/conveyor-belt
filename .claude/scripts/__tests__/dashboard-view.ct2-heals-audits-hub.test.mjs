@@ -124,35 +124,35 @@ test('Code Audits hub: legacy deep links open the matching scanner and / focuses
 // 'Impact:') and omitted f.checked / f.mismatch / f.effect callouts; dynamic scanners failed to mount from the registry.
 test('Code Audits hub: dynamically registered scanner renders default Impact, Checked, Mismatch, and Effect callouts', async () => {
   const customCfg = {
-    key: 'contracts', prefix: 'contract', title: 'Contract Drift', name: 'contract', subject: 'contract drift',
-    lede: 'Compare API producers and consumers.', first: 'Run a contract scan.', judge: 'Model checks contracts.',
-    finding: 'drift', left: 'Producer', right: 'Consumer', leftKey: 'site', rightKey: 'caller',
-    callouts: true, pairId: /^contract-drift:[0-9a-f]{16}$/,
+    key: 'webhooks', prefix: 'webhook', title: 'Webhook Drift', name: 'webhook', subject: 'webhook drift',
+    lede: 'Compare webhook producers and consumers.', first: 'Run a webhook scan.', judge: 'Model checks webhooks.',
+    finding: 'drift', left: 'Sender', right: 'Receiver', leftKey: 'site', rightKey: 'caller',
+    callouts: true, pairId: /^webhook-drift:[0-9a-f]{16}$/,
     conditions: [{ label: 'Mismatch', chip: 'mismatch', tone: 'bad', priority: 'P1' }],
   };
   const d = makeSnap({
-    contracts: {
+    webhooks: {
       run: { id: RUN, state: 'done' },
       open: [{
-        pairId: 'contract-drift:aaaaaaaaaaaaaaaa', condition: 'Mismatch', cardN: 1, scanId: RUN,
+        pairId: 'webhook-drift:aaaaaaaaaaaaaaaa', condition: 'Mismatch', cardN: 1, scanId: RUN,
         kind: 'API', summary: 'Response field mismatch',
         impact: 'Client crashes', checked: 'Verified producer schema', mismatch: 'status vs state', effect: 'Silent 500',
         site: { path: 'api.py', startLine: 1, endLine: 1, quote: 'return {"state": "ok"}' },
-        card: { title: 'Align contract', body: 'Match status field.' },
+        card: { title: 'Align webhook', body: 'Match status field.' },
       }],
       dismissed: [], filed: [],
     },
   });
   const extra = `
-    window.DASH_APP.part('heals-contracts', (deps) => window.DASH_APP.use('heals-codeaudit', { cfg: ${JSON.stringify({ ...customCfg, pairId: undefined })}, deps }));
-    window.DASH_APP.codeAudits.push({ key: 'contracts', label: 'Contract Drift', part: 'heals-contracts' });
+    window.DASH_APP.part('heals-webhooks', (deps) => window.DASH_APP.use('heals-codeaudit', { cfg: ${JSON.stringify({ ...customCfg, pairId: undefined })}, deps }));
+    window.DASH_APP.codeAudits.push({ key: 'webhooks', label: 'Webhook Drift', part: 'heals-webhooks' });
   `;
-  const w = live({ query: '?tab=selfheals&view=audits&audit=contracts&project=sample', extra }, d);
+  const w = live({ query: '?tab=selfheals&view=audits&audit=webhooks&project=sample', extra }, d);
   // Also re-sync via pill click since extra runs after boot()'s initial start() for tests that push at runtime.
-  $(w, '.sh-audits-hub [data-audit="contracts"]').click();
+  $(w, '.sh-audits-hub [data-audit="webhooks"]').click();
   await settle();
-  assert.equal($(w, '.sh-pane-contracts').hidden, false);
-  const text = $(w, '.sh-pane-contracts .sh-ssot-detail').textContent;
+  assert.equal($(w, '.sh-pane-webhooks').hidden, false);
+  const text = $(w, '.sh-pane-webhooks .sh-ssot-detail').textContent;
   assert.match(text, /Impact: Client crashes/);
   assert.doesNotMatch(text, /Broken functionality:/);
   assert.match(text, /Checked: Verified producer schema/);

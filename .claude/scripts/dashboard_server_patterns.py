@@ -64,6 +64,7 @@ CODE_AUDITS = {
     'fallback': ('fallback-audit', re.compile(r'(swallowed-error|default-fallback|error-coerced|silent-degrade):[0-9a-f]{16}')),
     'guard': ('guard-audit', re.compile(r'(guard-blocks-feature|guard-contradiction|guard-false-positive|guard-breaks-recovery):[0-9a-f]{16}')),
     'deadcode': ('deadcode-audit', re.compile(r'(test-only-symbol|unreferenced-symbol|orphan-module):[0-9a-f]{16}')),
+    'contract': ('contract-audit', re.compile(r'(route-drift|payload-key-drift|cli-flag-drift|env-name-drift):[0-9a-f]{16}')),
 }
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it

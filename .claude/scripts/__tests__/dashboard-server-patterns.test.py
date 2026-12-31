@@ -419,6 +419,30 @@ printf '%s\0' "$@" > "$OUT/argv"
                 fresh_control()
                 self.assertEqual((self.ctl(bad), calls()), (400, ''), f'deadcode_refused: {bad} -> {self.out!r}')
 
+    def test_contract_audit_actions(self):
+        # Bug it catches: contract-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        pid = 'route-drift:' + 'a' * 16
+        cases = (
+            (act('contract-audit'), ['testaction', 'contract-audit']),
+            (act('contract-audit', '--area', 'src'), ['testaction', 'contract-audit', '--area', 'src']),
+            (act('contract-audit-stop', ID), ['testaction', 'contract-audit', 'stop', ID]),
+            (act('contract-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['contract-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('contract-file', ID, '--cards', '2', '--prio', 'P2', '--queue'), ['contract-audit', 'file', ID, '--cards', '2', '--prio', 'P2', '--queue']),
+            (act('contract-dismiss', pid, '--why', WHY), ['contract-audit', 'dismiss', pid, '--why', WHY]),
+            (act('contract-restore', pid), ['contract-audit', 'restore', pid]),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'contract_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('contract-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('contract-restore', 'env-name-drift:short'),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'contract_refused: {bad} -> {self.out!r}')
+
     def test_code_audit_fallbacks_and_control_audits_validation(self):
         # Bug it catches (#4680): AUDIT_FLAGS rejected 1-2 --fallback flags or colon-containing OpenCode default specs,
         # accepted >2 --fallback flags, or control-audits allowed malformed flags/scanners or non-admin writes.

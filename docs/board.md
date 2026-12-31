@@ -6102,7 +6102,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
   Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards` or `view=deadcode` maps to `view=audits` with
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode` or `view=contracts` maps to `view=audits` with
   `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
@@ -6301,6 +6301,15 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for deletion verification results.
+
+- **Contract Drift** (`audit=contracts`, or legacy `view=contracts`) finds route, JSON payload, CLI flag and environment-name mismatches between producers and consumers at a pinned commit.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Contract Drift audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Breaks call**, **Missing requirement** or **Incompatible response**.
+  Read **Mismatch** and **Impact** above the verified **Producer** and **Consumer** quotes.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for witness verification results.
 
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
