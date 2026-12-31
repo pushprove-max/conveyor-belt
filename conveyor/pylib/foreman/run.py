@@ -118,6 +118,7 @@ def head(path, cap):
     return b"".join(got).decode("utf-8", "surrogateescape")
 
 
-def cc():
-    """Claude Code's folder: CLAUDE_CONFIG_DIR, else ~/.claude."""
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("HOME", "") + "/.claude"
+def cc(env=None):
+    """Claude Code's folder in env, else in this environment: CLAUDE_CONFIG_DIR, else ~/.claude."""
+    env = os.environ if env is None else env
+    return env.get("CLAUDE_CONFIG_DIR") or env.get("HOME", "") + "/.claude"

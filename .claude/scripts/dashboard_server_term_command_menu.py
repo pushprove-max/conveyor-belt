@@ -318,11 +318,15 @@ def _login_argv(command):
     return ['sh', '-c', _create.term_login_shell_run_sh(False), '_', command]
 
 
-def _login_run(command, env=None):
-    """Run a sh command through the login shell that env names, with env as its environment (None: _cli_env()). Returns
-    the run and the last line it printed: a profile can print lines of its own before."""
+def _login_run(command, env=None, folder=None):
+    """Run a sh command through the login shell that env names, with env as its environment (None: _cli_env()). The
+    shell starts in folder (None: the Board's own). Returns the run and the last line it printed: a profile can print
+    lines of its own before."""
+    argv = _login_argv(command)
+    if folder is not None:
+        argv = ['sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', folder, *argv]
     try:
-        run = _control.run_script(_login_argv(command), MENU_LOGIN_LIMIT, env=_cli_env() if env is None else env)
+        run = _control.run_script(argv, MENU_LOGIN_LIMIT, env=_cli_env() if env is None else env)
     except subprocess.TimeoutExpired:
         raise _refuse(f'the login shell did not finish `{command}` in {MENU_LOGIN_LIMIT} seconds', 504) from None
     except OSError as exc:

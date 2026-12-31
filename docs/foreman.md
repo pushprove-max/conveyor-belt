@@ -9,6 +9,26 @@ session. Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Conve
 `X.Y.Z` in the output of `--version`. If the version is missing or too old, the current Foreman keeps the role.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
+A Claude Code Foreman gets its role from the Conveyor plugin. Before the session starts, Conveyor asks Claude Code
+whether the plugin is on in the project's folder. If it is on, no file changes. If it is not, Conveyor turns on the
+plugin that the Board's own project uses on this machine. It writes the `enabledPlugins` entry in the main checkout's
+`.claude/settings.local.json` and keeps the other settings in that file. If Git does not ignore the file, Conveyor adds
+it to `.git/info/exclude`. The check calls no model. Conveyor never installs the plugin. If the plugin cannot be turned
+on, no session starts, and the shell or the new terminal shows the reason. If the Board's own project has no Conveyor
+plugin on either, run `/plugin install conveyor-belt@conveyor-belt` in Claude Code there and start the Foreman again.
+If Git tracks `.claude/settings.local.json`, Conveyor does not change it: run
+`git rm --cached .claude/settings.local.json` first. The session also does not start when the Claude Code settings
+turn off the plugin's hooks with `disableAllHooks` or `allowManagedHooksOnly`. The reason names the settings file.
+With `--bare` or `--safe-mode`, Claude Code runs only the hooks of plugins that your organization's managed settings
+turn on. Such a start is refused unless those settings turn on the Conveyor plugin. The same applies to
+`allowManagedHooksOnly`, and to `disableAllHooks` outside the managed settings. Your organization can deliver those
+settings from a server, in a macOS configuration profile or in files. Conveyor does not read settings that a
+`policyHelper` program computes.
+The check uses the `--setting-sources`, `--settings`, `--plugin-dir` and `--plugin-url` that you give to this start. If
+one of the last two loads Conveyor, no file changes. In a shell, Conveyor finds the
+Board's own project only after the Board has started once on this machine under your user, as a service or in the
+foreground. Codex, OpenCode and Antigravity do not use the plugin.
+
 Codex and OpenCode use a read-only copy of your usual `auth.json` unless you signed in
 to the private profile. Antigravity can use your system keyring. Conveyor passes
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY`
@@ -143,8 +163,7 @@ the Foreman stops and names the file. Keep the file until you have checked the o
 Set it up once with `/conveyor-belt:setup --foreman`. On a project that already has `.conveyor/project.json`,
 `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions. If `settings.json` is not in
 the Foreman's folder yet, `conveyor.sh foreman --cli claude` (and **Take over** in `/terminal`) writes it from the
-host file's `foreman.compactAt` and `foreman.subagentModel` and creates `state.md` if missing, without editing
-`.claude/settings.local.json`. Then type `/conveyor-belt:foreman` in a session in the main
+host file's `foreman.compactAt` and `foreman.subagentModel` and creates `state.md` if missing. Then type `/conveyor-belt:foreman` in a session in the main
 checkout. You can also say "start your role" (or "you are the Foreman") as the whole message. These words do nothing in
 a worktree, or in a checkout that is not a Conveyor project.
 

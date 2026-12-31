@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -28,6 +29,9 @@ import dashboard_server_term_grants as _term_grants
 COPY_TIMEOUT = 900  # seconds for one git clone
 ONLY_BUILD_MACHINE = 'This project is only on the build machine, so a Foreman cannot start here.'
 NO_ADDRESS = "Could not read the project's git address on the build machine: "
+NO_ACCOUNT = "Could not read the terminal service's Claude account: "
+NO_LOGIN_ACCOUNT = "Could not read the login shell's Claude account: "
+LOGIN_ENV_CODE = 'import json, os; print(json.dumps(dict(os.environ)))'
 STATE_EXCLUDE = '/conveyor/state/'
 IDENTITY_READS = 8  # ssh reads at once when New terminal opens: under sshd's default MaxStartups of 10
 # What git, curl and ssh say (LC_ALL=C) when no connection to the remote's host was made.
@@ -96,12 +100,7 @@ def _occupied(dest, repo):
 
 
 def _exclude_state(checkout):
-    path = os.path.join(checkout, '.git', 'info', 'exclude')
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'a+', encoding='utf-8') as f:
-        f.seek(0)
-        text = f.read()
-        f.write(('\n' if text and not text.endswith('\n') else '') + STATE_EXCLUDE + '\n')
+    _term_foreman._term_local_checkout_mod().exclude(checkout, STATE_EXCLUDE)
 
 
 def copy_path(repo, board):
@@ -217,21 +216,33 @@ def _terminal_env():
     return env
 
 
-def _login_claude_dir(service):
-    """CLAUDE_CONFIG_DIR in the login shell that a session's CLI runs in: a profile can name another account than the
-    terminal service does. service is _terminal_env(). None when there is none. Refused or ValueError gives the reason
-    when it cannot be read."""
+def _login_env(service, checkout):
+    """The environment of the login shell that a session's CLI runs in: a profile can name another Claude account or
+    another PATH than the terminal service does. The shell starts in checkout, as the session's does: a profile can
+    choose by the folder. service is _terminal_env(). Refused or ValueError gives the reason when it cannot be read."""
     import dashboard_server_term_command_menu as _menu
-    # The name is printed too, so that an empty value is not taken for a line that the profile printed.
-    run, line = _menu._login_run("printf '\\nCLAUDE_CONFIG_DIR=%s\\n' \"$CLAUDE_CONFIG_DIR\"", service)
-    name, _, value = line.partition('=')
-    if run.returncode != 0 or name != 'CLAUDE_CONFIG_DIR':
-        raise ValueError(_last_error(run))
-    return value or None
+    run, line = _menu._login_run(shlex.join([sys.executable, '-IS', '-c', LOGIN_ENV_CODE]), service, checkout)
+    if run.returncode == 0:
+        with contextlib.suppress(ValueError):
+            return json.loads(line)
+    raise ValueError(_last_error(run))
 
 
 def _last_error(run):
     return (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1]
+
+
+def terminal_claude_env(checkout):
+    """The environment in which New terminal starts Claude Code in checkout: that of the login shell in a terminal of the
+    service. ValueError gives the reason when it cannot be read."""
+    try:
+        service = _terminal_env()
+    except (_auth.Refused, ValueError) as e:
+        raise ValueError(f'{NO_ACCOUNT}{e}') from None
+    try:
+        return _login_env(service, checkout)
+    except (_auth.Refused, ValueError) as e:
+        raise ValueError(f'{NO_LOGIN_ACCOUNT}{e}') from None
 
 
 def _claude_settings_files(raw, inherited):
@@ -485,12 +496,12 @@ def _trust_copy(checkout, raw, mark):
     try:
         service = _terminal_env()
     except (_auth.Refused, ValueError) as e:
-        faults.append(f"Could not read the terminal service's Claude account: {e}")
+        faults.append(f'{NO_ACCOUNT}{e}')
     try:
-        login = _login_claude_dir(service)
+        login = _login_env(service, checkout)
     except (_auth.Refused, ValueError) as e:
-        faults.append(f"Could not read the login shell's Claude account: {e}")
-    inherited = [os.environ.get('CLAUDE_CONFIG_DIR'), (service or {}).get('CLAUDE_CONFIG_DIR'), login]
+        faults.append(f'{NO_LOGIN_ACCOUNT}{e}')
+    inherited = [env.get('CLAUDE_CONFIG_DIR') for env in (os.environ, service or {}, login or {})]
     for path in _claude_settings_files(raw, inherited):
         try:
             _trust_in(path, checkout, mark)

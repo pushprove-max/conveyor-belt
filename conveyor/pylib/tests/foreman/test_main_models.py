@@ -29,6 +29,7 @@ class SubagentModel(unittest.TestCase):
                   mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
                   mock.patch.object(common, "marked", return_value=""),
                   mock.patch.object(main, "_launch_ok", return_value=True),
+                  mock.patch.object(main.claudeplugin, "turn_on"),  # test_claude_plugin.py has its cases
                   mock.patch.object(common, "mine", return_value=[("alpha", self.tmp.name)]),
                   mock.patch.object(common, "ask", return_value=(1, "")),
                   mock.patch.object(main, "_pinned", return_value=True)):

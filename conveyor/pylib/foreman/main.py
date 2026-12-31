@@ -128,6 +128,7 @@ import subprocess
 import sys
 import tempfile
 
+from .. import claudeplugin
 from ..control import seats
 from ..snapshot.facts import writeatomic
 from ..snapshot.jqv import gsub
@@ -175,8 +176,11 @@ def setup(_args):
     pct, sub = _compact(), _subagent_model()
     if pct is None or sub is None or _mcp_config() is None:
         return 1
-    if not _settings(fd, pct, sub) or _local(main, pct, sub) != 0:
+    if not _settings(fd, pct, sub):
         return 1
+    with claudeplugin.settings_lock(main):
+        if _local(main, pct, sub) != 0:
+            return 1
     if not _agy_hooks(common._home()) or not _codex_hooks() or not _opencode_plugin():
         return 1
     run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
@@ -653,6 +657,13 @@ def _claude(args, new):
     if mcp is None or not _ensure_settings(fd):
         return 1
     mcp = _mcp_args(mcp, args)
+    # The plugin's SessionStart hook makes the session a Foreman: without the plugin it would be a plain session.
+    settings = ["--settings", fd + "/settings.json"]
+    try:
+        claudeplugin.turn_on(main, args=[*settings, *args])
+    except claudeplugin.PluginOff as e:
+        _err(f"foreman: Claude Code did not start: {e}")
+        return 1
     try:
         os.chdir(main)
         os.makedirs(fd, exist_ok=True)
@@ -674,7 +685,7 @@ def _claude(args, new):
         os.environ["CLAUDE_CODE_SUBAGENT_MODEL"] = sub
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
-    argv = ["claude", "--settings", fd + "/settings.json", *mcp]
+    argv = ["claude", *settings, *mcp]
     if not new and sid and not common.terminal(sid) and not start.running(sid):
         pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
         if any(os.path.isfile(f) for f in glob.glob(pat)):

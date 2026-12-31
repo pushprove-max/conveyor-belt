@@ -886,7 +886,8 @@ def handle_history_resume(handler, path):
         resume_argv = _cli_resume_argv(cli, native_sid, mode_args, model_args=model_args)
         cmd = shlex.join([*env_args, *resume_argv])
         if eff_lane == 'lane-fast' and conveyor_sh is not None:
-            check = shlex.join([*env_args, 'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
+            check = shlex.join([*env_args, *_term_lane._term_foreman.term_board_env(cli),
+                                'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
             cmd = f'{check} || {{ echo "Press Enter to close."; read -r reply; exit 1; }}; exec {cmd}'
         extra_options = (
             ('@conveyor_cli', cli),

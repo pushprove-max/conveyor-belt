@@ -3,6 +3,7 @@ import os
 import subprocess
 
 import dashboard_handlers as dh
+from dashboard_handlers import ds
 
 LANE_UNSET_ENV = (
     'CONVEYOR_FOREMAN',
@@ -41,6 +42,24 @@ def write_fake_login_shell(path, profile_expr, rewrite_path=''):
         'fi\n'
         'exec /bin/sh -c "$cmd"\n',
         mode=0o755,
+    )
+
+
+def wrap_lane_cmd(cmd):
+    return ds.term_prepend_path_cmd(os.path.join(ds.PLUGIN_ROOT, 'bin'), cmd)
+
+
+def engine_env(env_prefix, cli):
+    """The environment of the engine's own part of a start: a Claude Code start gets the Board's project too, for the
+    plugin check (#4777)."""
+    return f'{env_prefix} CONVEYOR_BOARD_MAIN={ds.board_main()}' if cli == 'claude' else env_prefix
+
+
+def checked_fast_cmd(env_prefix, cli, command):
+    engine = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
+    return wrap_lane_cmd(
+        f'{engine_env(env_prefix, cli)} bash {engine} lane fast check --cli {cli} || '
+        f'{{ echo "Press Enter to close."; read -r reply; exit 1; }}; exec {command}'
     )
 
 

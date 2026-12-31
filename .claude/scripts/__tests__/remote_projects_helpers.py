@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A Board with a remote build host that has the project shop, for the dashboard-terminal-remote-*.test.py files."""
+import contextlib
 import importlib.util
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -16,6 +18,8 @@ from dashboard_handlers import ds
 from term_lane_helpers import add_worktree, init_main_repo, write_fake_login_shell
 
 URL = 'git@git.example.com:acme/shop.git'
+JOB = 'pa-20261231T010000Z-101-1'
+PLUGIN = 'conveyor-belt@conveyor-belt'
 MODELS = {'claude': ['claude-fable-5-2'], 'codex': ['gpt-c'], 'opencode': None, 'antigravity': ['gemini-4-neon-low']}
 
 
@@ -35,9 +39,15 @@ class RemoteProjectsCase(unittest.TestCase):
         self._transport(f'exec git-upload-pack {self.origin}')
         shell = os.path.join(top, 'bash')
         write_fake_login_shell(shell, '"$HOME/.bash_profile"')
+        # The Conveyor plugin is on for each folder, as the user's own.
+        self.bin = os.path.join(top, 'claude-bin')
+        os.mkdir(self.bin)
+        shutil.copy(os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'pylib', 'tests', 'fakeclaudeplugins.py'), os.path.join(self.bin, 'claude'))
+        os.chmod(os.path.join(self.bin, 'claude'), 0o755)
+        self._plugin_records({'id': PLUGIN})
         self.enterContext(mock.patch.dict(os.environ, {
             'CONVEYOR_MAIN': self.board, 'XDG_DATA_HOME': os.path.join(top, 'data'), 'GIT_SSH_COMMAND': self.ssh,
-            'SHELL': shell,
+            'SHELL': shell, 'PATH': f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
         }))
         self.enterContext(mock.patch.dict(ds._TERM_CATALOG_RUN, {'ended': float('-inf'), 'error': ''}))
         self.hosts = {'host': 'buildbox', 'ssh': 'buildbox', 'main': '/srv/shop',
@@ -61,6 +71,9 @@ class RemoteProjectsCase(unittest.TestCase):
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, self.jar = dh.login()
         self.assertEqual(dh.call('POST', '/api/terms/unlock', {}, dh.page(), self.jar, self.jar).status, 200)
+
+    def _plugin_records(self, *records):
+        dh.write(os.path.join(self.bin, 'records.json'), json.dumps(records))
 
     def _write_hosts(self):
         dh.write(os.path.join(self.board, 'conveyor', 'host.json'), json.dumps(self.hosts))
@@ -155,3 +168,37 @@ class RemoteProjectsCase(unittest.TestCase):
         self.assertEqual((r.status, self.sessions, text.strip().count('\n')), (status, [], 0), text)
         self.assertEqual([n for n in os.listdir(self.parent) if n.startswith('.')], [])
         return text
+
+    @contextlib.contextmanager
+    def _finished_job(self, target='/srv/shop'):
+        """The build host with a finished wizard job for shop, which the Board's host file does not have yet. Yields
+        (poll, step): poll() is one round of the Board's poller, step() is what the wizard's poll of the job gets."""
+        self.hosts.update(main='/srv/other', records=[{'repo': 'other', 'main': '/srv/other'}])
+        self._write_hosts()
+        ds.enqueue_pending(JOB, 'buildbox')
+        self.addCleanup(ds.remove_pending, JOB)
+        doc = {'id': JOB, 'name': 'shop', 'targetDir': target, 'state': 'done',
+               'steps': [{'name': 'doctor', 'state': 'done', 'lastLine': 'ok', 'reason': None}]}
+
+        def run(args, timeout, env=None, stdin=None):
+            if 'project status' in args[-1]:
+                self.ran.append(list(args))
+                return subprocess.CompletedProcess(args, 0, json.dumps(doc), '')
+            return self._run(args, timeout, env=env, stdin=stdin)
+
+        def step():
+            job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
+            return job['registered'], [(s['name'], s['state'], s['reason']) for s in job['steps'][1:]]
+
+        with mock.patch.object(ds, 'run_script', side_effect=run):
+            try:
+                yield ds.PendingProjects(dh.OUT).poll_once, step
+            finally:
+                self._copy_ends()
+                ds._COPIES.clear()
+
+    def _copy_ends(self):
+        for t in threading.enumerate():
+            if t.name.startswith('board-copy '):
+                t.join(timeout=30)
+                self.assertFalse(t.is_alive(), 'the copy did not end')

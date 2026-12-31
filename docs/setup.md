@@ -830,11 +830,19 @@ the project, or shows the conflict reason if that name already points to another
 
 The Board then copies the project to its own machine, so that a Foreman can start there from **+ New terminal**. The
 last step, **Copy to this machine**, shows this. If the machine already has a checkout of the project, the Board uses
-it. Until the copy succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not marked as done.
-If the copy fails, the project stays on the Board and builds cards, and the step shows the reason. Correct the cause and
+it. The step also turns on the Conveyor plugin for Claude Code in the checkout, with the entry that the Board's own
+project uses. It is done only when the plugin is on in the Claude account that **+ New terminal** uses, also when your
+login profile names that account with `CLAUDE_CONFIG_DIR`. If Claude Code is not installed on that machine, the step
+fails and says so. Until the step succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not
+marked as done.
+If the step fails, the project stays on the Board and builds cards, and the step shows the reason. Correct the cause and
 click **Try again** in that step. This repeats only the copy, not the job. If you open the job again and a new check of
 the checkout fails too, the step shows both reasons. If the Board restarts before the copy succeeds, it makes the copy
-again without a click. When the Board runs on the build machine, there is no such step.
+again without a click.
+
+When the Board runs on the build machine, there is nothing to copy. The last step is then **Turn on the Conveyor
+plugin**. It has the same check, the same reasons and the same **Try again**. Until it is done, the finish page says that
+a Claude Code Foreman cannot start here.
 
 Claude Code asks whether to trust a folder the first time it runs there. For the copy that it makes, the Board saves
 your trust in Claude Code's own settings, so the first Foreman starts without the question. **Review** tells you this

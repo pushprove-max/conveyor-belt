@@ -109,6 +109,13 @@
     doctor: 'Verify project',
     skeleton: 'File the skeleton issue',
     'board-copy': 'Copy to this machine',
+    'board-plugin': 'Turn on the Conveyor plugin',
+  };
+
+  // The Board's own last step: the title of its Try again, and what the finish page says until the step is done.
+  const BOARD_STEPS = {
+    'board-copy': ['Copy the project to this machine again', 'A Foreman cannot start here until the copy to this machine succeeds.'],
+    'board-plugin': ['Turn on the Conveyor plugin again', 'A Claude Code Foreman cannot start here until the Conveyor plugin is on.'],
   };
 
   // The refusals of _pa_check_machine() (conveyor/lib/projectreview.sh), which the steps check and setup run. Matched from
@@ -129,7 +136,7 @@
     // projectadd.sh mirrors the failure reason into lastLine when lastLine is empty; show the refusal once.
     const fullOutput = trimmedLine && trimmedLine === reason ? '' : rawLine;
     const preview = fullOutput.replace(/\s*\r?\n\s*/g, ' ').trim();
-    const showCopy = state === 'failed' && name === 'board-copy';
+    const showCopy = state === 'failed' && Object.hasOwn(BOARD_STEPS, name);
     const showUpdate = state === 'failed' && !showCopy && COMPAT_REFUSAL_RE.test(reason);
     return {
       name,
@@ -275,7 +282,7 @@
         actEl.dataset.kind = kind;
         actEl.replaceChildren();
         if (kind === 'update') actEl.append(updateBtn());
-        if (kind === 'copy') actEl.append(tryAgainBtn('pw-copy-retry', 'pw:copy', 'Copy the project to this machine again', true));
+        if (kind === 'copy') actEl.append(tryAgainBtn('pw-copy-retry', 'pw:copy', BOARD_STEPS[vm.name][0], true));
       }
       app.setHidden(actEl, !kind);
     }
@@ -330,7 +337,7 @@
         done.append(adding);
       }
       if (info.copyMissing) {
-        const noCopy = hEl('div', 'tracker-banner tracker-banner-warn', 'A Foreman cannot start here until the copy to this machine succeeds.');
+        const noCopy = hEl('div', 'tracker-banner tracker-banner-warn', BOARD_STEPS[ps.boardStep(job).name][1]);
         noCopy.setAttribute('role', 'status');
         noCopy.dataset.act = 'pw-finish-no-copy';
         done.append(noCopy);

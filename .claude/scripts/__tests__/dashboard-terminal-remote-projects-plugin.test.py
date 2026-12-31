@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Add a project wizard's last step turns the Conveyor plugin on for the Claude Code that New terminal starts."""
+import json
+import os
+import shutil
+import unittest
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import ds
+from remote_projects_helpers import JOB, PLUGIN, RemoteProjectsCase
+from term_lane_helpers import init_main_repo
+
+
+class RemoteProjectsPlugin(RemoteProjectsCase):
+    def _try_again(self):
+        self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 202)
+        self._copy_ends()
+
+    def _board_plugin_on(self):
+        dh.write(os.path.join(self.board, '.claude', 'settings.local.json'), json.dumps({'enabledPlugins': {PLUGIN: True}}))
+
+    def _settings(self, checkout):
+        with open(os.path.join(checkout, '.claude', 'settings.local.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def _failed(self, step):
+        """The reason of the wizard's last step, which failed."""
+        registered, [(_, state, reason)] = step()
+        self.assertEqual((registered, state), (True, 'failed'), reason)
+        return reason
+
+    def test_copy_is_done_only_with_the_plugin_on(self):
+        # Bug: the wizard was done with no Conveyor plugin in the copy, so the first Foreman there was a plain session.
+        self._plugin_records({'id': PLUGIN, 'projectPath': self.board})
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            reason = self._failed(step)
+            self.assertIn(f"the Board's own project {self.board} has no Conveyor plugin on either. "
+                          f'Run /plugin install {PLUGIN}', reason)
+            self.assertNotIn('A new check', reason, 'one fault is told twice')
+            self._board_plugin_on()
+            self._try_again()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertEqual(self._settings(self.dest), {'enabledPlugins': {PLUGIN: True}})
+            self.assertEqual(self._start().status, 201)
+        # A Board that no service runs gives its project to the start's own check.
+        self.assertIn(f'CONVEYOR_BOARD_MAIN={self.board} ', self.sessions[0]['command'])
+
+    def test_plugin_is_checked_in_the_account_of_the_login_profile(self):
+        # Bug: the terminal service's Claude account had the plugin and the wizard was done, but New terminal starts the
+        # Foreman in a login shell, whose profile names an account without it. That start was refused.
+        home = os.path.dirname(self._claude_home({}))
+        profile, records = os.path.join(home, '.bash_profile'), os.path.join(home, 'profile', 'records.json')
+        self.term_env = {'CLAUDE_CONFIG_DIR': os.path.join(home, 'service')}
+        dh.write(records, '[]')
+        dh.write(profile, 'echo welcome\nexport CLAUDE_CONFIG_DIR="$HOME/profile"\n')
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.assertIn('the Conveyor plugin is not on in', self._failed(step))
+            dh.write(records, json.dumps([{'id': PLUGIN}]))
+            self._try_again()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            # A later check reads the same account.
+            dh.write(records, '[]')
+            self.assertIn('the Conveyor plugin is not on in', self._failed(step))
+            dh.write(profile, 'echo "no network drive" >&2\nexit 3\n')
+            self.assertIn("Could not read the login shell's Claude account: no network drive", self._failed(step))
+            self.term_fault = 'conveyor-term: refusing symlink socket: /run/tmux.sock\n'
+            self.assertIn("Could not read the terminal service's Claude account: conveyor-term: refusing", self._failed(step))
+
+    def test_login_profile_is_read_in_the_checkout(self):
+        # Bug: the profile was read in the Board's own folder. One that chooses the account by the folder gave that
+        # folder's account, so the wizard was done, and New terminal, which starts in the checkout, refused the Foreman.
+        home = os.path.dirname(self._claude_home({}))
+        records, trust = (os.path.join(home, 'profile', name) for name in ('records.json', '.claude.json'))
+        dh.write(records, '[]')
+        dh.write(os.path.join(home, '.bash_profile'),
+                 f'case "$PWD" in */{os.path.basename(self.dest)}) export CLAUDE_CONFIG_DIR="$HOME/profile" ;; esac\n')
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.assertIn('the Conveyor plugin is not on in', self._failed(step))
+            with open(trust, encoding='utf-8') as f:  # the copy is trusted in that account too
+                self.assertTrue(json.load(f)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
+            dh.write(records, json.dumps([{'id': PLUGIN}]))
+            self._try_again()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+
+    def test_board_on_the_build_host_turns_the_plugin_on(self):
+        # Bug: with one machine the wizard was done with the plugin off. It has no copy to show: that can never run.
+        shop = init_main_repo(os.path.join(self.parent, 'shop-here'))
+        self._plugin_records({'id': PLUGIN, 'projectPath': self.board})
+        with self._finished_job(shop) as (poll, step):
+            ds.enqueue_pending(JOB, 'onebox')  # as the wizard's start does
+            self.hosts = {'host': 'onebox', 'local': True, 'main': self.board, 'records': [{'repo': 'shop', 'main': shop}]}
+            self._write_hosts()
+            self.assertEqual(step(), (True, [('board-plugin', 'running', None)]))
+            poll()
+            self._copy_ends()
+            self.assertIn(f"the Board's own project {self.board} has no Conveyor plugin", self._failed(step))
+            self._board_plugin_on()
+            self._try_again()
+            self.assertEqual(step(), (True, [('board-plugin', 'done', None)]))
+            self.assertEqual(ds.read_pending(), [])
+            self.assertEqual(self._settings(shop), {'enabledPlugins': {PLUGIN: True}})
+            # Bug: the wizard wrote in the checkout behind a link and was done, and New terminal refuses the link.
+            other = os.path.join(self.parent, 'other')
+            os.rename(shop, other)
+            os.remove(os.path.join(other, '.claude', 'settings.local.json'))
+            os.symlink(other, shop)
+            self._try_again()
+            self.assertIn('verified local checkout for shop is missing', self._failed(step))
+            self.assertFalse(os.path.exists(os.path.join(other, '.claude', 'settings.local.json')))
+        self.assertEqual(self._count('clone'), 0)
+
+    def test_copy_fails_with_no_claude_code(self):
+        # Bug: with no Claude Code on the Board's machine the copy was shown as done, with the plugin off.
+        os.remove(os.path.join(self.bin, 'claude'))
+        tools = os.path.join(os.path.dirname(self.bin), 'tools')  # the PATH without a claude of the host
+        os.mkdir(tools)
+        for tool in ('bash', 'dirname', 'env', 'git', 'grep', 'jq', 'mkdir', 'python3', 'sh', 'tail', 'uname', 'hostname', 'sed'):
+            if shutil.which(tool):
+                os.symlink(shutil.which(tool), os.path.join(tools, tool))
+        with mock.patch.dict(os.environ, {'PATH': tools}), self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.assertIn('Claude Code (claude) is not installed on this machine', self._failed(step))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -368,7 +368,7 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    check = shlex.join([*env_args, 'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
+    check = shlex.join([*env_args, *_term_foreman.term_board_env(cli), 'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
     if cli == 'shell-local':
         create = _term_create_mod()
         command = create.term_prepend_path_cmd(create.term_engine_bin_dir(main_real), env_args=env_args)
@@ -662,7 +662,7 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
     elif _term_foreman._term_is_remote(meta):
         exec_args.append('--default-model')
     exec_args.extend(['--mode', mode])
-    command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, *exec_args])
+    command = shlex.join([*_term_lane_env_args(main_real), *_term_foreman.term_board_env(cli), 'bash', conveyor_sh, *exec_args])
     return _term._term_create_session(
         kind='lane-research',
         repo=repo,

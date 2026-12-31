@@ -309,6 +309,13 @@ t_lanefastprobe() {
   chmod +x "$STUB/timeout"
   out=$(cd "$lane" && loop lane fast check --cli claude 2>&1) && fail "start ignored timeout"
   [[ $out == *"Fast self-check list timed out"* && $(wc -l < "$STUB/probes") == 3 ]] || fail "timeout or early stop failed: $out"
+  rm "$STUB/timeout" "$STUB/ls"
+
+  # Bug (#4777): with no Conveyor plugin on, the lane opened a plain Claude session. Another CLI needs no plugin.
+  echo '[]' > "$STUB/claude-plugins"
+  out=$(cd "$lane" && loop lane fast check --cli claude 2>&1) && fail "Fast start passed with no plugin"
+  [[ $out == *"the Conveyor plugin is not on in $lane"*'/plugin install conveyor-belt@conveyor-belt'* ]] || fail "lost the plugin reason: $out"
+  out=$(cd "$lane" && loop lane fast check --cli codex 2>&1) || fail "Codex needed the plugin: $out"
 }
 
 # The owner, 2026-12-23: the web is open in the Fast lane. Bug: the lane's config refused every transport, so git

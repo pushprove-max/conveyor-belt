@@ -479,17 +479,22 @@
     return { text: `Could not check whether the Board copies this project to its own machine: ${why}. If it does, ${trust}`, pending: false };
   }
 
-  // The state of the copy to the Board's machine. The server adds this step when the build host is another machine.
-  function copyState(job) {
-    return stepByName(job, 'board-copy')?.state || '';
+  // The last step, which the server adds for the Board's machine: the copy with the Conveyor plugin on, or the plugin
+  // alone when the Board runs on the build machine.
+  function boardStep(job) {
+    return stepByName(job, 'board-copy') || stepByName(job, 'board-plugin');
   }
 
-  // The project has no checked copy on the Board's machine yet: the copy runs, also after Try again, or it failed.
+  function copyState(job) {
+    return boardStep(job)?.state || '';
+  }
+
+  // The Board's step is not done yet: it runs, also after Try again, or it failed.
   function copyMissing(job) {
     return !['', 'done'].includes(copyState(job));
   }
 
-  // The Set up stage is complete: the job ended well, the project is on the Board, and no copy is left to make.
+  // The Set up stage is complete: the job ended well, the project is on the Board, and the Board's step is done.
   function setupComplete(job) {
     return Boolean(job && job.state === 'done' && job.registered !== false && !copyMissing(job));
   }
@@ -615,7 +620,7 @@
     usesAuthPayload,
     trackerSummary,
     heldCountOf,
-    stepByName,
+    boardStep,
     copyTrust,
     copyState,
     copyMissing,

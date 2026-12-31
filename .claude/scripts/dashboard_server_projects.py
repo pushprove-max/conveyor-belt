@@ -8,8 +8,8 @@
 #   POST /api/projects/folders       admin, own_page: list folders on the build machine
 #   POST /api/projects/test          admin, own_page: `pylib.project _check-tracker` for authOnly, else `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
-#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered` and the `board-copy` step)
-#   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, or copy its project to the Board's machine (202)
+#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered` and the `board-copy` or `board-plugin` step)
+#   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, or make that added step again (202)
 # Answers and tokens go on stdin only; tokens are never written to files, command arguments, logs, or responses.
 import json
 import os
@@ -898,14 +898,13 @@ class Projects:
 
     def _projects_finish_job(self, host, target, job_id, kind, ruling_detail, verb, user, notice=''):
         extra = {'notice': notice} if notice else {}
-        if target is not None:
-            try:
-                _pending.enqueue_pending(job_id, host)
-            except (OSError, ValueError) as e:
-                return self.json_reply(
-                    500, {'error': f'job {job_id} {verb}; pending registration NOT saved: {e}', 'id': job_id, **extra},
-                    {'Cache-Control': 'no-store'},
-                )
+        try:
+            _pending.enqueue_pending(job_id, host)
+        except (OSError, ValueError) as e:
+            return self.json_reply(
+                500, {'error': f'job {job_id} {verb}; pending registration NOT saved: {e}', 'id': job_id, **extra},
+                {'Cache-Control': 'no-store'},
+            )
         try:
             _control.log_ruling(f'Board project {kind}', ruling_detail, user)
         except OSError:

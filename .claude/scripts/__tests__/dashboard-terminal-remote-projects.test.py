@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """New terminal for a project of a remote build host: the project copy that a start or the Add a project wizard makes."""
-import contextlib
 import datetime
 import json
 import os
@@ -15,10 +14,8 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
-from remote_projects_helpers import MODELS, URL, RemoteProjectsCase
+from remote_projects_helpers import JOB, MODELS, URL, RemoteProjectsCase
 from term_lane_helpers import add_worktree, init_main_repo, write_fake_login_shell
-
-JOB = 'pa-20261231T010000Z-101-1'
 
 
 class RemoteProjects(RemoteProjectsCase):
@@ -324,40 +321,6 @@ class RemoteProjects(RemoteProjectsCase):
         self.assertIn('Could not resolve host', text)
         self.assertNotIn('s3cr3t', text)
         self.assertNotIn('s3cr3t', json.dumps([a for a in self.ran if a[0] == 'git']))
-
-    @contextlib.contextmanager
-    def _finished_job(self):
-        """The build host with a finished wizard job for shop, which the Board's host file does not have yet. Yields
-        (poll, step): poll() is one round of the Board's poller, step() is what the wizard's poll of the job gets."""
-        self.hosts.update(main='/srv/other', records=[{'repo': 'other', 'main': '/srv/other'}])
-        self._write_hosts()
-        ds.enqueue_pending(JOB, 'buildbox')
-        self.addCleanup(ds.remove_pending, JOB)
-        doc = {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': 'done',
-               'steps': [{'name': 'doctor', 'state': 'done', 'lastLine': 'ok', 'reason': None}]}
-
-        def run(args, timeout, env=None, stdin=None):
-            if args[0] == 'ssh' and 'project status' in args[-1]:
-                self.ran.append(list(args))
-                return subprocess.CompletedProcess(args, 0, json.dumps(doc), '')
-            return self._run(args, timeout, env=env, stdin=stdin)
-
-        def step():
-            job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
-            return job['registered'], [(s['name'], s['state'], s['reason']) for s in job['steps'][1:]]
-
-        with mock.patch.object(ds, 'run_script', side_effect=run):
-            try:
-                yield ds.PendingProjects(dh.OUT).poll_once, step
-            finally:
-                self._copy_ends()
-                ds._COPIES.clear()
-
-    def _copy_ends(self):
-        for t in threading.enumerate():
-            if t.name.startswith('board-copy '):
-                t.join(timeout=30)
-                self.assertFalse(t.is_alive(), 'the copy did not end')
 
     def test_finished_wizard_job_copies_the_project_here(self):
         # Bug: a project added in the wizard was on the build host only, so its Foreman could not start here.
@@ -851,18 +814,6 @@ class RemoteProjects(RemoteProjectsCase):
             self._copy_ends()
             self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
         self.assertEqual(self._count('clone'), 1)
-
-    def test_wizard_with_the_board_on_the_build_host_has_no_copy_step(self):
-        # Bug: with one machine the finish page showed a copy that can never run.
-        with self._finished_job() as (_, step):
-            self.hosts = {'local': True, 'main': self.board, 'records': [{'repo': 'shop', 'main': '/srv/shop'}]}
-            self._write_hosts()
-            local = subprocess.CompletedProcess([], 0, json.dumps(
-                {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': 'done', 'steps': [{'name': 'doctor'}]}), '')
-            with mock.patch.object(ds, 'run_script', return_value=local):
-                self.assertEqual(step(), (True, []))
-                self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 409)
-        self.assertEqual(self._count('clone'), 0)
 
     def test_other_callers_never_copy(self):
         # Bug: sending a message to a Foreman must not clone a project.

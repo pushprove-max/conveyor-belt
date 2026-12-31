@@ -16,6 +16,8 @@
 # prompt is kept in a file of its own, which its $STUB/build reads as "$STUB/brief" (two sessions at once each read
 # their own), and is copied to $STUB/brief for a case that reads it after the run; its arguments are added to
 # $STUB/sessions, and $STUB/build runs in the worktree.
+# `plugin list` (pylib/claudeplugin.py) is no session: $STUB/claude-plugins has its answer, else the Conveyor plugin is on.
+[ "$*" != 'plugin list --json' ] || { cat "$STUB/claude-plugins" 2>/dev/null || echo '[{"id":"conveyor-belt@conveyor-belt","enabled":true}]'; exit 0; }
 [ "${1:-}" != --version ] || { echo '2.1.337 (Claude Code)'; exit 0; }
 [ "${1:-}" != --help ] || { echo 'Usage: claude [options] [command] [prompt]'; exit 0; } # claudedyn() (lib/control.sh): no session, and no flag listed, so a session's arguments stay as before
 if [[ $* == "-p --input-format stream-json "* ]]; then

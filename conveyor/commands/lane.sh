@@ -34,7 +34,7 @@ case ${2:-}:${3:-}:$#:${4:-}:${6:-} in
   ask:*)
     cd "${CALLED:-$PWD}" || exit 1
     CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research-ask" "${@:3}" ;;
-  fast:check:5:--cli:) names && lanefastcli "$5" && lanefind "$CALLED" && lanefastprobe "$5" ;;
+  fast:check:5:--cli:) names && lanefastcli "$5" && lanefind "$CALLED" && lanefastprobe "$5" && . "$HERE/lanes/check.sh" && laneplugin "$5" "$LANE" "$MAIN" ;;
   fast:check-reviewer:3::) names && lanefind "$CALLED" && lanefastreviewcheck ;;
   fast:create:3:: | fast:create:5:--cli: | fast:review:3:: | fast:land:3:: | fast:reset:3:: | fast:reset:5:--drop:) names || exit 1; "lane$3" "${@:4}" ;;
   # A message to the project's Foreman, from a session in the fast lane (lib/lane.sh lanetell).

@@ -475,7 +475,7 @@
     });
   }
 
-  function runRetry(btn, copy = false) { // copy: the copy to the Board's machine alone, not the job
+  function runRetry(btn, copy = false) { // copy: the Board's own last step alone, not the job
     if (W.retrying || !W.jobId || !isAdmin()) return;
     W.retrying = true; W.jobError = null; W.jobNotice = null;
     const id = W.jobId;
@@ -495,13 +495,13 @@
         render();
         return;
       }
-      if (W.job && W.jobId === id) Object.assign(copy ? ps.stepByName(W.job, 'board-copy') : W.job, { state: 'running', reason: null });
+      if (W.job && W.jobId === id) Object.assign(copy ? ps.boardStep(W.job) : W.job, { state: 'running', reason: null });
       fb?.ok({ doneText: 'Started' });
       render();
       startPolling();
     }).catch(() => {
       W.retrying = false;
-      const reason = `Could not reach the Board server to ${copy ? 'copy the project' : 'retry this job'}.`;
+      const reason = `Could not reach the Board server to ${copy ? 'repeat this step' : 'retry this job'}.`;
       W.jobError = fb ? null : reason;
       fb?.fail({ reason });
       render();

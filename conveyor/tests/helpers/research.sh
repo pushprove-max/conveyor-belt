@@ -55,6 +55,10 @@ researchexec_stubs() {
 set -euo pipefail
 name=${1:?}; shift
 if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
+if [ "$name" = claude ] && [ "$*" = 'plugin list --json' ]; then # as stubs/claude, whose place this takes
+  cat "$STUB/claude-plugins" 2>/dev/null || echo '[{"id":"conveyor-belt@conveyor-belt","enabled":true}]'
+  exit 0
+fi
 if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0'; exit 0; fi
 if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
 if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi

@@ -872,6 +872,7 @@ case "${1:-}" in
           [ "$OUT_DEFAULT" != 1 ] || migrate_legacy_dashboard || :
           scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2
           write_started_commit
+          write_board_main
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
           last=null

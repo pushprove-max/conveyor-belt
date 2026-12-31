@@ -26,6 +26,7 @@ class McpConfig(unittest.TestCase):
         for p in (mock.patch.dict(os.environ), mock.patch.object(common, "FD", self.fd),
                   mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
                   mock.patch.object(main, "_launch_ok", return_value=True),
+                  mock.patch.object(main.claudeplugin, "turn_on"),  # test_claude_plugin.py has its cases
                   mock.patch.object(common, "marked", return_value="")):
             p.start()
             self.addCleanup(p.stop)
