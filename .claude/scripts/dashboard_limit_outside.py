@@ -5,11 +5,13 @@ import contextlib
 import json
 import os
 import sqlite3
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
-import dashboard_lane_run as _lane_run
+# Only dashboard_limit*.py siblings: a card's copy of the engine holds no other Board script (codecache(),
+# conveyor/lib/install.sh).
 import dashboard_limit_pricing as _pricing
 import dashboard_limit_requests as _requests
 import dashboard_limit_usage as _usage
@@ -69,6 +71,28 @@ def _valid_oc_cache(cache):
     return (isinstance(cache, dict) and cache.get("version") == 3
             and all(isinstance(cache.get(k), dict) for k in ("requests", "costs", "cwd", "session", "repo", "cursors"))
             and isinstance(cache.get("unread", []), list))
+
+
+def antigravity_folders(home, now):
+    state = Path(os.getenv("XDG_STATE_HOME") or home / ".local/state")
+    registry = state / "conveyor/agy-data-dirs.json"
+    folders = [home / ".gemini/antigravity-cli", Path(os.getenv("ANTIGRAVITY_APP_DATA_DIR", ""))]
+    try:
+        entries = json.loads(registry.read_text())
+        if not isinstance(entries, dict):
+            raise TypeError("expected a directory to timestamp mapping")
+        folders.extend(Path(path) for path, seen in entries.items()
+                       if type(seen) is int and now - 30 * 86400 <= seen <= now)
+    except FileNotFoundError:
+        pass
+    except (OSError, TypeError, ValueError) as error:
+        print(f"{registry}: {error}", file=sys.stderr)
+    for folder in dict.fromkeys(folders):
+        try:
+            if folder.is_absolute() and folder.is_dir():
+                yield folder
+        except (OSError, ValueError) as error:
+            print(f"{folder}: {error}", file=sys.stderr)
 
 
 def _agy_session_workspaces(folder, lane_map, missed):
@@ -177,7 +201,7 @@ def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=N
     live_files = {}
     changed = False
 
-    folders = list(_lane_run.antigravity_folders(Path(home), now))
+    folders = list(antigravity_folders(Path(home), now))
     for folder in folders:
         matched = _agy_session_workspaces(folder, lane_map, missed)
         for conv_id, (ws, repo) in matched.items():

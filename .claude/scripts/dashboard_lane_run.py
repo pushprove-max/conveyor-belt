@@ -4,13 +4,13 @@ import argparse
 import json
 import os
 import sqlite3
-import sys
 from contextlib import closing
 from datetime import datetime
 from heapq import nlargest
 from pathlib import Path
 from urllib.parse import unquote
 
+from dashboard_limit_outside import antigravity_folders
 from dashboard_stream import iso
 
 
@@ -26,28 +26,6 @@ def timestamp(value):
     if isinstance(value, (int, float)):
         return value
     return datetime.fromisoformat(value).timestamp()
-
-
-def antigravity_folders(home, now):
-    state = Path(os.getenv("XDG_STATE_HOME") or home / ".local/state")
-    registry = state / "conveyor/agy-data-dirs.json"
-    folders = [home / ".gemini/antigravity-cli", Path(os.getenv("ANTIGRAVITY_APP_DATA_DIR", ""))]
-    try:
-        entries = json.loads(registry.read_text())
-        if not isinstance(entries, dict):
-            raise TypeError("expected a directory to timestamp mapping")
-        folders.extend(Path(path) for path, seen in entries.items()
-                       if type(seen) is int and now - 30 * 86400 <= seen <= now)
-    except FileNotFoundError:
-        pass
-    except (OSError, TypeError, ValueError) as error:
-        print(f"{registry}: {error}", file=sys.stderr)
-    for folder in dict.fromkeys(folders):
-        try:
-            if folder.is_absolute() and folder.is_dir():
-                yield folder
-        except (OSError, ValueError) as error:
-            print(f"{folder}: {error}", file=sys.stderr)
 
 
 def antigravity(home, now):
