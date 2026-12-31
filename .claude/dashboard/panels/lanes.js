@@ -13,11 +13,11 @@
   // A reason as the Board draws text: code in backticks as code spans, file paths linked in repoUrl.
   const fill = (ctx, el, s, repoUrl) => ctx.text.fill(el, s, repoUrl || null, new Set(), 'landing');
   // The landing's block: its chip line, and for a blocked one its reason's line too.
-  function landing(l, ctx, cardsError) {
+  function landing(l, ctx, cardsError, repo) {
     const x = l.landing, h = ctx.h, p = h('p', 'row-meta'), box = h('div', 'finding-sub lane-landing');
     box.append(p);
     // The reader's reason (it names files and internal parts) on tap only.
-    if (!x) p.append(ctx.chip('Landing not read', 'warn'), h('span', null, `${n(l.ahead, 'commit', 'commits')} ahead of main`), ctx.tip(h('span', null, `The Board could not read the cards. ${ctx.retry}`), ctx.details(cardsError)), ctx.restartButton());
+    if (!x) p.append(ctx.chip('Landing not read', 'warn'), h('span', null, `${n(l.ahead, 'commit', 'commits')} ahead of main`), ctx.tip(h('span', null, `The Board could not read the cards. ${ctx.retry}`), ctx.details(cardsError)), ctx.restartButton(`fast:${repo}`));
     else if (x.state === 'belt') p.append(ctx.chip('Landing: on the belt', 'info'), ...(x.card ? [h('code', 'lane-card-id', x.card)] : []), x.step === 'review' ? ctx.text.measure('Review', String(x.review ?? '—'), String(x.of ?? '—')) : h('span', null, x.step), ctx.since(x.since, ' in this step'));
     else if (x.state === 'waiting') {
       // Its reason a sentence in the Board's reason block (.why-block), under the chip, as a blocked one's.
@@ -144,7 +144,7 @@
         if (r.fast) ul.append(lane('Fast lane', repo, r.fast, ctx, (li, head) => {
           status(r.fast, head, li, ctx);
           const l = r.fast, open = typeof l.ahead === 'number' && l.ahead > 0;
-          if (open) li.append(landing(l, ctx, d.cardsError));
+          if (open) li.append(landing(l, ctx, d.cardsError, repo));
           // Its repository (the landing's repoUrl): the review's file paths link to their lines in it. The lane's output
           // drawn before stays the box it is (ctx.patch) while its text is the same, and open when it changed.
           const out = open && l.landing && l.landing.state === 'blocked' ? ctx.output(l.landing.tail, l.landing.card, null, null, l.landing.repoUrl) : null;

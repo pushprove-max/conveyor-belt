@@ -77,7 +77,7 @@
     if (state !== 'error' || (!['ready', 'empty'].includes(p.state) && !failedDraft(p))) return false;
     p.note = h('div', 'panel-note');
     p.note.setAttribute('role', 'status');
-    p.note.append(unread(`The Board could not read ${p.mod.title} just now, so it shows what it read last. If this continues, press Restart the Board's feed, below.`, raw), restartHere());
+    p.note.append(unread(`The Board could not read ${p.mod.title} just now, so it shows what it read last. If this continues, press Restart the Board's feed, below.`, raw), restartHere(`${p.mod.id}:note`));
     p.body.prepend(p.note);
     if (p.mod.id !== 'health') faultsChanged();
     return true;
@@ -214,7 +214,7 @@
         const detail = raw && p.body.querySelector('.state-detail');
         if (detail) tip(detail, details(raw));
         // The restart the message names, next to it.
-        (p.body.querySelector('.state-error') || p.body).append(restartHere());
+        (p.body.querySelector('.state-error') || p.body).append(restartHere(`${p.mod.id}:err`));
       }
       // An empty panel is given its data too: what it says under its tick may need it (Needs you's retried pushes).
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
@@ -920,15 +920,31 @@
       beatEnd();
     }, () => { app.aliveOld = false; beatEnd(); });
   }
-  // The Board's feed (the collector) restarted, from the head or a panel's button (restartHere()): what the host
-  // answered goes under the head, and to the promise returned (the panel shows it beside its button).
-  const asking = () => `Asking ${remote() ? 'the build machine' : 'the Board'} to restart the Board's feed…`;
-  function restart() {
-    const note = byId('restart-note');
+  // The Board's feed (the collector) restarted, from the head, Pulse, Menu or a panel's button (restartHere()).
+  // Progress shows at the pressed control via ACT_FEEDBACK and the answer shows in the shared message.
+  function restart(opts = {}) {
+    const af = window.ACT_FEEDBACK, focus = opts.focus || 'head-restart';
     const who = remote() ? 'the build machine' : 'the Board', Who = remote() ? 'The build machine' : 'The Board';
-    note.textContent = asking();
-    return post('restart', {}).then((r) => r.text().then((t) => (r.ok ? 'Restarting. The page catches up in about a minute.' : `Not restarted: ${String(t).trim() || `${who} answered ${r.status}`}`)), () => `${Who} did not answer. Make sure that it is on. Then press Restart again.`)
-      .then((text) => { note.textContent = text; return text; });
+    if (af?.isRunning('feed-restart')) return Promise.resolve('');
+    const handle = af?.start({
+      key: 'feed-restart',
+      focus,
+      btn: opts.btn || null,
+      page: opts.page || 'Alerts',
+      running: 'Restarting',
+      done: 'Started',
+      onDraw: opts.onDraw || null,
+      onRetry: () => restart({ ...opts, btn: null }),
+    });
+    return post('restart', {}).then((r) => r.text().then((t) => {
+      if (r.ok) return [true, 'Restarting. The page catches up in about a minute.'];
+      return [false, `Not restarted: ${String(t).trim() || `${who} answered ${r.status}`}`];
+    }), () => [false, `${Who} did not answer. Make sure that it is on. Then press Restart again.`])
+      .then(([ok, text]) => {
+        if (ok) handle?.ok({ doneText: 'Started', detail: text, showToast: true });
+        else handle?.fail({ reason: text });
+        return text;
+      });
   }
   function watchMotion() {
     const root = doc.documentElement;
@@ -943,7 +959,7 @@
     app.bind(bindNames);
     window.DASH_APP.holdScroll = holdScroll;
     window.DASH_APP.putScroll = putScroll;
-    return { title, goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
+    return { title, goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, restart, panelHref, buildHead, fitHead,
       shownAgain, follow, refresh, watchMotion, overlay, helpLines, holdInner, putInner, putCutSoon };
   });
 })();

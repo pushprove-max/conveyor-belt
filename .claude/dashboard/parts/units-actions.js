@@ -7,30 +7,104 @@
   const notice = document.querySelector('#notice');
   const pause = document.querySelector('#pause'), push = document.querySelector('#dock [data-act="push-now"]');
   const merge = document.querySelector('#dock [data-act="merge-pr"]');
-  let view, busy, armed, timer, hide, drawer, redraw;
+  let view, busy, armed, timer, hide, drawer, redraw, dockDirty = false, noticeSeq = 0, noticeOwner = 0, noticeClose = null;
+  function dismissNotice(keepOwner = 0) {
+    if (keepOwner && noticeOwner === keepOwner) return;
+    const close = noticeClose;
+    noticeOwner = 0;
+    noticeClose = null;
+    close?.();
+  }
+  function clearNotice(owner, dismiss = true) {
+    if (owner && noticeOwner !== owner) return;
+    const close = dismiss ? noticeClose : null;
+    noticeOwner = 0;
+    noticeClose = null;
+    window.clearTimeout(hide);
+    notice.hidden = true;
+    close?.();
+  }
+  function pulseToast(opts) {
+    if (!opts) return null;
+    const owner = opts.el && opts.el._pulseOwner ? opts.el._pulseOwner : ++noticeSeq;
+    // Do not let an off-tab failure sync overwrite an active result, Undo, prompt, or running notice.
+    if ((opts.tone === 'bad' || opts.tone === 'warn') && !notice.hidden && noticeOwner !== owner) {
+      opts.onClose?.();
+      return null;
+    }
+    const onClose = typeof opts.onClose === 'function' ? opts.onClose : null;
+    if (opts.tone === 'run') {
+      show(opts.title || 'Working', owner);
+      noticeOwner = owner;
+      noticeClose = onClose;
+    } else if (opts.tone === 'ok') {
+      show(opts.detail || opts.title || 'Done', owner);
+      noticeOwner = owner;
+      noticeClose = onClose;
+      if (opts.action && typeof opts.action.run === 'function') {
+        const button = h('button', '', opts.action.label || 'Undo');
+        button.onclick = () => { button.disabled = true; opts.action.run(); };
+        notice.append(button);
+      }
+      window.clearTimeout(hide);
+      hide = window.setTimeout(() => clearNotice(owner, true), 10000);
+    } else {
+      show(opts.detail || opts.title || 'Check the Board before you try again.', owner);
+      noticeOwner = owner;
+      noticeClose = onClose;
+      window.clearTimeout(hide);
+      hide = window.setTimeout(() => clearNotice(owner, true), 10000);
+    }
+    return {
+      _pulseOwner: owner,
+      get isConnected() { return noticeOwner === owner && !notice.hidden; },
+      remove() { clearNotice(owner, false); },
+    };
+  }
+  window.ACT_FEEDBACK?.setToastHandler?.(pulseToast);
+  function dockSpecs() {
+    if (!view) return [];
+    const list = [
+      [pause, view.repo, view.action, view.action, [], undefined, undefined, 'dock'],
+      [push, view.repo, 'push-now', 'Push now', [], null, view.pending, 'dock'],
+    ];
+    if (view.mergePr) list.push([merge, view.repo, 'merge-pr', 'Merge PR', [String(view.mergePr)], undefined, undefined, 'dock']);
+    return list;
+  }
   function refresh() {
-    pause.textContent = view?.action === 'resume' ? '▶ Resume' : '⏸ Pause';
+    const af = window.ACT_FEEDBACK;
+    if (dockDirty && view) {
+      let still = false;
+      for (const [el, ...args] of dockSpecs()) {
+        if (af?.isActive(el.dataset.focus)) { still = true; continue; }
+        bind(el, ...args);
+      }
+      dockDirty = still;
+    }
+    if (!af?.isActive(pause.dataset.focus)) pause.textContent = view?.action === 'resume' ? '▶ Resume' : '⏸ Pause';
     pause.disabled = busy || !defs.has(view?.action);
     push.disabled = busy || !defs.has('push-now') || !view?.canPush;
     const confirm = armed && armed.token === push.dataset.token;
     push.classList.toggle('armed', confirm);
-    push.textContent = confirm ? 'Confirm push' : '↑ Push (' + (view?.pending ?? '—') + ')';
+    if (!af?.isActive(push.dataset.focus)) push.textContent = confirm ? 'Confirm push' : '↑ Push (' + (view?.pending ?? '—') + ')';
     refreshMerge();
     for (const b of document.querySelectorAll('main .cbtn')) {
       b.disabled = busy || !defs.has(b.dataset.act);
       b.classList.toggle('armed', armed?.token === b.dataset.token);
     }
+    af?.sync(document);
   }
   function ciWarnOf(v) {
     return window.DASH_REMOTE_CI?.ciWarning?.(v?.remoteCi, v?.repoUrl) || null;
   }
   function refreshMerge() {
+    const af = window.ACT_FEEDBACK;
     merge.hidden = !view?.mergePr;
     merge.disabled = merge.hidden || busy || !defs.has('merge-pr');
     const confirm = !merge.hidden && armed?.token === merge.dataset.token;
     merge.classList.toggle('armed', confirm);
     if (!merge.hidden) {
-      merge.textContent = confirm ? 'Confirm merge' : 'Merge PR #' + view.mergePr;
+      if (!af?.isActive(merge.dataset.focus)) merge.textContent = confirm ? 'Confirm merge' : 'Merge PR #' + view.mergePr;
       const w = ciWarnOf(view);
       merge.title = w ? window.DASH_REMOTE_CI.ciWarningText(w) : '';
     } else merge.title = '';
@@ -40,18 +114,33 @@
     armed = null;
     refresh();
   }
-  function show(message) {
+  function show(message, keepOwner = 0) {
+    dismissNotice(keepOwner);
     window.clearTimeout(hide);
     notice.hidden = false;
     notice.replaceChildren(part('', message));
   }
-  async function send(repo, id, args, undo) {
+  async function send(repo, id, args, undo, opts = {}) {
     if (busy) return;
     busy = true;
     disarm();
-    show('Sending…');
+    clearNotice();
+    const af = window.ACT_FEEDBACK;
     const machine = id.startsWith('machine-');
     const action = machine ? id.slice(8) : id;
+    const [running, done] = af?.verbs?.(opts.id || id, args) || ['Working', 'Done'];
+    const focus = opts.focus || `unit:${repo}:${id}:${JSON.stringify(args)}`;
+    const btn = opts.btn || null;
+    const handle = af?.start({
+      key: focus,
+      focus,
+      btn,
+      page: 'Pulse',
+      running,
+      done,
+      onDraw: refresh,
+      onRetry: () => send(repo, id, args, undo, { ...opts, btn: null }),
+    });
     const body = machine ? { action } : { repo, action, args };
     const current = view.repo;
     try {
@@ -61,26 +150,47 @@
         needActions.sentPush(repo, args[0]);
         redraw();
       }
-      if (current !== view?.repo) return;
-      show((machine ? 'Every project' : repo) + ' · ' + action + ' accepted');
-      if (undo) {
-        const button = h('button', '', 'Undo');
-        button.onclick = () => send(repo, undo, args);
-        notice.append(button);
+      if (current !== view?.repo) {
+        af?.clear(focus);
+        return;
+      }
+      const msg = (machine ? 'Every project' : repo) + ' · ' + action + ' accepted';
+      const doneAction = undo ? { label: 'Undo', run: () => { af?.clear(focus); send(repo, undo, args, null, { id: undo }); } } : null;
+      if (handle) handle.ok({ doneText: done, detail: msg, doneAction, toastDuration: 10000, showToast: true });
+      else {
+        show(msg);
+        if (doneAction) {
+          const button = h('button', '', 'Undo');
+          button.onclick = () => doneAction.run();
+          notice.append(button);
+        }
+        hide = window.setTimeout(() => { notice.hidden = true; }, 10000);
       }
     } catch (err) {
-      show(err.message || 'Check the Board before you try again.');
+      const reason = err.message || 'Check the Board before you try again.';
+      if (handle) handle.fail({ reason });
+      else {
+        show(reason);
+        hide = window.setTimeout(() => { notice.hidden = true; }, 10000);
+      }
     } finally {
       busy = false;
-      hide = window.setTimeout(() => { notice.hidden = true; }, 10000);
       refresh();
     }
   }
-  function bind(button, repo, id, caption, args = [], key, context) {
+  function bind(button, repo, id, caption, args = [], key, context, place = 'actions') {
     const def = defs.get(id);
-    button.dataset.act = id;
+    const af = window.ACT_FEEDBACK;
+    const prevFocus = button.dataset.focus;
     const token = JSON.stringify([repo, id, args, caption, context]);
+    const focus = `unit:${place}:${token}`;
+    if (prevFocus && prevFocus !== focus) {
+      if (af?.isRunning(prevFocus)) { dockDirty = true; return button; }
+      af?.clear(prevFocus);
+    }
+    button.dataset.act = id;
     button.dataset.token = token;
+    button.dataset.focus = focus;
     button.disabled = busy || !def;
     if (key) {
       button.dataset.key = key;
@@ -92,10 +202,10 @@
         disarm();
         armed = { token, until: Date.now() + 5000 };
         const w = id === 'merge-pr' ? ciWarnOf(view) : null;
-        const effect = id === 'retry-land' ? ' · Open findings become released follow-ups'
-          : w ? ` · ${w.chip} · ${w.note}` : '';
+        const effect = id === 'merge-pr' && w ? ` · ${w.chip} · ${w.note}`
+          : id === 'retry-land' ? ' · Open findings become released follow-ups' : '';
         show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + args.join(' ') + effect);
-        timer = window.setTimeout(() => { notice.hidden = true; disarm(); }, 5000);
+        timer = window.setTimeout(() => { clearNotice(); disarm(); }, 5000);
         refresh();
         return;
       }
@@ -106,7 +216,7 @@
       };
       const [action, values] = posts[id] || [id, args];
       const stopped = id === 'resume' && view.groups.find(g => g.repo === repo)?.mode === 'stop';
-      send(repo, action, values, stopped ? null : def.undo);
+      send(repo, action, values, stopped ? null : def.undo, { id, btn: button, focus });
     };
     return button;
   }
@@ -129,25 +239,22 @@
     redraw = draw;
     function update(next) {
       if (next?.repo !== view?.repo) {
+        clearNotice();
         disarm();
-        notice.hidden = true;
         drawer?.remove();
         drawer = null;
       }
       view = next;
-      if (view) {
-        bind(pause, view.repo, view.action, view.action);
-        bind(push, view.repo, 'push-now', 'Push now', [], null, view.pending);
-        if (view.mergePr) bind(merge, view.repo, 'merge-pr', 'Merge PR', [String(view.mergePr)]);
-      }
+      for (const [el, ...args] of dockSpecs()) bind(el, ...args);
       refresh();
     }
     function drawn() {
       if (armed && ![...document.querySelectorAll('[data-token]')].some(b => b.dataset.token === armed.token && !b.disabled)) {
+        clearNotice();
         disarm();
-        notice.hidden = true;
       }
       refresh();
+      window.ACT_FEEDBACK?.refreshToasts?.();
     }
     function key(k, tab) {
       if (drawer) {
@@ -164,19 +271,19 @@
     return { update, drawn, key };
   }
   const buttons = (...children) => line('inline controls', ...children);
-  function button(repo, id, caption, args, key, context) {
+  function button(repo, id, caption, args, key, context, place = 'actions') {
     const tone = ['stop', 'decline', 'close'].includes(id) ? 'bad' : ['resume', 'approve'].includes(id) ? 'ok' : '';
-    return bind(h('button', 'cbtn ' + tone, caption), repo, id, caption, args, key, context);
+    return bind(h('button', 'cbtn ' + tone, caption), repo, id, caption, args, key, context, place);
   }
   function cardButtons(c, keys) {
-    const row = buttons();
+    const row = buttons(), place = keys ? 'needs' : 'actions';
     if (!c.actionable) return row;
     if (c.push) {
-      for (const [id, name, key, args] of needActions.pushActions(c)) row.append(button(c.repo, id, name, args, keys && key));
+      for (const [id, name, key, args] of needActions.pushActions(c)) row.append(button(c.repo, id, name, args, keys && key, undefined, place));
       return row;
     }
     const target = needActions.target(c);
-    const add = (id, name, key, more = []) => row.append(button(c.repo, id, name, [target, ...more], keys && key, [c.card, c.patch]));
+    const add = (id, name, key, more = []) => row.append(button(c.repo, id, name, [target, ...more], keys && key, [c.card, c.patch], place));
     if (c.waiting) {
       add('approve', 'Approve', 'a');
       add('decline', 'Decline', 'd');

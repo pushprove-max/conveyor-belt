@@ -434,6 +434,14 @@ a:hover { text-decoration: underline; }
 }
 
 button:disabled { cursor: default; opacity: .55; }
+:is(.dock-btn, .cbtn).is-run, :is(.dock-btn, .cbtn).is-run:disabled { opacity: 1; cursor: default; background: var(--surface-2); color: var(--text); border-color: var(--accent); position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; }
+:is(.dock-btn, .cbtn).is-run > * { position: relative; }
+:is(.dock-btn, .cbtn).is-ok, :is(.dock-btn, .cbtn).is-ok:disabled { opacity: 1; background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.af-ring { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); flex: none; animation: afs .8s linear infinite; display: inline-block; }
+.af-why { font-size: 11px; color: var(--bad); }
+.af-sum { font-size: 11px; color: var(--muted); }
+@keyframes afs { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .af-ring { animation: none; } }
 .pulse-dot.idle { background: var(--muted); box-shadow: none; }
 #machine, #notice {
   padding: 6px 10px;

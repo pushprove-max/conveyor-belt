@@ -277,7 +277,6 @@ html.b3-filling .action-dock { display: none; }
 .pulse-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .pulse-block:first-child { padding-top: 0; border-top: 0; }
 .pulse-project { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
-.pulse-note:empty { display: none; }
 .ct-meter { position: relative; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .ct-meter-fill { height: 100%; border-radius: 999px; background: var(--accent); }
 .ct-meter-fill.ok { background: var(--ok); }
@@ -488,6 +487,7 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
 .af-check { color: var(--ok); font-weight: 700; }
 .af-why { font-size: var(--fs-sm); color: var(--bad); }
 .af-sum { font-size: var(--fs-sm); color: var(--muted); }
+.af-check { font-size: var(--fs-sm); font-weight: 700; color: var(--ok); }
 .af-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
 .btn.af-go { min-width: 260px; justify-content: center; position: relative; overflow: hidden; }
 .btn.af-one { min-width: 124px; justify-content: center; }

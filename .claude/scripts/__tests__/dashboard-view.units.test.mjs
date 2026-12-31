@@ -204,8 +204,16 @@ test('/pulse guards the current target and count, and reopens evidence without s
       assert.ok(el, name);
       el.click();
     };
-    const check = async (action, args = [], repo = 'sample') => {
-      assert.match($('#notice').textContent, /Sending/);
+    const check = async (action, args = [], repo = 'sample', { undo = false } = {}) => {
+      assert.doesNotMatch($('#notice').textContent, /Sending/);
+      if (undo) {
+        assert.match($('#notice').textContent, /Pausing|Resuming|Releasing/);
+      } else {
+        const running = [...doc.querySelectorAll('button.is-run')];
+        assert.equal(running.length, 1, `expected one running button for ${action}`);
+        assert.equal(running[0].getAttribute('aria-busy'), 'true');
+        assert.ok(running[0].querySelector('.af-ring'));
+      }
       await settle();
       assert.deepEqual(posts.splice(0), [repo ? ['/control', { action, args, repo }] : ['/machine', { action }]]);
       assert.match($('#notice').textContent, /accepted/);
@@ -222,7 +230,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
     click('Pause after current p');
     await check('pause');
     press('u');
-    await check('resume');
+    await check('resume', [], 'sample', { undo: true });
     press('p');
     await check('pause');
     click('Stop now: requeue 4 s');
@@ -251,7 +259,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
     click('Pause all projects a');
     await check('pause', [], null);
     press('u');
-    await check('resume', [], null);
+    await check('resume', [], null, { undo: true });
     await twice('Push landed l', 'l', 'full-test', ['push']);
     await twice('Push now n', 'n', 'push-now');
     await twice('Run full test suite t', 't', 'full-test');
@@ -268,7 +276,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
           click(caption);
           await check(action, [target]);
           press('u');
-          await check('release', [target]);
+          await check('release', [target], 'sample', { undo: true });
           if (keys) { press('h'); await check(action, [target]); }
         } else await twice(caption, keys && key, action, name === 'Fix' ? [target, '--fresh'] : [target]);
       }
@@ -2008,6 +2016,316 @@ test('/pulse Actions tab and dock show remote check warning beside Merge PR, sen
     feed.emit('panel', { id: 'board', rev: 3, part: data.panels.board });
     assert.equal(doc.querySelector('.ci-merge-warn'), null);
     assert.equal(mergeDock.title, '');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4644 slice 3): Pulse card/action buttons lost refusal reasons or progress when the control
+// disappeared on a tab switch, or showed legacy Sending… in #notice instead of button feedback.
+test('/pulse shows Try again with refusal reason beside the button and retains progress and reasons in #notice across tab switches', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    let feed, finish;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, options) => {
+      if (options) return new Promise((r) => { finish = r; });
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+    $('.tab[data-tab=actions]').click();
+
+    const btn = $('[data-act="pause"][data-token*="sample"]');
+    btn.click();
+    assert.equal(btn.classList.contains('is-run'), true);
+    assert.equal(btn.textContent, 'Pausing');
+    assert.equal($('#notice').hidden, true, '#notice stays hidden while pressed button is visible');
+
+    // Switching tabs hides the pressed button, so #notice shows progress and then the refusal reason.
+    $('.tab[data-tab=board]').click();
+    assert.equal($('#notice').hidden, false);
+    assert.match($('#notice').textContent, /Pausing/);
+    finish({ ok: false, text: async () => 'host locked' });
+    await settle();
+    assert.equal($('#notice').hidden, false);
+    assert.match($('#notice').textContent, /host locked/);
+
+    // Returning to Actions shows Try again and the reason beside the button, and keeps #notice in the DOM.
+    $('.tab[data-tab=actions]').click();
+    assert.equal(doc.querySelector('#notice')?.isConnected, true, '#notice stays connected after toast clears');
+    assert.equal(doc.querySelector('#notice')?.hidden, true, '#notice hides when button is visible again');
+    const again = $('[data-act="pause"][data-token*="sample"]');
+    assert.equal(again.textContent, 'Try again');
+    assert.match(again.nextElementSibling?.textContent || '', /host locked/);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4644 slice 3 E2/E3): clearing ACT_FEEDBACK after a main redraw copied btn1's onclick onto btn2
+// (breaking later clicks on btn2), and re-binding #pause on a snapshot change left stale feedback classes on the dock button.
+test('/pulse preserves redrawn .cbtn onclick after ok clear and clears dock button state when re-bound', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const timers = new Map();
+    let tid = 1;
+    w.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { fn, ms }); return id; };
+    w.clearTimeout = (id) => { timers.delete(id); };
+    let feed, posts = 0, finish;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, options) => {
+      if (options) { posts += 1; return new Promise((r) => { finish = r; }); }
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+    $('.tab[data-tab=actions]').click();
+
+    // E2: press .cbtn, resolve ok, redraw main (detaching btn1 and creating live btn2), expire okTimer, click btn2.
+    const btn1 = $('[data-act="pause"][data-token*="sample"]');
+    btn1.click();
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    $('.tab[data-tab=board]').click();
+    $('.tab[data-tab=actions]').click();
+    const btn2 = $('[data-act="pause"][data-token*="sample"]');
+    assert.notEqual(btn2, btn1);
+    for (const [id, t] of [...timers]) {
+      if (t.ms === 2500) { timers.delete(id); t.fn(); }
+    }
+    assert.equal(btn2.classList.contains('is-ok'), false);
+    btn2.click();
+    assert.equal(posts, 2, 'redrawn .cbtn keeps its own onclick after clearState');
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    for (const [id, t] of [...timers]) {
+      if (t.ms === 2500) { timers.delete(id); t.fn(); }
+    }
+
+    // E3: press #pause dock button, then change view.action to resume while ok state is active.
+    const pauseDock = $('#pause');
+    pauseDock.click();
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    assert.equal(pauseDock.classList.contains('is-ok'), true);
+    const resumed = JSON.parse(JSON.stringify(data));
+    resumed.panels.board.data.control.mode = 'pause';
+    feed.emit('panel', { id: 'board', rev: 2, part: resumed.panels.board });
+    await settle();
+    assert.equal(pauseDock.classList.contains('is-ok'), false, 'dock #pause clears .is-ok on re-bind');
+    assert.equal(pauseDock.classList.contains('is-run'), false);
+    assert.equal(pauseDock.hasAttribute('aria-busy'), false);
+    assert.equal(pauseDock.hasAttribute('data-af-phase'), false);
+    assert.equal(pauseDock.style.minWidth, '');
+    assert.equal(pauseDock.textContent, '▶ Resume');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4644 slice 3 E9): re-binding persistent /pulse dock buttons while a request was still running
+// cleared ACT_FEEDBACK state, dropping the accepted result, Undo button, and refusal reason when POST /control ended.
+test('/pulse keeps active dock feedback when snapshot changes while POST /control is running', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const timers = new Map();
+    let tid = 1;
+    w.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { fn, ms }); return id; };
+    w.clearTimeout = (id) => { timers.delete(id); };
+    let feed, posts = [], finish;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, options) => {
+      if (options) {
+        posts.push(JSON.parse(options.body));
+        return new Promise((r) => { finish = r; });
+      }
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+
+    // Case 1: #pause in flight while view.action flips pause -> resume; ok result and Undo must still show,
+    // and after okTimer expires #pause must re-bind to resume rather than sending a stale pause.
+    const pauseDock = $('#pause');
+    pauseDock.click();
+    assert.equal(pauseDock.classList.contains('is-run'), true);
+    const paused = JSON.parse(JSON.stringify(data));
+    paused.panels.board.data.control.mode = 'pause';
+    feed.emit('panel', { id: 'board', rev: 2, part: paused.panels.board });
+    await settle();
+    assert.equal(pauseDock.classList.contains('is-run'), true, 'running state survives snapshot flip');
+    assert.equal(pauseDock.dataset.act, 'pause', 'deferred bind keeps data-act paired with the running request');
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    assert.equal($('#notice').hidden, false);
+    assert.match($('#notice').textContent, /pause accepted/);
+    assert.equal($('#notice button')?.textContent, 'Undo');
+    assert.equal(pauseDock.classList.contains('is-ok'), true);
+    for (const [id, t] of [...timers]) {
+      if (t.ms === 2500) { timers.delete(id); t.fn(); }
+    }
+    assert.equal(pauseDock.classList.contains('is-ok'), false);
+    assert.equal(pauseDock.textContent, '▶ Resume');
+    pauseDock.click();
+    assert.equal(posts.at(-1)?.action, 'resume', 're-bound #pause sends resume after okTimer clears');
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    for (const [id, t] of [...timers]) {
+      if (t.ms === 2500) { timers.delete(id); t.fn(); }
+    }
+
+    // Case 2: push-now in flight while view.pending changes 2 -> 3; 500 refusal must still show Try again + reason.
+    const pushDock = $('#dock [data-act="push-now"]');
+    pushDock.click(); // arm
+    pushDock.click(); // confirm
+    assert.equal(pushDock.classList.contains('is-run'), true);
+    const morePending = JSON.parse(JSON.stringify(paused));
+    morePending.panels.board.data.unpushed = [{}, {}, {}];
+    feed.emit('panel', { id: 'board', rev: 3, part: morePending.panels.board });
+    await settle();
+    assert.equal(pushDock.classList.contains('is-run'), true, 'push running state survives pending count change');
+    finish({ ok: false, status: 500, text: async () => 'push rejected' });
+    await settle();
+    assert.equal(pushDock.disabled, false);
+    assert.equal(pushDock.textContent, 'Try again');
+    assert.match(pushDock.nextElementSibling?.textContent || '', /push rejected/);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4644 slice 3 E10): units-actions.js defined its own WORDS table instead of calling
+// ACT_FEEDBACK.verbs, reporting wrong done labels for retry-land and merge-pr.
+test('/pulse uses shared ACT_FEEDBACK.verbs labels for Land it and Merge PR', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    data.panels.board.data.landingPr = { number: 418, url: 'https://github.com/example/app/pull/418', cards: 2 };
+    data.panels.needs.data.cards.blocked[0].canLand = true;
+    let feed, finish;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, options) => {
+      if (options) return new Promise((r) => { finish = r; });
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+
+    // Merge PR on dock: Merging -> Started (not Merged).
+    const mergeDock = $('#dock [data-act="merge-pr"]');
+    assert.equal(mergeDock.hidden, false);
+    mergeDock.click();
+    mergeDock.click();
+    assert.equal(mergeDock.textContent, 'Merging');
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    assert.match(mergeDock.textContent, /Started/);
+
+    // Switch to Needs for retry-land (Landing -> Queued to land, not Landed).
+    $('.tab[data-tab=needs]').click();
+    const landBtn = $('[data-act="retry-land"]');
+    assert.ok(landBtn, 'retry-land button present');
+    landBtn.click();
+    landBtn.click();
+    assert.equal(landBtn.textContent, 'Landing');
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    assert.match(landBtn.textContent, /Queued to land/);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4644 slice 3 E11): an off-tab refusal stayed active in ACT_FEEDBACK with no onClose dismissal
+// and overwrote #notice on every refresh, wiping out later accepted results, Undo buttons, 2-click prompts, and project switches.
+test('/pulse dismisses replaced or expired off-tab refusal notices so later results, Undo, and prompts stay visible', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const timers = new Map();
+    let tid = 1;
+    w.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { fn, ms }); return id; };
+    w.clearTimeout = (id) => { timers.delete(id); };
+    let feed, finish;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, options) => {
+      if (options) return new Promise((r) => { finish = r; });
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+
+    // 1. Fail Pause on Actions, switch to Needs (refusal appears in #notice), then succeed with Hold (unblock).
+    $('.tab[data-tab=actions]').click();
+    const pauseBtn = $('[data-act="pause"][data-token*="sample"]');
+    pauseBtn.click();
+    finish({ ok: false, text: async () => 'host locked' });
+    await settle();
+    $('.tab[data-tab=needs]').click();
+    assert.equal($('#notice').hidden, false);
+    assert.match($('#notice').textContent, /host locked/);
+
+    const holdBtn = $('[data-act="unblock"]');
+    assert.ok(holdBtn, 'Hold (unblock) button present on Needs');
+    holdBtn.click();
+    finish({ ok: true, text: async () => 'ok' });
+    await settle();
+    assert.equal($('#notice').hidden, false);
+    assert.match($('#notice').textContent, /unblock accepted/);
+    assert.equal($('#notice button')?.textContent, 'Undo');
+    // Force another redraw/refresh via snapshot to prove the old refusal does not come back.
+    feed.emit('panel', { id: 'board', rev: 2, part: data.panels.board });
+    await settle();
+    assert.match($('#notice').textContent, /unblock accepted/);
+    assert.equal($('#notice button')?.textContent, 'Undo');
+
+    // 2. Fail Pause again, switch to Needs, arm 2-click Push button; prompt must survive refresh.
+    $('.tab[data-tab=actions]').click();
+    $('[data-act="pause"][data-token*="sample"]').click();
+    finish({ ok: false, text: async () => 'still locked' });
+    await settle();
+    $('.tab[data-tab=needs]').click();
+    assert.match($('#notice').textContent, /still locked/);
+    const pushDock = $('#dock [data-act="push-now"]');
+    pushDock.click();
+    assert.match($('#notice').textContent, /Press again within 5 seconds/);
+    feed.emit('panel', { id: 'board', rev: 3, part: data.panels.board });
+    await settle();
+    assert.match($('#notice').textContent, /Press again within 5 seconds/);
+
+    // 3. Fail Pause again, switch to Needs, let the 10s hide timer expire; notice must stay hidden on refresh.
+    $('.tab[data-tab=actions]').click();
+    $('[data-act="pause"][data-token*="sample"]').click();
+    finish({ ok: false, text: async () => 'locked again' });
+    await settle();
+    $('.tab[data-tab=needs]').click();
+    assert.match($('#notice').textContent, /locked again/);
+    for (const [id, t] of [...timers]) {
+      if (t.ms === 10000) { timers.delete(id); t.fn(); }
+    }
+    assert.equal($('#notice').hidden, true);
+    feed.emit('panel', { id: 'board', rev: 4, part: data.panels.board });
+    await settle();
+    assert.equal($('#notice').hidden, true);
   } finally {
     w.close();
   }
