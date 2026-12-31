@@ -95,6 +95,41 @@ t_projectaddpushurl() {
   [ -z "$(git -C "$other" for-each-ref)" ] || fail "the job pushed other commits to the push URL"
 }
 
+# Bug caught: the step named five of the user's waiting commits and only counted the rest. The long subject catches a
+# second one: a line longer than one program argument may be could not be saved in the job's state. The test runs' jq
+# builtin (tools/sh-accel/) has no such limit, so the case turns it off.
+t_projectaddpushnamesall() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC i saved names=()
+  pa_after_setup "$CASE"
+  for i in 1 2 3 4 5 6; do
+    { printf 'my work %s' "$i"; [ "$i" != 3 ] || printf ' %0140000d' 0; } > "$T/$CASE/message"
+    git -C "$S" commit -q --allow-empty -F "$T/$CASE/message" || fail "could not make commit $i"
+    names+=("$(git -C "$S" rev-parse --short HEAD) my work $i")
+  done
+  saved=$PA_JOBS/$PA_JOB_ID.reviewed-state.json
+  jq -c --arg c "$(git -C "$S" rev-parse HEAD)" '.commit = $c' "$saved" > "$saved.tmp" && mv "$saved.tmp" "$saved" \
+    || fail "could not update the reviewed state"
+  # In a subshell, so that the next case in this process has the builtin.
+  (
+    enable -n jq 2>/dev/null || :
+    [ "$(type -t jq)" = file ] || fail "jq is no file"
+    papush_done "not pushed" "${names[@]}"
+  ) || exit 1
+}
+
+# Bug caught: the comparison read a relative push URL as the name of another remote, which has the user's commits, so the
+# push sent them to the empty repository at that path.
+t_projectaddpushurlname() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC old
+  pa_after_setup "$CASE"
+  old=$(git -C "$S" log -1 --format='%h %s')
+  git init -q --bare -b trunk "$S/backup.git" && echo /backup.git >> "$S/.git/info/exclude" \
+    && git -C "$S" config remote.origin.pushurl backup.git \
+    && git -C "$S" config remote.backup.git.url "$T/$CASE/origin.git" || fail "could not set the push URL and the remote"
+  papush_done "not pushed" "$old"
+  [ -z "$(git -C "$S/backup.git" for-each-ref)" ] || fail "the job pushed the user's commits to the push URL backup.git"
+}
+
 # Bug caught: with two push URLs, one that has the pack and one that refused it, a push that expected the pack at both
 # made each retry fail.
 t_projectaddpushtwourls() {
@@ -143,6 +178,40 @@ t_projectaddpushlocalhook() {
   git -C "$bare" fetch -q "$S" trunk:trunk || fail "could not put the pack on the remote"
   papush_done "pushed the pack to trunk"
   [ ! -e "$ran" ] || fail "the job ran the hook of the local remote"
+}
+
+# Bug caught: without approval the job refused each remote helper that the user installed, also to read, so the step
+# could never finish.
+t_projectaddpushhelper() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC bare=$T/$CASE/origin.git
+  papush_unapproved
+  # stub: the real helper needs an AWS account. This one connects git to the bare repository.
+  cat > "$PA_BIN/git-remote-codecommit" <<EOF
+#!/usr/bin/env bash
+while read -r cmd; do
+  case \$cmd in
+    capabilities) printf 'connect\n\n' ;;
+    "connect "*) echo; exec \${cmd#connect } ${bare@Q} ;;
+  esac
+done
+EOF
+  chmod +x "$PA_BIN/git-remote-codecommit" && git -C "$S" config remote.origin.url codecommit::us-east-1://repo \
+    || fail "could not set the helper remote"
+  papush_done "pushed the pack to trunk"
+  [ "$(git -C "$bare" rev-parse trunk)" = "$(git -C "$S" rev-parse HEAD)" ] || fail "the pack is not on the remote"
+}
+
+# Bug caught: when helpers are let through, git's ext:: transport runs a command that the project's address names, if the
+# user's own Git settings allow ext.
+t_projectaddpushext() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC ran=$T/$CASE/ext.ran
+  papush_unapproved
+  git config --global protocol.ext.allow always && git -C "$S" config remote.origin.url "ext::touch $ran" \
+    || fail "could not set the ext remote"
+  GIT_ALLOW_PROTOCOL=ext:file pa_run_step commit
+  [ "$PA_STEP_RC" != 0 ] && jq -e 'any(.steps[]; .name == "commit" and (.reason // "" | contains("transport '\''ext'\'' not allowed")))' \
+    <<<"$PA_ST" >/dev/null || fail "the step did not refuse the ext remote (rc=$PA_STEP_RC): $PA_ST"
+  [ ! -e "$ran" ] || fail "the job ran the command in the remote's address"
 }
 
 # Bug caught: the step said done with the pack still local, as the project has a pre-push hook that is not approved.

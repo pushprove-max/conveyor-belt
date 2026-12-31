@@ -674,19 +674,27 @@ desktopbundle() {
 # git push --force-with-lease takes it. It asks each place, with packpushwait()'s gitcmd: the tracking branch can be
 # old, and a push URL can name another repository than the one git fetches from. Fails (1) with git's reason on stderr.
 packleases() ( # <ref>
-  local tip rc url urls from
+  local tip rc url urls from place
+  local -a ask
+  local -x PACK_PLACE=conveyor://push-url
   set -o pipefail
   from=$(git -C "$MAIN" remote get-url "$REMOTE") && urls=$(git -C "$MAIN" remote get-url --push --all "$REMOTE") || return 1
   while IFS= read -r url; do
-    # By name where it can be: the remote's other settings (a proxy) then apply.
-    [ "$url" != "$from" ] || url=$REMOTE
+    if [ "$url" = "$from" ]; then
+      # By name where it can be: the remote's other settings (a proxy) then apply.
+      ask=("${gitcmd[@]}") place=$REMOTE
+    else
+      # An address given to ls-remote can be read as another remote's name, and insteadOf applies to it once more; git
+      # push does neither. So give git a stand-in address that it rewrites, once, to this push URL.
+      ask=("${gitcmd[@]}" "--config-env=url.$url.insteadOf=PACK_PLACE") place=$PACK_PLACE
+    fi
     rc=0
-    tip=$("${gitcmd[@]}" ls-remote --exit-code -- "$url" "$1" </dev/null) || rc=$?
+    tip=$("${ask[@]}" ls-remote --exit-code -- "$place" "$1" </dev/null) || rc=$?
     # 2: the remote answered and has no such branch, so it lacks every commit.
     [ "$rc" = 0 ] || [ "$rc" = 2 ] || return 1
     tip=${tip%%$'\t'*}
     if [ -n "$tip" ] && ! "${gitcmd[@]}" cat-file -e "$tip^{commit}" 2>/dev/null; then
-      "${gitcmd[@]}" fetch -q --no-auto-gc --no-tags --no-recurse-submodules -- "$url" "$1" </dev/null >&2 || return 1
+      "${ask[@]}" fetch -q --no-auto-gc --no-tags --no-recurse-submodules -- "$place" "$1" </dev/null >&2 || return 1
     fi
     printf '%s:%s\n' "$1" "$tip"
   done <<<"$urls" | LC_ALL=C sort -u
@@ -704,14 +712,22 @@ packothers() ( # <job> <sha> <leases>
   done <<<"$3" | awk -v own="$own" '$1 != own && !seen[$1]++ { sub(/^[^ ]+ /, ""); print }'
 )
 
+# Makes each git that this shell starts refuse the transport <name>, also a git that a remote helper runs.
+# GIT_ALLOW_PROTOCOL would take the place of git's protocol settings, so it is unset.
+packdenytransport() { # <name>
+  local n=${GIT_CONFIG_COUNT:-0}
+  unset GIT_ALLOW_PROTOCOL
+  export "GIT_CONFIG_COUNT=$((n + 1))" "GIT_CONFIG_KEY_$n=protocol.$1.allow" "GIT_CONFIG_VALUE_$n=never"
+}
+
 # Pushes <sha> only to a branch that still is where <leases> says: one that moved back since would take other commits
 # along. A push by name goes to each push URL, so with different leases there is one push for each: a place that has
 # <sha> already is up to date in each later push, and the last push is good only when every place has it.
-packpushleased() { # <sha> <ref> <leases>
+packpushleased() ( # <sha> <ref> <leases>
   local lease tip rc=0
   # A push to a path on this machine runs the hooks of the repository there, which the project can supply, and git
-  # passes none of our settings on to it. So without the user's approval git pushes over the network only.
-  [ -z "$clean" ] || local -x GIT_ALLOW_PROTOCOL=https:http:ssh:git
+  # passes none of our settings on to it. So without the user's approval git does not push to such a path.
+  [ -z "$clean" ] || packdenytransport file
   while IFS= read -r lease; do
     tip=${lease##*:}
     # A lease lets git replace the branch, so the push must only add to it.
@@ -723,11 +739,11 @@ packpushleased() { # <sha> <ref> <leases>
     "${gitcmd[@]}" push "${only[@]}" --force-with-lease="$lease" -- "$REMOTE" "$1:$2" </dev/null || rc=$?
   done <<<"$3"
   return "$rc"
-}
+)
 
 # Makes <dir> a bare repository with the project's objects and, of the project's own Git config, only the settings below:
 # where the remote is and how to reach it. None of them names a command, so git run with GIT_DIR=<dir> runs no command
-# that the project names, but an address can choose the transport: the caller limits those with GIT_ALLOW_PROTOCOL. The
+# that the project names, but an address can choose the transport: the caller limits those with packdenytransport(). The
 # user's own Git config applies as always.
 packcleangit() { # <dir>
   local d=$1 fmt objects shallow scope kv key val sub
@@ -790,8 +806,9 @@ packpushwait() (
       trap 'rm -rf -- "$clean"' EXIT
       packcleangit "$clean" || return 1
       gitcmd=(env GIT_DIR="$clean" "${gitcmd[@]}")
-      # To read from a path on this machine runs no hook there, so a retry can see a push that the user made.
-      export GIT_ALLOW_PROTOCOL=https:http:ssh:git:file
+      # An ext:: address is a command of the project. Other addresses are read, also through a remote helper that the user
+      # installed: to read from a path on this machine runs no hook there, so a retry can see a push that the user made.
+      packdenytransport ext
       # The job's environment turns hooks off (project_worker(), lib/projectadd.sh): read the project's own hook path.
       hook=$(cd "$MAIN" && env -u GIT_CONFIG_COUNT git rev-parse --git-path hooks/pre-push) || return 1
       [[ $hook == /* ]] || hook=$MAIN/$hook
@@ -813,14 +830,13 @@ packpushwait() (
   if [ -z "$made" ] && ! { leases=$(packleases "$ref") && rest=$(packothers "$job" "$sha" "$leases"); } 2>"$log"; then
     why="could not compare $BRANCH with $REMOTE${clean:+ (project commands were not approved: no command in the Git config of the project was run)}"
   elif [ -n "$rest" ]; then
-    rest=$(awk 'NR <= 5 { printf "%s%s", (NR > 1 ? "; " : ""), $0 } END { if (NR > 5) printf "; and %d more", NR - 5 }' <<<"$rest")
-    echo "conveyor: committed ${sha:0:7}, not pushed: $REMOTE does not have these other commits on $BRANCH: $rest. Push $BRANCH yourself${hook:+ (project commands were not approved: pre-push hook was not run)}"
+    echo "conveyor: committed ${sha:0:7}, not pushed: $REMOTE does not have these other commits on $BRANCH: ${rest//$'\n'/; }. Push $BRANCH yourself${hook:+ (project commands were not approved: pre-push hook was not run)}"
     return 0
   elif [ -n "$hook" ] && [ "$leases" != "$ref:$sha" ]; then
     echo "conveyor: committed ${sha:0:7}, not pushed: project commands were not approved, so the pre-push hook was not run. Push $BRANCH to $REMOTE yourself, then try again" >&2
     return 1
   elif [ -z "$made" ] && [ "$leases" != "$ref:$sha" ] && ! packpushleased "$sha" "$ref" "$leases" >"$log" 2>&1; then
-    why="could not push the pack to $BRANCH${clean:+ (project commands were not approved: the job pushes only over HTTPS, HTTP, SSH or git, and runs no command in the Git config of the project. Push $BRANCH yourself, then try again)}"
+    why="could not push the pack to $BRANCH${clean:+ (project commands were not approved: the job does not push to a folder on this machine, and runs no command in the Git config of the project. Push $BRANCH yourself, then try again)}"
   elif [ -n "$made" ] && ! "${gitcmd[@]}" push "${only[@]}" -- "$REMOTE" "$sha:$ref" >"$log" 2>&1 </dev/null; then
     why="could not push the pack to $BRANCH"
   elif ! tip=$("${gitcmd[@]}" ls-remote --exit-code -- "$REMOTE" "$ref" 2>>"$log" </dev/null); then

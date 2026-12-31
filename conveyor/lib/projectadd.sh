@@ -64,8 +64,9 @@ _pa_state_step() { # <job_id> <step_name> <state> <last_line> <reason> [job_stat
   now=$(_pa_now_utc)
   last=$(_pa_redact "$last")
   reason=$(_pa_redact "$reason")
+  # The two texts go in as files: a line that names many commits can be longer than one argument may be.
   next=$(jq -c \
-    --arg sn "$sname" --arg ss "$sst" --arg ll "$last" --arg rs "$reason" \
+    --arg sn "$sname" --arg ss "$sst" --rawfile ll <(printf '%s' "$last") --rawfile rs <(printf '%s' "$reason") \
     --arg js "$jst" --arg ua "$now" --argjson comp "$comp" --argjson ex "$extra" '
     .updatedAt = $ua
     | (if $js != "" then .state = $js else . end)

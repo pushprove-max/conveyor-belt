@@ -804,7 +804,7 @@ line says why:
 
 - The project has no remote.
 - You add an existing project, and its default branch has other commits that the remote does not have. The line names
-  the first five. Push the branch yourself.
+  each of them. Push the branch yourself.
 
 If you add an existing project and do not approve its commands, the job does not run the project's `pre-push` hook. If
 the project has this hook and the pack is not on the remote, the step fails and keeps the commit. Push the branch
@@ -815,9 +815,10 @@ Without that approval, the job also does not run a command that the project's ow
 remote then refuses the login, the step fails with git's reason. Add the login to your own Git config, then click
 **Try again**.
 
-Without that approval, the job pushes only over HTTPS, HTTP, SSH or the `git://` protocol. If the remote is a folder on
-the build machine, a push can run a hook in that folder, so the step fails and keeps the commit. Push the branch
-yourself, then click **Try again**.
+Without that approval, the job does not push to a folder on the build machine, because a push can run a hook in that
+folder. The step fails and keeps the commit. Push the branch yourself, then click **Try again**. The job does use a Git
+remote helper that you installed, such as `git-remote-codecommit`. It refuses an `ext::` address, because that address
+is a command.
 
 On a remote build machine, the Board server tracks the job and adds the finished project to its own `host.json`, even
 when the page is closed or the Board restarts. The finish page shows **Adding it to the Board** until `host.json` has
