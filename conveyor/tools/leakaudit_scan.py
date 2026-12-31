@@ -295,6 +295,8 @@ def _scan_python(sf, tree, is_long, ignore_residency, project, emit):
             for node in cur_scope:
                 if (isinstance(node, ast.Try) and node.lineno > cur_end
                         and _py_has_finally_cleanup([node], name, methods, imports)
+                        and not (isinstance(cur_st, (ast.With, ast.AsyncWith))
+                                 and _py_early_exit_before(cur_st.body, name, node.lineno, cur_st.lineno))
                         and not _py_early_exit_before(cur_scope, name, node.lineno, cur_st.lineno)):
                     return True
             return False

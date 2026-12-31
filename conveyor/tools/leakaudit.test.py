@@ -256,6 +256,30 @@ class LeakAuditTest(unittest.TestCase):
                 'def bad_with_temp():\n'
                 '    with tempfile.NamedTemporaryFile(delete=False) as wt:\n'
                 '        wt.write(b"x")\n'
+                'def with_raise_before_finally(bad):\n'
+                '    with tempfile.NamedTemporaryFile(delete=False) as wt_raise:\n'
+                '        if bad:\n'
+                '            raise ValueError("bad")\n'
+                '        wt_raise.write(b"x")\n'
+                '    try:\n'
+                '        use(wt_raise.name)\n'
+                '    finally:\n'
+                '        os.unlink(wt_raise.name)\n'
+                'def with_clean_before_finally():\n'
+                '    with tempfile.NamedTemporaryFile(delete=False) as wt_clean:\n'
+                '        wt_clean.write(b"x")\n'
+                '    try:\n'
+                '        use(wt_clean.name)\n'
+                '    finally:\n'
+                '        os.unlink(wt_clean.name)\n'
+                'def with_return_inside_try(bad):\n'
+                '    try:\n'
+                '        with tempfile.NamedTemporaryFile(delete=False) as wt_in_try:\n'
+                '            if bad:\n'
+                '                return None\n'
+                '            wt_in_try.write(b"x")\n'
+                '    finally:\n'
+                '        os.unlink(wt_in_try.name)\n'
                 'def good_temp_attr():\n'
                 '    ft = tempfile.NamedTemporaryFile(delete=False)\n'
                 '    try:\n'
@@ -268,6 +292,18 @@ class LeakAuditTest(unittest.TestCase):
                 '        os.close(fd)\n'
                 '    finally:\n'
                 '        os.unlink(path)\n'
+            ),
+            'proof.py': (
+                'import os, tempfile\n'
+                'def f(bad):\n'
+                '    with tempfile.NamedTemporaryFile(delete=False) as wt:\n'
+                '        if bad:\n'
+                '            return None\n'
+                '        wt.write(b"x")\n'
+                '    try:\n'
+                '        use(wt.name)\n'
+                '    finally:\n'
+                '        os.unlink(wt.name)\n'
             ),
             'cli.sh': (
                 '#!/usr/bin/env bash\n'
@@ -314,6 +350,11 @@ class LeakAuditTest(unittest.TestCase):
         self.assertEqual(by_key.get(('worker.py', 'f')), 'Never released')
         # Bug caught: `with NamedTemporaryFile(delete=False)` missed and `os.unlink(ft.name)` not recognized.
         self.assertEqual(by_key.get(('worker.py', 'wt')), 'Never released')
+        # Bug caught: _covered_by_finally ignored early return/raise inside a with body before a later try/finally.
+        self.assertEqual(by_key.get(('proof.py', 'wt')), 'Error path leaks')
+        self.assertEqual(by_key.get(('worker.py', 'wt_raise')), 'Error path leaks')
+        self.assertNotIn(('worker.py', 'wt_clean'), by_key)
+        self.assertNotIn(('worker.py', 'wt_in_try'), by_key)
         self.assertNotIn(('worker.py', 'ft'), by_key)
         self.assertNotIn(('worker.py', 'path'), by_key)
         self.assertEqual(by_key.get(('cli.sh', 'tmp')), 'Never released')
