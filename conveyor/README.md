@@ -4128,6 +4128,8 @@ Every card lands alone: one card at a time lands, with its own commit on main an
 A card is ready once its review gave a GO and its own product checks and changed tests passed. A Markdown conflict
 keeps the card's place in line. At landing, Conveyor tries the fast resolver once for a Markdown conflict.
 If it cannot resolve the conflict, a second conflict occurs or a code file conflicts, Conveyor starts the rebuild.
+A card that the owner ordered to land with `retry --land` has no such rebuild and no limit on conflicts. At each
+conflict that the resolver does not merge, a session brings the change onto main, and Conveyor reviews the merge again.
 A card that waits on another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
 step once, at its turn, on main as it is then. A card with a GO on its current change can take the turn of a
 card that gave way and has no GO on its current change. This applies even if only the card that gave way is in

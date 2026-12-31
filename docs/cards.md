@@ -2127,7 +2127,9 @@ landed. When its change applies there, its review and its passes stand, even whe
 same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 If the resolver cannot merge the changes, a code file conflicts or the card hits a second conflict, Conveyor
-starts a rebuild session. While a card in the `order` list holds the files, a card outside the list waits for it.
+starts a rebuild session. A card that you ordered to land with `retry --land` has no such rebuild and no limit on
+conflicts. At each conflict that the resolver does not merge, a session brings the change onto main, and Conveyor
+reviews the merge again. While a card in the `order` list holds the files, a card outside the list waits for it.
 So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
