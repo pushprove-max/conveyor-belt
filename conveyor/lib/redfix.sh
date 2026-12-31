@@ -111,48 +111,61 @@ redpushmark() {
 # While a fix card for the file runs, the failure stays, and redheld names its commit: no card is picked for that entry
 # yet. The card can close as already done, or block, with the file still red, and main does not move then.
 redpushdrop() {
-  local main='' s f why rc
+  local main='' s f names why rc
   redheld=()
   redpushmark || return 1
-  while IFS=$'\t' read -r s f; do
+  while IFS=$'\t' read -r s f names; do
     [ -n "$main" ] || main=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") \
       || { echo "conveyor: main's commit could not be read, so the failed files of the push were not checked against it" >&2; return 1; }
-    rc=0; why=$(redcovered "$s" "$f" "$main" < /dev/null) || rc=$?
+    rc=0; why=$(redcovered "$s" "$f" "$main" "$names" < /dev/null) || rc=$?
     [ "$rc" != 3 ] || redheld+=("$s")
     [ "$rc" = 0 ] || continue
     rec=$(jq -c --arg s "$s" --arg f "$f" "$REDKEEP"'map(if .sha != $s then . else
       .cases |= map(select((.push == true and .file == $f) | not))
       | if .push.check? == $f then del(.push) else . end | redkeep end)' <<<"$rec") || return 1
     echo "conveyor: $f failed before the push of ${s:0:12} and gets no fix card of its own: $why" >&2
-  done < <(jq -r '.[] | select((.card // "") == "") | .sha as $s
-    | [(.cases[]? | select(.push == true) | .file), (.push.check? // empty)] | unique[] | [$s, .] | @tsv' <<<"$rec")
+  done < <(jq -r '.[] | select((.card // "") == "") | . as $r
+    | [(.cases[]? | select(.push == true) | .file), (.push.check? // empty)] | unique[] as $f
+    | [$r.cases[]? | select(.push == true and .file == $f) | if .case == $f then .failed // [] else [.case | ltrimstr("\($f): ")] end]
+    | (if $r.push.check? == $f or any(. == []) then [] else add | unique | map({name: .}) end) as $names
+    | "\($r.sha)\t\($f)\t\($names | tojson)"' <<<"$rec")
 }
 # Whether main already dealt with <file>, which failed on <commit>: a commit of main after it changed the file, or a fix
-# card for the file landed after it (an entry of rec names the card; was: the cards an entry had before; fixed: the
-# cards that landed a case of it). A case that a suite runner reported under its own name is of each file that defines it
-# (files). Prints which. Exit 3 when none did but such a card is on the belt, 1 when none is.
+# card for one of its failed cases landed after it (an entry of rec names the card; was: the cards an entry had before;
+# fixed: the cards that landed a case of it). <failed> is those cases, [{name}] (pushcases()), [] when none is known: then
+# a card for any case of the file counts. One of the file's other cases, or of the whole file when none of these had
+# failed in it (covers(), REDSAME), says nothing of this failure once it landed. Nor does a case the entry still holds
+# for a card that fixed names: that card landed without it (redpending()). A case that a suite runner reported under its
+# own name is of each file that defines it (files). Prints which. Exit 3 when none did but a card for the file,
+# whatever its cases, is on the belt, 1 when none is.
 # A card that waits for main (mainwait()) on a case of <commit>'s entry holds nothing back: that entry's own card ends
 # its wait. A commit main does not hold says nothing of main now, so it fails.
-redcovered() { # <commit> <file> <main's commit>
-  local c at got own on=1
+redcovered() { # <commit> <file> <main's commit> <failed>
+  local c at got own hit on=1
   git merge-base --is-ancestor "$1" "$3" && [ "$(git cat-file -t "$1:$2" 2>/dev/null)" = blob ] || return 1
   at=$(git --literal-pathspecs rev-list -n 1 "$1..$3" -- "$2") || return 1
   [ -z "$at" ] || { echo "${at:0:12} changed it on main since"; return 0; }
-  while IFS=$'\t' read -r c own; do
+  while IFS=$'\t' read -r c own hit; do
     # A card in was that `retry` gave back has no lines, which redlive() reads as one that runs: only its landing counts.
     if [ "$own" = true ] && redlive "$c" < /dev/null; then
       [ -e "$CARDS/$c.live" ] && jq -e --arg s "$1" --slurpfile l "$CARDS/$c.live" \
         'any(.[] | select(.sha == $s) | .cases[]?; .case | IN($l[0].mainWait.cases[]?))' <<<"$rec" >/dev/null || on=3
     fi
+    [ "$hit" = true ] || continue
     got=$(cardall "$c" < /dev/null | jq -r 'select(.step == "landed") | .sha // empty') || return 1
     for at in $got; do
       ! git merge-base --is-ancestor "$at" "$3" || git merge-base --is-ancestor "$at" "$1" \
         || { echo "its fix card $c landed since as ${at:0:12}"; return 0; }
     done
-  done < <(jq -r --arg f "$2" 'def offile: .file == $f or any(.files[]?; . == $f);
-    .[] | (select(any(.cases[]?; offile) or .push.check? == $f)
-      | (.card // "" | select(. != "") | [., true]), (.was[]? | [., false])),
-    (.fixed[]? | select(offile) | [.card, false]) | @tsv' <<<"$rec")
+  done < <(jq -r --arg f "$2" --slurpfile names <(printf '%s' "$4") "$REDSAME"'
+    def offile: .file == $f or any(.files[]?; . == $f);
+    def hit: offile and (. as $x | $names[0] == [] or .case == null
+      or any($names[0][].name; . as $k | $x | covers("\($f): \($k)"; $f; $k)));
+    .[] | (select(any(.cases[]?; offile) or .push.check? == $f) | [.fixed[]?.card] as $settled
+      | any(.cases[]?; hit) as $left | (.push.check? == $f) as $check
+      | def credit: $check or ($left and (IN($settled[]) | not));
+        (.card // "" | select(. != "") | [., true, credit]), (.was[]? | [., false, credit])),
+    (.fixed[]? | select(hit) | [.card, false, true]) | @tsv' <<<"$rec")
   return "$on"
 }
 # redpushdrop() on the record itself, for a reader that picks nothing: the loop's look for a fix card to start (redfix(),

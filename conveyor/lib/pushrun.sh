@@ -319,17 +319,14 @@ pushrebroken() { # <file> <sha>
 }
 # Whether main has dealt with <file> since the pushed commit (redcovered(): a landing changed the file, or a fix card of
 # one of its failed cases landed), read as each run of the search starts (pushfile()) and before its answer is filed:
-# PUSHMOVED is that main then, and no answer has a use any more. A fix card of the file's other cases, or of the whole
-# file when these cases had not failed in it, says nothing of this failure.
+# PUSHMOVED is that main then, and no answer has a use any more.
 pushmoved() { # <file> <main's commit, or "" when it could not be read>
   local at=$2 rec='[]' why
   [ -n "$at" ] || { echo "conveyor: main's commit could not be read, so the search for the landing that broke $1 goes on" >&2; return 1; }
   [ "$at" != "$sha" ] || return 1
-  [ ! -s "$MAINRED" ] || rec=$(jq -ce --arg f "$1" --slurpfile names <(printf '%s' "${failed[$1]}") "$REDSAME"'
-    def hit: . as $x | $names[0] == [] or .case == null or any($names[0][].name; . as $k | $x | covers("\($f): \($k)"; $f; $k));
-    .reds | arrays | map(.cases |= map(select(hit)) | if .fixed then .fixed |= map(select(hit)) else . end)' "$MAINRED") \
+  [ ! -s "$MAINRED" ] || rec=$(jq -ce '.reds | arrays' "$MAINRED") \
     || { echo "conveyor: cannot read reds from $MAINRED, so the search for the landing that broke $1 goes on" >&2; return 1; }
-  why=$(redcovered "$sha" "$1" "$at" < /dev/null) || return 1
+  why=$(redcovered "$sha" "$1" "$at" "${failed[$1]}" < /dev/null) || return 1
   PUSHMOVED=$at
   echo "conveyor: the landing that broke $1 is of no more use: $why" >&2
 }

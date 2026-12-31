@@ -2298,7 +2298,9 @@ After all searches finish, Conveyor files one main-fix card that names the faile
 it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
 If the search stops early, the next push tests the files again.
 Before Conveyor starts a fix card for a failed push, it checks main again. It makes no new card for a test file that
-a later commit changed, or that a fix card landed for after the failed commit. The next push runs that file again.
+a later commit changed, or when a fix card for one of its failed cases landed after the failed commit. The next push
+runs that file again. If the landed fix card had only other cases of the file, the failure keeps its own fix card.
+If Conveyor does not know which cases failed, a landed fix card for any case of the file counts.
 While another fix card for the file runs, Conveyor starts no second one. If that card closes or blocks and the file
 is still not repaired, the failure gets its own fix card.
 After it files the card, Conveyor holds the push until main changes. If a fix card for a failed check or test file is

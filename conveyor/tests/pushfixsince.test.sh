@@ -532,6 +532,37 @@ t_pushsearchotherwhole() {
   redwhole
   searchwenton
 }
+# Bug it catches: cf landed during the search and had only the case other, but the next pick took its landing for the fix
+# of total too and dropped that failure. Had cf had total, the failure is dealt with and gets no card.
+t_pushfixothercase() {
+  local tip c
+  searchfix 3
+  redwhole
+  searchwenton
+  cp "$ST/mainred.json" "$ST/kept"
+  jq '(.reds[] | select(.card == "cf") | .cases[0].failed) += ["total"]' "$ST/kept" > "$ST/mainred.json" || fail "total in cf"
+  nofix cf
+  mv "$ST/kept" "$ST/mainred.json"
+  pickbatchfix
+  jq -e --arg s "$tip" --arg c "$c" 'any(.reds[]; .sha == $s and .card == $c and ([.cases[].failed] == [["total"]]))' "$ST/mainred.json" >/dev/null ||
+    fail "the fix card $c does not have total: $(cat "$ST/mainred.json")"
+}
+# Bug it catches: total joined cf after cf's proof, so cf landed other alone and its entry kept total for the next card
+# (redpending()). The pick read that left case as one cf had fixed, and dropped the push's failure of total.
+t_pushfixjoined() {
+  local tip pushed c
+  searchfix 1
+  pushed=$tip
+  redcase other
+  jq '.reds[0].cases += [.reds[0].cases[0] | .case = "lib/cart.test.js: total"]' "$ST/mainred.json" > "$ST/extra" && mv "$ST/extra" "$ST/mainred.json" || fail "joined case"
+  batchlanding cf 0
+  fx_in 'cd "$R" && redpending cf "[{\"name\": \"lib/cart.test.js: other\"}]" &&
+    PUSHRED=1 PUSHNAMES="{\"lib/cart.test.js\":[\"total\"]}" mainredbatch c3 '"$pushed"' lib/cart.test.js lib/cart.test.js ""'
+  [ "$RC" = 0 ] || fail "redpending or the push's failure: $(cat "$T/$CASE/run.out")"
+  pickbatchfix
+  jq -e --arg s "$pushed" 'any(.reds[]; .sha == $s and ([.cases[].failed] == [["total"]]))' "$ST/mainred.json" >/dev/null ||
+    fail "the push's failure of total was dropped: $(cat "$T/$CASE/run.out" "$ST/mainred.json")"
+}
 # The fix card of the whole file does have one of the two cases that fail, and ends the search. Its entry left another
 # file for the next pick (redpending()). Bug it catches: the landed case then lost which cases had failed in it.
 t_pushsearchmovedwhole() {
