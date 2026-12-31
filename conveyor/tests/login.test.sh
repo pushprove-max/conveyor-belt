@@ -485,3 +485,93 @@ t_loginaccount() {
     && [ -d "$LG_HOME/.claude-work" ] && jq -e '.accounts == [] and .keep == 1' "$host" >/dev/null \
     || fail "account remove failed or deleted creds: rc=$rc out=$out"
 }
+
+# Bug caught: mocked SSH login flows broke across providers, left jobs/children alive on cancel or deadline
+# timeout, or failed to recover a dead worker with a live child pgid.
+t_loginsshrecov() {
+  local LG_NOGIT LG_HOME LG_XDG LG_BIN mach state out rc jid cpid pgid started pidf
+  . "$SRC/tests/helpers/loginssh.sh"
+  lg_setup_iso
+  mach=$LG_XDG/conveyor/machine
+  state=$mach/login.json
+  pidf=$T/$CASE/ssh-child.pid
+  lg_ssh_install_stubs "$LG_BIN" "$pidf"
+
+  # Claude over mocked SSH: start -> waiting -> once-only code -> second code refused -> succeeded (prompt erased).
+  out=$(lg_ssh_cmd "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN" "bash '$SRC/conveyor.sh' login start claude --intent add --account sshwork --json"); rc=$?
+  [ "$rc" = 0 ] || fail "ssh login start failed: rc=$rc out=$out"
+  jid=$(jq -r '.jobId' <<<"$out")
+  lg_ssh_wait_phase "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN" "$SRC" "$jid" "waiting" >/dev/null
+  printf 'ssh-code-once\n' | lg_ssh_cmd "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN" "bash '$SRC/conveyor.sh' login code --job '$jid' --json" >/dev/null \
+    || fail "ssh login code failed"
+  out=$(printf 'ssh-code-once\n' | lg_ssh_cmd "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN" "bash '$SRC/conveyor.sh' login code --job '$jid' --json" 2>&1); rc=$?
+  [ "$rc" != 0 ] && jq -e '.error == "code_already_used" or .error == "invalid_input"' <<<"$out" >/dev/null \
+    || fail "ssh second code was not refused: rc=$rc out=$out"
+  lg_ssh_wait_phase "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN" "$SRC" "$jid" "succeeded" >/dev/null
+
+  # Codex, Antigravity, OpenCode, cancel, and job-deadline timeout over mocked SSH.
+  lg_ssh_check_all_providers_and_timeout "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN" "$SRC" "$pidf"
+
+  # Dead-worker recovery: simulate crashed worker holding no lock while child pgid is still alive.
+  local info
+  info=$(python3 - "$SRC/conveyor.sh" <<'PY'
+import os, subprocess, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from pylib.login_common import proc_started
+p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+print(f"{p.pid}:{proc_started(p.pid) or ''}")
+PY
+)
+  cpid=${info%%:*}
+  started=${info#*:}
+  pgid=$cpid
+  mkdir -p -m 700 "$mach/login-jobs"
+  jq -n --arg jid "lg-1700000099-deadbeef" --argjson pgid "$pgid" --arg st "$started" \
+    '{jobId:$jid,cli:"claude",intent:"add",account:"dead",phase:"waiting",prompt:{url:"https://claude.ai/oauth/authorize?s=drop"},pgid:$pgid,childStarted:$st,expiresAtEpoch:(now+600),startedAt:"2026-12-30T00:00:00Z",updatedAt:"2026-12-30T00:00:00Z"}' \
+    > "$state"
+  chmod 600 "$state"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login status --json); rc=$?
+  [ "$rc" = 0 ] && jq -e '.job.phase == "failed" and .job.prompt == null' <<<"$out" >/dev/null \
+    || fail "dead-worker recovery did not fail cleanly or erase prompt: rc=$rc out=$out"
+  if kill -0 -- "-$pgid" 2>/dev/null || kill -0 "$cpid" 2>/dev/null; then
+    kill -9 -- "-$pgid" 2>/dev/null || kill -9 "$cpid" 2>/dev/null || true
+    fail "dead-worker recovery left live child pid=$cpid pgid=$pgid"
+  fi
+}
+
+# Bug caught: control account-policy wrote partial updates on stale expected values or invalid pool entries.
+t_acctpolicy() {
+  local host out rc rec
+  export XDG_CONFIG_HOME=$T/$CASE/config
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "$(dirname "$host")"
+  jq -n '{accounts:[{name:"work",configDir:"~/.claude-work"}],codexAccounts:[{name:"cx",home:"~/.codex-cx"}]}' > "$host"
+  setup '[]'
+  # Apply valid atomic batch.
+  out=$(loop control account-policy \
+    '{"expected":{"guard":null,"guard5h":null,"accountOrder":null,"reviewAccount":null},"set":{"accountOrder":{"claude":[null,"work"],"codex":[null,"cx"]},"reviewAccount":"work","guard":80,"guard5h":70}}' 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "account-policy valid batch failed: rc=$rc out=$out"
+  rec=$(loop control)
+  jq -e '.guard == 80 and .guard5h == 70 and .reviewAccount == "work" and .accountOrder.claude == [null,"work"] and .accountOrder.codex == [null,"cx"]' <<<"$rec" >/dev/null \
+    || fail "account-policy did not save all fields: $rec"
+  # Stale expected value refused with exit 3 and zero partial write.
+  out=$(loop control account-policy \
+    '{"expected":{"guard":50},"set":{"guard":90,"guard5h":60}}' 2>&1); rc=$?
+  [ "$rc" = 3 ] || fail "stale account-policy expected exit 3, got rc=$rc out=$out"
+  rec=$(loop control)
+  jq -e '.guard == 80 and .guard5h == 70' <<<"$rec" >/dev/null \
+    || fail "stale account-policy performed a partial write: $rec"
+  # Invalid pool entry leaves guard untouched.
+  out=$(loop control account-policy \
+    '{"expected":{"guard":80},"set":{"guard":95,"accountOrder":{"claude":["missing"]}}}' 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "invalid account-policy expected exit 2, got rc=$rc out=$out"
+  rec=$(loop control)
+  jq -e '.guard == 80 and .reviewAccount == "work"' <<<"$rec" >/dev/null \
+    || fail "invalid account-policy performed a partial write: $rec"
+  # E11: float-formatted guard (80.0) in control.json matches integer expected guard (80) via jq same(), not _strict_eq.
+  python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["guard"]=80.0; json.dump(d,open(p,"w"))' "$ST/control.json"
+  out=$(loop control account-policy '{"expected":{"guard":80},"set":{"guard":85}}' 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "float guard account-policy rejected valid expected 80: rc=$rc out=$out"
+  jq -e '.guard == 85' <<<"$(loop control)" >/dev/null || fail "float guard account-policy did not save 85"
+}

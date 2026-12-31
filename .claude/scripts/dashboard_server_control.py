@@ -224,6 +224,7 @@ def _seat_ok(a, v):
         return v[1] in CARD_SEATS and seat_args_ok(v[2:], 'clear')
     if a in ('account', 'review-account'):  # one of the host file's accounts, by name (the host checks it is listed); none: no account
         return n == 0 or (n == 1 and ACCOUNT.fullmatch(v[0]) is not None)
+    return _accounts_val.account_control_ok(a, v)
 
 
 def _policy_ok(a, v):
@@ -950,6 +951,7 @@ def run_script(args, timeout, env=None, stdin=None):
 
 
 # Imported at end so circular callers (_pages, _auth, _notes, _patterns) see all _control definitions initialized.
+import dashboard_server_accounts_validate as _accounts_val
 import dashboard_server_auth as _auth
 import dashboard_server_patterns as _patterns
 import dashboard_server_spine as _spine

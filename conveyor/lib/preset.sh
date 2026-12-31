@@ -15,7 +15,8 @@
 #   A preset never holds the per-card settings (cards), filing, testsFrom or the record's state (held, order,
 #   now, startHeld, preset...), nor a devbox suite machine's setupAt. Apply keeps an account the host file does
 #   not list, a devbox suite machine on a machine with no devbox command or a named box the account does not have, a
-#   seat whose CLI is not installed and, from a Board member (CONVEYOR_PRESET_MEMBER), any suite machine (presetdiff()).
+#   seat whose CLI is not installed and, from a Board member (CONVEYOR_PRESET_MEMBER), any suite machine, guard,
+#   account or reviewAccount (presetdiff()).
 #   A devbox suite machine is applied under this project's tag (suitetag(), lib/control.sh).
 # - The record's preset: {id, version, at, set, was}: the preset applied last, its version then, when, the set of that
 #   version that the apply took, the changes it left as they are taken out (what the record is compared with, and what
@@ -207,9 +208,8 @@ presetgetsh() { # <id>
 
 # What applying <preset> to the record <c> would change: {id, name, version, changes: [{key, path, now, after, kept}],
 # same: [keys], notin: the rules a preset can set that this one does not}. A devbox suite machine is compared and
-# applied as this project's (pmachine()). kept: why a change is left as it is (a suite machine from a Board member,
-# CONVEYOR_PRESET_MEMBER: only an admin chooses where a release's suite runs, as the Board's suite-machine action
-# says; a seat whose CLI this machine has not installed; an account the host file does not list (acctdir()); a devbox
+# applied as this project's (pmachine()). kept: why a change is left as it is (a suite machine, guard, account or
+# reviewAccount from a Board member, CONVEYOR_PRESET_MEMBER: only an admin changes those settings; a seat whose CLI this machine has not installed; an account the host file does not list (acctdir()); a devbox
 # suite machine on a machine with no devbox command, or of a box the account's devboxes do not name (presetboxes());
 # or the change the record's checks refuse with the record's own rules: teststep solo or testskip on onto teststeponly
 # on, or teststeponly on onto either, SOLOBAD and TESTSKIPBAD), which Apply leaves as it is and applies the others.
@@ -231,6 +231,8 @@ presetdiff() { # <control record> <preset>
     | {id: $p.id, name: $p.name, version: $p.version,
        changes: ([$f[] | . as $e | ($c | getpath($e.path)) as $now | select($now != $e.value)
          | {key, path, now: $now, after: .value, kept: (if .path == ["suiteMachine"] and $m != "" then "kept: only an admin changes where the release suite runs"
+             elif .path == ["guard"] and $m != "" then "kept: only an admin changes the usage guard"
+             elif (.path == ["account"] or .path == ["reviewAccount"]) and $m != "" then "kept: only an admin changes the account"
              elif pseat and .value != null and (.value.cli | IN($ARGS.positional[])) then "kept: the CLI is not installed"
              elif .path == ["account"] or .path == ["reviewAccount"] then (if .value | IN($na[]) then "kept: the host file lists no such account" else null end)
              elif .path == ["suiteMachine"] and (.value.kind? // null) == "devbox" then
@@ -488,9 +490,15 @@ presetundosh() { # [--at <time>]
   c=$(ctl) || return 1
   [ $# = 0 ] || jq -e --arg a "$2" '.preset.at == $a' <<<"$c" >/dev/null \
     || { echo "conveyor: the last preset apply is not the one made at $2: $(jq -r '.preset | if . == null then "no preset is in force" else "the apply in force is \(.id) at \(.at)" end' <<<"$c"); nothing changed" >&2; return 2; }
-  # Only an admin chooses where a release's suite runs (presetdiff()): a Board member's Undo never puts one back.
-  [ -z "${CONVEYOR_PRESET_MEMBER:-}" ] || ! jq -e '.preset.was | objects | has("suiteMachine")' <<<"$c" >/dev/null \
-    || { echo "conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed" >&2; return 2; }
+  # Only an admin changes suiteMachine, guard, account, or reviewAccount (presetdiff()): a Board member's Undo never puts one back.
+  if [ -n "${CONVEYOR_PRESET_MEMBER:-}" ]; then
+    ! jq -e '.preset.was | objects | has("suiteMachine")' <<<"$c" >/dev/null \
+      || { echo "conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed" >&2; return 2; }
+    ! jq -e '.preset.was | objects | has("guard")' <<<"$c" >/dev/null \
+      || { echo "conveyor: preset undo: only an admin undoes an apply that changed the usage guard; nothing changed" >&2; return 2; }
+    ! jq -e '.preset.was | objects | (has("account") or has("reviewAccount"))' <<<"$c" >/dev/null \
+      || { echo "conveyor: preset undo: only an admin undoes an apply that changed the account; nothing changed" >&2; return 2; }
+  fi
   x=$(jq -ce "$PRESETJQ"'.preset.was | objects | del(.preset) | pflat | map({key, path, after: .value})' <<<"$c") \
     || { echo "conveyor: no preset apply to undo; nothing changed" >&2; return 1; }
   y=$(presetlanesbad "$c" "$x") || return 1

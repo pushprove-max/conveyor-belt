@@ -2489,6 +2489,7 @@ control() { # [action [arguments]]
         || { echo "conveyor: $1 is not one of the accounts the host file $HOST lists; nothing changed" >&2; return 2; }
       f='.'$x' = ($v[0] // null)' ;;
     account-order) { [ $# -ge 2 ] && [[ $1 =~ ^(claude|codex)$ ]]; } || { bad; return; } ;;
+    account-policy) [ $# = 1 ] || { bad; return; } ;;
     # Held opens a span and Queue closes it: adopt() holds every issue opened in any span, whenever it first sees it.
     # Each end is the newest issue's number at the switch, not a time: createdAt is in whole seconds, so a time cannot
     # tell an issue opened in the switch's second before it from one opened after it, and GitHub numbers issues in the
@@ -2577,7 +2578,7 @@ control() { # [action [arguments]]
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
   # picked, wake the running loop, so it picks from the new record now, not once its timer or its slot fill ends.
-  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | codex-guard | codex-guard-5h | dep-guard | force | rules | unpin | account-order) wakeloop ;; esac
+  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | codex-guard | codex-guard-5h | dep-guard | force | rules | unpin | account-order | account-policy) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
   # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
@@ -2646,7 +2647,7 @@ P2BATCHOFF="rules.p2followups is batch while rules.harmbatch is off; P2/P3 follo
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
 # control() makes (ctlsync()).
 # Part 2 of the port: the seats' and accounts' actions (pylib/control/seats.py and routes.py).
-CTLPY='^(pause|resume|stop|cap|guard|guard-5h|codex-guard|codex-guard-5h|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|relnotes|fix|test-fix|card|heals|account|review-account|account-order)$'
+CTLPY='^(pause|resume|stop|cap|guard|guard-5h|codex-guard|codex-guard-5h|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|relnotes|fix|test-fix|card|heals|account|review-account|account-order|account-policy)$'
 # pylib.control (pylib/control/) called with <args> after the state folder. With CONVEYOR_STDB_SOCK set and
 # CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that socket (its module control,
 # pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own. Else it runs the package by its
@@ -2683,7 +2684,7 @@ ctlpy() { # <file> <hold log> <by> [args]
     esac ;;
     model | reviewer | judge | tests | relnotes | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
     card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
-    account | review-account | account-order)
+    account | review-account | account-order | account-policy)
       _ddir=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
       [ -z "${VERSIONS:-}" ] || _ddir=${VERSIONS%/*}
       k=("host=$HOST" "home=${HOME:-}" "data=$_ddir" "st=${ST:-}") ;; esac

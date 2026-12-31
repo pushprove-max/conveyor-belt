@@ -863,7 +863,9 @@ as the default login with `CLAUDE_CONFIG_DIR` unset.
 sets none (the default login; for reviews, the cards' account). `conveyor.sh control account-order <claude|codex> <default|name>...`
 sets an ordered pool of accounts (`default` stands for the host's default login), and
 `conveyor.sh control account-order <claude|codex> --clear` clears it. Empty lists, duplicate entries and unlisted names
-are refused. When `accountOrder.claude` is set, `account` stays synced to its first entry and
+are refused. `conveyor.sh control account-policy <json>` updates `accountOrder`, `reviewAccount`, `account`, `guard`,
+and `guard5h` together when every field in `expected` matches the current record; any mismatch or invalid value changes
+nothing (exit 3 when stale). When `accountOrder.claude` is set, `account` stays synced to its first entry and
 `conveyor.sh control account` is refused until you clear the pool; `control review-account <name>` must name an account
 in the pool, or `default` when the pool includes `default`. Clearing the Claude pool also clears `reviewAccount` when
 it was `default`. The Board's Rules tab sets `account` and `review-account`.
