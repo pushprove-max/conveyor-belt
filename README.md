@@ -643,11 +643,7 @@ Turns the Foreman's automatic decision mode on, narrows it to formalities you an
 
 Runs one Codex adversarial pass and then Codex review rounds with fixes and commits until no P0 to P2 finding remains, or previews rounds in the fast lane without landing.
 
-```
-/conveyor-belt:plan <what you want to do>
-```
-
-Picks the skill or ordered skills from `mattpocock-skills` for your task and tells you what to type without starting the work, offering to install the plugin if it is missing.
+To plan work, open the **Plan** tab on the Board ([Plan page](docs/board.md#plan-page)).
 
 ## Requirements
 

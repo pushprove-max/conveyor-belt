@@ -48,24 +48,21 @@ t_leanclaudeabsent() {
     || fail "audoctor without marketplace mismatch: $out"
 }
 
-# Bug caught: setup() accepted retired --matt-skills or ran autoupdate when Claude or the plugin was absent, and
-# doctor() emitted the retired plugin check or failed non-Claude hosts / standalone Claude seats instead of skipping.
+# Bug caught: setup() ran autoupdate when Claude or the plugin was absent, and
+# doctor() emitted a missing-plugin check or failed non-Claude hosts / standalone Claude seats instead of skipping.
 t_doctorgatedclaude() {
   local X noclaude b=$T/$CASE/bin out rc
   sample
   X=$D/conveyor/conveyor.sh
   noclaude=$(without claude) || fail "without claude failed"
   rm -rf "$CLAUDE_CONFIG_DIR"
-  # 1. setup() without claude skips autoupdate cleanly and rejects the retired --matt-skills flag as unknown.
+  # 1. setup() without claude skips autoupdate cleanly.
   out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$noclaude bash "$X" setup --board-only --owner Dana --product src/ --test t --pin 2>&1); rc=$?
   [ "$rc" = 0 ] \
     && grep -qF 'Auto-update for the conveyor-belt marketplace: skipped: Claude Code is not installed' <<<"$out" \
     && ! grep -qF 'skipped (Board-only setup)' <<<"$out" \
     && [ ! -e "$CLAUDE_CONFIG_DIR" ] \
     || fail "board-only setup without claude failed or touched Claude dir (rc=$rc): $out"
-  out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$noclaude bash "$X" setup --matt-skills yes 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == usage:* ]] && ! grep -qF -- '--matt-skills' <<<"$out" \
-    || fail "setup accepted retired --matt-skills flag (rc=$rc): $out"
   # 2. Full non-Claude project doctor emits skipped status lines for all Claude-only integrations and passes,
   # even when OpenCode 1.x is on PATH with no seat using OpenCode (#3917 E2).
   local oc1=$T/$CASE/oc1
@@ -120,13 +117,13 @@ EOF
     && grep -qxF 'board readiness: ready' <<<"$out" \
     && grep -qxF 'build readiness: ready' <<<"$out" \
     || fail "doctor for standalone Claude seat without plugin failed (rc=$rc): $out"
-  # 4. With plugin active (CLAUDE_PLUGIN_ROOT set) and empty installed_plugins.json, doctor emits no retired plugin check.
+  # 4. With plugin active (CLAUDE_PLUGIN_ROOT set) and empty installed_plugins.json, doctor emits no missing-plugin check.
   out=$(cd "$S" && env CLAUDE_PLUGIN_ROOT="$D" PATH=$b:$noclaude bash "$X" doctor 2>&1); rc=$?
   [ "$rc" = 0 ] \
-    && ! grep -qi 'mattpocock' <<<"$out" \
+    && ! grep -qF 'missing: the plugin' <<<"$out" \
     && grep -qxF 'board readiness: ready' <<<"$out" \
     && grep -qxF 'build readiness: ready' <<<"$out" \
-    || fail "doctor with active plugin failed or emitted retired plugin check (rc=$rc): $out"
+    || fail "doctor with active plugin failed or emitted missing-plugin check (rc=$rc): $out"
 }
 
 # Bug caught (#4597): after retiring Serena writes from lean.sh, setup --lean-settings no failed to undo a legacy v2

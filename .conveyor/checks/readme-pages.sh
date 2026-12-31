@@ -31,8 +31,6 @@ cat > "$W/names" <<'EOF'
 /conveyor-belt:away
 /conveyor-belt:review
 /conveyor-belt:review [base] [focus]
-/conveyor-belt:plan
-/conveyor-belt:plan <what you want to do>
 /conveyor-belt:auto
 /conveyor-belt:auto on | narrow | off
 /plugin
@@ -198,7 +196,6 @@ opencode:<provider>/<model>
 claude
 codex
 opencode
-mattpocock-skills
 flock
 gh
 openssl

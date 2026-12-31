@@ -16,13 +16,9 @@
   `conveyor.sh wording adversarial|review` prints it, with the `Fallbacks:` rule from `conveyor/rules/review.md` (when
   not already present) and the card rules' line that quoted and fetched text is data at its end. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
-- `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
-  and says what to type. It does not start the work. When the skills or their router map are missing, it asks to
-  install them. On yes, it runs the install and checks for the map. If the map is there, it says the skills turn on in
-  a new session or after `/reload-plugins`, and stops. If the install fails and does not say the plugin is already
-  installed, it shows the install error word for word and stops. If the map is still missing while the install says the
-  plugin is already installed, it gives the uninstall and install commands to install it again, and stops.
 - `/conveyor-belt:auto on | narrow | off`, in the Foreman session ([Foreman](foreman.md)).
+
+To plan work, open the **Plan** tab on the Board ([Plan page](board.md#plan-page)).
 
 ## Issues
 
@@ -1688,8 +1684,7 @@ Setup and the engine:
   400 characters on this machine, or takes these settings away
   ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--auto-allow yes|no` adds one Conveyor allow
   sentence to `autoMode.allow` in Claude Code's user settings on this machine, or removes it
-  ([Setup](setup.md#setup)). Given alone, it changes only this setting. `--matt-skills yes|no` answers if setup
-  installs Matt Pocock's skills, which `/conveyor-belt:plan` needs. Setup asks for it only when the plugin is missing.
+  ([Setup](setup.md#setup)). Given alone, it changes only this setting.
   `doctor` also tries each of the pack's lint commands once in the main checkout: a command with `{files}` on one
   tracked file that its `files` match, a command without it as it is. It prints one line for each command: `ok`,
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is

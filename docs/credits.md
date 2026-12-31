@@ -33,8 +33,6 @@ them:
 
 Conveyor features are built on these works, which Conveyor does not copy:
 
-- [Matt Pocock's skills](https://github.com/mattpocock/skills) (`mattpocock-skills`) by Matt Pocock, MIT license: the
-  plan command recommends skills from this plugin.
 - [Claude Code](https://github.com/anthropics/claude-code) by Anthropic, Anthropic's commercial terms: it runs the
   builder, reviewer and Foreman sessions.
 - [Codex CLI](https://github.com/openai/codex) by OpenAI, Apache-2.0 license: the Codex reviewer and builder models.

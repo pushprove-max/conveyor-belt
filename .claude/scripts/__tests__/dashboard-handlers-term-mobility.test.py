@@ -252,14 +252,12 @@ class TerminalMobilityTests(unittest.TestCase):
                 # Bug (E7): plugin commands must carry the conveyor-belt: namespace prefix and never overwrite builtin /plan.
                 if cli == 'claude':
                     self.assertIn('conveyor-belt:setup', by_name)
+                    self.assertEqual(by_name['conveyor-belt:setup']['source'], 'plugin')
                     self.assertEqual(by_name['conveyor-belt:setup']['trigger'], '/conveyor-belt:setup')
                     self.assertTrue(by_name['conveyor-belt:setup']['native'])
                     self.assertIn('plan', by_name)
                     self.assertEqual(by_name['plan']['source'], 'builtin')
                     self.assertEqual(by_name['plan']['trigger'], '/plan')
-                    if 'conveyor-belt:plan' in by_name:
-                        self.assertEqual(by_name['conveyor-belt:plan']['source'], 'plugin')
-                        self.assertEqual(by_name['conveyor-belt:plan']['trigger'], '/conveyor-belt:plan')
 
     def test_history_search_scoping_capabilities_transcript_search_and_resume(self):
         # Bug: history search leaking another user's managed sessions, allowing non-admins scope=all,
