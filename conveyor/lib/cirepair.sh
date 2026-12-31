@@ -98,7 +98,8 @@ _cirepair_run_jobs() { # <https://host/owner/name> <run_id> <out_file>
 
 # Print the red job of a run that has the check's own name, or nothing: another red job of the run is not this check's
 # failure. eval_check_run() in pylib/forge/ci_eval.py, which made the check red, also decides which job is red. Of two
-# red jobs with that name, the one that ran steps comes first (a skipped job has none). Fails on a malformed list.
+# red jobs with that name, the one that ran steps comes first, then one that was not skipped (a job cancelled before it
+# got a runner has no steps either). Fails on a malformed list.
 _cirepair_red_job() { # <check_name> <jobs_file>
   local root
   root=$(_tracker_root) || return 1
@@ -110,7 +111,7 @@ with open(sys.argv[3], encoding="utf-8") as f:
     jobs = json.load(f)
 red = [j for j in jobs if j["name"] == sys.argv[2] and eval_check_run(j)[0] == "red"]
 if red:
-    print(json.dumps(next((j for j in red if j.get("steps")), red[0])))
+    print(json.dumps(min(red, key=lambda j: (not j.get("steps"), j["conclusion"] == "skipped"))))
 ' "$root" "$1" "$2"
 }
 
@@ -336,8 +337,8 @@ _cirepair_load_cards() {
   cards_loaded=1
 }
 
-# Report in cirepairsync()'s own summary that the filed cards of its check <name> could not be worked out: its state
-# stays as it was, and no card is filed.
+# Report in cirepairsync()'s own summary that the filed cards of its check <name> could not be worked out: its count
+# and its filed cards stay as they were, and no card is filed.
 _cirepair_history_failed() {
   echo "conveyor: cannot work out the filed fix cards of $name; no check fix card filed" >&2
   summary=$(jq -c --arg n "$name" \
@@ -460,7 +461,10 @@ cirepairsync() { # <sha> <names_json> <ci_json>
       continue
     fi
 
-    # Red check
+    # Red check. One already in Needs you names the failed run of this push, also while repair is off.
+    if [ "$needs_you" = true ]; then
+      state=$(jq -c --arg n "$name" --arg s "$sha" --arg u "$curl" '.checks[$n] |= (.needsYouSha = $s | .needsYouUrl = $u)' <<<"$state")
+    fi
     if [ "$enabled" = false ]; then
       summary=$(jq -c --arg n "$name" \
         --argjson v "$(_cirepair_summary_entry off "" "$landed_in_row" "$needs_you" "$curl" "automatic check repair is off")" '.[$n] = $v' <<<"$summary")

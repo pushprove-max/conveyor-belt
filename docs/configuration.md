@@ -3088,9 +3088,9 @@ you turn repair off or a newer push goes out while Conveyor reads the log, it fi
 
 Conveyor files at most one fix card for each check and push. A later red push for the same check files nothing while
 its fix card is open or not yet in that push. After two landed fix cards in a row for the same check still fail,
-Conveyor files no third card and puts the check under **Needs you** with the run link. A green result sets the count
-to 0. A missing or unreadable check files nothing, and Conveyor never starts a failed workflow run for a push again
-by itself.
+Conveyor files no third card and puts the check under **Needs you** with the run link. When a later push fails the
+same check, the link changes to the run of that push. A green result sets the count to 0. A missing or unreadable
+check files nothing, and Conveyor never starts a failed workflow run for a push again by itself.
 
 When `cardChecksWorkflow` is set, Conveyor runs that workflow for each card after Review and Test, before the card
 lands. A card whose change has no file in `cardChecksPaths` lands with no run. The step of the card's records is

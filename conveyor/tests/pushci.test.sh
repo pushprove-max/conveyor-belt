@@ -316,6 +316,10 @@ t_pushcirepairjob() {
   jq -cn '{jobs: [{id: 81, name: "Gate", status: "completed", conclusion: "skipped", steps: []},
     {id: 82, name: "Gate", status: "completed", conclusion: "failure", steps: [{name: "Unit", conclusion: "failure"}]}]}' > "$STUB/ci-run-jobs.json"
   out=$(la_eng eval "_cirepair_job_info '$url' Gate") && [ "$(jq -r .step <<<"$out")" = Unit ] || fail "a skipped job hid the failed one: $out"
+  # Bug caught: of two jobs with no steps, the skipped one listed first gave its log, not the one cancelled in the queue.
+  jq -cn '{jobs: [{id: 81, conclusion: "skipped"}, {id: 82, conclusion: "cancelled"}] | map(. + {name: "Gate", status: "completed", steps: []})}' > "$STUB/ci-run-jobs.json"
+  : > "$STUB/ci-job-calls"; out=$(la_eng eval "_cirepair_job_info '$url' Gate") || fail "the cancelled job was not read: $out"
+  [ "$(grep -o 'jobs/.*/logs' "$STUB/ci-job-calls")" = jobs/82/logs ] || fail "the log is not the cancelled job's: $(cat "$STUB/ci-job-calls")"
   # Bug caught: only the first 100 jobs of a run were read, so the check's own job on page two was not found.
   jq -cn '{total_count: 101, jobs: [range(100) | {id: ., name: "lint", status: "completed", conclusion: "success"}]}' > "$STUB/ci-run-jobs.json"
   jq -cn '{total_count: 101, jobs: [{id: 82, name: "Gate", status: "completed", conclusion: "failure", steps: [{name: "Late", conclusion: "failure"}]}]}' > "$STUB/ci-run-jobs.2.json"
@@ -478,6 +482,10 @@ t_pushcirepairlimit() {
   CONVEYOR_GITHUB='' loop snapshot --fresh >/dev/null 2>&1 || fail "snapshot --fresh failed"
   jq -e --arg u "$url3" 'any(.needsYou.remoteCi[]; .check == "Gate" and .url == $u and (.reason | endswith($u)) and .landedInRow == 2)' "$ST/snapshot.json" >/dev/null \
     || fail "needsYou.remoteCi missing Gate limit item: $(jq -c .needsYou.remoteCi "$ST/snapshot.json")"
+  # Bug caught: a later red push of the check left Needs you on the failed run and commit of the push before it.
+  pci_push 'still red' red "${url3/103/203}" && CONVEYOR_GITHUB='' loop snapshot --fresh >/dev/null 2>&1 || fail "snapshot --fresh failed (still red)"
+  jq -e --arg u "${url3/103/203}" --arg s "$(git -C "$R" rev-parse HEAD)" '.needsYou.remoteCi | length == 1 and (.[0] | .url == $u and .sha == $s and (.reason | endswith($u)))' \
+    "$ST/snapshot.json" >/dev/null || fail "Needs you kept the link of the earlier push: $(jq -c .needsYou.remoteCi "$ST/snapshot.json")"
   # Green resets count to 0 and clears needsYou.
   git -C "$R" commit -q --allow-empty -m 'green 4'
   sha4=$(git -C "$R" rev-parse HEAD)

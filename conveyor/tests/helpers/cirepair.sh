@@ -50,6 +50,14 @@ pci_set() { # <file_name: sha or ci-default> <state: green|red|pending|missing|u
   esac
 }
 
+# Make a commit the last push of main, with its check in the given state.
+pci_push() { # <commit_message> <state: as pci_set> [url]
+  local sha
+  git -C "$R" commit -q --allow-empty -m "$1" && sha=$(git -C "$R" rev-parse HEAD) || return 1
+  printf '%s origin main\n' "$sha" > "$ST/pushed"
+  pci_set "$sha" "${@:2}"
+}
+
 # Wrap pci_stubs' gh with Actions job/log endpoints and record any rerun call.
 pci_repair_stubs() { # [remote_url]
   pci_stubs "$@"
