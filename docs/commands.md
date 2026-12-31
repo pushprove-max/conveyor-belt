@@ -2045,7 +2045,8 @@ GitHub and releases:
   `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite, no remote CI checks and no deployment test
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
-  stops the run only when the run is of that version. Both cancel the run's deployment test on GitHub, and exit with 3
+  stops the run only when the run is of that version. It also stops a `release-prep` of that version that runs while a
+  release waits for its [deployment test](releases.md#the-deployment-test). Both cancel the run's deployment test on GitHub, and exit with 3
   when the release is stopped but GitHub did not cancel that test.
   `release-run stop <since>` is the **Stop** of a run that an older version of Conveyor left waiting for its notes card. It ends only the wait of the run
   that started at `<since>`. If that run has started again, it stops nothing.

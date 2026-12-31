@@ -3,8 +3,9 @@
 # commit to release, once the suite passed there, and only its pass lets release() (commands/release-prep.sh) go on.
 # reldeploy() starts it, or takes the kept pass of that commit, or goes on with a run that a killed release left. Its
 # wait lets the release hold go (relholdlet(), lib/push.sh): cards land and pushes run. A commit that landed meanwhile
-# has no pass, so the release is then refused. It keeps the release lock, as the suite does: the lock stops no landing or
-# push, and an engine restart waits for it (relunder(), lib/pick.sh), which would else end the release in its wait.
+# has no pass, so the release is then refused. It keeps the release lock, as the suite does: an engine restart waits for
+# it (relunder(), lib/pick.sh), and a second release is refused. A release-prep is not: it runs beside the wait
+# (relbeside(), below).
 # The test's record: $CARDS/release/deploy.json, which keeps a pass for its commit, and a copy as deploy in the run's
 # record (run.json), which the Board shows: {workflow, repo, sha, conveyorRun (the release run's id, which the workflow
 # gets as conveyor_run), runId, url, status: running, passed, failed, cancelled, timed out or unverified (no result that
@@ -70,6 +71,29 @@ relstopdeploy() { # <the run's pid> <its since>
   rd_put --arg t "$(clock)" '.status = "cancelled" | .reason = "stopped by the owner" | .ended = $t' \
     || { echo "conveyor: release-run stop: the deployment test is cancelled on GitHub, but its record could not be written" >&2; return 1; }
   echo "conveyor: release-run: the deployment test is cancelled on GitHub"
+}
+
+# For release-prep, refused the release lock (rellock(), releasego(), commands/release-prep.sh): the lock of a
+# release-prep that runs beside a release, release/prep.lock, its descriptor in RELPREPLK. 1: the run that holds the
+# release lock does not wait on its deployment test, or a release-prep runs beside it already. What must stay true: the
+# two never write one record (relbesiderec()), nor use the checkout or release/wt at the same time. Each works only
+# holding RELHOLD, which the release lets go for its wait alone (reldeploy()): a wait that ends after the look here makes
+# this release-prep wait for the release's end (relhold(), lib/push.sh), and one that ends later waits for this one's.
+RELPREPLK=''
+relbeside() {
+  local p
+  p=$(jq -er 'select(.step == "release" and .ended == null and .deploy.status == "running") | .pid | numbers' "$RELRUN" 2>/dev/null) && relalive "$p" && ! relheld || return 1
+  { exec {RELPREPLK}>>"$CARDS/release/prep.lock"; } 2>/dev/null || return 1
+  flock -n "$RELPREPLK" || { exec {RELPREPLK}>&-; return 1; }
+}
+# This process's run record is that of the release-prep beside a release, not the release's.
+relbesiderec() { RELBESIDE=$CARDS/release/prep.json RELRUN=$CARDS/release/prep.json; }
+# For releasestop() (lib/fulltest.sh): the run to stop is the release-prep beside a release: no live run of <version>
+# (any, with none given) has the release's record, and that release-prep is one.
+relstopbeside() { # [<version>]
+  local p q='select((.ended == null or .coverage == "running") and ($v == "" or .version == $v)) | .pid | numbers'
+  ! { p=$(jq -er --arg v "${1:-}" "$q" "$RELRUN" 2>/dev/null) && relalive "$p"; } \
+    && p=$(jq -er --arg v "${1:-}" "$q" "$CARDS/release/prep.json" 2>/dev/null) && relalive "$p" && relbesiderec
 }
 
 # A jq filter: the record of a `release` that ended with a deployment test that did not pass, else nothing.
@@ -162,6 +186,7 @@ reldeploy() { # <commit> <its branch on GitHub> [1: a retry, `release-run deploy
   echo "conveyor: release: the deployment test, ${wf##*/}, $([ "$was" = running ] && echo 'still runs' || echo 'runs') on GitHub on ${sha:0:12}; cards land meanwhile"
   relholdlet || { rd_no "runs, but the release hold could not be let go for its wait"; return 1; }
   rd_wait || return 1
+  ! relpreps || echo "conveyor: release: the deployment test passed; the release goes on once the release-prep beside it ends"
   relholdtake release || { rd_no "passed on ${sha:0:12}, but the release hold could not be taken again"; return 1; }
   now=$(git rev-parse -q --verify HEAD) || now=''
   [ "$now" = "$sha" ] || { relrec '.moved = true'; rd_no "passed on ${sha:0:12}, but $BRANCH is now at ${now:0:12}: a card landed, and that commit has no pass; press Run again on the new main"; return 1; }

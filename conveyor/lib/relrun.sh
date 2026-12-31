@@ -38,8 +38,10 @@ RELREASONS='def relreasons:
          or ((startswith("conveyor: ") | not) and test("^(.*/)?testcache/v1/[0-9a-f]{16}-(([0-9a-f]{40}|[0-9a-f]{64})-)?[0-9a-f]{64}(\\.calls |, |: )")))
         | not)
     | sub("^conveyor: [a-z-]+: (refused, nothing tagged or released: )?"; "")];'
+# RELBESIDE: the record a release-prep beside a release writes in place of run.json (relbesiderec(), lib/reldeploy.sh).
+RELBESIDE=''
 relrunjq() {
-  local f=$CARDS/release/run.json lk t='' rc=1 p=''
+  local f=${RELBESIDE:-$CARDS/release/run.json} lk t='' rc=1 p=''
   [ "${1:-}" != --print ] || { p=1; shift; }
   mkdir -p "${f%/*}" && { exec {lk}>>"$f.lock"; } 2>/dev/null || return 1
   if flock "$lk" && t=$(mktemp "$f.XXXXXX"); then

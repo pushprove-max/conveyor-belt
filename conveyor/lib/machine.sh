@@ -656,9 +656,10 @@ restartbusy() {
 # the look to the end of the restart, the lock refuses that run, and relrelost() takes its mark off after it. Fails
 # with 1, none kept, when a run holds one (RELBUSY: its repo), or with 2 when the records do not read. A project whose
 # cards folder cannot be named, or that has no release folder (no run.json, so no run for a loop to start), is passed
-# over, as by relanywhere() (lib/install.sh).
+# over, as by relanywhere() (lib/install.sh). The lock of a release-prep beside a release (relbeside(),
+# lib/reldeploy.sh), which can outlive the release, is taken the same way.
 relfreeze() {
-  local r m d h fd recs dirs=()
+  local r m d h k fd recs dirs=()
   RELFROZEN=() RELBUSY=''
   recs=$(projects) || return 2
   [ -z "${CARDS:-}" ] || dirs+=("$REPO"$'\t'"$CARDS/release")
@@ -671,10 +672,12 @@ relfreeze() {
     [ -d "$d" ] || continue
     # One lock file is opened once: a second open of it would be refused by this shell's own hold. p_fdis, not a test
     # of /dev/fd/<n> against the file, which is false on macOS.
-    for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do ! p_fdis "$fd" "$d/lock" || continue 2; done
-    { exec {fd}>>"$d/lock"; } 2>/dev/null || continue # release-run cannot make it either: no run starts there
-    flock -n "$fd" || { exec {fd}>&-; relthaw; RELBUSY=$r; return 1; }
-    RELFROZEN+=("$fd")
+    for k in "$d/lock" "$d/prep.lock"; do
+      for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do ! p_fdis "$fd" "$k" || continue 2; done
+      { exec {fd}>>"$k"; } 2>/dev/null || continue # release-run cannot make it either: no run starts there
+      flock -n "$fd" || { exec {fd}>&-; relthaw; RELBUSY=$r; return 1; }
+      RELFROZEN+=("$fd")
+    done
   done
 }
 relthaw() { local fd; for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do exec {fd}>&-; done; RELFROZEN=(); }

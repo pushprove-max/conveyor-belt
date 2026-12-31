@@ -4722,13 +4722,13 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    When `push.ci` is configured and **Remote checks** is On, Step 2 shows the **Remote checks** strip and stops before
    running the local suite if remote checks failed on the pushed commit.
 3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
-   holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, Step 3 shows
+   holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, this step shows
    the **Remote checks** strip for the candidate commit, including an identical-tree landing parent match on a merge
    commit. Running or failed remote checks refuse the release with a run or commit checks link. **Release without
    tests** skips the local full suite, remote checks and the deployment test.
 
-The step **Deployment test** shows the workflow, the commit, the time it takes, the GitHub run and the jobs done.
-**Open on GitHub** opens that run. While the test runs, **Stop** cancels it on GitHub and ends the release run. After a
+The step **Deployment test** shows the workflow, the commit and the time it takes. **Open on GitHub** opens the GitHub
+run. While the test runs, the step also shows the jobs done, and **Stop** cancels it on GitHub and ends the release run. After a
 failure, the step names the job and the step that failed, and **Release** waits. **Run it again** runs the release again
 with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
 When the card lands, the test does not start by itself: click **Run it again**
@@ -4848,11 +4848,11 @@ found no warnings, when the scan failed or when the project has no release tag.
   pass and runs `conveyor.sh release <version>` ([Releases](releases.md)). Else Conveyor runs
   `conveyor.sh release-prep <version>`, which runs the whole suite first, and runs `conveyor.sh release <version>` when
   the suite passes. The second click's text says which of the two occurs. When remote checks are set up for the
-  project, step 2 shows a stop notice if `release-prep` refused before the suite for red or pending checks, and step 3
-  shows the candidate's remote check status, any accepted identical-tree landing parent match, and a link to checks
+  project, step 2 shows a stop notice if `release-prep` refused before the suite for red or pending checks, and the step
+  **Release** shows the candidate's remote check status, any accepted identical-tree landing parent match, and a link to checks
   when pending or red. A live pending or red check refuses a normal release before the suite runs, with the check link.
   Release anyway and Release without tests, below, also start a release.
-- **Release without tests** sits in step 3 beside **Release** (and in the version box after a failed suite). It acts
+- **Release without tests** sits in the step **Release**, beside the button **Release** (and in the version box after a failed suite). It acts
   on the version of the last release run while that run is not released. Otherwise it acts on the version in the box.
   It skips the local full suite, remote checks and the deployment test, and a line below it says so. It does not show when that version
   is not higher than the newest tag, or when it is the version of the last release run and that run is released. It is
@@ -4861,7 +4861,7 @@ found no warnings, when the scan failed or when the project has no release tag.
   `conveyor.sh release-run skip <version>`, with you as `<who>`. After 5 seconds the button forgets the first click.
   The head of the panel then says "released without the test suite". See
   [A release without the test suite](releases.md#a-release-without-the-test-suite).
-- **Release anyway** shows in the version box and step 3 for a failed suite on the head of `main`. A release that was refused after that failed
+- **Release anyway** shows in the version box and the step **Release** for a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,
   and the release names you and the failures. The status of the suite stays failed

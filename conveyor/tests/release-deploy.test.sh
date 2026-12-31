@@ -110,7 +110,7 @@ t_deployland() {
     locked land c9 9 "$w" "title 9 (#9)" "{}"'
   new=$(git -C "$R" rev-parse main)
   [ "$RC" = 0 ] && [ "$new" != "$O" ] || fail "no card landed while the deployment test ran: $(cat "$T/$CASE/run.out")"
-  dtset '.runs[0] += {status: "completed", conclusion: "success"} | .next = {status: "completed", conclusion: "success"} | .jobs[1] += {status: "completed", conclusion: "success"} | .jobs[1].steps[0].conclusion = "success"'
+  dtpass; dtset '.next = {status: "completed", conclusion: "success"}'
   dtgo; relwait "the release did not end" '.step == "release" and .ended != null'
   jq -e '.state == "refused" and .moved == true and .deploy.status == "passed" and any(.reasons[]; test("a card landed, and that commit has no pass"))' "$RUN" > /dev/null \
     && ! tagged v1.1.0 || fail "the pass of ${O:0:12} stood for ${new:0:12}: $(cat "$RUN")"
@@ -118,6 +118,63 @@ t_deployland() {
   flock -w 60 "$T/$CASE/cards/release/lock" true || fail "the ended release still holds its lock"
   git -C "$R" push -q "$T/$CASE/origin" main && loop release 1.1.0 > "$STUB/run.out" 2>&1 && tagged v1.1.0 || fail "the release of the new commit: $(cat "$STUB/run.out")"
   [ "$(dt '[.runs[].head_sha]')" = "[\"$new\",\"$O\"]" ] || fail "the new commit went out with no deployment test of its own: $(dt .runs)"
+}
+
+# Bugs: release-prep was refused while a release waited on GitHub, or ended that release; the two wrote one record; the
+# release went on (its checks, tag and push) while the release-prep still ran. The test on GitHub passes while the
+# release-prep is held at the end of its suite.
+t_deployprep() {
+  local pid rel=$T/$CASE/cards/release
+  dtsetup; dtblock
+  loop release-run 1.1.0 > "$STUB/run.out" 2>&1 || fail "release-run did not start: $(cat "$STUB/run.out")"
+  dtwaits; prepblock
+  loop release-prep 1.2.0 > "$STUB/prep.out" 2>&1 & pid=$!
+  prepwaits; dtpass; dtgo
+  relwait "the release did not end its wait" '.version == "1.1.0" and .deploy.status == "passed"'
+  prepgo; wait "$pid" || fail "the release-prep beside the release failed: $(cat "$STUB/prep.out")"
+  [ "$(jq -c '[.step, .version, .state]' "$rel/prep.json")" = '["release-prep","1.2.0","passed"]' ] || fail "the record of the release-prep: $(cat "$rel/prep.json")"
+  # The run's process holds the release lock to its end.
+  flock -w 60 "$rel/lock" true && [ "$(jq -c '[.step, .version, .state]' "$RUN")" = '["release","1.1.0","released"]' ] && tagged v1.1.0 && [ "$(dt '[.runs[].id]')" = '[501]' ] \
+    || fail "the release did not go out on its own test: $(cat "$RUN" "$rel/run.log")"
+  grep -qF 'the release goes on once the release-prep beside it ends' "$rel/run.log" || fail "the release did not wait for the release-prep: $(cat "$rel/run.log")"
+}
+
+# Bugs: a release-prep that outlived its release let another run, or an engine restart, start beside it; the stop of the
+# release ended the release-prep too, or left the test on GitHub; no stop reached the release-prep.
+t_deployprepstop() {
+  local out rel=$T/$CASE/cards/release
+  dtsetup; dtblock
+  loop release-run 1.1.0 > "$STUB/run.out" 2>&1 || fail "release-run did not start: $(cat "$STUB/run.out")"
+  dtwaits; prepblock
+  out=$(loop release-run prep 1.2.0 2>&1) && grep -qF "$rel/prep.log" <<<"$out" || fail "release-run prep was refused while a release waits on GitHub: $out"
+  prepwaits
+  out=$(loop release-prep 1.3.0 2>&1) && fail "a second release-prep ran beside the first: $out"
+  out=$(loop release-run stop 1.1.0 2>&1) || fail "the stop of the release failed: $out"
+  [ "$(jq -c '[.version, .state, .deploy.status]' "$RUN")" = '["1.1.0","stopped","cancelled"]' ] && [ "$(dt .cancelled)" = '[501]' ] && [ "$(jq .ended "$rel/prep.json")" = null ] \
+    || fail "the stop of the release: $(dt .cancelled) $(cat "$RUN" "$rel/prep.json")"
+  out=$(loop release-run 1.1.0 2>&1) && fail "a release started beside the release-prep: $out"
+  grep -qF 'is already running; this one is not started' <<<"$out" || fail "the refusal beside the release-prep: $out"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'relunder || exit 3; relfreeze; [ "$?:$RELBUSY" = "1:$REPO" ]'; [ "$RC" = 0 ] || fail "an engine restart does not wait for the release-prep ($RC): $(cat "$T/$CASE/run.out")"
+  out=$(loop release-run stop 1.2.0 2>&1) && [ "$(jq -c '[.version, .state]' "$rel/prep.json")" = '["1.2.0","stopped"]' ] && flock -n "$rel/prep.lock" true \
+    || fail "the release-prep was not stopped: $(cat "$rel/prep.json") $out"
+}
+
+# Bug: release-prep started beside a release that was past its wait and could be tagging: its record can still say that
+# the test runs, but it holds the release hold again. The other actor is a process with that record, lock and hold.
+t_deployprephold() {
+  local out hold pid
+  dtsetup; mkdir -p "$T/$CASE/cards/release" && mkfifo "$STUB/up" "$STUB/end" || fail "the release could not be set up"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'echo "$RELHOLD"'; hold=$(tail -n 1 "$T/$CASE/run.out")
+  # shellcheck disable=SC2016 # expanded in the script
+  printf '%s\n' 'exec 5>> "$1" 6>> "$2" && flock 5 && flock 6 && echo up > "$STUB/up"' 'read -r _ < "$STUB/end"' > "$STUB/conveyor.sh"
+  bash "$STUB/conveyor.sh" "$T/$CASE/cards/release/lock" "$hold" & pid=$!
+  read -r _ < "$STUB/up"
+  jq -n --argjson p "$pid" '{kind: "release", step: "release", version: "1.1.0", since: "2026-12-30T10:00:00Z", ended: null, state: "running", pid: $p, deploy: {status: "running"}}' > "$RUN"
+  out=$(loop release-prep 1.1.0 2>&1) && fail "release-prep ran beside a release past its wait: $out"
+  grep -qF 'is already running; this one is not started' <<<"$out" && kill -0 "$pid" && [ "$(jq .ended "$RUN")" = null ] || fail "a release past its wait was ended: $(cat "$RUN") $out"
+  echo end > "$STUB/end"; wait "$pid"
 }
 
 # Bug: a stopped release left its deployment running on GitHub.

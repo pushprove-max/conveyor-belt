@@ -138,7 +138,8 @@ test('Release Step 3: two-click Release stays clickable and Release without test
 
 // Bug caught: a release that waited on its deployment test, or that the test refused, showed no workflow, GitHub run,
 // jobs or outcome, and its refusal stood under the full suite, which had passed.
-// The step stands before Release, as in the approved mockup.
+// The step stands before Release, as in the approved mockup. Bug caught: it had a run number and a job line that the
+// mockup does not have, and the count of jobs after the test had ended.
 test('Release, Deployment test step: shows the test of the run, while it runs and once it failed', () => {
   const deploy = { workflow: '.github/workflows/deploy.yml', sha: PARENT_SHA, runId: '1002', url: RUN_URL, status: 'running', done: 1, of: 2, job: 'staging', step: 'Deploy', startedAt: Date.parse(T) / 1000, ended: null };
   const run = { kind: 'release', step: 'release', version: '1.24.0', since: T, ended: null, state: 'running', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [] };
@@ -152,8 +153,9 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
     ['1. Release notes', '2. Full test suite', '3. Deployment test', '4. Release']);
   assert.equal(on.sd.dataset.state, 'now');
   assert.match(on.chip, /In progress/);
-  assert.match(on.sd.querySelector('.release-line').textContent, /^deploy\.yml · running on a3f9c21 · .* so far · run 1002$/);
+  assert.match(on.sd.querySelector('.release-line').textContent, /^deploy\.yml · running on a3f9c21 · .* so far$/);
   assert.equal(on.sd.querySelector('.num').textContent, '1 of 2 jobs');
+  assert.doesNotMatch(on.sd.textContent, /staging|1002/);
   assert.equal(on.link.getAttribute('href'), RUN_URL);
   assert.ok(on.sd.querySelector('[data-act="release-stop"]'), 'Stop is in the step');
   assert.equal(on.p().querySelectorAll('[data-act="release-stop"]').length, 1);
@@ -163,8 +165,8 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
   const reason = `the deployment test failed on a3f9c2100000 (job staging, step Deploy): ${RUN_URL}`;
   const red = shown({ ended: T, state: 'refused', reasons: [reason] }, { status: 'failed', done: 2, ended: '2026-12-30T10:07:00Z' });
   assert.equal(red.sd.dataset.state, 'failed');
-  assert.match(red.sd.querySelector('.release-line').textContent, /^deploy\.yml · a3f9c21 · 7 min.* · run 1002$/);
-  assert.equal(red.sd.querySelector('.num').textContent, '2 of 2 jobs');
+  assert.match(red.sd.querySelector('.release-line').textContent, /^deploy\.yml · a3f9c21 · 7 min[^·]*$/);
+  assert.equal(red.sd.querySelector('.num'), null);
   assert.equal(red.sd.querySelector('.release-reasons').textContent, 'staging failed at "Deploy"');
   assert.equal(red.link.getAttribute('href'), RUN_URL);
   assert.match(red.rel.textContent, /Blocked: the deployment test failed on a3f9c21/);
