@@ -278,26 +278,47 @@ test('focus/paste/copy/Esc isolation, Split click guard, reconnect guard, and F6
       return m.type === 'insertText' && m.text === 'secret-token';
     }));
 
-    // E12: Terminal WS reconnect must not steal focus off the canvas.
-    if (termWs) {
-      termWs.open();
-      await settle();
-      assert.equal(doc.activeElement, canvas);
-    }
+    // E12: Terminal WS reconnect must not call adapter.focusQuiet or steal focus off the canvas.
+    // (makeFakeTermAdapter's focusQuiet only increments focusCalls without changing doc.activeElement.)
+    assert.ok(termWs, 'expected terminal WebSocket for active session');
+    const paneA = doc.querySelector(`.pane[data-session-id="${local.id}"]`);
+    assert.ok(paneA, 'expected pane A for active session');
+    const adapterA = adapters.find((a) => a.el === paneA.querySelector('.gcanvas'));
+    assert.ok(adapterA, 'expected mounted terminal adapter for pane A');
+    const focusBeforeReconnect = adapterA.focusCalls;
+    termWs.open();
+    await settle();
+    assert.equal(adapterA.focusCalls, focusBeforeReconnect, 'terminal WS reconnect must not focus xterm while browser canvas is focused');
+    assert.equal(doc.activeElement, canvas);
 
-    // E10: In Split mode, clicking inside pane B's browser URL input never steals focus into xterm.
+    // Split mode at 1280px must fall back to browser-fullpane, and E10 Split interactions inside
+    // pane B's browser URL input must neither activate pane B nor call focusQuiet on either xterm.
     const splitBtn = doc.getElementById('btn-split');
-    if (splitBtn && !splitBtn.hidden) {
-      splitBtn.click();
-      await settle();
-      const paneB = doc.querySelector(`.pane[data-session-id="${second.id}"]`);
-      if (paneB) {
-        const urlB = paneB.querySelector('.browser-url-input');
-        urlB.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
-        urlB.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
-        assert.equal(doc.activeElement, canvas);
-      }
-    }
+    assert.ok(splitBtn && !splitBtn.hidden, 'expected #btn-split to be visible at 1280px');
+    assert.equal(paneA.classList.contains('browser-fullpane'), false, 'single-pane 1280px browser dock should be side-by-side before Split');
+    splitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(paneA.classList.contains('browser-fullpane'), true, 'Split mode at 1280px must fall back to browser-fullpane');
+    assert.equal(paneA.querySelector('.pane-browser').classList.contains('is-fullpane'), true);
+    const paneB = doc.querySelector(`.pane[data-session-id="${second.id}"]`);
+    assert.ok(paneB, 'expected pane B in Split mode');
+    const adapterB = adapters.find((a) => a.el === paneB.querySelector('.gcanvas'));
+    assert.ok(adapterB, 'expected mounted terminal adapter for pane B');
+    assert.equal(paneA.classList.contains('pane-focused'), true, 'pane A should remain active when entering Split');
+    assert.equal(paneB.classList.contains('pane-focused'), false, 'pane B should not be active before interaction');
+    const urlB = paneB.querySelector('.browser-url-input');
+    assert.ok(urlB, 'expected pane B browser URL input');
+    const focusABeforeSplitClick = adapterA.focusCalls;
+    const focusBBeforeSplitClick = adapterB.focusCalls;
+    urlB.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+    urlB.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    urlB.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+    assert.equal(paneB.classList.contains('pane-focused'), false, 'interacting with pane B browser must not activate pane B');
+    assert.equal(paneA.classList.contains('pane-focused'), true, 'pane A must stay active after pane B browser interaction');
+    assert.equal(adapterB.focusCalls, focusBBeforeSplitClick, 'interacting with pane B browser must not focus pane B xterm');
+    assert.equal(adapterA.focusCalls, focusABeforeSplitClick, 'interacting with pane B browser must not focus pane A xterm');
+    assert.equal(doc.activeElement, canvas);
 
     // F6 leaves the browser dock to the toolbar.
     const f6Ev = new w.KeyboardEvent('keydown', { key: 'F6', bubbles: true, cancelable: true });
