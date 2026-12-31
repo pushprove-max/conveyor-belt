@@ -25,6 +25,7 @@ import dashboard_server_base as _base
 import dashboard_server_clis as _clis
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
+import dashboard_server_feedback as _feedback
 import dashboard_server_history as _history
 import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
@@ -990,6 +991,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_post(path)
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
+        if path.startswith('/api/cards/'):
+            return _feedback.handle_post(self, path)
         if path.startswith('/api/push/'):
             return _webpush.handle_post(self, path)
         return super().do_POST()  # Terms, then Plans
