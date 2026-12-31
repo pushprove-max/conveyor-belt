@@ -473,7 +473,15 @@
     return Boolean(target && typeof target.closest === 'function' && target.closest('.pane-chat'));
   }
 
+  function isBrowserTarget(target) {
+    if (window.DASH_TERM_BROWSER && typeof window.DASH_TERM_BROWSER.isBrowserTarget === 'function') {
+      return window.DASH_TERM_BROWSER.isBrowserTarget(target);
+    }
+    return Boolean(target && typeof target.closest === 'function' && target.closest('.pane-browser, .browser-pop'));
+  }
+
   function isEditableOutsidePanes(ctx, target) {
+    if (isBrowserTarget(target)) return true;
     if (!target || (ctx.els.paneHost.contains(target) && !isChatTarget(target))) return false;
     const tag = target.tagName ? target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable)) return true;
@@ -804,6 +812,7 @@
     isEntryConnected,
     isInputBlocked,
     isChatTarget,
+    isBrowserTarget,
     clearEntryTouchSelection,
     clearTouchSelection,
     shouldFocusTerminal,

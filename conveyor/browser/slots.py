@@ -256,6 +256,7 @@ class TerminalRecord:
     server: asyncio.AbstractServer | None = field(default=None, repr=False, compare=False)
     launch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     fresh_tmpdir: str | None = field(default=None, repr=False, compare=False)
+    viewer_listeners: set[Any] = field(default_factory=set, repr=False, compare=False)
 
     def profile_label(self) -> str:
         if self.fresh:

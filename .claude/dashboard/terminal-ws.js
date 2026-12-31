@@ -388,7 +388,7 @@
       actions.clearExternalNotice(entry.id);
       actions.renderChrome();
       actions.fitAndResize(entry);
-      if (!state.openModal && entry.id === state.activeId && entry.adapter) {
+      if (!state.openModal && entry.id === state.activeId && entry.adapter && !window.DASH_TERM_UI?.isBrowserTarget?.(document.activeElement)) {
         actions.focusEntry(entry);
       }
     });

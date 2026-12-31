@@ -288,13 +288,21 @@ test('terminal links, modified clicks, external site verdicts, and IntersectionO
     panel.querySelector('.pane-page-close').click();
     await settle();
 
-    // Denied, unknown, and http: links are NOT prevented (open in new tab with no panel).
-    for (const a of [noLink, unkLink, httpLink]) {
+    // Denied and unknown https: links are NOT prevented (open in new tab with no panel).
+    for (const a of [noLink, unkLink]) {
       const ev = new page.w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
       a.dispatchEvent(ev);
       assert.equal(ev.defaultPrevented, false, `${a.href} must open in new tab`);
       assert.equal(panel.hidden, true, `panel must stay hidden for ${a.href}`);
     }
+    // http: links route into the per-terminal Virtual Browser (#4666) without opening the page panel or frame-check.
+    const httpEv = new page.w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    httpLink.dispatchEvent(httpEv);
+    assert.equal(httpEv.defaultPrevented, true, `${httpLink.href} must route to Virtual Browser`);
+    assert.equal(panel.hidden, true, `page panel must stay hidden for ${httpLink.href}`);
+    assert.equal(pane.querySelector('.pane-browser').hidden, false, `Virtual Browser must open for ${httpLink.href}`);
+    pane.querySelector('.pane-browser .browser-tabs-right button:last-child').click();
+    await settle();
 
     // IntersectionObserver probes only the uncached https: origin (fresh.example), once.
     assert.ok(run.ioList.length >= 1, 'IntersectionObserver should be created');

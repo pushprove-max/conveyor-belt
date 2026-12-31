@@ -8,6 +8,7 @@
 <title>Terminals · Conveyor</title>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 <link rel="stylesheet" href="/terminal.css">
+<link rel="stylesheet" href="/terminal-browser.css">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -67,6 +68,9 @@
 <script defer src="/terminal-chat-status.js"></script>
 <script defer src="/terminal-chat-mode.js"></script>
 <script defer src="/terminal-chat.js"></script>
+<script defer src="/terminal-browser-input.js"></script>
+<script defer src="/terminal-browser-annot.js"></script>
+<script defer src="/terminal-browser.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
 <body>
@@ -115,6 +119,7 @@
       <button type="button" class="tbtn btn-upload" id="btn-upload" disabled>Upload</button>
       <input type="file" id="term-upload-input" multiple hidden>
       <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
+      <button type="button" class="tbtn btn-browser" id="btn-browser" aria-pressed="false" hidden disabled><span class="browser-dot" aria-hidden="true"></span>Browser<span class="browser-badge" aria-hidden="true"></span></button>
       <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
       <button type="button" class="tbtn btn-display" id="btn-display" aria-controls="display-popover" aria-expanded="false">Display</button>
       <details class="more-menu" id="more-menu">

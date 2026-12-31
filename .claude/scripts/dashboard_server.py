@@ -147,6 +147,7 @@ import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_suite as _suite
 import dashboard_server_term as _term
+import dashboard_server_term_browser_ws as _term_browser_ws
 import dashboard_server_term_chat as _term_chat
 import dashboard_server_term_chat_io as _term_chat_io
 import dashboard_server_term_chat_media as _term_chat_media
@@ -177,7 +178,7 @@ import dashboard_server_webpush as _webpush
 _PARTS = (
     _base, _feed, _control, _suite, _push, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
     _remote, _remote_install, _remote_pair, _remote_peer, _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _term_lane, _term_create, _term_host, _term_image, _term_upload,
-    _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _clis, _webpush, _feedback, _handler._answer, _handler._users, _handler,
+    _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _term_browser_ws, _clis, _webpush, _feedback, _handler._answer, _handler._users, _handler,
 )
 
 # Re-export every part's symbols onto this facade module and record every module holding the same object

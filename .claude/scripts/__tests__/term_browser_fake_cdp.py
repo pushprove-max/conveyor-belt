@@ -310,3 +310,115 @@ class FakeCDPServer:
             else:
                 resp['result'] = result
             await ws.send_text(json.dumps(resp))
+
+
+def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
+    """Run focused viewer CDP hook, auth, clear, copy, install, and notify checks against fake doubles."""
+
+    class _FakeWs:
+        def __init__(self):
+            self.closed = False
+            self.sent = []
+
+        async def send_text(self, text):
+            self.sent.append(json.loads(text))
+
+        async def send_binary(self, _data):
+            pass
+
+        async def close(self):
+            self.closed = True
+
+    class _FakeCdp:
+        def __init__(self):
+            self.connected = True
+            self.targets = {'t1': cb_cdp.TargetState(target_id='t1', target_type='page', session_id='s1', attached=True, url='http://localhost:3000')}
+            self.active_target_id = 't1'
+            self._event_hooks = {}
+            self.calls = []
+            self.fail_clear = False
+
+        def on_event(self, m, cb):
+            self._event_hooks.setdefault(m, []).append(cb)
+
+        def off_event(self, m, cb):
+            hooks = self._event_hooks.get(m)
+            if hooks and cb in hooks:
+                hooks.remove(cb)
+            if hooks == []:
+                self._event_hooks.pop(m, None)
+
+        def page_targets(self):
+            return list(self.targets.values())
+
+        async def ensure_session(self, _tid=None):
+            return self.targets['t1'], 's1'
+
+        async def send(self, method, params=None, session_id=None):
+            self.calls.append((method, params, session_id))
+            if self.fail_clear and method == 'Network.clearBrowserCookies':
+                raise cb_cdp.CDPError('cookies locked')
+            if method == 'Runtime.evaluate':
+                return {'result': {'value': 'copied text'}}
+            return {}
+
+    class _FakeCtrl:
+        def __init__(self, c):
+            self.c = c
+
+        async def reload(self):
+            self.c.calls.append(('Page.reload', None, 's1'))
+
+    class _FakeDaemon:
+        async def _clear_browsing_data(self, r):
+            if r.cdp.fail_clear:
+                return False, 'clear failed: Network.clearBrowserCookies: cookies locked'
+            return True, ''
+
+    async def _run():
+        rec = cb_slots.TerminalRecord(session_id='ct-v1', repo='demo', port=20100)
+        rec.cdp = _FakeCdp()
+        rec.ctrl = _FakeCtrl(rec.cdp)
+        ws = _FakeWs()
+        state = {'viewer': None, 'hooked_cdp': None, 'hook_entries': [], 'openers': {}, 'pending_auth': None, 'fetch_sid': '', 'tasks': set()}
+        cb_viewer._attach_cdp_hooks(ws, rec, state)
+        test.assertIn('Fetch.requestPaused', rec.cdp._event_hooks)
+
+        # E1: Fetch.requestPaused continues the request instead of deadlocking reload().
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {'type': 'auth', 'action': 'submit', 'username': 'u', 'password': 'p'})
+        test.assertEqual(state['fetch_sid'], 's1')
+        for cb in list(rec.cdp._event_hooks['Fetch.requestPaused']):
+            cb('Fetch.requestPaused', {'requestId': 'req-1'}, 't1')
+        await asyncio.sleep(0)
+        test.assertTrue(any(m == 'Fetch.continueRequest' and p == {'requestId': 'req-1'} for m, p, _ in rec.cdp.calls))
+        # Cancel disables Fetch.
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {'type': 'auth', 'action': 'cancel'})
+        test.assertTrue(any(m == 'Fetch.disable' for m, _, _ in rec.cdp.calls))
+
+        # E6: clear error is reported instead of cleared.
+        rec.cdp.fail_clear = True
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {'type': 'clear'})
+        test.assertEqual(ws.sent[-1]['type'], 'error')
+        test.assertIn('clear failed', ws.sent[-1]['message'])
+
+        # E9: copy reads selection and emits clipboard message.
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {'type': 'copy', 'id': 7})
+        test.assertEqual(ws.sent[-1], {'type': 'clipboard', 'id': 7, 'text': 'copied text'})
+
+        # E5: install on a running browser emits status + tabs, never browserMissing.
+        ws.sent.clear()
+        await cb_viewer._handle_command(ws, _FakeDaemon(), rec, state, {'type': 'install'})
+        test.assertEqual([m['type'] for m in ws.sent], ['status', 'tabs'])
+
+        # E2/E3: notify_viewers delivers events synchronously to registered listeners.
+        seen = []
+        rec.viewer_listeners.add(seen.append)
+        cb_viewer.notify_viewers(rec, {'type': 'agentAction', 'action': 'click', 'x': 120, 'y': 240})
+        test.assertEqual(seen, [{'type': 'agentAction', 'action': 'click', 'x': 120, 'y': 240}])
+        rec.viewer_listeners.discard(seen.append)
+
+        # E16: _detach_cdp_hooks removes every registered CDP hook.
+        cb_viewer._detach_cdp_hooks(state)
+        test.assertEqual(rec.cdp._event_hooks, {})
+
+    asyncio.run(_run())

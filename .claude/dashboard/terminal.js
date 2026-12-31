@@ -29,6 +29,7 @@
       window.DASH_TERM_EXITED.collectExitedEls(byId),
       window.DASH_TERM_DISPLAY.collectAllEls(byId),
       window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.collectChatEls(byId) : {},
+      { btnBrowser: byId('btn-browser') },
     );
   }
 
@@ -45,6 +46,7 @@
   let termRename = null;
   let termChat = null;
   let termPage = null;
+  let termBrowser = null;
   const termPanes = window.DASH_TERM_PANES.createTermPanes({
     els,
     state,
@@ -56,6 +58,7 @@
       getTermSplit: () => termSplit,
       getTermChat: () => termChat,
       getTermPage: () => termPage,
+      getTermBrowser: () => termBrowser,
       showNotice,
       setEntryError,
       focusSplitPane,
@@ -133,6 +136,7 @@
     if (termChat) termChat.syncAll();
     if (termUi) termUi.syncToolbar();
     if (termPulse) termPulse.syncScopeUi();
+    if (termBrowser) termBrowser.syncToolbar();
   }
 
   async function readErrorText(res, fallback) {
@@ -304,6 +308,7 @@
   function syncPaneVisibility() {
     if (termSplit) termSplit.syncPaneVisibility(updatePaneHead);
     if (termChat) termChat.syncAll();
+    if (termBrowser) termBrowser.syncAllLayouts();
   }
 
   function ensureMounted(entry) { return termPanes.ensureMounted(entry); }
@@ -619,10 +624,17 @@
     if (state.railOpener && !state.openModal) return termChrome.handleRailKeydown(ev);
     if (termChrome.handleFocusEscape(ev)) return;
     const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
+    const browserFocused = Boolean(window.DASH_TERM_UI?.isBrowserTarget?.(ev.target));
     const pageOpen = Boolean(termPage && (
       (activeEntry && termPage.isOpen(activeEntry))
       || (ev.target && typeof ev.target.closest === 'function' && ev.target.closest('.pane-page'))
     ));
+    if (browserFocused) {
+      if (ev.key === 'Escape' && !ev.isComposing && ev.keyCode !== 229 && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
+        if (termBrowser && termBrowser.handleEscape()) ev.preventDefault();
+      }
+      return;
+    }
     if (!pageOpen) {
       if (termChat && termChat.handleShortcut(ev)) return;
       if (termChat && termChat.handlePromptKeydown && termChat.handlePromptKeydown(ev)) return;
@@ -691,6 +703,7 @@
     els.btnRail.addEventListener('click', toggleRail);
     els.railClose.addEventListener('click', toggleRail);
     els.btnRailHide.addEventListener('click', toggleRail);
+    if (els.btnBrowser) els.btnBrowser.addEventListener('click', () => { if (termBrowser) termBrowser.toggleActive(); });
     els.btnSplit.addEventListener('click', () => termSplit.toggleSplit());
     els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
     els.btnNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
@@ -716,6 +729,7 @@
         renderChrome();
         termChrome.syncAdaptersFontSize();
         if (termChat) termChat.syncAfterFontSize();
+        if (termBrowser) termBrowser.syncAllLayouts();
       },
       onFit: fitVisibleEntries,
       onVvResize: () => { if (termChat) termChat.syncInputHeights(); },
@@ -733,6 +747,7 @@
       stopViewport();
       stopWake();
       if (termPage) termPage.cleanup();
+      if (termBrowser) termBrowser.cleanup();
       if (termChat) termChat.cleanup();
       closeAllTabs();
     });
@@ -892,7 +907,21 @@
   });
   termPage = window.DASH_TERM_PAGE ? window.DASH_TERM_PAGE.createTermPage({
     state,
-    actions: { focusQuiet, focusEntry },
+    actions: {
+      focusQuiet,
+      focusEntry,
+      openBrowserLink: (entry, url) => Boolean(termBrowser && termBrowser.openUrlFromLink(entry, url)),
+    },
+  }) : null;
+  termBrowser = window.DASH_TERM_BROWSER ? window.DASH_TERM_BROWSER.createTermBrowser({
+    els,
+    state,
+    actions: {
+      postJson,
+      showNotice,
+      fitAndResize,
+      renderChatComposer: (entry) => { if (termChat) termChat.syncAgentState(entry); },
+    },
   }) : null;
   termChat = window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.createTermChat({
     els,

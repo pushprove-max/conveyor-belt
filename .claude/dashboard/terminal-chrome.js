@@ -721,7 +721,7 @@
   }
 
   function focusEntry(ctx, entry) {
-    if (!entry || entry.viewMode === 'chat' || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
+    if (!entry || entry.viewMode === 'chat' || window.DASH_TERM_UI?.isBrowserTarget?.(document.activeElement) || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
     if (!ctx.actions.shouldFocusTerminal()) return;
     entry.adapter.focusQuiet();
   }

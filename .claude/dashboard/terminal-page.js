@@ -160,6 +160,7 @@
         return null;
       }
       if (parsed.protocol !== 'https:' || parsed.origin === baseOrigin()) return null;
+      if (window.DASH_TERM_BROWSER?.isLocalUrl?.(parsed.href)) return null;
       const origin = parsed.origin;
       if (cachedVerdict(origin, readCache(), Date.now()) !== null) return null;
       if (inFlight.has(origin) || failed.has(origin)) return null;
@@ -218,6 +219,7 @@
         return;
       }
       if (parsed.protocol !== 'https:' || parsed.origin === baseOrigin()) return;
+      if (window.DASH_TERM_BROWSER?.isLocalUrl?.(parsed.href)) return;
       if (cachedVerdict(parsed.origin, readCache(), Date.now()) !== null) return;
       if (inFlight.has(parsed.origin) || failed.has(parsed.origin)) return;
       if (entry) linkEntries.set(a, entry);
@@ -379,10 +381,19 @@
       return true;
     }
 
+    function maybeOpenInBrowser(entry, rawHref) {
+      if (!entry || entry.disposed || !actions || typeof actions.openBrowserLink !== 'function') return false;
+      const browserApi = window.DASH_TERM_BROWSER;
+      const session = state.sessions && state.sessions.find((s) => s.id === entry.id);
+      if (!browserApi || !browserApi.shouldRouteLinkToBrowser(rawHref, baseOrigin(), session)) return false;
+      return Boolean(actions.openBrowserLink(entry, rawHref));
+    }
+
     function openFromTerminal(sessionId, safeHref, ev) {
       if (isModifiedClick(ev)) return false;
       const entry = sessionId ? state.tabs.get(sessionId) : null;
       if (!entry || entry.disposed) return false;
+      if (maybeOpenInBrowser(entry, safeHref)) return true;
       const info = classifyUrl(safeHref, baseOrigin(), readCache(), Date.now());
       if (info.kind !== 'file' && info.kind !== 'board' && info.kind !== 'external') return false;
       return openInfo(entry, info, null);
@@ -393,8 +404,14 @@
       const target = ev.target;
       if (!target || typeof target.closest !== 'function') return;
       if (entry.page && entry.page.el && entry.page.el.contains(target)) return;
+      if (entry.browser && entry.browser.root && entry.browser.root.contains(target)) return;
       const a = target.closest('a.chat-file-link, a.chat-link');
       if (!a || !a.getAttribute('href')) return;
+      if (maybeOpenInBrowser(entry, a.href)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
       const info = classifyUrl(a.href, baseOrigin(), readCache(), Date.now(), a.textContent || '');
       if (info.kind !== 'file' && info.kind !== 'board' && info.kind !== 'external') return;
       ev.preventDefault();

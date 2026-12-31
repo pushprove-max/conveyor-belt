@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom + fake WebSocket tests for /terminal desktop live Virtual Browser viewer and Snap & Annotate.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { read, settle } from './dashboard-view.helpers.mjs';
+import { bootTerminalPage, installFakeTimers, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+
+function jsonResponse(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => '' },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function makeSession(overrides = {}) {
+  return {
+    id: 'ct-111122223333',
+    kind: 'foreman',
+    cli: 'claude',
+    repo: 'acme-app',
+    label: 'Fast lane',
+    owner: 'max',
+    dead: false,
+    attached: 0,
+    attachedCount: 0,
+    chatSupported: true,
+    browserUrl: 'http://127.0.0.1:20104',
+    ...overrides,
+  };
+}
+
+function makeDefaultFetch(sessions, uploads = []) {
+  return async (target, opts) => {
+    const url = String(target);
+    if (url === '/api/terms' || url.startsWith('/api/terms?')) {
+      return jsonResponse({
+        mode: 'local', enrolled: true, unlocked: true, sessions, targets: [],
+        foremen: [], researchClis: {}, researchModels: {}, researchSetup: {}, models: {}, efforts: {},
+      });
+    }
+    if (url === '/api/terms/ticket') {
+      return jsonResponse({ ticket: 'tok123456', sessionId: sessions[0]?.id || 'ct-111122223333', expiresIn: 15 });
+    }
+    if (url.endsWith('/upload')) {
+      uploads.push({ url, headers: opts.headers || {}, body: opts.body });
+      return jsonResponse({ path: '/tmp/conveyor-term-uploads/ct-111122223333/snap.png', name: 'snap.png', bytes: 128 });
+    }
+    if (url.includes('/chat')) {
+      return jsonResponse({ events: [], cursor: '0', hasMore: false, state: 'idle' });
+    }
+    if (url.includes('/frame-check')) {
+      throw new Error(`frame-check must never be called for browser URLs: ${url}`);
+    }
+    return jsonResponse({});
+  };
+}
+
+function findBrowserWs(sockets) {
+  return sockets.find((ws) => String(ws.url).includes('/browser')) || null;
+}
+
+function openFakeWs(ws) {
+  ws.open();
+}
+
+function sendWsJson(ws, obj) {
+  ws.receive(JSON.stringify(obj));
+}
+
+function patchWsOwner(w, sockets) {
+  return sockets;
+}
+
+function makePacket(seq, w = 1280, h = 800) {
+  const meta = new TextEncoder().encode(JSON.stringify({ deviceWidth: w, deviceHeight: h, seq }));
+  const body = new TextEncoder().encode(`jpeg-${seq}`);
+  const out = new Uint8Array(4 + meta.byteLength + body.byteLength);
+  new DataView(out.buffer).setUint32(0, meta.byteLength, false);
+  out.set(meta, 4);
+  out.set(body, 4 + meta.byteLength);
+  return out.buffer;
+}
+
+function installCanvas2dStub(w, drawOps) {
+  const origGetContext = w.HTMLCanvasElement.prototype.getContext;
+  const origToBlob = w.HTMLCanvasElement.prototype.toBlob;
+  w.HTMLCanvasElement.prototype.getContext = function getContext(kind) {
+    if (kind !== '2d') return origGetContext ? origGetContext.call(this, kind) : null;
+    return {
+      save() {}, restore() {}, beginPath() {}, closePath() {}, fill() {}, stroke() {},
+      drawImage() { drawOps.push({ op: 'drawImage' }); },
+      fillRect(x, y, bw, bh) { drawOps.push({ op: 'fillRect', x, y, bw, bh }); },
+      strokeRect(x, y, bw, bh) { drawOps.push({ op: 'strokeRect', x, y, bw, bh }); },
+      moveTo(x, y) { drawOps.push({ op: 'moveTo', x, y }); },
+      lineTo(x, y) { drawOps.push({ op: 'lineTo', x, y }); },
+      arc(cx, cy, r) { drawOps.push({ op: 'arc', cx, cy, r }); },
+      fillText(text, x, y) { drawOps.push({ op: 'fillText', text, x, y }); },
+    };
+  };
+  w.HTMLCanvasElement.prototype.toBlob = function toBlob(cb, mime) {
+    const pngSig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    cb(new w.Blob([pngSig], { type: mime || 'image/png' }));
+  };
+  return () => {
+    w.HTMLCanvasElement.prototype.getContext = origGetContext;
+    w.HTMLCanvasElement.prototype.toBlob = origToBlob;
+  };
+}
+
+test('desktop side-by-side dock, 660px/split full-pane fallback, tab hide pause, and host-* hiding', async () => {
+  // Bug: browser dock stealing focus, failing to pause stream on hide/tab switch, staying side-by-side at 660px/split, or showing on host-* sessions.
+  const local = makeSession();
+  const second = makeSession({ id: 'ct-222233334444', label: 'Second tab', browserUrl: 'http://127.0.0.1:20105' });
+  const remote = makeSession({ id: 'host-999900001111', kind: 'shell-host', label: 'Build host shell', chatSupported: false });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeDefaultFetch([local, second, remote]),
+    setup: (w) => patchWsOwner(w, []),
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const item = doc.querySelector(`.sitem[data-session-id="${local.id}"]`);
+    item.click();
+    await settle();
+    await settle();
+
+    // Idle viewer WS connects automatically on initEntry for polite auto-open without streaming.
+    const bws = findBrowserWs(sockets);
+    assert.ok(bws, 'expected idle /ws/term/<id>/browser WebSocket from initEntry');
+    assert.deepEqual(Array.from(bws.protocols), ['conveyor-browser-v1', 'conveyor-ticket-tok123456']);
+    openFakeWs(bws);
+    await settle();
+    assert.equal(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true), false);
+
+    const btnBrowser = doc.getElementById('btn-browser');
+    assert.equal(btnBrowser.hidden, false);
+    assert.equal(btnBrowser.disabled, false);
+
+    // Opening browser dock does not steal focus from the active element.
+    const focusBefore = doc.activeElement;
+    btnBrowser.click();
+    await settle();
+    await settle();
+    assert.equal(doc.activeElement, focusBefore);
+
+    const pane = doc.querySelector(`.pane[data-session-id="${local.id}"]`);
+    const browserEl = pane.querySelector('.pane-browser');
+    assert.equal(pane.classList.contains('has-browser'), true);
+    assert.equal(pane.classList.contains('browser-fullpane'), false);
+    assert.equal(browserEl.hidden, false);
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true));
+
+    // E17: switching to another terminal tab pauses the hidden tab's screencast.
+    bws.sent.length = 0;
+    doc.querySelector(`.sitem[data-session-id="${second.id}"]`).click();
+    await settle();
+    await settle();
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === false));
+
+    // Returning to the first tab resumes its screencast.
+    bws.sent.length = 0;
+    item.click();
+    await settle();
+    await settle();
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true));
+
+    // Narrow 660px switches to full-pane fallback with ← Terminal button.
+    setViewportWidth(w, 660);
+    w.dispatchEvent(new w.Event('resize'));
+    await settle();
+    assert.equal(pane.classList.contains('browser-fullpane'), true);
+    const backBtn = Array.from(browserEl.querySelectorAll('button')).find((b) => b.textContent === '← Terminal');
+    assert.ok(backBtn);
+
+    // E5: Install browser menu item stays hidden on working sessions; browserMissing overlay has Dismiss.
+    const menuBtn = Array.from(browserEl.querySelectorAll('button')).find((b) => b.textContent === '⋯');
+    const menuInstall = Array.from(browserEl.querySelectorAll('.browser-menu-pop button')).find((b) => b.textContent === 'Install browser');
+    assert.equal(menuInstall.hidden, true);
+    sendWsJson(bws, { type: 'browserMissing', hint: 'Browser binary is not installed on this host.' });
+    assert.equal(browserEl.querySelector('.browser-missing').hidden, false);
+    assert.equal(menuInstall.hidden, false);
+    const dismissBtn = Array.from(browserEl.querySelectorAll('.browser-missing button')).find((b) => b.textContent === 'Dismiss');
+    assert.ok(dismissBtn);
+    dismissBtn.click();
+    assert.equal(browserEl.querySelector('.browser-missing').hidden, true);
+    menuBtn.click();
+    menuBtn.click();
+
+    // Hide button pauses screencast immediately.
+    bws.sent.length = 0;
+    const hideBtn = Array.from(browserEl.querySelectorAll('button')).find((b) => b.textContent === 'Hide');
+    hideBtn.click();
+    await settle();
+    assert.equal(browserEl.hidden, true);
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === false));
+
+    // Remote host-* session hides the Browser button.
+    const remoteItem = doc.querySelector(`.sitem[data-session-id="${remote.id}"]`);
+    remoteItem.click();
+    await settle();
+    await settle();
+    assert.equal(btnBrowser.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+test('focus/paste/copy/Esc isolation, Split click guard, reconnect guard, and F6 escape', async () => {
+  // Bug: Cmd+V/Esc leaking into xterm, Cmd+C missing clipboard bridge, Split click or reconnect stealing focus off browser canvas.
+  const local = makeSession();
+  const second = makeSession({ id: 'ct-222233334444', label: 'Pane B', browserUrl: 'http://127.0.0.1:20105' });
+  const copied = [];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeDefaultFetch([local, second]),
+    setup: (w) => {
+      Object.defineProperty(w.navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => { copied.push(text); } },
+      });
+      return patchWsOwner(w, []);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector(`.sitem[data-session-id="${local.id}"]`).click();
+    await settle();
+    await settle();
+    const termWs = sockets.find((ws) => !String(ws.url).includes('/browser'));
+    if (termWs) openFakeWs(termWs);
+    doc.getElementById('btn-browser').click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    openFakeWs(bws);
+    await settle();
+
+    const canvas = doc.querySelector('.browser-canvas');
+    canvas.focus();
+    assert.equal(doc.activeElement, canvas);
+    assert.equal(w.DASH_TERM_UI.isBrowserTarget(canvas), true);
+    assert.equal(w.DASH_TERM_UI.isEditableOutsidePanes({ els: { paneHost: doc.getElementById('pane-host') } }, canvas), true);
+
+    // E12: Ctrl+V keydown inside browser must not leak into xterm or call adapter.paste.
+    const pasteBefore = adapters[0] ? adapters[0].pasteCalls.length : 0;
+    const cmdV = new w.KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true });
+    canvas.dispatchEvent(cmdV);
+    assert.equal(adapters[0] ? adapters[0].pasteCalls.length : 0, pasteBefore);
+    assert.equal(bws.sent.some((s) => JSON.parse(s).type === 'key' && JSON.parse(s).key === 'v'), false);
+
+    // E9: Ctrl+C requests page selection and clipboard response writes to navigator.clipboard.
+    const cmdC = new w.KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    canvas.dispatchEvent(cmdC);
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'copy'));
+    sendWsJson(bws, { type: 'clipboard', text: 'selected-text' });
+    await settle();
+    assert.deepEqual(copied, ['selected-text']);
+
+    // Escape goes to the browser page over WS, never escaping to toolbar.
+    const escEv = new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    canvas.dispatchEvent(escEv);
+    assert.ok(bws.sent.some((s) => {
+      const m = JSON.parse(s);
+      return m.type === 'key' && m.event === 'down' && m.key === 'Escape';
+    }));
+
+    // Paste event inside browser sends insertText to browser, never calling adapter.paste.
+    const pasteEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: (t) => (t === 'text/plain' ? 'secret-token' : '') };
+    canvas.dispatchEvent(pasteEv);
+    assert.equal(adapters[0] ? adapters[0].pasteCalls.length : 0, pasteBefore);
+    assert.ok(bws.sent.some((s) => {
+      const m = JSON.parse(s);
+      return m.type === 'insertText' && m.text === 'secret-token';
+    }));
+
+    // E12: Terminal WS reconnect must not steal focus off the canvas.
+    if (termWs) {
+      termWs.open();
+      await settle();
+      assert.equal(doc.activeElement, canvas);
+    }
+
+    // E10: In Split mode, clicking inside pane B's browser URL input never steals focus into xterm.
+    const splitBtn = doc.getElementById('btn-split');
+    if (splitBtn && !splitBtn.hidden) {
+      splitBtn.click();
+      await settle();
+      const paneB = doc.querySelector(`.pane[data-session-id="${second.id}"]`);
+      if (paneB) {
+        const urlB = paneB.querySelector('.browser-url-input');
+        urlB.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+        urlB.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+        assert.equal(doc.activeElement, canvas);
+      }
+    }
+
+    // F6 leaves the browser dock to the toolbar.
+    const f6Ev = new w.KeyboardEvent('keydown', { key: 'F6', bubbles: true, cancelable: true });
+    canvas.dispatchEvent(f6Ev);
+    assert.notEqual(doc.activeElement, canvas);
+  } finally {
+    page.close();
+  }
+});
+
+test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-open, cursor, and link routing', async () => {
+  // Bug: popup close losing opener, native UI bridges missing, auto-open failing or stealing focus, agent cursor hidden, or /pulse/ hitting browser.
+  const local = makeSession();
+  let fakeTimers = null;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeDefaultFetch([local]),
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      return patchWsOwner(w, []);
+    },
+  });
+  try {
+    const { w, doc, sockets, calls } = page;
+    assert.equal(w.DASH_TERM_BROWSER.shouldRouteLinkToBrowser('http://localhost:5173/app', w.location.origin, local), true);
+    assert.equal(w.DASH_TERM_BROWSER.shouldRouteLinkToBrowser('http://example.com', w.location.origin, local), true);
+    assert.equal(w.DASH_TERM_BROWSER.shouldRouteLinkToBrowser(`${w.location.origin}/pulse`, w.location.origin, local), false);
+    // E8: trailing slash on same-origin Board path must stay in page panel via normalizeBoardPath.
+    assert.equal(w.DASH_TERM_BROWSER.shouldRouteLinkToBrowser(`${w.location.origin}/pulse/`, w.location.origin, local), false);
+    assert.equal(w.DASH_TERM_BROWSER.shouldRouteLinkToBrowser(`${w.location.origin}/api/terms/${local.id}/file?path=a.js`, w.location.origin, local), false);
+
+    // E2/E12: Real polite auto-open triggers once on agent navigate while closed without stealing focus.
+    doc.querySelector(`.sitem[data-session-id="${local.id}"]`).click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    assert.ok(bws, 'expected idle WS before opening dock');
+    openFakeWs(bws);
+    await settle();
+    const focusBeforeAuto = doc.activeElement;
+    sendWsJson(bws, { type: 'agentAction', action: 'navigate', url: 'http://localhost:5173/app' });
+    fakeTimers.flush(2000);
+    await settle();
+    const pane = doc.querySelector(`.pane[data-session-id="${local.id}"]`);
+    assert.equal(pane.classList.contains('has-browser'), true, 'polite auto-open should open dock on idle first navigation');
+    assert.equal(doc.activeElement, focusBeforeAuto, 'polite auto-open must not steal focus');
+
+    // E3: Agent click coordinates display cursor and click ripple overlays.
+    sendWsJson(bws, { type: 'agentAction', action: 'click', x: 320, y: 200 });
+    assert.equal(doc.querySelector('.browser-agent-cursor').hidden, false);
+    assert.equal(doc.querySelector('.browser-click-ripple').hidden, false);
+
+    // OAuth popup tab renders and returns to opener when closed.
+    sendWsJson(bws, {
+      type: 'tabs',
+      activeTargetId: 'popup-1',
+      tabs: [
+        { targetId: 'tab-1', title: 'Billing', url: 'http://localhost:5173/billing', active: false },
+        { targetId: 'popup-1', title: 'OAuth Sign in', url: 'https://auth.example.com', openerId: 'tab-1', active: true },
+      ],
+    });
+    assert.equal(doc.querySelectorAll('.browser-tab').length, 2);
+    assert.equal(doc.querySelector('.browser-tab.active .browser-tab-title').textContent, 'OAuth Sign in');
+    assert.equal(doc.querySelector('.browser-url-input').value, 'https://auth.example.com');
+    sendWsJson(bws, {
+      type: 'tabs',
+      activeTargetId: 'tab-1',
+      tabs: [{ targetId: 'tab-1', title: 'Billing', url: 'http://localhost:5173/billing', active: true }],
+    });
+    assert.equal(doc.querySelector('.browser-tab.active .browser-tab-title').textContent, 'Billing');
+
+    // JS prompt dialog inline bar.
+    sendWsJson(bws, { type: 'dialog', open: true, dialogType: 'prompt', message: 'Name?', defaultPrompt: 'v1', url: 'http://localhost:5173' });
+    const dBar = doc.querySelector('.browser-strip-warn');
+    assert.equal(dBar.hidden, false);
+    const dInput = dBar.querySelector('input');
+    dInput.value = 'v2';
+    Array.from(dBar.querySelectorAll('button')).find((b) => b.textContent === 'OK').click();
+    assert.ok(bws.sent.some((s) => {
+      const m = JSON.parse(s);
+      return m.type === 'dialog' && m.action === 'accept' && m.text === 'v2';
+    }));
+
+    // 401 auth inline bar.
+    sendWsJson(bws, { type: 'authChallenge', open: true, url: 'http://staging.example.com/admin' });
+    const aBar = doc.querySelector('.browser-strip-auth');
+    assert.equal(aBar.hidden, false);
+    const [uInp, pInp] = aBar.querySelectorAll('input');
+    uInp.value = 'alice';
+    pInp.value = 'pw123';
+    aBar.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    assert.ok(bws.sent.some((s) => {
+      const m = JSON.parse(s);
+      return m.type === 'auth' && m.action === 'submit' && m.username === 'alice' && m.password === 'pw123';
+    }));
+    assert.equal(pInp.value, '');
+
+    // Native <select> picker overlay.
+    sendWsJson(bws, {
+      type: 'nativeInput', nativeInput: true, kind: 'select', backendDOMNodeId: 42, x: 200, y: 150, value: 'us',
+      options: [{ value: 'us', label: 'US-East', selected: true }, { value: 'eu', label: 'EU-West', selected: false }],
+    });
+    const sel = doc.querySelector('.browser-native-picker select');
+    assert.ok(sel);
+    sel.value = 'eu';
+    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    assert.ok(bws.sent.some((s) => {
+      const m = JSON.parse(s);
+      return m.type === 'nativeSelect' && m.backendDOMNodeId === 42 && m.value === 'eu';
+    }));
+
+    // localhost link clicked in pane routes to Virtual Browser, never frame-check.
+    const opened = w.DASH_TERM_PAGE.openFromTerminal(local.id, 'http://localhost:5173/docs', { button: 0 });
+    assert.equal(opened, true);
+    assert.equal(calls.some((c) => String(c.url).includes('/frame-check')), false);
+    assert.ok(bws.sent.some((s) => {
+      const m = JSON.parse(s);
+      return m.type === 'nav' && m.action === 'open' && m.url === 'http://localhost:5173/docs';
+    }));
+  } finally {
+    page.close();
+  }
+});
+
+test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow/Pen/Pin, and uploads to Chat/Terminal', async () => {
+  // Bug: corrupt 4-byte PNG fallback, live frames overwriting canvas during Annotate, letterbox offset misalignment, auto-sending Chat drafts, or missing pin notes.
+  const local = makeSession();
+  const uploads = [];
+  const drawOps = [];
+  let restoreCanvas = null;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeDefaultFetch([local], uploads),
+    setup: (w) => {
+      restoreCanvas = installCanvas2dStub(w, drawOps);
+      const fakeCT = w.CT_TERM;
+      for (const file of [
+        'parts/ct-term-osc52.js',
+        'parts/ct-term-search.js',
+        'parts/ct-term-status.js',
+        'parts/ct-term-links.js',
+        'parts/ct-term-prefs.js',
+        'parts/ct-term-webgl.js',
+        'parts/ct-term-queue.js',
+        'parts/ct-term.js',
+      ]) {
+        w.eval(read(file));
+      }
+      w.CT_TERM = Object.freeze({ ...w.CT_TERM, createTermAdapter: fakeCT.createTermAdapter });
+      return patchWsOwner(w, []);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters, calls } = page;
+    // E7: canvasToPngBlob must reject when 2D context is unavailable instead of returning a corrupt 4-byte header.
+    await assert.rejects(
+      () => w.DASH_TERM_BROWSER_ANNOT.canvasToPngBlob(doc.createElement('canvas'), false),
+      /2D context unavailable/,
+    );
+
+    doc.querySelector(`.sitem[data-session-id="${local.id}"]`).click();
+    await settle();
+    await settle();
+    doc.getElementById('btn-browser').click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    openFakeWs(bws);
+    sendWsJson(bws, {
+      type: 'tabs',
+      activeTargetId: 'tab-1',
+      tabs: [{ targetId: 'tab-1', title: 'Billing', url: 'http://localhost:5173/billing', active: true }],
+    });
+    await settle();
+
+    // E14: simulate letterboxed 600x750 dock displaying a 1280x800 frame (187.5px top/bottom bars).
+    const canvas = doc.querySelector('.browser-canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 750, right: 600, bottom: 750 });
+
+    // E4: Enter Annotate pauses screencast and freezes incoming binary frames while drawing.
+    bws.sent.length = 0;
+    const annotBtn = Array.from(doc.querySelectorAll('.browser-bar button')).find((b) => b.textContent === 'Annotate');
+    annotBtn.click();
+    const annotBar = doc.querySelector('.browser-strip-annot');
+    const svg = doc.querySelector('.browser-annot-svg');
+    assert.equal(annotBar.hidden, false);
+    assert.equal(svg.hidden, false);
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === false));
+    assert.equal(svg.style.top, '187.5px');
+    bws.sent.length = 0;
+    bws.receive(makePacket(99));
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'ack'));
+
+    const pickTool = (label) => Array.from(annotBar.querySelectorAll('.browser-seg button')).find((b) => b.textContent === label).click();
+    pickTool('Box');
+    svg.dispatchEvent(new w.MouseEvent('pointerdown', { clientX: 0, clientY: 187.5 }));
+    svg.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 300, clientY: 375 }));
+    svg.dispatchEvent(new w.MouseEvent('pointerup'));
+
+    pickTool('Arrow');
+    svg.dispatchEvent(new w.MouseEvent('pointerdown', { clientX: 50, clientY: 200 }));
+    svg.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 200, clientY: 300 }));
+    svg.dispatchEvent(new w.MouseEvent('pointerup'));
+
+    pickTool('Pen');
+    svg.dispatchEvent(new w.MouseEvent('pointerdown', { clientX: 10, clientY: 220 }));
+    svg.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 20, clientY: 240 }));
+    svg.dispatchEvent(new w.MouseEvent('pointerup'));
+
+    pickTool('Pin');
+    svg.dispatchEvent(new w.MouseEvent('pointerdown', { clientX: 300, clientY: 375 }));
+    const noteInput = doc.querySelector('.browser-pin-input');
+    assert.ok(noteInput);
+    noteInput.value = 'Fix button spacing';
+    noteInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    // Attach to Chat uploads flattened PNG (running real drawAnnotationsOnContext) and populates draft without auto-sending.
+    Array.from(annotBar.querySelectorAll('button')).find((b) => b.textContent === 'Attach to Chat').click();
+    await settle();
+    await settle();
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].url, `/api/terms/${local.id}/upload`);
+    assert.equal(uploads[0].headers['Content-Type'], 'application/octet-stream');
+    // Verify Box top mapped to y=0 (not letterboxed y=200) and Arrow/Pen/Pin were drawn.
+    const boxRect = drawOps.find((op) => op.op === 'strokeRect');
+    assert.ok(boxRect, 'expected Box strokeRect on flattened canvas');
+    assert.equal(boxRect.y, 0);
+    assert.ok(drawOps.some((op) => op.op === 'arc'), 'expected Pin arc on flattened canvas');
+    assert.ok(drawOps.some((op) => op.op === 'fillText' && op.text === '1'), 'expected Pin label on flattened canvas');
+    // Verify Chat draft contains URL and pin note, attachment pill exists, and /chat/send was never called.
+    const noticeText = doc.getElementById('term-notice-text').textContent;
+    assert.equal(noticeText, 'Attached browser screenshot to Chat draft.');
+    const chatToggle = doc.querySelector('button[data-view-mode="chat"]');
+    if (chatToggle) {
+      chatToggle.click();
+      await settle();
+      await settle();
+    }
+    const chatInput = doc.querySelector('.chat-input');
+    assert.ok(chatInput, 'expected .chat-input element');
+    assert.match(chatInput.value, /http:\/\/localhost:5173\/billing/);
+    assert.match(chatInput.value, /1\. Fix button spacing/);
+    assert.equal(doc.querySelectorAll('.chat-pill').length, 1);
+    assert.equal(calls.some((c) => String(c.url).includes('/chat/send')), false);
+    // Exiting Annotate resumes screencast.
+    assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true));
+
+    // Insert in Terminal validates and delivers formatted path.
+    annotBtn.click();
+    Array.from(annotBar.querySelectorAll('button')).find((b) => b.textContent === 'Insert in Terminal').click();
+    await settle();
+    await settle();
+    assert.equal(uploads.length, 2);
+    assert.ok(adapters[0].pasteCalls.some((p) => String(p).includes('/tmp/conveyor-term-uploads/ct-111122223333/snap.png')));
+  } finally {
+    if (restoreCanvas) restoreCanvas();
+    page.close();
+  }
+});

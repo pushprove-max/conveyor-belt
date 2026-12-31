@@ -182,6 +182,22 @@ def reserve_local_browser(session_id, repo, tmux_socket='', *, sock_path=None):
     return url
 
 
+def resolve_local_browser(session_id, *, sock_path=None):
+    """Resolve the local browser reservation status dict for session_id, or None when absent."""
+    sock = sock_path or browser_control_socket()
+    try:
+        if not _cb_slots.check_private_socket(Path(sock)):
+            return None
+        from urllib.parse import quote
+        status, data = _unix_request(sock, 'GET', f'/resolve?sessionId={quote(session_id, safe="")}')
+        if status == 200 and isinstance(data, dict) and data.get('port'):
+            return data
+        return None
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        print(f'dashboard: browser resolve failed for {session_id}: {exc}', file=sys.stderr, flush=True)
+        return None
+
+
 def release_local_browser(session_id, *, sock_path=None):
     """Release a local terminal browser reservation (best-effort; ignores absent daemon)."""
     sock = sock_path or browser_control_socket()

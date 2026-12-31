@@ -25,11 +25,13 @@ if __package__:
     from . import cdp as _cdp
     from . import launch as _launch
     from . import slots as _slots
+    from . import viewer as _viewer
 else:
     import actions as _actions
     import cdp as _cdp
     import launch as _launch
     import slots as _slots
+    import viewer as _viewer
 
 # Re-export slot/HTTP helpers so callers importing browserd directly keep working.
 SlotLeaseManager = _slots.SlotLeaseManager
@@ -371,6 +373,30 @@ class BrowserDaemon:
         await client.connect()
         rec.cdp = client
         rec.ctrl = _actions.BrowserController(client)
+        _viewer.notify_viewers(rec, {'type': 'cdpAttached'})
+
+    async def _clear_browsing_data(self, rec: TerminalRecord) -> tuple[bool, str]:
+        if rec.cdp is not None and rec.cdp.connected:
+            try:
+                _, sid = await rec.cdp.ensure_session()
+            except _cdp.CDPError as exc:
+                return False, f'clear failed: {exc}'
+            errors: list[str] = []
+            for method_name, params in (
+                ('Network.clearBrowserCookies', None),
+                ('Network.clearBrowserCache', None),
+                ('Storage.clearDataForOrigin', {'origin': '*', 'storageTypes': 'all'}),
+            ):
+                try:
+                    await rec.cdp.send(method_name, params, session_id=sid)
+                except _cdp.CDPError as exc:
+                    errors.append(f'{method_name}: {exc}')
+            if errors:
+                return False, 'clear failed: ' + '; '.join(errors)
+        elif rec.profile_dir:
+            pdir = Path(rec.profile_dir)
+            self.slots.clear_slot_files(pdir if pdir.is_absolute() else self.profiles_dir / pdir)
+        return True, ''
 
     async def _ensure_browser(self, rec: TerminalRecord, *, fresh: bool = False) -> None:
         async with rec.launch_lock:
@@ -639,6 +665,9 @@ class BrowserDaemon:
                     )
                 if path == '/cb/v1/screencast':
                     return await self._handle_screencast_ws(rec, headers, reader, writer)
+                if path == '/cb/v1/viewer':
+                    self.build_http_response = build_http_response
+                    return await _viewer.handle_viewer_ws(self, rec, headers, reader, writer)
                 return await self._handle_cb_api(rec, method, path, parsed.query, body, writer)
 
             return await self._send_json(writer, 404, {'error': f'unknown path: {path}'}, 'Not Found')
@@ -687,30 +716,9 @@ class BrowserDaemon:
             self._save_state()
             return await self._send_json(writer, 200, {'quit': True, 'sessionId': rec.session_id})
         if path == '/cb/v1/clear':
-            if rec.cdp is not None and rec.cdp.connected:
-                try:
-                    _, sid = await rec.cdp.ensure_session()
-                except _cdp.CDPError as exc:
-                    return await self._send_json(writer, 502, {'error': f'clear failed: {exc}', 'cleared': False}, 'Bad Gateway')
-                errors: list[str] = []
-                for method_name, params in (
-                    ('Network.clearBrowserCookies', None),
-                    ('Network.clearBrowserCache', None),
-                    ('Storage.clearDataForOrigin', {'origin': '*', 'storageTypes': 'all'}),
-                ):
-                    try:
-                        await rec.cdp.send(method_name, params, session_id=sid)
-                    except _cdp.CDPError as exc:
-                        errors.append(f'{method_name}: {exc}')
-                if errors:
-                    return await self._send_json(
-                        writer,
-                        502,
-                        {'error': 'clear failed: ' + '; '.join(errors), 'cleared': False},
-                        'Bad Gateway',
-                    )
-            elif rec.profile_dir:
-                self.slots.clear_slot_files(Path(rec.profile_dir))
+            ok, err = await self._clear_browsing_data(rec)
+            if not ok:
+                return await self._send_json(writer, 502, {'error': err, 'cleared': False}, 'Bad Gateway')
             return await self._send_json(writer, 200, {'cleared': True, 'profileLabel': rec.profile_label()})
         if path == '/cb/v1/console':
             if rec.cdp is None:
@@ -747,6 +755,14 @@ class BrowserDaemon:
                 res = await ctrl.open_url(url)
                 res['profileLabel'] = rec.profile_label()
                 res['fresh'] = rec.fresh
+                nav_url = str(res.get('url') or url)
+                if nav_url and nav_url != 'about:blank':
+                    _viewer.notify_viewers(rec, {
+                        'type': 'agentAction',
+                        'action': 'navigate',
+                        'url': nav_url,
+                        'targetId': res.get('targetId', ''),
+                    })
                 return await self._send_json(writer, 200, res)
             if path == '/cb/v1/new':
                 return await self._send_json(writer, 200, await ctrl.new_tab(str(payload.get('url') or 'about:blank')))
@@ -765,15 +781,20 @@ class BrowserDaemon:
             if path == '/cb/v1/snapshot':
                 return await self._send_json(writer, 200, await ctrl.snapshot(payload.get('targetId')))
             if path == '/cb/v1/click':
-                return await self._send_json(
-                    writer,
-                    200,
-                    await ctrl.click(
-                        payload['target'],
-                        button=str(payload.get('button') or 'left'),
-                        click_count=int(payload.get('clickCount') or 1),
-                    ),
+                res = await ctrl.click(
+                    payload['target'],
+                    button=str(payload.get('button') or 'left'),
+                    click_count=int(payload.get('clickCount') or 1),
                 )
+                if isinstance(res.get('x'), (int, float)) and isinstance(res.get('y'), (int, float)):
+                    _viewer.notify_viewers(rec, {
+                        'type': 'agentAction',
+                        'action': 'click',
+                        'x': res['x'],
+                        'y': res['y'],
+                        'targetId': res.get('targetId', ''),
+                    })
+                return await self._send_json(writer, 200, res)
             if path == '/cb/v1/fill':
                 return await self._send_json(writer, 200, await ctrl.fill(str(payload['target']), str(payload['value'])))
             if path == '/cb/v1/type':
