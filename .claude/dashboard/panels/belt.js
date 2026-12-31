@@ -168,15 +168,21 @@
     line.append(...liveParts(ctx, c));
     return [step, line];
   }
+  // Keep the latest Card Inspector action box so a request finishing while another Inspector tab is open can still
+  // re-enable siblings inside the detached cached S.actsBox (parts/belt-inspect.js).
+  let inspectActsBox = null;
   function liveCardAct(focus) {
-    const btn = Array.from(document.querySelectorAll('.card-acts button[data-act]')).find((x) => x.dataset.focus === focus) || null;
+    const byFocus = (nodes) => Array.from(nodes).find((x) => x.dataset.focus === focus) || null;
+    const btn = byFocus(document.querySelectorAll('.card-acts button[data-act]'))
+      || (inspectActsBox ? byFocus(inspectActsBox.querySelectorAll('button[data-act]')) : null);
     const box = btn ? btn.closest('.card-acts') : null;
     const siblings = box ? Array.from(box.querySelectorAll('button[data-act]:not([data-act="inspect"])')).filter((x) => x !== btn) : [];
     return { btn, siblings };
   }
   // inspect: v2's Inspect button, put before the card's buttons (Inspect, Stop & keep), or null.
   function cardActs(box, c, ctx, acts, inspect = null, surface = 'list') {
-    const h = ctx.h, af = window.ACT_FEEDBACK, buttons = [];
+    if (surface === 'inspect') inspectActsBox = box;
+    const h = ctx.h, af = window.ACT_FEEDBACK, entries = [];
     const all = acts.flatMap((a) => ACTS[a]).filter(([action]) => !inspect || action === 'stop-card');
     const lockedBy = all.find(([action]) => {
       const fbKey = `belt:${c.repo}:${c.card}:${action}`;
@@ -190,7 +196,6 @@
       b.type = 'button';
       b.dataset.act = action;
       b.dataset.focus = focus;
-      if (lockedBy && lockedBy !== action) b.disabled = true;
       const run = () => {
         const live = liveCardAct(focus);
         const [running, doneVerb] = af?.verbs(action) || ['Working', 'Done'];
@@ -207,11 +212,16 @@
         });
       };
       ctx.twice(b, tier, again, run);
-      buttons.push(b);
-      af?.apply(b, fbKey);
+      entries.push([action, fbKey, b]);
     }
     box.hidden = all.length === 0 && !inspect;
-    box.replaceChildren(...(inspect ? [inspect] : []), ...buttons);
+    box.replaceChildren(...(inspect ? [inspect] : []), ...entries.map(([, , b]) => b));
+    // Apply feedback after inserting into box (so .af-why attaches) and before sibling locking (so paintButton keeps
+    // the Try again handler for a previously refused sibling while another action holds the lock).
+    for (const [action, fbKey, b] of entries) {
+      af?.apply(b, fbKey);
+      if (lockedBy && lockedBy !== action) b.disabled = true;
+    }
   }
   // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
   const canOf = (c) => (Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a)) : []);
