@@ -240,8 +240,8 @@ def batch_read_blobs(root, oids):
     return blobs
 
 
-def load_files(root, sha, area, extra_exts=(), extra_names=()):
-    """Load pinned sources plus any extra_exts/extra_names and return (files, skipped)."""
+def load_files(root, sha, area, extra_exts=(), extra_names=(), skip_path=skip_reason_path):
+    """Load pinned sources plus any extra_exts/extra_names, reading no blob skip_path names a bucket for; return (files, skipped)."""
     skipped = {k: 0 for k in ('symlinks', 'nonRegular', 'vendored', 'generated', 'binary',
                               'tooLarge', 'nonSource', 'fixtures', 'parseErrors')}
     pending = []
@@ -250,8 +250,8 @@ def load_files(root, sha, area, extra_exts=(), extra_names=()):
             skipped['symlinks'] += 1
         elif mode not in ('100644', '100755') or typ != 'blob':
             skipped['nonRegular'] += 1
-        elif reason := skip_reason_path(path, mode, extra_exts, extra_names):
-            skipped[reason] += 1
+        elif reason := skip_path(path, mode, extra_exts, extra_names):
+            skipped[reason] = skipped.get(reason, 0) + 1
         elif size > MAX_BLOB_BYTES:
             skipped['tooLarge'] += 1
         else:

@@ -91,7 +91,8 @@ def _resolve_js_mod(spec, cur_path, path_set):
     if not spec.startswith('.'):
         return None
     base = posixpath.normpath(posixpath.join(posixpath.dirname(cur_path), spec))
-    for ext in ('', '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx', '/index.js', '/index.ts', '/index.tsx'):
+    for ext in ('', '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx',
+                '/index.js', '/index.ts', '/index.tsx', '/index.jsx', '/index.mjs', '/index.cjs', '/index.mts', '/index.cts'):
         if (cand := base + ext) in path_set:
             return cand
     return None
