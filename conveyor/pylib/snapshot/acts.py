@@ -513,7 +513,7 @@ def endedrows(changed, st, kept, now, args):
     with records.redheld(f) as raw_red:
         red = records.redpush(raw_red)
         old = healthrun.healthlines(records.ask(st, [("lines", ["retried"])])[0]) if red else []
-        fixctx = {**ctx, "ctl": ctl, "recheck": healthrun.fixrecheck(f)}
+        fixctx = {**ctx, "ctl": ctl, "recheck": healthrun.fixrecheck(f), "starts": healthrun.shutstarts(f)}
         error = health.pusherror(changed, old, set(ahead), red, fixctx)
     ahead_count = len(ahead) if has_base else None
     push = healthrun.pushcards(f, changed, running, nt)

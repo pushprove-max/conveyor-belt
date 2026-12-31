@@ -132,6 +132,21 @@ t_pushblockneeds() {
     || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now, or still says the push waits for a fix that is on main: $(jq -c .needsYou.blocked <<<"$s")"
 }
 
+# Issue 4808. Bug it catches: the push's fix card, ended by a `shut` whose closed line is not written yet, was named
+# blocked by `conveyor.sh health` and listed in Needs you's blocked under its card ID by the push item.
+t_pushblockshutgap() {
+  local c s
+  blockedpush
+  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
+  [[ $c =~ -0$ ]] || fail "the push block's fix card was not picked: $(cat "$T/$CASE/run.out")"
+  fx_in "append \"\$(line $c 0 blocked ok \"{\\\"reason\\\":\\\"\$OWNSHUT\\\"}\")\""; [ "$RC" = 0 ] || fail "the fix card's blocked line could not be written: $(cat "$T/$CASE/run.out")"
+  [ "$(loop health | jq -c '[(.pushError.fix | [.card, .state, .needsYou]), .blocked]')" = "[[\"$c\",\"closed\",true],[]]" ] \
+    || fail "between the two steps of the shut of fix card $c, health does not read it closed: $(loop health | jq -c '{pushError, blocked}')"
+  s=$(loop snapshot --fresh 2>/dev/null)
+  [ "$(jq -c '[.needsYou.blocked[] | [.card, .fix.state]]' <<<"$s")" = '[["push","closed"]]' ] \
+    || fail "between the two steps of the shut of fix card $c, Needs you lists it as blocked: $(jq -c .needsYou.blocked <<<"$s")"
+}
+
 # Self-heals entry h4ed5e3021a09. Bug it catches: a running loop limited by --only picks no fix card (pick(),
 # lib/pick.sh), but health's needsYou was false for the queued fix card, so status hid the push block while it ran.
 # The case holds the run lock; the real turnsay() writes loop.json with run()'s variables of `run --only 5`, and its

@@ -486,9 +486,9 @@ HEALTHLINE='select(. != "") | fromjson | select(.step != "ask") | select(.step !
 # shellcheck disable=SC2034 # REVIEWBLOCK is read by needsretry() and needsask() in lib/needsask.sh
 REVIEWBLOCK='\Athe fix for \[P[0-3]\][\s\S]* did not hold after [0-9]+ rounds?( \[[\s\S]*\])?\z'
 . "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" && . "$HERE/lib/qsplit.sh" || return 1 # aliveshut(): health()'s alive.shut; qsplit(): putback()'s
-# ROWDEFS: replaced, filingfail, notstage and wholeend, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so
-# health's closing line and stage of a card are the rows' own.
-ROWDEFS=$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def notstage:/p; /^def wholeend:/p' "$CODE/jq/rows.jq")$'\n'
+# ROWDEFS: replaced, filingfail, notstage, wholeend and tobeshut, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so
+# health's closing line and stage of a card are the rows' own; needsask() (lib/needsask.sh) reads tobeshut from it.
+ROWDEFS=$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def notstage:/p; /^def wholeend:/p; /^def tobeshut(/p' "$CODE/jq/rows.jq")$'\n'
 REVIEWAGAIN="$HELDIN def reviewblock: \"${REVIEWBLOCK//\\/\\\\}\";"$'\n'$(<"$CODE/jq/reviewretried.jq")$'\n''  def cardnames($old): [.[], $old[] | select(.step == "picked") | {key: .card, value: (if (.mainRed | type) == "string" then "Main is red (\(.mainRed[0:12]))"
       elif (.testFile | type) == "string" then "Tests page: \(.testFile)" elif (.noIssue | type) == "string" then .noIssue
       elif .issue == 0 and (.branch | type) == "string" then "Branch: \(.branch)" else empty end)}] | from_entries;
@@ -728,7 +728,7 @@ health() {
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson hasbase "$hasbase" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
-    --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
+    --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" \
     --slurpfile tc "$tc" --slurpfile mr "$mr" --argjson tracker "$tracker" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
@@ -764,11 +764,12 @@ health() {
     | ($c | map(select(.end.step == "blocked" and $replaced[.card] == null) | {card, issue, reason: .end.reason, since: .end.time}
         + (if (.issue | numbers) > 0 and reviewretried(.issue; $all) != null then {reviewRetried: true}
            elif .issue == 0 and $ks[.card] != null then {reviewRetried: (reviewretried($ks[.card]; $all) != null)} else {} end))) as $b
+    | [$priv, $ownshut, $engshut] as $shuts
     # The card a card waits on, its issue and where it is: its step on the belt (of its stage: a fit line, say, is not
-    # one), blocked, landed, closed, queued (`retry` gave its issue back) or gone (in no record).
+    # one), blocked, landed, closed (tobeshut too), queued (`retry` gave its issue back) or gone (in no record).
     | def holder($h): ([$c[] | select(.card == $h)] | first) as $r | ([$old[] | select(.card == $h)] | first) as $o
         | {card: $h, issue: ($r.issue // $o.issue // ($h | capture("-(?<n>[0-9]+)$").n | tonumber? ) // null),
-           state: (if $r != null then (if $r.end then $r.end.step else $r.stage | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
+           state: (if $r != null then (if $r.end then (if $r.end.step == "blocked" and ($r.end | tobeshut($shuts)) then "closed" else $r.end.step end) else $r.stage | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
     [$c[] | select(.end == null) | .card] as $open
     # A card in its land step (its landed line closes it, so its push is
     # never here), while the loop runs, is not gone for its session process having ended: the loop does that work.
@@ -805,9 +806,9 @@ health() {
          fiveHourAvailable: ($r.fiveHourAvailable // false),
          state: (if $r.stale == false then "fresh" elif $r.stale and $r.pct >= $r.threshold then "stale-held" else $r.state end),
          missing: ($r.state != "no-subscription" and ($ctl.guard // $ctl.guard5h // $ctl.codexGuard // $ctl.codexGuard5h) != null and $r.pct == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
-       # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
-       # shuts it, and nothing waits for the owner there, so the Foreman has nothing to wake for (needsask() too).
-       blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) or ($priv != "" and startswith($priv)) | not))),
+       # Not a card about to be closed as shut (tobeshut): it is stopped, not blocked, and nothing waits for the owner
+       # there, so the Foreman has nothing to wake for (needsask() too).
+       blocked: ($b | map(select((.reason | startswith($yes) or startswith($lintyes)) or tobeshut($shuts) | not))),
        waiting: ($b | map(select(.reason | startswith($yes) or startswith($lintyes)))),
        asks: (($ans | split("\n") | map(select(. != ""))) as $ans | [$c[] | select(.end == null and .last.step == "decision" and (.last.decision | type) == "object" and (.card | IN($ans[]) | not)) | {card, issue, question: .last.decision.question, since: .last.time}]),
        stuck: ($c | map(select(.end == null) | . + {since: ([.last.time, .out // ""] | max)}

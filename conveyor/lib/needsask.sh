@@ -98,15 +98,15 @@ needsaskpass() {
   local -A issue=()
   # The cards blocked now: a card's last closing line is a blocked one, so a card retried (its lines moved to the
   # retried file), shut or landed is not here. Not a card of a main-red fix (issue 0), nor one stopped for the owner's yes,
-  # nor one blocked to be shut for a privacy hit (PRIVSHUT, privshut()): this job can read it before the shut, and nothing waits for the owner there.
+  # nor one blocked to be shut for a privacy hit (PRIVSHUT, privshut()) or by a shut (OWNSHUT, ENGSHUT): this job can read it before the closed line, and nothing waits for the owner there.
   recsboth cs old || { echo "conveyor: the card records could not be read; no blocked card was put to the owner" >&2; return 1; }
   askcards "$cs" || needs_pending=1
   yescards "$cs" || needs_pending=1
   [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
-  candidates=$(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg rb "$REVIEWBLOCK" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN"'retrylines($old) as $all
+  candidates=$(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" --arg rb "$REVIEWBLOCK" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN$ROWDEFS"'retrylines($old) as $all
     | group_by(.card)[] | select(all(.step != "pushed"))
     | map(select(.step | IN("landed", "closed", "blocked"))) | last | select(. != null and .step == "blocked" and .issue > 0 and (.kept // "") != ""
-      and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($priv) | not))
+      and ((.reason // "") | startswith($yes) or startswith($lintyes) | not) and (tobeshut([$priv, $ownshut, $engshut]) | not))
     | [.card, .issue, .kept, ((.reason // "") | gsub("\\s+"; " ")),
        (if (.reason // "" | test($rb)) then reviewretried(.issue; $all).reason // "" | gsub("\\s+"; " ") else "" end)] | join("\t")' <<<"$cs") || return 1
   while IFS=$'\t' read -r c n k r r1; do

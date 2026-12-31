@@ -933,6 +933,28 @@ class PushFixRecheck(unittest.TestCase):
         pe = self._ended()
         self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), ("closed", True))
 
+    def test_push_fix_between_the_two_steps_of_a_shut_is_not_blocked(self):
+        """Bug caught (#4808): a push's fix card that `shut` ended, its closed line not written yet, was put back in
+        needsYou.blocked by the push item, and named blocked by the push wake and by the card that waits on it."""
+        waiter = "c20261110T021300-ex-6"
+        lines = [*map(json.dumps, self.changed), self.asmfix.line(self.fix_card, 0, "picked", "02:11:00", mainRed=self.sha),
+                 self.asmfix.line(waiter, 6, "picked", "02:13:00"), self.asmfix.line(waiter, 6, "start", "02:14:00", of="test")]
+        cards_dir = next(a.split("=", 1)[1] for a in self.args if a.startswith("cards="))
+        self.asmfix.write(os.path.join(cards_dir, waiter + ".live"), json.dumps(
+            {"step": "test", "at": f"{DAY0}02:14:00Z", "last": f"{DAY0}11:59:00Z", "turns": 0, "pid": os.getpid(), "waits": {"on": self.fix_card}}))
+        for reason, state in (("shut by the owner", "closed"), ("shut by the engine", "closed"), ("tests failed", "blocked")):
+            with self.subTest(reason=reason):
+                blk = self.asmfix.line(self.fix_card, 0, "blocked", "02:15:00", reason=reason)
+                self.records.rewrite(self.st, "cards", ("\n".join([*lines, blk]) + "\n").encode("utf-8"))
+                rc, out, err = self.asmfix.run_in(self.st, self.args)
+                self.assertEqual(rc, 0, err)
+                snap = json.loads(out)
+                self.assertEqual(self.fix_card in [x["card"] for x in snap["needsYou"]["blocked"]], state == "blocked")
+                self.assertEqual([x["waitsOn"]["state"] for x in snap["health"]["waitingOnCard"]], [state])
+                for pe in (snap["health"]["pushError"], self._ended()):
+                    self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), (state, True))
+                    self.assertIn(f"its fix card {self.fix_card} is {state}", self._wake(pe)[0][3])
+
     def test_endedrows_waits_for_mainred_lock_during_pick(self):
         import fcntl
         lock_path = os.path.join(self.st, "mainred.json.lock")

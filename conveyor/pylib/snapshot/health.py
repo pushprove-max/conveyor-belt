@@ -2,10 +2,10 @@
 """The parts of health (lib/views.sh, health()) made of the card lines, and the machine parts of the snapshot, each as
 its jq there makes it. rec and old are the card records and the retried lines as health reads them (healthlines()).
 
-  lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv, tc)
+  lineparts(rec, old, ahead, now, ctl, yes, lintyes, starts, tc)
                           blocked, waiting, unpushed, pushFailingSince, pushFails, pushFlaky, refused, untimed, split
-                          and unchecked; ahead: the commits main has that the remote lacks; now: epoch seconds; priv:
-                          the fact privshut (privshut())
+                          and unchecked; ahead: the commits main has that the remote lacks; now: epoch seconds; starts:
+                          the facts privshut, ownshut and engshut (tobeshut())
   pusherror(rec, old, ahead, red, ctx)
                           pushError, its fix card's holder too (red: the main-red record's push entries)
   pushslow(p, limit, now), pushfixing(file, own, past, red, rec, old, ctx), pushlate(rec, un, limit, now)
@@ -265,7 +265,7 @@ def pushfixing(file, own, past, red, rec, old, ctx):
     cs = cards(rec)
     fix = fixof(file[:100], red, cs, old, ctx)
     page = {x["card"] for x in rec if x.get("step") == "picked" and x.get("testFile") == file} - {g(fix, "card")}
-    fixes = ([fix] if fix else []) + [holder(c, cs, old) for c in sorted(page)]
+    fixes = ([fix] if fix else []) + [holder(c, cs, old, ctx.get("starts", ())) for c in sorted(page)]
     ids = [x["card"] for x in fixes]
     landed = {x.get("sha") for x in rec if x.get("step") == "landed" and x.get("card") in ids}
     return {"file": file, "commits": None if own is None or past is None else [s for s in past if s in own or s in landed],
@@ -321,11 +321,13 @@ def unchecked(rec):
     return n
 
 
-def privshut(x, priv):
-    """Whether the block x is privshut()'s (lib/cardland.sh), whose card the engine shuts at once: its reason starts
-    with priv (the fact privshut, PRIVSHUT). Listed blocked in the gap before the shut, it named the card for the
-    owner, and the Foreman could wake for it, though nothing waits for the owner there (needsask() leaves it out too)."""
-    return priv != "" and isinstance(x.get("reason"), str) and x["reason"].startswith(priv)
+def tobeshut(x, starts):
+    """Whether the block x is of a card about to be closed as shut: its reason starts with one of starts, the fact
+    privshut (PRIVSHUT: privshut(), lib/cardland.sh, whose card the engine shuts at once), ownshut or engshut (a shut
+    that has not written its closed line yet: shut(), lib/issues.sh); an empty one matches none. Listed blocked in the
+    gap before that line, it named the card for the owner, and the Foreman could wake for it, though nothing waits for
+    the owner there (needsask() leaves it out too)."""
+    return isinstance(x.get("reason"), str) and any(p != "" and x["reason"].startswith(p) for p in starts)
 
 
 def pushfailures(rec, un):
@@ -333,10 +335,11 @@ def pushfailures(rec, un):
     return {"pushFailingSince": f[0].get("time") if f else None, "pushFails": len(f)}
 
 
-def lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv="", tc=None):
-    """The parts of health made of the card lines, by their health names, in health's order. priv: the fact
-    privshut; a block whose reason starts with it is in neither blocked nor waiting (privshut()). tc: partretried()."""
-    b, un = [x for x in blocks(cards(rec), rec, old, tc) if not privshut(x, priv)], unpushed(rec, ahead)
+def lineparts(rec, old, ahead, now, ctl, yes, lintyes, starts=(), tc=None):
+    """The parts of health made of the card lines, by their health names, in health's order. starts: the facts
+    privshut, ownshut and engshut; a block whose reason starts with one is in neither blocked nor waiting (tobeshut()).
+    tc: partretried()."""
+    b, un = [x for x in blocks(cards(rec), rec, old, tc) if not tobeshut(x, starts)], unpushed(rec, ahead)
     return {"blocked": [x for x in b if not foryes(x, yes, lintyes)], "waiting": [x for x in b if foryes(x, yes, lintyes)],
             "unpushed": un, **pushfailures(rec, un),
             "pushFlaky": flaky(rec, now, ctl),
@@ -345,14 +348,17 @@ def lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv="", tc=None):
             "untimed": untimed(rec), "split": splitm(rec + old), "unchecked": unchecked(rec)}
 
 
-def holder(h, cs, old):
-    """holder($h): the card h, its issue and where it is: its closing line's step, else its stage (stage())."""
+def holder(h, cs, old, starts=()):
+    """holder($h): the card h, its issue and where it is: its closing line's step, else its stage (stage()). A block whose
+    reason starts with one of starts (tobeshut()) is closed: the shut that ended the card has only its closed line to write."""
     r = next((c for c in cs if c["card"] == h), None)
     o = next((x for x in old if x.get("card") == h), None)
     m = ISSUE.search(h) if isinstance(h, str) else None
     issue = next((v for v in (g(r, "issue"), g(o, "issue"), int(m.group(1)) if m else None) if truth(v)), None)
     if r is not None:
         st = r["end"]["step"] if truth(r["end"]) else (r["stage"].get("of") if r["stage"].get("step") == "start" else r["stage"].get("step"))
+        if st == "blocked" and tobeshut(r["end"], starts):
+            st = "closed"
     else:
         st = "queued" if truth(o) else "gone"
     return {"card": h, "issue": issue, "state": st}
@@ -372,7 +378,7 @@ def _recheck_fix(h, ctx):
         return h, None
     fresh_rec, fresh_old, live = recheck(h["card"])
     fresh_cs = cards(fresh_rec)
-    fh = holder(h["card"], fresh_cs, fresh_old)
+    fh = holder(h["card"], fresh_cs, fresh_old, ctx.get("starts", ()))
     if fh["state"] != "gone":
         return fh, next((c for c in fresh_cs if c["card"] == h["card"]), None)
     if live:
@@ -384,7 +390,7 @@ def _fix_with_card(k, red, cs, old, ctx):
     x = ([e for e in each(red, optional=True) if g(e, "check") == k] or [None])[-1]
     if x is None:
         return None, None
-    h = {"card": None, "state": "queued"} if x.get("card") is None else holder(x["card"], cs, old)
+    h = {"card": None, "state": "queued"} if x.get("card") is None else holder(x["card"], cs, old, ctx.get("starts", ()))
     card = next((c for c in cs if c["card"] == h["card"]), None) if h["card"] else None
     if h["card"] and h["state"] == "gone":
         h, card = _recheck_fix(h, ctx)
@@ -400,7 +406,7 @@ def fixof(k, red, cs, old, ctx):
 
 
 def pusherror(rec, old, ahead, red, ctx):
-    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl, only (the loop is limited by --only; missing: not), recheck (optional callback for a card missing from rec)}."""
+    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl, only (the loop is limited by --only; missing: not), recheck (optional callback for a card missing from rec), starts (tobeshut()'s; missing: none)}."""
     f = fails(rec, unpushed(rec, ahead))
     if not f:
         return None

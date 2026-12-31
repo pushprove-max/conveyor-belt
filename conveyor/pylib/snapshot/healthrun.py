@@ -61,6 +61,11 @@ def fixrecheck(f):
     return check
 
 
+def shutstarts(f):
+    """The starts of health.tobeshut(): the facts privshut, ownshut and engshut."""
+    return f.o.get("privshut") or "", f.ownshut, f.engshut
+
+
 def recs(f, k):
     """Read the health fields of cards and retries once per build."""
     if k.health is None:
@@ -486,7 +491,7 @@ def body(f, k, c, r, old, v):
     _, yes, lintyes = f.names()
     lv = v["files"]
     cs = stuck.opencards(r, lv["live"], lv["proof"], lv["testout"])
-    x = stuck.Ctx(cs, old, lv["live"], v["gone"], m.loop, v["st"], t, now)
+    x = stuck.Ctx(cs, old, lv["live"], v["gone"], m.loop, v["st"], t, now, shutstarts(f))
     un = health.unpushed(r, set(v["ahead"]))
     fail = health.fails(r, un)
     pu = pushcards(f, r, m.pushing, v["nt"])
@@ -495,7 +500,7 @@ def body(f, k, c, r, old, v):
     own = v["own"]
     shut = aliveshut(k.cards, {y["card"] for y in sk + lw if y.get("card") in own})
     sk, lw = stuck.withalive(sk, own, shut), stuck.withalive(lw, own, shut)
-    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "",
+    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, shutstarts(f),
                            readjson(os.path.join(f.st, "testactions", "cards.json")))
     rd = v["guard"] or {}
     short = c.get("guard5h") if isinstance(c, dict) else None
@@ -508,7 +513,7 @@ def body(f, k, c, r, old, v):
         tr = None
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
-    ctx = {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only, "recheck": fixrecheck(f)}
+    ctx = {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only, "recheck": fixrecheck(f), "starts": shutstarts(f)}
     error = health.pusherror(r, old, set(v["ahead"]), red, ctx)
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,

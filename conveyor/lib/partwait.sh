@@ -88,15 +88,16 @@ CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blo
 # <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
 # shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
 # sibling (waitsOn), nor stopped at a dollar limit (USDSTOPAT, usdstop()'s reason, lib/records.sh: a retry would
-# start a new card budget, #2935); with <keep> a json list, only a card whose entry's id or card it names.
+# start a new card budget, #2935), nor stopped by a shut that has not written its closed line yet (OWNSHUT, ENGSHUT);
+# with <keep> a json list, only a card whose entry's id or card it names.
 # The pick's commit treats each card named here as given back. Leave out cards whose process is still ending
 # (cardsending()) and issue-0 land-branch cards whose branch is gone and that have no kept patch (branchback()).
 # retry() refuses both.
 tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep: a json list, or null>
   local f e c candidates lines br k
-  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --argjson keep "$3" "$CARDENDS$DWUNMETJQ"'input | fromjson as $r | [inputs | fromjson? | objects] as $all | cardendsof($all) as $end
+  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson keep "$3" "$CARDENDS$DWUNMETJQ"'input | fromjson as $r | [inputs | fromjson? | objects] as $all | cardendsof($all) as $end
     | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | .card as $c | $end[$c]
-    | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not))
+    | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($own) or startswith($eng) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not))
     | ([$all[] | select(.card == $c and .step == "fix" and (.doneWhen.failed | type) == "array")] | last // null) as $dw
     | select((dwunmetids(.reason; $dw) | length) == 0) | .card') || return 1
   [ -n "$f" ] || return 0

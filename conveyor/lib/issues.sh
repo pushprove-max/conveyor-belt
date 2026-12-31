@@ -210,10 +210,9 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
 # closed line whose reason is OWNSHUT: its issue is still open, so the loop never gives it back; `retry` does.
 # It is known by the list, not by its blocked line: the loop can block the card first, with its own reason, once
 # shutopen() kills it, and block() can add to a reason (a comment GitHub refused). A blocked line whose reason starts
-# with OWNSHUT (a shut that ended the card but did not close it) counts as the owner's too. Such a card is shut by its
-# card id whatever its issue.
+# with OWNSHUT (lib/paths.sh; a shut that ended the card but did not close it) counts as the owner's too. Such a card is
+# shut by its card id whatever its issue.
 SHUT='the issue was closed by hand while the card was blocked'
-OWNSHUT='shut by the owner'
 shut() { # <closed issue numbers, a json array, or a card id: of a card of an issue, or of a main-red fix card, a Tests page card or a land-branch card of issue 0> [own] [engine]
   local closed=$1 own=${2:-[]} c n b o l who='by the owner' ownr=$OWNSHUT t='.[0].issue | IN($closed[])' found=''; [ "${3:-}" != engine ] || { who='by the engine'; ownr=$ENGSHUT; }
   check || return 1

@@ -11,7 +11,8 @@
 #   Before screenshot, when one was taken}], baseCommit: the commit of the Before screenshots, or beforeError: why
 #   none were taken (beforeshots(), lib/push.sh)}, and patch: the
 #   hash of its kept patch now; both null when it kept none) and blocked
-#   (every other blocked card but one blocked to be shut at once for a privacy hit, PRIVSHUT: card, issue, title,
+#   (every other blocked card but one blocked to be shut at once for a privacy hit, PRIVSHUT, or one a shut ended whose
+#   closed line is not written yet, OWNSHUT or ENGSHUT: card, issue, title,
 #   reason: the sentence, onMain: true on a land-branch card whose
 #   branch's change is already on main (it can be shut), tail: the end of the output that failed, with its
 #   newlines, "" for none, since, waitsOn: the sibling card a split part is blocked on, whose retry its retry runs, else null; and, while a push of main has failed again on its next try, one item for it:

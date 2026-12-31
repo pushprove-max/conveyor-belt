@@ -2,10 +2,43 @@
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases for #4521: Done-when unmet-only blocks skip automatic retry,
 # resume at tests then one review once all open items are accepted, and allow
-# decide --accept-unmet on a card in flight.
+# decide --accept-unmet on a card in flight. Also the automatic retry (tcfirst()) of a card a shut is ending.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards()
+
+# Bug it catches: `shut` writes a card's blocked line, then its closed line under the records' lock, and a pick between
+# the two gave the card back as blocked for the first time, so the card the owner stopped was built again. The other
+# writer is forced there: the real `shut` of cA (open, its process gone) runs a real pick turn as it asks for the lock
+# of its closed line. cB, blocked by its review, is still given back by that turn. The turn runs again with the closed
+# line never written (a shut that was cut off); then `retry <card id>` of the owner gives cA back.
+t_dwushutgap() {
+  setup '[]'
+  local a=c20261101T000001-main-0 b=c20261101T000002-main-0 out
+  printf '%s\n' "$a 2026-11-01T00:00:01Z" "$b 2026-11-01T00:00:02Z" | ppcards
+  jq -c '.cards |= map(.card = .id)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the entries' cards were not set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'a='"$a"' b='"$b"'
+    for c in $a $b; do locked append "$(line $c 0 picked ok "{\"title\":\"t\",\"noIssue\":\"Card\",\"entry\":\"$c\"}")" || exit 4; done
+    locked append "$(line $a 0 worktree ok "{\"pid\":1,\"started\":\"Mon Jan  1 00:00:00 2001\"}")" \
+      && locked append "$(line $b 0 blocked ok "{\"reason\":\"review 3: no round is left for its findings\"}")" || exit 4
+    turn() { ( cardrun() { echo "started for $2"; }
+      asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+      declare -A mine=(); turnpick; echo "turn: $?"; wait ); }
+    left() { echo "$1: A $(stdb ask card $a | jq -rs "map(.step) | join(\",\")"), B $(stdb ask card $b | jq -rs "map(.step) | join(\",\")")"; }
+    eval "real$(declare -f locked)"
+    ( locked() { [ "$1" != shut ] || { unset -f locked; eval "$(declare -f reallocked | sed "1s/^real//")"; turn; left gap; return 1; }; reallocked "$@"; }
+      set -- shut "$a"; . "$SRC/commands/shut.sh" ); echo "shut: $?"
+    turn; left again'
+  out=$(cat "$T/$CASE/run.out")
+  grep -qxF "gap: A picked,worktree,blocked, B " <<<"$out" && grep -q '^turn: 0$' <<<"$out" && jq -se --arg b "$b" 'any(.[]; .card == $b and .step == "blocked")' "$ST/retried.jsonl" > /dev/null \
+    || fail "a pick between the two steps of \`shut\` gave back the card it stops, or did not give back the one its review blocked: $out"
+  grep -qxF "again: A picked,worktree,blocked, B " <<<"$out" && [ "$(jq -r --arg a "$a" '.cards[] | select(.id == $a) | .card' "$ST/testactions/cards.json")" = "$a" ] \
+    || fail "a pick after a \`shut\` that never wrote its closed line gave the card back: $out"
+  loop retry "$a" > "$T/$CASE/retry.out" 2>&1 && jq -se --arg a "$a" 'any(.[]; .card == $a and .step == "blocked" and .reason == "shut by the owner")' "$ST/retried.jsonl" > /dev/null \
+    && ! grep -q "\"card\":\"$a\"" "$ST/cards.jsonl" || fail "the owner's \`retry $a\` did not give the stopped card back: $(cat "$T/$CASE/retry.out")"
+}
 
 dwu_tacard() { # <card> <title> <body json string> [step: blocked|picked|build]
   mkdir -p "$ST/testactions"

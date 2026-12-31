@@ -827,8 +827,8 @@ recordsnow() { # <snapshotAt> [<counts>]
         delete prior[c]
       }
       if (p) print }' "$STATE" \
-    | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
-      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def checkfailed:/p; /^def stepname:/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
+    | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
+      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def checkfailed:/p; /^def stepname:/p; /^def tobeshut(/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
       '"$(sed -n '/^ *def sixsteps(/,/end);$/p' "$HERE/jq/track.jq")"'
       ($tc[0] + $mr[0] | replaced) as $replaced |
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
@@ -874,10 +874,9 @@ recordsnow() { # <snapshotAt> [<counts>]
             | {sessionAt: .cur, replyFix: .rc}
           else null end;
         def yes: (.reason | type) == "string" and (.reason | startswith($yes) or startswith($lintyes));
-        # Not blocked: a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh), as
-        # health() leaves it out (lib/views.sh): the Foreman reads this list in place of health.blocked (pylib/foreman/common_wake.py).
-        def privshut: $priv != "" and ((.reason | strings | startswith($priv)) // false);
-        {blocked: [$all[] | select((yes or privshut) | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
+        # Not blocked: a card about to be closed as shut (tobeshut, jq/rows.jq), as health() leaves it out (lib/views.sh):
+        # the Foreman reads this list in place of health.blocked (pylib/foreman/common_wake.py).
+        {blocked: [$all[] | select((yes or tobeshut([$priv, $ownshut, $engshut])) | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
          building: $loop.building, waitingCount: $loop.waiting, running: $loop.running,
          landed: ([$s.belt | arrays | .[] | objects | select(.landed == true and .step == "push" and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | .card]
            | map(select(IN($loop.cards // [] | .[]) | not)) | unique | length),

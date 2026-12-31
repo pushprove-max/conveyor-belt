@@ -31,6 +31,11 @@ def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land",
 # it. One after a card's other lines (the parent's own newest card) closes nothing. Bug (issue 3246): health and the
 # belt held such a card open for good, stuck at "brief". health() in lib/views.sh reads this def from here too.
 def wholeend: .step == "whole" and (.result | IN("kept", "none", "failed"));
+# tobeshut: a block of a card about to be closed as shut, its reason starting with one of $starts, an empty one of which
+# matches none (tobeshut(), pylib/snapshot/health.py): PRIVSHUT, a card blocked to be shut at once for a privacy hit
+# (privshut(), lib/cardland.sh), or OWNSHUT or ENGSHUT, one a shut ended whose closed line is not written yet (shut(),
+# lib/issues.sh). health() (lib/views.sh), needsask() (lib/needsask.sh) and recordsnow() (commands/snapshot.sh) read it from here.
+def tobeshut($starts): .reason | type == "string" and any(startswith($starts[] | select(. != "")); .);
 def issuepick: .step == "seats" and .card == "seats-\(.issue)";
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.

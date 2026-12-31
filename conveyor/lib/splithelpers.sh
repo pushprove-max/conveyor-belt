@@ -12,7 +12,7 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # in $t (TACARDS) and its picked cards in $pk (pickedbyentry, PICKEDBYENTRY).
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/fulltest.sh (RELFIXJQ)
 SPLITIDS='def sliceids($t; $pk): . as $d | [$d, ($t[]? | select(.id == $d) | .card, (.was // [])[] | strings), ($pk[$d] // [])[]] | unique;'
-# A jq def, given the SHUT and OWNSHUT reasons (lib/issues.sh): a card record line that is the closed line of a plain
+# A jq def, given the SHUT (lib/issues.sh) and OWNSHUT (lib/paths.sh) reasons: a card record line that is the closed line of a plain
 # `shut <card>` (no --done), of a blocked card (SHUT) or of an open one (OWNSHUT); not the engine's shut (ENGSHUT). A
 # split's slice whose listed card ended so no longer holds its umbrella open (#2040).
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)

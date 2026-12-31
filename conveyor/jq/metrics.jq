@@ -36,7 +36,7 @@
       elif test("^(build|fix|rebase|review [0-9]+|review of)[: ]|session failed|review failed|without one clear verdict") then "session failed" else "other" end;
     # The category of blockedSpend (lib/snapshot.sh) a block (.: {reason, class, tail, failed} of a blocked line, as
     # logline() keeps it, jq/rows.jq) counts under, the first that holds: owner-shut (the reason starts with
-    # $why.ownshut: OWNSHUT, lib/issues.sh), process-gone (it holds one of $why.gone: GONE and the stopped and stuck
+    # $why.ownshut: OWNSHUT, lib/paths.sh), process-gone (it holds one of $why.gone: GONE and the stopped and stuck
     # reasons of stuckwhy(), lib/stuck.sh), askfile (it holds one of $why.asks: ASKSOWNER, NEEDSOWNER, ASKFILE or a refused
     # ask of askowner(), lib/decision.sh: the session asked the owner), timeout (it holds $why.stall: a build, review or
     # judge session that stalled twice, whatever step's prefix it has), then by its blockclass(): cli-crash (a failed

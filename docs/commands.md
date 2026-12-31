@@ -197,7 +197,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   owner". When a git command in the
   card's worktree does not end in 60 s, `shut` stops that command and leaves the card's work in its worktree, with no
   patch, and the card's blocked reason names the git command. It holds nothing, and the
-  loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
+  loop does not pick the issue again on its own: `retry <issue>` gives the card back. For a card with no GitHub issue,
+  use `retry <card id>`. A card that you stop does not show as blocked in Needs You, also while `shut` still runs. A card in its land step is left
   to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
 - `conveyor.sh shut <card id> --done` shuts a split part whose work main already has, for example when its session
