@@ -401,6 +401,8 @@
     function openSuggest(entry, kind, query, range) {
       const p = pickerOf(entry);
       if (!p || !isSessionWritable(entry)) return;
+      // The rows of another picker are not a list of this one: handleKeydown reads them as the filter before.
+      if (p.mode !== kind) p.items = [];
       p.mode = kind;
       p.query = query || '';
       p.range = range || null;
@@ -846,8 +848,9 @@
         return true;
       }
       const plain = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
-      if (p.loading) {
+      if (p.loading && (p.mode === 'builtin' || p.items.length)) {
         // No rows show until the answer comes: Enter must not pick one of the list before, or send the typed text.
+        // Files and Skills with no list before leave Enter to the composer.
         if (ev.key !== 'Enter' || !plain) return false;
         ev.preventDefault();
         ev.stopPropagation();

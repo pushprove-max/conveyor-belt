@@ -816,6 +816,78 @@ test('/ Commands lists the CLI commands, shows a slow or failed read, and insert
   }
 });
 
+test('Enter sends the typed text while @ Files or / Skills loads its first rows, and picks no row of the filter before', async () => {
+  // Catches a loading guard that swallows Enter when the picker has no rows yet, or one that lets Enter pick a hidden old row.
+  const sent = [];
+  const reads = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms') return capResp([baseSession()]);
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      if (url.startsWith('/api/terms/term-1/suggest')) {
+        const read = deferred();
+        reads.push({ url, ...read });
+        return read.promise;
+      }
+      if (url === '/api/terms/term-1/chat/send') {
+        sent.push(JSON.parse(opts.body).text);
+        return jsonResp({ submitted: true });
+      }
+      return jsonResp({});
+    },
+  });
+  try {
+    await openChatSession(page);
+    const input = page.doc.querySelector('.chat-input');
+    const type = async (text) => {
+      input.value = text;
+      input.setSelectionRange(text.length, text.length);
+      input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+      await settle();
+    };
+    const enter = async () => {
+      input.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await settle();
+    };
+
+    await type('check @src');
+    assert.match(reads.at(-1).url, /kind=file&q=src$/);
+    await enter();
+    assert.deepEqual(sent, ['check @src']);
+
+    await type('/rev');
+    assert.match(reads.at(-1).url, /kind=command&q=rev$/);
+    await enter();
+    // The first turn still runs, so the composer queues this one.
+    assert.equal(input.value, '');
+    assert.match(page.doc.querySelector('.chat-queue').textContent, /\/rev/);
+
+    await type('see @a');
+    reads.at(-1).resolve(jsonResp({ kind: 'file', items: [{ value: 'a.js', label: 'a.js', path: 'a.js' }], truncated: false }));
+    await settle();
+    await type('see @ab');
+    await enter();
+    assert.equal(input.value, 'see @ab', 'Enter picks no row of the filter before');
+    assert.equal(sent.length, 1);
+
+    // Catches rows of / Commands kept as rows of @ Files, which swallow Enter before the first file rows.
+    await type('check ');
+    page.doc.querySelector('.chat-commands-btn').click();
+    await settle();
+    assert.match(reads.at(-1).url, /kind=builtin/);
+    reads.at(-1).resolve(jsonResp({ kind: 'builtin', items: [{ name: 'model', label: '/model', kind: 'command', native: true, insert: '/model' }], truncated: false }));
+    await settle();
+    assert.equal(page.doc.querySelectorAll('.chat-picker-row').length, 1);
+    await type('check @lib');
+    assert.match(reads.at(-1).url, /kind=file&q=lib$/);
+    await enter();
+    assert.equal(input.value, '');
+    assert.match(page.doc.querySelector('.chat-queue').textContent, /check @lib/);
+  } finally {
+    page.close();
+  }
+});
+
 test('the phone sheet ends above the button row, so a second tap reaches the button that opened it', async () => {
   // Catches a sheet over its own button, and one left behind when the row moves after the keyboard's resize event.
   // jsdom has no layout: the case gives the row's place and checks the two values that place the sheet.
