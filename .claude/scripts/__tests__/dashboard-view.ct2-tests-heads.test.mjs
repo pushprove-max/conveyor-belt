@@ -9,6 +9,18 @@ import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
+const pp = (w) => w.document.querySelector('.sh-pane-patterns');
+const toHeals = (d) => {
+  const t = d.panels.tests.data;
+  const rows = [t, ...Object.values(t.others || {})].map((x) => ({
+    repo: x.repo, repoUrl: x.repoUrl || null, days: 30, areas: [], docs: { areas: [], entries: [] }, dropped: [],
+    entries: (x.healsOpen || []).map((id) => ({ repo: x.repo, id, area: 'area:a', effect: 'self-heals', heal: 'wait', time: new Date(T0).toISOString(), finding: id })),
+    batched: x.healsBatched || {}, clis: x.clis || null, models: x.testActions?.models || null,
+    testsSeat: x.control?.tests || null, audits: {}, patternScan: x.tests?.patternScan || {},
+  }));
+  d.panels.declined = { error: null, data: { lines: [], rest: [], heals: rows } };
+  return d;
+};
 
 test('File Explorer at 390 px does not double the page padding', () => {
   const w = v2({ query: '?tab=tests&view=explorer', width: 390 });
@@ -24,12 +36,12 @@ test('File Explorer at 390 px does not double the page padding', () => {
 });
 
 test('Commit Patterns keeps a typed model when changing effort with no listed models', async () => {
-  const w = v2({ query: '?tab=tests&view=patterns' });
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   const d = snap();
   d.panels.tests.data.clis.opencode = { models: [], efforts: ['medium', 'high'] };
-  deliver(w, d);
+  deliver(w, toHeals(d));
   await settle();
-  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  const field = key => pp(w).querySelector(`[data-act="pattern-${key}"]`);
   TA.pick(field('cli'), 'opencode');
   TA.type(field('model'), 'prov/m-2');
   TA.pick(field('effort'), 'high');
@@ -50,22 +62,22 @@ test('File Explorer keeps the last cache loss count visible outside the five tim
 });
 
 test('Typing an unlisted scan model must replace Default effort with the actual override effort', async () => {
-  const w = v2({ query: '?tab=tests&view=patterns' });
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   const d = snap({ model: { cli: 'opencode', model: 'prov/m', effort: null } });
   d.panels.tests.data.clis.opencode = { models: [], efforts: ['low', 'medium'] };
-  deliver(w, d);
+  deliver(w, toHeals(d));
   await settle();
-  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  const field = key => pp(w).querySelector(`[data-act="pattern-${key}"]`);
   TA.type(field('model'), 'prov/m-2');
   assert.equal(field('effort').value, 'medium');
   assert.equal(field('model').value, 'prov/m-2');
 });
 
 test('Commit Patterns shows Default effort instead of low and sends the displayed effort after a model-only change', async () => {
-  const w = v2({ query: '?tab=tests&view=patterns' });
-  deliver(w, snap({ model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: null } }));
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w, toHeals(snap({ model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: null } })));
   await settle();
-  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  const field = key => pp(w).querySelector(`[data-act="pattern-${key}"]`);
   assert.equal(field('effort').selectedOptions[0].textContent, 'Default effort');
   TA.pick(field('model'), 'claude-opus-5-5');
   assert.equal(field('effort').value, 'medium');
@@ -76,10 +88,10 @@ test('Commit Patterns shows Default effort instead of low and sends the displaye
 });
 
 test('Commit Patterns exposes the inherited model and effort before a CLI override and sends the changed effort', async () => {
-  const w = v2({ query: '?tab=tests&view=patterns' });
-  deliver(w, snap());
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
+  deliver(w, toHeals(snap()));
   await settle();
-  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  const field = key => pp(w).querySelector(`[data-act="pattern-${key}"]`);
   assert.equal(field('model').value, 'claude-sonnet-5-5');
   assert.equal(field('effort').value, 'medium');
   TA.pick(field('effort'), 'high');
@@ -129,11 +141,11 @@ test('Commit patterns: a scan started in another project keeps the first project
   const d = snap(), m = d.panels.machine.data, t = d.panels.tests.data;
   m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
   t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
   await settle();
-  const box = () => tp(w).querySelector('.tests-patterns-live');
+  const box = () => pp(w).querySelector('.tests-patterns-live');
   const start = async (repo) => {
-    tp(w).querySelector('[data-act="pattern-run"]').click();
+    pp(w).querySelector('[data-act="pattern-run"]').click();
     await settle(); await settle(); await settle();
     assert.match(box() ? box().textContent : '', /Started/, `no Started box after the build machine took the scan of ${repo}`);
   };
@@ -151,41 +163,41 @@ test('Commit patterns: a scan answered while another project shows keeps its Sta
   const d = snap(), m = d.panels.machine.data, t = d.panels.tests.data;
   m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
   t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
   await settle();
   let answer;
   w.replies = { control: new Promise((yes) => { answer = yes; }) };
-  tp(w).querySelector('[data-act="pattern-run"]').click();
+  pp(w).querySelector('[data-act="pattern-run"]').click();
   await settle();
   showAt(w, 'widgetshop');
   answer({ ok: true, status: 200, text: () => Promise.resolve('conveyor: the scan started') });
   await settle(); await settle(); await settle();
   showAt(w, 'sample');
-  const box = tp(w).querySelector('.tests-patterns-live');
+  const box = pp(w).querySelector('.tests-patterns-live');
   assert.match(box ? box.textContent : '', /Started/, 'the scan the build machine took while another project showed has no Started box after the switch back');
 });
 
-test('Commit patterns: a KPI opens Landed Impact and keeps its filter after File Explorer and a refresh', async () => {
+test('Commit patterns: a KPI opens Landed Impact and keeps its filter after switching views and a refresh', async () => {
   const d = snap();
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] } };
   const scan = d.panels.tests.data.tests.patternScan;
   scan.patterns = [{ id: 'fixed', status: 'landed', summary: 'Fewer hits' }, { id: 'unknown', status: 'landed' }];
   scan.tracked = [{ id: 'fixed', outcome: 'Lower after', before: { hits: 4, exposed: 40 }, after: { hits: 1, exposed: 40 } }];
-  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
-  const tiles = () => tp(w).querySelectorAll('.vfy-kpi');
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }); deliver(w, toHeals(d));
+  const tiles = () => pp(w).querySelectorAll('.vfy-kpi');
   tiles()[3].click();
   assert.equal(w.document.activeElement.dataset.act, 'pattern-mode');
   tiles()[2].click();
   assert.match(tiles()[2].textContent, /1 \/ 1 lower/);
-  assert.match(tp(w).querySelector('[data-item="landed:fixed"]').textContent, /4 of 40 → 1 of 40 \(-75%\)/);
-  Array.from(tp(w).querySelectorAll('.tests-patterns-landed button')).find((b) => b.textContent.startsWith('No signature')).click();
-  assert.equal(tp(w).querySelector('[data-item="landed:fixed"]'), null);
-  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  assert.match(pp(w).querySelector('[data-item="landed:fixed"]').textContent, /4 of 40 → 1 of 40 \(-75%\)/);
+  Array.from(pp(w).querySelectorAll('.tests-patterns-landed button')).find((b) => b.textContent.startsWith('No signature')).click();
+  assert.equal(pp(w).querySelector('[data-item="landed:fixed"]'), null);
+  w.document.querySelector('#subribbon [data-sub="entries"]').click();
   await settle();
-  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
+  w.document.querySelector('#subribbon [data-sub="audits"]').click();
   await settle();
   scan.commitsSinceWatermark = 5;
-  next(w, d); await settle();
-  assert.ok(tp(w).querySelector('[data-item="landed:unknown"]'));
-  assert.equal(tp(w).querySelector('[data-item="landed:fixed"]'), null);
+  next(w, toHeals(d)); await settle();
+  assert.ok(pp(w).querySelector('[data-item="landed:unknown"]'));
+  assert.equal(pp(w).querySelector('[data-item="landed:fixed"]'), null);
 });

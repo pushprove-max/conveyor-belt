@@ -119,10 +119,13 @@
     testsBody = now; testsDraws = p.draws;
   }
   // The Self-heals panel draws one of its subribbon panes (parts/heals-page.js reads the view from the page's root
-  // and records it on p.body.dataset.healsView): draw it again when the view changes, including after a failed read.
+  // and records it on p.body.dataset.healsView / healsAudit): draw it again when the view or audit scanner changes,
+  // including after a failed read.
   function healsView() {
     const now = cur.dest === 'selfheals' ? cur.sub : null, p = app.panels.get('selfheals');
-    if (!now || !p || !p.ctx || p.body.dataset.healsView === now) return;
+    if (!now || !p || !p.ctx) return;
+    const audit = now === 'audits' ? (app.param('audit') || '') : '';
+    if (p.body.dataset.healsView === now && (now !== 'audits' || p.body.dataset.healsAudit === audit)) return;
     if (p.note) p.state = 'error';
     p.ctx.redraw();
   }
@@ -204,10 +207,14 @@
       // search) shows that view's panels. A view set before a panel's jump to another tab is left to that jump.
       params(set) {
         base.params(set);
-        if (!started || jumping || !set || !Object.prototype.hasOwnProperty.call(set, 'view')) return;
+        if (!started || jumping || !set) return;
+        const hasView = Object.prototype.hasOwnProperty.call(set, 'view');
+        const hasAudit = Object.prototype.hasOwnProperty.call(set, 'audit');
+        if (!hasView && !hasAudit) return;
         if (set.view) { userMoved = true; autoOpenTerm = false; }
         const at = fromAddress();
-        if (at.dest !== cur.dest || at.sub === cur.sub) { if (set.view && at.dest === cur.dest) term.syncTermView(); return; }
+        const sameSub = at.sub === cur.sub && !(hasAudit && cur.dest === 'selfheals' && cur.sub === 'audits');
+        if (at.dest !== cur.dest || sameSub) { if (set.view && at.dest === cur.dest) term.syncTermView(); return; }
         userMoved = true; autoOpenTerm = false;
         cur = at;
         apply();
@@ -767,7 +774,7 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    for (const id of ['health', 'machine-all', 'machine', 'tests', 'bench', 'cost', 'rules']) {
+    for (const id of ['health', 'machine-all', 'machine', 'tests', 'selfheals', 'bench', 'cost', 'rules']) {
       const p = app.panels.get(id);
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
@@ -904,7 +911,7 @@
     // app.js reads the address first on Back and on a hash change. Expand a Plan
     // fragment before setTab writes the previous view over it.
     window.addEventListener('popstate', () => {
-      if (window.location.hash.startsWith('#plan/')) expandAddress();
+      if (window.location.hash.startsWith('#plan/') || (window.location.search.includes('tab=tests') && window.location.search.includes('view=patterns'))) expandAddress();
     }, true);
     window.addEventListener('popstate', () => {
       const was = app.tab;

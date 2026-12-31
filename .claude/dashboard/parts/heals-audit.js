@@ -2,8 +2,8 @@
 // The Self-heals tab's Audit self-heal patterns, in the Checks & Auto-Fix pane (parts/heals-page.js asks for it by
 // name, DASH_APP.use, with what it shares). On a second click (twice(), app.js: a scan costs a model's time) it starts
 // a pattern scan of the self-heals list alone of the one project the page shows: POST control {action: pattern-scan,
-// args: [--source, selfheals]} (`conveyor.sh testaction pattern-scan --source selfheals`), then opens the Tests tab at
-// that project (on index.html at its Commit Patterns view), whose Commit patterns box (parts/tests-patterns.js) shows the scan as it runs and its triage once done.
+// args: [--source, selfheals]} (`conveyor.sh testaction pattern-scan --source selfheals`), then opens Self-heals › Code Audits › Commit Patterns
+// for that project, whose Commit patterns box (parts/tests-patterns.js via parts/heals-patterns.js) shows the scan as it runs and its triage once done.
 // With more than one project shown it is disabled and says to show one; a refusal shows beside the button.
 (() => {
   // The most entry ids one heals harm (a card each: HEALS_HARM_MAX, dashboard_server_base.py) or heals drop or heals
@@ -48,9 +48,7 @@
           return;
         }
         ctx.params({ repo });
-        ctx.goTo('tests');
-        // On index.html the jump lands on the Tests tab's first view (File Explorer): the scan shows in Commit Patterns.
-        ctx.params({ view: 'patterns' });
+        ctx.goTo('selfheals', { view: 'audits', audit: 'patterns' });
         ctrl?.ok({ note: a.said });
       });
   }
@@ -70,7 +68,7 @@
       b = next;
     }
     b.disabled = !repo;
-    if (repo) { b.dataset.focus = 'heals-audit'; S.ctx.setAttr(b, 'title', 'Starts a pattern scan of the self-heals list on the Tests tab'); }
+    if (repo) { b.dataset.focus = 'heals-audit'; S.ctx.setAttr(b, 'title', 'Starts a pattern scan of the self-heals list in Code Audits'); }
     else { delete b.dataset.focus; choose(b); }
     if (repo) window.ACT_FEEDBACK?.apply?.(b, `heals-audit:${repo}`);
   }

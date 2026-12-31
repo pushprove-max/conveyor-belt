@@ -55,6 +55,7 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     const entry = registry().find((e) => e.key === key);
     if (!entry) return;
     lastKey = key;
+    if (S.el) S.el.dataset.healsAudit = key;
     if (S.ctx) S.ctx.params({ view: 'audits', audit: key, list: null });
     if (S.m) draw(S.m, true);
     window.ACT_FEEDBACK?.refreshToasts?.();

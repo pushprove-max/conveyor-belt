@@ -243,7 +243,7 @@ test('Subribbon: six tabs with live counts switch panes and preserve ?list=docs 
     $(w, `#subribbon [data-sub="${sub}"]`).click();
     await settle();
     assert.equal(new URL(w.location.href).searchParams.get('view'), sub, `clicking ${sub} updates ?view=`);
-    assert.deepEqual(activePane(w), sub === 'audits' ? ['audits', 'ssot'] : [sub], `${sub} pane is visible alone`);
+    assert.deepEqual(activePane(w), sub === 'audits' ? ['audits', 'patterns'] : [sub], `${sub} pane is visible alone`);
   }
 
   // Checks & Auto-Fix houses the three tool buttons and sort log outside the daily header.
@@ -398,7 +398,7 @@ test('Per-view empty state: 0 active entries shows empty state inside areas and 
 
   $(w, '#subribbon [data-sub="audits"]').click();
   await settle();
-  assert.equal(shown($(w, '.sh-pane-audits .sh-pane-ssot .sh-ssot')), true, 'Code Audits stays usable at 0 active entries');
+  assert.equal(shown($(w, '.sh-pane-audits .sh-pane-patterns .tests-patterns')), true, 'Code Audits stays usable at 0 active entries');
 
   $(w, '#subribbon [data-sub="tools"]').click();
   await settle();

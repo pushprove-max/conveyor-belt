@@ -145,12 +145,7 @@
     });
   }
   // A bar of progress: value of max, or with no max one that shows only that it goes on.
-  function progress(label, value, max) {
-    const b = S.ctx.h('progress', 'tests-progress');
-    if (max) { b.max = max; b.value = Math.min(value, max); }
-    b.setAttribute('aria-label', label);
-    return b;
-  }
+  function progress(label, value, max) { return progressEl(S.ctx.h, label, value, max); }
   // A file's mutation check now, as a bar and words: running, its mutants tried of all and the time since it began;
   // queued, a bar that goes on; else its state alone.
   function mutNow(f) {
@@ -174,54 +169,135 @@
   // of a list) is not known. then and no run only while the project sent for is shown, unless any: callbacks that keep
   // their own project's state (Run scan's S.psSent) run for an answer that comes while another project shows.
   const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
+  const DEFAULT_STILL_SEL = '[data-local], .vfy-search, .vfy-kpi, .output-copy, [data-act="reset-filters"]';
   const fbVerb = (action) => (action === 'test-settings' || action === 'testrules' || action === 'tests' ? 'Saving'
     : action === 'suite-plan-apply' ? 'Applying' : action.endsWith('-file') || action === 'test-issue' ? 'Filing'
       : action.endsWith('-stop') ? 'Stopping' : 'Sending');
-  function send(action, args, said, then, no, any = false, repo = S.d.repo, fb = null) {
-    if (S.busy) { say(WAIT); return; }
-    const where = S.from;  // the panel it was sent from says its answer (say())
+  function progressEl(h, label, value, max) {
+    const b = h('progress', 'tests-progress');
+    if (max) { b.max = max; b.value = Math.min(value, max); }
+    b.setAttribute('aria-label', label);
+    return b;
+  }
+  function copyText(text, sayFn) {
+    const clip = window.navigator.clipboard;
+    (clip && clip.writeText ? clip.writeText(text) : Promise.reject(new Error('no clipboard')))
+      .then(() => sayFn('Copied.'), () => sayFn('Not copied: the browser gave no clipboard.'));
+  }
+  function makeButton(ctx, text, cls, act, label, fn, adminActs) {
+    const b = ctx.h('button', `btn ${cls || ''}`.trim(), text);
+    b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
+    if (adminActs && adminActs.has(act)) window.DASH_APP.update.adminOnly(b);
+    b.onclick = fn;  // a property, not a listener: a button the draw keeps (parts/tests-rows.js PLACE) takes its new copy's
+    return b;
+  }
+  function makeField(ctx, act, label, value, set, o = {}, defaultMax = 300) {
+    const x = ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);
+    if (!o.area) x.type = 'text';
+    if (o.area) x.rows = 12;
+    x.maxLength = o.max || defaultMax; x.value = value; x.placeholder = o.placeholder || '';
+    x.dataset.act = act; x.setAttribute('aria-label', label);
+    x.addEventListener('input', () => set(x.value));
+    return x;
+  }
+  function stillControls(root, busy, opts = {}) {
+    if (!busy) return;
+    const sel = opts.selector || DEFAULT_STILL_SEL;
+    const acts = opts.acts || null;
+    const prefix = opts.prefix || null;
+    root.querySelectorAll('button, input, select, textarea').forEach((b) => {
+      if (b.matches(sel)) return;
+      const act = b.dataset.act || '';
+      if (acts && acts.has(act)) return;
+      if (prefix && prefix.test(act)) return;
+      b.disabled = true;
+    });
+  }
+  function readOutput(host, reading, id) {
+    if (reading.has(id)) return reading.get(id);
+    const repo = host.S.d.repo;
+    const request = (async () => {
+      const r = await window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=tests&output=${encodeURIComponent(id)}`);
+      if (!r.ok) throw new Error(await r.text() || `the Board answered ${r.status}`);
+      const data = await r.json();
+      if (typeof data.text !== 'string') throw new Error('the Board sent no output');
+      if (reading.get(id) === request) host.S.texts.set(id, data.text);
+    })().finally(() => { if (reading.get(id) === request) reading.delete(id); });
+    reading.set(id, request);
+    return request;
+  }
+  async function outputText(host, reading, id, el, format = (text) => text) {
+    const repo = host.S.d?.repo;
+    if (el) el.textContent = 'Loading output…';
+    try {
+      if (!el || !host.S.texts.has(id)) await readOutput(host, reading, id);
+      if (repo !== host.S.d?.repo || !host.S.texts.has(id)) return;
+      if (el && el.tagName !== 'BUTTON') el.textContent = format(host.S.texts.get(id));
+      else host.draw();
+    } catch (e) {
+      const why = `Could not read output. ${e.message}`;
+      if (el) el.textContent = why;
+      else if (repo === host.S.d?.repo) host.say(why);
+    }
+  }
+  function showOutputBtn(host, reading, a, buttonFn, onOpen) {
+    const b = buttonFn('Show output', 'btn-quiet', 'show-output', 'Show action output', () => {
+      onOpen?.(a);
+      outputText(host, reading, a.id, b);
+    });
+    return b;
+  }
+  function sendAction(host, action, args, said, then, no, any = false, repo = host.S.d.repo, fb = null) {
+    const st = host.S;
+    if (st.busy) { host.say(host.WAIT); return; }
+    const where = st.from;  // the panel it was sent from says its answer (say())
     const doc = typeof document !== 'undefined' ? document : null;
     const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
-    const clicked = S.lastBtn?.isConnected ? S.lastBtn : null;
-    S.lastBtn = null;
+    const clicked = st.lastBtn?.isConnected ? st.lastBtn : null;
+    st.lastBtn = null;
     const btn = fb?.btn || clicked || (doc?.activeElement?.closest ? doc.activeElement.closest('button') : null);
-    const focus = fb?.focus || btn?.dataset?.focus || (btn?.dataset?.act ? `tests-act:${repo}:${btn.dataset.act}` : `tests-send:${repo}:${action}`);
+    const actPrefix = host.focusPrefix || 'tests';
+    const focus = fb?.focus || btn?.dataset?.focus || (btn?.dataset?.act ? `${actPrefix}-act:${repo}:${btn.dataset.act}` : `${actPrefix}-send:${repo}:${action}`);
     if (btn && btn.dataset && !btn.dataset.focus) btn.dataset.focus = focus;
     const ctrl = fb?.ctrl || (af ? af.start({
-      key: fb?.key || `tests:${repo}:${focus}`, focus, btn, repo, page: 'Tests',
-      dest: 'tests', sub: doc?.documentElement?.dataset?.ctSub || '',
+      key: fb?.key || `tests:${repo}:${focus}`, focus, btn, repo, page: host.fbPage || 'Tests',
+      dest: host.fbDest || 'tests', sub: host.fbSub !== undefined ? host.fbSub : (doc?.documentElement?.dataset?.ctSub || ''),
+      onShow: fb?.onShow || host.onShow?.(repo) || undefined,
       running: fb?.running || fbVerb(action), done: fb?.done || 'Done',
       items: fb?.items, readItem: fb?.readItem, itemNoun: fb?.itemNoun, hasRows: Boolean(fb?.hasRows || fb?.readItem),
-      poll: fb?.poll || (fb?.readItem && fb?.items?.length ? () => window.CT_OVERLAYS?.refreshTests?.(repo) : null),
-      onRetry: fb?.onRetry, onDraw: () => draw(),
+      poll: fb?.poll || (fb?.readItem && fb?.items?.length ? () => (host.poll ? host.poll(repo) : window.CT_OVERLAYS?.refreshTests?.(repo)) : null),
+      onRetry: fb?.onRetry, onDraw: () => host.draw(),
     }) : null);
-    S.busy = true; draw(); say('Sending…', where);
-    S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
+    st.busy = true; host.draw(); host.say('Sending…', where);
+    st.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
     }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch((e) => {
       const local = e?.localError;
       return [false, 'the build machine did not answer', null, !local || /^No answer\b/.test(local), false, local];
     }).then(([ok, text, at, lost, came, error]) => {
-      S.busy = false;
-      const mine = any || repo === S.d.repo;
+      st.busy = false;
+      const mine = any || repo === st.d?.repo;
       if (ok && then && mine) then(text, at);
-      const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
+      const told = !ok && no && mine ? no(st.ctx.refusal(text), lost, came) : null;
       let lostResult = null;
-      if (!fb?.keepOpen && ctrl && !S.busy) {
+      if (!fb?.keepOpen && ctrl && !st.busy) {
         if (ok || came) ctrl.ok({ count: fb?.items?.length });
         else if (lost) lostResult = ctrl.lost(error ? { msg: error } : undefined);
-        else ctrl.fail({ reason: error || (typeof told === 'string' && told ? told : S.ctx.refusal(text)) });
+        else ctrl.fail({ reason: error || (typeof told === 'string' && told ? told : st.ctx.refusal(text)) });
       }
-      if (S.busy) return;  // The next wave already drew its progress.
-      draw();
+      if (st.busy) return;  // The next wave already drew its progress.
+      host.draw();
       const message = ok ? said(text)
         : typeof told === 'string' ? told
           : came ? CAME
             : lost ? (lostResult?.msg || error || 'No answer came back. The Board checks the next snapshot.')
-              : (error || `Not done: ${S.ctx.refusal(text)}`);
-      say(told?.prefix ? told.prefix + message : message, where);
+              : (error || `Not done: ${st.ctx.refusal(text)}`);
+      host.say(told?.prefix ? told.prefix + message : message, where);
     });
+  }
+  function send(action, args, said, then, no, any = false, repo = S.d.repo, fb = null) {
+    return sendAction({ S, say, draw, WAIT }, action, args, said, then, no, any, repo, fb);
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
   // it On (rules.testissues off), an action that makes a card
@@ -271,11 +347,7 @@
     for (let k = Math.min(head.length - 1, was.length); k > 0; k -= 1) if (was.endsWith(t.slice(0, k))) return was + t.slice(k);
     return `${was}\n[…]\n${t}`;
   }
-  function copy(text) {
-    const clip = window.navigator.clipboard;
-    (clip && clip.writeText ? clip.writeText(text) : Promise.reject(new Error('no clipboard')))
-      .then(() => say('Copied.'), () => say('Not copied: the browser gave no clipboard.'));
-  }
+  function copy(text) { return copyText(text, say); }
   // The arguments of a test action before its files: an explain's facts give their times as this page shows them, in
   // the Board's time zone and the Time set in Customize (#770), so it sends both.
   const actArgs = (how) => (how === 'explain' ? [how, '--time', window.DASH_APP.timezone().id, S.ctx.hours()] : [how]);
@@ -685,6 +757,10 @@
   const draftDelete = (f) => drafted('Delete it', `Delete the test file ${f.file}`, f.file,
     [neverSaid(f), 'Delete it. For each of its cases that matters, name the test that already proves its behavior, on a line of its own: COVERED-BY: <test file>: <its case>. When no other test proves a case that matters, make the file run instead.'], [],
     ['- The file is deleted, and each of its cases that matters has a COVERED-BY line naming a test that proves it.']);
+  window.DASH_APP.testsUI = {
+    CAME, DEFAULT_STILL_SEL, progress: progressEl, copy: copyText, merge, sendAction,
+    readOutput, outputText, showOutputBtn, button: makeButton, field: makeField, still: stillControls,
+  };
   window.DASH_APP.part('tests-mutation', function (shared) {
     ({ S, num, list, obj, one, pct, dk, say, button, ACTS, FILES_MAX, RUNNER_WHY, ENDED, ID, BODY_MAX, NO_SEAT,
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,

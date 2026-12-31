@@ -4,7 +4,7 @@ window.CT_HEALS_KEY = (e) => {
   const pane = document.querySelector('#panel-selfheals-body > .sh-pane:not([hidden])');
   if (e.key === '/') {
     e.preventDefault();
-    const field = Array.from(pane?.querySelectorAll('input[type="search"]') || []).find((el) => !el.closest('[hidden]'));
+    const field = Array.from(pane?.querySelectorAll('input[type="search"], [aria-keyshortcuts="/"]') || []).find((el) => !el.closest('[hidden]'));
     if (field) DASH_FOCUS.focusInto(field);
     return;
   }

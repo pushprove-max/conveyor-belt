@@ -207,33 +207,9 @@
   // one project is never sent for another.
   const dk = (key) => `${S.d.repo}|${key}`;
   const reading = new Map(), following = new Map();
-  function readOutput(id) {
-    if (reading.has(id)) return reading.get(id);
-    const repo = S.d.repo;
-    const request = (async () => {
-      const r = await window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=tests&output=${encodeURIComponent(id)}`);
-      if (!r.ok) throw new Error(await r.text() || `the Board answered ${r.status}`);
-      const data = await r.json();
-      if (typeof data.text !== 'string') throw new Error('the Board sent no output');
-      if (reading.get(id) === request) S.texts.set(id, data.text);
-    })().finally(() => { if (reading.get(id) === request) reading.delete(id); });
-    reading.set(id, request);
-    return request;
-  }
-  S.output = async (id, el, format = (text) => text) => {
-    const repo = S.d.repo;
-    if (el) el.textContent = 'Loading output…';
-    try {
-      if (!el || !S.texts.has(id)) await readOutput(id);
-      if (repo !== S.d.repo || !S.texts.has(id)) return;
-      if (el && el.tagName !== 'BUTTON') el.textContent = format(S.texts.get(id));
-      else draw();
-    } catch (e) {
-      const why = `Could not read output. ${e.message}`;
-      if (el) el.textContent = why;
-      else if (repo === S.d.repo) say(why);
-    }
-  };
+  const outputHost = () => ({ S, say, draw });
+  function readOutput(id) { return window.DASH_APP.testsUI.readOutput(outputHost(), reading, id); }
+  S.output = (id, el, format = (text) => text) => window.DASH_APP.testsUI.outputText(outputHost(), reading, id, el, format);
   S.withEvidence = async (ids, ready) => {
     const repo = S.d.repo;
     const missing = ids.filter((id) => id && !S.texts.has(id));
@@ -244,13 +220,7 @@
     }
     ready();
   };
-  S.showOutput = (a) => {
-    const b = button('Show output', 'btn-quiet', 'show-output', 'Show action output', () => {
-      if (live(a)) following.set(a.id, a);
-      S.output(a.id, b);
-    });
-    return b;
-  };
+  S.showOutput = (a) => window.DASH_APP.testsUI.showOutputBtn(outputHost(), reading, a, button, (x) => { if (live(x)) following.set(x.id, x); });
   function inForce(key) {
     const s = settings();
     if (key === 'historyStart') return typeof s.historyStart === 'string' ? s.historyStart : '';
@@ -316,14 +286,9 @@
     const at = where === 'set' && S.setEl ? S.setEl : S.el, n = at && at.querySelector('.tests-note');
     if (n) n.textContent = text;
   }
-  const adminActions = new Set(['cpu-save', 'map-build', 'map-update', 'map-stop', 'reset-save', 'reset-review', 'reset-apply',
-    'pattern-stop', 'pattern-dismiss', 'pattern-cluster-file', 'suite-stop']);
+  const adminActions = new Set(['cpu-save', 'map-build', 'map-update', 'map-stop', 'reset-save', 'reset-review', 'reset-apply', 'suite-stop']);
   function button(text, cls, act, label, fn) {
-    const b = S.ctx.h('button', `btn ${cls || ''}`.trim(), text);
-    b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
-    if (adminActions.has(act)) window.DASH_APP.update.adminOnly(b);
-    b.onclick = fn;  // a property, not a listener: a button the draw keeps (parts/tests-rows.js PLACE) takes its new copy's
-    return b;
+    return window.DASH_APP.testsUI.button(S.ctx, text, cls, act, label, fn, adminActions);
   }
   function row(key, name, what, where, ...kids) {
     const h = S.ctx.h, el = h('div', 'rules-row'), head = h('div', 'rules-key'), box = h('div', 'rules-ctl');
@@ -567,13 +532,7 @@
   const { runBy, putBack, runner: isRunner, spineSet, hollowIndex } = window.DASH_TESTS_RULES;
   const asking = (kind, file) => S.ask && S.ask.repo === S.d.repo && S.ask.kind === kind && (file === undefined || S.ask.file === file);
   function field(act, label, value, set, o = {}) {
-    const x = S.ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);
-    if (!o.area) x.type = 'text';
-    if (o.area) x.rows = 12;
-    x.maxLength = o.max || SAID_MAX; x.value = value; x.placeholder = o.placeholder || '';
-    x.dataset.act = act; x.setAttribute('aria-label', label);
-    x.addEventListener('input', () => set(x.value));
-    return x;
+    return window.DASH_APP.testsUI.field(S.ctx, act, label, value, set, o, SAID_MAX);
   }
   // Record CPU time's preview (#190), in el: the pack's test command now and as it will be saved; an admin's to save.
   function cpuPreview(el, a, file, cancel) {
@@ -946,7 +905,7 @@
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw, cancelSearch, flushSearch, scheduleSearch };
-  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, planBox,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
     noIssue, askIssue, redraft, optsOf, fromAddress, drawSet, drawTests, debugBtn, debugBox } = shared;

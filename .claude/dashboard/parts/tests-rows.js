@@ -11,7 +11,7 @@
     failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, historyParts,
-    weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
+    weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -827,15 +827,13 @@
     return note;
   }
   // While a change waits for its answer, the panel's controls wait too, except those that only show or pick.
+  const TESTS_STILL_ACTS = new Set(['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'select-pick', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all']);
   function still(root) {
-    if (!S.busy) return;
-    root.querySelectorAll('button, input, select, textarea').forEach((b) => {
-      if (b.matches('[data-local], .vfy-search, .vfy-kpi, .output-copy, [data-act="reset-filters"], input[type="checkbox"][data-act="suite-card"]')) return;
-      if (['pattern-preview', 'pattern-expand-specs', 'pattern-expand-IDs', 'pattern-entries', 'pattern-radar',
-        'pattern-search', 'pattern-sort', 'pattern-reset', 'pattern-copy', 'pattern-copy-ids', 'pattern-spec-copy',
-        'pattern-card', 'pattern-clear', 'pattern-harm', 'pattern-harm-all', 'pattern-harm-clear',
-        'pattern-drop', 'pattern-drop-all', 'pattern-drop-clear'].includes(b.dataset.act)) return;
-      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'select-pick', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
+    const ui = window.DASH_APP.testsUI;
+    ui.still(root, S.busy, {
+      selector: `${ui.DEFAULT_STILL_SEL}, input[type="checkbox"][data-act="suite-card"]`,
+      acts: TESTS_STILL_ACTS,
+      prefix: /^(sort|figure|tab|tl)-/,
     });
   }
   // Both panels are drawn in place (#1938, parts/rules-place.js placed): a draw makes the parts anew, and a row with
@@ -903,13 +901,11 @@
     if (has('table') && unkept !== null) {
       chips.push(S.ctx.chip(`Passes Not Kept: ${unkept}`, unkept ? 'warn' : 'ok'));
     }
-    const parts = has('patterns') ? [] : [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(chips, S.d.repo)];
+    const parts = [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(chips, S.d.repo)];
     // The Suite speed box, beside the Test map (ct-board.css): parts/tests-suite.js
     if (has('map')) parts.push(...suitePart(obj(S.d.testMap) ? mapPart(S.d.testMap) : null));
-    if (has('patterns')) parts.push(patternsPart(chips));
     if (has('reset') && !has('table')) parts.push(resetPart());
     if (!t) {
-      // index.html's Commit Patterns view draws its box alone: it reads no test figures.
       if (has('table') || has('map') || has('history')) parts.push(S.ctx.h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
       return parts;
     }
@@ -943,7 +939,7 @@
     const paneKey = (p) => `${(p.closest('[data-file]') || { dataset: {} }).dataset.file}|${p.dataset.pane}`;
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
     const root = rootOf(el, 'tests');
-    root.classList.toggle('vfy-panel', !has('patterns'));
+    root.classList.add('vfy-panel');
     S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0 && has('table'));
     const prevMarks = S.marksCache, prevSpine = S.spineIndex, prevHollow = S.hollowIndex;
     S.marksCache = new Map();
@@ -959,6 +955,7 @@
     if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });
   }
+  window.DASH_APP.testsPlace = PLACE;
   window.DASH_APP.part('tests-rows', function (shared) {
     ({ NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
       clockTook, COLS, SORTS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
@@ -967,7 +964,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, historyParts, weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { drawSet, drawTests };
   });

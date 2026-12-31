@@ -714,6 +714,10 @@ class SnapshotPanelsTest(unittest.TestCase):
         s0["control"]["tests"] = tests_seat
         s0["control"]["audits"] = audits_cfg
         s0["selfheals"]["ssot"] = ssot_part
+        pat_scan = {"running": None, "latest": {"id": "abcdef012345", "patterns": [{"id": "p1"}], "cards": [], "filed": {}},
+                    "watermarkSha": "b" * 40, "commitsSinceWatermark": 2, "lastScanId": "abcdef012345",
+                    "lastScanAt": AT, "patterns": [{"id": "p1", "status": "proposed"}], "tracked": []}
+        s0["selfheals"]["patternScan"] = pat_scan
 
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
         full_doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))
@@ -722,6 +726,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(full_heals["models"], models)
         self.assertEqual(full_heals["testsSeat"], tests_seat)
         self.assertEqual(full_heals["audits"], audits_cfg)
+        self.assertEqual(full_heals["patternScan"], pat_scan)
         self.assertEqual(full_heals["ssot"]["unjudged"], [u_item])
         self.assertEqual((full_heals["ssot"]["expectedPairs"], full_heals["ssot"]["decidedPairs"]), (15, 14))
 
@@ -733,7 +738,7 @@ class SnapshotPanelsTest(unittest.TestCase):
                               env={**os.environ, "PYTHONPATH": CONVEYOR}, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         split_heals = json.loads(proc.stdout)
-        for k in ("clis", "models", "testsSeat", "audits", "ssot"):
+        for k in ("clis", "models", "testsSeat", "audits", "ssot", "patternScan"):
             self.assertEqual(split_heals[k], full_heals[k], f"split snapshot mismatch on {k}")
 
     def test_heals_auditpart_and_snapshots_project_corroboration_and_skeptic(self):
@@ -802,6 +807,53 @@ class SnapshotPanelsTest(unittest.TestCase):
         split_ssot = json.loads(proc.stdout)["ssot"]
         self.assertEqual(split_ssot["run"]["skeptic"], skeptic)
         self.assertEqual(split_ssot["open"], ssot_part["open"])
+
+    def test_heals_pattern_scan_falls_back_to_tests_when_absent_from_selfheals(self):
+        """Bug caught (#4683): older full snapshots holding patternScan only under tests dropped it from Self-heals."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        pat_scan = {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
+                    "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}
+        s0 = conv["records"][0]["snap"]
+        s0["selfheals"].pop("patternScan", None)
+        s0["tests"]["patternScan"] = pat_scan
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        full_doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))
+        self.assertEqual(full_doc["panels"]["declined"]["data"]["heals"][0]["patternScan"], pat_scan)
+
+    def test_running_pattern_scan_sets_has_text_and_tracks_log_in_heals_rev(self):
+        """Bug caught (#4683 E1): selfheals.patternScan.running omitted hasText and tabs.revisions() ignored <id>.txt,
+        so running Commit Patterns scans never showed Show output or Copy log in Code Audits."""
+        from pylib.snapshot import acts as snap_acts
+        from pylib.snapshot import tabs as snap_tabs
+        from pylib.tests.test_snapshot_tail import F as TailF
+
+        rid = "abcdef012345"
+        with tempfile.TemporaryDirectory() as st:
+            ta = os.path.join(st, "testactions")
+            os.makedirs(ta, exist_ok=True)
+            rec = {"id": rid, "action": "pattern-scan", "state": "running", "pid": os.getpid(), "start": AT}
+            with open(os.path.join(ta, f"{rid}.json"), "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+            f = TailF(st, pack={})
+            k = type("K", (), {"revs": {"selfheals": "r1"}, "cards": [], "retried": [], "ended": [],
+                               "actions": snap_acts.actrecords(ta)})()
+
+            snap_no_log = snapshot_heals.healssnap(f)
+            self.assertIs(snap_no_log["patternScan"]["running"]["hasText"], False)
+            _, hs_no_log, _ = snap_tabs.revisions(f, k, {}, "c0")
+
+            log_path = os.path.join(ta, f"{rid}.txt")
+            with open(log_path, "w", encoding="utf-8") as fh:
+                fh.write("scan line 1\n")
+            snap_with_log = snapshot_heals.healssnap(f)
+            self.assertIs(snap_with_log["patternScan"]["running"]["hasText"], True)
+            _, hs_with_log, _ = snap_tabs.revisions(f, k, {}, "c0")
+            self.assertNotEqual(hs_no_log, hs_with_log)
+
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write("scan line 2\n")
+            _, hs_grown, _ = snap_tabs.revisions(f, k, {}, "c0")
+            self.assertNotEqual(hs_with_log, hs_grown)
 
 
 if __name__ == "__main__":

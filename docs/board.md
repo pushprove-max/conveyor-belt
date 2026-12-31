@@ -1756,8 +1756,7 @@ names the projects on the machine and the machine. **Projects & Foremen** is a v
 panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
 panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
-own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
-[Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
+own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
 view of the edits shows Test edits by cards, Removed by Optimize, Historical Deleted and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
@@ -4902,10 +4901,9 @@ When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **
 Conveyor records the Test step as skipped and gives the reason. It skips the push checks at landing and
 the release suite. Git still runs the project's pre-push hook at the push.
 
-The Tests tab splits into seven views in its ribbon:
+The Tests tab splits into six views in its ribbon:
 
 - **File Explorer**: the figures and the table of active tracked test files.
-- **Commit Patterns**: the Commit patterns box.
 - **Diff Scan**: the [Diff Scan](#diff-scan) panel.
 - **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
 - The view of the edits: Test edits by cards, Removed by Optimize, Historical Deleted, and Recent actions.
@@ -5011,9 +5009,8 @@ with all the cards in it, and compares the CPU seconds saved with the sum of `SA
 The times after show once a full-suite run tests a commit that contains all the landed cards. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
-**Commit Patterns** finds bugs that come back in your git history and proposes cards to stop them.
-The heading shows the saved commit and how many commits came after it. If your project has a Release Tier,
-its chip shows the file count and the date of the last whole run.
+**Commit Patterns** sits inside **Self-heals › Code Audits** (`audit=patterns`, and legacy `?tab=tests&view=patterns` redirects there). It finds bugs that come back in your git history and proposes cards to stop them.
+The heading shows the saved commit and how many commits came after it.
 Four tiles sit above the scan controls. **Pending Review** opens **Proposals** and shows how many cards you can file,
 how many are P0 or P1 and how many tiers have cards. **Self-Heal Triage** shows how many entries you can promote
 or drop, or the number of clusters. **Landed Impact** shows how many measured patterns recur less often. Click
@@ -6048,10 +6045,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Check Which Are Fixed** shows how many entries the check dropped, how many are still open and how many it marked fixed with no file change.
   **Fix Comments & Docs Pass** counts fixes that landed from either model. **Escalated larger** counts entries sent to the second model.
   **Judge rejected** counts entries the judge graded other than correct. The second model can fix an entry the judge rejected.
-  **Open results** takes you to **Tests** › **Commit Patterns** without starting a scan.
+  **Open results** takes you to **Self-heals** › **Code Audits** › **Commit Patterns** without starting a scan.
   **Audit patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
-  click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit
-  Patterns**), and its Commit patterns box shows the scan
+  click it, then click it again. **Self-heals** › **Code Audits** › **Commit Patterns** then opens for that project, and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
   **Show**. When the build machine refuses the scan, the reason shows beside **Audit patterns**.
   **Run check now** checks each open entry of the Self-heals list and of the Docs list against main as it is
@@ -6121,7 +6117,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   of the dropped record, so `heals harm --again` has nothing to queue.
 - **Checks & Auto-Fix** (`view=tools`): **Run check now**, **Stop check**, **Run comment fix with <fixer>**,
   **Stop the fix run**, **Land the saved work**, and **Audit patterns** show their running state on the button and
-  any refusal beside it. A successful **Audit patterns** start opens **Commit Patterns** on the **Tests** tab and
+  any refusal beside it. A successful **Audit patterns** start opens **Commit Patterns** in **Self-heals** › **Code Audits** and
   shows the host answer in a toast.
 - **Check which are fixed** box: on **Checks & Auto-Fix**, after a check started. It shows the state (**Running** and its
   minutes, **Done** with its date, time and duration, **Stopped** or **Failed**), main's commit and the cost (so far,
@@ -6258,10 +6254,10 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **Code Audits** (`view=audits`) groups **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code** and any
+- **Code Audits** (`view=audits`) groups **Commit Patterns** (`audit=patterns`, or legacy `?tab=tests&view=patterns`), **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code** and any
   added scanner under one permanent sub-tab. The ribbon badge shows **LIVE** while any scanner runs or waits in
-  the queue, or the sum of open findings across all scanners. Switch scanners with the pills (`audit=<key>`).
-  Each scanner keeps its own unsaved card edits, filters, expanded cards and selections when you switch pills.
+  the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
+  Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.
   Each scanner keeps the scan bar, count tiles and tabs even with no findings. Use the tiles or tabs to see open,
   filed or dismissed findings. Filter open findings by condition or search their text. **Show 50 more** adds 50 rows.
   With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.

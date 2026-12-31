@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: Apache-2.0
+// Commit Patterns relocated into Self-heals › Code Audits hub (parts/heals-patterns.js, parts/heals-audits-hub.js,
+// parts/ct-shell-heals.js, parts/ct-shell-rules.js, parts/ct-shell-heals-keys.js, parts/heals-audit.js; issue 4683):
+// verifies Commit Patterns renders as the leading pill with open proposal count and live dot/LIVE state included in
+// the Code Audits badge, all Range/Source/Models/Proposals/History/Landed Impact/Self-Heal Triage controls work from
+// the Self-heals snapshot alone, switching pills preserves unsaved form/edit/triage state, Tests renders 6 subtabs
+// without Commit Patterns, legacy ?tab=tests&view=patterns redirects cleanly, and '/' focuses the filter input.
+import assert from 'node:assert/strict';
+import { T0, advance, cases, full, settle } from './dashboard-view.helpers.mjs';
+import { $, live, key, snap } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const RUN = 'abcdef012345';
+const SHA = '1234567890abcdef1234567890abcdef12345678';
+const AT = new Date(T0 - 60000).toISOString();
+
+const makePatternScan = (overrides = {}) => ({
+  watermarkSha: SHA,
+  commitsSinceWatermark: 4,
+  lastScanId: RUN,
+  lastScanAt: AT,
+  running: null,
+  patterns: [
+    { id: 'p-open', status: 'proposed', severity: 'P1', tier: 'LINT', summary: 'Open lint pattern' },
+    { id: 'p-landed', status: 'landed', severity: 'P2', tier: 'AREA-RULE', summary: 'Landed pattern', signature: 'sig-a', signatureKnown: true },
+    { id: 'p-closed', status: 'closed', severity: 'P3', tier: 'BRIEF-HINT', summary: 'Closed pattern', closedAt: AT, closedReason: 'Obsolete' },
+  ],
+  tracked: [
+    { id: 'p-landed', landedSha: SHA, before: { hits: 4, exposed: 40 }, after: { hits: 1, exposed: 40 }, outcome: 'Lower after', estimate: null },
+  ],
+  latest: {
+    id: RUN,
+    start: AT,
+    end: AT,
+    patterns: [
+      { id: 'p-open', severity: 'P1', tier: 'LINT', target: 'src/a.js', summary: 'Open lint pattern', baselinePerWeek: 2 },
+      { id: 'p-landed', severity: 'P2', tier: 'AREA-RULE', target: 'src/b.js', summary: 'Landed pattern', baselinePerWeek: 1 },
+      { id: 'p-closed', severity: 'P3', tier: 'BRIEF-HINT', target: 'src/c.js', summary: 'Closed pattern', baselinePerWeek: 1 },
+    ],
+    cards: [
+      { n: 1, pattern: 'p-open', wave: 1, title: 'Guard helper input', body: 'Check input before parsing.', proof: [SHA] },
+    ],
+    filed: {},
+    promoteHarm: [{ id: 'h1', severity: 'P1', reason: 'Real defect' }],
+    dropStale: [{ id: 'h2', kind: 'stale', reason: 'File deleted' }],
+    clusterBatches: [],
+    selfHeals: { promoteHarm: [], dropStale: [], clusters: [], escalationRadar: { count: 0, areas: [], files: [], families: [] } },
+  },
+  ...overrides,
+});
+
+function makeSnap(overrides = {}) {
+  const d = full();
+  // Ensure Tests panel has NO patternScan so we prove Commit Patterns renders from Self-heals alone.
+  d.panels.tests = { error: null, data: { repo: 'sample', tests: { files: [] }, testActions: { actions: [] } } };
+  d.panels.declined.data.heals = [{
+    repo: 'sample',
+    repoUrl: 'https://github.com/example/sample',
+    days: 30,
+    areas: [],
+    docs: { areas: [], entries: [] },
+    dropped: [],
+    entries: [
+      { repo: 'sample', id: 'h1', area: 'area:core', effect: 'self-heals', heal: 'wait', time: AT, finding: '[P1] src/a.js:1 wait' },
+      { repo: 'sample', id: 'h2', area: 'area:core', effect: 'self-heals', heal: 'again', time: AT, finding: '[P2] src/b.js:2 retry' },
+    ],
+    batched: {},
+    clis: { claude: { models: ['claude-sonnet-5-5', 'claude-opus-5-6'], efforts: ['low', 'medium', 'high'] } },
+    models: { claude: ['claude-sonnet-5-5', 'claude-opus-5-6'] },
+    testsSeat: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
+    audits: {},
+    ssot: { run: { id: RUN, state: 'done' }, open: [{ pairId: 'diverged-contract:1111111111111111', condition: 'Diverged', cardN: 1, scanId: RUN, kind: 'Helper', summary: 'SSOT drift', canonical: { path: 'a.js', startLine: 1, endLine: 1, quote: 'a' }, copy: { path: 'b.js', startLine: 1, endLine: 1, quote: 'b' }, card: { title: 'Fix SSOT', body: 'Use a.' } }], dismissed: [], filed: [] },
+    patternScan: makePatternScan(),
+    ...overrides,
+  }];
+  return d;
+}
+
+// Bug it catches (#4683): Commit Patterns stayed on the Tests tab, was missing as the leading pill in Code Audits,
+// omitted open proposal count / LIVE state from the pill and Code Audits tab badge, or failed without Tests data loaded.
+test('Commit Patterns hub: leading pill, badge count, LIVE dot, and full workspace controls without Tests data', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  const pills = Array.from(w.document.querySelectorAll('.sh-audits-hub [data-audit]'), (b) => b.dataset.audit);
+  assert.equal(pills[0], 'patterns', 'Commit Patterns is the leading pill');
+  assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .chip').textContent, '1', 'only open proposal p-open counts');
+  assert.equal($(w, '#subribbon [data-sub="audits"] .sub-count').textContent, '2', 'tab badge sums 1 pattern + 1 SSOT open');
+  assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .sh-audit-dot-live'), null);
+
+  // Range, Source, Model picker controls present and populated from Self-heals CLI catalog.
+  assert.ok($(w, '.sh-pane-patterns [data-act="pattern-mode"]'));
+  assert.ok($(w, '.sh-pane-patterns [data-act="pattern-source"]'));
+  assert.equal($(w, '.sh-pane-patterns [data-act="pattern-model"]').value, 'claude-sonnet-5-5');
+  assert.equal($(w, '.sh-pane-patterns [data-act="pattern-effort"]').value, 'medium');
+
+  // '/' focuses the visible Proposals search input.
+  key(w, '/');
+  assert.equal(w.document.activeElement, $(w, '.sh-pane-patterns [data-act="pattern-search"]'));
+
+  // Proposals, Self-Heal Triage, Landed Impact, and History tabs all render from Self-heals data.
+  assert.match($(w, '.sh-pane-patterns .tests-patterns-drawer').textContent, /Guard helper input/);
+  const tabBtn = (name) => Array.from(w.document.querySelectorAll('.sh-pane-patterns .vfy-tabs button')).find((b) => b.textContent.startsWith(name));
+
+  tabBtn('Self-Heal Triage').click();
+  await settle();
+  assert.match($(w, '.sh-pane-patterns .tests-patterns-harm').textContent, /h1/);
+  assert.match($(w, '.sh-pane-patterns .tests-patterns-drop').textContent, /h2/);
+
+  tabBtn('Landed Impact').click();
+  await settle();
+  assert.match($(w, '.sh-pane-patterns .tests-patterns-landed').textContent, /Lower after/);
+
+  tabBtn('History').click();
+  await settle();
+  assert.match($(w, '.sh-pane-patterns .tests-patterns-history').textContent, /p-closed/);
+
+  // LIVE dot & badge when a pattern scan is running.
+  snap(w, makeSnap({
+    patternScan: makePatternScan({ running: { id: 'run123456789', action: 'pattern-scan', state: 'running', start: AT } }),
+  }));
+  assert.equal($(w, '#subribbon [data-sub="audits"] .sub-count').textContent, 'LIVE');
+  assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .chip').textContent, 'LIVE');
+  assert.ok($(w, '.sh-audits-hub [data-audit="patterns"] .sh-audit-dot-live'));
+});
+
+// Bug it catches (#4683): switching scanner pills dropped Commit Patterns' mounted pane, resetting unsaved scan mode,
+// card title edits, and triage checkboxes.
+test('Commit Patterns hub: switching pills preserves form choices, card edits, and triage checkboxes', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  const mode = $(w, '.sh-pane-patterns [data-act="pattern-mode"]');
+  mode.value = '30d';
+  mode.dispatchEvent(new w.Event('change'));
+  const editDetails = $(w, '.sh-pane-patterns .tests-patterns-edit');
+  editDetails.open = true;
+  const titleIn = $(w, '.sh-pane-patterns [data-act="pattern-card-title"]');
+  titleIn.value = 'Edited pattern card title';
+  titleIn.dispatchEvent(new w.Event('input'));
+
+  // Switch to Self-Heal Triage and toggle h1 checkbox.
+  const tabBtn = (name) => Array.from(w.document.querySelectorAll('.sh-pane-patterns .vfy-tabs button')).find((b) => b.textContent.startsWith(name));
+  tabBtn('Self-Heal Triage').click();
+  await settle();
+  const h1Box = $(w, '.sh-pane-patterns [data-act="pattern-harm"]');
+  assert.equal(h1Box.checked, true);
+  h1Box.checked = false;
+  h1Box.dispatchEvent(new w.Event('change'));
+
+  // Switch away to SSOT Drift and back to Commit Patterns.
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-patterns').hidden, true);
+  assert.equal($(w, '.sh-pane-ssot').hidden, false);
+
+  $(w, '.sh-audits-hub [data-audit="patterns"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-patterns').hidden, false);
+  assert.equal($(w, '.sh-pane-patterns [data-act="pattern-mode"]').value, '30d');
+  assert.equal($(w, '.sh-pane-patterns [data-act="pattern-harm"]').checked, false);
+
+  tabBtn('Proposals').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-patterns [data-act="pattern-card-title"]').value, 'Edited pattern card title');
+});
+
+// Bug it catches (#4683): Tests still showed Commit Patterns as a 7th subtab, or legacy ?tab=tests&view=patterns
+// failed to redirect to Self-heals › Code Audits › Commit Patterns.
+test('Tests subribbon has 6 pure test tabs and legacy ?tab=tests&view=patterns redirects to Code Audits', () => {
+  const wTests = live({ query: '?tab=tests&view=explorer&project=sample' }, makeSnap());
+  const tabs = Array.from(wTests.document.querySelectorAll('#subribbon [role="tab"]'), (b) => b.dataset.sub);
+  assert.deepEqual(tabs, ['explorer', 'diffscan', 'map', 'history', 'reset', 'settings']);
+  assert.equal(tabs.includes('patterns'), false);
+
+  const wLegacy = live({ query: '?tab=tests&view=patterns&project=sample' }, makeSnap());
+  const u = new URL(wLegacy.location.href);
+  assert.equal(u.searchParams.get('tab'), 'selfheals');
+  assert.equal(u.searchParams.get('view'), 'audits');
+  assert.equal(u.searchParams.get('audit'), 'patterns');
+  assert.equal(wLegacy.document.documentElement.dataset.ctDest, 'selfheals');
+  assert.equal(wLegacy.document.documentElement.dataset.ctSub, 'audits');
+  assert.equal($(wLegacy, '.sh-audits-hub [data-audit="patterns"]').getAttribute('aria-selected'), 'true');
+  assert.equal($(wLegacy, '.sh-pane-patterns').hidden, false);
+});
+
+// Bug it catches (#4683): Checks & Auto-Fix 'Open results' link still routed to Tests instead of Code Audits › Commit Patterns.
+test('Checks & Auto-Fix Open results routes directly to Self-heals › Code Audits › Commit Patterns', async () => {
+  const w = live({ query: '?tab=selfheals&view=tools&project=sample' }, makeSnap());
+  const openBtn = Array.from(w.document.querySelectorAll('.sh-pane-tools button')).find((b) => b.textContent === 'Open results');
+  assert.ok(openBtn, 'Open results button exists');
+  openBtn.click();
+  await settle();
+  const u = new URL(w.location.href);
+  assert.equal(u.searchParams.get('tab'), 'selfheals');
+  assert.equal(u.searchParams.get('view'), 'audits');
+  assert.equal(u.searchParams.get('audit'), 'patterns');
+  assert.equal($(w, '.sh-pane-patterns').hidden, false);
+});
+
+// Bug it catches (#4683 E1): running pattern-scan in Code Audits omitted Show output and Copy log when hasText was true.
+test('Commit Patterns hub: running scan with hasText shows Show output, loads log, and renders Copy log', async () => {
+  const rid = 'abcdef012345';
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap({
+    patternScan: makePatternScan({ running: { id: rid, action: 'pattern-scan', state: 'running', start: AT, hasText: true } }),
+  }));
+  await settle();
+  const origFetch = w.fetch;
+  const requested = [];
+  w.fetch = (url, opts) => {
+    const s = String(url);
+    if (s.includes(`output=${rid}`)) {
+      requested.push(s);
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ text: 'scanning commit history...' }), text: async () => '' });
+    }
+    return origFetch.call(w, url, opts);
+  };
+  const showBtn = $(w, '.sh-pane-patterns [data-act="show-output"]');
+  assert.ok(showBtn, 'Show output button renders when hasText is true');
+  showBtn.click();
+  await settle();
+  await settle();
+  assert.equal(requested.length, 1);
+  assert.match($(w, '.sh-pane-patterns .tests-out').textContent, /scanning commit history/);
+  assert.ok($(w, '.sh-pane-patterns [data-act="pattern-copy"]'), 'Copy log button renders once output is loaded');
+});
+
+// Bug it catches (#4683 E2): duplicated fileCards() in heals-patterns.js dropped ACT_FEEDBACK refreshHeals polling on slow/lost filings.
+test('Commit Patterns hub: slow card filing polls CT_OVERLAYS.refreshHeals', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const origPost = w.fetch;
+  let resolvePost;
+  w.fetch = (url, opts) => {
+    if (opts?.method === 'POST' && String(url).includes('control')) {
+      return new Promise((resolve) => { resolvePost = resolve; });
+    }
+    return origPost.call(w, url, opts);
+  };
+  let refreshed = null;
+  const origRefresh = w.CT_OVERLAYS.refreshHeals;
+  w.CT_OVERLAYS.refreshHeals = (repo) => { refreshed = repo; };
+  try {
+    const fileBtn = $(w, '.sh-pane-patterns [data-act="pattern-file"]');
+    assert.ok(fileBtn, 'File button exists');
+    fileBtn.click();
+    await advance(w, 2500);
+    assert.equal(refreshed, 'sample', 'in-flight filing triggers refreshHeals polling for the repo');
+    resolvePost?.({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'Card 1, wave 1: #10' });
+    await settle();
+  } finally {
+    w.CT_OVERLAYS.refreshHeals = origRefresh;
+  }
+});
+
+// Bug it catches (#4683 E3): opening Commit Patterns from the Command Palette failed to switch panes from another scanner,
+// polluted the previous Tests history entry, and Back to a legacy ?tab=tests&view=patterns entry stayed on SSOT Drift.
+test('Command Palette and Back switch Code Audits panes without polluting Tests history', async () => {
+  const w = live({ query: '?tab=tests&view=explorer&project=sample' }, makeSnap());
+  const pushed = [];
+  const origPush = w.history.pushState.bind(w.history);
+  w.history.pushState = (st, title, url) => {
+    pushed.push({ prev: w.location.href, next: String(url) });
+    return origPush(st, title, url);
+  };
+  // Open from Tests › Explorer via Command Palette.
+  $(w, '#btn-cmdk').click();
+  const cmdIn = $(w, '#cmdk-in');
+  cmdIn.value = 'Commit Patterns';
+  cmdIn.dispatchEvent(new w.Event('input'));
+  await settle();
+  const patHit = Array.from(w.document.querySelectorAll('#cmdk-list [data-cmd]')).find((b) => b.textContent.includes('Commit Patterns'));
+  assert.ok(patHit, 'palette lists Commit Patterns');
+  patHit.click();
+  await settle();
+  assert.equal(new URL(pushed[0].prev).searchParams.get('audit'), null, 'Tests history entry not polluted with audit=');
+  assert.equal(new URL(w.location.href).searchParams.get('audit'), 'patterns');
+  assert.equal($(w, '.sh-pane-patterns').hidden, false);
+
+  // Switch to SSOT Drift, then re-open Commit Patterns via Command Palette.
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-ssot').hidden, false);
+  assert.equal($(w, '.sh-pane-patterns').hidden, true);
+  $(w, '#btn-cmdk').click();
+  cmdIn.value = 'Commit Patterns';
+  cmdIn.dispatchEvent(new w.Event('input'));
+  await settle();
+  Array.from(w.document.querySelectorAll('#cmdk-list [data-cmd]')).find((b) => b.textContent.includes('Commit Patterns')).click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('audit'), 'patterns');
+  assert.equal($(w, '.sh-pane-patterns').hidden, false);
+  assert.equal($(w, '.sh-pane-ssot').hidden, true);
+
+  // Simulate Back from ?audit=ssot to a legacy ?tab=tests&view=patterns entry.
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-ssot').hidden, false);
+  w.history.replaceState({}, '', '?tab=tests&view=patterns&project=sample');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('tab'), 'selfheals');
+  assert.equal(new URL(w.location.href).searchParams.get('audit'), 'patterns');
+  assert.equal($(w, '.sh-pane-patterns').hidden, false);
+  assert.equal($(w, '.sh-pane-ssot').hidden, true);
+});

@@ -207,9 +207,15 @@ def testacts(st, records):
     out = sort_by(top + judged + debug + live + kept, lambda x: x.get("start"))[::-1]
     out = [x.copy() for x in out]
     for x in out:
-        i = x.get("id")
-        x["hasText"] = isinstance(i, str) and len(i) == 12 and all(c in "0123456789abcdef" for c in i) and os.path.isfile(os.path.join(d, i + ".txt"))
+        x["hasText"] = hastext(d, x.get("id"))
     return out
+
+
+def hastext(d, ident):
+    """True when test action ident is a 12-hex id whose .txt log file exists in directory d."""
+    return (isinstance(ident, str) and len(ident) == 12
+            and all(c in "0123456789abcdef" for c in ident)
+            and os.path.isfile(os.path.join(d, ident + ".txt")))
 
 
 def actiontext(st, ident):

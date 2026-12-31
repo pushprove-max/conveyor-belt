@@ -528,10 +528,12 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     'E5: project header shows Watermark held chip');
 
   // E6: Commit patterns keeps the model <select> dropdown when the Tests seat uses an unlisted model on a CLI with catalog models.
-  const dPat = TA.snap({ model: { cli: 'claude', model: 'claude-custom', effort: 'medium' } });
-  dPat.panels.tests.data.clis = { claude: { models: ['claude-opus-5-6'], efforts: ['low', 'medium', 'high'] } };
-  dPat.panels.tests.data.testActions.models = { claude: ['claude-opus-5-6'] };
-  const w5 = v2({ query: '?tab=tests&view=patterns' });
+  const dPat = mkAuditSnap([]);
+  dPat.panels.declined.data.heals[0].clis = { claude: { models: ['claude-opus-5-6'], efforts: ['low', 'medium', 'high'] } };
+  dPat.panels.declined.data.heals[0].models = { claude: ['claude-opus-5-6'] };
+  dPat.panels.declined.data.heals[0].testsSeat = { cli: 'claude', model: 'claude-custom', effort: 'medium' };
+  dPat.panels.declined.data.heals[0].patternScan = { running: null, latest: null, patterns: [], tracked: [] };
+  const w5 = v2({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' });
   deliver(w5, dPat);
   const patModel = w5.document.querySelector('[data-act="pattern-model"]');
   assert.ok(patModel && patModel.tagName === 'SELECT', 'E6: Commit patterns keeps model dropdown for unlisted seat model');

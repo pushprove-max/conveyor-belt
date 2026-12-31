@@ -27,7 +27,7 @@
       ['landed', 'Landed Today', ['landed']], ['declined', 'Declined Findings', ['declined']], ['lanes', 'Lanes', ['lanes']]],
     queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
       ['forecast', 'Queue Forecast', ['rules-produce']]],
-    tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
+    tests: [['explorer', 'File Explorer', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
       ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['reset', 'Suite Reset', ['tests']],
       ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
     selfheals: [['areas', 'Overview & Areas', ['selfheals']], ['entries', 'Entries', ['selfheals']], ['docs', 'Docs', ['selfheals']],
@@ -71,7 +71,7 @@
     if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
     if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
     if (tab === 'selfheals' && has.list === 'docs') return { dest: 'selfheals', sub: 'docs' };
-    if (tab === 'selfheals' && auditKeys().includes(view)) return { dest: 'selfheals', sub: 'audits', audit: view };
+    if ((tab === 'selfheals' || (tab === 'tests' && view === 'patterns')) && auditKeys().includes(view)) return { dest: 'selfheals', sub: 'audits', audit: view };
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
@@ -105,6 +105,7 @@
     const u = new URL(href), d = destOf(u.searchParams.get('tab'));
     const [, dest, sub] = /^#(queue|plan)\/([^/]+)$/.exec(u.hash) || [];
     if (dest && subOf(dest, sub)) return addressOf(href, dest, sub);
+    if (u.searchParams.get('tab') === 'tests' && u.searchParams.get('view') === 'patterns') return addressOf(href, 'selfheals', 'audits');
     if (!d || d[0] === d[2]) return null;
     const view = u.searchParams.get('view');
     return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
@@ -193,7 +194,7 @@
   // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize, Deleted from main
   // and Recent actions) and reset (Suite reset, parts/tests-reset.js: drawn on its own view alone, never where each part shows).
   // null: each part (index.html, or a view that does not show the panel).
-  const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'], reset: ['reset'] };
+  const TESTS_PARTS = { explorer: ['table'], map: ['map'], history: ['history'], reset: ['reset'] };
   const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
   // Where a jump to panel id (of tab, whose panels are ids) lands: view, the view the jump asks for (Needs you's View in
   // Lanes asks Rules › Lanes), when a destination of tab has it and it shows the panel; else the first view that shows
@@ -287,6 +288,7 @@
   const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).filter(([s]) => !(k === 'rules' && s === 'add-project')).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    { label: 'Self-heals › Code Audits › Commit Patterns', group: GROUPS.selfheals, dest: 'selfheals', sub: 'audits', audit: 'patterns' },
     { label: 'Open Pulse', group: 'Observe', act: 'pulse' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },

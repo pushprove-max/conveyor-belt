@@ -318,6 +318,8 @@ class Heals(unittest.TestCase):
             "droppedByReason": {"harm": 4},
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
+            "patternScan": {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
+                            "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []},
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                      "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None}
                for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts")},

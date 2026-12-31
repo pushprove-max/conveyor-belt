@@ -503,7 +503,8 @@
     const max = window.DASH_APP.healsMax[kind], said = [], repo = S.d.repo, af = window.ACT_FEEDBACK;
     const fbKey = `tests:${repo}:heals:${kind}:${lId}`;
     const ctrl = af ? af.start({
-      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub: 'patterns',
+      key: fbKey, focus, repo, page: 'Code Audits', dest: 'selfheals', sub: 'audits',
+      onShow: S.openPatterns ? () => S.openPatterns(repo) : undefined,
       running: kind === 'harm' ? 'Moving' : 'Dropping', done: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} ${kind === 'harm' ? 'moved' : 'dropped'}`,
       items: ids.length > max ? ids : [], itemNoun: ['entry', 'entries'], hasRows: false,
       onDraw: () => draw(),

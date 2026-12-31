@@ -394,7 +394,7 @@
     if (e.act) { ACTS[e.act]?.(e); return; }
     if (e.section === 'needs') { openNeeds(e); return; }
     const groups = window.DASH_APP.ruleGroups;
-    env.go(e.dest, e.sub);
+    env.go(e.dest, e.sub, true, false, null, e.audit ? { view: e.sub, audit: e.audit, list: null } : null);
     if (e.set && groups) groups.show(e.set);
     if (e.col === 'queue' || e.col === 'held') { focusQueuedCard(e); return; }
     if (e.landed) { inspectLanded(e); return; }
@@ -420,7 +420,7 @@
     list.addEventListener('mouseover', (e) => { const b = e.target.closest('[data-cmd]'); if (b && Number(b.dataset.cmd) !== at) mark(Number(b.dataset.cmd)); });
   }
   window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, actionToast,
-    go: (dest, sub) => env?.go?.(dest, sub),
+    go: (dest, sub, push, auto, openParams, set) => env?.go?.(dest, sub, push, auto, openParams, set),
     showDock: (on, filter) => env?.showDock?.(on, filter),
     projectOnly: () => env?.app?.projectOnly?.() || '',
     currentRepo: () => env?.app?.projectOnly?.() || env?.app?.param?.('repo') || env?.app?.partData?.('tests')?.repo || '',

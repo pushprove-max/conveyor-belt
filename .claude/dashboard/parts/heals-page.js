@@ -9,7 +9,7 @@
 //     master-detail triage split (an overlay drawer on narrow viewports or columns, ct-floor.css);
 //   docs (Docs): existing area-grouped docs sweep queue in its own section pane (parts/heals-docs.js);
 //   audits (Code Audits): registry-driven scanner hub (parts/heals-audits-hub.js) mounting each scanner's pane
-//     (SSOT Drift, Silent Fallbacks, Guard Conflicts, and future scanners);
+//     (Commit Patterns, SSOT Drift, Silent Fallbacks, Guard Conflicts, Dead Code, and future scanners);
 //   tools (Checks & Auto-Fix): Check which are fixed (parts/heals-check.js), Fix comments (parts/heals-fix.js),
 //     Audit self-heal patterns (parts/heals-audit.js), their run boxes, and the queued follow-up sort log;
 //   dropped (Dropped & Harm): promoted Moved up to harm (30d) with stuck harm cards (Queue again) first, above a
@@ -758,6 +758,7 @@
     const view = viewNow(ctx), scope = scopeOf(ctx);
     S.drawnView = view;
     el.dataset.healsView = view;
+    el.dataset.healsAudit = view === 'audits' ? (ctx.param('audit') || '') : '';
     if (S.dropScope !== null && S.dropScope !== scope) S.dropLimit = null;
     S.dropScope = scope;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
@@ -844,7 +845,7 @@
         ['Pick comment entries', 'Fixer edits worktree', 'Judge verifies diffs', 'Ready to land'], fixBox),
       actGroup('Audit Self-Heal Patterns', 'Scan the Self-heals list for repeated findings.', audit.button(), S.ctx.chip('Cross-view', 'info')));
     const results = h('button', 'btn btn-quiet', 'Open results');
-    results.onclick = () => S.ctx.goTo('tests', { view: 'patterns' });
+    results.onclick = () => S.ctx.goTo('selfheals', { view: 'audits', audit: 'patterns' });
     toolsBar.lastChild.firstChild.append(results);
     const sortSec = h('section', 'sh-sort-log'), sortLog = h('div', 'sh-sort-log-lines');
     const filters = filterTools(log, { all: 'All', harm: 'Harm', heals: 'Self-heals', docs: 'Docs' }, 'Search sort log', drawLog);
@@ -981,7 +982,7 @@
     // Per-view empty states live inside the areas and entries panes so docs, audits, tools and dropped stay usable at 0 active entries.
     isEmpty: () => false,
     empty(el, ctx, d) { render(el, d, ctx); },
-    error(el, message, ctx) { delete el.dataset.healsView; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
+    error(el, message, ctx) { delete el.dataset.healsView; delete el.dataset.healsAudit; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,
   }));
 })();

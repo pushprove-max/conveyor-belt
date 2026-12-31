@@ -427,11 +427,17 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
             action = record.get("action")
             if isinstance(action, str) and action in records:
                 records[action].append(record)
+        from . import suite, testmap
+        ps = suite.psnap(f, actions)
+        if isinstance(ps.get("running"), dict):
+            run = ps["running"]
+            ps = {**ps, "running": {**run, "hasText": testmap.hastext(acts, run.get("id"))}}
         return {"entries": o, "areas": _areas(o), "batched": {**dropped_batched, **_held(es)}, "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
                 "droppedTotal": dropped_total,
                 "droppedByReason": by_reason,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fix,
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f),
+                "patternScan": ps,
                 **{subdir: auditpart(acts, records[action], subdir) for action, subdir in audits.items()}}
     except JqError:
         return None

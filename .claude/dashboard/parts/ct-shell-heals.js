@@ -21,7 +21,21 @@ window.CT_SHELL_HEALS = (obj) => {
   const auditOpen = (s) => (Number.isInteger(s.openTotal) && s.openTotal >= 0
     ? s.openTotal : Array.isArray(s.open) ? s.open.filter(obj).length : 0);
   const auditLive = (s) => Boolean(obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'));
+  const patternLive = (s) => Boolean(obj(s.running) && (s.running.state === 'running' || s.running.state === 'queued'));
+  const patternOpen = (s) => {
+    const l = obj(s.latest);
+    if (!l || !Array.isArray(l.patterns)) return 0;
+    const shut = new Set((Array.isArray(s.patterns) ? s.patterns : [])
+      .filter((x) => obj(x) && ['closed', 'landed', 'dismissed', 'filed'].includes(x.status))
+      .map((x) => x.id));
+    return l.patterns.filter((p) => obj(p) && typeof p.id === 'string' && !shut.has(p.id)).length;
+  };
   const auditSummary = (x, key) => {
+    if (key === 'patterns') {
+      const scans = healsLists(x)?.map((r) => obj(r.patternScan)).filter(Boolean);
+      if (!scans?.length) return null;
+      return { live: scans.some(patternLive), open: scans.reduce((n, s) => n + patternOpen(s), 0) };
+    }
     const audits = healsLists(x)?.map((r) => obj(r[key])).filter(Boolean);
     if (!audits?.length) return null;
     return { live: audits.some(auditLive), open: audits.reduce((n, s) => n + auditOpen(s), 0) };

@@ -1014,7 +1014,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Tests</strong> (<span class="kbd">6</span>)</td>
-            <td><strong>File Explorer</strong> shows the figures and the table of test files: CPU and clock times per test file against its median, status filter chips, and the Judge, Optimize and fix actions. <strong>Commit Patterns</strong> shows the Commit patterns box. <strong>Diff Scan</strong> shows what changed since the latest release. Its warnings do not stop a release: file a fix card for the real ones and dismiss the false ones. Check the real ones and click <strong>File a fix card</strong> twice to file one card for them, where a warning in a card shows "in card &lt;card&gt;". <strong>Dismiss</strong> marks one a false hit, with a reason, and <strong>Keep</strong> under "N dismissed ›" brings it back. <strong>Test Map &amp; Suite Speed</strong> shows the Test map and the Suite speed box. <strong>Edits, Removed &amp; Actions</strong> shows Test edits by cards, Removed by Optimize and Recent actions. <strong>Suite Reset</strong> helps you move a large test suite to the Card Spine and Release Tier using <code>.conveyor/tests-reset.plan.json</code>, with report tiles, past-bug replay results, per-file Spine/Keep/Remove switches, <strong>Save plan</strong> and <strong>Review and apply</strong>. <strong>Test Settings &amp; Auto-file</strong> shows the <strong>Test settings</strong> panel.</td>
+            <td><strong>File Explorer</strong> shows the figures and the table of test files: CPU and clock times per test file against its median, status filter chips, and the Judge, Optimize and fix actions. <strong>Diff Scan</strong> shows what changed since the latest release. Its warnings do not stop a release: file a fix card for the real ones and dismiss the false ones. Check the real ones and click <strong>File a fix card</strong> twice to file one card for them, where a warning in a card shows "in card &lt;card&gt;". <strong>Dismiss</strong> marks one a false hit, with a reason, and <strong>Keep</strong> under "N dismissed ›" brings it back. <strong>Test Map &amp; Suite Speed</strong> shows the Test map and the Suite speed box. <strong>Edits, Removed &amp; Actions</strong> shows Test edits by cards, Removed by Optimize and Recent actions. <strong>Suite Reset</strong> helps you move a large test suite to the Card Spine and Release Tier using <code>.conveyor/tests-reset.plan.json</code>, with report tiles, past-bug replay results, per-file Spine/Keep/Remove switches, <strong>Save plan</strong> and <strong>Review and apply</strong>. <strong>Test Settings &amp; Auto-file</strong> shows the <strong>Test settings</strong> panel.</td>
           </tr>
           <tr>
             <td><strong>Self-heals</strong> (<span class="kbd">7</span>)</td>
@@ -1024,8 +1024,9 @@ conveyor.sh foreman --cli antigravity</code></pre>
               <strong>Entries</strong>. Search, sort or filter by area. Check the days left, select entries
               or open the detail panel. <strong>Docs</strong> groups the sweep queue by area.
               Select rows or whole areas. Older <code>list=docs</code> links open here.</p>
-              <p>Even with no entries, open <strong>Code Audits</strong> to run the three scanners behind its switcher pills.
-              <strong>SSOT Drift</strong> compares copies
+              <p>Even with no entries, open <strong>Code Audits</strong> to run the scanners behind its switcher pills.
+              <strong>Commit Patterns</strong> scans commit history and self-heals for recurring bugs and tracks
+              landed impact. <strong>SSOT Drift</strong> compares copies
               with their source. <strong>Silent Fallbacks</strong> finds hidden failures.
               <strong>Guard Conflicts</strong> shows what a guard blocks. Choose a project, enter an optional
               area and click the run button twice. Click <strong>Stop audit</strong> twice to stop.

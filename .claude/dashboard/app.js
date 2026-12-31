@@ -719,7 +719,7 @@
       if (e.key.length === 1 && n >= 0) setTab(TABS[n][0], true);
       else if (e.key === 'n') goTo('needs');
       else if (e.key === '/') {
-        const proposals = tab === 'tests' && doc.querySelector('.tests-patterns [aria-keyshortcuts="/"]');
+        const proposals = tab === 'selfheals' && doc.querySelector('.sh-pane-audits:not([hidden]) .sh-pane-patterns:not([hidden]) [aria-keyshortcuts="/"]');
         if (proposals) {
           e.preventDefault();
           DASH_FOCUS.focusInto(proposals);

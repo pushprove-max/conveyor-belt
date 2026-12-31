@@ -381,11 +381,15 @@ test('SUBS.selfheals: six views, legacy ?list=docs and ?view=<scanner> routing, 
   assert.deepEqual(plain(CT.route('selfheals', null, '', { list: 'docs', ids: ['selfheals'] })), { dest: 'selfheals', sub: 'docs' });
   assert.deepEqual(plain(CT.route('selfheals', 'entries', '', { list: 'docs', ids: ['selfheals'] })), { dest: 'selfheals', sub: 'entries' });
   assert.deepEqual(plain(CT.route('selfheals', null, '', { ids: ['selfheals'] })), { dest: 'selfheals', sub: 'areas' });
-  for (const key of ['ssot', 'fallbacks', 'guards']) {
+  for (const key of ['patterns', 'ssot', 'fallbacks', 'guards']) {
     assert.deepEqual(plain(CT.route('selfheals', key, '', { ids: ['selfheals'] })), { dest: 'selfheals', sub: 'audits', audit: key });
     assert.equal(CT.addressOf(`https://dash.test/index.html?tab=selfheals&view=${key}&project=sample`, 'selfheals', 'audits'),
       `https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=${key}`);
   }
+  assert.deepEqual(plain(CT.subsOf('tests')).map(([k]) => k), ['explorer', 'diffscan', 'map', 'history', 'reset', 'settings']);
+  assert.deepEqual(plain(CT.route('tests', 'patterns', '', { ids: ['tests'] })), { dest: 'selfheals', sub: 'audits', audit: 'patterns' });
+  assert.equal(CT.destAddress('https://dash.test/index.html?tab=tests&view=patterns&project=sample'),
+    'https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=patterns');
   assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&view=audits&audit=guards', 'selfheals', 'entries'),
     'https://dash.test/index.html?tab=selfheals&view=entries');
   assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&list=docs&project=sample', 'selfheals', 'docs'),
