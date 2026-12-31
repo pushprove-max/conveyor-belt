@@ -725,7 +725,8 @@ spent() { # <card> <issue>
 # at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
 USDFLOOR=1
-# The start of each reason usdstop() gives, which tcfirst() (lib/partwait.sh) reads so it does not retry such a card.
+# The start of each reason usdstop() gives, which tcfirst() (lib/partwait.sh) reads so it does not retry such a card,
+# and repeatfile() (lib/repeats.sh) reads so it does not count it toward a repeat issue.
 USDSTOPAT='stopped at the dollar limit'
 # USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
 # not a number), down to the cent (1e-9: a float's error does not take a whole cent off), so never over what is left;

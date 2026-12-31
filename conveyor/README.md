@@ -2987,7 +2987,9 @@ fix card whose cases still fail on main ("... Its cases on main as it is now: ..
 made no change and left no reply still counts. A block of a session that changed nothing and asks the owner, or
 waits for the owner's decision ("the session changed nothing and asks the owner: ...", "the session changed nothing
 and waits for the owner's decision: ..."), is not counted: each card has its own question, and the card waits for
-your answer in **Needs you** on the Board (`docs/cards.md`). A card that the loop shut and archived still counts.
+your answer in **Needs you** on the Board (`docs/cards.md`). A block stopped at a dollar limit ("stopped at the dollar
+limit ...") is not counted: it enforces your card or issue limit (`docs/configuration.md`), not an engine fault. A card
+that the loop shut and archived still counts.
 
 While an issue for a signature is open, more blocks with that signature file nothing. This includes an older issue
 that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and

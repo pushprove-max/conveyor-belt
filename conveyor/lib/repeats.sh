@@ -18,7 +18,9 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # NEEDSOWNER, lib/records.sh): it did what the rules ask, and each card has its own question;
 # nor is the block of a card the owner shut while it ran (OWNSHUT, lib/issues.sh: shutopen(), lib/stuck.sh), the owner's own act;
 # nor is the block of a card whose process was gone (GONE, lib/run.sh, which alone writes that reason, so it is set
-# wherever that block is written; gonestop()): a stop of the machine or its service, not a fault of the engine (bug #2644). One writer at a time: a lock of its own, held through the filing, so two cards that
+# wherever that block is written; gonestop()): a stop of the machine or its service, not a fault of the engine (bug #2644);
+# nor is the block of a card stopped at a configured dollar limit (USDSTOPAT, lib/records.sh): a budget limit set by the
+# owner, not a fault of the engine. One writer at a time: a lock of its own, held through the filing, so two cards that
 # make the third block at once file one issue.
 . "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghparse(), which repeatown() reads both URLs with
 [ -n "${DROPNOTES:-}" ] || . "${BASH_SOURCE[0]%/*}/dwunmet.sh" || return 1 # DROPNOTES
@@ -140,7 +142,7 @@ repeatfile() { # <card> <issue> <the reason of its blocked line>
   # shellcheck disable=SC2053 # the yes forms as glob patterns: '*' stands for any owner, so an older line's owner counts too
   local l=${3%%$'\n'*} k; k=$(nckept "$1")$NCREPLY
   [[ -n $l && $3 != $YES* && $3 != $LINTYES* && $l != "$NOCHANGE$k"* && $l != "$NOCHANGE$NCRED"*"$k"* && $l != "${OWNSHUT:?}"* \
-    && ${l#*: } != "$ASKSOWNER"* && ${l#*: } != "$NEEDSOWNER"* ]] && ! gonestop "$l" || return 0
+    && ${l#*: } != "$ASKSOWNER"* && ${l#*: } != "$NEEDSOWNER"* && $l != "${USDSTOPAT:?}"* && ${l#*: } != "$USDSTOPAT"* ]] && ! gonestop "$l" || return 0
   { exec {lock}>>"$f.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: card $1: the repeat record could not be locked; its block reason is not counted" >&2; return 1; }
   repeatcount "$f" "$1" "$3" || rc=1
   exec {lock}>&-; return $rc

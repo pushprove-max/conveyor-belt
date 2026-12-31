@@ -2074,7 +2074,9 @@ such blocks file nothing. A block that waits for the owner's yes is not counted.
 was gone ("its process was gone: the machine or the loop stopped") is not counted, also with a note that its comment
 was not posted: a reboot or a stop of the service caused it (`docs/setup.md` says which cards Conveyor gives back). A
 note that its change could not be kept is counted. A block of a session that made no
-change and said why in its last reply is not counted: the reply gives the cause of that card. At most 3 such issues are open at a
+change and said why in its last reply is not counted: the reply gives the cause of that card. A block stopped at a
+dollar limit ("stopped at the dollar limit ...") is not counted: it enforces your card or issue limit. At most 3 such
+issues are open at a
 time (`conveyor/README.md`, Repeat issues). In a project that is not the plugin's own repository, Conveyor files no
 issue in the project's repository. It writes a plugin-problem note in place of the issue. The Board's Plugin problems
 pane shows the note, and you can file it in the plugin's repository or dismiss it. A Board that reads a separate build

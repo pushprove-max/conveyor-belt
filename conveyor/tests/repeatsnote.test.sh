@@ -52,3 +52,20 @@ t_repeatownnoted() {
   jq -e '.noted | length == 1 and .[0].sig == "build: the process was gone (pid N)" and .[0].time == "2026-12-01T00:00:00Z"' "$ST/repeats.json" >/dev/null 2>&1 \
     || fail "the plugin's own repository did not keep the shared note's time on its repeat record: $(cat "$ST/repeats.json" 2>&1)"
 }
+
+# Bug it catches (repeatfile(), lib/repeats.sh): blocks stopped at a configured dollar limit (USDSTOPAT, lib/records.sh)
+# normalized to one signature and filed a Repeated block engine issue. A prefixed or unprefixed dollar-limit block must
+# not count, while another failure that only mentions the phrase later in its line still counts.
+t_repeatdollarlimit() {
+  setup '[]'
+  echo OPEN > "$STUB/state"
+  local ri='build: stopped at the dollar limit of issue #4645: its cards have $0.82 of $50 left, less than the $1 a session needs'
+  local rc='stopped at the dollar limit of the card: it spent $12 of $10'
+  local ro='build: other cause: stopped at the dollar limit note'
+  rpblocks c20261101T000000-x-1 "$ri" c20261101T000000-x-2 "$ri" c20261101T000000-x-3 "$ri" \
+    c20261101T000000-x-4 "$rc" c20261101T000000-x-5 "$rc" c20261101T000000-x-6 "$rc"
+  [ "$(rpfiled)" = 0 ] || fail "blocks stopped at a dollar limit filed a repeat issue: $(cat "$STUB/filed")"
+  rpblocks c20261101T000000-x-7 "$ro" c20261101T000000-x-8 "$ro" c20261101T000000-x-9 "$ro"
+  [ "$(rpfiled)" = 1 ] && jq -e '.title | startswith("Repeated block: build: other cause: stopped at the dollar ")' "$STUB/filed" >/dev/null \
+    || fail "three non-dollar-limit blocks that mention the phrase later did not file one repeat issue: $(cat "$STUB/filed" 2>&1)"
+}
