@@ -37,6 +37,7 @@ from dashboard_term_state import (
     _UNSAFE_TEXT_RE,
     TERM_CLI_BINARY,
     TERM_PANE_PS_ARGV,
+    _sanitize_agent_text,
     _tmux_escape_arg,
     pane_has_foreground_cli,
 )
@@ -644,6 +645,53 @@ def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), te
         inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn,
         send_keys_fn=send_keys_fn, consume_fn=consume_fn, capture_fn=capture_fn,
     )
+
+
+def _prompt_of(session_id):
+    """(paneId, active prompt or None) of a local or build-host session."""
+    import dashboard_server_term_host as _term_host
+    if _term_host.term_is_remote_session_id(session_id):
+        import dashboard_server_term_host_chat as _host_chat
+        inspect_fn = _host_chat._term_host_chat_ops(session_id)[2]
+    else:
+        inspect_fn = _local_ops(session_id)[1]
+    meta, prompt_meta, screen, now_ts = inspect_fn()
+    if meta is None:
+        return None, None
+    return meta['paneId'], resolve_active_prompt(
+        prompt_meta, {'cli': _resolve_chat_source(meta) or '', 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts)
+
+
+def term_chat_answer_question(actor, question, answer):
+    """Answer the open picker of each waiting session that asks exactly this question, as chat/reply does: with the option
+    of that label, else as the owner's own words. Returns (replies, errors); a session that asks something else is left alone."""
+    import dashboard_server_term as _term
+    import dashboard_server_term_host as _term_host
+    host_sessions, host_error = _term_host.term_host_status_sessions()
+    done, errors = [], [host_error] if host_error else []
+    body = _sanitize_agent_text(question, max_bytes=800, keep_newlines=True)
+    for session in _term.term_list_sessions() + host_sessions:
+        if session.get('dead') or session.get('agentState') != 'waiting' or not session.get('chatSupported'):
+            continue
+        try:
+            pane_id, active = _prompt_of(session['id'])
+            if active is None or active['kind'] == 'permission' or 'questions' in active or active['body'] != body:
+                continue
+            picks = [c['id'] for c in active['choices'] if c['label'].removesuffix('(Recommended)').rstrip() == answer]
+            reply = _parse_reply_body({
+                'promptId': active['id'], 'rev': active['rev'], 'action': 'submit', 'paneId': pane_id,
+                **({'choices': picks} if len(picks) == 1 else {'text': answer}),
+            })
+            if reply is None:
+                errors.append('the answer does not fit the picker')
+                continue
+            done.append(term_chat_reply(
+                session['id'], actor, prompt_id=reply['promptId'], rev=reply['rev'], action=reply['action'],
+                choices=reply['choices'], text=reply['text'], pane_id=reply['paneId'],
+            ))
+        except _auth.Refused as e:
+            errors.append(str(e))
+    return done, errors
 
 
 def _check_mutate_auth(handler, action, user, store, session_id, limit, *, allow_empty=False):

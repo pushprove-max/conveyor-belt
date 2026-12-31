@@ -104,8 +104,7 @@ EOF
     const assert = require("node:assert/strict");
     global.window = global;
     global.document = {};
-    require(process.argv[1] + "/app.js");
-    require(process.argv[1] + "/parts/units-data.js");
+    for (const f of ["app-shared.js", "app.js", "parts/units-data.js"]) require(process.argv[1] + "/" + f);
     const records = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s));
     const steps = records.filter(r => ["retry", "search"].includes(r.stage)).map(pushing =>
       UNITS.beltRows({cards: [], pushes: [{pushing, unpushed: []}]})[0].batchPush.push);
@@ -113,13 +112,16 @@ EOF
     assert.deepEqual(steps.map(p => [p.tag, p.file, p.bar?.done, p.bar?.chosen]), [
       ["Checking failures", a, 0, 2], ["Checking failures", undefined, 1, 2],
       ["Checking failures", b, 1, 2], ["Checking failures", undefined, undefined, undefined],
-      ["Finding the cause", "lib/cart.test.js", 0, 1], ["Finding the cause", undefined, undefined, undefined],
+      ["Finding the cause", "lib/cart.test.js", 0, 1], ["Finding the cause", "lib/cart.test.js", 0, 1],
+      ["Finding the cause", undefined, undefined, undefined],
     ]);
     for (const p of steps) assert.equal(Number.isFinite(Date.parse(p.fileStarted)), !!p.file);
     assert.match(steps[3].text, /2 done · 1 passed · 1 failed again/);
-    assert.match(steps[5].text, /broke 1 file: 1 of 1/);
-    assert.deepEqual(steps[5].facts, [["Failed again", "lib/cart.test.js"]]);
-  ' "$SRC/../.claude/dashboard" < "$STUB/stages" || fail "wrong retry progress: $(cat "$STUB/stages")"
+    // c1, the oldest landing, added the file, so of the commit before it and c1 only c1 has a run.
+    assert.equal(steps[5].text, `Looking for the landing that broke 1 file: run 1 of at most 1, at ${process.argv[2].slice(0, 9)}`);
+    assert.match(steps[6].text, /broke 1 file: 1 of 1/);
+    assert.deepEqual(steps[6].facts, [["Failed again", "lib/cart.test.js"]]);
+  ' "$SRC/../.claude/dashboard" "$l1" < "$STUB/stages" || fail "wrong retry progress: $(cat "$STUB/stages")"
   jq -es 'any(.step == "push" and .failedChecks == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
     [ "$(grep -cF ' lib/cart-all.test.js' "$STUB/ran")" = 2 ] &&
     jq -e '[.reds[].cases[].file] == ["lib/cart.test.js"]' "$ST/mainred.json" >/dev/null &&
@@ -532,24 +534,23 @@ t_pushruleoffretry() {
     || fail "with the rule on again, the worker did not start the push at once: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
 }
 
-# Bug it catches: the run before the push looks for the landing that broke lib/cart.test.js (it fails on c2) by
-# running the file again at c1, and that run (pushfile() in <worktree>.at) went with no fresh flag, so the test command
-# traced the file's inputs into a log that nothing keeps. So did the probe at c0, the commit before the oldest landing
-# c1, when c1 fails the file too. Here the file fails at each commit and is there from c0 (pushfix's <early>), so both
-# runs are made, and each has CONVEYOR_TEST_NOTRACE=1.
+# Bugs it catches: the run that looks for the landing that broke lib/cart.test.js (pushfile() in <worktree>.at) went
+# with no fresh flag, so the test command traced the file's inputs into a log that nothing keeps. And the file ran at
+# each landing before c0, the commit before the oldest landing c1. Here it fails at each commit and is there from c0
+# (pushfix's <early>), so one run, at c0 with CONVEYOR_TEST_NOTRACE=1, says that no landing of the push broke it.
 t_pushsearchnotrace() {
   pushfix true 1
   # stub: the stand-in test runner fails lib/cart.test.js at every commit and logs the trace flag of each run.
   # shellcheck disable=SC2016 # expanded by the stand-in runner
   printf '%s\n' 'echo "$(git rev-parse HEAD) $1 ${CONVEYOR_TEST_NOTRACE:-}" >> "$STUB/ran"; [ "$1" != lib/cart.test.js ] && bash "$1"' > "$STUB/one"
-  local c1 c0
-  c1=$(git -C "$R" rev-parse HEAD^) && c0=$(git -C "$R" rev-parse HEAD~2) || fail "c1 and c0, the commits before c2, could not be read"
+  local c0
+  c0=$(git -C "$R" rev-parse HEAD~2) || fail "c0, the commit before the landings, could not be read"
   # The file is older than the landings, as one that failed in the last push can be.
   pushnow 'pushchanged() { echo lib/cart.test.js; }; push c2 2'
-  grep -qxF "$c1 lib/cart.test.js 1" "$STUB/ran" \
-    || fail "the run at c1 ($c1) that looked for the landing that broke lib/cart.test.js was traced (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
-  grep -qxF "$c0 lib/cart.test.js 1" "$STUB/ran" \
-    || fail "the probe at c0 ($c0), the commit before the oldest landing, was traced or not run (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+  [ "$(tail -n +3 "$STUB/ran")" = "$c0 lib/cart.test.js 1" ] \
+    || fail "after its two runs on c2 the file did not run once, untraced, at c0 ($c0): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+  [[ $(st 'select(.step == "push") | .reason') == *"it failed before the landings since the last push too"* ]] \
+    || fail "the push line does not say that the file failed before: $(st 'select(.step == "push")')"
 }
 
 # Bug it catches: the run before a push (pushtests(), lib/pushrun.sh) that failed a test file wrote its push record

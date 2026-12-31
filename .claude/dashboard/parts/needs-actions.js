@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Fix eligibility and split-part targeting shared by Needs you (panels/needs.js), /pulse (parts/units-actions.js)
-// and Pulse (hooks/actions.ts parseFixes).
+// and Pulse (hooks/actions.ts parseFixes), and what Needs you counts, shared with head.js and /terminal.
 (() => {
   'use strict';
   // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
@@ -30,7 +30,7 @@ const FIXES = [
   function sentPush(repo, card) {
     sending.set(pushKey(repo, card), new Date().toISOString());
   }
-  function pushOwner(c, given) {
+  function pushSince(c, given) {
     if (!c.push || c.fix?.state !== 'blocked') return null;
     const key = pushKey(c.repo, c.fix.card);
     const note = given && isGiven(given, c) ? null : c.foreman;
@@ -41,9 +41,70 @@ const FIXES = [
     const sent = sending.get(key) || c.pushAskedAt;
     if (note?.ask) return null;
     const answered = note && (!sent || Date.parse(note.since) >= Date.parse(sent));
-    const since = answered ? note.since : sent;
+    return (answered ? note.since : sent) || null;
+  }
+  function pushOwner(c, given) {
+    const since = pushSince(c, given);
     return since ? 'With the Foreman since ' + window.DASH_APP.text.clock(since) : null;
   }
+  // What Needs you counts in its part d: shared by the head's tile (head.js), the panel (panels/needs.js) and the badge
+  // of the standalone Terminal page (terminal-alert.js), so all three show one count.
+  // The cards that ask: each with a card id, a question, when it asked and 2 to 4 options, all text; an entry of any
+  // other shape is left out.
+  const asksOf = (d) => (d.cards && Array.isArray(d.cards.asks) ? d.cards.asks.filter((x) => x && typeof x.card === 'string' && typeof x.question === 'string' && typeof x.since === 'string'
+    && Array.isArray(x.options) && x.options.length >= 2 && x.options.length <= 4 && x.options.every((o) => typeof o === 'string')) : []);
+  const heldCardsOf = (d) => (Array.isArray(d.entries?.heldCards) ? d.entries.heldCards.filter((x) => x && typeof x.card === 'string' && x.card) : []);
+  const stoppedOf = (d) => {
+    const c = d?.cards;
+    if (!Array.isArray(c?.waiting) || !Array.isArray(c.blocked)) return null;
+    const covered = Array.isArray(d.entries?.covered) ? d.entries.covered.filter((x) => x && typeof x === 'object') : [];
+    const given = givenOf(d);
+    return c.waiting.concat(c.blocked.filter((x) => !foremanOwned(x, given) && !pushSince(x, given)), asksOf(d), heldCardsOf(d), covered);
+  };
+  const beforeOf = (d) => (d.cards && Array.isArray(d.cards.before) ? d.cards.before : []);
+  const pipelineOf = (d) => (d.cards && Array.isArray(d.cards.pipeline) ? d.cards.pipeline : []);
+  const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.farDeps : []);
+  const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
+  const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
+  const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);
+  const pricesOf = (d) => (Array.isArray(d.prices) ? d.prices.filter((x) => x && Array.isArray(x.models) && x.models.length) : []);
+  const unservedOf = (d) => (Array.isArray(d.unserved) ? d.unserved.filter((x) => x && typeof x.kind === 'string' && Number.isInteger(x.count) && x.count > 0) : []);
+  // The kinds of Needs you, in order (kinds: .claude/scripts/dashboard_needs.json, the list the Foreman watcher reads too), each
+  // a group of the panel. A kind with a row of its own below reads its own part; any other (one added to the list later)
+  // shows its entries (entries[kind]), so no kind is on the list and missing here.
+  const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
+  const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
+    heldCards: heldCardsOf,
+    waiting: (d) => (d.cards ? d.cards.waiting : []),
+    blocked: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => !x.push && !foremanOwned(x, g)); },
+    foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)); },
+    pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)); },
+    asks: asksOf };
+  const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
+  const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
+    : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
+  const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
+  const openedRepos = (d) => Array.from(new Set(openedOf(d).map((x) => x.repo)));
+  // Each group's count ({kind: n, decisions, opened}); the cards the Foreman has are in none.
+  const countsOf = (d) => {
+    const g = givenOf(d);
+    return { ...Object.fromEntries(Object.entries(itemsOf(d)).filter(([k]) => k !== 'foremanHas').map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !pushSince(x, g)).length : 0])), opened: openedRepos(d).length };
+  };
+  const sumOf = (counts) => Object.values(counts).reduce((n, size) => n + size, 0);
+  // The projects with held issues a collaborator or someone outside opened: one item a project.
+  const othersOf = (d) => (Array.isArray(d?.cards?.opened) ? Array.from(new Set(d.cards.opened.filter((x) => x && typeof x.repo === 'string').map((x) => x.repo))) : []);
+  // The Needs you count: the cards stopped for the owner and the projects with issues from others; with none of these,
+  // every other open item (countAll). null when the cards were not read.
+  const needsTotal = (d, countAll = (x) => sumOf(countsOf(x))) => {
+    const stopped = stoppedOf(d);
+    return stopped === null ? null : stopped.length + othersOf(d).length || countAll(d);
+  };
+  // What of d was not read, each as a reason: with any, a count of 0 is not "nothing", and a count can miss items.
+  const unreadOf = (d) => [
+    !d.cards && (d.cardsError || 'the cards were not read'),
+    d.cards?.before === null && 'the issues that wait for a yes before their build were not read',
+    (!d.decisions || d.decisionsError) && (d.decisionsError || 'the open decisions were not read'),
+  ].filter(Boolean);
   function pushFailures(c) {
     const files = c.failedChecks || [];
     const last = new Map();
@@ -117,5 +178,9 @@ const FIXES = [
     box.append(acts);
     return box;
   }
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow };
+  // The standalone Terminal page has no app.js, and reads only the count.
+  window.DASH_APP ||= {};
+  window.DASH_APP.stoppedOf = stoppedOf;
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
+    stoppedOf, deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, othersOf, needsTotal, unreadOf };
 })();

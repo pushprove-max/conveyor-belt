@@ -484,6 +484,18 @@ test('Live Floor Next push must follow timezone and clock changes instead of kee
   assert.match(starts(), /StartsAt 02:00 GMT\+9/);
 });
 
+// Bug it catches: the Belt row put the age of the push beside the search, so a search of seconds looked like one of minutes.
+test('Live Floor shows the time of the search beside it, not that of the push', () => {
+  const d = two(), since = iso(T0 - 23000);
+  d.panels.belt.data.pushes = [{ repo: 'sample', unpushed: [{ card: 'c1' }], pushing: { stage: 'search', started: iso(T0 - 960000), since,
+    cards: [{ card: 'c1' }], files: { chosen: ['a'], done: [], failed: ['a'], now: 'a', started: since, run: 2, of: 6, commit: 'fb77d53dc01' } } }];
+  const w = v2({ query: '?tab=overview', open: ['belt'] });
+  next(w, d);
+  const row = shown(w, 'belt').querySelector('.pb-card');
+  assert.match(row.textContent, /run 2 of at most 6, at fb77d53dc/);
+  assert.equal(row.querySelector('.row-meta > time[data-since]').dataset.since, since);
+});
+
 // A refresh used to leave one card for a landing and lose the rest of the push.
 test('Live Floor keeps one push per project and sends Push now for the waiting project', async () => {
   const d = two(), belt = d.panels.belt.data;

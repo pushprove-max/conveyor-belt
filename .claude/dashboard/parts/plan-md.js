@@ -342,11 +342,14 @@
   // after the last block (a closing "<!-- end -->", a fence after "1. ") made every block of the answer code.
   // live: the answer is still being written: a fenced block that no fence closes and that
   // runs to the end of the text, as this part reads its fences, shows as the line "writing a block" in its place.
-  function el(h, text, to, live) {
+  // whole: draw text over MAX as Markdown too, for a text whose own reader limits its size (a plan's spec).
+  // heads: a list that gets the text of each "# " heading drawn, outside quotes, so that no caller reads headings in a
+  // way of its own. Bug: such a reading took a "# " line in the code of a list item as a heading.
+  function el(h, text, to, live, whole, heads) {
     const s = String(text ?? '');
-    if (s.length > MAX) return h('div', 'plan-md', s);
+    if (s.length > MAX && !whole)return h('div', 'plan-md', s);
     const lines = s.replace(/\r\n?/g, '\n').split('\n');
-    let seen = { decisions: 0, fenced: new Set(), live: Boolean(live) }, box = draw(h, lines, to, seen);
+    let seen = { decisions: 0, fenced: new Set(), live: Boolean(live), heads }, box = draw(h, lines, to, seen);
     const cut = to && to.kind ? lines.findIndex((x, n) => !seen.fenced.has(n) && odd(lines, n)) : -1;
     if (cut >= 0) {
       to = { ...to, cut };
@@ -372,7 +375,8 @@
     return [draw(h, inner, null, { decisions: 0, fenced: new Set(), live: seen.live && j === lines.length }, h('blockquote')), j];
   }
   // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s, and live: replace an unclosed fence at
-  // the end of lines in place with "writing a block"; box: optional target element, defaulting to div.plan-md).
+  // the end of lines in place with "writing a block"; heads: a list that gets the text of each "# " heading drawn, if
+  // given; box: optional target element, defaulting to div.plan-md).
   function draw(h, lines, to, seen, box = h('div', 'plan-md')) {
     let i = 0;
     while (i < lines.length) {
@@ -386,6 +390,7 @@
       }
       else if (HEAD.test(line)) {
         const m = HEAD.exec(line);
+        if (m[1] === '#') seen.heads?.push(m[2]);
         // The page title owns h1. Embedded headings stop at HTML's h6.
         got = [inline(h, h(`h${Math.min(6, m[1].length + 1)}`, 'plan-md-h'), m[2]), i + 1];
       }
@@ -412,13 +417,12 @@
     const v = MOCKUP.exec(String(s ?? '').split('\n').pop());
     return v ? Number(v[1].slice(1)) : 0;
   };
-  // Non-blank trimmed lines of Markdown text outside top-level fenced code blocks, using FENCE and fenceEnd().
+  // The non-blank lines of Markdown text outside top-level fenced code blocks, trimmed, using FENCE and fenceEnd().
   function unfencedLines(text) {
     const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n'), out = [];
     for (let i = 0; i < lines.length; i++) {
-      if (FENCE.test(lines[i])) { i = fenceEnd(lines, i)[0]; continue; }
-      const line = lines[i].trim();
-      if (line) out.push(line);
+      if (FENCE.test(lines[i])) i = fenceEnd(lines, i)[0];
+      else if (lines[i].trim()) out.push(lines[i].trim());
     }
     return out;
   }

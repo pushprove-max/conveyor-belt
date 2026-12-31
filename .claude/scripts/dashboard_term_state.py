@@ -456,10 +456,11 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
                      list_fmt=None, panes_fmt=None,
                      marker=None, apply_dead_fn=None, previous_fn=None, read_lists_fn=None,
                      reuse_panes_fn=None, state_fn=None, stamp_fn=None,
-                     kill_pg_fn=None, on_cleanup=None, time_fn=None, monotonic_fn=None):
+                     kill_pg_fn=None, on_cleanup=None, on_clock=None, time_fn=None, monotonic_fn=None):
     """Run a batched list-sessions/list-panes query and optional quiet-pane capture via source-file -.
 
     Returns (sessions, observations). Calls on_error(CompletedProcess) when output ends before the end marker.
+    Calls on_clock with the seconds that the clock of the tmux server's host is ahead of this one, or None if unread.
     """
     apply_dead = term_apply_dead_sessions if apply_dead_fn is None else apply_dead_fn
     read_lists = _term_read_lists if read_lists_fn is None else read_lists_fn
@@ -477,7 +478,7 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
     separator = marker + '\n'
     args = argv(['list-sessions', '-F', lfmt,
                  ';', 'display-message', '-p', marker, ';', 'list-panes', '-a', '-F', pfmt,
-                 ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-'])
+                 ';', 'display-message', '-p', '%s', ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-'])
     with tempfile.TemporaryFile() as err, subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True) as proc:
         timed_out = False
@@ -488,7 +489,12 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
                 err.seek(0)
                 run = subprocess.CompletedProcess(args, proc.returncode, data, err.read().decode(errors='replace'))
                 return on_error(run), {}
+            if on_clock is not None:
+                # tmux expands %s to its host's time in whole seconds: half a second more is the middle of that second.
+                clock = _term_epoch(data.splitlines()[-1])
+                on_clock(None if clock is None else round(clock + 0.5 - now_fn()))
             rows, dead = data.split(separator)
+            dead = dead[:dead.rstrip('\n').rfind('\n') + 1]  # Drop the clock's line.
             panes = {}
             sessions = parse(rows, panes)
             apply_dead(sessions, dead, prefix)

@@ -524,10 +524,11 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
 }
 # Only a push (serialized by the push lock) reports several distinct cases. Keep their attribution
 # locks until publication. The subshell releases them on every exit. PUSHRED=1 (pushtests()) marks each case as a push's
-# (push: true), which redpushdrop() (lib/redfix.sh) checks against main before a fix card starts.
+# (push: true), which redpushdrop() (lib/redfix.sh) checks against main before a fix card starts. PUSHNAMES, {<file>:
+# [<case>]}, gives the cases that failed in a file filed as a whole, which its entry keeps (failed: pushknown()).
 mainredbatch() ( # <card> <commit> (<case> <file> <landing>)...
   local card=$1 commit=$2 lock rec pending=() changed='' i skip k rc=0
-  export -n PUSHRED # not for the test runs of blamed()
+  export -n PUSHRED PUSHNAMES # not for the test runs of blamed()
   [ -n "$commit" ] || return 1
   shift 2
   while [ "$#" -gt 0 ]; do
@@ -559,9 +560,13 @@ mainredread() {
   rec=$(jq -ce '.reds | arrays' "$MAINRED") || { echo "conveyor: cannot read reds from $MAINRED" >&2; return 1; }
   redpushdrop # else an old entry that gets no card would keep a new failure of its file out
 }
+# Whether a case of an entry is <case> $c of <file> $f, $k its name in the file ("" for the file itself): same. covers:
+# or it is the whole file, and $k is one of the cases that failed when it was filed (failed).
+REDSAME='def same($c; $f; $k): .case == $c or ($k != "" and (.case | endswith(": " + $k)) and any(.files[]?; . == $f));
+  def covers($c; $f; $k): same($c; $f; $k) or (.case == $f and any(.failed[]?; . == $k));'
 # Check before discovery and again under the publication lock, against the latest record.
 mainredcheck() { # <case> <file>
-  local c same='def same($c; $f; $k): .case == $c or ($k != "" and (.case | endswith(": " + $k)) and any(.files[]?; . == $f));'
+  local c
   skip=1
   k=${1#"$2: "}; [ "$k" != "$1" ] || k=''
   # After redclosed() releases this lock, a fresh failure starts a new entry without the cases that passed.
@@ -571,14 +576,16 @@ mainredcheck() { # <case> <file>
   fi
   if ! jq -e --arg s "$commit" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null; then
     while read -r c; do redopen "$c" || continue; return 0
-    done < <(jq -r --arg c "$1" --arg f "$2" --arg k "$k" "$same"'.[] | select(any(.cases[]; same($c; $f; $k))) | .card // ""' <<<"$rec")
-  elif jq -e --arg s "$commit" --arg c "$1" --arg f "$2" --arg k "$k" "$same"'any(.[]; .sha == $s and any(.cases[]; same($c; $f; $k)))' <<<"$rec" >/dev/null; then
+    done < <(jq -r --arg c "$1" --arg f "$2" --arg k "$k" "$REDSAME"'.[] | select(any(.cases[]; same($c; $f; $k))) | .card // ""' <<<"$rec")
+  elif jq -e --arg s "$commit" --arg c "$1" --arg f "$2" --arg k "$k" "$REDSAME"'any(.[]; .sha == $s and any(.cases[]; same($c; $f; $k)))' <<<"$rec" >/dev/null; then
     return 0
   fi
   skip=''
 }
+# A landing given with a 4th word, links, broke the case once but may not be the cause now (pushrebroken(),
+# lib/pushrun.sh): the entry keeps its links and does not name it.
 mainredprepare() {
-  local key attribution cmd='' t re f fs tf by s lc li item
+  local key attribution cmd='' t re f fs tf by s lc li only='' item
   # The test command itself (what testfails() names a run that wrote no log) is no case: it names no test to fix.
   ! { packget test.command cmd 2>/dev/null && [ "$2" = "$cmd" ]; } \
     || { echo "conveyor: main is red: the test command itself is no case, so it goes to no fix card" >&2; return 1; }
@@ -615,13 +622,16 @@ mainredprepare() {
   fi
   [ ${#fs[@]} -gt 0 ] || [ -z "$3" ] || fs=("$3")
   t=''; [ ${#fs[@]} = 0 ] || t=$(git log -1 --format='%h %s' "$4" -- "${fs[@]}" 2>/dev/null)
-  by=null; [ -z "${5:-}" ] || { read -r s lc li <<<"$5"; by=$(landingof "$s" "$lc" "$li" "${fs[0]:-$3}" | jq -ce objects 2>/dev/null) || by=null; }
-  if [ -z "${5:-}" ] && [ ${#fs[@]} = 1 ]; then
+  by=null; [ -z "${5:-}" ] || { read -r s lc li only <<<"$5"; by=$(landingof "$s" "$lc" "$li" "${fs[0]:-$3}" | jq -ce objects 2>/dev/null) || by=null; }
+  # A push searched its landings already (pushsearch()): with none named, no more runs look for one.
+  if [ -z "${5:-}${PUSHRED:-}" ] && [ ${#fs[@]} = 1 ]; then
     by=$(brokeby "${fs[0]}" "$4" "$3" "$k" | jq -ce 'select(.sha)' 2>/dev/null) && blamed "$1" "$2" "$3" "$k" "$4" "$(jq -r .sha <<<"$by")" "${fs[@]}" || by=null
   fi
-  item=$(jq -cn --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --arg p "${PUSHRED:-}" --slurpfile b <(printf '%s' "$by") --args '$b[0] as $b | {case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
+  item=$(jq -cn --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --arg p "${PUSHRED:-}" --arg only "$only" --slurpfile n <(printf '%s' "${PUSHNAMES:-null}") --slurpfile b <(printf '%s' "$by") --args '
+    $b[0] as $b | {case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
       + (if $p == "" then {} else {push: true} end)
-      + if $b == null then {} else {landing: ($b | {sha, card, issue}), links: $b.links} end' \
+      + (if $c == $f and ($n[0][$f] // []) != [] then {failed: $n[0][$f]} else {} end)
+      + if $b == null then {} else (if $only == "" then {landing: ($b | {sha, card, issue})} else {} end) + {links: $b.links} end' \
     "${fs[@]}") || return 1
   pending+=("$2" "$3" "$item")
 }

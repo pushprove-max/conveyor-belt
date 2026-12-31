@@ -439,8 +439,7 @@ t_pushpreparing() {
     const assert = require("node:assert/strict");
     global.window = global;
     global.document = {};
-    require(process.argv[1] + "/app.js");
-    require(process.argv[1] + "/parts/units-data.js");
+    for (const f of ["app-shared.js", "app.js", "parts/units-data.js"]) require(process.argv[1] + "/" + f);
     const records = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s));
     assert.ok(!records[0].files);
     const {pushing: {cards}, unpushed} = JSON.parse(require("node:fs").readFileSync(process.argv[2]));

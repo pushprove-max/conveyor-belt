@@ -151,6 +151,35 @@ t_h5privkept() {
   [ "$got" = '["c20261117T100000-r-2"]' ] || fail "the kept snapshot's recordsNow.blocked after the blocks: $got"
 }
 
+# Bug it catches: a card that `shut` ended, whose closed line is not written yet, was listed blocked: by the kept
+# snapshot's recordsNow (the Foreman's wakes), by a built one (needsYou.blocked, health.blocked), by `conveyor.sh health`
+# and, as a question to the owner, by needsask(). -1 is of issue 1, -0 of no issue, -3 shut by the engine; -2, blocked
+# for a failed test, is still listed by each.
+t_h5shutgap() {
+  setup '[]'
+  local p=c20261117T100000-r got now n
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  for n in 1 2 3; do cardrecline "$p-$n" "$n" picked "$now"; done
+  cardrecline "$p-0" 0 picked "$now" '{"noIssue": "Card", "title": "t"}'
+  loop snapshot --fresh > /dev/null || fail "the first snapshot failed"
+  mkdir -p "$ST/kept/k" && echo patch | tee "$ST/kept/k/$p-1.patch" "$ST/kept/k/$p-2.patch" > "$ST/kept/k/$p-3.patch" || fail "the kept patches could not be made"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  cardrecline "$p-0" 0 blocked "$now" '{"reason": "shut by the owner"}'
+  cardrecline "$p-1" 1 blocked "$now" '{"reason": "shut by the owner; git status in its worktree did not end in 60 s", "kept": "kept/k"}'
+  cardrecline "$p-2" 2 blocked "$now" '{"reason": "test: the tests failed", "kept": "kept/k"}'
+  cardrecline "$p-3" 3 blocked "$now" '{"reason": "shut by the engine", "kept": "kept/k"}'
+  got=$(keptread | jq -c '.recordsNow.blocked | map(.card)')
+  [ "$got" = "[\"$p-2\"]" ] || fail "the kept snapshot's recordsNow.blocked between the two steps of a shut: $got"
+  got=$(loop snapshot --fresh | jq -c '[(.needsYou.blocked | map(.card)), (.health.blocked | map(.card))]')
+  [ "$got" = "[[\"$p-2\"],[\"$p-2\"]]" ] || fail "the snapshot's needsYou.blocked and health.blocked between the two steps of a shut: $got"
+  got=$(loop health | jq -c '.blocked | map(.card)')
+  [ "$got" = "[\"$p-2\"]" ] || fail "conveyor.sh health's blocked between the two steps of a shut: $got"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsask'
+  got=$(jq -rs 'map(.id | strings | select(startswith("blocked-"))) | unique | join(" ")' "$T/$CASE/ledger.jsonl" 2>&1)
+  [ "$got" = "blocked-$p-2" ] || fail "needsask() asked the owner about: $got: $(cat "$T/$CASE/run.out")"
+}
+
 h5writer() { ZYG_LOOP='' loop snapshot > /dev/null || fail "snapshot refresh failed"; }
 
 # Bug it catches: flaky.json (flakyreopened(), lib/flaky.sh) and release.hold (relhold(), lib/push.sh) are written

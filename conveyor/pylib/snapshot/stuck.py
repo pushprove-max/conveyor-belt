@@ -49,16 +49,17 @@ def opencards(rec, live, proof, testout):
 
 
 class Ctx:
-    """What the stuck parts read: the cards, the retried lines, the live records, the cards gone, the stopped ones."""
+    """What the stuck parts read: the cards, the retried lines, the live records, the cards gone, the stopped ones,
+    and starts, the reasons of a card about to be closed as shut (tobeshut(), health.py)."""
 
-    def __init__(self, cs, old, live, gone, loop, stopped, t, now):
-        self.cs, self.old, self.live, self.stopped, self.t, self.now = cs, old, live, stopped, t, now
+    def __init__(self, cs, old, live, gone, loop, stopped, t, now, starts):
+        self.cs, self.old, self.live, self.stopped, self.t, self.now, self.starts = cs, old, live, stopped, t, now, starts
         self.open = [c["card"] for c in cs if c["end"] is None]
         self.gone = [c["card"] for c in cs if c["card"] in gone
                      and not (loop and c["last"].get("step") == "start" and c["last"].get("of") == "land")]
 
     def holder(self, h):
-        return holder(h, self.cs, self.old)
+        return holder(h, self.cs, self.old, self.starts)
 
     def alive(self, h):
         return h in self.open and h not in self.gone

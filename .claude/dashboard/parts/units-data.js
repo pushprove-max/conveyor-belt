@@ -253,11 +253,13 @@
     const done = files.done.length, chosen = files.chosen.length, failed = files.failed.length;
     const count = chosen === 1 ? 'file' : 'files';
     const progress = done + ' of ' + chosen;
+    const running = search && Number.isInteger(files.run) && Number.isInteger(files.of) && typeof files.commit === 'string';
     let text;
     if (retry) {
       text = `Running ${chosen} failed ${count} again, each alone: ${done} done · ${done - failed} passed · ${failed} failed again`;
     } else if (search) {
-      text = `Looking for the landing that broke ${chosen} ${count}: ${progress}`;
+      text = `Looking for the landing that broke ${chosen} ${count}: ` +
+        (running ? `run ${files.run} of at most ${files.of}, at ${files.commit.slice(0, 9)}` : progress);
     } else {
       text = progress + ' test files · ' + failed + ' to check again';
       if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
@@ -265,7 +267,7 @@
     if (files.resume) text += ' · ' + files.resume;
     if (retry || search) for (const file of files.failed) facts.push(['Failed again', file]);
     return { tag, text, facts, file: files.now, fileStarted: files.started,
-      bar: done < chosen ? { done, chosen, progress: text } : null };
+      bar: running ? { done: files.run - 1, chosen: files.of, progress: text } : done < chosen ? { done, chosen, progress: text } : null };
   }
   const landsAsPr = b => (b.control?.landAs ?? b.packLandAs) === 'pr';
   // The open pull request that waits for its merge, or null.
@@ -324,7 +326,9 @@
       return { ...info, head: undivided ? (n == null ? '' : size) : size + ' in one push',
         tag: preparing ? 'Preparing' : 'Pushing', tone: run.stale ? 'warn' : 'info',
         commit: run.sha?.slice(0, 7), testing: preparing || testing, text, bar, undivided,
-        updated: run.updated, unreachable: b.unreachable, at: run.started, started: run.started, running: !run.stale, gone: run.stale,
+        updated: run.updated, unreachable: b.unreachable,
+        // A search shows its own time, as the push can have run for long before it.
+        at: run.stage === 'search' && !run.stale ? run.since : run.started, started: run.started, running: !run.stale, gone: run.stale,
         ...(testing ? pushProgress(run) : {}),
         ...(run.stale ? { tag: 'Push stopped', text: '', file: null, bar: null } : {}),
       };

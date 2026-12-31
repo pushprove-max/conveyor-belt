@@ -239,7 +239,7 @@ Some pack settings that this site names:
   fix you asked for is filed and queued at once), `review-followup` (a follow-up that only finishes or corrects the
   change of a card you approved is queued), `release-check` (a failed check in a release you asked for gets its fix
   cards, with the cards of failed test files bundled by area, then the release goes on), `fixed-block` (a card blocked by a cause that a landed fix removed waits on that
-  fix and is tried again), `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
+  fix and is tried again), `review-retry` (a card blocked by its review is tried again, one time for each issue or each part with no issue, with no wake
   of the Foreman, unless the review marks a visible change as unapproved or another hold applies),
   `shut-on-main` (shut a card whose change is already on main), `push-retry` (retry a safe push once
   per failed head) and `first-test-retry` (log the failure and
@@ -307,7 +307,7 @@ Some pack settings that this site names:
   the computer awake, the loop warns once and the cards continue.
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
   because the pre-push hook stopped its checks at its time limit, and between two tries of an idle merge that GitHub
-  refused.
+  refused. After `push-stop`, the next push also waits this time, unless main has moved.
 - `tunables.pushSlowMin`: the minutes that one push can run before the Foreman gets a wake about it. The default is
   20 and the minimum is 1. While the same push runs, the wake comes again each time that many minutes pass
   ([Foreman](foreman.md)).
@@ -2309,7 +2309,9 @@ pane for a prompt. On a build host, it checks only when it knows the socket path
 Local and remote checks share a two-second limit. If a pane check times out, the hook state still shows.
 If the build host takes too long to list sessions, the activity check omits them. You can still request the full list.
 If the Board finds a prompt, it reports `waiting` with `agentSource` set to `pane`. The time in
-`agentUpdatedAt` stays the same until the wait ends. If the last working hook and the last output are both
+`agentUpdatedAt` stays the same until the wait ends. For a wait on a build host, `waitingSince` gives the
+start of the wait by the clock of the Board's machine, to within about a second, because the clock of the build host
+can differ. It is absent until the Board has read that clock. If the last working hook and the last output are both
 over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
 
 ### The conveyor-term service

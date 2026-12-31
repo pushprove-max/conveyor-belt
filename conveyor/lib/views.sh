@@ -260,7 +260,8 @@ cards() {
 # for now when set: the tests' clock); loop (a `run` or `serve` holds this
 # checkout's loop lock; asking takes that lock for an instant); commit (the Conveyor commit that loop started on, as
 # its loop.json names it; null with no loop, or one that names none); newest (the time of the last line in the records);
-# blocked (card, issue, reason, since; reviewRetried: true on a card that came after review-retry gave its issue back) and, apart from those, waiting: the cards blocked for the owner's yes to a visible
+# blocked (card, issue, reason, since; reviewRetried: true on a card that came after review-retry gave its issue back, or
+# a review block of its part with no issue was given back; false on another card with no issue whose earlier cards can be found: retrykeys(), below) and, apart from those, waiting: the cards blocked for the owner's yes to a visible
 # change or a lint policy change; asks (card, issue, question, since: when it asked): every open card whose last line is
 # the decision step its build session asked the owner (askowner(), lib/decision.sh) and that has no answer yet (answeredmarks(), lib/paths.sh), as the snapshot's needsYou.asks; stuck (card, issue, step: the last one recorded or begun, since): every open card with neither a new line
 # nor, from the step it is running, any output (its live record's `last`, which a card waiting at its claim brings up
@@ -458,7 +459,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # same lines; this jq names that form to linesum().
 HEALTHLINE='select(. != "") | fromjson | select(.step != "ask") | select(.step != "seats" or .card != "seats-\(.issue)") | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, failedChecks, log, excerpt, started} elif .step == "pushed" then {pr, flaky}
-    elif .step == "picked" then {mainRed, testFile, noIssue, entry} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
+    elif .step == "picked" then {mainRed, testFile, noIssue, entry, branch, title} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's
@@ -466,6 +467,7 @@ HEALTHLINE='select(. != "") | fromjson | select(.step != "ask") | select(.step !
 # waiting for their yes (CONVEYOR_RETRYYES: the Board's Approve and Decline), owner for the owner's own.
 # REVIEWBLOCK: the block reason review-retry takes, a card blocked by its review ("the fix for [P1] ... did not hold
 # after <n> rounds", card.sh, with any notes block() adds after it in brackets, lib/push.sh), as a jq regex.
+# reviewblock() (pylib/rowsview.py) reads it from its line here.
 # REVIEWAGAIN, a jq def: reviewretried($n; $lines) is the blocked line review-retry last gave back of issue $n, among
 # $lines (its card records and its retried lines), or null. It counts only a review-retry after the owner's own last
 # retry of the issue (retriedBy owner) and after the issue's last landed or pushed line: either resets it. Any other
@@ -478,19 +480,18 @@ HEALTHLINE='select(. != "") | fromjson | select(.step != "ask") | select(.step !
 # ($rb, REVIEWBLOCK) that names no P0 (card.sh names a new P0 first, and a follow-up would land it on main), with no
 # word or item of $r, the pack's auto.reserved and the owner's profile (heldlist(), lib/standing.sh), in any case and on
 # word boundaries (HELDIN, lib/standing.sh, sourced here for it).
-# retrylines($old): the lines of the records (.) and of the retried file ($old) that reviewretried() reads, and no other,
-# as it reads them again for each blocked card.
+# reviewretried(), retrylines($old), and the count of a card with no GitHub issue, by its part (retrykeys($old; $tc),
+# retrykey($ks), partlines($old; $ks)), are in jq/reviewretried.jq, which the snapshot reads too.
+# cardnames($old): the name each card with no GitHub issue is shown by, of its picked line, as rows.jq names it.
 # shellcheck disable=SC2034 # REVIEWBLOCK is read by needsretry() and needsask() in lib/needsask.sh
 REVIEWBLOCK='\Athe fix for \[P[0-3]\][\s\S]* did not hold after [0-9]+ rounds?( \[[\s\S]*\])?\z'
 . "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" && . "$HERE/lib/qsplit.sh" || return 1 # aliveshut(): health()'s alive.shut; qsplit(): putback()'s
-# ROWDEFS: replaced, filingfail, notstage and wholeend, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so
-# health's closing line and stage of a card are the rows' own.
-ROWDEFS=$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def notstage:/p; /^def wholeend:/p' "$CODE/jq/rows.jq")$'\n'
-REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("blocked", "landed", "pushed"))];
-  def reviewretried($n; $l): ([$l[] | select(.issue == $n and (.step | IN("landed", "pushed"))) | .time] | max // "") as $land
-  | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land)] as $r
-  | ([$r[] | select(.retriedBy == "owner") | .retriedAt] | max // "") as $own
-  | [$r[] | select(.retriedAt > $own and .retriedBy == "review-retry")] | max_by(.retriedAt);
+# ROWDEFS: replaced, filingfail, notstage, wholeend and tobeshut, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so
+# health's closing line and stage of a card are the rows' own; needsask() (lib/needsask.sh) reads tobeshut from it.
+ROWDEFS=$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def notstage:/p; /^def wholeend:/p; /^def tobeshut(/p' "$CODE/jq/rows.jq")$'\n'
+REVIEWAGAIN="$HELDIN def reviewblock: \"${REVIEWBLOCK//\\/\\\\}\";"$'\n'$(<"$CODE/jq/reviewretried.jq")$'\n''  def cardnames($old): [.[], $old[] | select(.step == "picked") | {key: .card, value: (if (.mainRed | type) == "string" then "Main is red (\(.mainRed[0:12]))"
+      elif (.testFile | type) == "string" then "Tests page: \(.testFile)" elif (.noIssue | type) == "string" then .noIssue
+      elif .issue == 0 and (.branch | type) == "string" then "Branch: \(.branch)" else empty end)}] | from_entries;
   def reviewlanded($n; $l): reviewretried($n; $l) as $g | $g != null
   and any($l[]; .issue == $n and .step == "blocked" and .retriedBy == "review-land" and (.retriedAt | type) == "string" and .retriedAt > $g.retriedAt);
   def landable($r; $rb): (.reason | strings | test($rb)) and (.reason | startswith("the fix for [P0]") | not)
@@ -727,16 +728,14 @@ health() {
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson hasbase "$hasbase" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
-    --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
+    --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" \
     --slurpfile tc "$tc" --slurpfile mr "$mr" --argjson tracker "$tracker" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
     --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ans <(answeredmarks) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN$ROWDEFS"'
     $livef[0] as $live | (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
     | ($ahead | split("\n") | map(select(. != "")) | INDEX(.)) as $ahead
-    | ([.[], $old[] | select(.step == "picked") | if (.mainRed | type) == "string" then {key: .card, value: "Main is red (\(.mainRed[0:12]))"}
-        elif (.testFile | type) == "string" then {key: .card, value: "Tests page: \(.testFile)"} elif (.noIssue | type) == "string" then {key: .card, value: .noIssue}
-        elif .issue == 0 and (.branch | type) == "string" then {key: .card, value: "Branch: \(.branch)"} else empty end] | from_entries) as $names
+    | cardnames($old) as $names
     | [.[] | select(.step == "landed" and $ahead[.sha]) | {card, issue, sha, since: .time}] as $un
     # The cards the push in progress carries: each whose landed commit is one it carries.
     | ($carry | split("\n") | map(select(. != "")) | INDEX(.)) as $carry
@@ -758,17 +757,19 @@ health() {
            out: (last as $l | [($live[.[0].card] | select(. != null and $l.step == "start" and $l.of == .step)), ($proof[.[0].card] | select(. != null and $l.step != "start")),
              ($testout[.[0].card] | select(. != null and $l.step == "start") | {last: .})
              | [.last, .progress] | map(strings) | max | strings] | max)}] as $c
-    # reviewRetried: the card came after review-retry gave its issue back (reviewretried(), above),
+    # reviewRetried: the card came after a review block of its issue or part was given back (reviewretried(), above),
     # so review-retry gives it back no more (pylib/foreman/common_wake.py retryable()).
-    | retrylines($old) as $all
+    | retrykeys($old; $tc[0]) as $ks | partlines($old; $ks) as $all
     | ($tc[0] + $mr[0] | replaced) as $replaced
     | ($c | map(select(.end.step == "blocked" and $replaced[.card] == null) | {card, issue, reason: .end.reason, since: .end.time}
-        + (if (.issue | numbers) > 0 and reviewretried(.issue; $all) != null then {reviewRetried: true} else {} end))) as $b
+        + (if (.issue | numbers) > 0 and reviewretried(.issue; $all) != null then {reviewRetried: true}
+           elif .issue == 0 and $ks[.card] != null then {reviewRetried: (reviewretried($ks[.card]; $all) != null)} else {} end))) as $b
+    | [$priv, $ownshut, $engshut] as $shuts
     # The card a card waits on, its issue and where it is: its step on the belt (of its stage: a fit line, say, is not
-    # one), blocked, landed, closed, queued (`retry` gave its issue back) or gone (in no record).
+    # one), blocked, landed, closed (tobeshut too), queued (`retry` gave its issue back) or gone (in no record).
     | def holder($h): ([$c[] | select(.card == $h)] | first) as $r | ([$old[] | select(.card == $h)] | first) as $o
         | {card: $h, issue: ($r.issue // $o.issue // ($h | capture("-(?<n>[0-9]+)$").n | tonumber? ) // null),
-           state: (if $r != null then (if $r.end then $r.end.step else $r.stage | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
+           state: (if $r != null then (if $r.end then (if $r.end.step == "blocked" and ($r.end | tobeshut($shuts)) then "closed" else $r.end.step end) else $r.stage | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
     [$c[] | select(.end == null) | .card] as $open
     # A card in its land step (its landed line closes it, so its push is
     # never here), while the loop runs, is not gone for its session process having ended: the loop does that work.
@@ -805,9 +806,9 @@ health() {
          fiveHourAvailable: ($r.fiveHourAvailable // false),
          state: (if $r.stale == false then "fresh" elif $r.stale and $r.pct >= $r.threshold then "stale-held" else $r.state end),
          missing: ($r.state != "no-subscription" and ($ctl.guard // $ctl.guard5h // $ctl.codexGuard // $ctl.codexGuard5h) != null and $r.pct == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
-       # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
-       # shuts it, and nothing waits for the owner there, so the Foreman has nothing to wake for (needsask() too).
-       blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) or ($priv != "" and startswith($priv)) | not))),
+       # Not a card about to be closed as shut (tobeshut): it is stopped, not blocked, and nothing waits for the owner
+       # there, so the Foreman has nothing to wake for (needsask() too).
+       blocked: ($b | map(select((.reason | startswith($yes) or startswith($lintyes)) or tobeshut($shuts) | not))),
        waiting: ($b | map(select(.reason | startswith($yes) or startswith($lintyes)))),
        asks: (($ans | split("\n") | map(select(. != ""))) as $ans | [$c[] | select(.end == null and .last.step == "decision" and (.last.decision | type) == "object" and (.card | IN($ans[]) | not)) | {card, issue, question: .last.decision.question, since: .last.time}]),
        stuck: ($c | map(select(.end == null) | . + {since: ([.last.time, .out // ""] | max)}

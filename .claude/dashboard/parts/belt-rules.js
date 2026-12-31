@@ -411,10 +411,10 @@
     landed: ['Landed commit', 'ok'],
     none: ['No diff', 'quiet'],
   };
-  // Human byte size for a diff's totalBytes field.
-  function diffBytes(n) {
+  // Human byte size for a diff's totalBytes field, or a plan spec's bytes (digits: the decimals of a size in KiB).
+  function diffBytes(n, digits = 0) {
     if (!num(n) || n < 0) return '0 B';
-    return n >= 1024 ? `${Math.round(n / 1024)} KiB` : `${Math.round(n)} B`;
+    return n >= 1024 ? `${(n / 1024).toFixed(digits)} KiB` : `${Math.round(n)} B`;
   }
   // Validate and summarize a GET /diff JSON payload as {source, label, tone, files, fileCount, added, removed,
   // truncated, totalBytes, diff, patchSha}, or null when the shape does not match carddiff.sh's contract.

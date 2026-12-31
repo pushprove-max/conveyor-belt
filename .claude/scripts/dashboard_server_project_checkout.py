@@ -4,10 +4,13 @@
 # beside the Board's own checkout when a start asks for it. Claude Code gets the user's trust for a copy made here.
 import concurrent.futures
 import contextlib
-import fnmatch
+import ctypes
+import errno
+import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -18,6 +21,7 @@ import time
 
 import dashboard_limit_usage as _limit_usage
 import dashboard_server_auth as _auth
+import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
@@ -25,6 +29,9 @@ import dashboard_server_term_grants as _term_grants
 COPY_TIMEOUT = 900  # seconds for one git clone
 ONLY_BUILD_MACHINE = 'This project is only on the build machine, so a Foreman cannot start here.'
 NO_ADDRESS = "Could not read the project's git address on the build machine: "
+NO_ACCOUNT = "Could not read the terminal service's Claude account: "
+NO_LOGIN_ACCOUNT = "Could not read the login shell's Claude account: "
+LOGIN_ENV_CODE = 'import json, os; print(json.dumps(dict(os.environ)))'
 STATE_EXCLUDE = '/conveyor/state/'
 IDENTITY_READS = 8  # ssh reads at once when New terminal opens: under sshd's default MaxStartups of 10
 # What git, curl and ssh say (LC_ALL=C) when no connection to the remote's host was made.
@@ -40,6 +47,8 @@ TRUST_KEY = 'hasTrustDialogAccepted'
 # and is written once: in a clone it is absent, and in a restored backup it is another file, so the mark differs.
 TRUST_FILE = 'conveyor-trust.json'
 COPY_FILE = 'conveyor-copy'
+STAT_TIMEOUT = 10  # seconds for one `stat -f`
+_LIBC = ctypes.CDLL(None)
 # One line of `tmux show-environment -s`: NAME="value"; export NAME; or unset NAME; A value can have more lines.
 TMUX_ENV = re.compile(r'unset [^;\n]+;\n|([^=\n]+)="((?:[^"\\]|\\.)*)"; export [^;\n]+;\n', re.DOTALL)
 
@@ -91,12 +100,7 @@ def _occupied(dest, repo):
 
 
 def _exclude_state(checkout):
-    path = os.path.join(checkout, '.git', 'info', 'exclude')
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'a+', encoding='utf-8') as f:
-        f.seek(0)
-        text = f.read()
-        f.write(('\n' if text and not text.endswith('\n') else '') + STATE_EXCLUDE + '\n')
+    _term_foreman._term_local_checkout_mod().exclude(checkout, STATE_EXCLUDE)
 
 
 def copy_path(repo, board):
@@ -167,6 +171,12 @@ def _copy_project(repo, url, expected, board):
     return os.path.realpath(dest)
 
 
+def _tmux_matches(pattern, name):
+    """Whether tmux takes the variable name for a pattern of update-environment. tmux calls fnmatch() of the C library,
+    which knows classes such as [[:upper:]] and a backslash. Python's fnmatch does not."""
+    return _LIBC.fnmatch(os.fsencode(pattern), os.fsencode(name), 0) == 0
+
+
 def _terminal_env():
     """The environment that a terminal which the Board starts in the conveyor-term service gets: the service's unit can
     name another Claude account or login shell than the Board's own environment does. For the variables that the option
@@ -195,7 +205,7 @@ def _terminal_env():
     if not version or not os.path.isabs(shell):
         raise ValueError('tmux gave an environment that the Board does not understand')
     for pattern in filter(None, patterns):
-        names = sorted(k for k in os.environ if fnmatch.fnmatchcase(k, pattern))
+        names = sorted(k for k in os.environ if _tmux_matches(pattern, k))
         if re.match(r'3\.[0-3](?!\d)', version):
             names = names[:1]  # before 3.4, tmux takes only the first variable that a pattern matches
         env.pop(pattern, None)  # tmux removes a variable that the Board does not have
@@ -206,21 +216,33 @@ def _terminal_env():
     return env
 
 
-def _login_claude_dir(service):
-    """CLAUDE_CONFIG_DIR in the login shell that a session's CLI runs in: a profile can name another account than the
-    terminal service does. service is _terminal_env(). None when there is none. Refused or ValueError gives the reason
-    when it cannot be read."""
+def _login_env(service, checkout):
+    """The environment of the login shell that a session's CLI runs in: a profile can name another Claude account or
+    another PATH than the terminal service does. The shell starts in checkout, as the session's does: a profile can
+    choose by the folder. service is _terminal_env(). Refused or ValueError gives the reason when it cannot be read."""
     import dashboard_server_term_command_menu as _menu
-    # The name is printed too, so that an empty value is not taken for a line that the profile printed.
-    run, line = _menu._login_run("printf '\\nCLAUDE_CONFIG_DIR=%s\\n' \"$CLAUDE_CONFIG_DIR\"", service)
-    name, _, value = line.partition('=')
-    if run.returncode != 0 or name != 'CLAUDE_CONFIG_DIR':
-        raise ValueError(_last_error(run))
-    return value or None
+    run, line = _menu._login_run(shlex.join([sys.executable, '-IS', '-c', LOGIN_ENV_CODE]), service, checkout)
+    if run.returncode == 0:
+        with contextlib.suppress(ValueError):
+            return json.loads(line)
+    raise ValueError(_last_error(run))
 
 
 def _last_error(run):
     return (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1]
+
+
+def terminal_claude_env(checkout):
+    """The environment in which New terminal starts Claude Code in checkout: that of the login shell in a terminal of the
+    service. ValueError gives the reason when it cannot be read."""
+    try:
+        service = _terminal_env()
+    except (_auth.Refused, ValueError) as e:
+        raise ValueError(f'{NO_ACCOUNT}{e}') from None
+    try:
+        return _login_env(service, checkout)
+    except (_auth.Refused, ValueError) as e:
+        raise ValueError(f'{NO_LOGIN_ACCOUNT}{e}') from None
 
 
 def _claude_settings_files(raw, inherited):
@@ -264,26 +286,155 @@ def _claude_lock(path):
         os.rmdir(lock)
 
 
+def _claude_entry(path, checkout):
+    """(the file that path leads to, its content, its mode, checkout's entry in that content, the content's SHA-256 or
+    None when there is no file) of a Claude Code settings file. Call it under _claude_lock(path)."""
+    real = os.path.realpath(path)  # Claude Code also writes through a link
+    try:
+        with open(real, 'rb') as f:
+            raw, mode = f.read(), stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+        doc, digest = json.loads(raw.decode('utf-8')), hashlib.sha256(raw).hexdigest()
+    except FileNotFoundError:
+        doc, mode, digest = {}, 0o600, None
+    projects = doc.setdefault('projects', {}) if isinstance(doc, dict) else None
+    entry = projects.setdefault(checkout, {}) if isinstance(projects, dict) else None
+    if not isinstance(entry, dict):
+        raise TypeError('its content does not have the form that Claude Code writes')
+    return real, doc, mode, entry, digest
+
+
 def _trust_in(path, checkout, mark):
     """Set the user's trust for checkout in one Claude Code settings file. An entry that has an answer keeps it. mark is
-    the copy's _copy_mark(). A folder that replaced the copy, also during the wait for the lock, is a ValueError."""
+    the copy's _copy_mark(). A folder that replaced the copy, also during the wait for the lock or the write of the new
+    settings, is a ValueError. Nothing can hold the folder in place while the new settings take the file's place, so the
+    copy is checked again after that, and the trust is taken back, under the same lock, if the folder is not the copy.
+    The _open_trust() file is there from before the write until one of the two is done."""
     import dashboard_server_projects_pending as _pending
+
+    def same_copy():
+        if _copy_mark(checkout) != mark:
+            raise ValueError(f'another folder replaced the copy at {checkout}')
+
     with _claude_lock(path):
-        real = os.path.realpath(path)  # Claude Code also writes through a link
-        try:
-            with open(real, encoding='utf-8') as f:
-                doc, mode = json.load(f), stat.S_IMODE(os.fstat(f.fileno()).st_mode)
-        except FileNotFoundError:
-            doc, mode = {}, 0o600
-        projects = doc.setdefault('projects', {}) if isinstance(doc, dict) else None
-        entry = projects.setdefault(checkout, {}) if isinstance(projects, dict) else None
-        if not isinstance(entry, dict):
-            raise TypeError('its content does not have the form that Claude Code writes')
+        real, doc, mode, entry, _ = _claude_entry(path, checkout)
         if TRUST_KEY not in entry:
             entry[TRUST_KEY] = True
-            if _copy_mark(checkout) != mark:
-                raise ValueError(f'another folder replaced the copy at {checkout}')
+            written = hashlib.sha256(_pending._json_text(doc).encode('utf-8')).hexdigest()
+            _pending._write_json_atomic(_open_trust(checkout), {'settings': path, 'written': written}, 0o600,
+                                        '.dashboard-open-trust.tmp-')
+            try:
+                _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-', check=same_copy)
+            except (OSError, ValueError):
+                _close_trust(checkout)  # the settings are as they were
+                raise
+            try:
+                same_copy()
+            except (OSError, ValueError):
+                _remove_trust(path, checkout, written)
+                raise
+            _close_trust(checkout)
+
+
+def _open_trust(checkout):
+    """The file that names the Claude Code settings file where the Board sets the trust of checkout and did not yet
+    confirm that the folder is its copy. It is not in the checkout, as a folder that replaces the copy does not have it.
+    It is {"settings": that file, "written": the SHA-256 of the content that the Board gives it}."""
+    name = hashlib.sha256(os.fsencode(checkout)).hexdigest()
+    return os.path.join(os.path.dirname(_base.AUTH), f'dashboard-open-trust-{name}.json')
+
+
+def _close_trust(checkout):
+    path = _open_trust(checkout)
+    try:
+        os.remove(path)
+    except OSError as e:
+        raise _term_grants._term_refuse(
+            f'Could not remove {path}, which says that the trust of {checkout} is not confirmed: {e.strerror}. '
+            'Correct the cause, then try again.', 502, 'copy-failed') from None
+
+
+def _trust_stays(checkout, path, why):
+    return _term_grants._term_refuse(
+        f'The Board cannot confirm that {checkout} is still its copy, but Claude Code now trusts that '
+        f'folder. Could not take the trust back: {getattr(why, "strerror", None) or why}. Remove {TRUST_KEY} '
+        f'of that folder from {os.path.realpath(path)}, then try again.', 502, 'copy-failed')
+
+
+def _trust_unclear(checkout, path, text):
+    return _term_grants._term_refuse(
+        f'The Board set the trust of {checkout} in {os.path.realpath(path)} and could not confirm that the folder is its '
+        f'copy. {text}, then try again.', 502, 'copy-failed')
+
+
+def _settings_missing(checkout, path):
+    return _trust_unclear(checkout, path, 'That file is not there now, and can come back with the trust. Put it back or, '
+                                          f'if it is gone for good, remove {_open_trust(checkout)}')
+
+
+def _remove_trust(path, checkout, written):
+    """Take back the trust that the Board set for checkout in path. written is the SHA-256 of the content that it gave the
+    file. Call it under _claude_lock(path). The trust in any other content can be a person's own answer, so it stays, and
+    the person says whose it is. A file with no trust closes the matter; a missing one does not, as it can come back."""
+    import dashboard_server_projects_pending as _pending
+    try:
+        real, doc, mode, entry, digest = _claude_entry(path, checkout)
+        if digest is None:
+            raise _settings_missing(checkout, path)
+        if entry.get(TRUST_KEY) is True:
+            if digest != written:
+                raise _trust_unclear(
+                    checkout, path, f'That file changed since then, so the trust can be your own answer. If it is, remove '
+                                    f'{_open_trust(checkout)}. If not, remove {TRUST_KEY} of that folder from {real}')
+            del entry[TRUST_KEY]
             _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-')
+    except (OSError, TypeError, ValueError) as e:
+        raise _trust_stays(checkout, path, e) from None
+    _close_trust(checkout)
+
+
+def take_trust_back(checkout):
+    """Before Claude Code starts in checkout: take back a trust that the Board set there and could not confirm, as after a
+    failed write or a stop of the Board. Refused when it cannot: Claude Code must not start with that trust."""
+    record = _open_trust(checkout)
+    try:
+        with open(record, encoding='utf-8') as f:
+            doc = json.load(f)
+        path, written = os.fspath(doc['settings']), doc['written']
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, TypeError, KeyError) as e:
+        raise _term_grants._term_refuse(
+            f'Could not read in {record} which Claude Code settings file trusts {checkout}: '
+            f'{getattr(e, "strerror", None) or e}. Remove {TRUST_KEY} of that folder from the .claude.json of each Claude '
+            f'account, remove {record}, then try again.', 502, 'copy-failed') from None
+    if not os.path.isdir(os.path.dirname(path)):
+        raise _settings_missing(checkout, path)  # the lock is in that folder
+    try:
+        with _claude_lock(path):
+            if os.path.lexists(record):  # else the start that held the lock confirmed the copy
+                _remove_trust(path, checkout, written)
+    except (OSError, ValueError) as e:
+        raise _trust_stays(checkout, path, e) from None
+
+
+def _filesystem_id(path):
+    """The ID of the file system that holds path. It has two words of 32 bits. Where statvfs() gives only the first, as
+    in 32-bit glibc, `stat` reads both: Btrfs puts the low half of the subvolume's ID in the second. An OSError gives the
+    reason when `stat` cannot read it, never FileNotFoundError, which _trust_record() takes for a checkout with no
+    record."""
+    fsid = os.statvfs(path).f_fsid
+    if sys.platform != 'linux' or fsid >= 1 << 32:
+        return fsid
+    try:
+        run = _control.run_script(['stat', '-f', '-c', '%i', '--', path], STAT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise OSError(errno.ETIMEDOUT, f'stat did not finish in {STAT_TIMEOUT} seconds') from None
+    except OSError as e:
+        raise OSError(errno.EIO, f'stat could not run: {e.strerror}') from None
+    value = run.stdout.strip()
+    if run.returncode != 0 or not value:
+        raise OSError(errno.EIO, _last_error(run))
+    return value
 
 
 def _copy_mark(checkout):
@@ -294,7 +445,7 @@ def _copy_mark(checkout):
     `zfs rollback`, brings all three back."""
     path = os.path.join(checkout, '.git', COPY_FILE)
     st = os.stat(path)
-    return [st.st_ino, st.st_ctime_ns, os.statvfs(path).f_fsid]
+    return [st.st_ino, st.st_ctime_ns, _filesystem_id(path)]
 
 
 def _save_trust_fault(checkout, reason, mark):
@@ -308,13 +459,22 @@ def _save_trust_fault(checkout, reason, mark):
 def _trust_record(checkout):
     """(why Claude Code asks to trust the copy made at checkout or None, the copy's _copy_mark() if the Board can try
     again to save its trust, else None). (None, None) for a checkout that the Board did not make. One whose files do not
-    read is not tried again: the Board does not know that it made it."""
+    read is not tried again: the Board does not know that it made it. An older Board saved a mark with no filesystem ID,
+    or with only the ID's first word. Such a mark is the same in a restored snapshot, and nothing else on the disk tells
+    the two apart: a snapshot can hold the Board's checkout too. So it gives a reason and never a retry."""
     path = os.path.join(checkout, '.git', TRUST_FILE)
     try:
         with open(path, encoding='utf-8') as f:
             doc = json.load(f)
-        reason, mark = doc['reason'], doc['mark']
-        return (reason, mark) if mark == _copy_mark(checkout) else (None, None)
+        reason, mark, now = doc['reason'], doc['mark'], _copy_mark(checkout)
+        if mark == now:
+            return reason, now
+        copy_file = os.path.join(checkout, '.git', COPY_FILE)
+        if mark in (now[:2], [*now[:2], os.statvfs(copy_file).f_fsid]):
+            return (f'{reason} The Board does not try again: an older Board made the record of this copy, and that record '
+                    'is the same in a restored snapshot. Answer the question in Claude Code. Then, to stop this message, '
+                    f'delete {path}'), None
+        return None, None
     except (FileNotFoundError, NotADirectoryError):
         return None, None
     except (OSError, ValueError, TypeError, KeyError) as e:
@@ -336,12 +496,12 @@ def _trust_copy(checkout, raw, mark):
     try:
         service = _terminal_env()
     except (_auth.Refused, ValueError) as e:
-        faults.append(f"Could not read the terminal service's Claude account: {e}")
+        faults.append(f'{NO_ACCOUNT}{e}')
     try:
-        login = _login_claude_dir(service)
+        login = _login_env(service, checkout)
     except (_auth.Refused, ValueError) as e:
-        faults.append(f"Could not read the login shell's Claude account: {e}")
-    inherited = [os.environ.get('CLAUDE_CONFIG_DIR'), (service or {}).get('CLAUDE_CONFIG_DIR'), login]
+        faults.append(f'{NO_LOGIN_ACCOUNT}{e}')
+    inherited = [env.get('CLAUDE_CONFIG_DIR') for env in (os.environ, service or {}, login or {})]
     for path in _claude_settings_files(raw, inherited):
         try:
             _trust_in(path, checkout, mark)
@@ -394,8 +554,10 @@ def save_project_identities(meta):
         list(pool.map(save, meta['recordsMap']))
 
 
-def remote_project_checkout(repo, meta, *, copy=False, wizard=False):
+def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude'):
     """Return (checkout, remote identity) for repo when the build host is another machine.
+
+    cli is the CLI that a copy is for. A fault with the trust that Claude Code has stops only a start of Claude Code.
 
     copy makes the checkout when this machine has none. Without it that is a refusal. A copy, and each check of the Add
     a project wizard, gives the reason that the address is not known. That reason can say that a Foreman cannot start
@@ -424,9 +586,16 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False):
     # A copy is in its place before Claude Code trusts it, so each start waits here until both are done.
     with _COPY_LOCKS.setdefault(repo, threading.Lock()):
         real = find() or _copy_project(repo, url, expected, board)
-        # A new copy, or one whose trust was not saved. A failed write is tried again, so a start shows a current reason.
-        if mark := _trust_record(real)[1]:
-            _trust_copy(real, meta['raw'], mark)
+        try:
+            take_trust_back(real)  # also for a folder that replaced the copy, which has no mark below
+            # A new copy, or one whose trust was not saved. A failed write is tried again, so a start shows a current
+            # reason.
+            if mark := _trust_record(real)[1]:
+                _trust_copy(real, meta['raw'], mark)
+        except _auth.Refused as e:
+            if cli == 'claude':
+                raise
+            print(f'dashboard: {real}: {e}', file=sys.stderr, flush=True)  # the next start of Claude Code gives it
     # GET /api/terms and the Foreman's own launcher look without ssh, by the repository's name. Where that misses this
     # checkout (the project has another name, or a fork is beside it), the saved identity finds it.
     if find(None) != real:

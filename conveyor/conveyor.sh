@@ -237,6 +237,7 @@ cmd automation automation.sh 'automation list [--json] | add --id <id> --name <n
 cmd flaky flaky.sh 'flaky add <case> <source> <note> | flaky off <case> <source> <note>'
 cmd full-test full-test.sh 'full-test [--no-cache] [push] | anyway <run id> [--by <who>] | stop'
 cmd push-now full-test.sh 'push-now'
+cmd push-stop push-stop.sh 'push-stop [--why <text>]'
 cmd pr pr.sh 'pr merge [<pull request number> [--time <time zone>]]'
 cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]'
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
@@ -326,7 +327,7 @@ if [ -n "${CONVEYOR_UNDOES+x}" ]; then
   case $CMD_RUN:${2:-} in
     control.sh:*) ;;
     split-limits.sh:* | auto.sh:standing | pick.sh:models) { . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/testfiles.sh"; } || exit 1
-      { exec {UNDOLOCK}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$UNDOLOCK" || { echo "conveyor: the pack could not be locked; nothing changed" >&2; exit 1; }
+      packlock UNDOLOCK || { echo "conveyor: the pack could not be locked; nothing changed" >&2; exit 1; }
       # shellcheck disable=SC2034 # read by packset() (lib/testfiles.sh): this shell holds the pack's lock
       PACKLOCKED=1
       case $CMD_RUN in

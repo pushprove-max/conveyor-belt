@@ -16,7 +16,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # a main-red fix card's whose cases still fail (NCRED) among them: its cause is the one its reply names, one a card;
 # nor is a block of a session that changed nothing and asks the owner or waits for the owner's decision (ASKSOWNER,
 # NEEDSOWNER, lib/records.sh): it did what the rules ask, and each card has its own question;
-# nor is the block of a card the owner shut while it ran (OWNSHUT, lib/issues.sh: shutopen(), lib/stuck.sh), the owner's own act;
+# nor is the block of a card the owner shut while it ran (OWNSHUT, lib/paths.sh: shutopen(), lib/stuck.sh), the owner's own act;
 # nor is the block of a card stopped at a dollar limit (USDSTOPAT, usdstop(), lib/records.sh): a configured budget limit, not a fault of the engine;
 # nor is the block of a card whose process was gone (GONE, lib/run.sh, which alone writes that reason, so it is set
 # wherever that block is written; gonestop()): a stop of the machine or its service, not a fault of the engine (bug #2644);

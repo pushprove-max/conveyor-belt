@@ -106,6 +106,9 @@ sw_kept=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/served-data.js")
 [ "$(jq -c '[.panels.health.data.update.install, .panels.board.data.ok]' <<<"$sw_kept")" = '["bbbbbbbbbbbb",true]' ] \
   || fail "--loop scrubbed this Board's own release row from data.js: $sw_kept"
 [ ! -e "$SW/out/started-commit" ] || fail "installed-mode --loop wrote started-commit"
+# Bug it catches (#4777): a Foreman's start in another shell could not find the project of a Board that no service runs,
+# or of one that was started with an XDG_DATA_HOME of its own, as here.
+[ "$(cat "$SW/home/.local/share/conveyor/board-main")" = "$SW/proj" ] || fail "--loop did not record the Board's project"
 
 # Bug it catches (#3649): dashboard.sh --loop launched dashboard_server.py, dashboard_stream.py, and child dashboard.sh
 # cycles without exporting resolved CONVEYOR_MAIN and CONVEYOR_DASHBOARD_DIR, forcing every subprocess to re-run git and

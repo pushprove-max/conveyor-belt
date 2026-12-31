@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import unittest
+import urllib.parse
 from types import SimpleNamespace
 from unittest import mock
 
@@ -214,6 +215,14 @@ class PlanSpecRoutes(PlanSpecCase):
         # A seed asks the host for its mockup limit alone.
         self.assertNotIn('conveyor.sh', dh.read(os.path.join(F, 'ssh-calls')), 'a refused payload reached the engine')
         self.assertEqual(self.read(self.seed(full))['bytes'], most, 'a spec at the limit was not saved whole')
+        self.assertEqual(dh.get('/api/plans?repo=sample', self.adm).headers.get('X-Plan-Spec-Bytes'), str(most), 'the limit the page shows')
+        # Bug it catches: the plan list hides the reason for which each change of a spec is refused.
+        with mock.patch.object(ds, 'lib_max', side_effect=ValueError('/é/planspec.sh: no limit')):
+            r = dh.get('/api/plans?repo=sample', self.adm)
+            why = urllib.parse.unquote(r.headers.get('X-Plan-Spec-Error'))
+            self.assertEqual((r.status, r.headers.get('X-Plan-Spec-Bytes')), (200, None))
+            self.assertIn('/é/planspec.sh: no limit', why)
+            self.assert_refused(dh.post(f'/api/plans/{NOBODY}/spec', {'repo': 'sample', 'spec': spec(), 'rev': 1}, self.adm), 500, why)
 
     def test_a_seed_refused_before_its_body_is_read_ends_the_connection(self):
         # Bug it catches: the unread seed body parsed as the next request of the connection, when the host gives no mockup limit.

@@ -563,9 +563,9 @@ def totals(cs, smp, pu, every, waits, t0, t1):
             "waitMaxSec": waitseconds(waits, t0, t1),
             "limitPerCard": med([u for u in (g(c, "metrics", "limit", "used") for c in cs) if isnum(u)]),
             "loop": loop(smp, every),
-            "pushes": {"ok": len(unique([alt(y.get("head"), y.get("time")) for y in ok])), "failed": sum(y.get("step") == "push" for y in pu),
+            "pushes": {"ok": len(unique([alt(y.get("head"), y.get("time")) for y in ok])), "failed": sum(y.get("step") == "push" and y.get("result") != "stopped" for y in pu),
                        "sec": spread([x[0]["sec"] for x in group_by(ok, lambda y: alt(y.get("head"), y.get("time"))) if isnum(x[0].get("sec"))]),
-                       "failSec": spread([y.get("sec") for y in pu if y.get("step") == "push" and isnum(y.get("sec"))])},
+                       "failSec": spread([y.get("sec") for y in pu if y.get("step") == "push" and y.get("result") != "stopped" and isnum(y.get("sec"))])},
             "host": None if not smp else {"loadMax": jmax([s.get("load") for s in smp if isnum(s.get("load"))]),
                                           "memUsedMaxKb": jmax([s.get("memUsedKb") for s in smp if isnum(s.get("memUsedKb"))]),
                                           "diskFreeMinKb": jmin([s.get("diskFreeKb") for s in smp if isnum(s.get("diskFreeKb"))])}}

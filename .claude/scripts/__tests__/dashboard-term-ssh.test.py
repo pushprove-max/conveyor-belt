@@ -281,7 +281,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [hook]})  # Cold socket.
             cache.clear()
             waiting = dict(hook, agentState='waiting', agentSource='pane', agentDetail='permission',
-                           agentUpdatedAt=ds.stamp(clock.time()))
+                           agentUpdatedAt=ds.stamp(clock.time()), waitingSince=ds.stamp(clock.time()))
             self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [waiting]})
             clock.time.return_value += 10
             cache.pop('expires')

@@ -62,6 +62,7 @@ postreport() { # <base> <last good> <tip> <worktree> <output folder> <lint name>
   { postchecks "$wt" "$1" "$3" "$6"; rc=$?; } 3>"$dir/checks" 4>"$dir/command" >"$dir/lint" 2>&1
   if [ "$rc" = 1 ]; then
     if [ "$#" = 7 ]; then
+      pushshut pushclosing true # the push's own run: its fix card is made next, and push-stop must not end it part way
       awk 'NF {print substr($1,1,12) " card " $2 " (#" $3 ")"}' <<<"$7" > "$dir/landings"
     else
       git rev-list "$2..$3" > "$dir/commits" &&

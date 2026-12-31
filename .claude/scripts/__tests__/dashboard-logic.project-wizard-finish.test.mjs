@@ -13,15 +13,18 @@ load('project-wizard-state');
 load('project-wizard-finish');
 load('ct-shell-rules');
 
-// Bug caught: a finished job alone marked the Set up stage done, before the project was on the Board or copied here.
-test('Set up is complete only for a registered project with no copy left to make', () => {
-  const job = (registered, copy) => ({ state: 'done', registered, steps: copy ? [{ name: 'board-copy', state: copy }] : [] });
-  assert.equal(state.setupComplete(job(true)), true, 'the Board on the build host has no copy step');
-  assert.equal(state.setupComplete(job(true, 'done')), true);
-  assert.equal(state.setupComplete(job(true, 'running')), false);
-  assert.equal(state.setupComplete(job(true, 'failed')), false);
-  assert.equal(state.setupComplete(job(false)), false, 'the copy step is not there before the registration');
-  assert.equal(state.setupComplete({ ...job(true), state: 'running' }), false);
+// Bug caught: a finished job alone marked the Set up stage done, before the project was on the Board or copied here, or,
+// with the Board on the build machine, before the Conveyor plugin was on.
+test("Set up is complete only for a registered project with the Board's own step done", () => {
+  for (const name of ['board-copy', 'board-plugin']) {
+    const job = (registered, step) => ({ state: 'done', registered, steps: step ? [{ name, state: step }] : [] });
+    assert.equal(state.setupComplete(job(true, 'done')), true, name);
+    assert.equal(state.setupComplete(job(true, 'running')), false, name);
+    assert.equal(state.setupComplete(job(true, 'failed')), false, name);
+    assert.equal(state.setupComplete(job(false)), false, 'the step is not there before the registration');
+    assert.equal(state.setupComplete({ ...job(true), state: 'running' }), false);
+    assert.equal(finish.stepViewModel({ name, state: 'failed', reason: 'no' }).showCopy, true, `${name} has no Try again`);
+  }
   assert.equal(state.setupComplete(null), false);
 });
 

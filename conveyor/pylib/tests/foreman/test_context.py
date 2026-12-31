@@ -38,6 +38,18 @@ class ManualLine(unittest.TestCase):
         # Without filing instructions a Foreman can leave the repair waiting for a slot.
         self.assertIn("start the title with 'Fix tests on main'", context.context_head())
 
+    def test_each_cli_gets_blocked_cards_first(self):
+        """Bug: a Foreman on one CLI never learned of its first look, so each blocked card waited 10 minutes for it."""
+        with mock.patch.object(context, "names", return_value="alpha"), mock.patch.object(context, "launcher", return_value=""), \
+                mock.patch.object(context, "_subagent_warning", return_value=""), \
+                mock.patch.object(context, "context_mid", return_value="\n"), mock.patch.object(context, "live", return_value=[]):
+            for cli in ("claude", *common.CLIENTS):
+                with self.subTest(cli), contextlib.redirect_stdout(io.StringIO()):
+                    text = context.context() if cli == "claude" else context.terminal_text("")["start"]
+                    self.assertIn("You get each blocked card first: look at it at once", text)
+                    self.assertIn("a plain retry is not one", text)
+                    self.assertIn("note <card> --ask <question> --options <file>" if cli == "claude" else "note (ask true, options)", text)
+
     def test_foreign_project_without_local_rules_gets_overlap_rule(self):
         rules = context.rules_text(context.run.RULES_LIMIT)
         self.assertIn("same part of each file", rules)

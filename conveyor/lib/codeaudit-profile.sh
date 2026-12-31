@@ -14,20 +14,26 @@ perfprivate() {
     [ "${#part}" -ge 20000 ] || continue
     why=$(REPO='' psprivate "" "$part"); [ -z "$why" ] || { echo "$why"; return; }
     part=''
-  done <<<"$texts"
+  done < <(printf '%s\n' "$texts") # not a here-string: see ca_profile()
   REPO='' psprivate "" "$part"
 }
 
-# Match the named profile of $ST/perf/profiles with the code of the pinned commit and write it to <out file>. Prints the
-# record's `profile`, {used, warning}. A profile that cannot be used, or can rank nothing first, gives a warning on
-# stderr too. The warning never holds the name, which can be a private path.
+# Match the named profile of $ST/perf/profiles with the code of the pinned commit and write it to <out file>, only after
+# perfprivate() approves it: a command that is cancelled before that leaves no refused text. Prints the record's
+# `profile`, {used, warning}. A profile that cannot be used, or can rank nothing first, gives a warning on stderr too.
+# The warning never holds the name, which can be a private path.
 ca_profile() { # <name> <commit> <out file>
-  local why bad used=true
-  if ! why=$(python3 "$CODE/tools/perfprofile.py" prepare "$1" "$ST/perf/profiles" "$MAIN" "$2" "$(clock)" "$3" 2>/dev/null); then
-    used=false why=${why:-it could not be read}
-  elif ! bad=$(perfprivate < "$3") || [ -n "$bad" ]; then
-    rm -f "$3" || return 1
-    used=false why="a path or function name in it ${bad:-could not be checked for private data}"
+  local out json why bad used=true
+  if ! out=$(python3 "$CODE/tools/perfprofile.py" prepare "$1" "$ST/perf/profiles" "$MAIN" "$2" "$(clock)" 2>/dev/null); then
+    used=false why=${out:-it could not be read}
+  else
+    why=${out%%$'\n'*} json=${out#*$'\n'}
+    # A pipe: bash writes a long here-string to a file in TMPDIR, which a killed command leaves there.
+    if ! bad=$(printf '%s\n' "$json" | perfprivate) || [ -n "$bad" ]; then
+      used=false why="a path or function name in it ${bad:-could not be checked for private data}"
+    elif ! taput "$3" "$json" 2>/dev/null; then
+      used=false why='its copy for the audit could not be written'
+    fi
   fi
   if [ "$used" = false ]; then
     why="the profile is not used: $why. The audit ranks its findings by the code alone"

@@ -389,7 +389,7 @@ function loadPage(w, page, failing) {
   w.document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(src)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
   for (const f of scriptSrcs(src)) {
     if (f === 'boot.js') bootFiles(w, failing);
-    else if (!['focus.js', 'refusals.js', 'app.js', 'head.js'].includes(f)) w.eval(read(f));
+    else if (!['focus.js', 'refusals.js', 'app-shared.js', 'app.js', 'head.js'].includes(f)) w.eval(read(f));
   }
   return w;
 }
@@ -643,6 +643,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   w.eval(read('bundle/limits.js'));
   w.eval(read('focus.js'));
   w.eval(read('refusals.js'));
+  w.eval(read('app-shared.js'));
   w.eval(read('app.js'));
   w.eval(read('head.js'));
   if (loader && page) return loadPage(w, page, failing);

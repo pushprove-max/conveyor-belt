@@ -255,8 +255,8 @@ ownonly() {
 # PATH=/<home>/y/bin:/<home>/x/bin /<home>/x/bin is a hit though /<home>/y/bin is one too. Such a finding is a privacy hit in the card's own change: a follow-up
 # would land the hit on main, so the card fixes it (card.sh). A terms file the host file names that cannot be read does not
 # stop the check: the built-in patterns are still checked (bug: the gate was off for a home path). Prints nothing when
-# the check could not be made.
-privown() {
+# the check could not be made. With all, it prints each such finding.
+privown() { # <worktree> [all]
   local f w x t l terms added hits
   added=$(git -C "$1" diff --cached --no-renames -U0 2>/dev/null | grep -E '^\+' | grep -vE '^\+\+\+ ') || return 0
   hits=$(privwords "$added" 2>/dev/null || privwords "$added" builtin 2>/dev/null) && [ -n "$hits" ] || return 0
@@ -283,7 +283,7 @@ privown() {
         | ([$l | split("\n")[] | select(startswith($p)) | ltrimstr($p) | split(":")[0] | {key: $c[tonumber - 1], value: true}] | from_entries) as $hit
         | any(occ; . as $o | all(range(0; $o.s + 1) as $k | select($hit[$o.a[$k:$o.s]] | not)
           | range($o.e; ($o.a | length) + 1) as $m | select($hit[$o.a[$o.e:$m]] | not) | $o.a[$k:$m]; $hit[.] // false))' >/dev/null \
-        && { printf '%s\n' "$f"; rm -f "$t"; return 0; }
+        && { printf '%s\n' "$f"; [ "${2:-}" != all ] || break; rm -f "$t"; return 0; }
     done < <(privwords "$f" 2>/dev/null || privwords "$f" builtin 2>/dev/null)
   done < <(leftovers "$1.review")
   rm -f "$t"; return 0

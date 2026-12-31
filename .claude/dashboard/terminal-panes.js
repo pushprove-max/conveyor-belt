@@ -87,7 +87,7 @@
         ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, titleUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
         cursorUnsub: null, scrollUnsub: null, latestUnsub: null, onUserKey: null,
         followPaused: false, copyMode: false, expectedScrollTop: null, expectedScrollLeft: null, programmaticTermScroll: false,
-        exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+        exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', programWaitAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
         lastCloseCode: null, probeTimer: null, passive: null, fitCols: null,
         pendingAckBytes: 0, ackTimer: null, viewMode: 'terminal', chat: null, page: null, browser: null, paneToggle: null,
       };

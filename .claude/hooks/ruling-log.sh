@@ -147,4 +147,11 @@ answer_decisions --argjson rows "$(printf '%s\n' "$ROWS" | jq -s .)" --arg day "
 MSG="ruling logged: $(printf '%s\n' "$ROWS" | jq -r '"\(.id) (\(.pick))"' | paste -sd, - | sed 's/,/, /g')"
 printf '%s\n' "$ROWS" | jq -e 'select(.answer == "")' >/dev/null 2>&1 && HOOK_FIRE_ADVISE=1 && MSG="$MSG
 The owner's answer came back blank; ask again."
+# The Foreman's question on a blocked card: the answer goes to the card's own ledger now, another project's or the build
+# host's too, not at the Foreman's next step, as the first answer counts. The Foreman is told when the Board was first.
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  c=$(card_asked "$LOG" "$(jq -r .question <<<"$row")") || { HOOK_FIRE_ADVISE=1; MSG+=$'\nThe questions on blocked cards could not be read. Run foreman.sh note <card> --answer <answer>.'; continue; }
+  [ -z "$c" ] || MSG+=$'\n'$(bash "${BASH_SOURCE[0]%/*}/../../conveyor/foreman/foreman.sh" note "$c" --answer "$(jq -r .answer <<<"$row")" 2>&1)
+done < <(! owner_session "${ROOT:-.}" || printf '%s\n' "$ROWS" | jq -c 'select(.answer != "")')
 jq -cn --arg m "$MSG" '{hookSpecificOutput:{hookEventName:"PostToolUse", additionalContext:$m}}'

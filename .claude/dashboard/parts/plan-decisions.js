@@ -548,6 +548,10 @@ ${bodyCss}
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
+    if (window.PLAN_SPEC.seeded(api.plan)) {
+      sec.append(window.PLAN_SPEC.nextEl(h, ctx, api));
+      return sec;
+    }
     sec.append(replyEl(h, ctx, api, st));
     if (!list.length) sec.append(h('h2', null, 'Decisions'));
     if (bad) sec.append(h('p', 'board-from', `${bad} decision${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));

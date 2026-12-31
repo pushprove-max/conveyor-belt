@@ -26,12 +26,16 @@
     } else if (!cn && nn) row.append(nn);
     else if (cn && !nn) cn.remove();
   }
+  // The scroll of the review drawer and of the spec preview. data-scroll: the plan and text whose scroll it is.
   function holdDrawer(el) {
-    const saved = el.querySelector('.plan-review.drawer')?.scrollTop || 0;
-    return () => {
-      const next = el.querySelector('.plan-review.drawer');
-      if (next && saved > 0) next.scrollTop = saved;
-    };
+    const held = ['.plan-review.drawer', '.plan-spec-body'].map((sel) => {
+      const box = el.querySelector(sel);
+      return { sel, top: box?.scrollTop || 0, of: box?.dataset.scroll };
+    });
+    return () => held.forEach(({ sel, top, of }) => {
+      const next = el.querySelector(sel);
+      if (next && top > 0 && next.dataset.scroll === of) next.scrollTop = top;
+    });
   }
   function holdActivity(root) {
     const list = root.querySelector('.plan-activity-list');

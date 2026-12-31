@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Board-wide opt-in browser notification driver, optional Web Audio chime, and Preferences controls (window.CT_NOTIFY).
-// Loaded before parts/ct-shell.js, which calls CT_NOTIFY.start({ app, go, openNeeds }).
+// Loaded before parts/ct-shell.js, which calls CT_NOTIFY.start({ app, go, openNeeds, showTermAlerts }).
 // Evaluates snapshot changes across all tabs and while document.hidden is true (app-feed.js calls onSnapshot).
 (() => {
   'use strict';
@@ -288,14 +288,20 @@
     }
   }
 
+  // The project repo names, or null. A Scope on another project, which would hide what is opened, is cleared.
+  function showRepo(repo) {
+    const knownRepo = typeof repo === 'string' && repo && repo !== 'all' && repo !== 'default' ? repo : null;
+    const only = knownRepo ? env.app?.projectOnly?.() : null;
+    if (only && only !== knownRepo) env.app?.setProject?.(null);
+    return knownRepo;
+  }
+
   function navigate(target, repo) {
     if (!env || !target || typeof target !== 'object') return;
     const isDock = target.kind === 'dock';
     const isView = target.kind === 'view' && typeof target.dest === 'string';
     if (!isDock && !isView) return;
-    const knownRepo = typeof repo === 'string' && repo && repo !== 'all' && repo !== 'default' ? repo : null;
-    const only = knownRepo ? env.app?.projectOnly?.() : null;
-    if (only && only !== knownRepo) env.app?.setProject?.(null);
+    const knownRepo = showRepo(repo);
     if (isDock) {
       env.openNeeds?.(target.filter);
     } else {
@@ -304,16 +310,38 @@
     }
   }
 
-  function deliver(ev, prefs) {
-    const text = ev.body ? `${ev.title} · ${ev.body}` : ev.title;
-    if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.toast === 'function' && env?.app?.h) {
-      const span = env.app.h('span', null, text);
-      if (window.DASH_APP?.text?.fill) {
-        span.textContent = '';
-        window.DASH_APP.text.fill(span, text, '', new Set(), 'title');
-      }
-      window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target, ev.repo), TOAST_MS, 'Open');
+  // Open on the Terminal tab's alert line: what its one alert is about, or Needs you for several ([{target, repo}]).
+  function openAlerts(alerts) {
+    if (alerts.length === 1) { navigate(alerts[0]?.target, alerts[0]?.repo); return; }
+    for (const a of alerts) showRepo(a?.repo);
+    navigate({ kind: 'dock', filter: 'all' });
+  }
+
+  const lineAlert = ({ key, kind, tone, target, repo, ref, since, line, title, body }) => (
+    { key, kind, tone, target, repo, ref, since, line: line || rules().alertText({ title, body }) });
+
+  // Shows the alerts of one update. On the Terminal tab they take one line in the page's status line (one message, so a
+  // screen reader hears them once); on any other tab, or when the frame holds no Terminal page, each has its toast. The
+  // Terminal tab keeps the alerts that come while its page loads, and toasts them itself if no Terminal page comes.
+  function deliver(events, prefs) {
+    if (!events.length) return;
+    const showToasts = () => { for (const ev of events) toast(ev); };
+    const inLine = env?.showTermAlerts?.(events.flatMap((ev) => [ev, ...(ev.more || [])]).map(lineAlert), showToasts) === true;
+    if (!inLine) showToasts();
+    for (const ev of events) notifyBrowser(ev, prefs);
+  }
+
+  function toast(ev) {
+    if (!window.CT_OVERLAYS || typeof window.CT_OVERLAYS.toast !== 'function' || !env?.app?.h) return;
+    const text = rules().alertText(ev), span = env.app.h('span', null, text);
+    if (window.DASH_APP?.text?.fill) {
+      span.textContent = '';
+      window.DASH_APP.text.fill(span, text, '', new Set(), 'title');
     }
+    window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target, ev.repo), TOAST_MS, 'Open');
+  }
+
+  function notifyBrowser(ev, prefs) {
     if (prefs.enabled && permissionState() === 'granted' && !pushSub) {
       try {
         const n = new window.Notification(ev.title, { body: ev.body, tag: ev.key });
@@ -338,15 +366,19 @@
     push().reportViewing(pushSub, activeSessionId);
     const prefs = prefsNow();
     rules().rearmTerminalSeen(sessions, seen);
-    const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId);
-    for (const event of events) {
+    const rowOf = (event) => sessions.find(s => s.id === event.sessionId);
+    // By when each wait began. Those of a build host whose clock is not known come first, by their own stamps.
+    const began = (event) => { const row = rowOf(event); return `${rules().waitSince(row) || ''} ${row.agentUpdatedAt || ''}`; };
+    const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId)
+      .sort((a, b) => (began(a) < began(b) ? -1 : Number(began(a) > began(b))));
+    deliver(events.map((event) => {
       seen.add(event.key);
       const session = event.sessionId;
-      const detail = rules().cleanText(sessions.find(s => s.id === session)?.agentDetail);
-      deliver({ ...event, title: 'Agent waiting for input', tone: 'warn',
+      const row = rowOf(event), detail = rules().cleanText(row.agentDetail);
+      return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: rules().waitSince(row),
         body: [event.body, detail].filter(Boolean).join(' · '),
-        target: { kind: 'view', dest: 'terminal', openParams: { session } } }, prefs);
-    }
+        target: { kind: 'view', dest: 'terminal', openParams: { session } } };
+    }), prefs);
     if (events.length && prefs.sound) playChime();
   }
 
@@ -363,10 +395,8 @@
     if (!prefs.enabled) return;
     const events = rules().diff(prev, next, prefs, seen);
     if (!events.length) return;
-    for (const ev of events) {
-      seen.add(ev.key);
-      deliver(ev, prefs);
-    }
+    for (const ev of events) seen.add(ev.key);
+    deliver(events, prefs);
     if (prefs.sound) playChime();
   }
 
@@ -382,7 +412,7 @@
       tone: 'info',
       target: { kind: 'dock', filter: 'all' },
     };
-    deliver(ev, prefs);
+    deliver([ev], prefs);
     if (prefs.sound) playChime();
     if (!push().hasPushManager()) { ctrl?.ok({ doneText: 'Sent' }); return; }
     const sub = pushSub || await hydratePushSub();
@@ -637,6 +667,7 @@
     start,
     onSnapshot,
     onTerminalSessions,
+    openAlerts,
     permissionState,
     requestPermission,
     playChime,

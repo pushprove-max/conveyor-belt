@@ -156,6 +156,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # The blocked line carries when the owner gave the card back (retriedAt): the wait ends there, not at the next pick. The blocked line of card SAIDCARD carries the owner's answers in SAIDFILE as ownerSaid (ownerdecided(), commands/retry.sh; saidbody(), lib/lane.sh). A card whose kept patch branchback() made from its branch (BACKKEPT) is marked branchPatch (branchmark(), lib/lane.sh). A field it adds goes in RETRYTAGS (lib/lane.sh) too.
   MOVETAG='(if $bk != "" and .step == "blocked" then (if (.kept // "") == "" then .kept = $bk else . end) | .branchPatch = true else . end) | if .step == "blocked" and .retriedAt == null then . + {retriedAt: $at} + (if $why == "" then {} else {retriedWhy: $why} end) + (if $by == "" then {} else {retriedBy: $by} end) + (if .card == $sc and ($sd[0] // []) != [] then {ownerSaid: $sd[0]} else {} end) else . end' \
     moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYREC:-${RETRYBY:-}}" --arg bk "$BACKKEPT" --arg sc "${SAIDCARD:-}" --slurpfile sd "${SAIDFILE:-/dev/null}" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
+  # The Foreman's question on a card given back ends now, not at the loop's next pass (lib/foremanfirst.sh); that pass ends one left open here.
+  for c in $(jq -r 'select(.step == "blocked") | .card' <<<"$l" | sort -u); do foremanclosed "$c" 'Closed: the card was given back' || :; done
   echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"; [ "$k" = '.issue == $n' ] || partback "$n" # the parts blocked waiting on this card wait on it again (lib/partwait.sh)
   [ -z "${2:-}" ] || { [ ! -d "$d" ] || freshattempt "$([ "$k" = '.issue == $n' ] && echo "$n" || attemptkey "$(jq -rs 'map(.issue | numbers) | first // 0' <<<"$l")" "$n")" "$d" "$ends" || :; echo "conveyor: its next card $([ -n "$BACKKEPT" ] && echo "starts from its branch's tip" || echo 'builds from nothing'); $([ -d "$d" ] && echo "its kept work is in $d" || echo "it had no kept work")"; return 0; } # freshattempt(): the line of the attempts record of the issue, or of the key its card's lines give (attemptkey(), lib/attempts.sh)
   [ -z "${OWNERLAND:-}" ] || { echo "conveyor: $what is queued to land its kept patch and release open findings as follow-ups"; return 0; }
@@ -166,6 +168,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     return 0
   fi
   [ -n "$ends" ] && [ -s "$ends" ] || return 0
+  [ "$(jq -r .by <<<"$p")" != owner-land ] || { echo "conveyor: its next card lands the kept patch $ends, as the owner ordered"; return 0; }
   # A patch stopped for the owner's yes: what card() does with it, by the issue as its next card reads it (keptway()), and by the
   # check card() makes after it: with the rule "visible changes need the owner's yes" off, nothing waits for the yes,
   # but for a lint policy change (the body kept its policy hash: lintyes()) with the rule Lint check on; on, a yes with
@@ -210,17 +213,16 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
 # closed line whose reason is OWNSHUT: its issue is still open, so the loop never gives it back; `retry` does.
 # It is known by the list, not by its blocked line: the loop can block the card first, with its own reason, once
 # shutopen() kills it, and block() can add to a reason (a comment GitHub refused). A blocked line whose reason starts
-# with OWNSHUT (a shut that ended the card but did not close it) counts as the owner's too. Such a card is shut by its
-# card id whatever its issue.
+# with OWNSHUT (lib/paths.sh; a shut that ended the card but did not close it) counts as the owner's too. Such a card is
+# shut by its card id whatever its issue.
 SHUT='the issue was closed by hand while the card was blocked'
-OWNSHUT='shut by the owner'
 shut() { # <closed issue numbers, a json array, or a card id: of a card of an issue, or of a main-red fix card, a Tests page card or a land-branch card of issue 0> [own] [engine]
   local closed=$1 own=${2:-[]} c n b o l who='by the owner' ownr=$OWNSHUT t='.[0].issue | IN($closed[])' found=''; [ "${3:-}" != engine ] || { who='by the engine'; ownr=$ENGSHUT; }
   check || return 1
   [[ $1 == '['* ]] || { closed=$(jq -cn --arg c "$1" '$c'); t='.[0].card == $closed and (.[0].issue != 0 or any(.[]; .step == "picked" and (.mainRed or .testFile or .noIssue or .branch)))'; }
   while read -r c n b o; do
     l=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$([ "$o" = own ] && echo "$ownr" || echo "$SHUT")" '{reason: $r}')") && append "$l" || return 1
-    found=1
+    found=1; foremanclosed "$c" 'Closed: the card was shut' || :
     # A self-heals batch card or docs sweep card shut before it lands gives its entries back to their list (healsfree(), lib/followups.sh).
     healsfree "$c" "$n" || echo "conveyor: card $c was shut, but the list entries it holds could not be given back to their list" >&2
     # The GitHub check that a card whose process was gone left to its retry (cc_block_cleanup(), lib/cardchecks.sh) ends. Beside the lock: GitHub can be slow.
@@ -748,7 +750,8 @@ except PrivacyError as e: sys.stdout.write(str(e)); sys.exit(1)' "$accept_file" 
 }
 # Compatibility wrapper delegating every GitHub write through the unified tracker_write() privacy gate (lib/tracker.sh).
 gh_write() { PRIVACY_ACCEPT_FILE=${PRIVACY_ACCEPT_FILE:-} tracker_write gh "$@"; }
-# <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
+# <file | -> [<terms file>]: each "<line> <name>" the check finds in the file, or in standard input (privwords(),
+# prtext()); fails if not made.
 privhit() {
   local hits; hits=$("$HERE/privacy/check.sh" ${2:+--terms "$2"} "$1"); [ $? -le 1 ] || return 1
   jq -rn --arg h "$hits" --arg t "$1:" '$h | split("\n")[] | select(startswith($t)) | ltrimstr($t)
@@ -762,7 +765,7 @@ privhit() {
 # between them as the text has them. A second argument (any text) lets it run without a terms file it cannot read: the
 # built-in patterns only (privown()).
 privwords() {
-  local a t terms w l rc
+  local a terms w l rc
   local row=$PRIVROW
   ghnamed a "$1"
   # A terms file the host file names that cannot be read: its terms are unknown, so the check cannot be made (as
@@ -771,32 +774,32 @@ privwords() {
   # socket), and the check would fail again.
   terms=''; [ -n "${2:-}" ] || terms=$(termsfile)
   [ -n "$terms" ] || [ -n "${2:-}" ] || ! termsnamed || { echo "conveyor: privacy: the host file's terms file cannot be read" >&2; return 1; }
-  t=$(mktemp) || return 1
   # One line per word: the word, then each decoding of it (line breaks made spaces). jq reads the text from a file (bug: a big diff passed one argument over Linux's 128 KiB limit).
-  jq -rn --rawfile a <(printf '%s' "$a") "$row"' $a | [scan("\\S+")] | unique[] | row' > "$t" && l=$(privhit "$t" "$terms") \
+  # The check reads a pipe: a file in TMPDIR would keep the text it refuses when the command is killed.
+  l=$(jq -rn --rawfile a <(printf '%s' "$a") "$row"' $a | [scan("\\S+")] | unique[] | row' | privhit - "$terms") \
     && w=$(jq -rn --rawfile a <(printf '%s' "$a") --arg l "$l" '[$a | scan("\\S+")] | unique as $w
       | [$l | split("\n")[] | select(. != "") | capture("^(?<l>[0-9]+) (?<n>.*)") | {w: $w[(.l | tonumber) - 1], n}]
-      | unique_by(.w)[] | "\(.n)\t\(.w)"') || { rm -f "$t"; return 1; }
+      | unique_by(.w)[] | "\(.n)\t\(.w)"') || return 1
   # Each line of the text with the words found made "_": a line that still hits holds a hit of several words.
   local wins='($w | split("\n") | map(select(. != "") | split("\t") | {key: .[1], value: 1}) | from_entries) as $s
     | [$a | split("\n") | to_entries[] | .key as $k | .value | [scan("\\s+|\\S+")] | . as $tok
       | [range(length) | select($tok[.] | test("^\\S"))] as $p | {k: $k, tok: $tok, p: $p,
         masked: ([$tok[] | if $s[.] then "_" else . end] | join(""))}]'
-  jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$row$wins"'[] | .masked | row' > "$t" && l=$(privhit "$t" "$terms") || { rm -f "$t"; return 1; }
+  l=$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$row$wins"'[] | .masked | row' | privhit - "$terms") || return 1
   if [ -n "$l" ]; then
     # Every run of two or more words of those lines that holds no word found, each checked as a piece.
     local runs="$wins"' | ($l | split("\n") | map(select(. != "") | split(" ")[0] | tonumber - 1)) as $hl
       | [.[] | select(IN(.k; $hl[])) | . as $x | range($x.p | length) as $i | range($i + 1; $x.p | length) as $j
         | select(all($x.p[$i:$j + 1][]; $s[$x.tok[.]] | not))
         | {k: $x.k, i: $i, j: $j, r: ($x.tok[$x.p[$i]:$x.p[$j] + 1] | join(""))}]'
-    jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" "$row$runs"'[] | .r | row' > "$t" && rc=$(privhit "$t" "$terms") \
+    rc=$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" "$row$runs"'[] | .r | row' | privhit - "$terms") \
       && w+=$'\n'$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" --arg rc "$rc" "$runs"' as $r
         | [$rc | split("\n")[] | select(. != "") | capture("^(?<l>[0-9]+) (?<n>.*)") | $r[(.l | tonumber) - 1] + {n}]
         | unique_by(.k, .i, .j) | . as $h
         | .[] | . as $x | select(any($h[]; .k == $x.k and .i >= $x.i and .j <= $x.j and (.i != $x.i or .j != $x.j)) | not)
-        | "\(.n)\t\(.r)"') || { rm -f "$t"; return 1; }
+        | "\(.n)\t\(.r)"') || return 1
   fi
-  rm -f "$t"; printf '%s\n' "$w" | grep -v '^$'; return 0
+  printf '%s\n' "$w" | grep -v '^$'; return 0
 }
 # <text>: the text as gh_write posts it, with each word the privacy check flags (privwords()) written as a neutral
 # mark of what it is (<home path>, <email>, <private term>), and a whole private key as one <token>. Fails when the
@@ -952,4 +955,4 @@ asked() {
   fi
   issuesave "$began"
 }
-. "${BASH_SOURCE[0]%/*}/issuesave.sh" && . "${BASH_SOURCE[0]%/*}/retrynotes.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/issuesave.sh" && . "${BASH_SOURCE[0]%/*}/retrynotes.sh" && . "${BASH_SOURCE[0]%/*}/foremanfirst.sh" || return 1

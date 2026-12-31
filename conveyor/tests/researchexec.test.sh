@@ -352,7 +352,7 @@ t_researchclaudeabsent() {
   [[ $out == *'research lane (claude) cannot launch: Claude Code is not installed'* ]] \
     && [ ! -e "$w/.claude/settings.local.json" ] \
     || fail "exec without claude wrote settings or wrong error: $out"
-  # 3. Standalone Claude research lane works with claude present and no plugin installed/active.
+  # 3. With claude present, create needs no plugin. A session does (#4777): with none on, exec started a plain one.
   researchtimeout
   researchexec_stubs
   git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
@@ -361,10 +361,15 @@ t_researchclaudeabsent() {
   echo '{"version":2,"plugins":{}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
   ( unset CLAUDE_PLUGIN_ROOT; loop lane research create ) > "$STUB/rc-create.out" 2>&1 \
     || fail "standalone claude create failed: $(cat "$STUB/rc-create.out")"
+  echo '[]' > "$STUB/claude-plugins"
+  out=$(cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude 2>&1) && fail "exec started with no plugin: $out"
+  [[ $out == *"the Conveyor plugin is not on in $w"*'/plugin install conveyor-belt@conveyor-belt'* && ! -e $STUB/exec-claude.json ]] \
+    || fail "exec with no plugin started a session or lost the reason: $out"
+  rm "$STUB/claude-plugins"
   (cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude) > "$STUB/rc-exec.out" 2>&1 \
-    || fail "standalone claude exec failed: $(cat "$STUB/rc-exec.out")"
+    || fail "claude exec with the plugin on failed: $(cat "$STUB/rc-exec.out")"
   jq -e '.args == ["--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
-    || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
+    || fail "claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
 }
 
 # Bug caught (#3860): lane research create left an existing Research lane worktree on a branch instead of detaching

@@ -129,7 +129,8 @@ redpushdrop() {
 }
 # Whether main already dealt with <file>, which failed on <commit>: a commit of main after it changed the file, or a fix
 # card for the file landed after it (an entry of rec names the card; was: the cards an entry had before; fixed: the
-# cards that landed a case of it). Prints which. Exit 3 when none did but such a card is on the belt, 1 when none is.
+# cards that landed a case of it). A case that a suite runner reported under its own name is of each file that defines it
+# (files). Prints which. Exit 3 when none did but such a card is on the belt, 1 when none is.
 # A card that waits for main (mainwait()) on a case of <commit>'s entry holds nothing back: that entry's own card ends
 # its wait. A commit main does not hold says nothing of main now, so it fails.
 redcovered() { # <commit> <file> <main's commit>
@@ -148,9 +149,10 @@ redcovered() { # <commit> <file> <main's commit>
       ! git merge-base --is-ancestor "$at" "$3" || git merge-base --is-ancestor "$at" "$1" \
         || { echo "its fix card $c landed since as ${at:0:12}"; return 0; }
     done
-  done < <(jq -r --arg f "$2" '.[] | (select(any(.cases[]?; .file == $f) or .push.check? == $f)
+  done < <(jq -r --arg f "$2" 'def offile: .file == $f or any(.files[]?; . == $f);
+    .[] | (select(any(.cases[]?; offile) or .push.check? == $f)
       | (.card // "" | select(. != "") | [., true]), (.was[]? | [., false])),
-    (.fixed[]? | select(.file == $f) | [.card, false]) | @tsv' <<<"$rec")
+    (.fixed[]? | select(offile) | [.card, false]) | @tsv' <<<"$rec")
   return "$on"
 }
 # redpushdrop() on the record itself, for a reader that picks nothing: the loop's look for a fix card to start (redfix(),
@@ -315,7 +317,8 @@ redissue() { # <card, or main's commit>
          + (if .post then "Checks after landing failed on main at \(.sha). Fix the failure.\n\nLandings since the last good run:\n\(.post.landings)\nCheck output:\n```\n\(.post.output)\n```\n\n" else "" end)
          + (if .cases == [] then "" else "These test cases fail on main at \(.sha[0:12]). A card'"'"'s test step failed each on its run and its run again, and it failed again when run on main, without the card'"'"'s change. A card that fails only cases that fail on main waits (no fix session, no block) until main changes, then tests again.\n\n"
          + ([.cases[] | "- `\(.case)`, found by card \(.by). The last commit that changed \(if .files == [] then "its file" else .files | join(", ") end): \(if .last == "" then "none found" else .last end)."
-           + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0])." + if $sp then "" else " This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end end] | join("\n"))
+           + (if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0])." end)
+           + if $sp or (.links // {}) == {} then "" else " This card links \(.files[0]) to the files that \(if .landing == null then "a landing which broke it" else "that landing" end) changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end] | join("\n"))
          + "\n\nThe engine proves the fix by each case'"'"'s name: keep the name of each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the run with your change blocks this card."
          + "\n\nMake the cases pass on main." end)
          + "\n\nDone when: \([if .post then "the checks after landing pass on main" else empty end, if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."

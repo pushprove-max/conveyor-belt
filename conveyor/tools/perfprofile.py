@@ -10,6 +10,7 @@ prepare() and measure() rank the candidates of `perf-audit --profile <name>`: th
 queued, the second when the scan of the code has ended. `total` is the whole measured cost, that of dropped frames included, so an entry's share of it is honest.
 An error never quotes the profile, because its text can be private.
 """
+import ast
 import json
 import marshal
 import os
@@ -17,7 +18,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
@@ -29,8 +29,8 @@ if HERE not in sys.path:
 import auditcommon
 import commitaudit as ca
 from concurrencyaudit_scan import _nonpy_scopes, _py_scopes
+from perfaudit_rules import PY_FUNCS
 from pylib.privacy import PrivacyError, scan_file
-from pylib.snapshot.facts import writeatomic
 from ssotaudit_scan import prepare_files
 
 OUTSIDE_RX = os.path.join(os.path.dirname(HERE), 'lib', 'outside-source.rx')
@@ -40,6 +40,7 @@ MAX_NESTING = 32  # brackets of a JSON file
 MAX_STACK = 4096  # frames of one collapsed stack
 MAX_MEASURE = 2 ** 53  # the largest whole number that every JSON reader keeps exact
 MIB = 1024 * 1024
+NO_SCOPES = (), ()  # of a file that _file_scopes() did not read
 # Of each metric: the least cost that can make a finding `Measured hot` (None: no cost can), the size of the unit it is
 # shown in, its name.
 COSTS = {
@@ -240,6 +241,10 @@ def _read_pstats(raw):
         path, line, symbol = key
         seconds = _measure(value[2], f'the own time of function {n}')
         line = _measure(_whole(line, f'the line of function {n}'), f'the line of function {n}')
+        # The line is where the function starts, not where its cost is. Of a module it is always line 1, which can hold a
+        # function: as a line of cost, it would give the module's cost to that function.
+        if symbol == '<module>':
+            line = None
         calls = _measure(_whole(value[1], f'the calls of function {n}'), f'the calls of function {n}')
         frames.append((_text(path, f'the file of function {n}'), _text(symbol, f'the name of function {n}'),
                        line or None, _measure(seconds * 1_000_000, f'the own time of function {n}'), calls))
@@ -263,19 +268,33 @@ def _tracked_path(raw, root, files):
     return files.get(str(PurePosixPath(root, raw)))
 
 
+def _own_start(node):
+    """The first line of a Python function's own cost. The code around the function runs the lines before it: the
+    decorators, the arguments and the `def`. A line that also holds the start of the body is the function's own, because
+    nothing tells which of the two a cost there is of."""
+    header_end = max(node.lineno, *(getattr(sub, 'end_lineno', 0) for part in ast.iter_child_nodes(node)
+                                    if not isinstance(part, ast.stmt) for sub in ast.walk(part)))
+    return min(header_end + 1, node.body[0].lineno)
+
+
 def _file_scopes(root, oids):
-    """{path: [(symbol, first line, last line)]} of the files at the commit, named as the performance audit names them."""
+    """{path: ([(symbol, first line, last line)], [(first line, first line of its own cost, last line)])} of the files at
+    the commit: the functions that the performance audit names, by its names, and every function, also one under an `if`
+    or a `try`."""
     blobs = auditcommon.batch_read_blobs(root, list(dict.fromkeys(oids.values())))
     scopes = {}
     for pf in prepare_files(auditcommon._decode_blobs(list(oids.items()), blobs, Counter()))[0]:
         if pf.py_tree is not None:
             # Python gives a decorated function the line of its first decorator.
-            found = [(owner, min([first, *(d.lineno for d in node.decorator_list)]), last)
-                     for owner, first, last, _, node in _py_scopes(pf.sf, pf.py_tree)]
+            spans = {node: (min([node.lineno, *(d.lineno for d in node.decorator_list)]), node.end_lineno)
+                     for node in ast.walk(pf.py_tree) if isinstance(node, PY_FUNCS)}
+            named = [(owner, *spans[node]) for owner, _, _, _, node in _py_scopes(pf.sf, pf.py_tree)]
+            every = [(first, _own_start(node), last) for node, (first, last) in spans.items()]
         else:
-            found = [scope[:3] for scope in
+            named = [scope[:3] for scope in
                      _nonpy_scopes(pf.sf, pf.cleaned_text.split('\n'), pf.masked_text.split('\n'))]
-        scopes[pf.sf.path] = found
+            every = [(first, first, last) for _, first, last in named]
+        scopes[pf.sf.path] = named, every
     return scopes
 
 
@@ -297,10 +316,7 @@ def _check_private(entries):
     try:
         with open(OUTSIDE_RX, encoding='utf-8') as f:  # pitfallnamed() (lib/pitfalls.sh) reads it too
             outside = re.compile(f.read().rstrip('\n'))
-        with tempfile.NamedTemporaryFile() as f:
-            f.write('\n'.join([*texts, '']).encode('utf-8', 'surrogateescape'))
-            f.flush()
-            hits = scan_file(f.name, 'profile', [])
+        hits = scan_file('\n'.join([*texts, '']).encode('utf-8', 'surrogateescape'), 'profile', [])
     except (OSError, PrivacyError):
         raise ProfileError('the privacy check of the profile could not be made') from None
     if hits:
@@ -327,7 +343,7 @@ def _build(found, root, commit, written):
     scopes = _file_scopes(root, {path: oid for path, (oid, size) in blobs.items() if size <= auditcommon.MAX_BLOB_BYTES})
     merged = {}
     for path, name, line, cost, calls in frames:
-        symbol = _symbol(name, line, scopes.get(path, ()))
+        symbol = _symbol(name, line, scopes.get(path, NO_SCOPES)[0])
         if symbol is None and found.get('needsSymbol'):
             continue
         entry = merged.setdefault((path, symbol or '', line or 0), {
@@ -418,10 +434,12 @@ def _shown(value):
     return f'{cut:.1f}'.removesuffix('.0') if cut else 'under 0.1'
 
 
-def _cost(cand, entries, scopes):
-    """(own cost, where) of the function of a candidate, or of its lines alone when no entry names the function."""
+def _cost(cand, entries, named_scopes, every):
+    """(own cost, where) of the function of a candidate, or of its lines alone when no entry names the function.
+
+    `named_scopes` and `every` are the two lists of the file in _file_scopes()."""
     symbol, line = cand['symbol'], cand['line']
-    spans = {(first, last) for owner, first, last in scopes if owner == symbol}
+    spans = {(first, last) for owner, first, last in named_scopes if owner == symbol}
     around = [(0, float('inf'))] if symbol == '<module>' else [span for span in spans if span[0] <= line <= span[1]]
 
     def in_function(entry):
@@ -431,7 +449,7 @@ def _cost(cand, entries, scopes):
         if at is None:  # Two functions of a file can have one name: then only a line says which one it is.
             return len(spans) <= 1
         # A line in a function that starts further inside is the cost of that one, whatever name the entry gives.
-        return first <= at <= last and not any(first < start <= at <= end for _, start, end in scopes)
+        return first <= at <= last and not any(first < start and own <= at <= end for start, own, end in every)
 
     named = sum(e['self'] for e in entries if e.get('symbol') == symbol and in_function(e))
     # A frame with no known function, such as a comprehension, counts when it is on the lines of the site.
@@ -470,7 +488,7 @@ def measure(candidates, profile, root, sha, now):
         if expired or then.get(path) != pinned[path]:
             cand['measured'] = {'state': 'stale', 'text': OUT_OF_DATE, 'freshUntil': profile['freshUntil']}
             continue
-        cost, where = _cost(cand, entries[path], scopes.get(path, ()))
+        cost, where = _cost(cand, entries[path], *scopes.get(path, NO_SCOPES))
         if not cost:
             continue
         percent = cost * 100 / profile['total']
@@ -483,8 +501,10 @@ def measure(candidates, profile, root, sha, now):
         cand['measured'] = {'state': state, 'text': text, 'freshUntil': profile['freshUntil']}
 
 
-def _prepare_main(name, folder, root, sha, now, out):
-    """Write the prepared profile to `out`, and print why it is not used (exit 1) or can rank nothing first."""
+def _prepare_main(name, folder, root, sha, now):
+    """Print why the profile is not used (exit 1), or two lines: why it can rank nothing first, or '', and its JSON.
+
+    It writes no file: psprivate(), which the caller runs, has not approved the paths and names yet."""
     try:
         profile, why = prepare(name, folder, root, sha, now)
     except ProfileError as exc:
@@ -493,19 +513,17 @@ def _prepare_main(name, folder, root, sha, now, out):
     except ValueError:  # Its text can hold a private path of the host.
         print('it could not be matched with the code of the project')
         return 1
-    if not writeatomic(out, json.dumps(profile)):
-        print('its copy for the audit could not be written')
-        return 1
     print(why)
+    print(json.dumps(profile))
     return 0
 
 
 def main(argv):
-    if len(argv) == 8 and argv[1] == 'prepare':
+    if len(argv) == 7 and argv[1] == 'prepare':
         return _prepare_main(*argv[2:])
     if len(argv) != 5 or argv[1] != 'export':
         print('usage: perfprofile.py export <pstats file> <checkout> <commit>\n'
-              '       perfprofile.py prepare <name> <profiles folder> <checkout> <commit> <time> <out>', file=sys.stderr)
+              '       perfprofile.py prepare <name> <profiles folder> <checkout> <commit> <time>', file=sys.stderr)
         return 2
     try:
         profile = export(*argv[2:])

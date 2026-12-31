@@ -30,6 +30,9 @@ SEND_GAP = 1.0
 # one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
 PART_TABS = {'overview': ('board', 'rules'), 'board': ('board',), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
+# A part that GET /part gives whole, for every project and with no repo: a page with no live feed asks for it
+# (/terminal, its Needs you count; the machine part names the host's projects).
+HOST_TABS = {'needs': ('needs', 'machine')}
 # The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
 # the Rules part's cores (the machine's reserved cores and test slots). Each project's data carries them.
 HOST_FIELDS = ('repos', 'cores')
@@ -132,7 +135,10 @@ def part_of(panels, repo, tab):
     """GET /part's panels for one project's tab (PART_TABS), each part in the snapshot event's shape: a project's part
     as the shown project's is (its repos, no others); heals, the declined part's Self-heals list of every project (the
     Self-heals tab lists each project's entries). A part that could not be read is given as it is. None when the
-    project is not one of the host's (the repos the parts of PROJECT_PARTS name), or a part does not hold it."""
+    project is not one of the host's (the repos the parts of PROJECT_PARTS name), or a part does not hold it. The
+    parts of a HOST_TABS tab are given whole."""
+    if tab in HOST_TABS:
+        return {k: panels.get(k) or {'error': f'data.js has no {k} part', 'data': None} for k in HOST_TABS[tab]}
     lists = [part_data(panels.get(k)) for k in PROJECT_PARTS]
     if not any(isinstance(d, dict) and isinstance(d.get('repos'), list) and repo in d['repos'] for d in lists):
         return None

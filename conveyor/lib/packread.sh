@@ -178,6 +178,13 @@ packget() { # <field> <variable> [<field> <variable>]...: sets each variable to 
       --args "${f_[@]}" <<<"$PACK_T"$'\n'"$SCHEMA_T") && [ "${#x_[@]}" = "${#f_[@]}" ]; } || return 1
   for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
 }
+# The pack's lock, held until the file descriptor put in <variable> is closed. Each command that saves the pack
+# (packset(), lib/testfiles.sh) or the owner's profile items sent to this host (`auto rulings`, commands/auto.sh) holds
+# it for its write, and a review-retry (retryagain(), commands/retry.sh) from its read of them until its card has moved.
+packlock() { # <variable>
+  local l_
+  { exec {l_}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$l_" && printf -v "$1" %s "$l_"
+}
 
 TESTNOTYET='no test ran because the project has no tests yet'
 testconfigured() { # <command asking to run tests>

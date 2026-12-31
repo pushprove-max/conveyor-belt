@@ -195,13 +195,14 @@ export type Suite = { repo: string; kind: string; version: string; step: string;
 // older engine. The Actions tab's Release notes <version> line reads both (hooks/actions.ts).
 export type Drafts = { repo: string; tag: string; versions: string[] }
 // A project's push (the snapshot's health): running, the push in progress (pushing: stale when its process is gone and
-// it did not end; stage, a key of PUSH_STAGE; line, the newest line of its log), last, the last push that ended
+// it did not end; stage, a key of PUSH_STAGE; line, the newest line of its log; search, the run in progress of the search
+// for the landing that broke a file, else null), last, the last push that ended
 // (pushLast: by loop, now for Push now, full for Push landed; started false when it never reached a commit, why then;
 // ahead, the commits of main at its end the remote still lacks), and unpushed, how many landed commits wait for a push.
 export type Push = {
   repo: string; unpushed: number; batch: boolean; unknown?: string
-  running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean } | null
-  last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string } | null
+  running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean; search: PushSearch | null } | null
+  last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string; stopped: { by: string; why: string } | null } | null
 }
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
@@ -478,14 +479,22 @@ const ratesOf = (m: any): Rates | null => {
   const p = m.projection && typeof m.projection === 'object' ? m.projection : {}
   return { repo: '', h24, d7, queueEmptyHours: num(p.queueEmptyHours), dayUsdAtMidnight: num(p.dayUsdAtMidnight) }
 }
+// A push's search from its record (pushupdate() in conveyor/lib/pushrun.sh): the files it looks at, the number of the
+// run in progress, the most runs there can be, the run's commit, file and start; null between two runs.
+type PushSearch = { files: number; run: number; of: number; commit: string; file: string; at: number | null }
+const pushSearchOf = (r: any): PushSearch | null => {
+  const f = r.files, run = num(f?.run), of = num(f?.of)
+  return r.stage === 'search' && Array.isArray(f?.chosen) && run !== null && of !== null && one(f.commit)
+    ? { files: f.chosen.length, run, of, commit: one(f.commit), file: one(f.now), at: time(f.started) } : null
+}
 const pushOf =(repo: string, j: any): Push => {
   const h = j.health
   const r = h?.pushing, l = h?.pushLast
   return {
     repo, batch: j.control?.rules?.pushbatch === true, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
     unknown: one(r?.unknown),
-    running: r && !r.unknown && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true } : null,
-    last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log) } : null,
+    running: r && !r.unknown && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true, search: pushSearchOf(r) } : null,
+    last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log), stopped: l.stopped ? { by: one(l.stopped.by), why: one(l.stopped.why) } : null } : null,
   }
 }
 // The open landing pull request of Land as pr, the snapshot's health.landingPr ({number, url, merge, cards, carried},
@@ -1843,7 +1852,8 @@ const heldLines = (snap: Snap, w: number, lead: string): Line[] =>
 
 // Each project's push, so a slow push is told from a stuck one. In progress: what runs (its stage, PUSH_STAGE, as
 // pushing() in conveyor/lib/push.sh writes it; none is the hook's), since when, on which commit, its process and the time it
-// has taken, then the newest line of its output; stale, with its log, when its process is gone and it did not end.
+// has taken, then the run of the search for the landing that broke a file (its number and commit, a bar of the runs done,
+// its file and time), then the newest line of its output; stale, with its log, when its process is gone and it did not end.
 // Else the last push that ended, for an hour, or while landed commits still wait for a push and it did not work:
 // pushed, or failed with the failed check and its log, or started no push; and main still ahead of the remote after
 // it. Each part wraps to a line of its own rather than be cut: a part wider than the line goes on more lines, at its
@@ -1863,10 +1873,16 @@ const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (sna
   if (r) {
     const on = r.sha ? ` on ${r.sha.slice(0, 12)}` : '', pid = r.pid === null ? '' : `pid ${r.pid}`
     if (r.stale) return wrap([`✗ ${of}push${on} is stale: its process${pid ? ` (${pid})` : ''} is gone and the push did not end`, ...log(r.log)], C.bad)
-    const sec = r.since !== null ? (s.now - r.since) / 1000 : r.sec
+    const sec = r.since !== null ? (s.now - r.since) / 1000 : r.sec, q = r.search
     return [
       ...wrap([`${of}push${on}: ${(Object.prototype.hasOwnProperty.call(PUSH_STAGE, r.stage) ? PUSH_STAGE[r.stage] : '') || PUSH_STAGE.hook}${r.since !== null ? ` since ${clockOf(r.since)}` : ''}`,
         ...(pid ? [pid] : []), ...(sec !== null ? [fmtStep(sec)] : [])], C.work),
+      // The search's run, as the Board shows it (pushProgress, .claude/dashboard/parts/units-data.js): the time above is the whole search's.
+      ...(q ? [
+        ...wrapParts(`Looking for the landing that broke ${q.files} ${q.files === 1 ? 'file' : 'files'}: run ${q.run} of at most ${q.of}, at ${q.commit.slice(0, 9)}`.split(' '), w, `${lead}  `, ' '),
+        [{ t: `${lead}  ` }, ...gauge((100 * (q.run - 1)) / q.of)],
+        ...wrapParts(['Now:', ...pieces(q.file, room - 2), ...(q.at !== null ? [`· ${fmtStep((s.now - q.at) / 1000)}`] : [])], w, `${lead}  `, ' '),
+      ] : []),
       ...(r.line ? [fitWidth([{ t: `${lead}  ${r.line}`, d: true }], w)] : []),
     ]
   }
@@ -1875,6 +1891,7 @@ const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (sna
   const ahead = l.ahead ? [`main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote`] : []
   if (!l.started) return wrap([`✗ ${of}${who} started no push${l.why ? `: ${l.why}` : ''}`, ...ahead], C.bad)
   const at = l.sha ? ` ${l.sha.slice(0, 12)}` : ''
+  if (l.stopped) return wrap([`${of}${who} of${at} stopped by ${l.stopped.by}: ${l.stopped.why}`, ...log(l.log), ...ahead], C.you)
   if (!l.ok) return wrap([`✗ ${of}${who} of${at} failed${l.check ? `: ${l.check} failed` : ''}`, ...log(l.log), ...ahead], C.bad)
   return wrap([`✓ ${of}${who} of${at} passed ${since(l.at, s.now)} ago`, ...ahead], ahead.length && !p.batch ? C.you : C.ok)
 })

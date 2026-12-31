@@ -1860,7 +1860,8 @@ Each failure gets a verdict:
   on the landing too when main has moved past it, each under the card's test time limit (`tunables.testTimeout`). It
   names the landing only if the case passes before it and fails on it. If the case fails before the landing too (a
   flaky case or an older bug), or a run gives no result, the entry still goes to a fix card, but it names no landing
-  and keeps no links. For a named landing, the case's entry keeps a link from each file that landing changed to the
+  and keeps no links. If a push finds a landing but a later commit in that push changed a file, the entry names no
+  landing and keeps only the links. For a named landing, the case's entry keeps a link from each file that landing changed to the
   case's test file. If the test file's last pass read some of those files, or the test map links some of them to it,
   only those get a link. If none of them do, and the landing changed files in the test file's top folder, only those
   get a link. A document (`.md`) gets a link only if that last pass read it. An engine case file
@@ -2121,14 +2122,17 @@ runs the test files changed by the landings since the last push and those that f
 For cards without an issue that left their tests to the push, it also runs the test files linked to their changes.
 Each file runs in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
-`conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
+`conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. While
+Conveyor looks for the landing that broke a file, it also shows `run`, `of` (the most runs the search can need) and
+`commit`. It
 skips a file when the pack sets `test.cache` to `"manifest"` and sets `test.fileCommand`, and a pass from a card,
 the full suite or a push still matches the command and inputs. A file with `noCache` always runs.
 With Push after a combined test run on and `pushbatchtests` set to `all`, every file runs.
 After all files finish, Conveyor runs each failed file once more, alone, on the same commit. A file that passes
-then counts as passed and appears as flaky on the pushed line. Only a file that fails twice runs on the earlier
-landings in turn, goes to the main-fix card of main's commit naming the landing that
-broke it, and holds the push (`lib/push.sh` `pushtests`, [Push](../docs/cards.md#push)), unless the push check is off
+then counts as passed and appears as flaky on the pushed line. Only a file that fails twice holds the push.
+If main's record of failed tests has its cases and an open fix card, the failure stays with that card. Otherwise a short
+search looks for the landing that broke the file, and the push line names it. The main-fix card of main's commit
+names it too when no commit follows that landing (`lib/push.sh` `pushtests`, [Push](../docs/cards.md#push)), unless the push check is off
 (`push.check`, `conveyor.sh control push-check`). A run that reports more test files than it was given is stopped,
 and the card is blocked with a reason that names the file that ran the rest.
 The test map (`lib/testmap.sh`, [The test map](../docs/configuration.md#the-test-map)) is read before the names: the

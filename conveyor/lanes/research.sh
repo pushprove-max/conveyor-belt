@@ -267,7 +267,8 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] 
     grep -qxF "$settings" "$USES" 2>/dev/null || echo "$settings" >> "$USES" || return 1
   fi
   modes "$w" a-w || return 1
-  research_check
+  research_check || return 1
+  [ "$mode" != exec ] || (. "$HERE/check.sh" && laneplugin "$cli" "$w" "$main")
 }
 
 require_claude() {

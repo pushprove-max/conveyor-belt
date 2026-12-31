@@ -69,7 +69,7 @@ def term_reuse_panes(panes, observations=None):
     return _core.term_reuse_panes(panes, observations)
 
 
-def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True):
+def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True, on_clock=None):
     def on_cleanup(args, timed_out, returncode):
         if prefix and (timed_out or returncode == 255):
             # Match run_script without charging SSH liveness checks to the activity deadline.
@@ -87,6 +87,7 @@ def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=Tru
         stamp_fn=_auth.stamp,
         kill_pg_fn=_ws_attach._term_kill_attach_pg,
         on_cleanup=on_cleanup,
+        on_clock=on_clock,
         time_fn=time.time,
         monotonic_fn=time.monotonic,
     )
@@ -257,7 +258,8 @@ def term_status_read():
         import dashboard_server_term_history as _term_history
         _term_history.record_observed_sessions(all_rows)
         response = {'sessions': [{k: v for k, v in row.items()
-                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort', 'browserUrl')
+                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort', 'browserUrl',
+                                          'waitingSince')
                                  or (k.startswith('agent') and k != 'agentSessionId')}
                                  for row in ordered_sessions(all_rows)]}
         if error:

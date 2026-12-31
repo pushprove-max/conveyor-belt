@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>]
+# decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>]
 #           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>]
-#           | reopen <id> | list | rulings <term>...
+#           | reopen <id> | list | said <id> | rulings <term>...
 #           | digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]
 # digest: the owner's day's page; dashboard.sh writes it beside data.js.
 # answer records the answer in the ledger. --picker also writes the ruling log. No answer is delivered to any pane
@@ -42,7 +42,7 @@
 # Test seams: CONVEYOR_MAIN; XDG_CONFIG_HOME (where the host file is); CONVEYOR_RULING_LOG.
 set -uo pipefail
 DIGEST_USAGE='digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]'
-USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | rulings <term>... | $DIGEST_USAGE
+USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | said <id> | rulings <term>... | $DIGEST_USAGE
 answer records the answer in the ledger without sending it to a pane or session. --question checks the question text.
 --picker requires --asked-at and --question. It reads the picker event from stdin and also writes the ruling log."
 case ${1:-} in
@@ -142,6 +142,17 @@ answered() {
   append "$2"
 }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# PICKED: the end of an answer given in a session's picker, " (<ruling id>)" (.claude/hooks/ruling-log.sh). Twin of
+# FOREMANPICK (conveyor/lib/foremanfirst.sh).
+PICKED=' \([A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
+# said <row>: what became of a decision, for a refusal: the answer, who gave it (its mark, else a picker's ruling id) and when.
+said() {
+  local mk=${L%.jsonl}.answeredby.jsonl; [ -e "$mk" ] || mk=/dev/null
+  jq -r --arg picked "$PICKED" --slurpfile m "$mk" '. as $r | (last($m[] | select(.row == $r) | .by) // "") as $by
+    | if . == null then "it is not asked" elif .answeredAt == null then "it is open, asked at \(.askedAt)"
+      else "\"\(.answer)\", by \(if $by == "owner" then "the owner on the Board" elif $by == "engine" then "the engine"
+        elif $by != "" then $by elif .answer | test($picked) then "the owner in a session" else "auto mode or a session" end) at \(.answeredAt)" end' <<<"$1"
+}
 
 # Same question: equal once case, punctuation and spacing are dropped, or a
 # reworded one whose content words (stop words out, plural/-ing/-ed endings
@@ -219,7 +230,9 @@ bad() { echo "decision: $*" >&2; exit 2; }
 
 case "${1:-}" in
   add)
-    reask="" opts="" unit=""
+    # --prev: the row of this id the caller read (null: none). A row that changed since, an answer above all, is not
+    # asked over.
+    reask="" opts="" unit="" was=""
     [ $# -ge 5 ] || usage
     id=$2 q=$3 dflt=$4 src=$5; shift 5
     while [ $# -gt 0 ]; do
@@ -227,6 +240,7 @@ case "${1:-}" in
         --options) [ $# -ge 2 ] && [ -n "$2" ] || usage; opts=$2; shift 2 ;;
         --reask) [ $# -ge 2 ] || usage; reask=$2; shift 2
           [ -n "${reask//[[:space:]]/}" ] || die "--reask needs the new facts" ;;
+        --prev) [ $# -ge 2 ] && jq -e 'type == "object" or . == null' <<<"$2" >/dev/null 2>&1 || usage; was=$2; shift 2 ;;
         # The ledger reader's pattern (BAD_LINES): a unit that fails it would make every read fail.
         --unit) [ $# -ge 2 ] && [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || usage; unit=$2; shift 2 ;;
         *) usage ;;
@@ -262,6 +276,8 @@ case "${1:-}" in
     [ -e "$L" ] || { mkdir -p "${L%/*}" && : >> "$L"; } || die "could not create $L"
     lock -x
     cur=$(fold) || exit 1
+    [ -z "$was" ] || jq -e --arg id "$id" --argjson was "$was" '(first(.[] | select(.id == $id)) // null) == $was' <<<"$cur" >/dev/null \
+      || die "decision $id changed since it was read: $(said "$(jq -c --arg id "$id" 'first(.[] | select(.id == $id)) // null' <<<"$cur")")"
     [ -n "$reask" ] || gate "$cur" "$id" "$q"
     append "$(jq -cn --arg id "$id" --arg q "$q" --arg d "$dflt" --arg s "$src${reask:+; re-ask: $reask}" --arg at "$(now)" --argjson o "$opts" --arg u "$unit" \
       '{id: $id, askedAt: $at, question: $q, proposedDefault: $d, source: $s, answeredAt: null, answer: null}
@@ -296,7 +312,7 @@ case "${1:-}" in
         '.history = ((.history // []) + [{who: $who, at: $at, answer: .answer}]) | .answer = $a' <<<"$prev")"
       exit $?
     fi
-    jq -e '.answeredAt == null' <<<"$prev" >/dev/null || die "decision $2 is already answered (to fix a wrong answer: answer $2 <answer> --correct)"
+    jq -e '.answeredAt == null' <<<"$prev" >/dev/null || die "decision $2 is already answered: $(said "$prev") (to fix a wrong answer: answer $2 <answer> --correct)"
     [ -z "$asked" ] || jq -e --arg a "$asked" '.askedAt == $a' <<<"$prev" >/dev/null \
       || die "decision $2 was reopened after this answer read it"
     [ -z "$question" ] || jq -e --arg q "$question" '.question == $q' <<<"$prev" >/dev/null \
@@ -383,6 +399,12 @@ case "${1:-}" in
     [ $# -eq 1 ] || usage
     lock -s
     fold ;;
+  said)
+    # said <id>: the answer to the decision, who gave it and when, in the words answer refuses a second one with.
+    [ $# -eq 2 ] || usage
+    lock -s
+    cur=$(fold) || exit 1
+    said "$(jq -c --arg id "$2" 'first(.[] | select(.id == $id)) // null' <<<"$cur")" ;;
   rulings)
     [ $# -ge 2 ] || usage
     shift

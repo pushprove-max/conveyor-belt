@@ -75,6 +75,27 @@ test('new needs items emit deduplicated repo:kind:id:state events with matching 
   assert.deepEqual(rest[1].target, { kind: 'dock', filter: 'alerts' });
 });
 
+// Bug it catches (#4733): the Terminal tab's one line named the wrong newest alert, or called alerts of several kinds
+// by the kind of one.
+test('alertLine() says one alert, a group of one kind, and a group of several kinds', () => {
+  const cards = { blocked: [{ repo: 'alpha', card: 'c1', issue: 10, title: 'Late one', since: '2026-12-20T03:00:00Z' },
+    { repo: 'alpha', card: 'c2', issue: 11, title: 'Early one', since: '2026-12-20T01:00:00Z' }],
+  asks: [{ repo: 'alpha', card: 'c3', issue: 12, title: 'Pick layout', since: '2026-12-20T02:00:00Z' }], waiting: [], before: [], pipeline: [] };
+  const [late, early, ask] = R.diff(emptySnap(), emptySnap({ needs: { data: { cards, tests: [] } } }), ON, new Set());
+  assert.deepEqual(plain(R.alertLine([late])), { text: 'Blocked: #10 Late one', tone: 'bad' });
+  assert.deepEqual(plain(R.alertLine([late, early])), { text: '2 cards blocked · newest: #10', tone: 'bad' });
+  assert.deepEqual(plain(R.alertLine([early, ask])), { text: '2 alerts · newest: Needs answer: #12 Pick layout', tone: 'bad' });
+});
+
+// Bug it catches (#4733): after a wait whose time is not known, one that began before both was named the newest.
+test('alertLine() counts an alert with no known time as begun when it came', () => {
+  const wait = (ref, since) => ({ kind: 'terminal', tone: 'warn', ref, since, line: ref });
+  const newest = (...alerts) => R.alertLine(alerts).text.split('newest: ')[1];
+  const live = wait('live', '2026-12-31T12:00:11Z'), remote = wait('remote', '');
+  assert.equal(newest(live, remote, wait('before', '2026-12-31T12:00:10Z')), 'remote');
+  assert.equal(newest(live, remote, wait('after', '2026-12-31T12:00:12Z')), 'after');
+});
+
 // Bug it catches: suite completions not firing for passed/failed/flaky transitions or duplicating full-test events between release and belt.pushes.
 test('suite transitions emit once for passed, failed, and flaky and avoid release/belt duplicates', () => {
   const prev = emptySnap({

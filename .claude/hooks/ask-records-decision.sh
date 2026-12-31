@@ -6,7 +6,8 @@
 # Row: id = the header slug plus today's date (lib/decision-id.jq), proposed default = the valid option marked
 # "(Recommended)" without the marker, else "none"; options = the labels without the marker when there are 2 to 4 valid
 # ones (the card's buttons). --terminal adds a random suffix so a header can be reused today. It stops on a repeat
-# or a failed add and returns the new row on success. Claude shows every picker. A question that repeats one
+# or a failed add and returns the new row on success. Claude shows every picker. The Foreman's question on a blocked card
+# (card_asked(), conveyor/guards/lib/rulings.sh) gets no row: it is the card's own decision. A question that repeats one
 # still open, or answered in the last 24 hours (decision.sh exit 3), goes to the owner like any other. A repeat of an
 # open decision asks that same decision afresh (--reask under its own id, with the picker's question), so the owner's
 # answer closes it and no second open row is made; a repeat of an answered one gets its row under the picker's id with
@@ -52,6 +53,10 @@ while IFS= read -r row; do
     suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') || exit 1
     exec bash "$DECIDE" add "$id-$suffix" "$q" "$d" AskUserQuestion "${opts[@]}"
   fi
+  # The Foreman's question on a blocked card is a decision of the card's own ledger already, this project's or another's:
+  # it stays as it is, and ruling-log.sh sends the owner's answer there.
+  c=$(card_asked "$LOG" "$q") || { note "the Foreman's questions on blocked cards could not be read: \"$q\" gets no row"; continue; }
+  [ -z "$c" ] || continue
   # On exit 3, the line that is JSON is the earlier decision's snapshot; the rest is decision.sh's reason.
   res=$(bash "$DECIDE" add "$id" "$q" "$d" AskUserQuestion ${opts[@]+"${opts[@]}"} 2>&1) && continue
   rc=$? prev=$(grep '^{' <<<"$res" | tail -n 1) err=$(grep -v '^{' <<<"$res")
@@ -60,6 +65,8 @@ while IFS= read -r row; do
     # The open decision it repeats is this question's row: asked afresh under its own id, unit kept, with the picker's
     # exact question, which ruling-log.sh matches to close that decision with the owner's answer.
     u=$(jq -r '.unit // empty' <<<"$prev")
+    # The default is what auto mode may take for the owner. The engine set a blocked card's: a picker never widens it.
+    [[ $pid != blocked-* ]] || d=$(jq -r .proposedDefault <<<"$prev")
     e=$(bash "$DECIDE" add "$pid" "$q" "$d" AskUserQuestion ${opts[@]+"${opts[@]}"} ${u:+--unit "$u"} \
       --reask "picker $id repeats it" 2>&1 >/dev/null) || note "$e"
     continue

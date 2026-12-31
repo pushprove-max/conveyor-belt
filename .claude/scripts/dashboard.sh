@@ -576,7 +576,8 @@ foreman_notes() { local f=$CACHE/foreman-notes.json old='' new
     # Keep the push note time separately so an expired note cannot revive an answered request.
     reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap | objects |
       (.foremanNoteAt | ok | {p: $p, t: .}), (.needsYou | objects | .blocked | arrays | .[] | objects | . as $row
-      | .foreman | objects | select(.note | type == "string") | .since | ok | {p: ($p, ("push/" + $p | select($row.push == true))), t: .})) as $x
+      # waits: the Foreman has the card and said nothing yet (foremanhas(), conveyor/lib/foremanfirst.sh).
+      | .foreman | objects | select((.note | type == "string") and .waits != true) | .since | ok | {p: ($p, ("push/" + $p | select($row.push == true))), t: .})) as $x
       ((try ($o | fromjson | objects | with_entries(select(.value | ok))) catch null) // {}; .[$x.p] = ([.[$x.p] // "", $x.t] | max))' "$RUN/conveyor.json") || return 1
   if [ -n "${RUN:-}" ]; then
     printf '%s\n' "$new" > "$RUN/foreman-notes.json" || return 1
@@ -872,6 +873,7 @@ case "${1:-}" in
           [ "$OUT_DEFAULT" != 1 ] || migrate_legacy_dashboard || :
           scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2
           write_started_commit
+          write_board_main
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
           last=null

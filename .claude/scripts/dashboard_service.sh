@@ -505,6 +505,15 @@ write_started_commit() {
   rm -f "$OUT/.started-commit.$$" "$OUT/started-commit"
   echo "$(date +%FT%T) dashboard: could not record start commit in $OUT/started-commit" >&2
 }
+# write_board_main -- records $PP_MAIN, the Board's own project, before --loop starts the page server, for a Claude Code
+# start in a shell (board_main(), conveyor/pylib/claudeplugin.py). The Board can run as a service or in the foreground,
+# with an $OUT and an XDG_DATA_HOME that the shell does not have, so the file's path uses neither.
+write_board_main() {
+  local f=$HOME/.local/share/conveyor/board-main
+  mkdir -p "${f%/*}" && printf '%s\n' "$PP_MAIN" > "$f.$$" && mv -f "$f.$$" "$f" && return 0
+  rm -f "$f.$$"
+  echo "$(date +%FT%T) dashboard: could not record the Board's project in $f" >&2
+}
 # read_started_commit <checkout> -- prints the single full commit ID in $OUT/started-commit when it is a regular
 # non-symlink file naming a commit git has; returns 1 otherwise.
 read_started_commit() {

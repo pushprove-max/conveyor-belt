@@ -370,16 +370,16 @@ fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | 
 # started (no push line: a release run, the lock, the rules, or pushfirst() when the default branch fetch failed with
 # Land as pr or the missing pushed lines could not be written), the why of its last push record ($PUSHFULL, pushlast(),
 # lib/push.sh), not an older push line's reason; when a release run refused it (push() exit 3), that reason (RELNOPUSH);
-# else the reason of the card's last push line.
+# else the reason of the card's last push line. The push is a process of its own, so push-stop ends it and not this one.
 fullpush() { # <commit> <card> <issue>
   local rc t w PUSHBY=full # not on push's line: see push-now
   t=$(date -u +%FT%TZ)
-  push "$2" "$3" "$1" > /dev/null 2>&1; rc=$?
+  ( push "$2" "$3" "$1" ) > /dev/null 2>&1; rc=$?; pushshut : # push-stop writes the line of a push it ended
   if atorigin "$1"; then echo '{"ok":true,"reason":null}'
   elif w=$(jq -er --arg c "$2" --arg t "$t" 'select(.by == "full" and .card == $c and .started == false and .time >= $t) | .why // empty' "$PUSHFULL" 2>/dev/null); then
     jq -cn --arg r "$w" '{ok: false, reason: $r}'
   elif [ $rc = 3 ]; then jq -cn --arg r "$RELNOPUSH" '{ok: false, reason: $r}'
-  else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
+  else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and (.result | IN("fail", "stopped")))) | last | if .result == "stopped" then "the push was stopped \(.reason)" else .reason // "the push did not reach origin" end)}'; fi
 }
 fullwait() { local _o=$CARDS/fulltest/step.out _r; mkdir -p "${_o%/*}" || return 1; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end. It makes its own folder, as fullrun() runs the worktree's setup through it before the worktree add can make the folder
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>

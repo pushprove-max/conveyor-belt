@@ -318,6 +318,11 @@ def term_kill_session(session_id):
     return {'killed': True, 'sessionId': session_id}
 
 
+def _host_time_headers():
+    """This host's time in ms, by which /terminal stamps a wait it sees before the next read (readHostTime())."""
+    return {'Cache-Control': 'no-store', 'X-Host-Time': str(int(time.time() * 1000))}
+
+
 def _term_subpath_session_id(path, suffix):
     """Extract <id> from /api/terms/<id><suffix> (single segment), or return None for other paths."""
     prefix = '/api/terms/'
@@ -663,7 +668,7 @@ class Terms:
         try:
             if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('state') == ['1']:
                 return self.json_reply(200, {'mode': state['mode'], 'unlocked': True, **_term_state.term_status_read()},
-                                       {'Cache-Control': 'no-store'})
+                                       _host_time_headers())
             sessions = self.term_sessions()
             host_sessions, host_error = _term_host.term_host_status_sessions()
             ordered = _term_state.ordered_sessions(sessions + host_sessions)
@@ -682,7 +687,7 @@ class Terms:
             'researchClis': _term_lane.term_research_clis(),
             'researchModels': _term_lane.term_research_models(),
             **_term_foreman.term_models_fields(),
-        }, {'Cache-Control': 'no-store'})
+        }, _host_time_headers())
 
     def _terms_check_read_auth(self, action, user, store, session_id):
         """Shared policy, admin/grant, origin, session-id, and audit gate for /history and /chat."""

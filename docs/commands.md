@@ -197,7 +197,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   owner". When a git command in the
   card's worktree does not end in 60 s, `shut` stops that command and leaves the card's work in its worktree, with no
   patch, and the card's blocked reason names the git command. It holds nothing, and the
-  loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
+  loop does not pick the issue again on its own: `retry <issue>` gives the card back. For a card with no GitHub issue,
+  use `retry <card id>`. A card that you stop does not show as blocked in Needs You, also while `shut` still runs. A card in its land step is left
   to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
 - `conveyor.sh shut <card id> --done` shuts a split part whose work main already has, for example when its session
@@ -285,15 +286,20 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   with no issue. If the blocked card has no kept patch or no kept review, Conveyor refuses and changes nothing.
   The owner can use this command with auto on or off. Conveyor skips the build and review.
   If the patch no longer applies to main, Conveyor reviews the merge. It keeps your
-  approval of visible changes and lint policy changes. The Test step uses saved passes. A failed test blocks
-  the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
+  approval of visible changes and lint policy changes. The review compares the merged change with the kept patch. A
+  finding about the kept patch itself starts no fix and does not block the card. A finding about the merge gets a fix
+  session, also at the review limit. When a finding about the merge comes back after its fix, the card blocks, and
+  the reason names the merge onto main. Your order stays with the card when main moves again and when the loop
+  restarts. A later `retry` without `--land`, or a Hold on the blocked card, ends the order. The Test step uses saved
+  passes. A failed test blocks the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
 - `conveyor.sh retry <issue | card id> --notes - [--patch <sha>]` sends private retry feedback as JSON on stdin
   (`{card, patch, notes}` with `kind` `diff`, `pin`, `box` or `text`) and gives a blocked card back. It stores the
   notes privately in the state folder under `kept/<card>/feedback/<card>.notes.json`, with verified screenshot copies
   in the same folder, and posts no public comment. The payload
   is limited to 65,536 bytes. Non-`text` notes require `--patch <sha>`, and `retry` refuses a stale patch or a wrong
   card without changing state. Sending identical notes again returns success without changing state or releasing a
-  hold. You cannot combine `--notes` with `--fresh` or `--land`. When notes are present, the next card skips `land`,
+  hold. You cannot combine `--notes` with `--land`. With `--fresh`, leave out the patch: the next card
+  starts over with the notes. When notes are present, the next card skips `land`,
   `review` and `merge` resume shortcuts, runs a build session with the notes quoted as data, and then runs a normal
   review. Those notes do not approve a visible change, a lint policy change or a pipeline change.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
@@ -586,6 +592,16 @@ Tests:
   refusal to `pushnow.log` and the last-push record. If Conveyor cannot write an issue reference in the pull
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
+- `push-stop [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push of a full test run. It ends
+  the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
+  worktrees of the push, and records the push as stopped, with who stopped it and the reason you give. It blames no
+  landed card and makes no fix card. Before it signals a process, it checks the process number and start time.
+  - It refuses with exit 2, gives the reason and stops nothing when no push runs, when the recorded process is gone, when
+    `git push` to GitHub has started (the pre-push hook runs inside `git push`), or while the push writes its result or
+    a fix card.
+  - When main has moved since the stopped push, the loop starts the next push at once. When main has not moved, the next
+    push waits for the time in the pack's `tunables.pushRetry`, counted from the stop. The rules that hold a push still
+    apply. The next push runs the same tests as it would without the stop.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). Manual `pr merge` is never blocked by `push.ci`. It fails with GitHub's reason when GitHub refuses the merge. When no pull
   request is open and the last one is merged, it says `pull request #<n> is already merged (<time>, by <who>)` and
@@ -935,7 +951,7 @@ Tests:
   Use a timer that counts in seconds: the default timer of `cProfile`, which measures wall time, or a CPU timer such as `time.process_time`. A pstats file does not name its timer, so the export does not say which kind of time it has.
   The export has the version, commit, capture time, source, metric (`time_us`, microseconds of wall or CPU time), total and entries. The capture time is when the pstats file was last written.
   Each entry gives a path, its own time in `self` and the number of calls. It gives the line when there is one, and the symbol when the file at that commit has exactly one that matches.
-  A file over 512 KiB is not read, so its functions have no symbol. Its top-level code has the symbol `<module>`.
+  A file over 512 KiB is not read, so its functions have no symbol. Top-level code has the symbol `<module>` and no line, because `cProfile` does not say which of its lines used the time.
   Only files that Git tracks at the `HEAD` commit get an entry. Code that ran from a path with `..` or through a symbolic link gets none, because the link can change after the run. The time of all other code stays in `total`, so you can see the share of each entry.
   The command writes nothing and exits 1 if a profiled file differs from `HEAD`, if the file is over 64 MiB or 200,000 functions, or if a time is negative or not finite.
   It also writes nothing if a path or symbol in the export fails the privacy check, for example because it contains an email address or a handle such as `@name`. The project's own name is allowed.
@@ -1813,6 +1829,10 @@ Lanes and the Foreman:
   An eligible retry under [Standing yes](foreman.md#standing-yes) runs without a question.
   For a retry outside that rule, select **Approve** or **Decline**.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
+- `foreman.sh note <card> <text>` is how the Foreman says what it does about a blocked card. `--ask <question> --options
+  <file>` asks you a question with two to four answers, and Conveyor runs the step of the answer. `--answer <answer>`
+  sends the answer that you gave in the Foreman's picker. See
+  [A blocked card that the Foreman takes](foreman.md#a-blocked-card-that-the-foreman-takes).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not
   an error.
@@ -1821,7 +1841,8 @@ Lanes and the Foreman:
   and `rules` prints what the Foreman is told while it is on. `conveyor.sh auto decide` is its decide step. `auto
   standing` prints the standing kinds of yes that are on, `auto standing <kind> on|off` turns one on or off, `auto
   standing <kind> how` prints the rest of the rule of `release-check` or `review-retry`, and `auto act <kind> <what>`
-  logs a step taken under a kind that is on ([Foreman](foreman.md#standing-yes)).
+  logs a step taken under a kind that is on ([Foreman](foreman.md#standing-yes)). The watcher
+  and the engine log each `review-retry` themselves, so the command refuses one that you log by hand.
 
 Setup and the engine:
 

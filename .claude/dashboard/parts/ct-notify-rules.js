@@ -77,13 +77,19 @@
     return prefs;
   }
 
+  const onBuildHost = (id) => typeof id === 'string' && id.startsWith('host-');
+
   // A failed host read says nothing about which remote sessions ended.
   function keepRemoteSessions(rows, previous) {
     for (const session of previous) {
       const id = session?.id;
-      if (typeof id === 'string' && id.startsWith('host-') && !rows.has(id)) rows.set(id, session);
+      if (onBuildHost(id) && !rows.has(id)) rows.set(id, session);
     }
   }
+
+  // When a session's wait began, by the Board host's clock. A build host stamps agentUpdatedAt by its own clock, which can
+  // be ahead or behind; the server gives waitingSince for it once it has read that clock. '' when the time is not known.
+  const waitSince = (s) => s.waitingSince ?? (onBuildHost(s.id) ? '' : s.agentUpdatedAt);
 
   const terminalPrefix = 'conveyor-term-waiting:';
   const waiting = s => !s.dead && s.agentState === 'waiting';
@@ -137,7 +143,9 @@
     return 'item';
   }
 
-  function makeEvent({ category, repo, kind, id, state, title, body, tone, target }) {
+  // line, ref and since are for the one-line alert of the Terminal tab (alertLine): the text of the alert alone, its
+  // short name in a group, and when it began.
+  function makeEvent({ category, repo, kind, id, state, title, body, tone, target, line, ref, since }) {
     const r = keyPart(repo, 'default');
     const k = keyPart(kind, 'event');
     const i = keyPart(id, 'item');
@@ -153,6 +161,35 @@
       body: cleanText(body, 140),
       tone: ['ok', 'warn', 'bad', 'info'].includes(tone) ? tone : 'info',
       target,
+      line: cleanText(line) || alertText({ title: cleanText(title, 90), body: cleanText(body, 140) }),
+      ref: cleanText(ref, 48),
+      since: strOr(since, ''),
+    };
+  }
+
+  const alertText = (ev) => (ev.body ? `${ev.title} · ${ev.body}` : ev.title);
+
+  // What a group of alerts of one kind is a count of.
+  const ALERT_KINDS = {
+    blocked: 'cards blocked', push: 'pushes failed', ask: 'questions waiting', waiting: 'approvals needed',
+    before: 'approvals needed before build', pipeline: 'pipeline approvals held', 'main-red': 'main test failures',
+    release: 'release suites finished', fulltest: 'full test suites finished', terminal: 'agents waiting for input',
+  };
+  const TONE_ORDER = ['bad', 'warn', 'info', 'ok'];
+
+  // The one line that shows alerts (in the order they came) together: {text, tone}. The newest is the one that began last.
+  // One whose time is not known counts as begun when it came: not before those that came earlier.
+  function alertLine(alerts) {
+    let newest, at = '';
+    for (const a of alerts) {
+      const since = a.since || at;
+      if (since >= at) { newest = a; at = since; }
+    }
+    if (alerts.length === 1) return { text: newest.line, tone: newest.tone };
+    const kind = alerts.every((a) => a.kind === newest.kind) ? ALERT_KINDS[newest.kind] : null;
+    return {
+      text: `${alerts.length} ${kind || 'alerts'} · newest: ${(kind && newest.ref) || newest.line}`,
+      tone: TONE_ORDER.find((t) => alerts.some((a) => a.tone === t)),
     };
   }
 
@@ -162,18 +199,20 @@
     return title ? `${prefix}: ${ref} ${title}` : `${prefix}: ${ref}`;
   }
 
+  const cardLine = (prefix, item) => ({ line: cardTitle(prefix, item), ref: itemLabel(item), since: item.since });
+
   function blockedEvent(x) {
     const repo = safeRepo(x);
     if (x.push === true) {
       return makeEvent({
         category: 'needs', repo, kind: 'push', id: itemId(x), state: 'failed',
-        title: `Push failed in ${repo}`, body: cardTitle('Push failed', x),
+        title: `Push failed in ${repo}`, body: cardTitle('Push failed', x), ...cardLine('Push failed', x),
         tone: 'bad', target: { kind: 'view', dest: 'live', sub: 'push' },
       });
     }
     return makeEvent({
       category: 'needs', repo, kind: 'blocked', id: itemId(x), state: 'blocked',
-      title: `Card blocked in ${repo}`, body: cardTitle('Blocked', x),
+      title: `Card blocked in ${repo}`, body: cardTitle('Blocked', x), ...cardLine('Blocked', x),
       tone: 'bad', target: { kind: 'dock', filter: 'blocked' },
     });
   }
@@ -185,7 +224,7 @@
       const repo = safeRepo(x);
       out.push(makeEvent({
         category: 'needs', repo, kind, id: itemId(x), state,
-        title: `${label} in ${repo}`, body: cardTitle(prefix, x),
+        title: `${label} in ${repo}`, body: cardTitle(prefix, x), ...cardLine(prefix, x),
         tone, target: { kind: 'dock', filter },
       }));
     }
@@ -202,7 +241,7 @@
       out.push(makeEvent({
         category: 'needs', repo, kind: 'main-red', id, state: 'failed',
         title: `Main tests failing in ${repo}`, body: `Full test failed on main (${ref}).`,
-        tone: 'bad', target: { kind: 'dock', filter: 'alerts' },
+        tone: 'bad', target: { kind: 'dock', filter: 'alerts' }, ref: posInt(x.issue) ? ref : repo, since: x.since,
       }));
     }
     return out;
@@ -252,6 +291,7 @@
       body: detail ? `${repo} · ${detail} · ${s.state}` : `${repo} · ${s.state}`,
       tone: suiteTone(s.state),
       target: { kind: 'view', dest: 'live', sub: isRel ? 'release' : 'push' },
+      ref: [repo, detail].filter(Boolean).join(' '), since: s.ended,
     });
   }
 
@@ -283,7 +323,7 @@
       out.push(makeEvent({
         category: 'suite', repo: p.repo, kind: 'fulltest', id: keyPart(p.lastPushAt || 'latest', 'latest'),
         state: p.suite, title: `Full test suite ${p.suite}`, body: `${p.repo} · ${p.suite}`,
-        tone: suiteTone(p.suite), target: { kind: 'view', dest: 'live', sub: 'push' },
+        tone: suiteTone(p.suite), target: { kind: 'view', dest: 'live', sub: 'push' }, ref: p.repo,
       }));
     }
     return out;
@@ -374,16 +414,18 @@
     // Duck-type Set so callers across JS realms (e.g. vm unit tests) deduplicate identically.
     const hasSeen = seen && typeof seen.has === 'function';
     const batch = new Set();
-    const out = [];
+    const out = [], more = [];
     for (const ev of candidates) {
       if ((hasSeen && seen.has(ev.key)) || batch.has(ev.key)) continue;
       batch.add(ev.key);
-      if (out.length < MAX_BATCH) out.push(ev);
+      (out.length < MAX_BATCH ? out : more).push(ev);
     }
-    if (batch.size > out.length) {
+    if (more.length) {
       const last = out[out.length - 1];
-      const suffix = ` and ${batch.size - out.length} more`;
+      const suffix = ` and ${more.length} more`;
       last.body = cleanText(last.body, 140 - suffix.length) + suffix;
+      // The events left out, for a caller that shows one line for all of them.
+      last.more = more;
     }
     return out;
   }
@@ -422,11 +464,14 @@
     DEFAULTS,
     MAX_BATCH,
     cleanText,
+    alertText,
+    alertLine,
     needsBaseline,
     normalizePrefs,
     samePrefs,
     toggleTerminal,
     keepRemoteSessions,
+    waitSince,
     terminalDiff,
     rearmTerminalSeen,
     activeCount,

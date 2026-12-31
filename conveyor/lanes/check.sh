@@ -12,3 +12,14 @@ laneprobe() { # <lane> <step> <command...>
   }
   [ "$2" = reviewer ] || [ -z "$reason" ] || echo "$reason" >&2
 }
+# The Conveyor plugin on in a lane of <main checkout> before Claude Code starts there (turn_on(), pylib/claudeplugin.py),
+# or 1 with the reason said. The other CLIs do not use the plugin.
+laneplugin() { # <cli> <lane> <main checkout>
+  [ "$1" = claude ] || return 0
+  python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib import claudeplugin
+sys.exit(claudeplugin.main(sys.argv[2:]))
+' "${BASH_SOURCE[0]%/*}/.." "$2" "$3"
+}

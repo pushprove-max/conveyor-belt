@@ -59,7 +59,9 @@ passed before with the same inputs. The bar counts the files checked. It starts 
 **Testing** shows how many files ran, how many Conveyor skipped and how many it needs to check again.
 **Checking failures** runs those files again, each alone. You see how many finished, passed or failed again.
 **Finding the cause** looks for the landing that broke each file that failed twice.
-Pulse and Live Floor list those files. **Now** names the current file and shows how long it has run.
+You see the number of the run and its commit, such as "run 2 of at most 6, at fb77d53dc". In this step, the time at the
+end of the first line is the time of the whole search, and the bar counts runs.
+Pulse and Live Floor list those files. **Now** names the current file and shows how long this run of it has taken.
 The bar starts again at each step and disappears when the last file finishes.
 When the checks pass, look for **Push to GitHub**.
 
@@ -483,6 +485,10 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
+  A badge at the top left shows the Board's **Needs you** count when it is more than 0. Select it to open the list on
+  the Board. If you open the page with **Pop out** while the Board shows one project, the badge counts that project only.
+  If that project is no longer on the host, the badge counts every project, as the Board does.
+  If Conveyor cannot read the full list, a notice above the terminal gives the reason. Select **×** to close it.
   Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input.
   When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
   If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
@@ -1586,6 +1592,17 @@ to get alerts across all tabs, including when the Board tab is in the background
 
 If more than five alerts arrive in one Board update, the fifth says how many more there are.
 
+On the Board's **Terminal** tab, an alert shows in the status line at the bottom for eight seconds, so it does not
+cover the message box or move the page. Select **Open** to go to the item, or **×** to close the alert. If you
+press the alert or move the keyboard focus to it, it stays until you leave it. If more alerts arrive, one line shows how
+many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. **Open**
+then goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line
+is back. A phone on its side has no status line, so the alert shows near the top of the output or the messages,
+clear of the session list, the top bar, the message box, the touch keys, **↓ Latest** and the **Start of the session**
+row. If a long draft leaves no room for it there, the alert waits until there is room. While the terminal page loads,
+the alert waits for it. If you leave the tab first, or the tab shows another page, such as the login page, the alert
+shows in a box, as on the other tabs.
+
 When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. On an
 iPhone home-screen app (iOS 18.4 or later) or another browser with `window.pushManager`, the same click subscribes the
 device for encrypted Web Push notifications so alerts reach a locked screen without a service worker. Turning
@@ -2058,7 +2075,7 @@ On wider screens it returns to the state it had before you opened **Plan**.
 ## Plan page
 
 **Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
-To the right of **Start a Plan**, choose **New idea** or **Load GitHub issue**.
+To the right of **Start a Plan**, choose **New idea**, **Import spec** or **Load GitHub issue**.
 When you see all projects, use the project menu beside these buttons to choose where to start the plan.
 If you have saved plans, click **Start a Plan** to fold or reopen the form.
 The highlighted card shows which plan the steps open.
@@ -2071,8 +2088,8 @@ the list shows **No active plans yet** and offers **View Archived** when archive
 and **Trash** lists show **No archived plans** and **Trash is empty**.
 
 Each card shows the project beside the plan name. Below the name and description, you can see the CLI and model,
-total spend and budget cap, stage (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**) and time of the last change. The card also shows the issue number
-and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
+total spend and budget cap, stage (**Spec imported**, **Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**) and time of the last change. The card also shows the issue number
+and screenshot count when present. A plan with an attached spec also shows the spec's file name and size. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
 Click **Open →** to read **2. Decisions** for free. **1. Brief & Plans** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
@@ -2102,8 +2119,8 @@ In **Trash**, click **Restore** to return the plan to its previous list.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
 Saved-plan buttons (**Rename**, **Duplicate**, **Move to…**, **Archive**, **Unarchive**, **Delete**, **Restore**, **Delete forever**, **Empty Trash**, **Edit limit**, and **Save draft**) show a ring and their action word while the request runs. When a dialog closes or a row leaves on success, the result, **Undo** (for **Archive** and **Delete**), and any server reply stay in the toast. On failure, the dialog stays open with your entered values and shows the reason beside the button.
 
-Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
-When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
+Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, imported files, steering notes, issue choice and screenshots are empty.
+When you have text, imported files or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
 If one automatic check times out or the host is busy, the Board marks the last list as stale.
 You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
@@ -2123,6 +2140,7 @@ To link to one saved plan, use `/?repo=<repo>&plan=<id>#plan/<step>`, for exampl
 `<repo>` is the project name, and `<id>` is the 12-character plan ID shown in the open plan's header. `<step>` is `brief`, `decisions`, `draft` or `file`.
 The Board selects the project and opens the plan at that step after the plan list loads. `brief` selects the plan on **1. Brief & Plans**.
 If the plan has no draft or filing record, a `file` link opens **4. Preflight & File** with its actions off. Draft the plan in **3. Draft & Review** first.
+If you leave that step, its tab goes off, but your browser's Back button returns to it while the same plan is open.
 If you pick another project before the list loads, the Board drops the link.
 If the list cannot load, click **Retry list** and the link opens when the list loads.
 After the link opens, the Board removes the plan ID from the address. To use the link again, open the original link.
@@ -2133,6 +2151,52 @@ If the link cannot open the plan, **1. Brief & Plans** shows an amber **Not open
 - `Plan <id> was not found in <repo>.` Check the project and the plan ID in the link.
 - `The plan ID in this link is not valid.` Use the 12-character ID, with only digits and the lowercase letters `a` to `f`.
 - `The project <repo> in this link is not on this Board.` Check the project name, or open the link on the Board that has the project.
+
+To make a plan from a Markdown spec, choose **Import spec** and click **Choose .md spec file**. You can pick a `.md`, `.markdown` or `.txt` file.
+You can also drop a `.md` or `.markdown` file anywhere on **1. Brief & Plans**. The Board then opens **Import spec** for you.
+While the command palette is open, a dropped file or a pasted image does not change the draft. Close the palette first.
+The file must be UTF-8 text. The drop area shows the size limit. If the Board refuses a file, it shows the reason there.
+
+- **Plan title** starts with the first `#` heading of the spec, or with the file name when there is no such heading. You can change it. Enter 1 to 80 characters on one line.
+- The preview under the title shows the spec as formatted Markdown.
+- **+ Attach .html mockup** adds a starting mockup. You can also drop an `.html` file while **Import spec** is open. **Remove mockup** removes only the mockup.
+- **Steering notes** tell the planner what to focus on. You can leave them empty.
+- **Clear** removes the spec and the mockup. It keeps your steering notes and screenshots.
+
+Images that you drop or paste are added as screenshots, except while the command palette is open.
+
+- **Save to plans ($0)** saves the spec as a plan and opens it. No run starts, so the Board does not ask you to confirm. Your steering notes move to the open plan, ready for its first run. Reloading the page clears them.
+- **Start planning →** is a paid run and asks you to confirm. The Board saves the plan, then the planner reads the spec and your notes and asks about the open choices.
+
+If the first run cannot start, the message gives the ID of the saved plan. Open that plan to start it, so that you do not import the spec twice.
+If the Board loses the reply, check **Saved Plans** before you try again.
+
+A plan with an attached spec shows a **Source spec** card in **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**.
+The card gives the file name, the size, the first 8 characters of the file's SHA-256 hash and the newest mockup, if there is one.
+
+- **Show preview** reads the spec and shows it as formatted Markdown. **Hide preview** folds it. If the read fails, the card shows the reason and **Retry**.
+- **Download .md** saves the spec under its own file name.
+- **Sync from file** reads the spec again from its source path. You see it only when the spec has a source path. Point to the button to see the path.
+  The Board reads the file on the machine of the terminal session that the spec came from, and that session must still run. If it has ended, use **Update spec (.md)**.
+- **Update spec (.md)** opens a dialog. Choose a `.md`, `.markdown` or `.txt` file, or drop one on the dialog, then click **Replace spec**. The file must be UTF-8 text. The dialog shows the size limit.
+
+The dialog warns you when a new spec makes the saved draft outdated or the review stale.
+If the plan changes while the dialog is open, **Replace spec** goes off. Click **Cancel** and open the dialog again.
+A file you pick in the browser has no source path. After you replace the spec with a different text, **Sync from file** goes away.
+
+**Sync from file** and **Update spec (.md)** are off in read-only mode, during a run and after filing starts. The preview and the download stay on.
+They are also off when the Board's server cannot read its size limit for a spec. The card then shows the reason.
+After a change, the Board reads the plans again and refreshes an open preview.
+The card shows **Draft outdated** or **Review stale** when the draft or review no longer matches the plan.
+If the spec is the reason, a banner above the card says so. When the draft is outdated, click **Re-draft plan & issues** in the banner to use the new spec.
+
+A plan made with **Save to plans ($0)** or `conveyor.sh plan seed` has no run and no decisions at first. Its title row shows the revision and **Spec imported**. **2. Decisions** opens with the preview shown and two ways to continue.
+You can type **Steering notes** first. The Board sends them with the run you choose.
+
+- **Surface open decisions →** asks the planner for decisions only on the choices that the spec leaves open.
+- **Draft plan & issues →** opens **3. Draft & Review** and drafts the plan and its issues without decisions.
+
+Both are paid runs and ask you to confirm. If the plan has no planner yet, the run uses the **Planner** menus.
 
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
@@ -2191,7 +2255,7 @@ Enter any changes in **Refinement notes**, then click **Refine #3341 →** (for 
 The plan brief or notes can have up to 20,000 characters including the source line.
 
 On **1. Brief & Plans**, click **+ Attach image** to add a screenshot to the plan brief.
-You can also drop screenshots on the form or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**.
+You can also drop screenshots or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**, except while the command palette is open.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
 Click **×** to remove it. **1. Brief & Plans** keeps the draft. **Discard draft** clears the plan brief and images after you confirm, and keeps your Planner choice and loaded issues.
 
@@ -2209,7 +2273,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Draft plan →**, **Draft plan & issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run optional review**. Buttons that draft, re-draft or revise a plan show **Paid run**. On other planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run optional review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Surface open decisions →**, **Draft plan →**, **Draft plan & issues**, **Draft plan & issues →**, **Re-draft plan & issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run optional review**. Buttons that draft, re-draft or revise a plan show **Paid run**. On other planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run optional review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -2707,7 +2771,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
     price.
   - Any other block names its reason, then what Retry does: "Blocked because: ... Retry starts a new card, from the
     kept work if there is any."
-- **The Foreman has it.** When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
+- **The Foreman has it.** The Foreman gets each blocked card first, for 10 minutes. The card is in this group from its
+  block while a Foreman runs. When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
   [The Foreman](foreman.md)). The card then shows "Foreman has it" in place of Blocked, and the note and its age
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
   wait for you. A card that waits for your answer to the Foreman's picker

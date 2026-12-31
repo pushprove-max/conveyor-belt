@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh foreman note <session> <card> --does | --ask <text>` and `conveyor.sh foreman note <session> renew`: the
-# Foreman's notes on this record's blocked cards (issue 1685), kept in NOTES in the record's state folder, on the
-# machine that prints its snapshot (snapprint, commands/snapshot.sh, which names the file and NOTELEASE too), so
-# /pulse and the Board show them wherever the Foreman runs. The Foreman runs both by its ask (foreman/lib.sh), from its
-# own machine: `foreman.sh note` (foreman/note.sh) writes one, and its Conveyor watcher (watch-conveyor.sh renewnotes)
-# renews them at each poll while the terminal or Claude session holds the role.
-# NOTES: line 1 "<session> <renewed: epoch seconds>", line 2 one JSON object {<card>: {note, ask, since}}. snapprint
-# shows them only while renewed is at most NOTELEASE seconds old: once the session is gone, nothing renews them, and a
-# renewal or a note after that (the same session resumed) does not bring them back: they are dropped.
+# What the Foreman writes on this record's blocked cards, on the machine that prints its snapshot (snapprint,
+# commands/snapshot.sh), so /pulse and the Board show it wherever the Foreman runs. The Foreman runs each by its ask
+# (foreman/lib.sh), from its own machine: `foreman.sh note` (foreman/note.sh) the first three, its Conveyor watcher
+# (watch-conveyor.sh renewnotes) the last one at each poll, while the terminal or Claude session holds the role.
+#   conveyor.sh foreman note <session> <card> --does | --ask <text>: a note (NOTES, lib/foremanfirst.sh). --does ends the
+#     Foreman's open question on the card too, as the Foreman acts on it.
+#   conveyor.sh foreman note <session> <card> --ask <question> --options -: the question with its answers, the JSON object
+#     {does, wrong, answers} on stdin, checked by pylib/foreman/note.py. It takes the place of the open decision
+#     blocked-<card>. Refused, naming who answered and when, while an answer waits for its step (exit 3).
+#   conveyor.sh foreman note <session> <card> --answer <text> --question <text>: the owner's answer from the Foreman's own
+#     picker, with its ruling id, and the question it answers, which must be the card's. When the question is answered already, by the Board, say, it changes nothing and says so (exit 3).
+#   conveyor.sh foreman note <session> renew: the Foreman runs (FOREMANLIVE), and its notes stand. Prints each answer of
+#     the owner's that waits for the Foreman, a JSON object {card, at, question, answer} a line.
+# snapprint shows the notes only while renewed is at most NOTELEASE seconds old: once the session is gone, nothing renews
+# them, and a renewal or a note after that (the same session resumed) does not bring them back: they are dropped.
 # A note is written only for a card the records hold blocked (its last closing line), under the records' lock that a
 # retry, a landing and a shut take to write their lines: a card landed or shut before the note is refused (exit 3), and
 # so is one blocked for the owner's yes (its reason starts with YES or LINTYES, yesforms(), lib/records.sh), which the
@@ -17,19 +23,61 @@
 # of cards the records still hold blocked, so the file does not grow with the cards the Foreman had. A note of another
 # session than the one kept, or a renew by another session, ends the kept notes: the role moved. Sourced by
 # commands/foreman.sh.
-NOTES=$ST/foreman-notes NOTELEASE=300 # NOTELEASE: the same as snapprint's (commands/snapshot.sh)
-sid=${1:-} card=${2:-} kind=${3:-}
+. "$HERE/lib/foremanfirst.sh" || exit 1
+sid=${1:-} card=${2:-} kind=${3:-} opts=''
 { [[ $sid =~ ^[A-Za-z0-9-]+$ ]] && { { [ "$card" = renew ] && [ $# = 2 ]; } \
-    || { [[ $card =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+$ ]] && { [ "$kind" = --does ] || [ "$kind" = --ask ]; } && [ -n "${4:-}" ] && [ $# = 4 ]; }; }; } \
-  || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> renew" >&2; exit 2; }
-text=${4:-}
+    || { [[ $card =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+$ ]] && [ -n "${4:-}" ] \
+      && { { [[ $kind =~ ^--(does|ask)$ ]] && [ $# = 4 ]; } || { [ "$kind" = --ask ] && [ $# = 6 ] && [ "$5 $6" = '--options -' ]; } \
+        || { [ "$kind" = --answer ] && [ $# = 6 ] && [ "$5" = --question ] && [ -n "$6" ]; }; }; }; }; } \
+  || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> <card> --answer <text> --question <text> | conveyor.sh foreman note <session> <card> --ask <question> --options - | conveyor.sh foreman note <session> renew" >&2; exit 2; }
+text=${4:-} asks=${6:-}
+if [ "${5:-}" = --options ]; then
+  opts=$(jq -ce 'select((.does | type) == "string" and (.wrong | type) == "string" and (.answers | type) == "array")') \
+    || { echo "conveyor: --options - takes one JSON object {does, wrong, answers} on stdin; nothing changed" >&2; exit 2; }
+fi
 # The forms of a block for the owner's yes, from the pack's owner (as recordsnow() reads it); none when it names none.
 YES='' LINTYES='' o=$(jq -er '.owner.name | strings' "$MAIN/.conveyor/project.json" 2>/dev/null) && yesforms "$o"
+# noteanswered: that the question on the card has its answer, by whom and when. 3, or 1 when the ledger cannot be read.
+noteanswered() {
+  local w; w=$(foremandec said "blocked-$card") || return 1
+  echo "conveyor: the question on $card is answered already: $w. The engine takes that answer. Do nothing else on that question" >&2
+  return 3
+}
+# noteask: the question with its answers, put to the owner. An answer the engine has not taken yet stands: one to the
+# Foreman's question while its steps are kept, else any but NEEDSASK_HELD that did not go to the Foreman.
+noteask() {
+  local row ans at by back='' f=$ASKED/blocked-$card.back.json
+  row=$(foremanrow "$card") && ans=$(jq -r '.answer // ""' <<<"$row") && at=$(jq -r '.answeredAt // ""' <<<"$row") \
+    && by=$(askedby "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" "[$row]" | jq -er '.[0]._by') \
+    || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }
+  [ ! -e "$f" ] || back=$(jq -r .at "$f") || { echo "conveyor: $f could not be read; nothing changed" >&2; return 1; }
+  foremansaid "$ans" "$by"
+  if [ -n "$ans" ] && ! foremanended && { [ -e "$ASKED/blocked-$card.ask.json" ] || [[ $FSAID != "$NEEDSASK_HELD" && $at != "$back" ]]; }; then
+    noteanswered; return
+  fi
+  foremanput "$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" \
+    '{card: $c, at: $at, does, wrong, question: $q, answers}' <<<"$opts")" "$row"
+}
+noteanswer() {
+  local row e
+  row=$(foremanrow "$card") || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }
+  [ "$row" != null ] || { echo "conveyor: this record has no question on $card; nothing changed" >&2; return 4; }
+  # The hook of a session on this machine recorded this same answer already.
+  ! jq -e --arg a "$text" '.answer == $a' <<<"$row" >/dev/null || return 0
+  jq -e '.answer == null' <<<"$row" >/dev/null || { noteanswered; return; }
+  e=$(foremandec answer "blocked-$card" "$text" --asked-at "$(jq -r .askedAt <<<"$row")" --question "$asks" 2>&1 >/dev/null) \
+    || { echo "conveyor: ${e//$'\n'/ }. Do nothing else on that question" >&2; return 3; }
+}
 noteput() {
-  local s='' t='' kept='' live='' on
+  local s='' t='' kept='' live='' on f
+  [ "$kind" != --answer ] || { noteanswer; return; }
+  printf '%s %s\n' "$sid" "$EPOCHSECONDS" > "$FOREMANLIVE.$$" && mv -f "$FOREMANLIVE.$$" "$FOREMANLIVE" || { rm -f "$FOREMANLIVE.$$"; return 1; }
   { { read -r s t; IFS= read -r kept; } < "$NOTES"; } 2>/dev/null
   [ -n "$s" ] && [ "$s" = "$sid" ] && [[ $t =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - t)) -le "$NOTELEASE" ] && live=1
   if [ "$card" = renew ]; then
+    for f in "$ASKED"/blocked-*.back.json; do
+      [ ! -e "$f" ] || jq -c 'select(.seen != true) | {card, at, question, answer}' "$f" || return 1
+    done
     [ -n "$s" ] || return 0
     [ -n "$live" ] || { rm -f "$NOTES"; return 0; }
   else
@@ -54,6 +102,7 @@ noteput() {
       '"yes"') echo "conveyor: $card waits for the owner's yes, which Needs you shows: no note is kept" >&2; return 3 ;;
       *) echo "conveyor: the records could not be read: no note is kept" >&2; return 1 ;;
     esac
+    if [ -n "$opts" ]; then noteask || return; elif [ "$kind" = --does ]; then foremanclosed "$card" 'Closed: the Foreman acts on the card' || return; fi
   fi
   printf '%s %s\n%s\n' "$sid" "$EPOCHSECONDS" "$kept" > "$NOTES.$$" && mv -f "$NOTES.$$" "$NOTES" || { rm -f "$NOTES.$$"; return 1; }
 }

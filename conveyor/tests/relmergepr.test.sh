@@ -408,6 +408,42 @@ t_relprepreasons() {
   ]' "$run" > /dev/null || fail "relend .reasons kept a filtered line or dropped a kept line: $(jq -c .reasons "$run")"
 }
 
+# Bug caught: a push that push-stop ended gives up the release hold as it dies, so a release-prep that waited for it ran
+# the changed test in the push worktree that push-stop was still removing. push-stop is held at that removal;
+# release-prep must then ask for push-stop's lock before it runs a test.
+t_relpreppushstop() {
+  local evp at hold gone stopgo reached push stop rel rc
+  la_relpr; tune '.push.prMerge = "idle" | .push.check = true'
+  ev_open at; ev_pipe at; at=$evp
+  ev_pipe hold; hold=$evp
+  ev_open gone; ev_pipe gone; gone=$evp
+  ev_pipe stopgo; stopgo=$evp
+  ev_open reached; ev_pipe reached; reached=$evp
+  echo '# one' >> "$R/a.test.sh"; la_land 1
+  git -C "$R" push -q origin HEAD:refs/heads/conveyor/landing || fail "card 1 did not reach landing"
+  echo '# two' >> "$R/a.test.sh"; la_land 2
+  # The push's test, the first to run, blocks; a test of release-prep says that it ran.
+  printf '%s\n' "if mkdir \"\$STUB/first\" 2>/dev/null; then echo 1 > $(printf %q "$at"); read -r _ <> $(printf %q "$hold"); fi" \
+    "echo \"\$CONVEYOR_TEST_FILE\" >> \"\$STUB/linked\"; echo 1 > $(printf %q "$reached")" > "$STUB/test-cmd"
+  printf '%s\n' '#!/usr/bin/env bash' 'if [ -n "${PSHOLD:-}" ] && [[ "$*" == *"worktree remove "*/pushtest ]] && mkdir "$STUB/held" 2>/dev/null; then' \
+    "  echo 1 > $(printf %q "$gone"); read -r _ <> $(printf %q "$stopgo")" fi "exec $(printf %q "$(type -P git)") \"\$@\"" > "$STUB/git" && chmod +x "$STUB/git" || fail "no git wrapper"
+  printf '%s\n' '#!/usr/bin/env bash' ". $(printf %q "$SRC/lib/portable.sh")" \
+    "if [ -n \"\${PSREL:-}\" ] && p_fdis \"\${*: -1}\" $(printf %q "$ST/pushed.gate"); then echo 1 > $(printf %q "$reached"); fi" \
+    "exec $(printf %q "$(type -P flock)") \"\$@\"" > "$STUB/flock" && chmod +x "$STUB/flock" || fail "no flock wrapper"
+  la_eng push c2 2 > "$T/$CASE/push.out" 2>&1 & push=$!
+  ev_wait at || fail "the push's test did not start: $(cat "$T/$CASE/push.out")"
+  PSHOLD=1 loop push-stop > "$T/$CASE/stop.out" 2>&1 & stop=$!
+  ev_wait gone || fail "push-stop did not come to the worktree: $(cat "$T/$CASE/stop.out")"
+  PSREL=1 relpreprun > "$T/$CASE/rel.out" 2>&1 & rel=$!
+  ev_wait reached || fail "release-prep did not come to its test: $(cat "$T/$CASE/rel.out")"
+  [ ! -e "$STUB/linked" ] || fail "release-prep ran a test while push-stop removed its worktree"
+  echo 1 1<> "$stopgo"
+  wait "$stop"; rc=$?
+  wait "$rel"; wait "$push"
+  [ "$rc" = 0 ] && grep -qx a.test.sh "$STUB/linked" \
+    || fail "push-stop (exit $rc) or the test of release-prep after it failed: $(cat "$T/$CASE/stop.out" "$T/$CASE/rel.out")"
+}
+
 # Bug caught: under prMerge: idle with pending push.ci, relbranch ran pushtests or told the owner to run pr merge.
 t_relprepcipending() {
   local out

@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """New terminal for a project of a remote build host: the project copy that a start or the Add a project wizard makes."""
-import contextlib
 import datetime
-import importlib.util
 import json
 import os
 import shutil
@@ -16,10 +14,8 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
-from remote_projects_helpers import MODELS, URL, RemoteProjectsCase
+from remote_projects_helpers import JOB, MODELS, URL, RemoteProjectsCase
 from term_lane_helpers import add_worktree, init_main_repo, write_fake_login_shell
-
-JOB = 'pa-20261231T010000Z-101-1'
 
 
 class RemoteProjects(RemoteProjectsCase):
@@ -326,40 +322,6 @@ class RemoteProjects(RemoteProjectsCase):
         self.assertNotIn('s3cr3t', text)
         self.assertNotIn('s3cr3t', json.dumps([a for a in self.ran if a[0] == 'git']))
 
-    @contextlib.contextmanager
-    def _finished_job(self):
-        """The build host with a finished wizard job for shop, which the Board's host file does not have yet. Yields
-        (poll, step): poll() is one round of the Board's poller, step() is what the wizard's poll of the job gets."""
-        self.hosts.update(main='/srv/other', records=[{'repo': 'other', 'main': '/srv/other'}])
-        self._write_hosts()
-        ds.enqueue_pending(JOB, 'buildbox')
-        self.addCleanup(ds.remove_pending, JOB)
-        doc = {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': 'done',
-               'steps': [{'name': 'doctor', 'state': 'done', 'lastLine': 'ok', 'reason': None}]}
-
-        def run(args, timeout, env=None, stdin=None):
-            if args[0] == 'ssh' and 'project status' in args[-1]:
-                self.ran.append(list(args))
-                return subprocess.CompletedProcess(args, 0, json.dumps(doc), '')
-            return self._run(args, timeout, env=env, stdin=stdin)
-
-        def step():
-            job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
-            return job['registered'], [(s['name'], s['state'], s['reason']) for s in job['steps'][1:]]
-
-        with mock.patch.object(ds, 'run_script', side_effect=run):
-            try:
-                yield ds.PendingProjects(dh.OUT).poll_once, step
-            finally:
-                self._copy_ends()
-                ds._COPIES.clear()
-
-    def _copy_ends(self):
-        for t in threading.enumerate():
-            if t.name.startswith('board-copy '):
-                t.join(timeout=30)
-                self.assertFalse(t.is_alive(), 'the copy did not end')
-
     def test_finished_wizard_job_copies_the_project_here(self):
         # Bug: a project added in the wizard was on the build host only, so its Foreman could not start here.
         gate = threading.Event()
@@ -382,20 +344,6 @@ class RemoteProjects(RemoteProjectsCase):
             self.assertEqual(self._start().status, 201)
         self.assertEqual(self.sessions[0]['cwd'], os.path.realpath(self.dest))
         self.assertEqual(self._count('clone'), 1)
-
-    def _claude_home(self, doc):
-        """A user's home with a signed-in Claude Code whose settings are doc. Returns the settings file."""
-        home = os.path.join(os.path.dirname(self.parent), 'claude-home')
-        os.makedirs(os.path.join(home, '.claude'))
-        self.enterContext(mock.patch.dict(os.environ, {'HOME': home}))
-        path = os.path.join(home, '.claude.json')
-        dh.write(path, json.dumps(doc))
-        return path
-
-    @staticmethod
-    def _json(path):
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
 
     def test_wizard_copy_is_trusted_in_each_claude_account(self):
         # Bug: Claude Code asked to trust the new copy with "No, exit" selected, so Enter ended the project's first Foreman.
@@ -546,6 +494,12 @@ class RemoteProjects(RemoteProjectsCase):
         # Bug it catches: tmux 3.2 and 3.3 copy only ACCENT here and keep the service's ACCOUNT, and the check took both.
         self.assertEqual(self._wildcard_trusts('3.3a'), ['service'])
 
+    def test_pattern_with_a_posix_class_matches_as_in_tmux(self):
+        # Bug it catches: Python's fnmatch does not know [[:upper:]], so the trust went to the service's account.
+        self.term_env, self.term_update = {'ACCOUNT': 'service'}, ['ACC[[:upper:]]*']
+        profile = 'export CLAUDE_CONFIG_DIR="$HOME/$ACCOUNT"\n'
+        self.assertEqual(self._lane_trusts(profile, {'ACCOUNT': 'board'}), ['board'])
+
     def test_variable_that_tmux_removes_and_path_are_those_of_the_session(self):
         # Bug it catches: a variable of update-environment that the Board does not have stayed in the check, or PATH was
         # the service's. tmux removes the first and takes the Board's PATH.
@@ -561,113 +515,6 @@ class RemoteProjects(RemoteProjectsCase):
         dh.write(os.path.join(os.path.dirname(path), '.bash_profile'), 'echo "no network drive" >&2\nexit 3\n')
         self.assertIn("Could not read the login shell's Claude account: no network drive", self._start().json()['trustFault'])
         self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
-
-    def test_retry_does_not_trust_a_checkout_that_replaced_the_copy(self):
-        # Bug it catches: the failure was kept by path, so the retry trusted a clone that the user put there.
-        path = self._claude_home({})
-        dh.write(path, '{')
-        self.assertIn(path, self._start().json()['trustFault'])
-        os.rename(self.dest, self.dest + '-aside')
-        subprocess.run(['git', 'clone', '-q', self.origin, self.dest], check=True)
-        subprocess.run(['git', '-C', self.dest, 'remote', 'set-url', 'origin', URL], check=True)
-        dh.write(path, '{"projects": {}}')
-        r = self._start()
-        self.assertEqual(r.status, 201, r.body)
-        self.assertNotIn('trustFault', r.json())
-        self.assertEqual(self._json(path), {'projects': {}})
-
-    def test_retry_does_not_trust_a_backup_that_replaced_the_copy(self):
-        # Bug it catches: the files in .git that allow a retry came back with a backup, so the retry trusted a checkout
-        # that the Board did not make.
-        path = self._claude_home({})
-        dh.write(path, '{')
-        self.assertIn(path, self._start().json()['trustFault'])
-        aside = self.dest + '-aside'
-        os.rename(self.dest, aside)
-        shutil.copytree(aside, self.dest, symlinks=True)
-        dh.write(path, '{"projects": {}}')
-        r = self._start()
-        self.assertEqual(r.status, 201, r.body)
-        self.assertNotIn('trustFault', r.json())
-        self.assertEqual(self._json(path), {'projects': {}})
-        # Bug it catches: a check that also refuses the Board's own copy after a move away and back.
-        shutil.rmtree(self.dest)
-        os.rename(aside, self.dest)
-        self.assertEqual(self._start().status, 201)
-        self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
-
-    def _restore_snapshot(self):
-        """Put a Btrfs snapshot of the copy at the copy's path. A test cannot make a subvolume: this copies the folder,
-        and gives its marker the numbers that a snapshot has, the same inode and change time and another filesystem ID."""
-        copy_file = os.path.join(os.path.realpath(self.dest), '.git', 'conveyor-copy')
-        real_stat, real_statvfs = os.stat, os.statvfs
-        kept, volume = real_stat(copy_file), real_statvfs(copy_file).f_fsid
-        os.rename(self.dest, self.dest + '-aside')
-        shutil.copytree(self.dest + '-aside', self.dest, symlinks=True)
-        self.enterContext(mock.patch.object(
-            os, 'stat', lambda p, *a, **kw: kept if p == copy_file else real_stat(p, *a, **kw)))
-        self.enterContext(mock.patch.object(
-            os, 'statvfs', lambda p: mock.Mock(f_fsid=volume + 1) if p == copy_file else real_statvfs(p)))
-
-    def test_retry_does_not_trust_a_snapshot_that_replaced_the_copy(self):
-        # Bug it catches: a Btrfs snapshot keeps the inode and the change time, so the retry trusted a restored checkout.
-        path = self._claude_home({})
-        dh.write(path, '{')
-        self.assertIn(path, self._start().json()['trustFault'])
-        self._restore_snapshot()
-        dh.write(path, '{"projects": {}}')
-        r = self._start()
-        self.assertEqual(r.status, 201, r.body)
-        self.assertNotIn('trustFault', r.json())
-        self.assertEqual(self._json(path), {'projects': {}})
-
-    def test_snapshot_restored_while_the_retry_waits_is_not_trusted(self):
-        # Bug it catches: the retry checked the copy before its wait for Claude Code's lock, and then trusted the folder
-        # that a person had restored during the wait. The reason that it saved let the next start trust that folder.
-        path = self._claude_home({})
-        dh.write(path, '{')
-        self.assertIn(path, self._start().json()['trustFault'])
-        dh.write(path, '{"projects": {}}')
-        os.mkdir(path + '.lock')
-
-        def restored(_seconds):
-            self._restore_snapshot()
-            os.rmdir(path + '.lock')
-
-        clock = mock.Mock(monotonic=time.monotonic, sleep=mock.Mock(side_effect=restored))
-        with mock.patch.object(ds._project_checkout, 'time', clock):
-            self.assertEqual(self._start().status, 201)
-        clock.sleep.assert_called_once()
-        self.assertEqual(self._json(path), {'projects': {}})
-        self.assertEqual(self._start().status, 201)
-        self.assertEqual(self._json(path), {'projects': {}})
-
-    def _restarted_checkout(self):
-        """The module that saves the trust, as a restarted Board loads it."""
-        spec = importlib.util.spec_from_file_location('restarted_project_checkout', ds._project_checkout.__file__)
-        restarted = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(restarted)
-        return restarted
-
-    def test_restarted_board_trusts_its_copy_when_the_settings_are_repaired(self):
-        # Bug it catches: the proof that the Board made the copy was in its memory, so after a restart the user had to
-        # answer Claude Code.
-        path = self._claude_home({})
-        dh.write(path, '{')
-        self.assertIn(path, self._start().json()['trustFault'])
-        dh.write(path, '{"projects": {}}')
-        with mock.patch.object(sys.modules['dashboard_server_term_lane'], '_project_checkout', self._restarted_checkout()):
-            self.assertNotIn('trustFault', self._start().json())
-        self.assertTrue(self._json(path)['projects'][os.path.realpath(self.dest)]['hasTrustDialogAccepted'])
-
-    def test_retry_does_not_trust_a_copy_whose_trust_file_does_not_read(self):
-        # Bug it catches: a file that does not say who made the checkout was taken for a yes.
-        path = self._claude_home({'projects': {}})
-        subprocess.run(['git', 'clone', '-q', self.origin, self.dest], check=True)
-        subprocess.run(['git', '-C', self.dest, 'remote', 'set-url', 'origin', URL], check=True)
-        dh.write(os.path.join(self.dest, '.git', 'conveyor-trust.json'), '{')
-        self.assertIn('Could not read whether Claude Code trusts this folder', self._start().json()['trustFault'])
-        self.assertEqual(self._json(path), {'projects': {}})
 
     def test_start_says_why_claude_code_asks_to_trust_the_copy(self):
         # Bug: only the server's log had the reason, and the person at New terminal saw a question with none.
@@ -967,18 +814,6 @@ class RemoteProjects(RemoteProjectsCase):
             self._copy_ends()
             self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
         self.assertEqual(self._count('clone'), 1)
-
-    def test_wizard_with_the_board_on_the_build_host_has_no_copy_step(self):
-        # Bug: with one machine the finish page showed a copy that can never run.
-        with self._finished_job() as (_, step):
-            self.hosts = {'local': True, 'main': self.board, 'records': [{'repo': 'shop', 'main': '/srv/shop'}]}
-            self._write_hosts()
-            local = subprocess.CompletedProcess([], 0, json.dumps(
-                {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': 'done', 'steps': [{'name': 'doctor'}]}), '')
-            with mock.patch.object(ds, 'run_script', return_value=local):
-                self.assertEqual(step(), (True, []))
-                self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 409)
-        self.assertEqual(self._count('clone'), 0)
 
     def test_other_callers_never_copy(self):
         # Bug: sending a message to a Foreman must not clone a project.

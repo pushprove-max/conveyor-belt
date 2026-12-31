@@ -14,21 +14,16 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import AU, ds
-from term_lane_helpers import add_worktree, init_main_repo, lane_env_args
+from term_lane_helpers import (
+    add_worktree,
+    checked_fast_cmd,
+    engine_env,
+    init_main_repo,
+    lane_env_args,
+    wrap_lane_cmd,
+)
 
 REAL_TMUX = shutil.which('tmux')
-
-
-def wrap_lane_cmd(cmd):
-    return ds.term_prepend_path_cmd(os.path.join(ds.PLUGIN_ROOT, 'bin'), cmd)
-
-
-def checked_fast_cmd(env_prefix, cli, command):
-    engine = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
-    return wrap_lane_cmd(
-        f'{env_prefix} bash {engine} lane fast check --cli {cli} || '
-        f'{{ echo "Press Enter to close."; read -r reply; exit 1; }}; exec {command}'
-    )
 
 
 def unlock_local(jar):
@@ -371,7 +366,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             else:
                 self.assertNotIn('effort', sess)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
-            expected = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} {want_flags} --mode auto'
+            expected = f'{engine_env(env_prefix, cli)} bash {conveyor_sh} lane research exec --cli {cli} {want_flags} --mode auto'
             self.assertIn(f'-c {wt_real} {wrap_lane_cmd(expected)} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
@@ -525,7 +520,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             tmux_lines = dh.lines(log)
             launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {wt_real}' in ln), '')
             self.assertTrue(launch, f'expected tmux launch in {wt_real} for {cli}: {tmux_lines!r}')
-            expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode auto'
+            expected_cmd = f'{engine_env(env_prefix, cli)} bash {conveyor_sh} lane research exec --cli {cli} --mode auto'
             self.assertIn(f'-c {wt_real} {wrap_lane_cmd(expected_cmd)} ; set-option', launch)
             self.assertIn('@conveyor_kind lane-research', launch)
             self.assertIn('@conveyor_repo api', launch)
@@ -822,7 +817,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 sess = r.json()
                 self.assertEqual(sess['mode'], mode)
                 launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {res_real}' in ln), '')
-                expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode {mode}'
+                expected_cmd = f'{engine_env(env_prefix, cli)} bash {conveyor_sh} lane research exec --cli {cli} --mode {mode}'
                 self.assertIn(f'-c {res_real} {wrap_lane_cmd(expected_cmd)} ; set-option', launch)
                 self.assertIn(f'@conveyor_mode {mode}', launch)
                 self.assertNotIn('--dangerously-bypass-hook-trust', launch)

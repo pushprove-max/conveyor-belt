@@ -2,7 +2,8 @@
 // Control Tower v2's Terminal tab lifecycle (loaded before parts/ct-shell.js): /api/terms capability polling,
 // lazy #term-frame creation with allowlisted query forwarding (open, repo, session), postMessage forwarding when
 // #term-frame is already mounted, delegated in-Board deep-link routing for Open Foreman / Open in Terminal,
-// Menu badge sync, and redrawing Lanes and Projects & Foremen when terminal capability flips.
+// Menu badge sync, alerts for the Terminal page's status line, and redrawing Lanes and Projects & Foremen when terminal
+// capability flips.
 (() => {
   'use strict';
 
@@ -68,6 +69,7 @@
         ctx.frameState = null;
         drawTerminal(ctx, ctx.poll);
       }
+      settleAlerts(ctx);
     });
     frame.src = ctx.CT.termFrameSrc(openParams || window.location.href);
     host.append(frame);
@@ -122,11 +124,52 @@
     // Once fitted, the figures can take less than the available room. Only refit here on reveal.
     if (wasHidden && !strip.hidden) ctx.app().refit(true);
     syncVvWatch(ctx, isTerm);
+    settleAlerts(ctx);
   }
 
   function focusTermFrame(ctx) {
     const frame = ctx.byId('term-frame');
     if (frame) DASH_FOCUS.focusQuiet(frame);
+  }
+
+  // What takes an alert on the Terminal tab: 'ready', a Terminal page that shows it; 'loading', a page still on its way;
+  // or null, when the tab is not in view or its frame holds another page (signed out, an error page).
+  function alertPage(ctx) {
+    const { dest } = ctx.getCur();
+    if (dest !== 'terminal') return null;
+    const frame = ctx.byId('term-frame');
+    if (!frame) return ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), dest, ctx.getAutoOpenTerm()) ? 'loading' : null;
+    if (ctx.byId('term-view').hidden) return null;
+    // A frame on the browser's own error page has another origin, and its window refuses the read.
+    try {
+      if (frame.contentWindow.DASH_TERM_ALERT) return 'ready';
+      return !ctx.frameLoaded || frame.contentDocument.readyState !== 'complete' ? 'loading' : null;
+    } catch { return null; }
+  }
+
+  // Hands alerts to the Terminal page in view, which shows them in its status line (terminal-alert.js), or keeps them
+  // while that page loads (settleAlerts). False when the tab has no such page: the caller then shows them itself.
+  // showToasts does that for the kept ones, if no Terminal page comes.
+  function showAlerts(ctx, alerts, showToasts) {
+    const page = alertPage(ctx);
+    if (!page) return false;
+    if (page === 'loading') ctx.heldAlerts.push({ alerts, showToasts });
+    else postAlerts(ctx, alerts);
+    return true;
+  }
+
+  function postAlerts(ctx, alerts) {
+    ctx.byId('term-frame').contentWindow.postMessage({ type: 'conveyor-term-alert', alerts }, window.location.origin);
+  }
+
+  // The kept alerts, once the page is loaded, or the tab is left before that.
+  function settleAlerts(ctx) {
+    const page = ctx.heldAlerts.length ? alertPage(ctx) : 'loading';
+    if (page === 'loading') return;
+    const held = ctx.heldAlerts;
+    ctx.heldAlerts = [];
+    if (page) postAlerts(ctx, held.flatMap((x) => x.alerts));
+    else for (const x of held) x.showToasts();
   }
 
   function onDeepLink(ctx, e) {
@@ -225,6 +268,10 @@
         setKeyboardOpenClass(ctx, data.open && ctx.getCur().dest === 'terminal');
         return;
       }
+      if (data.type === 'conveyor-term-alert-open' && Array.isArray(data.alerts) && data.alerts.length) {
+        window.CT_NOTIFY.openAlerts(data.alerts);
+        return;
+      }
       if (data.type !== 'conveyor-term-agent-state' || !Array.isArray(data.attached) ||
           !data.attached.every(s => typeof s?.id === 'string' && s.id)) return;
       ctx.frameState = { attached: new Map(data.attached.map(s => [s.id, s])), activeSessionId: data.activeSessionId };
@@ -237,7 +284,7 @@
   }
 
   function create(deps) {
-    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null, kbdOpen: false, frameLoaded: false, pendingOpenParams: null };
+    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null, kbdOpen: false, frameLoaded: false, pendingOpenParams: null, heldAlerts: [] };
     return {
       isOn: () => ctx.state.on === true,
       isKnown: () => ctx.known,
@@ -246,6 +293,7 @@
       menuTerminal: () => menuTerminal(ctx),
       syncTermView: (openParams) => syncTermView(ctx, openParams),
       focusTermFrame: () => focusTermFrame(ctx),
+      showAlerts: (alerts, showToasts) => showAlerts(ctx, alerts, showToasts),
       onDeepLink: (e) => onDeepLink(ctx, e),
       loadTerminalCapability: () => loadTerminalCapability(ctx),
       refreshIfDue: () => refreshIfDue(ctx),

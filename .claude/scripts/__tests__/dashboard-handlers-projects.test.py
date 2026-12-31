@@ -262,7 +262,7 @@ class ProjectsHandlerTests(unittest.TestCase):
             self.assertNotIn('add the existing folder', err)
             self.assertIn('conveyor/host.json', err)
 
-        # Reset host.json and verify one-machine setup (target=None) does not enqueue pending entries.
+        # Reset host.json. On one machine the job waits too, for the Board to turn the Conveyor plugin on at its end.
         dh.host_file([
             {'repo': 'sample', 'main': HM},
             {'repo': 'newproj', 'main': '/srv/other/newproj'},
@@ -278,7 +278,8 @@ class ProjectsHandlerTests(unittest.TestCase):
             r = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
             self.assertEqual(r.status, 200, r.text)
             self.assertFalse(r.json()['registered'])
-        self.assertEqual(ds.read_pending(), [])
+        self.assertEqual([(e['job'], e['host']) for e in ds.read_pending()], [(JOB_1, 'local')])
+        ds.remove_pending(JOB_1)
         self.assertEqual(_read_host_json(), before)
 
     def test_poller_registers_finished_remote_job_without_status_get(self):

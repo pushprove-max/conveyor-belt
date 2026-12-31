@@ -190,6 +190,27 @@ class Health(unittest.TestCase):
         after it, the refusals and flaky pushes of the 24 hours alone, untimed, split and unchecked."""
         self.assertEqual(enc(health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES)), EXPECT["lineparts"])
 
+    def test_review_retry_is_counted_for_a_part(self):
+        """Bug caught: health gave no reviewRetried on a card of issue 0, so a part's second block looked like its first.
+        p2 follows p1, given back by review-retry; q1 is another part; r2 fixes the main-red commit of r1. The review
+        blocked b1, a land-branch card of branch b, and b2 is its next card, by entry e9, which holds b1 in its was; c is
+        a later, unrelated card of a new branch b, which counted b1's retry when the branch's name was the key; p3 is a
+        land-branch card of part p1 (its entry), blocked by its review too; n names no key. The pick (no retriedBy) gave back a review block of g1 and a failed build of h1, and the owner a
+        review block of o1: only g2 is the second such block of its part."""
+        why = "the fix for [P1] a.txt did not hold after 1 round"
+        back = {"reason": why, "retriedAt": f"{DAY0}02:00:00Z"}
+        old = [x for c, kw, end in (("p1", {"entry": "p1"}, {"retriedBy": "review-retry"}), ("r1", {"mainRed": "abc"}, {"retriedBy": "review-retry"}),
+                                    ("b1", {"branch": "b"}, {"retriedBy": "review-retry"}), ("g1", {"entry": "g1"}, {}),
+                                    ("h1", {"entry": "h1"}, {"reason": "the build failed"}), ("o1", {"entry": "o1"}, {"retriedBy": "owner"}))
+               for x in (ln(c, 0, "picked", "01:00:00", **kw), ln(c, 0, "blocked", "01:30:00", **{**back, **end}))]
+        rec = [x for c, kw in (("p2", {"entry": "p1"}), ("q1", {"entry": "q1"}), ("r2", {"mainRed": "abc"}),
+                               ("b2", {"noIssue": "Branch: b", "entry": "e9"}), ("c", {"branch": "b"}),
+                               ("p3", {"branch": "p1", "entry": "p1"}), ("n", {}), ("g2", {"entry": "g1"}), ("h2", {"entry": "h1"}), ("o2", {"entry": "o1"}))
+               for x in (ln(c, 0, "picked", "03:00:00", **kw), ln(c, 0, "blocked", "04:00:00", reason=why))]
+        tc = {"cards": [{"id": "e9", "card": "b2", "was": ["b1"]}, {"id": "q1", "card": None}]}
+        self.assertEqual({b["card"]: b.get("reviewRetried") for b in health.blocks(health.cards(rec), rec, old, tc)},
+                         {"p2": True, "q1": False, "r2": True, "b2": True, "c": False, "p3": True, "n": None, "g2": True, "h2": False, "o2": False})
+
     def test_push_after_failed_filing_stays_blocked(self):
         """Bug caught: a card that landed, then failed to file its follow-ups (a blocked line with filing: landfile(),
         lib/cardland.sh), then pushed was read as landed, so the Foreman's blocked list dropped it. A blocked line with
@@ -911,6 +932,28 @@ class PushFixRecheck(unittest.TestCase):
         self.records.rewrite(self.st, "cards", (pick + "\n" + cls + "\n").encode("utf-8"))
         pe = self._ended()
         self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), ("closed", True))
+
+    def test_push_fix_between_the_two_steps_of_a_shut_is_not_blocked(self):
+        """Bug caught (#4808): a push's fix card that `shut` ended, its closed line not written yet, was put back in
+        needsYou.blocked by the push item, and named blocked by the push wake and by the card that waits on it."""
+        waiter = "c20261110T021300-ex-6"
+        lines = [*map(json.dumps, self.changed), self.asmfix.line(self.fix_card, 0, "picked", "02:11:00", mainRed=self.sha),
+                 self.asmfix.line(waiter, 6, "picked", "02:13:00"), self.asmfix.line(waiter, 6, "start", "02:14:00", of="test")]
+        cards_dir = next(a.split("=", 1)[1] for a in self.args if a.startswith("cards="))
+        self.asmfix.write(os.path.join(cards_dir, waiter + ".live"), json.dumps(
+            {"step": "test", "at": f"{DAY0}02:14:00Z", "last": f"{DAY0}11:59:00Z", "turns": 0, "pid": os.getpid(), "waits": {"on": self.fix_card}}))
+        for reason, state in (("shut by the owner", "closed"), ("shut by the engine", "closed"), ("tests failed", "blocked")):
+            with self.subTest(reason=reason):
+                blk = self.asmfix.line(self.fix_card, 0, "blocked", "02:15:00", reason=reason)
+                self.records.rewrite(self.st, "cards", ("\n".join([*lines, blk]) + "\n").encode("utf-8"))
+                rc, out, err = self.asmfix.run_in(self.st, self.args)
+                self.assertEqual(rc, 0, err)
+                snap = json.loads(out)
+                self.assertEqual(self.fix_card in [x["card"] for x in snap["needsYou"]["blocked"]], state == "blocked")
+                self.assertEqual([x["waitsOn"]["state"] for x in snap["health"]["waitingOnCard"]], [state])
+                for pe in (snap["health"]["pushError"], self._ended()):
+                    self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), (state, True))
+                    self.assertIn(f"its fix card {self.fix_card} is {state}", self._wake(pe)[0][3])
 
     def test_endedrows_waits_for_mainred_lock_during_pick(self):
         import fcntl

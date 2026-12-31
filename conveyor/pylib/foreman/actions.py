@@ -280,9 +280,9 @@ def _standing_retry(repo, proposal, target):
         return None
     if not isinstance(blocked, list) or not all(isinstance(b, dict) for b in blocked):
         return None
-    # The engine retries the whole issue, even when the proposal names a card.
+    # The engine retries the whole issue, even when the proposal names a card. A card with no issue (0) is retried alone.
     number = str(target).rsplit("-", 1)[-1]
-    matches = [b for b in blocked if str(b.get("issue")) == number]
+    matches = [b for b in blocked if str(b.get("issue")) == number and (number != "0" or b.get("card") == target)]
     if len(matches) != 1:
         return None
     card = matches[0].get("card")
@@ -292,7 +292,7 @@ def _standing_retry(repo, proposal, target):
         return None
     rows = common_wake.retryable(json.dumps(matches), ".", repo, main, None,
                                  common.FD + "/conveyor-reported.txt", host=host)
-    return (card, number) if rows == [f"{card}\t{number}"] else None
+    return next(common_wake.retryacts(rows), None)
 
 
 def _propose(history, proposal, check, key):
@@ -303,17 +303,17 @@ def _propose(history, proposal, check, key):
     retry = _standing_retry(repo, proposal, act["args"][0]) if act["verb"] == "retry" else None
     if not retry:
         return picker.open_question(history, question(proposal), proposal)
-    card, number = retry
-    argv = ["retry", number]
-    log = ["auto", "act", "review-retry", f"retried #{number}: its card {card} was blocked by its review"]
+    card, takes, ref, _, did = retry
+    argv = ["retry", takes]
+    log = ["auto", "act", "review-retry", did]
     for command in (argv, log):
         check([common_claim.launcher_path(), "ask", repo, *command])
     call = history._put("request", receipt(act, standing=True))
     rc, output = _ask(repo, proposal, argv, None, card)
     if not rc:
-        rc, line = _ask(repo, proposal, log, None)
+        rc, line = _ask(repo, proposal, log, None, card)
         if rc:
-            line = f"#{number} was retried but the act was not logged. " + line
+            line = f"{ref} was retried but the act was not logged. " + line
         if not files.PRIVATE.search(line):
             print(line.rstrip(), flush=True)
         output += "\n" + line

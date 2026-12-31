@@ -23,7 +23,7 @@
     notice(h, box, r, api);
     if (r.stale && !api.locked) return studio.prepend(box);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, #plan-dec-draft, .plan-file-dec, #plan-go-file, #plan-md-copy, #plan-md-download, .plan-copy-answer, .plan-point-more, .opt-zoom')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, #plan-dec-draft, .plan-file-dec, #plan-go-file, #plan-md-copy, #plan-md-download, #plan-spec-preview, #plan-spec-download, #plan-spec-retry, .plan-copy-answer, .plan-point-more, .opt-zoom')) b.disabled = true;
     });
     if (box.childNodes.length) studio.prepend(box);
   }
@@ -173,6 +173,7 @@
     }
     if (spend) meta.append(spendChip(ctx, spend));
     meta.append(ctx.chip(item.badge, item.tone));
+    if (p.spec) meta.append(ctx.text.fill(h('span', 'saved-card-spec'), `spec: ${p.spec.name} (${window.BELT_RULES.diffBytes(p.spec.bytes, 1)})`, '', new Set(), 'title'));
     if (shots) meta.append(ctx.chip(`🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`, 'quiet'));
     meta.append(label, ctx.since(when, ' ago'));
     foot.append(acts);

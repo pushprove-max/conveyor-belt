@@ -129,11 +129,11 @@ TAC = {"cards": [{"id": f"e{n}", "card": f"c{n}"} for n in (1, 2, 3)]}
 DECLINED = {"id": "d1", "time": f"{DAYS9}T00:00:00Z", "card": "k1", "issue": 21, "finding": "[P2] a.txt:1 a nit", "by": "judge",
             "why": "claim wrong: guarded", "kind": "claim wrong", "repo": "main"}
 
-# The engine's texts a reason "@NAME" in the records stands for (SHUT and OWNSHUT, lib/issues.sh; GONE, lib/run.sh),
-# put in before the run.
+# The engine's texts a reason "@NAME" in the records stands for (SHUT, lib/issues.sh; OWNSHUT, lib/paths.sh; GONE,
+# lib/run.sh), put in before the run.
 NAMES = {"@SHUT": "the issue was closed by hand while the card was blocked", "@OWNSHUT": "shut by the owner",
          "@GONE": "its process was gone: the machine or the loop stopped"}
-# The keys the engine's hand-off gave the snapshot from their one source (the shut reasons of lib/issues.sh and
+# The keys the engine's hand-off gave the snapshot from their one source (the shut reasons of lib/issues.sh and lib/paths.sh, and
 # blockwhy(), lib/snapshot.sh), and the limits it loaded (snapargs()).
 BWHY = {"ownshut": "shut by the owner",
         "gone": ["its process was gone: the machine or the loop stopped", "its process was stopped by a signal, so the engine ended the card",

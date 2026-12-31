@@ -321,7 +321,7 @@
                   elif $l.step == "closed" then "landing (issue closed)"
                   # A push that went on over a pre-push hook that failed naming test files that each passed alone (pushone()).
                   elif $l.step == "pushed" then "pushed" + (($l.flaky | objects | " (flaky: passed alone: \(.files | join(", ")))") // "")
-                  elif $l.step == "push" then (if $l.result == "ok" then "push" else "push failed" end)
+                  elif $l.step == "push" then (if $l.result == "ok" then "push" elif $l.result == "stopped" then "push stopped" else "push failed" end)
                   # An issue a card landed with unmet Done-when items (open, lib/dwopen.sh dwkept()) stays open.
                   elif $l.step == "issue" then (if $l.result != "ok" then "issue not closed" elif ($l.open | type) == "array" and $l.open != [] then "issue kept open" else "issue closed" end)
                   elif $l.step == "filed" then "follow-ups filed" elif $l.step == "blocked" then "stopped"

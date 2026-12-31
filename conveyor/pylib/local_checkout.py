@@ -6,6 +6,7 @@ and conveyor/lib/hostlocal.sh delegates to it. When host_cfg targets a remote SS
 (matching .claude/scripts/hostfile.sh semantics), records[].main is never passed to local
 os.lstat, os.path.exists, os.path.realpath, cd, or git -C.
 """
+import errno
 import ipaddress
 import json
 import os
@@ -256,6 +257,16 @@ def _run(argv):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout.decode("utf-8", "surrogateescape").strip() if r.returncode == 0 else None
+
+
+def exclude(checkout, pattern):
+    """Add the line pattern once to git's exclude file of checkout's repository, by excludeadd() (lib/control.sh)."""
+    code = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    r = subprocess.run(["bash", "-c", 'HERE=$1; . "$1/lib/control.sh" && excludeadd "$2" "$3"', "_", code, checkout, pattern],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False)
+    if r.returncode:
+        said = r.stderr.strip().splitlines()
+        raise OSError(errno.EIO, said[-1] if said else "the line could not be added", checkout)
 
 
 def _read_regular(folder, rel_dir, name, max_bytes):

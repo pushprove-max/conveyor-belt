@@ -13,7 +13,7 @@ record's own:
     and wakes nothing for, unless that retry fails, the review marks a visible change as unapproved,
     its reason holds a word of auto.reserved or an item of the
     owner's profile, `auto reserved` fails on the record's host (no retry runs then), or its card came after an
-    earlier review-retry of its issue (an issue is given back once), each of which it leaves blocked (retryable(),
+    earlier review-retry of its issue, or of its part with no issue (each is given back once), each of which it leaves blocked (retryable(),
     common_wake.py, reviewretry()); a card still blocked 30 minutes after a poll first listed it, and once an hour after,
     while no open owner question names its issue (stillblocked()); of a snapshot made before the last change to the
     card records, only a card health still lists blocked, or, when health does not read, one the snapshot's
@@ -111,8 +111,8 @@ from .watch_record import f, key2, rm, write
 PLOG_MAX = 1000  # past this many lines the poll log keeps the newest half
 FIRST = ["needs the owner's yes", "blocked", "stuck", "unreachable", "landed"]  # the kinds a wake's first line names first
 BARE = re.compile(r" \(as of [0-9]{2}:[0-9]{2}Z\)$")
-TAIL = re.compile(r"^( \(as of [0-9]{2}:[0-9]{2}Z\))?(; (the review-retry of #[0-9]+ failed|#[0-9]+ was retried \(review-retry\), "
-                  r"but the act was not logged|review-retry left it for the owner): .*)?$")
+TAIL = re.compile(r"^( \(as of [0-9]{2}:[0-9]{2}Z\))?(; (the review-retry of (#[0-9]+|card [A-Za-z0-9._-]+) failed|"
+                  r"(#[0-9]+|card [A-Za-z0-9._-]+) was retried \(review-retry\), but the act was not logged|review-retry left it for the owner): .*)?$")
 SINCE = re.compile(r" is blocked since (?P<t>[0-9T:-]+Z):")
 LATE = ("slow push", "landed work waits")
 # Status lines with no "needs you". A late push is the Foreman's to handle, not the owner's.

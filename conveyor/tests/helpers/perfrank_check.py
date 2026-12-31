@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """In-process checks of a profile's effect on perf-audit for conveyor/tests/perfprofile.test.sh: <mode> <checkout>."""
 import contextlib
+import cProfile
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 
@@ -25,6 +27,14 @@ CODE = {
                             f'    return says\n\n\n' for name in ('one', 'two')),
     # A query loop of the module itself on lines 5 and 6.
     'app/top.py': "def idle():\n    return 1\n\n\nfor i in ids:\n    cur.execute('SELECT v FROM t WHERE k = ?', (i,))\n",
+    # A function on one line, line 1 or line 2, above a query loop of the module.
+    'app/first.py': "def idle(): return 1\n\n\nfor i in ids:\n    cur.execute('SELECT v FROM t WHERE k = ?', (i,))\n",
+    'app/single.py': "import os\ndef idle(): return 1\n\n\nfor i in ids:\n    cur.execute('SELECT v FROM t WHERE k = ?', (i,))\n",
+    # Two functions in late(), after its query loop: idle() on lines 5 and 6, one() on line 7 alone.
+    'app/header.py': f'def late(cur, ids):\n{QUERY}    if ids:\n        def idle(value=sum(range(9))):\n            return value\n'
+                     '        def one(value=sum(range(9))): return value\n',
+    # The same loop on lines 6 and 7, beside an idle() under an `if` on lines 2 and 3.
+    'app/under.py': "if ids:\n    def idle():\n        return 1\n\n\nfor i in ids:\n    cur.execute('SELECT v FROM t WHERE k = ?', (i,))\n",
 }
 
 
@@ -58,13 +68,23 @@ def load(cost, **fields):
 
 
 def prepare(name, sha, now=NOW):
-    """The exit status and the text of `perfprofile.py prepare`, and the path of its output."""
+    """The exit status and the reason of `perfprofile.py prepare`, and the path of its JSON, written as ca_profile() does."""
     out, text = os.path.join(STATE, 'prepared'), io.StringIO()
     with contextlib.suppress(FileNotFoundError):
         os.unlink(out)
     with contextlib.redirect_stdout(text):
-        rc = pp.main(['perfprofile.py', 'prepare', name, FOLDER, ROOT, sha, now, out])
-    return rc, text.getvalue().strip(), out
+        rc = pp.main(['perfprofile.py', 'prepare', name, FOLDER, ROOT, sha, now])
+    why, _, profile = text.getvalue().partition('\n')
+    if profile:
+        with open(out, 'w', encoding='utf-8') as f:
+            f.write(profile)
+    return rc, why, out
+
+
+def captured(name):
+    """Date a file of the profiles folder, whose format holds no time of its own, at CAPTURED."""
+    stamp = pp.datetime.strptime(CAPTURED, pp.TIME_FORMAT).replace(tzinfo=pp.timezone.utc).timestamp()
+    os.utime(os.path.join(FOLDER, name), (stamp, stamp))
 
 
 def candidates(sha, prepared=None, now=NOW):
@@ -127,11 +147,36 @@ def check_places(sha):
     # A frame with no function counts on the lines of the site (line 3).
     assert measured(sha, doc(sha, {'path': 'app/b.py', 'line': 3, 'self': 480_000})) == (
         'hot', '480 ms CPU on these lines · 24% of profile')
-    # Bug: a cost that is given to the module promotes its loop, although the line is in idle() (lines 1 and 2).
-    top = {'path': 'app/top.py', 'symbol': '<module>', 'self': 480_000}
-    for line, state in ((None, 'hot'), (2, None), (5, 'hot')):
-        got = measured(sha, doc(sha, {**top, **({'line': line} if line else {})}), '<module>')
+
+    def module(content, path):
+        """What the profile gives the loop of the module of this file, or None."""
+        return next(c for c in ranked(sha, content)[0] if (c['path'], c['symbol']) == (path, '<module>')).get('measured')
+    # Bugs: a cost that is given to the module promotes its loop, although the line is in idle() (top.py line 2,
+    # under.py line 3, where idle() is under an `if`, and single.py line 2 and first.py line 1, which are all of idle());
+    # the `def` line, which the module runs, counts as idle() (top.py line 1).
+    for path, line, state in (('app/top.py', None, 'hot'), ('app/top.py', 1, 'hot'), ('app/top.py', 2, None),
+                              ('app/top.py', 5, 'hot'), ('app/under.py', 3, None), ('app/under.py', 6, 'hot'),
+                              ('app/single.py', 2, None), ('app/single.py', 5, 'hot'), ('app/first.py', 1, None)):
+        got = module(doc(sha, {'path': path, 'symbol': '<module>', 'self': 480_000, **({'line': line} if line else {})}), path)
+        assert (got and got['state']) == state, (path, line, got)
+    # Bugs: the cost of a nested function's default argument, which late() evaluates, is lost (line 5); a line in the body
+    # of a nested function counts for late() (line 6, and line 7, which holds the default and the body of one()).
+    for line, state in ((5, 'hot'), (6, None), (7, None)):
+        got = measured(sha, doc(sha, {'path': 'app/header.py', 'symbol': 'late', 'line': line, 'self': 480_000}), 'late')
         assert (got and got[0]) == state, (line, got)
+    # Bug: the module's cost is lost on the way from a real cProfile capture, which gives it line 1: there idle() starts
+    # (top.py), or is whole (first.py).
+    for path in ('app/top.py', 'app/first.py'):
+        stats = cProfile.Profile()
+        stats.runctx(compile(CODE[path], f'{ROOT}/{path}', 'exec'), {'ids': range(99), 'cur': sqlite3.connect(':memory:').execute(
+            'CREATE TABLE t (k, v)')}, {})
+        stats.dump_stats(os.path.join(FOLDER, 'module.prof'))
+        captured('module.prof')
+        profile = pp.export(os.path.join(FOLDER, 'module.prof'), ROOT, sha)
+        # Bug: the export gives the module's whole cost to line 1, as if it was measured there.
+        assert [(e['symbol'], e.get('line')) for e in profile['entries']] == [('<module>', None)], profile
+        got = module(profile, path)
+        assert got and 'wall or CPU time in this function' in got['text'], (path, got)
 
 
 def check_rank():
@@ -162,8 +207,7 @@ def check_rank():
     assert ranked(sha, doc(sha, load(480_000)), now=late)[1] == 'it is more than 7 days old'
     # Bug: a stack file, which names no commit, passes as a profile of the pinned one.
     write('s.folded', 'load (app/b.py:3) 500\n')
-    stamp = pp.datetime.strptime(CAPTURED, pp.TIME_FORMAT).replace(tzinfo=pp.timezone.utc).timestamp()
-    os.utime(os.path.join(FOLDER, 's.folded'), (stamp, stamp))
+    captured('s.folded')
     rc, why, out = prepare('s.folded', sha)
     got = next(c for c in candidates(sha, out) if c['symbol'] == 'load')['measured']
     assert (rc, why, got['state']) == (0, 'its format names no commit', 'context'), (rc, why, got)

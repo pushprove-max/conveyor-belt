@@ -40,8 +40,7 @@ SNAPLOCK=$KEPT.lock
 # SNAPT holds this build's stages in microseconds, SNAPT0 when it began (EPOCHREALTIME, its decimal mark taken out).
 # SNAPSTAGES: the stages of a line, in the order snaptimesadd writes them and snaptimesprint prints them.
 SNAPT0='' SNAPTIMESKEEP=500 # read by pylib/snapshot/facts.py and snaporigin.test.sh
-# The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
-NOTES=$ST/foreman-notes NOTELEASE=300
+. "$HERE/lib/foremanfirst.sh" || exit 1 # who has a blocked card (snapprint)
 SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug suiteplan patternscan testfiles testrules survey lane run machine install setup'
 . "$HERE/lib/triage.sh" || exit 1
 times=''
@@ -543,13 +542,13 @@ KEPTBY=' | ([.belt | arrays | .[] | objects | select(.card | strings) | {key: .c
       | ([.open | objects | .issues | arrays | .[] | objects | select(.issue | numbers) | {key: (.issue | tostring), value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbi
       | ([.queue | objects | .cards | arrays | .[] | objects | select(.from | strings) | {from} as $f | (.pins // [.card])[] | strings | {key: ., value: $f}] | from_entries) as $kbe
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
-# snapprint()'s Foreman notes filter: attaches notes to kept needsYou.blocked while still blocked, appends newly blocked
-# noted cards from recordsNow.blocked to needsYou.blocked (fromRecords: true), and removes those added cards from .belt
+# snapprint()'s Foreman filter: says who has each kept card of needsYou.blocked while still blocked, appends newly blocked
+# cards, with the Foreman or with why they need the owner, from recordsNow.blocked to needsYou.blocked (fromRecords: true), and removes those added cards from .belt
 # so Pulse and the Board never draw one card as both running and blocked.
 NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
       | (.needsYou | objects | .blocked | arrays) |= noted($held)
       | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
-        then [.needsYou.blocked[].card] as $kb | [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}] as $add
+        then [.needsYou.blocked[].card] as $kb | [$r.blocked[] | select((.foreman // .foremanWhy) != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}] as $add
           | .needsYou.blocked += $add
           | if $add != [] then ([$add[].card | strings]) as $ac | (.belt | arrays) |= map(select((.card | IN($ac[])) | not)) else . end
         else . end'
@@ -624,19 +623,14 @@ snapprint() {
   at=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$s")
   # The shell's own test of the times (to the nanosecond, as find -newer): no program on each read.
   { [ "$STATE" -nt "$KEPT" ] || [ "$RETRIED" -nt "$KEPT" ]; } && newer=true; [ ! "$CONTROL" -nt "$KEPT" ] || ctl=true
-  # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh) are read at each print, not by the build:
-  # they end when the Foreman's watcher stops renewing them (its session gone), which changes no input of the build.
-  # While renewed at most NOTELEASE seconds ago, a blocked card with a note gets it as foreman {note, ask, since}: one
-  # of recordsNow's blocked (a card blocked after the build began, which then joins needsYou.blocked too) and one of
-  # the kept needsYou.blocked (below), including the push item for a blocked fix, only when the card was blocked before the note was
-  # written (a card blocked again since has a note of an earlier block). One program more, only while there are notes.
-  # The notes go to jq as a file ($fn, na; nf only while renewed): as an argument, a long line is too long for one.
-  local ns='' nt='' nj='' na='' nf='' rr
-  { { read -r ns nt; IFS= read -r nj; } < "$NOTES"; } 2>/dev/null && [ -n "$ns" ] && [[ $nt =~ ^[0-9]+$ ]] \
-    && na='(($fn | try fromjson catch null | objects) // {}) as $fn | ' && [ $((EPOCHSECONDS - nt)) -le "$NOTELEASE" ] \
-    && nf='def noted($held): map(if (.card | type) == "string" and ($fn[.card] | type) == "object"
-          and ($held == null or (.card | IN($held[]))) and (($fn[.card].since | strings) // "") >= ((.since | strings) // "")
-        then . + {foreman: ($fn[.card] | {note: ((.note | strings) // ""), ask: (.ask == true), since: ((.since | strings) // null)})} else . end);'
+  # Who has a blocked card (foremanhas(), lib/foremanfirst.sh) is read at each print, not by the build: it changes as
+  # the Foreman's watcher renews or stops and as time passes, which change no input of the build. Each blocked card gets
+  # foreman {note, ask, since}, or foremanWhy: those of recordsNow's blocked (a card blocked after the build began,
+  # which then joins needsYou.blocked too, with who has it) and of the kept needsYou.blocked (below), the push item for a blocked fix too.
+  # The notes and the questions go to jq as files ($fn, na; $ff, nf): as an argument, a long line is too long for one.
+  local na='' nf='' rr
+  if foremanstate; then nf="$FOREMANJQ"' def noted($held): map(if $held == null or (.card | IN($held[])) then foremanhas($ff[0]) else . end);'; fi
+  [ -z "$FOREMANRAW" ] || na='(($fn | try fromjson catch null | objects) // {}) as $fn | '
   # recordsReadAt (epoch seconds, to the millisecond) is the clock just before recordsNow's read, never after it: the
   # Stop hook dates the read by it (keptblocked(), pylib/foreman/common.py). snapshotAt + snapshotAge cannot, as
   # snapshotAt is cut to the second and snapshotAge counts from the kept file's time to the millisecond.
@@ -648,7 +642,7 @@ snapprint() {
   r=${r:-null}
   snapupdate
   if [ -n "$readrows" ]; then
-    [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
+    [ -z "$nf" ] || [[ $r != *'"blocked":[{'* ]] || ! rr=$(jq -c --slurpfile ff <(printf '%s' "$FOREMANNOW") "$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
     if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows, .pushTimed, .ftCases, .ftRun)' <<<"$r"); fi
     printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
@@ -681,10 +675,10 @@ snapprint() {
   else jf='del(.priceNotes, .repeatNotes)'; fi
   snaploopnow
   local ct='' am; snapheld; am=$(answeredat)
-  # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
-  # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
-  # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
-  # build began) joins needsYou.blocked, fromRecords true as on the Board: Pulse and the Board's Needs you column read
+  # Who has each blocked card, from nf above: a card of the kept
+  # needsYou.blocked says so while the records still hold it blocked (recordsNow's blocked, when the records are
+  # newer than the build: a retry took its lines out). A card of recordsNow's blocked that was blocked after the
+  # build began joins needsYou.blocked, fromRecords true as on the Board: Pulse and the Board's Needs you column read
   # only needsYou, so its note would else show nowhere but in Overview until the next build. foremanNoteAt: the newest note's since (null with none), which a retry leaves, and the lease's end (na): a Board that read no snapshot until then gets it too. The Board keeps it (foreman_notes).
   [ -z "$nf" ] || jf+="$kb | $nf$NOTESNOW"
   [ -z "$na" ] || jf+=' | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'
@@ -711,7 +705,7 @@ snapprint() {
   jf+=' | ($r.pushRows // []) as $pushes
     | (.needsYou | objects | .blocked | arrays) |=
         (map(select(.push != true and (.card | IN($pushes[].card) | not))) + $pushes)'
-  [ -z "$nf" ] || jf+=" | $nf (.needsYou | objects | .blocked | arrays) |= noted(null)"
+  [ -z "$nf" ] || jf+=' | (.needsYou | objects | .blocked | arrays) |= map(if .push == true then foremanhas($ff[0]) else . end)'
   [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # Release and Shut change the waiting cards before the next build replaces the Board's snapshot.
   local heldargs=()
@@ -724,7 +718,7 @@ snapprint() {
   fi
   jf+=' | if ($r.ftCases | type) == "array" and ($r.ftRun | type) == "object" and ((.fullTest | objects | .last | objects | {time, started, sha, id}) == $r.ftRun) then (.fullTest | objects | .last | objects).cases = $r.ftCases else . end'
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
-  triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
+  triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$FOREMANRAW") --slurpfile ff <(printf '%s' "${FOREMANNOW:-null}") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
 }
 # A retry resumes work. A push after a failed filing leaves the card blocked (rows.jq filingfail).
 RECENDS='| ($new | group_by(.card)
@@ -827,8 +821,8 @@ recordsnow() { # <snapshotAt> [<counts>]
         delete prior[c]
       }
       if (p) print }' "$STATE" \
-    | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
-      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def checkfailed:/p; /^def stepname:/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
+    | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
+      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def checkfailed:/p; /^def stepname:/p; /^def tobeshut(/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
       '"$(sed -n '/^ *def sixsteps(/,/end);$/p' "$HERE/jq/track.jq")"'
       ($tc[0] + $mr[0] | replaced) as $replaced |
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
@@ -874,10 +868,9 @@ recordsnow() { # <snapshotAt> [<counts>]
             | {sessionAt: .cur, replyFix: .rc}
           else null end;
         def yes: (.reason | type) == "string" and (.reason | startswith($yes) or startswith($lintyes));
-        # Not blocked: a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh), as
-        # health() leaves it out (lib/views.sh): the Foreman reads this list in place of health.blocked (pylib/foreman/common_wake.py).
-        def privshut: $priv != "" and ((.reason | strings | startswith($priv)) // false);
-        {blocked: [$all[] | select((yes or privshut) | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
+        # Not blocked: a card about to be closed as shut (tobeshut, jq/rows.jq), as health() leaves it out (lib/views.sh):
+        # the Foreman reads this list in place of health.blocked (pylib/foreman/common_wake.py).
+        {blocked: [$all[] | select((yes or tobeshut([$priv, $ownshut, $engshut])) | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
          building: $loop.building, waitingCount: $loop.waiting, running: $loop.running,
          landed: ([$s.belt | arrays | .[] | objects | select(.landed == true and .step == "push" and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | .card]
            | map(select(IN($loop.cards // [] | .[]) | not)) | unique | length),

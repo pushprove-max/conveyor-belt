@@ -830,11 +830,19 @@ the project, or shows the conflict reason if that name already points to another
 
 The Board then copies the project to its own machine, so that a Foreman can start there from **+ New terminal**. The
 last step, **Copy to this machine**, shows this. If the machine already has a checkout of the project, the Board uses
-it. Until the copy succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not marked as done.
-If the copy fails, the project stays on the Board and builds cards, and the step shows the reason. Correct the cause and
+it. The step also turns on the Conveyor plugin for Claude Code in the checkout, with the entry that the Board's own
+project uses. It is done only when the plugin is on in the Claude account that **+ New terminal** uses, also when your
+login profile names that account with `CLAUDE_CONFIG_DIR`. If Claude Code is not installed on that machine, the step
+fails and says so. Until the step succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not
+marked as done.
+If the step fails, the project stays on the Board and builds cards, and the step shows the reason. Correct the cause and
 click **Try again** in that step. This repeats only the copy, not the job. If you open the job again and a new check of
 the checkout fails too, the step shows both reasons. If the Board restarts before the copy succeeds, it makes the copy
-again without a click. When the Board runs on the build machine, there is no such step.
+again without a click.
+
+When the Board runs on the build machine, there is nothing to copy. The last step is then **Turn on the Conveyor
+plugin**. It has the same check, the same reasons and the same **Try again**. Until it is done, the finish page says that
+a Claude Code Foreman cannot start here.
 
 Claude Code asks whether to trust a folder the first time it runs there. For the copy that it makes, the Board saves
 your trust in Claude Code's own settings, so the first Foreman starts without the question. **Review** tells you this
@@ -846,12 +854,18 @@ Claude account that it finds on its machine: the default login, the accounts in 
 `CLAUDE_CONFIG_DIR` folder of the Board, of the terminal service and of your login shell's profile. To read these
 folders, the Board runs your login shell, and starts the terminal service if terminals are on and the service is down.
 An answer that you gave for the folder does not change. A checkout that you put in place of the copy,
-for example from a backup, keeps its trust setting.
+for example from a backup, keeps its trust setting. If you replace the copy while the Board saves your trust, the Board
+takes the trust back. If it cannot, the start stops, and the message names the setting to remove. The next start, or
+resume of a Claude Code session in that folder, tries again before Claude Code opens, also after the Board restarts. If
+the settings file is missing or changed since then, the Board does not change it: Claude Code does not start, and the
+message says what to do. The other CLIs start as usual.
 
 If the Board cannot save the setting, **Copy to this machine** shows the reason, also after the Board restarts, and
 setup continues. Claude Code then asks, and the terminal shows **Waiting for input**. Each later start of Claude Code in
-that copy tries to save the setting again, and shows the reason above the terminal if it fails. When the Board runs on
-the build machine, it makes no copy and Claude Code asks as usual.
+that copy tries to save the setting again, and shows the reason above the terminal if it fails. If an older version of
+the Board made the copy, the Board may be unable to tell it from a restored snapshot. The Board then does not try again,
+and the message names the file to delete after you answer Claude Code. When the Board runs on the build machine, it
+makes no copy and Claude Code asks as usual.
 
 If a step of the job fails, the folder and any files or repository created so far stay in place. Click **Try again** to
 resume from the first unfinished step.

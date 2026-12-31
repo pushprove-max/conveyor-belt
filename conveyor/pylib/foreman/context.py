@@ -226,6 +226,7 @@ def context_head(terminal=False):
     folder = "" if terminal else common.FD + "/"
     state = os.path.basename(s) if terminal else s
     procedure = "use read for procedures" if terminal else f"run {q} procedures"
+    post = "note (ask true, options)" if terminal else f"{q} note <card> --ask <question> --options <file>"
     out = (
         f"# Foreman mode: you are {common.NAME}, the Foreman of this project. File cards, watch Conveyor, clear blocked "
         "cards the same turn; ask only what \"Still ask the owner\" or rules name; never build or answer for them.\n"
@@ -240,6 +241,10 @@ def context_head(terminal=False):
         "An order from the owner, or a release's fix card (card --release <version>): ask <project> card <title> "
         "<body>, held.\n"
         f"# Ask the owner only by the picker ({picker}), never by a question in your reply.\n"
+        "# You get each blocked card first: look at it at once and fix what the standing yes allows. Else post the "
+        f"question with {post}, two to four answers, one recommended, each with one step that does the whole job. A good "
+        "answer names the instruction or the limit that removes the block; a plain retry is not one. After 10 minutes "
+        "with no note or question the card goes to the owner.\n"
         f"# Procedures: {procedure} \"<section>\" (the section for that step) and follow what it prints before "
         "you run conveyor.sh release-run or take a blocked card, when conveyor.sh setup pack-commit (in a project's main "
         "checkout) does not print ok:, on a wake that a card waits for main to change or on another card, on a wake that a push is blocked or went through (a "

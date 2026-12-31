@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branchretry.sh" # brsetup(), brnext()
 
 # The case's own decision ledger (decision.sh's test seam).
 nhdec() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@"; }
@@ -257,6 +258,213 @@ t_automodegates() {
   fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsretry'
   jq -e --arg c "$c1" 'select(.card == $c and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null 2>&1 \
     || fail "needsretry did not give back $c1 while auto was on: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a split part (issue 0) that its review blocked was never given back by review-retry; and as each retry
+# gives a part a new card id, `retry <card>` as review-retry had no count of the part, so it gave each later card back.
+# Another part's block for an unapproved change ($x), or such a block of an earlier card of the same part ($o), left in
+# place when land-branch took the part over, must not stop the retry of the part's card now.
+t_partreviewretry() {
+  setup '[]'
+  local e=c20261101T000000-main-0 c2=c20261101T000300-main-0 x=c20261101T000100-main-0 o=c20261031T000000-main-0 out rc
+  local rv='the fix for [P1] a.txt did not hold after 1 round' part='{issue: 0, noIssue: "Split part of #7"'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  { nhline "$o" picked "$part, entry: \"$e\"}"
+    nhline "$o" blocked "{issue: 0, result: \"blocked\", reason: \"${rv/a.txt/[visible-unapproved] a.txt}\"}"
+    nhline "$e" picked "$part, entry: \"$e\"}"; nhline "$e" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}"
+    nhline "$x" picked "$part, entry: \"$x\"}"
+    nhline "$x" blocked "{issue: 0, result: \"blocked\", reason: \"${rv/a.txt/[visible-unapproved] a.txt}\"}"; } > "$ST/cards.jsonl"
+  [ "$(loop health | jq -c '[.blocked[] | [.card, .reviewRetried]]')" = "[[\"$o\",false],[\"$e\",false],[\"$x\",false]]" ] || fail "health did not show the first blocks as not retried: $(loop health)"
+  fx_in needsretry
+  jq -es --arg c "$e" '[.[] | select(.retriedBy != null) | [.card, .retriedBy]] == [[$c, "review-retry"]]' "$ST/retried.jsonl" > /dev/null \
+    || fail "review-retry did not give back the part's first card alone: $(cat "$T/$CASE/run.out" "$ST/retried.jsonl")"
+  grep -qF "retried Split part of #7 (card $e): it was blocked by its review" "$CONVEYOR_RULING_LOG" || fail "the retry of $e was not logged: $(cat "$T/$CASE/run.out")"
+  # The watcher's retry of the same card, late: done already, so its status is 3 and it logs no second act.
+  out=$(CONVEYOR_REVIEWRETRY=$e loop retry "$e" 2>&1); rc=$?
+  [ "$rc" = 3 ] && [[ $out == *"review-retry already gave back card $e;"* ]] || fail "the second runner's retry of $e (exit $rc) was not read as done: $out"
+  { nhline "$c2" picked "$part, entry: \"$e\"}"; nhline "$c2" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}"; } >> "$ST/cards.jsonl"
+  loop health | jq -e --arg c "$c2" 'any(.blocked[]; .card == $c and .reviewRetried == true)' > /dev/null || fail "health did not show $c2 as the part's second block: $(loop health)"
+  out=$(CONVEYOR_REVIEWRETRY=$c2 loop retry "$c2" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"already gave the work of card $c2 back once (its card $e "* ]] || fail "review-retry (exit $rc) gave the part back a second time: $out"
+  fx_in needsretry
+  ! grep -qF "$c2" "$ST/auto/review-retry.cards" || fail "needsretry tried the part's second block"
+}
+
+# Bug it catches: a land-branch card of a branch that names no issue has no entry before its first retry, so health gave it
+# no reviewRetried and review-retry never took it. Its next card, picked by the entry that retry makes, is its second.
+t_branchreviewretry() {
+  brsetup keep
+  local c2 rv='the fix for [P1] s.txt did not hold after 1 round'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  jq -c --arg r "$rv" 'if .step == "blocked" then .reason = $r else . end' "$ST/cards.jsonl" > "$T/$CASE/blocked.jsonl" && mv "$T/$CASE/blocked.jsonl" "$ST/cards.jsonl" \
+    || fail "the block reason of $BRC could not be set"
+  loop health | jq -e --arg c "$BRC" 'any(.blocked[]; .card == $c and .reviewRetried == false and .name == "Branch: lb")' > /dev/null \
+    || fail "health did not show $BRC as the first block of branch lb: $(loop health)"
+  fx_in needsretry
+  jq -es --arg c "$BRC" 'any(.[]; .card == $c and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null \
+    || fail "review-retry did not give back $BRC: $(cat "$T/$CASE/run.out")"
+  grep -qF "retried Branch: lb (card $BRC): it was blocked by its review" "$CONVEYOR_RULING_LOG" || fail "the retry of $BRC was not logged by its name: $(cat "$T/$CASE/run.out")"
+  brnext; c2=$(head -n 1 "$T/$CASE/run.out")
+  nhline "$c2" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}" >> "$ST/cards.jsonl"
+  loop health | jq -e --arg c "$c2" 'any(.blocked[]; .card == $c and .reviewRetried == true)' > /dev/null || fail "health did not show $c2 as the second block of branch lb: $(loop health)"
+  fx_in needsretry
+  ! grep -qF "$c2" "$ST/auto/review-retry.cards" || fail "needsretry tried the second block of branch lb"
+  # Bug: the retries were counted by the branch's name, so a new branch lb of another change had none left.
+  local c3
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'names && brcommit lb main u.txt other && locked pickbranch lb 0 "another change" "$(branchtip "$BRANCH")" "" "$(branchtip lb)"'
+  c3=$(tail -n 1 "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $c3 == c*-0 ]] || fail "the new branch lb was not picked: $(cat "$T/$CASE/run.out")"
+  nhline "$c3" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}" >> "$ST/cards.jsonl"
+  loop health | jq -e --arg c "$c3" 'any(.blocked[]; .card == $c and .reviewRetried == false)' > /dev/null \
+    || fail "health counted the old branch lb's retry against $c3 of the new branch lb: $(loop health)"
+  fx_in needsretry
+  jq -es --arg c "$c3" 'any(.[]; .card == $c and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null \
+    || fail "review-retry did not give back $c3 of the new branch lb: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the pick gave a part's first review block back itself (tcretry(), no retriedBy) before the watcher's
+# poll, and that retry was not counted, so review-retry gave the part's second review block back too. The pick runs here
+# between the first block and review-retry's first read.
+t_partpickretry() {
+  brsetup "" part
+  local c2 out rc rv='the fix for [P1] s.txt did not hold after 1 round'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  jq -c --arg r "$rv" 'if .step == "blocked" then .reason = $r else . end' "$ST/cards.jsonl" > "$T/$CASE/blocked.jsonl" && mv "$T/$CASE/blocked.jsonl" "$ST/cards.jsonl" \
+    || fail "the block reason of $BRC could not be set"
+  fx_in 'locked pick "" "" "[]"'
+  read -r c2 _ < <(tail -n 1 "$T/$CASE/run.out")
+  [[ $c2 == c*-0 ]] && [ "$c2" != "$BRC" ] && jq -es --arg c "$BRC" 'any(.[]; .card == $c and .step == "blocked" and .retriedAt != null and .retriedBy == null)' "$ST/retried.jsonl" > /dev/null \
+    || fail "the pick did not give $BRC back itself: $(cat "$T/$CASE/run.out")"
+  nhline "$c2" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}" >> "$ST/cards.jsonl"
+  loop health | jq -e --arg c "$c2" 'any(.blocked[]; .card == $c and .reviewRetried == true)' > /dev/null || fail "health did not show $c2 as the part's second block: $(loop health)"
+  out=$(CONVEYOR_REVIEWRETRY=$c2 loop retry "$c2" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"a retry already gave the work of card $c2 back once (its card $BRC "* ]] || fail "review-retry (exit $rc) gave the part back a second time: $out"
+}
+
+# Bug it catches: the switch was read once for a whole list of cards, so a card after the first was given back though
+# the owner had turned review-retry off; and `auto act` refused to log the first card's retry, as the kind was off by
+# then, so a retry that took place had no row in the ruling log. The owner's command runs here right after that retry.
+t_reviewretryoff() {
+  setup '[]'
+  local a=c20261101T000000-main-0 b=c20261101T000100-main-0 c out rv='the fix for [P1] a.txt did not hold after 1 round'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  for c in "$a" "$b"; do
+    nhline "$c" picked "{issue: 0, noIssue: \"Split part of #7\", entry: \"$c\"}"; nhline "$c" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}"
+  done > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'bash() { command bash "$@"; local rc=$?
+      [[ " $* " != *" retry "* ]] || command bash "$HERE/conveyor.sh" auto standing review-retry off > /dev/null < /dev/null || echo "the switch stayed on"
+      return "$rc"; }
+    needsretry'
+  jq -es --arg a "$a" --arg b "$b" 'any(.[]; .card == $a and .retriedBy == "review-retry") and all(.[]; .card != $b)' "$ST/retried.jsonl" > /dev/null \
+    || fail "review-retry did not give back $a alone: $(cat "$T/$CASE/run.out" "$ST/retried.jsonl")"
+  grep -qF "$b is not given back" "$T/$CASE/run.out" && [ -n "$(st "select(.card == \"$b\" and .step == \"blocked\")")" ] \
+    || fail "$b did not stay blocked with the reason told: $(cat "$T/$CASE/run.out")"
+  grep -qF "retried Split part of #7 (card $a): it was blocked by its review" "$CONVEYOR_RULING_LOG" || fail "the retry of $a was not logged once the kind was off: $(cat "$T/$CASE/run.out")"
+  CONVEYOR_REVIEWRETRY=$b loop auto act review-retry "retried $b" > /dev/null 2>&1 && fail "auto act logged a retry of $b, which review-retry did not give back"
+  # Bugs it catches: the retry of $a, logged already (by this engine, or by one before the field card, in either text),
+  # got a second ruling when its act was asked for again; and the receipt told the new text, which the log does not have.
+  # A row with no card counts only from a later second than the retry, so it gets one here.
+  for c in . 'del(.card) | .utc |= (fromdate + 1 | todate)' "del(.card) | .answer = \"retried #7: its card $a was blocked by its review\""; do
+    c=$(jq -c "$c" "$CONVEYOR_RULING_LOG"); printf '%s\n' "$c" > "$CONVEYOR_RULING_LOG"; out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "retried $a again" 2>&1)
+    [ "$(cat "$CONVEYOR_RULING_LOG")" = "$c" ] && [ "$out" = "$(jq -r '"Done without asking (review-retry): \(.answer); logged as \(.id)."' <<<"$c")" ] || fail "the retry of $a, logged as $c, was logged again or told wrongly: $out"
+  done
+  # Bug it catches: the log was read before its lock, so the act of a second runner that came in between was not seen.
+  # The flock on PATH runs that whole act right before the first act takes the lock. The log has an old row of $b alone.
+  printf '%s\n' "${c//$a/$b}" > "$CONVEYOR_RULING_LOG"
+  printf '%s\n' '#!/usr/bin/env bash' "[ \"\$*\" != '-w 10 9' ] || ! mkdir '$T/$CASE/once' 2>/dev/null || CONVEYOR_MAIN='$R' bash '$SRC/conveyor.sh' auto act review-retry second > /dev/null" \
+    "exec '$(type -P flock)' \"\$@\"" > "$STUB/flock"; chmod +x "$STUB/flock"
+  CONVEYOR_REVIEWRETRY=$a loop auto act review-retry first > /dev/null 2>&1 || fail "the first act of two failed"
+  rm -f "$STUB/flock"
+  [ "$(jq -r .answer "$CONVEYOR_RULING_LOG")" = "retried #7: its card $b was blocked by its review"$'\nsecond' ] || fail "two runners' acts of one retry are not one ruling: $(cat "$CONVEYOR_RULING_LOG")"
+}
+
+# Bug it catches: the words that wait for the owner were read once, before the retry, so a card whose block reason holds
+# a word the owner reserved after that read was given back. The owner's command runs here between the read and the retry.
+t_reviewretryreserved() {
+  setup '[]'
+  local a=c20261101T000000-main-0 rv='the fix for [P1] billing.txt did not hold after 1 round'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  { nhline "$a" picked "{issue: 0, noIssue: \"Split part of #7\", entry: \"$a\"}"; nhline "$a" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}"; } > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'bash() { [[ " $* " != *" retry "* ]] || command bash "$HERE/conveyor.sh" auto reserved add billing > /dev/null < /dev/null || echo "the word was not reserved"
+      command bash "$@"; }
+    needsretry'
+  grep -qF "review-retry left the work of card $a for the owner: its block reason names billing" "$T/$CASE/run.out" \
+    && [ -n "$(st "select(.card == \"$a\" and .step == \"blocked\")")" ] || fail "$a did not stay blocked for the reserved word: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: land-branch took a split part over from its blocked card ($BRC), and review-retry gave that old card
+# back all the same, which spent the one retry of the part's card now ($c2). health leaves the old card out.
+t_partsuperseded() {
+  brsetup "" part
+  local c2 out rc rv='the fix for [P1] s.txt did not hold after 1 round'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  jq -c --arg r "$rv" 'if .step == "blocked" then .reason = $r else . end' "$ST/cards.jsonl" > "$T/$CASE/blocked.jsonl" && mv "$T/$CASE/blocked.jsonl" "$ST/cards.jsonl" \
+    || fail "the block reason of $BRC could not be set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'names && locked pickbranch "$PART" 0 "A part" "$(branchtip "$BRANCH")" "$PART" "$(branchtip "$PART")"'
+  c2=$(tail -n 1 "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $c2 == c*-0 ]] || fail "land-branch did not take the part over: $(cat "$T/$CASE/run.out")"
+  nhline "$c2" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}" >> "$ST/cards.jsonl"
+  out=$(CONVEYOR_REVIEWRETRY=$BRC loop retry "$BRC" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"a later card took over the work of card $BRC,"* ]] || fail "a late review-retry (exit $rc) of the superseded card was not refused: $out"
+  fx_in needsretry
+  jq -es --arg c "$c2" '[.[] | select(.retriedBy != null) | [.card, .retriedBy]] == [[$c, "review-retry"]]' "$ST/retried.jsonl" > /dev/null \
+    || fail "review-retry did not give back the part's card now alone: $(cat "$T/$CASE/run.out" "$ST/retried.jsonl")"
+}
+
+# nhrace <file> <stdin> <auto's words>...: a review-retry of a split part's card, blocked for billing.txt, that waits
+# before its card's lines move (for a snapshot's copy, on fd 5: moveout(), lib/issues.sh) while the owner's `auto`
+# command runs. The flock on PATH stops the retry at that lock till that command has ended or waits for a lock, then
+# keeps <file>, which the command changes, as it is at the move: $T/$CASE/ev/file.atmove.
+nhrace() {
+  local a=c20261101T000000-main-0 evp off rc rv='the fix for [P1] billing.txt did not hold after 1 round' file=$1 in=$2; shift 2
+  { nhline "$a" picked "{issue: 0, noIssue: \"Split part of #7\", entry: \"$a\"}"; nhline "$a" blocked "{issue: 0, result: \"blocked\", reason: \"$rv\"}"; } > "$ST/cards.jsonl"
+  ev_open atmove; ev_open offstate # both pipes stay open here, so no signal waits for its reader
+  export NHREAL NHEV=$T/$CASE/ev NHFILE=$file; NHREAL=$(type -P flock)
+  cat > "$STUB/flock" <<'SH'
+#!/usr/bin/env bash
+if [ -n "${NHOFF:-}" ]; then "$NHREAL" -n "$@" && exit; echo waits > "$NHEV/offstate"
+elif [ "$*" = 5 ] && mkdir "$NHEV/once" 2>/dev/null; then
+  echo go > "$NHEV/atmove"; read -r -t 60 _ < "$NHEV/offstate" || exit 1
+  cp "$NHFILE" "$NHEV/file.atmove"
+fi
+exec "$NHREAL" "$@"
+SH
+  chmod +x "$STUB/flock"
+  ( ev_wait atmove 60 && NHOFF=1 CONVEYOR_MAIN=$R bash "$SRC/conveyor.sh" auto "$@" <<<"$in"; rc=$?; ev_signal offstate; exit "$rc" ) > "$T/$CASE/off.out" 2>&1 & off=$!
+  CONVEYOR_REVIEWRETRY=$a CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" retry "$a" > "$T/$CASE/retry.out" 2>&1; rc=$?
+  wait "$off" || fail "the owner's auto $* failed: $(cat "$T/$CASE/off.out")"
+  rm -f "$STUB/flock"; unset NHREAL NHEV NHFILE
+  [ "$rc" = 0 ] && jq -es --arg a "$a" 'any(.[]; .card == $a and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null || fail "$a was not given back (exit $rc): $(cat "$T/$CASE/retry.out")"
+}
+
+# Bug it catches: the owner's `off` ended after the retry had read the switch and before the card's lines moved, so the
+# card went back with the kind off.
+t_reviewretryoffrace() {
+  setup '[]'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  nhrace "$R/.conveyor/project.json" '' standing review-retry off
+  jq -e '.auto.standing | index("review-retry") != null' "$T/$CASE/ev/file.atmove" > /dev/null || fail "the card was given back after the owner's off had ended"
+  jq -e '.auto.standing | index("review-retry") == null' "$R/.conveyor/project.json" > /dev/null || fail "the owner's off was lost: $(cat "$T/$CASE/off.out")"
+}
+
+# Bug it catches: `auto rulings` on a build host saved the owner's new profile item (billing) without the pack's lock,
+# after the retry had read the items and before the card's lines moved, so a card whose block names the item went back.
+t_reviewretryprofilerace() {
+  setup '[]'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto standing review-retry on > /dev/null && echo '{"source":"profile","held":["Keep"]}' | loop auto rulings > /dev/null || fail "review-retry or the profile could not be set"
+  nhrace "$ST/auto/rulings.jsonl" '{"source":"profile","held":["billing"]}' rulings
+  jq -se '.[0].held == ["Keep"]' "$T/$CASE/ev/file.atmove" > /dev/null || fail "the card was given back after the owner's profile item had been saved"
+  jq -se '.[0].held == ["billing"]' "$ST/auto/rulings.jsonl" > /dev/null || fail "the owner's profile item was lost: $(cat "$T/$CASE/off.out")"
 }
 
 # Bug it catches: recsboth() read the card records and the retried lines as one text and split it with bash pattern

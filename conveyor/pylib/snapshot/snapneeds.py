@@ -4,7 +4,7 @@ import re
 
 from . import cards
 from .cards import needs, waitson
-from .health import privshut
+from .health import tobeshut
 from .jqv import (
     JqError,
     alt,
@@ -299,10 +299,10 @@ def needsyou(s, queued_cards):
                       "question": c["x"]["decision"].get("question"), "options": c["x"]["decision"].get("options"), "since": c.get("stepAt")}
                      for c in s.c if c.get("result") == "" and c.get("step") == "decision" and isinstance(g(c, "x", "decision"), dict)],
             "waiting": [waiting(s, c) for c in s.c if c.get("step") == "blocked" and isyes(prefixes, c)],
-            # Not a card blocked to be shut at once for a privacy hit (privshut()): the engine shuts it, and nothing
-            # waits for the owner there.
+            # Not a card blocked to be shut at once for a privacy hit, nor one a shut ended whose closed line is not
+            # written yet (tobeshut()): nothing waits for the owner there.
             "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(prefixes, c)
-                        and not privshut(c, i.get("privshut", "")) and c.get("card") != pushcard] + pushes,
+                        and not tobeshut(c, (i.get("privshut", ""), *i["shuts"][1:])) and c.get("card") != pushcard] + pushes,
             "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h),
             "heldCards": [{"card": c["card"], "title": c["title"], "kind": c["cardKind"], "label": c["kind"], "created": c["created"],
                            "reason": "This card has no GitHub issue. It is held for your approval. Release it to build it or shut it to drop it."}

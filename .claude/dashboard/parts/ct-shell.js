@@ -406,8 +406,10 @@
     // A project switch also loads a list. Only replay an actual navigation.
     pendingPlanAddress = address && !planFlow?.ready;
     if (!planFlow?.ready) return drawSub();
-    const { active, steps } = planFlow;
-    if (address && cur.sub !== active && !steps[cur.sub].off) return planFlow.open(cur.sub);
+    const { active, steps, planId } = planFlow;
+    // An entry a File link opened (followLink() of parts/plan-page.js) opens File again with its tab off, for its plan alone.
+    const linked = planId !== null && window.history.state?.planFile === planId;
+    if (address && cur.sub !== active && (!steps[cur.sub].off || linked)) return planFlow.open(cur.sub);
     if (cur.sub !== active) {
       cur.sub = last.plan = document.documentElement.dataset.ctSub = active;
       write(!address);
@@ -968,7 +970,7 @@
     apply();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
     OV.start({ app, go, showDock, showPulse: () => toggle('pill-pulse', true), pauseProject: (repo, act) => quickPause(repo, act), pauseMachine, update: upd });
-    window.CT_NOTIFY?.start?.({ app, go, openNeeds });
+    window.CT_NOTIFY?.start?.({ app, go, openNeeds, showTermAlerts: term.showAlerts });
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();

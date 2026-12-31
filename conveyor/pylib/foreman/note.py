@@ -1,29 +1,47 @@
 # SPDX-License-Identifier: Apache-2.0
-"""note.sh <card> [--ask] <what you do about it> -- `foreman.sh note`: the Foreman's note on a blocked card it takes
-(issue 1685): what it does about the card, one line, and since when (now). /pulse and the Board show the card as the
-Foreman's, with the note and its age, apart from the cards that wait for the owner. --ask: the card waits for the
-owner's answer to a picker; it stays with the cards that need the owner, and says so.
-The note is kept where the card's record is, by ask (common.ask: over ssh when the host file names a target), as
+"""note.sh -- `foreman.sh note`: what the Foreman says of a blocked card (issue 1685). Each blocked card is the
+Foreman's first (lib/foremanfirst.sh).
+  <card> <what you do about it>: a note, one line, and since when (now). /pulse and the Board show the card as the
+Foreman's, with the note and its age, apart from the cards that wait for the owner.
+  <card> --ask <question> --options <file>: the question to the owner with its answers, OPTIONS below. It becomes the
+card's open decision, on the Board and in the ledger, and the engine runs the step of the answer.
+  <card> --ask <question>: the card waits for the owner's answer to a picker; it stays with the cards that need the
+owner, and says so.
+  <card> --answer <answer>: the owner's answer from the Foreman's own picker. It is taken only with its row in the
+ruling log, written since the question was put to the owner, whose id goes with it, so the Foreman never answers for the
+owner. When the Board answered first, it says who and when, and changes nothing. The picker itself sends it too
+(picker.py, .claude/hooks/ruling-log.sh); the same answer again changes nothing.
+What is written is kept where the card's record is, by ask (common.ask: over ssh when the host file names a target), as
 `conveyor.sh foreman note` (commands/foreman-note.sh), which says what shows it and what ends it: the snapshot of that
 record carries it. The record is the one of the Foreman's (common.mine) whose tag the card ID names
 (c<time>-<tag>-<issue>, the tag the repo with each character but a letter or digit made "-": CTAG, lib/paths.sh) and
 that has the card. Only the terminal holding the role or the marked interactive session writes one.
 The text is made one line (tell.oneline), at most MAX characters.
-NOTED, in the Foreman's folder: line 1 the session that wrote notes, then each repo it wrote one in, which the
-Conveyor watcher renews (watch-conveyor.sh renewnotes) while that session holds the role. The check of the role and
-the write are one step under claim.lock (common.locked), which a claim and an off take too: a note is never kept
-for a session that lost the role while it was written."""
+The check of the role and the write are one step under claim.lock (common.locked), which a claim and an off take too: a
+note is never kept for a session that lost the role while it was written. The Conveyor watcher renews the notes
+(common_wake.renewnotes) while that session holds the role."""
 import json
 import os
 import re
 import sys
+import tempfile
+import time
 
+from ..retrynotes import NOTE_TEXT_MAX
 from ..snapshot.facts import writeatomic
 from . import common, common_claim
 from .tell import oneline
 
 MAX = 300
+MARK = "(Recommended)"
+ASKED = "/cards-asked.json"  # _asked()
+NORULING = "the ruling log has no picker answer of the owner's with that text since you put the card's question to them"
+LABEL_MAX = 500  # decision.sh's limit of an option
 CARD_RE = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9-]+-[0-9]+")
+# The steps an answer can take (foremanstep(), lib/foremanfirst.sh), each true when it needs an instruction.
+STEPS = {"retry": True, "fresh": True, "land": False, "stop": False, "foreman": False}
+USAGE = ("usage: foreman.sh note <card> <what you do about it> | foreman.sh note <card> --ask <question> "
+         "[--options <file>] | foreman.sh note <card> --answer <the owner's answer>")
 
 
 def session_of(pid):
@@ -38,36 +56,160 @@ def session_of(pid):
     return s if isinstance(s, str) else ""
 
 
-def put(sid, card, kind, text, recs):
-    """Under claim.lock: the role checked again, the note kept on the record's host, then its repo in NOTED. Two
-    projects can have one tag (so-lo-1 and so_lo.1): each is asked in turn until one has the card (exit 4: it has
-    none). 0 when the note is kept."""
-    if not common.holds(sid):
-        print(f"foreman.sh note: this session no longer holds the {common.NAME} role", file=sys.stderr)
-        return 1
-    rc, out, repo = 4, "", ""
-    for repo, main in recs:
-        rc, out = common.ask(repo, main, "foreman", "note", sid, card, kind, text, limit=20, merge=True)
-        out = out.rstrip("\n")
-        if rc != 4:
-            break
-    if rc != 0:
-        print(f"foreman.sh note: no note is kept: {out or 'the host of the record did not answer'}", file=sys.stderr)
-        return 1
-    noted = common.FD + "/noted"
-    try:
-        with open(noted, encoding="utf-8", errors="replace") as f:
-            old = f.read()
-    except OSError:
-        old = ""
-    if old.split("\n", 1)[0] != sid:
-        new = f"{sid}\n{repo}\n"
-    else:
-        new = old + ("" if repo in old.split("\n") else f"{repo}\n")
-    if not writeatomic(noted, new):
-        print(f"foreman.sh note: {noted} cannot be written", file=sys.stderr)
+def _line(value, name):
+    """A text of the question's file, as one line."""
+    if not isinstance(value, str) or not (text := oneline(value)):
+        raise ValueError(f"{name} needs a text")
+    if len(text) > LABEL_MAX or not text.isprintable():
+        raise ValueError(f"{name} takes at most {LABEL_MAX} printable characters")
+    return text
+
+
+def options(value):
+    """OPTIONS: {does, wrong, answers}. does: what the card does; wrong: what is wrong; answers: two to four of {label,
+    does (one line), step (STEPS), instruction (of a retry step alone), recommended}. Gives what the engine keeps;
+    ValueError names the rule the value breaks."""
+    if not isinstance(value, dict) or value.keys() != {"does", "wrong", "answers"}:
+        raise ValueError("the file takes one JSON object with does, wrong and answers")
+    out = {"does": _line(value["does"], "does"), "wrong": _line(value["wrong"], "wrong"), "answers": []}
+    rows = value["answers"]
+    if not isinstance(rows, list) or not 2 <= len(rows) <= 4:
+        raise ValueError(f"answers takes two to four answers, not {len(rows) if isinstance(rows, list) else 'another value'}")
+    for n, row in enumerate(rows, 1):
+        # A terminal CLI's schema gives each key, null where it has none.
+        row = {k: v for k, v in row.items() if v is not None} if isinstance(row, dict) else {}
+        if not {"label", "does", "step"} <= row.keys() <= {"label", "does", "step", "instruction", "recommended"}:
+            raise ValueError(f"answer {n} takes label, does, step, and instruction or recommended where it has one")
+        step, text = row["step"], row.get("instruction")
+        if not isinstance(step, str) or step not in STEPS:
+            raise ValueError(f"answer {n} has an unknown step: a step is one of {', '.join(STEPS)}")
+        if STEPS[step] and (not isinstance(text, str) or not text.strip()):
+            raise ValueError(f"answer {n} has the step {step} and no instruction: say what removes the block")
+        if not STEPS[step] and text is not None:
+            raise ValueError(f"answer {n} has an instruction, which the step {step} does not take")
+        if text is not None and (len(text) > NOTE_TEXT_MAX or "\0" in text):
+            raise ValueError(f"the instruction of answer {n} takes at most {NOTE_TEXT_MAX} characters, none of them NUL")
+        first = row.get("recommended", False)
+        if first is not True and first is not False:
+            raise ValueError(f"recommended of answer {n} is true or false")
+        out["answers"].append({"label": _line(row["label"], f"the label of answer {n}"), "does": _line(row["does"], f"does of answer {n}"),
+                               "step": step, "recommended": first, **({} if text is None else {"instruction": text})})
+    count = sum(a["recommended"] for a in out["answers"])
+    if count != 1:
+        raise ValueError(f"one answer is the recommended one, not {count or 'none'}")
+    if len({a["label"] for a in out["answers"]}) != len(rows):
+        raise ValueError("two answers have the same label")
+    # The picker puts the mark on a label, and the engine takes it off the owner's answer.
+    if any(a["label"].endswith(MARK) for a in out["answers"]):
+        raise ValueError(f"a label does not end with {MARK}: set recommended to true instead")
+    return out
+
+
+def _asked():
+    """The questions with answers that this Foreman put to the owner, by card, oldest first: {question, at, after}, after
+    the ruling log's newest row before the question ("" with none). In the Foreman's folder, as the ruling log is."""
+    text = common._read(common.FD + ASKED)
+    return json.loads(text) if text else {}
+
+
+def _rulings():
+    rows = []
+    for line in common._read(common.FD + "/rulings.jsonl").split("\n"):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            rows.append(row)
+    return rows
+
+
+def _keep(asked):
+    return "" if writeatomic(common.FD + ASKED, json.dumps(asked) + "\n") else f"{common.FD + ASKED} cannot be written"
+
+
+def posted(question):
+    """(card, at) of the newest question put to the owner with that text; None with none. Twin of card_asked(),
+    guards/lib/rulings.sh."""
+    found = [(card, ask["at"]) for card, ask in _asked().items() if ask["question"] == oneline(question)]
+    return found[-1] if found else None
+
+
+def ruled(card, answer):
+    """The owner's first picker answer to the card's question since it was put to them, as the ledger keeps it, "<answer>
+    (<ruling id>)", and that question; None when there is none, or it is another answer. An answer from before the question
+    never counts: the same words can now stand for another step."""
+    if not (ask := _asked().get(card)):
+        return None
+    rows = _rulings()
+    if ask["after"]:
+        at = next((n for n, row in enumerate(rows) if row["id"] == ask["after"]), len(rows))
+        rows = rows[at + 1:]
+    for row in rows:
+        if (row.get("source") == "ask" and row.get("void") is not True and isinstance(row.get("question"), str)
+                and oneline(row["question"]) == ask["question"] and isinstance(row.get("answer"), str) and row["answer"]):
+            text = oneline(row["answer"])
+            if oneline(answer) not in (text, text.removesuffix(MARK).rstrip()):
+                return None
+            return f"{text} ({row['id']})", ask["question"]
+    return None
+
+
+def _spent(card, answer):
+    """The ruling of the card's answer counts for no other card whose question has the same text."""
+    asked = _asked()
+    rid = answer.rpartition(" (")[2].removesuffix(")")
+    same = [c for c, ask in asked.items() if c != card and ask["question"] == asked[card]["question"]]
+    for c in same:
+        asked[c]["after"] = rid
+    return _keep(asked) if same else ""
+
+
+def put(sid, card, kind, text, recs, opts=None, refused=None):
+    """Under claim.lock: the role checked again, then the note kept on the record's host. 0 when it is kept; else 1, and
+    why, on stderr and in the list refused when it is given."""
+    if why := _put(sid, card, kind, text, recs, opts):
+        print(f"foreman.sh note: {why}", file=sys.stderr)
+        if refused is not None:
+            refused.append(why)
         return 1
     return 0
+
+
+def _put(sid, card, kind, text, recs, opts):
+    """Two projects can have one tag (so-lo-1 and so_lo.1): each is asked in turn until one has the card (exit 4: it has
+    none). A question is kept in ASKED first, so an answer from before it never counts, also when the send fails."""
+    if not common.holds(sid):
+        return f"this session no longer holds the {common.NAME} role"
+    if not recs:
+        return f"{card} is a card of none of the {common.NAME}'s projects"
+    question = None
+    if kind == "--answer":
+        if (found := ruled(card, text)) is None:
+            return NORULING
+        text, question = found
+    if opts is not None:
+        asked, rows = _asked(), _rulings()
+        asked.pop(card, None)
+        asked[card] = {"question": text, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "after": rows[-1]["id"] if rows else ""}
+        if why := _keep(asked):
+            return why
+    rc, out = 4, ""
+    # The question's JSON goes on stdin: over ssh too, no word of it is read by a shell.
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8") as f:
+        more, kw = () if question is None else ("--question", question), {}
+        if opts is not None:
+            json.dump(opts, f)
+            f.flush()
+            more, kw = ("--options", "-"), {"infile": f.name}
+        for repo, main in recs:
+            rc, out = common.ask(repo, main, "foreman", "note", sid, card, kind, text, *more, limit=20, merge=True, **kw)
+            out = out.rstrip("\n")
+            if rc != 4:
+                break
+    if rc != 0:
+        return f"nothing is kept: {out or 'the host of the record did not answer'}"
+    return _spent(card, text) if kind == "--answer" else ""
 
 
 def matches(card, repo):
@@ -75,26 +217,60 @@ def matches(card, repo):
 
 
 def dispatch(value):
-    """The terminal already holds claim.lock in step._dispatch."""
-    if (not isinstance(value, dict) or value.keys() != {"card", "ask", "text"}
+    """The terminal already holds claim.lock in step._dispatch. options: OPTIONS, or null for a note with no answers.
+    answer: true when text is the owner's picker answer (--answer)."""
+    if (not isinstance(value, dict) or not {"card", "ask", "text"} <= value.keys() <= {"card", "ask", "text", "options", "answer"}
             or not isinstance(value["card"], str) or not CARD_RE.fullmatch(value["card"])
             or not isinstance(value["ask"], bool) or not isinstance(value["text"], str)
-            or not (text := oneline(value["text"])[:MAX]) or not text.isprintable()):
+            or not isinstance(value.get("answer", False), bool)
+            or not (text := oneline(value["text"])) or not text.isprintable()):
         return "Give a blocked card ID, a boolean ask and a short line of text."
-    kind = "--ask" if value["ask"] else "--does"
-    if write(common_claim.terminal_sid, value["card"], kind, text):
+    opts, refused = value.get("options"), []
+    if value.get("answer"):
+        if write(common_claim.terminal_sid, value["card"], "--answer", text, None, refused):
+            return f"No answer kept: {refused[0]}."
+        return "The owner's answer is kept. The engine takes its step."
+    if opts is not None and len(text) > MAX:
+        return f"No question kept: a question takes at most {MAX} characters."
+    text = text[:MAX]
+    if opts is not None:
+        try:
+            if not value["ask"]:
+                raise ValueError("options go with ask true")
+            opts = options(opts)
+        except ValueError as e:
+            return f"No question kept: {e}."
+        if write(common_claim.terminal_sid, value["card"], "--ask", text, opts, refused):
+            return f"No question kept: {refused[0]}."
+    elif write(common_claim.terminal_sid, value["card"], "--ask" if value["ask"] else "--does", text):
         return "No note kept. Check the blocked card and who holds the role."
     return "The card waits for the owner's answer." if value["ask"] else "The Board shows the Foreman's action."
 
 
 def main(argv):
     card = argv[0] if argv else ""
-    kind, rest = "--does", argv[1:]
-    if rest[:1] == ["--ask"]:
-        kind, rest = "--ask", rest[1:]
-    text = oneline(" ".join(rest))[:MAX]
-    if not CARD_RE.fullmatch(card) or not text:
-        print("usage: foreman.sh note <card> [--ask] <what you do about it>", file=sys.stderr)
+    kind, rest, opts = "--does", argv[1:], None
+    if rest[:1] in (["--ask"], ["--answer"]):
+        kind, rest = rest[0], rest[1:]
+    if kind == "--ask" and "--options" in rest:
+        at = rest.index("--options")
+        if len(rest) != at + 2:
+            print(USAGE, file=sys.stderr)
+            return 2
+        try:
+            with open(rest[at + 1], encoding="utf-8") as f:
+                opts = options(json.load(f))
+        except (OSError, ValueError) as e:
+            print(f"foreman.sh note: {rest[at + 1]}: {e}; nothing changed", file=sys.stderr)
+            return 2
+        rest = rest[:at]
+    text = oneline(" ".join(rest))
+    if opts is not None and len(text) > MAX:
+        print(f"foreman.sh note: a question takes at most {MAX} characters; nothing changed", file=sys.stderr)
+        return 2
+    text = text if kind == "--answer" else text[:MAX]
+    if not CARD_RE.fullmatch(card) or not text or (kind != "--answer" and text.startswith("--")):
+        print(USAGE, file=sys.stderr)
         return 2
     common.init()
     ancestors = set()
@@ -107,17 +283,19 @@ def main(argv):
     if common.terminal(sid) or not common.holds(sid):
         print(f"foreman.sh note: run it in the {common.NAME}'s own session: only that session writes a note", file=sys.stderr)
         return 1
-    return common.locked(write, sid, card, kind, text)
+    return common.locked(write, sid, card, kind, text, opts)
 
 
-def write(sid, card, kind, text):
+def write(sid, card, kind, text, opts=None, refused=None):
+    """put() on the card's record, and what it did printed. Under claim.lock."""
     recs = [(r, m) for r, m in (common.mine(quiet=True) or []) if matches(card, r)]
-    if not recs:
-        print(f"foreman.sh note: {card} is a card of none of the {common.NAME}'s projects", file=sys.stderr)
+    if put(sid, card, kind, text, recs, opts, refused) != 0:
         return 1
-    if put(sid, card, kind, text, recs) != 0:
-        return 1
-    if kind == "--ask":
+    if kind == "--answer":
+        print(f"note: the owner's answer on {card} is kept. The engine takes its step")
+    elif opts is not None:
+        print(f"note: the question on {card} is on the Board. The first answer counts, there or in this session, and the engine takes its step")
+    elif kind == "--ask":
         print(f"note: {card} waits for the owner's answer. /pulse and the Board say so while it stays blocked")
     else:
         print(f"note: {card} shows as the {common.NAME}'s on /pulse and the Board while it stays blocked")

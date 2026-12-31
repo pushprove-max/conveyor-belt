@@ -151,17 +151,32 @@ PUSHSTATE=$PUSHLAST.worker
 # Push now refused while that push ran writes $PUSHLAST, never this one. Bug: fullpush() read $PUSHLAST, and a Push now
 # written between the push's end and that read hid the push's own why, so the card's old push failure was given.
 PUSHFULL=$PUSHLAST.full
+# The last push that push-stop ended (commands/push-stop.sh), {sha, time}, for pushturn() and the loop's push():
+# pushstopped() reads it, and pushturn() removes it as it starts the loop's next push.
+PUSHSTOP=$PUSHLAST.stopped
 push() { # <card> <issue> [<commit>]
   local activepush=1
-  local lk prlock='' rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
+  local lk prlock='' rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart='' pushjob=''
   local requested=${EPOCHREALTIME/[.,]/}
+  # Each program the push starts carries this mark, so push-stop finds one whose parent has ended.
+  local -x CONVEYOR_PUSH_JOB=$pproc.$requested
   plog=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-$BASHPID.log
   mkdir -p "$PUSHLOGS" 2>/dev/null && : > "$plog" 2>/dev/null || plog=''
   logs=("$PUSHLOGS"/*.log); [ "${#logs[@]}" -le "$PUSHLOG_KEEP" ] || rm -f "${logs[@]:0:${#logs[@]}-PUSHLOG_KEEP}"
   echo "conveyor: the push's output is in ${plog:-no log: $PUSHLOGS could not be written}"
-  if { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk"; then
+  # A push-stop that has just ended the push before this one may still clear its worktrees (pushshut()).
+  if { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" && pushshut :; then
     rc=0
-    if [ -z "$hk" ]; then
+    # The loop's push may have waited here while push-stop ended another one: it waits for PUSH_RETRY too (pushturn()).
+    if [ -z "${PUSHBY:-}" ]; then
+      local deadline='' stopmoved=''
+      pushstopped; case $? in
+        0) pwhy='push-stop ended the push before it, and main has not moved since'; rc=1 ;;
+        2) pwhy="the last stop of a push ($PUSHSTOP) or main could not be read"; rc=1 ;;
+      esac
+      [ $rc = 0 ] || echo "conveyor: $pwhy; nothing pushed" >&2
+    fi
+    if [ $rc = 0 ] && [ -z "$hk" ]; then
       holdtake; rc=$?
       if [ $rc = 0 ]; then hk=$RELHOLDFD
       elif [ $rc = 1 ]; then pwhy=$RELNOPUSH; echo "conveyor: $pwhy" >&2; rc=3
@@ -170,6 +185,8 @@ push() { # <card> <issue> [<commit>]
     # The push begins once it holds the lock (pstart, the push record's started): a push waited for is not its time.
     if [ $rc = 0 ]; then
       pstart=$(date -u +%FT%TZ)
+      pushjob=$(jq -cn --arg c "$1" --argjson i "${2:-0}" --arg by "${PUSHBY:-loop}" --arg s "$(p_started "$pproc")" --arg j "$CONVEYOR_PUSH_JOB" \
+        '{card: $c, issue: $i, by: $by, procStarted: $s, job: $j}')
       if [ -n "${push_choice:-}" ]; then
         dispatchlog push "$1" landed "$push_event" "$push_choice"
       else
@@ -206,12 +223,13 @@ push() { # <card> <issue> [<commit>]
 # written: false when it never got as far as main's commit; why then says why, else null), sha, ok (the remote holds
 # that commit), main (main's commit then, else null), ahead (the commits of main the remote lacks then; health counts
 # them again from main, as a push by hand moves the remote: lib/views.sh), check (the failed check of a pre-push hook
-# that failed, else null), log}.
+# that failed, else null), log}, and stopped, {by, why}, when push-stop ended it (pstopped, commands/push-stop.sh, which
+# writes the result of the push that pproc names).
 pushlast() { # <card> <issue>
   # The record is written first to a file of this process alone: a Push now refused while a full test run's push
   # ends writes its own, so it cannot move this one away before it is copied to $PUSHFULL or $PUSHLOOP.
   local st=false s='' ok=false a n=() ahead m nw=$PUSHLAST.new.$BASHPID
-  [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" != "$BASHPID" ] || { st=true; s=$(jq -r '.sha // ""' "$PUSHING"); }
+  [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" != "${pproc:-$BASHPID}" ] || { st=true; s=$(jq -r '.sha // ""' "$PUSHING"); }
   [ -z "$s" ] || ! atorigin "$s" || ok=true
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
     [ -z "$a" ] || ! git rev-parse -q --verify "$a^{commit}" >/dev/null 2>&1 || n+=("$a")
@@ -219,12 +237,14 @@ pushlast() { # <card> <issue>
   m=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || m=''
   ahead=$(git rev-list --count "refs/heads/$BRANCH" --not "${n[@]}" 2>/dev/null) || ahead=null
   jq -cn --arg by "${PUSHBY:-loop}" --arg c "$1" --argjson i "${2:-0}" --argjson st "$st" --arg s "$s" --argjson ok "$ok" --argjson n "$ahead" \
-    --arg k "$pcheck" --arg l "$plog" --arg w "$pwhy" --arg m "$m" \
+    --arg k "$pcheck" --arg l "$plog" --arg w "$pwhy" --arg m "$m" --argjson stop "${pstopped:-null}" \
     '{time: (now | todate), by: $by, card: $c, issue: $i, started: $st, why: (if $st or $w == "" then null else $w end), sha: (if $s == "" then null else $s end),
-      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}' > "$nw" 2>/dev/null \
+      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}
+      + (if $stop == null then {} else {stopped: $stop} end)' > "$nw" 2>/dev/null \
     && { [ -n "${PUSHBY:-}" ] || cp -f "$nw" "$PUSHLOOP" 2>/dev/null || :; } \
-    && { [ "${PUSHBY:-}" != full ] || cp -f "$nw" "$PUSHFULL" 2>/dev/null || :; } && mv -f "$nw" "$PUSHLAST" || rm -f "$nw"
-  # The push record goes once the result is written, so a reader never finds neither.
+    && { [ "${PUSHBY:-}" != full ] || cp -f "$nw" "$PUSHFULL" 2>/dev/null || :; } && mv -f "$nw" "$PUSHLAST" \
+    || { echo "conveyor: the push's result could not be written to $PUSHLAST, which holds an older one" >&2; rm -f "$nw"; return 1; }
+  # The push record goes once the result is written, so a reader never finds neither; with no result, it stays.
   [ "$st" = false ] || rm -f "$PUSHING"
 }
 # Main's commit, read under the card records' lock (locked(), lib/records.sh). land() (lib/claim.sh), always run under
@@ -245,6 +265,21 @@ pushrules() {
   [ -n "${PUSHBY:-}" ] || [ "$(jq -r '.rules.push' <<<"$cr")" != false ] \
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
+# pushone()'s run before the push on <commit>, which is the one pushed then (at). When main dealt with a failed file while
+# the run looked for the landing that broke it (pushtests() exit 3), it runs again at once on that main. The files that
+# passed alone on the first commit stay with the push (beforemerge). A full test run's push (PUSHBY full) runs no test
+# file here, so it searches nothing and stays on the commit that run had.
+pushtested() { # <card> <issue> <commit>
+  local m=$3 r
+  while :; do
+    r=0
+    pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || r=$?
+    [ $r != 0 ] || { at=$m; return 0; }
+    [ $r = 3 ] || return 1
+    beforemerge+=$PUSHFLAKY m=$PUSHMOVED
+    echo "conveyor: the push starts again on main at ${m:0:12}" >&2
+  done
+}
 pushone() { # <card> <issue> [<commit>]
   local PUSHFLAKY='' beforemerge='' PUSHPASS='[]'
   local wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo
@@ -258,9 +293,7 @@ pushone() { # <card> <issue> [<commit>]
   # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
   at=${want:-refs/heads/$BRANCH}
   sha=$want
-  if [ -n "$want" ] || sha=$(mainsha); then
-    pushing "$sha" worktree; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
-  fi
+  if [ -n "$want" ] || sha=$(mainsha); then pushtested "$1" "$2" "$sha" || return 1; fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
   # code: the same commit is pushed again through the hook, once (rh), never with --no-verify, as a hook that exited at
   # its first failed test never ran its later checks. When it passes, the files go on the flaky-test record (ff, fl:
@@ -278,7 +311,7 @@ pushone() { # <card> <issue> [<commit>]
       pushenv e \
         && git worktree add -q --detach "$wt" "$sha" && deps "$wt" && cd "$wt" \
         && slot_pool && { [ -n "$SLOT_HOME" ] || { slot_first && slot_mine; }; } && { pf=$(loadfactor); plim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || plim=$PUSH_TIMEOUT; echo "$plim" > "$wt.limit"; } \
-        && pushing "$sha" hook && {
+        && pushshut pushing "$sha" hook && {
           env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" GIT_TRACE2_EVENT="$wt.trace" timeout --kill-after=30 "$plim" git push "$REMOTE" "$sha:refs/heads/$to"
           a=$?; pushing "$sha" "$([ $a = 0 ] && echo pushed || echo ended)"; exit $a; }
     } 2>&1 < /dev/null | tee -a "${plog:-/dev/null}"; exit "${PIPESTATUS[0]}") && { [ "$la" = pr ] || echo "$sha $REMOTE $BRANCH" > "$PUSHED"; } || rc=$?
@@ -295,8 +328,8 @@ pushone() { # <card> <issue> [<commit>]
     # Main is the merge with the remote's commits now (remerge()): a tree the run before the push has not run on, so it
     # runs there (pushtests()) before the merge is pushed, and a file that fails on it holds the push as on main's commit.
     at=refs/heads/$BRANCH
-    beforemerge=$PUSHFLAKY
-    if m=$(mainsha); then pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
+    beforemerge+=$PUSHFLAKY
+    if m=$(mainsha); then pushtested "$1" "$2" "$m" || return 1; fi
   done
   [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
   pushing "$sha" tests; m=$(hookalone "$sha" "$out") || { [ -z "$m" ] || out+=$'\n'"conveyor: $m"; break; }
@@ -309,7 +342,7 @@ pushone() { # <card> <issue> [<commit>]
   # A failed check names the test the output names failed (hookcheck(), lib/pushrun.sh), else the pre-push hook (pcheck,
   # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests failed (failat(), lib/failat.sh: the
   # push worktree's files, read from the commit), one line each; its excerpt is the failed test files' part of the hook's output (hookexcerpt(), lib/pushrun.sh), which health's pushError and the Foreman's push blocked wake and status show.
-  [ $rc = 0 ] || { pushkind $rc "$wt.trace" "$out"
+  [ $rc = 0 ] || { pushshut pushclosing true; pushkind $rc "$wt.trace" "$out"
     [ $a != check ] || pcheck=$(hookcheck "$wt.trace" "$out"); rm -f "$wt.trace"
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
     record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" --argjson tmo "$tmo" \
@@ -1016,6 +1049,7 @@ idlemerge() {
     [ "$ci_rc" = 1 ] || return 1
   fi
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || return 1
+  pushshut : || { exec {lk}>&-; return 1; } # push-stop may still clear the worktree the run before the merge uses
   holdtake; rc=$?
   [ $rc = 0 ] || { exec {lk}>&-; [ $rc = 1 ]; return; }
   hk=$RELHOLDFD
@@ -1093,12 +1127,15 @@ idleone() {
 # again; ready, the push worktree, its dependencies and a test slot being got; hook, git push and its pre-push hook running; ended, git push
 # failed and the push goes on to its end or to a next try; pushed, the remote holds the commit and the push ends.
 # Before tests, worktree, choosing and checking name the preparation steps (pushupdate()).
+# For push-stop (commands/push-stop.sh), push() adds its card and issue, by, procStarted (when pproc started, as ps says
+# it) and job (its mark, CONVEYOR_PUSH_JOB). A record that cannot be written is removed: the old one would still name a
+# stage in which push-stop ends the push.
 pushing() { # <commit> <stage>
   local t=$PUSHING.$BASHPID
-  jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '
+  jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" --argjson job "${pushjob:-null}" '
     (now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional}
-    + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$t" &&
-    mv -f "$t" "$PUSHING" || rm -f "$t"
+    + (if $l == "" then {} else {log:$l} end) + $job' --args "${before[@]+"${before[@]}"}" > "$t" &&
+    mv -f "$t" "$PUSHING" || { echo "conveyor: could not write $PUSHING for the stage $2" >&2; rm -f "$t" "$PUSHING"; }
 }
 # Did the push's pre-push hook exit non-zero? Read from git's trace2 events of the push (the file given): the first
 # event is the push's own, and only its own children count (a check that runs git, or pushes in a test of its own,
@@ -1277,7 +1314,8 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
         return 2
       fi
     fi
-    if card=$(idlecard) && read -r c i <<<"$card" && IDLENOREL=1 idlenow \
+    # A push-stop may still clear the worktree the run before the merge uses (pushshut(), lib/pushrun.sh).
+    if card=$(idlecard) && read -r c i <<<"$card" && IDLENOREL=1 idlenow && pushshut : \
       && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && IDLENOREL=1 idlenow; then
       IDLENOREL=1 prmerge idle "$n" "" "$head" >&2 || rc=$?
       if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && sha=$(prfetch) && git merge-base --is-ancestor "$head" "$sha"; then
@@ -1497,8 +1535,21 @@ pushrestart() {
   restartlimit=${restartlimit:-$((SECONDS + 300))}
   if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
 }
+# Whether the owed push waits as push-stop ended the last one ($PUSHSTOP): until PUSH_RETRY seconds after the stop while
+# main is still at the commit that push had, with the caller's deadline set to that time. Once main has moved, it sets
+# the caller's stopmoved, as the next push then starts at once. Fails with 1 when it does not wait, 2 when unread.
+pushstopped() {
+  local at sha tip left
+  [ -e "$PUSHSTOP" ] || return 1
+  read -r at sha < <(jq -er '"\(.time | fromdate) \(.sha | strings)"' "$PUSHSTOP") && tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") \
+    || { echo "conveyor: the last stop of a push ($PUSHSTOP) or main could not be read" >&2; return 2; }
+  [ "$sha" = "$tip" ] || { stopmoved=1; return 1; }
+  left=$((at + PUSH_RETRY - EPOCHSECONDS))
+  [ "$left" -gt 0 ] || return 1
+  deadline=$((SECONDS + left))
+}
 pushturn() {
-  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry='' heldfix=''
+  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry='' heldfix='' stopmoved=''
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
   readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1514,7 +1565,12 @@ pushturn() {
     elif status=$? && [ "$status" != 1 ]; then
       pushstep=checkheld
       return "$status"
-    elif [ -z "$batchretry" ] && [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
+    elif pushstopped; then
+      why="its last push was stopped by push-stop; the next try waits for main to move or for the pack's pushRetry time"
+    elif status=$? && [ "$status" != 1 ]; then
+      pushstep=pushstopped
+      return "$status"
+    elif [ -z "$batchretry$stopmoved" ] && [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
       deadline=$((triedat + PUSH_RETRY))
       if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
@@ -1528,7 +1584,7 @@ pushturn() {
       attempt=$owed
       fillat=''
       read -r c n _ <<<"$owed"
-      rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
+      rm -f "$PUSHLOOP" "$PUSHSTOP" || { pushstep=busy; return 1; }
       local push_choice=${EPOCHREALTIME/[.,]/}
       push "$c" "$n" & pusher=$!
     fi
@@ -1561,7 +1617,7 @@ pushfixowed() {
     [ -n "$s" ] && git merge-base --is-ancestor "$s" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "$s" && return 0
   done < <(
     stdb ask lines cards 2>/dev/null | jq -rs --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') "$PUSHMATCH"'
-      ((map(select(.step == "push" and .kind != "transport")) | last | select(.result == "fail" and .kind == "check")) // {}) as $p
+      ((map(select(.step == "push" and .kind != "transport" and .result != "stopped")) | last | select(.result == "fail" and .kind == "check")) // {}) as $p
       | [($r[0] // [])[] | select(.push != null or pushmatch($p)) | .card | strings] as $c
       | .[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha' 2>/dev/null
     if [ -e "$rel" ] && r=$(jq -ce 'objects
@@ -1735,9 +1791,11 @@ pushheld() { # <why, or "" when no push is held>
 # (PUSHRULEOFF, pushrules()) was no try: tried is cleared, so the first check after the rule is on again starts it at once.
 # Bug: it waited for the pack's pushRetry time, though no push had gone; and read from $PUSHLAST, a Push now's result
 # written before the loop's check hid that why.
+# A push that push-stop ended has its result only once that command lets go of its lock (pushshut()).
 pushended() {
   [ -z "$pusher" ] || p_jobruns "$pusher" && return 0
   pusher=''
+  pushshut : || :
   triedwhy=$(jq -r --arg c "${tried%% *}" 'select(.by == "loop" and .card == $c and .started == false) | .why // empty' "$PUSHLOOP" 2>/dev/null) || triedwhy=''
   [ "$triedwhy" != "$PUSHRULEOFF" ] || tried='' triedwhy=''
 }

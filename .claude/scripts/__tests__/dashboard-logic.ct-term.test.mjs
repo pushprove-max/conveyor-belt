@@ -63,6 +63,16 @@ test('embedded activity reports connected OSC overrides without counting disconn
   });
 });
 
+// Bug it catches (#4733): the terminal page dropped the server's time of a build host's wait, so its alerts had none.
+test('sessionActivity() keeps the time of a wait from the server, but not over a wait the terminal reported', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const session = { id: 'host-a', agentState: 'waiting', waitingSince: '2026-12-31T12:00:10Z' };
+  const since = (entry) => window.CT_TERM_STATUS.sessionActivity([session], new Map(entry ? [['host-a', entry]] : [])).waitingSessions[0].waitingSince;
+  assert.equal(since(), '2026-12-31T12:00:10Z');
+  assert.equal(since({ status: 'connected', programStatus: { state: 'blocked' }, programWaitAt: '2026-12-31T12:00:20Z' }), '2026-12-31T12:00:20Z');
+});
+
 test('attached alerts keep the OSC 7501 wait reason with or without a program title', () => {
   const window = {};
   vm.runInNewContext(STATUS_SRC, { window });

@@ -63,17 +63,18 @@
       && (!document.hidden || draftOf(view.repo).notifyWhenDone)
       && shownRepos(view).some(running));
   };
-  let paste;
-  function bindPaste(handler) {
-    if (paste) document.removeEventListener('paste', paste);
-    paste = handler;
-    if (paste && inView()) document.addEventListener('paste', paste);
+  // What 1. Brief & Plans takes anywhere on the page, its tabs too, while Plan is in view: listeners by event name.
+  let taken = {};
+  function bindPage(handlers) {
+    for (const [name, fn] of Object.entries(taken)) document.removeEventListener(name, fn);
+    taken = handlers;
+    if (inView()) for (const [name, fn] of Object.entries(taken)) document.addEventListener(name, fn);
   }
   const halt = () => window.PLAN_POLL.halt();
   const tick = () => window.PLAN_POLL.tick(() => view, () => inView() || watchAway(), load);
   // Plan left, or the document hidden: stop unless watchAway() keeps polling. Back in view or watching away again: read now so the timer restarts.
   function seenAgain() {
-    bindPaste(paste);
+    bindPage(taken);
     if (view) followLive(view.repo);
     if (!inView() && !watchAway()) return halt();
     if (window.PLAN_POLL.active()) return;
@@ -228,7 +229,7 @@
   }
   function arm(a) {
     const dr = draftOf(view.repo);
-    const r = readOf(view.repo);
+    const r = readOf(a.repo || view.repo);
     if (dr.busy || r.readOnly || r.failed || view?.missingHost) return;
     a.from = document.activeElement.id;
     dr.armed = a; dr.note = null;
@@ -484,6 +485,8 @@
   }
   const activeSeat = (dr, plan) => {
     const current = dr.screen === 'work' ? plan : null;
+    // A plan seeded with no seat needs one on its first turn (plango() in lib/planlaunch.sh): start from the Planner's.
+    if (current && !current.cli) dr.reseat[current.id] ??= plannerSeat(dr);
     return current ? dr.reseat[current.id] || current : plannerSeat(dr);
   };
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
@@ -508,15 +511,20 @@
     const target = id ? view : view.target;
     return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf('builder', target.d), view: target, select, paint });
   }
-  // Start planning runs the same revision check as confirmed actions.
+  // Start planning runs the same revision check as confirmed actions. With a spec it asks for the confirmation too.
   function start() {
     const dr = draftOf(view.repo), { repo, d, r, problem } = view.target;
-    window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm });
+    window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm, arm });
+  }
+  // Save the spec of Import spec as a plan with no run. It is free, so it asks for no confirmation.
+  function saveSpec(btn) {
+    const dr = draftOf(view.repo);
+    send(view.repo, window.PLAN_START.seedAction(dr, view.target.repo), { brief: dr.brief, record: dr.record }, undefined, btn);
   }
   function screen(name, id = null, stage, repo = view.repo) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(repo);
-    Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, specDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
     if (id) {
       if (!targetRepoOf(dr, view)) dr.startRepo = repo;
@@ -527,7 +535,7 @@
     followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
-    view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
+    view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : dr.source === 'spec' ? 'plan-import-choose' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
     const { dr } = api;
@@ -600,14 +608,16 @@
     } else {
       window.PLAN_LIVE.readTalk(liveApi(), view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { repo: view.repo, plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
-        document: (draft) => {
+        document: (draft, message) => {
           screen('work', plan.id, 'document');
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
-            armDraft(plan);
+            armDraft(plan, message);
           }
         }, run: more, pick: decide, pickRecommended, custom: customize, turn, paint, go: goDecision })];
     }
-    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body);
+    const repo = view.repo, spec = window.PLAN_SPEC.view(h, ctx, { plan, repo, dr, seat, busy, button, read: r, reread,
+      paint: () => redraw(repo), redrawFb: () => redrawFb(repo), draft: armDraft });
+    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...spec, ...body);
     if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
     return right;
   }
@@ -660,9 +670,10 @@
       runDiscard();
     });
     const { problem, running } = view.target;
-    form.append(window.PLAN_START.el(h, ctx, { saved, workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPaste,
+    form.append(window.PLAN_START.el(h, ctx, { saved, workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPage,
       select, projectRepos: view.steering ? view.repos : null, loadIssues: () => { loadIssues(dr, dr.targetRepo); paint(); },
-      problem, blocked: Boolean(problem), running, button, paint, edited, start, refresh: () => redraw(repo) }));
+      problem, blocked: Boolean(problem), running, button, paint, edited, start, saveSpec,
+      read: view.target.r?.list ? view.target.r : readOf(repo), refresh: () => redraw(repo) }));
     if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
@@ -735,7 +746,7 @@
   }
   function workSnap(dr, plan, mockup = null, now = Date.now()) {
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
-    const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
+    const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale), spec: window.PLAN_SPEC?.snap(dr, plan) ?? null };
     if (!id) return base;
     if (!isDocStage(stage)) return { ...base, ...decSnap(dec) };
     return { ...base, ...reviewSnap(dr, id, plan), file: fileSnap(dr.file?.[id], plan, now), mockup };
@@ -755,12 +766,12 @@
     const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
     return { last: dr.last || null, missing: dr.missing || null, listNotice: dr.listNotice || null, source: dr.source || 'prompt',
       record: dr.record || '', startRepo: dr.startRepo || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
-      prefillSeq: dr.prefillSeq || 0,
+      prefillSeq: dr.prefillSeq || 0, imported: window.PLAN_START?.importSnap(dr) ?? null,
       listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
     window.PLAN_FILE?.visibleRuleOf ? window.PLAN_FILE.visibleRuleOf(d) : null] : null);
-  const readSnap = (r) => [Array.isArray(r.list), r.failed || r.stale || null, Boolean(r.stale), Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy)];
+  const readSnap = (r) => [Array.isArray(r.list), r.failed || r.stale || null, Boolean(r.stale), Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy), r.specBytes ?? null, r.specWhy || ''];
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
     seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),
@@ -821,11 +832,15 @@
     // With view, the shell goes to Brief too: it would open the selected plan at the step the link asked for.
     ctx.params({ plan: null, ...(to.text ? { view: 'brief' } : {}) });
     if (to.id && to.stage !== 'list') {
+      // This history entry keeps the plan, so Back opens its File step again with no draft (syncPlan() of parts/ct-shell.js).
+      if (to.stage === 'file') {
+        try { window.history.replaceState({ ...window.history.state, planFile: to.id }, '', window.location.href); } catch { /* as params() */ }
+      }
       screen('work', to.id, to.stage);
       return true;
     }
     const dr = draftOf(repo);
-    Object.assign(dr, { screen: 'list', open: null, armed: null, budgetDialog: null, reviewOpen: false,
+    Object.assign(dr, { screen: 'list', open: null, armed: null, budgetDialog: null, specDialog: null, reviewOpen: false,
       last: to.id || dr.last, note: to.text ? { word: 'Not opened', tone: 'warn', text: to.text } : null });
     return false;
   }
@@ -838,7 +853,7 @@
       dr.missing = dr.open;
       dr.screen = 'list';
       dr.open = null;
-      dr.armed = null; dr.budgetDialog = null;
+      dr.armed = null; dr.budgetDialog = null; dr.specDialog = null;
     }
     const previousTarget = view.target?.repo;
     view.target = dr.screen === 'work' ? { repo, d: view.d } : composerTarget(dr);
@@ -856,7 +871,7 @@
     const savedFocus = patch.captureFocus(el);
     const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el), restoreDrawer = patch.holdDrawer(el);
     const savedScroll = window.DASH_APP.holdScroll?.();
-    bindPaste(null);
+    bindPage({});
     inPaint = true;
     try {
       window.PLAN_ACTIONS?.syncFilingFb?.(repo, plan, dr, () => redrawFb(repo));
@@ -902,7 +917,7 @@
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
     if (lostHost || (view && !same)) {
       window.PLAN_ACTIONS.dropLive(draftOf(prevRepo));
-      const prev = Object.assign(draftOf(prevRepo), { discardConfirm: false, budgetDialog: null });
+      const prev = Object.assign(draftOf(prevRepo), { discardConfirm: false, budgetDialog: null, specDialog: null });
       window.PLAN_ACTIONS.dropArm(prev, null, draftOf(next.repo));
     }
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
@@ -922,7 +937,7 @@
     const { repo, d, drawnRepos: drawn, drawnLocalPicker } = view;
     if (!d) {
       window.DASH_APP.planTabs?.(null);
-      bindPaste(null);
+      bindPage({});
       const why = ctx.askRules(repo, Boolean(choice));
       const items = [ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || '')];
       if (view.localPicker) items.unshift(window.PLAN_LIST.picker(ctx.h, view, select));

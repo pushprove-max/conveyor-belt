@@ -7,12 +7,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 
+from ..rowsview import reviewblock
 from ..snapshot import wakes
 from ..snapshot.acts import Bad, values
-from ..snapshot.facts import readtext
+from ..snapshot.facts import readtext, writeatomic
 from ..snapshot.jqv import (
     capture,
     each,
@@ -58,7 +60,7 @@ def _fresh_same(c, i):
         return False
     w = c.get("why")
     if w is not None and c["k"] != FRESH_YES:
-        w = sub(sub(w, r"; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\s\S]*$", ""),
+        w = sub(sub(w, r"; (the review-retry of (#[0-9]+|card [A-Za-z0-9._-]+) failed|review-retry left it for the owner): [\s\S]*$", ""),
                 r" \(as of [0-9]{2}:[0-9]{2}Z\)$", "")
     return w is None or jcmp(w, g(i, "why")) == 0
 
@@ -81,8 +83,8 @@ def fresh_gone(line, now, wnow=None, known=None):
         if c is not None and r in known:
             break
         c = None
-    if c is None or c.get("why") is not None and test(c["why"], r"; #[0-9]+ was retried \(review-retry\), but the act "
-                                                               r"was not logged: "):
+    if c is None or c.get("why") is not None and test(c["why"], r"; (#[0-9]+|card [A-Za-z0-9._-]+) was retried "
+                                                               r"\(review-retry\), but the act was not logged: "):
         return False
     cur = opt(wnow if c["k"] == FRESH_YES else now, r)
     return cur is not None and not any(_fresh_same(c, i) for i in each(cur))
@@ -427,8 +429,9 @@ def _unrep(r, repo, seen):
             and f"{f[0]}/{fld(f, 1)}" not in seen)
 
 
-RETRYABLE = r''' | arrays | .[] | objects | select((.issue | numbers) > 0 and .reviewRetried != true and (.reason | strings
-    | test("\\Athe fix for \\[P[0-3]\\][\\s\\S]* did not hold after [0-9]+ rounds?( \\[[\\s\\S]*\\])?\\z"))) | "\(.card)\t\(.issue)"'''
+RETRYABLE = r''' | arrays | .[] | objects | select(((.issue | numbers) > 0 and .reviewRetried != true or .issue == 0 and .reviewRetried == false)
+    and (.reason | strings | test($rb)))
+    | if .issue > 0 then "\(.card)\t\(.issue)" else "\(.card)\t\(.card)\t\(who | squeeze)" end'''
 HELDNAMES = r''' | arrays | .[] | objects | (.reason | strings) as $why
     | if $why | approvalblock then "\(.card)\theld\ta visible change is not approved (card \(.card))"
       else ($why | heldnames($r)) as $n
@@ -446,17 +449,19 @@ def heldin():
 
 def retryable(text, path, repo, main, err, seen, *, host=None):
     """The cards of the blocked list at path (".blocked" of a health text, ".health.blocked" of a snapshot's) that the
-    standing kind review-retry gives back, each "<card> TAB <issue>". A repeated finding that blocks the card
+    standing kind review-retry gives back, each "<card> TAB <issue>", or for a card with no GitHub issue "<card> TAB
+    <card> TAB <name> (card <card>)" (who, watch_jq.REF). A repeated finding that blocks the card
     (cardfix) waits for the owner if the review marked a visible change as unapproved or the reason names a
     reserved word or profile item (HELDIN, lib/standing.sh). Return "<card> TAB held TAB <why>" even for a
-    reported card so reminders say why. Retry only unreported cards, once per issue (health's
-    reviewRetried, lib/views.sh): review-retry gives an issue back once, and the second block waits for the owner, who
-    has it in Needs you (lib/needsask.sh needsask) even with auto on. None unless
+    reported card so reminders say why. Retry only unreported cards, once per issue, or per part or other work with no
+    issue (health's reviewRetried, lib/views.sh: false on a card of issue 0 whose earlier cards can be found, so one
+    without it is never retried): the second block waits for the owner, who
+    has it in Needs you (an issue's with a decision, lib/needsask.sh needsask) even with auto on. None unless
     the kind is on in the pack now, as `conveyor.sh auto standing` on the record's host reads it: a kept snapshot's
     standing can be from before the owner turned it off, and health has none. The asks' stderr goes to the file err."""
-    _, cards = jq(path + RETRYABLE, text, "-r")
+    _, cards = jq(watch_jq.REF + watch_jq.ONE + path + RETRYABLE, text, "-r", "--arg", "rb", reviewblock())
     s = lines_of(seen)
-    c = [(f[0], fld(f, 1), "" if f"{repo}/blocked:{f[0]}" in s else "new") for f in (x.split("\t") for x in cards.split("\n")) if f[0]]
+    c = [(f[0], "\t".join(f), "" if f"{repo}/blocked:{f[0]}" in s else "new") for f in (x.split("\t") for x in cards.split("\n")) if f[0]]
     if not c:
         return []
     rc, st = ask(repo, main, "auto", "standing", limit=ask_limit(), err=err, host=host)
@@ -469,7 +474,20 @@ def retryable(text, path, repo, main, err, seen, *, host=None):
     if rc != 0:
         return []
     names = {f[0]: fld(f, 2) for f in (x.split("\t") for x in held.split("\n"))}
-    return [f"{card}\theld\t{names[card]}" if card in names else f"{card}\t{issue}" for card, issue, new in c if card in names or new]
+    return [f"{card}\theld\t{names[card]}" if card in names else row for card, row, new in c if card in names or new]
+
+
+def retryacts(rows):
+    """Of retryable()'s rows, each card to give back, not one held: (card, what `retry` takes, how a line names it, the
+    end of `retry`'s "already gave back card <card>", the act to log)."""
+    for f in (x.split("\t") for x in rows):
+        card, target = f[0], fld(f, 1)
+        if card == "" or target == "held":
+            continue
+        if target == card:
+            yield card, card, f"card {card}", "", f"retried {fld(f, 2)}: it was blocked by its review"
+        else:
+            yield card, target, f"#{target}", f" of issue #{target}", f"retried #{target}: its card {card} was blocked by its review"
 
 
 def rrheld(rr, rows):
@@ -502,23 +520,44 @@ def _renew(sid, repo, main):
             return
         if note.session_of(pid) != sid:
             return
-    ask(repo, main, "foreman", "note", sid, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+    rc, out = ask(repo, main, "foreman", "note", sid, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+    if rc == 0:
+        _answers(sid, repo, out)
+
+
+def _answers(sid, repo, out):
+    """The owner's answers on the blocked cards of repo that go to the Foreman (foremanback(), lib/foremanfirst.sh), one
+    wake each for this holder: ANSWERED in its folder has the session on line 1, then "<repo> <card> <time>" for each
+    one sent. The wake is written first: a stop between the two sends it again, and never loses it."""
+    path = common.FD + "/answered"
+    sent = _read(path).split("\n")
+    if sent[0] != sid:
+        sent = [sid]
+    for line in out.split("\n"):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        key = f"{repo} {row['card']} {row['at']}"
+        if key in sent:
+            continue
+        if not common.pending_put(f"The owner answered on the blocked card {row['card']} ({repo}) at {row['at']}. The question: "
+                                  f"{json.dumps(row['question'], ensure_ascii=False)}. The answer, in the owner's words: "
+                                  f"{json.dumps(row['answer'], ensure_ascii=False)}. Do what it says, or ask again with "
+                                  f"foreman.sh note {row['card']} --ask <question> --options <file>.\n"):
+            print(f"watch-conveyor: the owner's answer on {row['card']} could not be put in {common.PENDING}", file=sys.stderr)
+            return
+        sent.append(key)
+        if not writeatomic(path, "\n".join(sent) + "\n"):
+            print(f"watch-conveyor: {path} cannot be written", file=sys.stderr)
+            return
 
 
 def renewnotes(recs):
-    """Renew only the records the holder wrote a note in."""
-    try:
-        with open(common.FD + "/noted", encoding="utf-8", errors="surrogateescape") as f:
-            noted = f.read()
-    except OSError:
-        return
-    s, nl, rest = noted.partition("\n")
-    if not nl or not s:
-        return
-    for repo in rest.split("\n")[:-1]:
-        main = next((x for r, x in recs if r == repo), "")
-        if main:
-            common.locked(_renew, s, repo, main)
+    """Each record of the holder's learns that a Foreman runs, and its notes stand (commands/foreman-note.sh)."""
+    sid = common.marked()
+    if sid:
+        for repo, main in recs:
+            common.locked(_renew, sid, repo, main)
 
 
 def _cut(line, pat):

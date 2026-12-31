@@ -17,7 +17,8 @@ can need one restart in the Research lane.
   and makes a commit object without moving a branch. It checks that Git refuses a push. When you choose a CLI,
   its hooks must allow the work and refuse a push. Conveyor checks the model and route for `lane fast review`
   and asks the reviewer CLI for its version. It calls no model. If a step fails or times out, Conveyor
-  shows the step and the reason and stops before the session starts.
+  shows the step and the reason and stops before the session starts. For `--cli claude`, the check also makes sure that
+  the Conveyor plugin is on, [as for the Foreman](foreman.md). If it cannot be turned on, no session starts.
   Git can read from remotes over HTTPS, SSH and `git://`. The lane never pushes. Codex can use the network in Auto mode.
   `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the
@@ -161,6 +162,8 @@ the sandbox and can write outside the lane's folders. The guard lets tools it do
   If Claude Code is not installed, `create` skips without making the worktree and
   `exec --cli claude` refuses to start. Install Claude Code or pass `--cli codex`, `opencode`, or `antigravity` with
   `--model` (or set `lanes.research.cli`).
+  `exec` also makes sure that the Conveyor plugin is on, [as for the Foreman](foreman.md). If it cannot be turned on, no
+  session starts, and `exec` shows the reason.
 - `codex` passes Conveyor's Codex guard hook on the
   command line, so guard enforcement does not depend on `foreman setup`. The guard wraps each shell command in
   `research-bash` (keeping tracked files read-only and letting `research-file` reach GitHub and the Foreman through the

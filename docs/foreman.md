@@ -9,6 +9,26 @@ session. Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Conve
 `X.Y.Z` in the output of `--version`. If the version is missing or too old, the current Foreman keeps the role.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
+A Claude Code Foreman gets its role from the Conveyor plugin. Before the session starts, Conveyor asks Claude Code
+whether the plugin is on in the project's folder. If it is on, no file changes. If it is not, Conveyor turns on the
+plugin that the Board's own project uses on this machine. It writes the `enabledPlugins` entry in the main checkout's
+`.claude/settings.local.json` and keeps the other settings in that file. If Git does not ignore the file, Conveyor adds
+it to `.git/info/exclude`. The check calls no model. Conveyor never installs the plugin. If the plugin cannot be turned
+on, no session starts, and the shell or the new terminal shows the reason. If the Board's own project has no Conveyor
+plugin on either, run `/plugin install conveyor-belt@conveyor-belt` in Claude Code there and start the Foreman again.
+If Git tracks `.claude/settings.local.json`, Conveyor does not change it: run
+`git rm --cached .claude/settings.local.json` first. The session also does not start when the Claude Code settings
+turn off the plugin's hooks with `disableAllHooks` or `allowManagedHooksOnly`. The reason names the settings file.
+With `--bare` or `--safe-mode`, Claude Code runs only the hooks of plugins that your organization's managed settings
+turn on. Such a start is refused unless those settings turn on the Conveyor plugin. The same applies to
+`allowManagedHooksOnly`, and to `disableAllHooks` outside the managed settings. Your organization can deliver those
+settings from a server, in a macOS configuration profile or in files. Conveyor does not read settings that a
+`policyHelper` program computes.
+The check uses the `--setting-sources`, `--settings`, `--plugin-dir` and `--plugin-url` that you give to this start. If
+one of the last two loads Conveyor, no file changes. In a shell, Conveyor finds the
+Board's own project only after the Board has started once on this machine under your user, as a service or in the
+foreground. Codex, OpenCode and Antigravity do not use the plugin.
+
 Codex and OpenCode use a read-only copy of your usual `auth.json` unless you signed in
 to the private profile. Antigravity can use your system keyring. Conveyor passes
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY`
@@ -143,8 +163,7 @@ the Foreman stops and names the file. Keep the file until you have checked the o
 Set it up once with `/conveyor-belt:setup --foreman`. On a project that already has `.conveyor/project.json`,
 `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions. If `settings.json` is not in
 the Foreman's folder yet, `conveyor.sh foreman --cli claude` (and **Take over** in `/terminal`) writes it from the
-host file's `foreman.compactAt` and `foreman.subagentModel` and creates `state.md` if missing, without editing
-`.claude/settings.local.json`. Then type `/conveyor-belt:foreman` in a session in the main
+host file's `foreman.compactAt` and `foreman.subagentModel` and creates `state.md` if missing. Then type `/conveyor-belt:foreman` in a session in the main
 checkout. You can also say "start your role" (or "you are the Foreman") as the whole message. These words do nothing in
 a worktree, or in a checkout that is not a Conveyor project.
 
@@ -590,7 +609,7 @@ seconds again:
   its benefit (its `Benefit:` or `Guards:` line) is the exception: only the snapshot shows that hold, so its wake
   comes with the next snapshot that works, not from health. With the standing kind
   `review-retry` on, a card that its review blocked gives no wake, unless its retry fails, `review-retry` already
-  retried an earlier card of its issue one time, the review marks a visible change as unapproved,
+  retried an earlier card of its issue one time, its part with no issue already had its one retry, the review marks a visible change as unapproved,
   its reason holds a word of `auto.reserved` or an item of your profile, or the watcher
   cannot read these words on the host ([Standing yes](#standing-yes)).
 - A stopped process: the engine, or the process of a card, is stopped (state T in `ps`). The wake names it. Run
@@ -1135,6 +1154,53 @@ leaves the count on each device. A plain note means the Foreman is working on th
 back in the count, the Foreman uses `foreman.sh note <card> --ask <question>`. While you wait, you can choose
 **Retry the fix** to keep the work or **Start the fix over** to drop it. While the fix runs, see **Push & Checks**.
 
+The Foreman gets each blocked card first. While it has the card, the card leaves the **Needs you** count. The card
+needs you in these cases:
+
+- The Foreman asks you a question about it.
+- No Foreman runs. The snapshot gives the reason `no Foreman runs`.
+- The Foreman writes no note and no question in 10 minutes. The snapshot gives the reason `the Foreman did not
+  respond`.
+
+The automatic steps come before the Foreman: a review retry, the one retry of a card with no issue, and the answers
+that auto mode gives.
+
+The Foreman asks with `foreman.sh note <card> --ask <question> --options <file>`. The file is one JSON object:
+
+```json
+{
+  "does": "Adds the export button.",
+  "wrong": "The build changed nothing: the issue names a table that is gone.",
+  "answers": [
+    {"label": "Use the orders table", "does": "Builds again on the orders table.", "step": "retry",
+     "instruction": "Read from the orders table.", "recommended": true},
+    {"label": "Stop the card", "does": "Closes the card.", "step": "stop"}
+  ]
+}
+```
+
+Give two to four answers, with one recommended. The command refuses a file that breaks a rule, names the rule and
+changes nothing. Conveyor runs the step of the answer that you choose:
+
+| Step | What Conveyor does |
+| --- | --- |
+| `retry` | Gives the card back with its work, and gives the instruction to the next build. |
+| `fresh` | Starts the card over, and gives the instruction to the next build. |
+| `land` | Lands the kept work. The open findings become follow-ups. |
+| `stop` | Closes the card. |
+| `foreman` | Sends the answer to the Foreman. |
+
+`retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman.
+
+The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
+other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
+card that is no longer blocked. If a step fails, the question stays open and shows the reason. An answer in the
+Foreman's own picker goes to the card at once. If the card's host did not answer, the Foreman sends it again with
+`foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
+count. If you answer on the Board while terminals are unlocked there, the Board also answers the picker in the
+Foreman's session. In other cases the picker stays open. Your answer there changes nothing, and tells you and the
+Foreman who answered first and when.
+
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
 writes one line about it with `foreman.sh note <card> <what it does>`. The start text names the
 `foreman.sh procedures "<section>"` form for taking a blocked card, and this step uses the `"A blocked card you take"`
@@ -1158,7 +1224,8 @@ replaces the one before.
 The note is kept with the card's project, on the machine where the belt runs (`foreman-notes` in that project's state
 folder), so /pulse and the Board show it also when the Foreman runs on your own machine. A note shows only while its
 card stays blocked and the Foreman keeps the note alive. The Foreman's Conveyor watcher does this at each poll, while
-the terminal holds the role or the Claude process runs the session that holds it. The watcher also renews
+the terminal holds the role or the Claude process runs the session that holds it. The same poll tells each project that
+a Foreman runs. The watcher also renews
 the note once a minute while the Board is idle. When the card is retried or held, lands or is
 shut, the note goes away at once. When the session ends, another session takes the role, or you open another session in the
 Foreman's Claude process with `/resume`, the note goes away within five minutes. While the watcher is down, the notes
@@ -1442,7 +1509,12 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   of its own and a P2 or P3 goes on the self-heals list, in place of a follow-up. This kind acts only on a card that the card records
   still show blocked because the fix for a finding did not hold after its fix rounds. The Foreman's watcher runs
   `conveyor.sh retry <issue>` for that card on the host itself, one time for each issue, and logs the step in the
-  ruling log. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
+  ruling log. For a card with no GitHub issue, such as a split part or a review follow-up, it runs
+  `conveyor.sh retry <card>`, and the log gives the name of the card. Each retry gives such a part a new card ID, but
+  the part still gets only one retry. If the belt or the Foreman already retried a review block of that part, that was
+  its one retry. Your own retry starts the count again. A card whose work a later card took over is not retried. If you
+  turn the kind off, or add a word to `auto.reserved`, the change holds for each retry after it, also when the watcher
+  already has a list of cards. The same is true on a build host after it gets a new item of your profile. A retry made just before you turn the kind off still goes in the ruling log. The log gets one entry for each retried card, and only after the retry. If a line of the log is damaged, the engine does not add the entry. The message names the line to repair or remove. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
   Foreman gets no wake for that card and does not tell you. If the retry fails, the blocked card wakes the Foreman, and
   the wake gives the reason of the failed retry. The engine does not retry a card whose block reason holds a word of
   `auto.reserved` (a finding tagged `[security]`, for example) or an item of the owner's profile, or when it cannot
@@ -1450,7 +1522,7 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   "already". The watcher then leaves the card blocked and wakes the Foreman with the block's reason. For a word or an
   item, the wake and each later reminder of the card also say that review-retry left the card for you, and name the word. The Foreman puts the card to you. The retried card goes through its review, its tests and
   its landing as any card does. If a fix fails to hold again, the card comes to you in **Needs you** with both
-  block reasons. Auto leaves the decision to you. A review block of another form,
+  block reasons. A card with no issue shows only the reason of its last block there. Auto leaves the decision to you. A review block of another form,
   such as "review <n> is NO-GO with no finding to fix", is not one that `review-retry` acts on. It gets the usual
   decision, and auto can answer it with a retry.
 - `shut-on-main`: when Needs You says a change is already on main, the Foreman shuts the card. For a split part,

@@ -13,12 +13,10 @@
 # lib/testmap.sh: test.fileCommand, else test.command given it as test.list says); a pack with neither runs none and
 # says so (PUSHNOFILE). The files run in a worktree of the commit ($CARDS/pushtest) on one test slot, or,
 # with more than one to run, test.fileCommand and another slot free, side by side on the free slots (pushside()). The landing
-# that broke a file that fails is found by running the file on the landings in turn, newest first (the pushed commit,
-# when it is a landing, fails it; one that lacks the file passes it), up to the first that passes it: the oldest of
-# the landings after that one, as a file that failed, passed, then failed again was broken by the last change, else
-# none (mainredbatch() of lib/mainred.sh looks for it then: brokeby() there). When the oldest landing fails it too, the file
-# is run on the commit before that landing: when it fails there as well, it failed before these landings, and the
-# reason names no landing for it. The failed files go to main-red together (mainredbatch() can reuse an open card),
+# that broke a file that fails is read from the record of a red main when that knows the cause (pushknown()), and else
+# found in a few runs of the failed cases (pushsearch()). A search that main overtakes ends with no answer (pushmoved()):
+# exit 3, PUSHMOVED the new main, no push line and nothing filed, and pushone() runs it all again on the new main.
+# The other failed files go to main-red together (mainredbatch() can reuse an open card),
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
@@ -240,13 +238,219 @@ pushprobe() {
   pushwt "$wt.at" "$1" || return 1
   probe=$1
 }
+# A copy of a failed run's logs for the readers of a test run, $wt.cases.testlog and $wt.cases.test: the runner's logs and
+# its output, in the log after <lines> lines. With <file>, a run of that file alone (pushfile(), <exit>), whose logs may
+# not name it, so the copy does, as fileeach() logs a file.
+pushlogs() { # <the runner's log folder> <log> <lines> [<file> <exit>]
+  local d=$wt.cases end=FAIL
+  [ "${5:-}" != 124 ] || end=timeout
+  rm -rf "$d.testlog" && cp -R "$1" "$d.testlog" && tail -n "+$(($3 + 1))" "$2" > "$d.test" \
+    && { [ -z "${4:-}" ] || printf '== %s\n-- %s %s\n' "$4" "$end" "$4" > "$d.testlog/push"; }
+}
+# The cases a failed run of <file> in <worktree> named (pushfile(), <exit>, its output in the log after <lines> lines),
+# as JSON: [{name, timedOut}], [] when it named none or its time limit stopped it before each case ended.
+pushcases() { # <worktree> <file> <exit> <lines>
+  pushlogs "$1.testlog" "$1.log" "$4" "$2" "$3" \
+    && testfails "$wt.cases.test" "$3" | jq -ce --arg f "$2" '[.files[] | select(.file == $f) | .cases[] | {name, timedOut: (.timedOut == true)}]'
+}
+# Keeps the load factor of <file>'s run in limitat when it, or one of its <cases>, ran out of time there. The first run
+# that did so counts: the search must not give a longer limit than that run had.
+pushlimit() { # <file> <exit> <factor> <cases>
+  [ -z "${limitat[$1]:-}" ] || return 0
+  [ "$2" = 124 ] || jq -e 'any(.timedOut)' <<<"$4" >/dev/null || return 0
+  limitat[$1]=$3
+}
+# pushlimit() for the files of pushside()'s run, before a retry adds to its log. A file's own limit has the factor of the
+# batch (factor/0); its cases' limits have the one that fileeach() read as the file started (factor/<n>).
+pushsidelimits() {
+  local f at i=0 late
+  late=$(pushlogs "$wt.firstlog" "$wt.log" 0 && testfails "$wt.cases.test" 1 | jq -r '.files[] | select(any(.cases[]; .timedOut == true)) | .file') || {
+    echo "conveyor: cannot read which cases ran out of time before the push, so a search gives each failed file the time limit of that run" >&2
+    late=$(printf '%s\n' "${bad[@]}")
+  }
+  for f in "${fs[@]}"; do
+    i=$((i + 1)) at=$wt.firstlog/factor/$i
+    [ -f "$at" ] && ! grep -qxF -- "-- timeout $f" "$wt.firstlog/files" || at=$wt.firstlog/factor/0
+    if grep -qxF -- "-- timeout $f" "$wt.firstlog/files" || grep -qxF -- "$f" <<<"$late"; then limitat[$f]=$(<"$at"); fi
+  done
+}
+# Prints what the record of a red main says of <file>, when it has each of its failed cases (the file itself, when it
+# named none) red at a commit of this push or before it, with a fix card that is still open (redopen()). An entry of the
+# whole file has the cases that failed when a push filed it (failed) and no others, and says less of one than an entry
+# that names it, however old, so it counts only for a case that no entry names. That card has the failure then, so
+# nothing runs and nothing more is filed.
+pushknown() { # <file>
+  local rec s c open=()
+  [ -s "$MAINRED" ] || return 1
+  rec=$(jq -ce '.reds | arrays' "$MAINRED") || { echo "conveyor: cannot read reds from $MAINRED, so the landing that broke $1 is searched for" >&2; return 1; }
+  while IFS=$'\t' read -r s c; do
+    ! git merge-base --is-ancestor "$s" "$sha" 2>/dev/null || ! redopen "$c" < /dev/null || open+=("$s")
+  done < <(jq -r --arg f "$1" '.[] | select((.card // "") != "" and any(.cases[]?; .file == $f or any(.files[]?; . == $f))) | [.sha, .card] | @tsv' <<<"$rec")
+  [ ${#open[@]} != 0 ] || return 1
+  jq -er --arg f "$1" --slurpfile names <(printf '%s' "${failed[$1]}") "$REDSAME"'
+    [.[] | select((.card // "") != "" and (.sha | IN($ARGS.positional[])))] | reverse as $reds
+    | [($names[0] | if . == [] then [""] else map(.name) end)[] as $k | (if $k == "" then $f else "\($f): \($k)" end) as $c
+        | [$reds[] | . as $r | .cases[] | {card: $r.card, sha: $r.sha, landing, named: same($c; $f; $k), whole: covers($c; $f; $k)}]
+        | (map(select(.named)) + map(select(.whole)))[0] | if . == null then . else del(.named, .whole) end]
+    | select(all(. != null)) | unique
+    | map((if .landing == null then "red on main at \(.sha[:12]), and the landing that broke it is not known"
+        else "broken by the landing \(.landing.sha[:12]) of \(.landing.card), as main'"'"'s record of failed tests has it" end)
+      + "; its fix card is \(.card)") | join(", and ")' --args "${open[@]}" <<<"$rec"
+}
+# Adds <file>'s failure to failures, for mainredbatch(): the file as a whole, whose entry keeps the cases that failed.
+# While an open fix card has the file as a whole, that filing would add nothing, so each failed case that no such card
+# has is filed by its own name.
+pushunfiled() { # <file> <the landing that broke it, as mainredprepare() takes it, or "">
+  local c k cards=()
+  [ "${failed[$1]}" = '[]' ] || [ ! -s "$MAINRED" ] || while IFS= read -r c; do
+    ! redopen "$c" < /dev/null || cards+=("$c")
+  done < <(jq -r --arg f "$1" '[.reds[] | select((.card // "") != "" and any(.cases[]?; .case == $f)) | .card] | unique[]' "$MAINRED")
+  if [ ${#cards[@]} = 0 ]; then failures+=("$1" "$1" "$2"); return; fi
+  while IFS= read -r k; do failures+=("$1: $k" "$1" "$2"); done < <(jq -r --arg f "$1" --slurpfile names <(printf '%s' "${failed[$1]}") '
+    ($names[0] | map(.name) | unique) - [.reds[] | select(.card | IN($ARGS.positional[])) | .cases[]? | select(.case == $f) | .failed[]?] | .[]' "$MAINRED" --args "${cards[@]}")
+}
+# Whether a commit after the landing <sha>, up to the pushed one, can hide a repair of <file> and a second break: any
+# that changed a file can, as no list of what a test reads is complete. Yes when git cannot tell.
+pushrebroken() { # <file> <sha>
+  local out
+  out=$(git log --full-history --format=%H "$2..$sha" -- :/) \
+    || { echo "conveyor: the commits after ${2:0:12} could not be read, so the fix card of $1 names no landing" >&2; return 0; }
+  [ -n "$out" ]
+}
+# Whether main has dealt with <file> since the pushed commit (redcovered(): a landing changed the file, or a fix card of
+# one of its failed cases landed), read as each run of the search starts (pushfile()) and before its answer is filed:
+# PUSHMOVED is that main then, and no answer has a use any more. A fix card of the file's other cases, or of the whole
+# file when these cases had not failed in it, says nothing of this failure.
+pushmoved() { # <file> <main's commit, or "" when it could not be read>
+  local at=$2 rec='[]' why
+  [ -n "$at" ] || { echo "conveyor: main's commit could not be read, so the search for the landing that broke $1 goes on" >&2; return 1; }
+  [ "$at" != "$sha" ] || return 1
+  [ ! -s "$MAINRED" ] || rec=$(jq -ce --arg f "$1" --slurpfile names <(printf '%s' "${failed[$1]}") "$REDSAME"'
+    def hit: . as $x | $names[0] == [] or .case == null or any($names[0][].name; . as $k | $x | covers("\($f): \($k)"; $f; $k));
+    .reds | arrays | map(.cases |= map(select(hit)) | if .fixed then .fixed |= map(select(hit)) else . end)' "$MAINRED") \
+    || { echo "conveyor: cannot read reds from $MAINRED, so the search for the landing that broke $1 goes on" >&2; return 1; }
+  why=$(redcovered "$sha" "$1" "$at" < /dev/null) || return 1
+  PUSHMOVED=$at
+  echo "conveyor: the landing that broke $1 is of no more use: $why" >&2
+}
+# The cards that main's record of failed tests has as the fix of each failed case of <file>, a line each: the file passed
+# where such a card landed, so what broke it before then did not break it now.
+pushfixers() { # <file>
+  [ -s "$MAINRED" ] || return 0
+  jq -r --arg f "$1" --slurpfile names <(printf '%s' "${failed[$1]}") "$REDSAME"'
+    [.reds | arrays | .[] | (.card // "") as $c | (.cases[]? | {card: $c, case, files, failed}), .fixed[]? | select(.card != "")] as $fixes
+    | [($names[0] | if . == [] then [""] else map(.name) end)[] as $k | (if $k == "" then $f else "\($f): \($k)" end) as $c
+        | [$fixes[] | select(covers($c; $f; $k)) | .card]]
+    | reduce .[1:][] as $c (.[0]; . - (. - $c)) | unique[]' "$MAINRED" \
+    || echo "conveyor: cannot read reds from $MAINRED, so the search for what broke $1 does not know which landings fixed it" >&2
+}
+# How many halvings bring <n> landings down to one.
+halvings() { # <n>
+  local k=0 p
+  for ((p = 1; p < $1; p *= 2)); do k=$((k + 1)); done
+  echo "$k"
+}
+# Whether <commit> has <file> with one of its failed cases, read with no run: 1 when it has not, 2 when that cannot be
+# told (nowhy). The failed cases it has are the run's list, $wt.rerun, empty for the whole file. had is the file's last
+# content that has one, so a commit that did not change the file is not read again.
+pushholds() { # <file> <commit>
+  local c name blob
+  blob=$(git rev-parse -q --verify "$2:$1" 2>/dev/null) || return 1
+  [ "$blob" != "$had" ] || return 0
+  had='' nowhy="its cases at $2 could not be read"
+  : > "$wt.rerun" || return 2
+  if [ "${failed[$1]}" != '[]' ]; then
+    mkdir -p "$(dirname "$wt.file/$1")" && git cat-file blob "$blob" > "$wt.file/$1" || return 2
+    while IFS= read -r c; do
+      name=$(jq -r . <<<"$c")
+      # A case the file does not have here did not fail here. Its name must be one that can be read from the file.
+      if redcasein "$wt" "$1" "$name"; then
+        redcasein "$wt.file" "$1" "$name" || [ $? != 1 ] || continue
+      fi
+      printf 'fail\t%s\t%s\n' "$1" "$(jq -r '[.] | @tsv' <<<"$c")" >> "$wt.rerun" || return 2
+    done < <(jq -c '.[].name' <<<"${failed[$1]}")
+    [ -s "$wt.rerun" ] || { nowhy=''; return 1; }
+  fi
+  had=$blob nowhy=''
+}
+# The number of the line that gives a test file's own time limit (FILELIMIT, lib/testrun.sh: it stops there), or nothing.
+limitline() { awk "$FILELIMIT END { print FNR }" | sed -n 2p; } # < <file>
+# Gives <file> in the search's worktree the `# timeout:` line it has on the pushed commit, or none when it has none
+# there: the runner takes a case's limit from the file it runs, and a landing can have changed that line. A new file
+# takes the place of <file>, never a write through it: at that commit it can be a link to a file of someone else.
+pushsamelimit() { # <file>
+  local f=$wt.at/$1 new=$wt.at.file own at text n
+  own=$(awk "$FILELIMIT" "$wt/$1") && at=$(awk "$FILELIMIT" "$f") || return 1
+  [ "$own" != "$at" ] || return 0
+  text=$(cat "$f") && cp -pL "$f" "$new" || return 1
+  while n=$(limitline <<<"$text") && [ -n "$n" ]; do text=$(sed "${n}d" <<<"$text") || return 1; done
+  n=$(limitline < "$wt/$1") || return 1
+  { head -n 1 <<<"$text" && { [ -z "$n" ] || sed -n "${n}p" "$wt/$1"; } && tail -n +2 <<<"$text"; } > "$new" && mv -f "$new" "$f"
+}
+# One step of the search: does <file> fail on <commit>? 0 yes, 1 no, 2 no answer: main dealt with it, so pushfile() did
+# not start the run (pushmoved()), or nowhy says why the run could not be made or proves nothing (voidrun()). The run has
+# the failed cases alone (CONVEYOR_TEST_RERUN; a command that cannot run a case by name runs the whole file). A file that
+# ran out of time keeps the time it had on the pushed commit: the load factor (limitat) and the `# timeout:` line
+# (pushsamelimit()).
+pushbroken() { # <file> <commit> <the most runs still to come, this one with them>
+  local at x=0 i list=''
+  at=$(git rev-parse --verify "$2^{commit}") && pushprobe "$at" && rm -rf "$wt.at.testlog" && mkdir "$wt.at.testlog" \
+    || { nowhy="the worktree of $2 could not be made"; return 2; }
+  pushholds "$1" "$at" || return 2
+  [ ! -s "$wt.rerun" ] || list=$wt.rerun
+  [ -z "${limitat[$1]:-}" ] || pushsamelimit "$1" || { nowhy="its time limit at ${at:0:12} could not be set"; return 2; }
+  searched=$((searched + 1))
+  pushupdate search "$1" "$searched" "$((searched + $3 - 1))" "$at"
+  i=$(cat "$wt.at.log" 2>/dev/null | wc -l)
+  pushfile "$wt.at" "$1" 1 "$list" "${limitat[$1]:-}" || x=$?
+  [ $x != 0 ] || return 1
+  if ! pushlogs "$wt.at.testlog" "$wt.at.log" "$i" "$1" "$x"; then nowhy="the logs of its run at ${at:0:12} could not be read"
+  elif ! nowhy=$(voidrun "$wt.cases" "$x"); then return 0
+  else nowhy="its run at ${at:0:12} gave no result: $nowhy"; fi
+  pushmoved "$1" "$(mainsha)" || :
+  return 2
+}
+# The landing of this push that broke <file>, which fails on the pushed commit: by, the oldest landing after which it
+# fails, or old, when it fails on the commit before the oldest landing too, which runs first when it has the file and a
+# failed case. A landing without them, or one that fixed them (pushfixers()), counts as before the break, so only the
+# landings after the newest such one are searched. Each run then halves the landings left, so 21 landings need 6 runs at
+# most. So few runs cannot see a fix that no record names, between two breaks: only a run at each landing could. The file
+# broke at the landing given in each case, and the push line says that it is the cause if the file broke only once.
+# Fails with neither when a step gave no answer; both stay empty when only a commit that is no landing can have broken
+# it. lo passes and hi fails: places in lands, -1 the commit before them, one past the last the pushed commit when it is
+# no landing.
+pushsearch() { # <file> <failed files after it>
+  local n=${#lands[@]} lo=-1 hi mid at most c fixers had='' rc=0
+  by='' old='' nowhy=''
+  [ "$n" != 0 ] || return 0
+  hi=$((n - 1)); [ "${lands[hi]%% *}" = "$sha" ] || hi=$n
+  most=$((1 + $(halvings $((hi + 1)))))
+  fixers=$(pushfixers "$1")
+  for ((mid = hi - 1; mid >= 0; mid--)); do
+    read -r at c _ <<<"${lands[mid]}"
+    [ -z "$fixers" ] || ! grep -qxF -- "$c" <<<"$fixers" || { lo=$mid; break; }
+    pushholds "$1" "$at"
+    case $? in 0) ;; 1) lo=$mid; break ;; *) return 1 ;; esac
+  done
+  at=${lands[0]%% *}^
+  pushholds "$1" "$at" && { pushbroken "$1" "$at" $((1 + $(halvings $((hi - lo))) + $2 * most)) && old=1; } || rc=$?
+  [ $rc != 2 ] || return 1
+  [ -z "$old" ] || return 0
+  while [ $((hi - lo)) -gt 1 ]; do
+    mid=$(((lo + hi) / 2)) rc=0
+    pushbroken "$1" "${lands[mid]%% *}" $(($(halvings $((hi - lo))) + $2 * most)) || rc=$?
+    case $rc in 0) hi=$mid ;; 1) lo=$mid ;; *) return 1 ;; esac
+  done
+  [ "$hi" -ge "$n" ] || by=${lands[hi]}
+}
 
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   # A PR supplies the pass path by temporary assignment. A nested push must use its own state.
   export -n PUSHTESTED
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
-  local mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED
+  local -A failed=() limitat=() # its failed cases (pushcases()); the load factor of the time limit it first ran out of (pushlimit())
+  local lf mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED
   local -x CONVEYOR_DEPS_LINKS
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() own=()
@@ -254,6 +458,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local failedrun=$tested.failed resultkey='' resume='' carried='[]' priorfailed=''
   PUSHPASS='[]'
   PUSHFLAKY=''
+  PUSHMOVED=''
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
   # A pass without batch checks, or against a different set of origin commits, cannot clear this batch.
   if [ -n "$owed" ] || pushbatch; then
@@ -377,7 +582,14 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       i=0
       for f in "${fs[@]}"; do
         pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]:0:i}")" "$(printf '%s\n' "${bad[@]}")" "$f"
-        pushfile "$wt" "$f" || bad+=("$f")
+        start=$(cat "$wt.log" 2>/dev/null | wc -l) lf=$(loadfactor) x=0
+        pushfile "$wt" "$f" '' '' "$lf" || x=$?
+        if [ $x != 0 ]; then
+          bad+=("$f")
+          l=$(pushcases "$wt" "$f" "$x" "$start") \
+            || { l='[{"timedOut":true}]'; echo "conveyor: cannot read which cases of $f ran out of time, so a search gives it the time limit of this run" >&2; }
+          pushlimit "$f" "$x" "$lf" "$l"
+        fi
         i=$((i + 1))
       done
       pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${bad[@]}")" ''
@@ -396,48 +608,65 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
         pushreadfail
         return 1
       }
+      [ ! -d "$wt.firstlog/factor" ] || pushsidelimits
       retry=("${bad[@]}")
       bad=()
       start=$(wc -l < "$wt.log")
       for f in "${retry[@]}"; do
         pushupdate retry "$f"
-        if pushfile "$wt" "$f"; then
+        i=$(wc -l < "$wt.log") lf=$(loadfactor) x=0
+        pushfile "$wt" "$f" '' '' "$lf" || x=$?
+        if [ $x = 0 ]; then
           recovered+=("$f")
           pushupdate retry '' passed
         else
           bad+=("$f")
           fat[$f]=$(head -n 1 "$wt.failat" 2>/dev/null)
+          failed[$f]=$(pushcases "$wt" "$f" "$x" "$i") \
+            || { failed[$f]='[]'; echo "conveyor: cannot read which cases of $f failed, so the search for the landing that broke it runs the whole file" >&2; }
+          pushlimit "$f" "$x" "$lf" "${failed[$f]}"
           pushupdate retry '' failed
         fi
       done
     fi
     # The runs that look for the landing that broke a file go untraced (<fresh> 1).
-    local failures=() probe=''
-    for f in "${bad[@]}"; do
+    local failures=() probe='' searched=0 nowhy=''
+    for ((i = 0; i < ${#bad[@]}; i++)); do
+      f=${bad[i]}
       pushupdate search "$f"
-      by=''
-      for ((i = ${#lands[@]} - 1; i >= 0; i--)); do
-        l=${lands[i]}; s=${l%% *}
-        if [ "$s" != "$sha" ]; then git cat-file -e "$s:$f" 2>/dev/null && pushprobe "$s" && ! pushfile "$wt.at" "$f" 1 || break; fi
-        by=$l
-      done
-      # The oldest landing fails it too: when the commit before that landing fails it as well, no landing broke it.
-      old=''; s=${by%% *}
-      if [ -n "$by" ] && [ "$by" = "${lands[0]}" ] && git cat-file -e "$s^:$f" 2>/dev/null && pushprobe "$s^" && ! pushfile "$wt.at" "$f" 1; then old=1; by=''; fi
-      failures+=("$f" "$f" "$by")
-      read -r s l _ <<<"$by"
-      if [ -n "$s" ]; then why+="${why:+, }$f (broken by the landing ${s:0:12} of $l"
-      elif [ -n "$old" ]; then why+="${why:+, }$f (it failed before the landings since the last push too"
-      else why+="${why:+, }$f (the landing that broke it is not known"; fi
+      if x=$(pushknown "$f"); then why+="${why:+, }$f ($x"
+      else
+        pushsearch "$f" $((${#bad[@]} - i - 1)) || {
+          [ -z "$PUSHMOVED" ] || break
+          echo "conveyor: the landing that broke $f is not known: $nowhy" >&2
+        }
+        # Commits after the named landing can hide a repair and a second break, which is the cause then. So the push line
+        # names it with that condition, and when one of them changed a file, the fix card gets only the links of that
+        # landing (mainredprepare()), which hold for each break.
+        read -r s l _ <<<"$by"
+        x=''; [ "$s" = "$sha" ] || x=', if it broke only once since the last push'
+        [ -z "$s" ] || ! pushrebroken "$f" "$s" || by+=' links'
+        pushunfiled "$f" "$by"
+        if [ -n "$s" ]; then
+          why+="${why:+, }$f (broken by the landing ${s:0:12} of $l$x"
+        elif [ -n "$old" ]; then why+="${why:+, }$f (it failed before the landings since the last push too"
+        else why+="${why:+, }$f (the landing that broke it is not known${nowhy:+: $nowhy}"; fi
+      fi
       why+="${fat[$f]:+; ${fat[$f]}})"
       pushupdate search '' done
     done
-    if [ ${#failures[@]} != 0 ] && ! PUSHRED=1 mainredbatch "$c" "$sha" "${failures[@]}"; then
+    [ $((${#bad[@]} + ${#recovered[@]})) = 0 ] || pushshut pushclosing true
+    # A fix can land during the last run too. One that lands after this look finds the failure filed, and redpushdrop()
+    # takes it out again before a fix card starts.
+    for f in "${bad[@]}"; do [ -z "$PUSHMOVED" ] && ! pushmoved "$f" "$(mainsha)" || break; done
+    x=$(for f in "${bad[@]}"; do jq -c --arg f "$f" '{($f): map(.name)}' <<<"${failed[$f]}"; done | jq -cs add)
+    if [ -z "$PUSHMOVED" ] && [ ${#failures[@]} != 0 ] && ! PUSHRED=1 PUSHNAMES=$x mainredbatch "$c" "$sha" "${failures[@]}"; then
       why+="; could not record one or more failed files for the main-fix card"
     fi
     [ -n "$SLOT_HOME" ] || slot_free
     if [ ${#recovered[@]} != 0 ]; then
       PUSHFLAKY=$(flakypush "$sha" '' 'run before the push' "${recovered[@]}") || echo "conveyor: could not finish recording flaky files for $sha" >&2
+      [ ${#bad[@]} != 0 ] || pushshut pushclosing false
     fi
   fi
   if [ ${#bad[@]} = 0 ] && [ -n "$batch" ]; then
@@ -462,6 +691,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     fi
   fi
   pushwt "$wt"; pushwt "$wt.at"
+  [ -z "$PUSHMOVED" ] || return 3
   if [ "$rc" = 1 ]; then
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) \
       --arg r "$PUSHBATCHFAIL${POSTFAIL[*]}" --arg f "batch ${POSTFAIL[0]}" \
@@ -503,7 +733,7 @@ pushcheck() {
 # A worktree of the run before the push (pushtests()), or of a run alone on main's history (blamed(), lib/redfix.sh), with main's dependency links, made anew at <commit>; with no
 # commit, removed.
 pushwt() { # <worktree> [<commit>]
-  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.firstlog" "$1.failat" "$1.deps" "$1.gitconfig" "$1.test"; git worktree prune 2>/dev/null
+  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.firstlog" "$1.failat" "$1.rerun" "$1.cases.test" "$1.cases.testlog" "$1.file" "$1.deps" "$1.gitconfig" "$1.test"; git worktree prune 2>/dev/null
   [ -n "${2:-}" ] || return 0
   git worktree add -q --detach "$1" "$2" > /dev/null 2>&1 && deps "$1" > /dev/null && mkdir -p "$1.testlog"
 }
@@ -513,20 +743,34 @@ pushwt() { # <worktree> [<commit>]
 # Board's Record CPU time wrapped calls (cputwrap()). When it fails, <worktree>.failat says why, a line each: `it
 # failed at <place>` for each place its output's stack traces say it failed (failat(), lib/failat.sh), or, when it ran
 # past its time limit, that limit with the load factor it was scaled by. With <fresh> set, the landing search
-# in <worktree>.at tells the command to skip tracing.
-pushfile() { # <worktree> <test file> [<fresh>]
-  local cmd n=0 rc f s
-  rm -f "$1.failat"; cmd=$(mapone "$1" "$2" '') || return 1
+# in <worktree>.at tells the command to skip tracing, and the run does not start when main has dealt with the file
+# (pushmoved()). <list> names the cases to run (CONVEYOR_TEST_RERUN), and <factor>
+# is a load factor to use in place of the one of now. A file that could not be started is logged as the runner logs one
+# (TESTRUN host: hostonly(), lib/testlist.sh), so voidrun() does not read it as a failed test.
+pushfile() { # <worktree> <test file> [<fresh>] [<list>] [<factor>]
+  local cmd n=0 rc f s host=$1.testlog/push-host
+  rm -f "$1.failat"
+  cmd=$(mapone "$1" "$2" '') || { printf 'TESTRUN host\t%s\tno command runs this one file\n' "$2" >> "$host"; return 1; }
   [ ! -f "$1.log" ] || n=$(wc -l < "$1.log") || n=0
   # Its time limit is testTimeout times the load factor (LOADSCALE, lib/testrun.sh), which a timeout's line names.
-  f=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$f" "$LOADSCALE")
+  f=${5:-$(loadfactor)}; s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$f" "$LOADSCALE")
   { echo "== $2"; (
       local home
-      home=$(mktemp -d /tmp/conveyor-home.XXXXXXXX) || exit 1
+      [ -z "${4:-}" ] || export CONVEYOR_TEST_RERUN=$4
+      home=$(mktemp -d /tmp/conveyor-home.XXXXXXXX) || { printf 'TESTRUN host\t%s\tits home folder could not be made\n' "$2" >> "$host"; exit 1; }
       trap 'rm -rf "$home"' EXIT
-      cd "$1" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && testhome "$home" &&
-        CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh \
-        CONVEYOR_LOAD_FACTOR=$f CONVEYOR_TEST_NOTRACE=${3:+1} timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&-
+      cd "$1" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && testhome "$home" \
+        || { printf 'TESTRUN host\t%s\tits worktree, test slot or home folder could not be set up\n' "$2" >> "$host"; exit 1; }
+      export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh \
+        CONVEYOR_LOAD_FACTOR=$f CONVEYOR_TEST_NOTRACE=${3:+1}
+      [ -n "${3:-}" ] || { timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&-; exit; }
+      # A landing holds the records' lock to its end, so none can end between the look at main and the start of the run.
+      ( recordslock || { printf 'TESTRUN host\t%s\tthe lock of the card records could not be had\n' "$2" >> "$host"; exit 1; }
+        ! pushmoved "$2" "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}")" \
+          || { printf 'TESTRUN host\t%s\tmain has dealt with its failure\n' "$2" >> "$host"; exit 1; }
+        timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&- 9>&- &
+        exec 9>&-
+        wait $! ) 9>>"$STATE"
     ); } >> "$1.log" 2>&1
   rc=$?
   if [ $rc = 124 ]; then
@@ -546,6 +790,7 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID push_load_live ended; shift 2
   push_load_live=$(loadlive)
   lf=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$lf" "$LOADSCALE")
+  mkdir -p "$w.testlog/factor" && echo "$lf" > "$w.testlog/factor/0" # for pushsidelimits()
   # While the files run, the push record names those whose end line the run's log has, and as running those with only
   # the `== <file>` line of their start (pushprog()), each second.
   # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends. It holds none of the
@@ -578,22 +823,23 @@ pushside() { # <worktree> <test.fileCommand> <file>...
 # failures as their chosen files. Search keeps the repeat failures. Only an active file has a start.
 # links: of each file that failed, the files linked to it (testlinked(), read once a file), as the Foreman's wake for a
 # slow push names the later commits that change one (slowpush(), pylib/snapshot/healthrun.py).
+# A run of the search has its number (run), the most runs the search can need (of) and its commit, and started is its own.
 # Only update this push's record. An idle merge has none of its own.
 pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each> <running, a line each>
   pushupdate tests "$@"
 }
-pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running> | <file> | "" <result>]
+pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running> | <file> [<run> <of> <commit>] | "" <result>]
   local t=$PUSHING.$BASHPID # this shell's own: the watcher's write never meets the run's
   local f at had links='{}'
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
-  if [ -n "${4:-}" ]; then
+  if [ "$1" = tests ] && [ -n "${4:-}" ]; then
     at=$(jq -r '.sha' "$PUSHING") had=$(jq -r '.files.links // {} | keys[]' "$PUSHING")
     while IFS= read -r f; do
       ! grep -qxF -- "$f" <<<"$had" || continue
       links=$(jq -c --arg f "$f" --arg p "$(testlinked "$f" "$at" < /dev/null)" '.[$f] = ($p | split("\n") | map(select(. != "")))' <<<"$links")
     done <<<"$4"
   fi
-  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --arg r "${5:-}" --argjson links "$links" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
+  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --arg r "${5:-}" --arg at "${5:-}" --argjson links "$links" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
     def l: split("\n") | map(select(. != ""));
     (.stage != $stage) as $new |
     if $new then .since = (now | todate) | .stage = $stage else . end |
@@ -601,12 +847,31 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running>
       .files |= (
         if $new then {chosen: .failed, done: [], failed: (if $stage == "search" then .failed else [] end), links: (.links // {})} else . end |
         if $c != "" then .now = $c | .started = (now | todate)
-        else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started) end)
+          | if $at == "" then . else .run = ($d | tonumber) | .of = ($f | tonumber) | .commit = $at end
+        else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started, .run, .of, .commit) end)
     elif $c == "" and $skipped == 0 then del(.files)
     elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
     else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), running: ($r | l), skipped: $skipped, links: ((.files.links // {}) + $links)} end |
     if $resume != "" then .files.resume = $resume else . end' "$PUSHING" > "$t" &&
     mv -f "$t" "$PUSHING" || { echo "conveyor: could not update $PUSHING for $1" >&2; rm -f "$t"; }
+}
+# Runs <command> with the lock that push-stop (commands/push-stop.sh) holds from its read of the push record to the end
+# of its work. The push writes the stage hook and closing under it, so push-stop ends the push before `git push` starts
+# or its result is written, or finds that it may not. `pushshut :` waits for a push-stop under way.
+pushshut() { # <command> [<argument>...]
+  local gate rc
+  { exec {gate}>>"$PUSHED.gate"; } 2>/dev/null && flock "$gate" || { echo "conveyor: the lock $PUSHED.gate could not be taken" >&2; return 1; }
+  "$@"; rc=$?
+  exec {gate}>&-
+  return "$rc"
+}
+# closing in the push record: the push files issues or fix cards, or writes its result, and push-stop does not end it
+# part way. The next stage (pushing()) clears it.
+pushclosing() { # <true | false>
+  local t=$PUSHING.$BASHPID
+  [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
+  jq -c --argjson on "$1" '.closing = $on' "$PUSHING" > "$t" && mv -f "$t" "$PUSHING" \
+    || { echo "conveyor: could not write closing in $PUSHING" >&2; rm -f "$t"; return 1; }
 }
 # The test files a failed pre-push hook names as failing (hookalone()), one a line: each test file of <commit>
 # (testtracked(), lib/issues.sh) that a line of the hook's output names, whole or after a /, on a line that says it

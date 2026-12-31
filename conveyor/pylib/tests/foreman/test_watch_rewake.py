@@ -8,10 +8,13 @@ conveyor/pylib/tests/foreman/test_watch_rewake.py."""
 # unit: conveyor/pylib/foreman/watch_record.py
 # unit: conveyor/pylib/foreman/watch_conveyor.py
 # unit: conveyor/pylib/foreman/common_wake.py
+# unit: conveyor/pylib/snapshot/health.py
+# unit: conveyor/pylib/snapshot/healthrun.py
 import importlib
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -23,23 +26,88 @@ common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
 R = importlib.import_module("pylib.foreman.watch_record")
 W = importlib.import_module("pylib.foreman.watch_conveyor")
+asmfix = importlib.import_module("pylib.tests.asmfix")
 fx = importlib.import_module("pylib.tests.foreman.watcherfx")
 Watcher, T, NOW = fx.Watcher, fx.T, fx.NOW
 
 
 class ReviewRetry(Watcher):
-    def poll_review(self, mark):
+    def poll_review(self, mark, wakes=None, replies=(), others=(), snap=None, **card):
+        """One poll of a card its review blocked, and of others (the fields each has in place of its own), or of the
+        snapshot snap; replies: what the commands after the snapshot answer, in turn."""
         R.RECS = [("acme", "ssh://example.com/project")]
         reason = f"the fix for [P1] {mark}a.txt:2 unapproved sentence did not hold after 1 round"
-        block = {"card": "c7", "issue": 7, "since": T, "reason": reason}
-        snap = {"snapshotAt": W.utc(NOW), "belt": [], "health": {"loop": True, "gh": True, "time": W.utc(NOW),
-                "blocked": [block], "waiting": [], "stuck": [], "before": []}}
-        with mock.patch.object(R, "ask", return_value=(0, json.dumps(snap))) as ask, \
+        block = {"card": "c7", "issue": 7, "since": T, "reason": reason, **card}
+        snap = snap or {"snapshotAt": W.utc(NOW), "belt": [], "health": {"loop": True, "gh": True, "time": W.utc(NOW),
+                "blocked": [block, *({**block, **o} for o in others)], "waiting": [], "stuck": [], "before": []}}
+        answers = iter([(0, json.dumps(snap)), *replies])
+        with mock.patch.object(R, "ask", side_effect=lambda *a, **k: next(answers, (0, ""))) as ask, \
                 mock.patch.object(common_wake, "ask", side_effect=[(0, "- review-retry: once"), (0, "[]")]), \
                 mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
                 mock.patch.object(common, "pending_put", return_value=True) as put:
-            self.assertEqual(W.Poll(NOW).run(), 0 if mark else 1)
+            self.assertEqual(W.Poll(NOW).run(), 0 if mark or wakes else 1)
+        self.envs = [call.kwargs.get("envs") for call in ask.call_args_list]
         return [call.args[2:] for call in ask.call_args_list], put
+
+    def built(self, name):
+        """The whole snapshot the engine builds (assemble.run()) of a project whose one card, c7, was picked under name
+        with no GitHub issue and blocked by its review."""
+        asmfix.putback(self)
+        st, args = asmfix.fixture(tempfile.mkdtemp(dir=self.t))
+        asmfix.write(f"{st}/cards.jsonl", "".join(x + "\n" for x in (
+            asmfix.line("c7", 0, "picked", "01:00:00", noIssue=name, entry="c7", parent=12),
+            asmfix.line("c7", 0, "blocked", "02:00:00", result="blocked", reason="the fix for [P1] a.txt:2 did not hold after 1 round"))))
+        asmfix.write(f"{st}/testactions/cards.json", json.dumps({"cards": [{"id": "c7", "card": "c7", "label": name, "parent": 12}]}))
+        rc, out, err = asmfix.run_in(st, args)
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)
+
+    def retried_by_id(self, name):
+        """The watcher's poll of the engine's own snapshot retries card c7 by its id and logs it by name, with no wake."""
+        calls, put = self.poll_review("", snap=self.built(name))
+        self.assertEqual(calls, [("snapshot",), ("retry", "c7"),
+                                 ("auto", "act", "review-retry", f"retried {name} (card c7): it was blocked by its review")])
+        # The log's too: `auto act` logs the retry of the card it names though the kind was turned off after it.
+        self.assertEqual(self.envs[1:], [{"CONVEYOR_REVIEWRETRY": "c7"}] * 2)
+        put.assert_not_called()
+
+    def test_split_part_is_retried_by_its_id_and_logged_by_name(self):
+        """Bug caught: a split part (issue 0) that its review blocked was dropped by RETRYABLE."""
+        self.retried_by_id("Split part of #12")
+
+    def test_review_followup_is_retried_by_its_id_and_logged_by_name(self):
+        """Bug caught: the engine's snapshot gave a review follow-up's row no reviewRetried, so RETRYABLE dropped it."""
+        self.retried_by_id("Review follow-up of #12")
+
+    def test_no_issue_card_not_known_as_a_first_block_wakes(self):
+        """Bug caught: a second block of a part (reviewRetried true), or one of a health that does not count its
+        blocks (an older engine's), would be retried without end; or the first block of another part (c8), in the same
+        poll, would not be retried either."""
+        first = {"card": "c8", "name": "Split part of #13", "reviewRetried": False}
+        for value in (True, None):
+            with self.subTest(value):
+                self.put("conveyor-reported.txt", "")
+                calls, put = self.poll_review("", wakes=True, others=[first], issue=0, name="Split part of #12", reviewRetried=value)
+                self.assertEqual(calls, [("snapshot",), ("retry", "c8"),
+                                         ("auto", "act", "review-retry", "retried Split part of #13 (card c8): it was blocked by its review")])
+                self.assertIn("Split part of #12 (card c7) is blocked", put.call_args.args[0])
+                self.assertNotIn("card c8", put.call_args.args[0])
+
+    def test_no_issue_retry_notes_are_read_as_notes(self):
+        """Bug caught: the readers of a wake knew the notes by "#N" alone, so a note that names a card made the line of a
+        card still blocked read as gone, and the line of an act not logged was dropped once its card was retried."""
+        now = {"acme": [{"ref": "Split part of #12", "card": "c7", "since": T,
+                         "why": "the fix for [P1] a.txt:2 unapproved sentence did not hold after 1 round"}]}
+        for replies, text, held in (([(1, "no lock")], "; the review-retry of card c7 failed: no lock", now),
+                                    ([(0, ""), (1, "no log")], "; card c7 was retried (review-retry), but the act was not logged: no log",
+                                     {"acme": []})):
+            with self.subTest(text):
+                self.put("conveyor-reported.txt", "")
+                _, put = self.poll_review("", wakes=True, replies=replies, issue=0, name="Split part of #12", reviewRetried=False)
+                line = put.call_args.args[0].rstrip("\n").split("\n")[-1]
+                self.assertTrue(line.endswith(text), line)
+                self.assertFalse(common_wake.fresh_gone(line, held))
+                self.assertRegex(text, W.TAIL)
 
     def test_missing_approval_wakes_once_instead_of_retrying(self):
         calls, put = self.poll_review("[visible-unapproved] ")

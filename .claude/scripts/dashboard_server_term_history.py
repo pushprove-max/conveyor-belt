@@ -16,6 +16,7 @@ from contextlib import closing
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
+import dashboard_server_project_checkout as _project_checkout
 import dashboard_server_term as _term
 import dashboard_server_term_chat_msg as _chat_msg
 import dashboard_server_term_chat_norm as _chat_norm
@@ -879,11 +880,14 @@ def handle_history_resume(handler, path):
             model_args = _term_lane._term_fast_model_effort_args(cli, model, effort, raw_agy)
         if not _resolve_cli_binary(cli, engine_main=engine_main):
             raise _term_grants._term_refuse(f'CLI not available on this machine: {cli}', 409, 'cli-missing')
+        if cli == 'claude':
+            _project_checkout.take_trust_back(os.path.realpath(main_real or launch_cwd))
         mode_args = mode_mod.cli_mode_args(cli, perm_mode)
         resume_argv = _cli_resume_argv(cli, native_sid, mode_args, model_args=model_args)
         cmd = shlex.join([*env_args, *resume_argv])
         if eff_lane == 'lane-fast' and conveyor_sh is not None:
-            check = shlex.join([*env_args, 'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
+            check = shlex.join([*env_args, *_term_lane._term_foreman.term_board_env(cli),
+                                'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
             cmd = f'{check} || {{ echo "Press Enter to close."; read -r reply; exit 1; }}; exec {cmd}'
         extra_options = (
             ('@conveyor_cli', cli),

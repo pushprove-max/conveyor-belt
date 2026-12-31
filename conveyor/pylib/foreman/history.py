@@ -78,7 +78,8 @@ def _valid(kind, data):
     if not isinstance(data, dict):
         return False
     if kind == "ask":
-        return (data.keys() - {"proposal"} == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
+        return (data.keys() - {"proposal", "card"} == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
+                and ("card" not in data or isinstance(data["card"], str) and bool(note.CARD_RE.fullmatch(data["card"])))
                 and ("proposal" not in data or actions.valid_proposal(data))
                 and all(isinstance(data[k], str) and data[k] for k in ("decisionId", "askedAt", "root"))
                 and not private_output(data["ask"]) and not private_output(data.get("proposal")))
@@ -518,8 +519,7 @@ class History:
         if name == "act":
             return actions.dispatch(self, value)
         if name == "note":
-            text = value.get("text") if isinstance(value, dict) else None
-            if private_output(text):
+            if private_output(value):
                 raise step.Pause("Remove credentials from the note.")
             return note.dispatch(value)
         if name == "edit":

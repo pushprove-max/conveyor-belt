@@ -8,7 +8,7 @@ import vm from 'node:vm';
 
 const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8');
 const app = { bind: (f) => f() };
-vm.runInNewContext(read('parts/app-tabs.js'), { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
+vm.runInNewContext(read('app-shared.js') + read('parts/app-tabs.js'), { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
 const rows = (...ns) => ns.map((n) => ({ card: `card-${n}`, wait: 0 }));
 
 // Bug it catches: a list patch was one head/tail splice, so a row added at the front and a row changed at the end
@@ -24,6 +24,18 @@ test('patched: runs of the old list and new rows make the new list', () => {
   assert.deepEqual(old.metrics.cards, rows(3, 2, 1), 'the old copy is not changed');
   assert.equal(app.patched(old.metrics.cards, { r: [[2, 2]] }), undefined, 'a run past the end of the old list');
   assert.equal(app.patched(old.metrics.cards, { a: [0, 0, []] }), undefined, 'the old splice form');
+});
+
+// Bug it catches (#4733): app-tabs.js had its own copy of app-shared.js's object check, so a change to one missed the other.
+test('app-tabs.js reads the object check of app-shared.js, not a copy of it', () => {
+  const part = { bind: (f) => f() }, seen = [];
+  vm.runInNewContext(`${read('app-shared.js')}
+    { const { isObj } = window.DASH_SHARED; window.DASH_SHARED = { ...window.DASH_SHARED, isObj: (v) => { seen.push(v); return isObj(v); } }; }
+    ${read('parts/app-tabs.js')}`, { seen, window: { DASH_APP: { core: (fn) => Object.assign(part, fn(part)) } } });
+  const node = { v: 'new' };
+  assert.equal(part.patched('old', node), 'new');
+  assert.equal(part.patched('old', [node]), undefined);
+  assert.deepEqual(seen, [node, [node]]);
 });
 
 // Bug it catches (#3549): cut declined snapshots with healsSummary still triggered eager tab=heals fetches, or malformed
@@ -133,7 +145,7 @@ function tabsHarness({ query = '?tab=selfheals&project=sample&repo=sample', tab 
     follow() {},
     say() {},
   };
-  vm.runInNewContext(read('parts/app-tabs.js'), { window: win, URL, Map, Set, Array, Object, Number, Boolean, String, JSON, encodeURIComponent, decodeURIComponent });
+  vm.runInNewContext(read('app-shared.js') + read('parts/app-tabs.js'), { window: win, URL, Map, Set, Array, Object, Number, Boolean, String, JSON, encodeURIComponent, decodeURIComponent });
   return { core, asks, win, url };
 }
 const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });

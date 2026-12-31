@@ -4,7 +4,8 @@
   'use strict';
   const drafts = new Map();
   const reads = new Map();  // repo -> last plan list and refresh state
-  const fresh = { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', issues: null, planner: null, briefTouched: false, startError: '', startRepo: '' };
+  // imported: what Import spec holds (importOf() of parts/plan-start.js), or null.
+  const fresh = { source: 'prompt', imported: null, record: '', brief: '', idea: '', issueQuery: '', issues: null, planner: null, briefTouched: false, startError: '', startRepo: '' };
   const blank = Object.fromEntries(Object.entries(fresh).filter(([k]) => k !== 'issues' && k !== 'planner'));
   const draftOf = (repo) => {
     if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, waitBrief: '', ...fresh, armed: null, note: null, busy: false, live: null, dec: {}, talk: {}, reseat: {} });
@@ -60,6 +61,8 @@
         const prevList = r.list;
         r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
         r.noRelease = res.headers?.get('X-Plan-Release') !== 'write';
+        r.specBytes = Number(res.headers?.get('X-Plan-Spec-Bytes')) || null;  // the most bytes of a spec, or null with why
+        r.specWhy = r.specBytes ? '' : decodeURIComponent(res.headers?.get('X-Plan-Spec-Error') || 'The server gave no spec limit.');
         r.list = list;
         r.failures = 0;
         r.stale = r.failed = null;
@@ -138,7 +141,7 @@
       s.done = complete[s.stage] && cur !== s.stage;
       if (!plans) s.count = '—';
     }
-    return { steps, ready: Boolean(plans), active: Object.keys(steps).find((k) => steps[k].stage === cur) };
+    return { steps, planId: plan?.id || null, ready: Boolean(plans), active: Object.keys(steps).find((k) => steps[k].stage === cur) };
   }
   function subbarCrumb(h, ctx, plan) {
     const full = window.PLAN_ACTIONS.titleOf(plan);

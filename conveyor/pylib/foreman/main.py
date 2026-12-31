@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> [<argument>...]
-| note <card> [--ask] <what you do> | off [session id] | start | rules | state | words | live | filing | filed
+| note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | state | words | live | filing | filed
 | procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
@@ -110,7 +110,7 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   that started new issues held before the filing began, filed then holds every open issue opened since (conveyor.sh
   control adopt since). The research lane (lanes/research.sh) runs these two as well, with CONVEYOR_LANE=research and
   its own folder as $FD, so an issue it files starts held too.
-note <card> [--ask] <what you do> (the Foreman, by Bash, when it takes a blocked card): note.sh, which says what it
+note <card> [--ask | --answer] <text> [--options <file>] (the Foreman, by Bash, on a blocked card): note.sh, which says what it
   keeps and what shows it. `ask <repo> note ...` names it in one line (conveyor.sh has no note command).
 ask <repo> <command> [<argument>...]: one engine command of that record of this Foreman's (common.mine), run where the
   record is (common_filing.ask: over ssh when the host file names a host); the standing kinds' rules name it
@@ -128,6 +128,7 @@ import subprocess
 import sys
 import tempfile
 
+from .. import claudeplugin
 from ..control import seats
 from ..snapshot.facts import writeatomic
 from ..snapshot.jqv import gsub
@@ -147,7 +148,7 @@ from . import (
 )
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--effort <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
+         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
@@ -175,8 +176,11 @@ def setup(_args):
     pct, sub = _compact(), _subagent_model()
     if pct is None or sub is None or _mcp_config() is None:
         return 1
-    if not _settings(fd, pct, sub) or _local(main, pct, sub) != 0:
+    if not _settings(fd, pct, sub):
         return 1
+    with claudeplugin.settings_lock(main):
+        if _local(main, pct, sub) != 0:
+            return 1
     if not _agy_hooks(common._home()) or not _codex_hooks() or not _opencode_plugin():
         return 1
     run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
@@ -653,6 +657,13 @@ def _claude(args, new):
     if mcp is None or not _ensure_settings(fd):
         return 1
     mcp = _mcp_args(mcp, args)
+    # The plugin's SessionStart hook makes the session a Foreman: without the plugin it would be a plain session.
+    settings = ["--settings", fd + "/settings.json"]
+    try:
+        claudeplugin.turn_on(main, args=[*settings, *args])
+    except claudeplugin.PluginOff as e:
+        _err(f"foreman: Claude Code did not start: {e}")
+        return 1
     try:
         os.chdir(main)
         os.makedirs(fd, exist_ok=True)
@@ -674,7 +685,7 @@ def _claude(args, new):
         os.environ["CLAUDE_CODE_SUBAGENT_MODEL"] = sub
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
-    argv = ["claude", "--settings", fd + "/settings.json", *mcp]
+    argv = ["claude", *settings, *mcp]
     if not new and sid and not common.terminal(sid) and not start.running(sid):
         pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
         if any(os.path.isfile(f) for f in glob.glob(pat)):

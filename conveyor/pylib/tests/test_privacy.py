@@ -282,16 +282,17 @@ class PrivacyTests(unittest.TestCase):
             with open(terms, "w", encoding="utf-8") as fh:
                 fh.write("secret\n")
 
-            with mock.patch.object(
-                privacy.tempfile, "TemporaryDirectory",
-                side_effect=FileNotFoundError("No usable temporary directory found"),
-            ):
-                for args, payload in (([ok], b""), (["--terms", terms, "--mask", "k"], b'{"k":"secret"}\n')):
-                    with self.subTest(args=args):
-                        rc, out, err = self._run_main(args, stdin_bytes=payload)
-                        self.assertEqual(rc, 2)
-                        self.assertEqual(out, b"")
-                        self.assertIn(b"No usable temporary directory found", err)
+            # A scan of standard input takes a file with no name, and a mask takes a folder. A scan of a file takes neither.
+            for maker, args, payload in (
+                    ("TemporaryFile", ["-"], b"clean\n"),
+                    ("TemporaryDirectory", ["--terms", terms, "--mask", "k"], b'{"k":"secret"}\n')):
+                with self.subTest(args=args), mock.patch.object(
+                    privacy.tempfile, maker, side_effect=FileNotFoundError("No usable temporary directory found"),
+                ):
+                    rc, out, err = self._run_main(args, stdin_bytes=payload)
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(out, b"")
+                    self.assertIn(b"No usable temporary directory found", err)
 
             with mock.patch.object(privacy, "scan_file", side_effect=RuntimeError("boom secret")):
                 rc, out, err = self._run_main([ok])

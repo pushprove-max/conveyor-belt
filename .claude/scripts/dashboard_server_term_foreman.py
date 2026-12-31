@@ -385,9 +385,18 @@ def _term_expected_remote(primary_main, target):
     return None, '', "The project's git address on the build machine is not one Conveyor can read, so it cannot be copied here."
 
 
-def _term_resolve_foreman_checkout(repo, *, copy=False):
+def term_own_checkout(repo, meta):
+    """The verified checkout of repo when the build host is this machine. Refused when it does not verify."""
+    real = _term_local_checkout_mod().local_checkout(repo, _term_host_records(meta), meta['raw'])
+    if real is None:
+        raise _term_grants._term_refuse(f'verified local checkout for {repo} is missing or not owned by this user',
+                                        409, 'invalid-repo')
+    return real
+
+
+def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude'):
     """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py.
-    With a remote build host, copy makes the checkout when this machine has none."""
+    With a remote build host, copy makes the checkout when this machine has none, for a start of cli."""
     refuse = _term_grants._term_refuse
     lc = _term_local_checkout_mod()
     try:
@@ -400,10 +409,7 @@ def _term_resolve_foreman_checkout(repo, *, copy=False):
     primary = projects[0]
     is_group = len(projects) > 1
     if not _term_is_remote(meta):
-        real = lc.local_checkout(primary, _term_host_records(meta), meta['raw'])
-        if real is None:
-            raise refuse(f'verified local checkout for {primary} is missing or not owned by this user',
-                         409, 'invalid-repo')
+        real = term_own_checkout(primary, meta)
         return {
             'primaryRepo': primary,
             'projects': projects,
@@ -413,7 +419,7 @@ def _term_resolve_foreman_checkout(repo, *, copy=False):
             'engine': meta['engine'],
             'remote': lc.checkout_remote(real),
         }
-    real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy)
+    real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy, cli=cli)
     return {
         'primaryRepo': primary,
         'projects': projects,
@@ -563,8 +569,13 @@ def term_foreman_body_ok(body):
     return isinstance(cli, str) and cli in TERM_FOREMAN_CLIS
 
 
+def term_board_env(cli):
+    """The Board's own project, for the plugin check of a Claude Code start (board_main(), conveyor/pylib/claudeplugin.py)."""
+    return [f'CONVEYOR_BOARD_MAIN={_control.board_main()}'] if cli == 'claude' else []
+
+
 def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, model=None, effort=None, raw_agy=()):
-    env_args = [f'CONVEYOR_MAIN={cwd}']
+    env_args = [f'CONVEYOR_MAIN={cwd}', *term_board_env(cli)]
     if takeover:
         env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
     argv = ['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli]
@@ -591,7 +602,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
-    info = _term_resolve_foreman_checkout(repo, copy=True)
+    info = _term_resolve_foreman_checkout(repo, copy=True, cli=cli)
     conv_sh = _term_foreman_script()
     if conv_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')

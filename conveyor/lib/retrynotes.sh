@@ -105,9 +105,14 @@ retrynotes_apply() { # <card lines jsonl>
 # work (its worktree could not be made, its dependencies not linked) keeps nothing, and the work is still there.
 # A review or notes.json that block() could not move into the kept folder is still beside the card's worktree, whether
 # or not the line names a folder: it is read there, before the kept folder, since it is there only when the move failed.
+# An owner's order to land (by owner-land) stays when the engine gives a later card back itself, with no retriedBy (its
+# process gone at a restart): the ordered card's patch and review are printed, not those of the later card, whose port
+# no review may have read. Any later retry by the owner, the Foreman or a standing order ends the order.
+# Bug: a restart lost the order, and the next card went through the full review loop. The findings the last such later
+# card deferred are named too (deferred, their file). Bug: the next card landed and never filed them.
 # Of issue 0 (no issue), only the cards named count. With none named, there is nothing.
 prior() { # <issue> [cards of issue 0, one a line]
-  local l k c patch='' rev='' last='' notes='' old built='' f
+  local l k c patch='' rev='' last='' notes='' old built='' f ord='' ordrev='' deferred=''
   [ "$1" != 0 ] || [ -n "${2:-}" ] || return 0
   old=$(stdb ask issue retried "$1" 2>/dev/null) || old=''
   built=$'\n'$(jq -r --argjson n "$1" 'select(.issue == $n and .step == "build" and .result == "ok") | .card' <<<"$old" 2>/dev/null | sort -u)$'\n'
@@ -116,12 +121,19 @@ prior() { # <issue> [cards of issue 0, one a line]
     [ -z "$k" ] || [ ! -f "$k/$c.patch" ] || [ ! -s "$k/$c.patch" ] || patch=$l
     if [ -f "$CARDS/$c.review" ] && [ -s "$CARDS/$c.review" ]; then rev=$CARDS/$c.review
     elif [ -n "$k" ] && [ -f "$k/$c.review" ] && [ -s "$k/$c.review" ]; then rev=$k/$c.review; fi
+    case $(jq -r .by <<<"$l") in
+      owner-land) ord=''; deferred=''; [ "$patch" != "$l" ] || { ord=$l; ordrev=$rev; } ;;
+      '') if [ -s "$CARDS/$c.rounds/deferred" ]; then deferred=$CARDS/$c.rounds/deferred
+        elif [ -n "$k" ] && [ -s "$k/$c.rounds/deferred" ]; then deferred=$k/$c.rounds/deferred; fi ;;
+      *) ord='' ;;
+    esac
     if f=$(retrynotes_find "$c" "$k"); then notes=$f
     elif [[ $built == *$'\n'"$c"$'\n'* ]]; then notes=''; fi
   done < <(jq -c --argjson n "$1" --arg st "$ST" --arg cs "${2:-}" '($cs | split("\n") | map(select(. != ""))) as $cs | select(.issue == $n and .step == "blocked" and ($n != 0 or (.card | IN($cs[]))))
     | {card, kept: (.kept // "" | if . == "" then . else $st + "/" + . end), reason, by: (.retriedBy // "")}' <<<"$old" 2>/dev/null)
+  if [ -n "$ord" ]; then patch=$ord; rev=$ordrev; last=$(jq -r .card <<<"$ord"); else deferred=''; fi
   [ -n "$patch$rev$notes" ] || return 0
-  jq -cn --argjson p "${patch:-null}" --arg r "$rev" --arg l "$last" --arg nt "$notes" '{card: ($p.card // ""), kept: ($p.kept // ""), reason: ($p.reason // ""), by: (if $p.card == $l then $p.by // "" else "" end), review: $r, notes: $nt}'
+  jq -cn --argjson p "${patch:-null}" --arg r "$rev" --arg l "$last" --arg nt "$notes" --arg df "$deferred" '{card: ($p.card // ""), kept: ($p.kept // ""), reason: ($p.reason // ""), by: (if $p.card == $l then $p.by // "" else "" end), review: $r, notes: $nt} + (if $df == "" then {} else {deferred: $df} end)'
 }
 # Whether the kept patch of prior() ($1) is one card() would land with no build and no review: its card stopped for
 # the owner's yes (YES or LINTYES) after a review of that patch (the kept review is that card's own) that gave a

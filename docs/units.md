@@ -171,7 +171,8 @@ right-aligned and the title is what gives way.
   measurements (below). A blocked card that waits for your answer to the Foreman's picker shows
   `waits for your answer: <the Foreman's note>` in place of the reason.
 - **FOREMAN HAS IT**: the blocked cards that the Foreman works on, under their own heading and not under `NEEDS YOU`.
-  Each card shows the Foreman's note in place of the block reason (`Foreman: traced run in progress, then hand land
+  A card that blocks while a Foreman runs leaves `NEEDS YOU` at once, and gets this heading when the Foreman writes its
+  note. Each card shows the Foreman's note in place of the block reason (`Foreman: traced run in progress, then hand land
   and retry`) and the age of the note on the right. The Foreman writes the note with `foreman.sh note` (see
   [The Foreman](foreman.md)). When you retry or hold the card, the note goes away: the card shows under `NEEDS YOU`
   with its block reason until the next snapshot, and then leaves it. A landed or shut card leaves both lists. When the Foreman session that wrote

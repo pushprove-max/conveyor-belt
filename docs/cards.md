@@ -1339,10 +1339,12 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
 - `rebased`: the one review after a conflict with main at landing.
 - `test-fix`: the review after a fix of failed tests, when the fix needs one.
 - `lint-fix`: the one review after the fix of lint findings at the landing gate.
-- `land`: the card lands from a kept patch on its kept review, with no new review.
+- `land`: the card lands from a kept patch on its kept review, with no new review. A card that you ordered to land
+  with `retry --land` also ends this way when its review of the merge found nothing wrong with the merge.
 - `repeat`: a finding comes back after its fix, and each P0 or P1 finding of the review comes back too. A `harm` P0
   or P1 that comes back also ends the loop this way, whatever else the review holds. The card gets no more fix
-  sessions for it.
+  sessions for it. On a card that you ordered to land with `retry --land`, a `harm` finding of any level about the
+  merge ends the loop this way when it comes back.
 - `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3, with the default review
   rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the
   pack's `review.minReviews` or `review.minorStop`). None of them is P0 or P1,
@@ -1370,7 +1372,8 @@ A `NO-GO` with no finding to fix, such as one that holds only an `UNPROVEN` line
 reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
-At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+At `reviewsmax`, Conveyor stops fixing P2 and P3 findings, except findings about the merge on a card that you ordered
+to land with `retry --land`. After a GO or with only minor findings,
 the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
 unless a filing rule holds them or sends them to the self-heals list.
 It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
@@ -1383,7 +1386,7 @@ the card for its automatic retry. A failed test that a fix did not repair, a req
 or a session question can still stop the card.
 
 At the limit, only serious findings go to the fix session. A new P0 or P1 gets another fix and review.
-A finding with no level counts as P1. The automatic retry runs once per issue when the fix does not hold.
+A finding with no level counts as P1. The automatic retry runs once per issue, or once per part with no issue, when the fix does not hold.
 Before the limit, a last review with a serious finding can get one extra fix session unless the last fix
 was for lint. A finding the judge declined is never filed. Findings the judge sends to a list stay on that list.
 
@@ -2267,7 +2270,22 @@ With batching on and `pushbatchtests` set to `all`, every test file runs. After 
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.
-For each file that fails twice, Conveyor checks earlier landings in turn to find the one that broke it.
+For each file that fails twice, Conveyor first reads the record of failed tests on main. If the record has each
+failed case and an open fix card for it, no search runs. The push line names the landing, when it is known, and that card,
+and the file gets no second fix card. Otherwise Conveyor runs the file on the commit before the oldest landing in the push.
+If the file fails there too, no landing in this push broke it. If it passes, each further run halves the landings that
+are left, so 21 landings need 6 runs at most. If a landing took the file or its failed cases out and a later one put them
+back, Conveyor searches only the later landings. It does the same after a landing that the record names as the fix of
+those cases. If the file broke twice in one push and the record has no fix between, the push line can name the earlier
+landing. When other commits follow the named landing, the push line says "if it broke only once since the last push".
+The fix card names that landing too, unless one of those commits changed a file. Then the fix card names no landing, but
+it still links the test file to the files that the landing changed. If an open fix card has the whole file but not the case that failed now, the search runs
+and that case gets its own fix card.
+A case that ran out of time gets the same time limit in each run. If a run cannot start, the push line says why the
+landing is not known. A run has only the failed cases if `test.fileCommand` can run a case by name. As each run starts
+and after the last one, Conveyor looks at main. If a later landing changed the test file, or the fix card of a failed
+case landed, the search ends, Conveyor files nothing, and the push starts again on the new main. A fix card of the whole
+file counts only for the cases that had failed when Conveyor filed it.
 The next push runs the failed and unfinished files and the test files that later landings changed.
 For each later card without an issue that left its tests to the push, it also runs the files linked to its changes.
 Other files that passed stay out, even if they passed on the second try or the run
@@ -2310,6 +2328,8 @@ its push's log to `pushnow.log` in the state folder. While a push runs, the Boar
 (under the belt) show the commit and what runs. Before the tests, look for "Getting the worktree ready",
 "Choosing the test files" and "Checking which test files can be skipped". After the tests, **Checking failures**
 runs each failed file alone. **Finding the cause** looks for the landing that broke each file that failed twice.
+It shows the number of the run, the most runs the search can need, the commit under test, and the time of this run beside
+the time of the whole search.
 Next come the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: persistent pending remote project registrations (0600 atomic JSON file beside AUTH),
+# Part of dashboard_server.py: persistent pending project registrations (0600 atomic JSON file beside AUTH),
 # background poller thread (30 s interval while pending, idle with no SSH calls when empty), shared `project status`
-# runner, locked idempotent host.json record updates, and the copy of a registered project to the Board's machine. An
-# entry stays in the file until that copy is made, so the next server makes a copy that failed or was cut off again.
+# runner, locked idempotent host.json record updates, and the copy of a registered project to the Board's machine with
+# the Conveyor plugin on (on one machine the plugin alone). An entry stays in the file until that is done, so the next
+# server does it again when it failed or was cut off.
 import datetime
 import errno
 import fcntl
@@ -77,19 +78,26 @@ def _host_records_list(doc):
     return []
 
 
-def _write_json_atomic(path, doc, mode, prefix):
+def _json_text(doc):
+    """The content of a file that _write_json_atomic() writes."""
+    return json.dumps(doc, indent=2) + '\n'
+
+
+def _write_json_atomic(path, doc, mode, prefix, check=None):
+    """check() runs when the new file is complete, just before it takes path's place. If it raises, path stays as it is."""
     _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
     from pylib.tables import flushed
     tfd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=prefix)
     try:
         with os.fdopen(tfd, 'w', encoding='utf-8') as fh:
-            json.dump(doc, fh, indent=2)
-            fh.write('\n')
+            fh.write(_json_text(doc))
             fh.flush()
             flushed(fh.fileno())
         os.chmod(tmp, mode)
+        if check:
+            check()
         os.replace(tmp, path)
-    except OSError:
+    except (OSError, ValueError):
         try:
             os.remove(tmp)
         except OSError:
@@ -334,13 +342,25 @@ def _repo_at(records, main):
 
 
 def _board_checkout(main, *, copy):
-    """Verify and return the checkout on the Board's machine of the project whose build host folder is main. copy makes
-    it when there is none. Refused, ValueError or OSError gives the reason."""
+    """Verify and return the checkout on the Board's machine of the project whose build host folder is main.
+    Verify that the Conveyor plugin is on there for a Claude Code Foreman that New terminal starts. copy makes the
+    checkout when there is none and turns the plugin on. On one machine the checkout is main itself. Refused, ValueError
+    or OSError gives the reason."""
     meta = _term_foreman._term_host_meta()
     repo = _repo_at(meta['recordsMap'], main)
     if repo is None:
         raise ValueError(f'conveyor/host.json has no record for {main}')
-    return _project_checkout.remote_project_checkout(repo, meta, copy=copy, wizard=True)[0]
+    if _term_foreman._term_is_remote(meta):
+        checkout, _ = _project_checkout.remote_project_checkout(repo, meta, copy=copy, wizard=True)
+    else:
+        checkout = _term_foreman.term_own_checkout(repo, meta)
+    from pylib import claudeplugin
+    env = _project_checkout.terminal_claude_env(checkout)
+    if copy:
+        claudeplugin.turn_on(checkout, board=_control.board_main(), env=env)
+    else:
+        claudeplugin.check(checkout, env=env)
+    return checkout
 
 
 def _copy_here(job_id, main):
@@ -350,7 +370,7 @@ def _copy_here(job_id, main):
         result = COPY_DONE
     except (_auth.Refused, ValueError, OSError) as e:
         result = {'state': 'failed', 'reason': str(e)}
-        print(f'dashboard: could not copy {main} to this machine: {e}', file=sys.stderr, flush=True)
+        print(f'dashboard: could not make {main} ready on this machine: {e}', file=sys.stderr, flush=True)
     finally:
         with _COPIES_LOCK:
             _COPIES[job_id] = result
@@ -368,7 +388,8 @@ def _last_copy(job_id):
 
 
 def start_copy(job_id, target_dir):
-    """Copy the job's registered project to the Board's machine in the background, unless its copy runs already."""
+    """Copy the job's registered project to the Board's machine, and turn the Conveyor plugin on there, in the background,
+    unless its copy runs already."""
     with _COPIES_LOCK:
         if _COPIES.get(job_id) is COPY_RUNNING:
             return
@@ -397,25 +418,29 @@ def _copy_state(target_dir, job_id):
         if failed is None and isinstance(e, _project_checkout.BuildHostSilent):
             raise
         earlier, reason = failed['reason'] if failed else fault, str(e)
-        if earlier and earlier != reason:
+        if earlier and earlier.startswith(reason):
+            reason = earlier  # the same fault, with what to do
+        elif earlier:
             reason = f'{earlier.rstrip(".")}. A new check of the checkout also failed: {reason}'
         return {'state': 'failed', 'reason': reason}
     return {**COPY_DONE, 'reason': _project_checkout.trust_fault(checkout)}
 
 
 def read_job(host, target, engine, job_id, exec_fn):
-    """The job's status with its registration and, for a registered project of a remote build host (target is its ssh
-    target), the copy to the Board's machine as the last step. Returns as run_project_status() does."""
+    """The job's status with its registration and, for a registered project, the Board's own last step: the copy to the
+    Board's machine with the plugin on, or only the plugin when the build host is this machine (target, its ssh target,
+    is None). Returns as run_project_status() does."""
     data, err = run_project_status(host, target, engine, job_id, exec_fn=exec_fn)
     if err:
         return None, err
     annotate_registered(data, job_id=job_id)
-    if target is not None and data['registered']:
+    if data['registered']:
         try:
             state = _copy_state(data['targetDir'], job_id)
         except _project_checkout.BuildHostSilent as e:
             return None, (502, str(e))
-        data['steps'] = [*(data.get('steps') or []), {'name': 'board-copy', 'lastLine': '', **state}]
+        name = 'board-plugin' if target is None else 'board-copy'
+        data['steps'] = [*(data.get('steps') or []), {'name': name, 'lastLine': '', **state}]
     return data, None
 
 
@@ -430,13 +455,12 @@ def validate_copy_body(body):
 
 
 def handle_copy(handler, job_id, user):
-    """POST /api/projects/copy {id}: copy the finished job's project to the Board's machine again. The job stays as it is."""
+    """POST /api/projects/copy {id}: make the Board's own last step of the finished job again (read_job()). The job stays
+    as it is."""
     info = handler._projects_host()
     if info is None:
         return None
     host, target, engine = info
-    if target is None:
-        return handler._projects_reply_err(409, 'the Board runs on the build machine, so there is nothing to copy')
     data, err = run_project_status(host, target, engine, job_id, exec_fn=handler._tracker_exec)
     if err:
         return handler._projects_reply_err(*err)
@@ -455,7 +479,7 @@ def handle_copy(handler, job_id, user):
 
 
 class PendingProjects:
-    """Background daemon that registers finished remote projects without an open Board page."""
+    """Background daemon that registers finished projects and makes the Board's own last step without an open page."""
 
     def __init__(self, directory=None, interval=PENDING_POLL_SEC, path=None):
         self.directory = directory
@@ -510,14 +534,14 @@ class PendingProjects:
         except ValueError as e:
             self._log(f'pending project {job_id} deferred: {e}')
             return
-        elsewhere = target is None or cur_host != host
+        elsewhere = cur_host != host
         # A copy of a project on the Board has no time limit: its entry is what gives the next server the reason.
         if (elsewhere or 'copy' not in entry) and (now - _parse_utc(at)).total_seconds() > PENDING_MAX_AGE_SEC:
             self._log(f'dropping expired pending project registration {job_id} on {host} (older than 7 days)')
             remove_pending(job_id, if_at=at, path=self.path)
             return
         if elsewhere:
-            self._log(f'pending project {job_id} deferred: configured host is {cur_host!r}, expected remote {host!r}')
+            self._log(f'pending project {job_id} deferred: configured host is {cur_host!r}, expected {host!r}')
             return
         if 'copy' in entry:
             if _repo_at(records, entry['copy']) is None:
