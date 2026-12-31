@@ -24,7 +24,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from .. import cardruns, locks, summaries, tables, views
+from .. import cardruns, daycost, locks, summaries, tables, views
 from ..rowsview import issuepick
 from . import (
     acts,
@@ -203,6 +203,12 @@ def build(f, err):
                 out["cost"]["outside"] = dash.build_host_cost(f.st, now_ts)
                 if hasattr(dash, "week_start"):
                     out["cost"]["outsideWeek"] = dash.build_host_cost(f.st, now_ts, since=dash.week_start(now_ts))
+                exact = out["cost"].get("todayExact")
+                if jqv.isnum(exact):
+                    start_ts, end_ts = daycost.day_bounds(now_ts)
+                    out["cost"]["daySpent"] = daycost.total(
+                        f.st, exact, out["cost"].get("todayLeftOut") or 0, start_ts, end_ts, healthin.prices(f), dash
+                    )
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(f"conveyor: cannot read plan and self-heal costs: {exc}", file=err)
             live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),

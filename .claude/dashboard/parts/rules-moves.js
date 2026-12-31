@@ -677,7 +677,7 @@
   const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows, here and in the Presets editor (rules-presets.js)
   const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
     ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
-    ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts', [50, 100, 200, 500, 1000]]];
+    ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day across all of Conveyor\'s costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions); at 90% no new card starts', [50, 100, 200, 500, 1000]]];
   // The controls of the dollar limit key, usd pressed (null: none), its Other open by id: [the choices, then with Other
   // open its field and Set and the note]. put(n) sends or sets n (0: off), and gives back (or resolves to) whether it
   // was taken: Set closes Other only then. drafts: where Other is kept open, by id (the Presets editor's own, so its

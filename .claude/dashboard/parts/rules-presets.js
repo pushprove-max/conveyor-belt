@@ -77,7 +77,7 @@
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', null, null, 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', 'usd'],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', 'usd'], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', 'usd'], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day across all of Conveyor\'s costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions). At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area.', 'automation', ON],
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.

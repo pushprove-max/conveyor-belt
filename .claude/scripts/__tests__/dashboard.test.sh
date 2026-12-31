@@ -84,7 +84,7 @@ FL=$T/lanes/main-fast-lane RSL=$T/userhome/lanes/main-research
 jq -cn --arg l "$PPL" --arg f "$FL" '{host: "devbox", ssh: "user@devbox", main: "/srv/main",
   records: [{repo: "sample", main: "/srv/main", ledger: $l, lanes: {fast: {worktree: $f}, research: {worktree: "~/lanes/main-research"}}},
     {repo: "widgetshop", main: "/srv/cd"}]}' > "$MAIN/conveyor/host.json"
-stub ssh 'case "$*" in *"dashboard_limit.py accounts"*) printf "%s\n" "$*" >> "'"$T"'/ssh-accounts-calls"; cat "'"$T"'/ssh-accounts" 2>/dev/null; exit 0 ;; esac
+stub ssh 'case "$*" in *"dashboard_limit.py accounts"*) printf "%s\n" "$*" >> "'"$T"'/ssh-accounts-calls"; cat "'"$T"'/ssh-accounts" 2>/dev/null; exit 0 ;; *"outside-cost.json"*) exit 0 ;; esac
 printf "%s\n" "$*" >> "'"$T"'/ssh-calls"
 case "$*" in *" date +%s && "*) date +%s ;; esac
 cat "'"$T"'/ssh-out" 2>/dev/null

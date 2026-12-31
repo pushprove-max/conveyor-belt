@@ -768,7 +768,7 @@ class Daemon(Folder):
         self.assertEqual([(x["card"], x["step"], x.get("of"), x["pid"]) for x in opened],
                          [("c1", "start", "test", 22), ("split", "split", None, 31)])
         spend, = ask("dayspent", "r", "1793491200", "1793577600", data={})
-        self.assertEqual(json.loads(spend), {"usd": 2, "unpriced": 0})
+        self.assertEqual(json.loads(spend), {"usd": 2, "unpriced": 0, "parts": {"cards": 2}})
 
     def test_refuses_a_module_it_does_not_serve(self):
         """Bug caught: a call that names a module no card has added yet (or an empty name) runs as a state call, or

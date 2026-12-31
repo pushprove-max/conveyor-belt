@@ -408,6 +408,7 @@ def _health_record(r):
         "fullTest": g(r, "snap", "fullTest"),
         **({"dispatch": h["dispatch"]} if g(h, "dispatch") else {}),
         **({"recordError": h["recordError"]} if g(h, "recordError") else {}),
+        **({"outsideCostError": h["outsideCostError"]} if g(h, "outsideCostError") else {}),
         "loop": g(h, "loop"), "guard": g(h, "guard"), "state": g(h, "state"),
         "newest": g(h, "newest"), "stuck": g(h, "stuck"), "unpushed": g(h, "unpushed"),
         "pushing": pg if isinstance(pg, dict) else None,
@@ -576,7 +577,11 @@ def _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day, 
             "host": g(conv, "host"), "dayUsd": dl, "state": m_state, "pauseUntil": _pause_until(records), "cap": _slots(records), "used": used_sum,
             "todayCardUsd": card_today,
             "todayUsd": tot_t["usd"] if tot_t is not None else card_today,
-            "todayExact": _total([g(r, "snap", "cost", "todayExact") for r in records if is_today(r)]),
+            "todayExact": _total([
+                g(r, "snap", "cost", "daySpent", "usd") if isnum(g(r, "snap", "cost", "daySpent", "usd"))
+                else g(r, "snap", "cost", "todayExact")
+                for r in records if is_today(r)
+            ]),
             "todayLeftOut": tot_t["leftOut"] if tot_t is not None else (0 if not tlo_sum else add(tlo_sum)),
             "todayEstimate": tot_t["estimate"] if tot_t is not None else (0 if not te_sum else add(te_sum)),
             "todayPartial": bool(tot_t.get("partial")) if tot_t is not None else False,

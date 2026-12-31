@@ -140,7 +140,7 @@ PUSH_EVERY = 2
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
                'pushing': 'push', 'pushlast': 'push', 'landingpr.json': 'push',
-               'record.error': 'record', 'dispatch.jsonl': 'record',
+               'record.error': 'record', 'outside-cost.json': 'record', 'dispatch.jsonl': 'record',
                'flaky.json': 'record', 'release.hold': 'record', 'ghlimit': 'record',
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.

@@ -1241,7 +1241,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           <tr>
             <td><strong>Project daily dollar limit</strong></td>
             <td>Off</td>
-            <td>Caps what the project spends in one local day (from midnight on the Conveyor machine), counting every step that ended today including retried cards. When today's spend reaches 90% or more of the limit, Conveyor starts no new card (no issue, review follow-up or split part) and shows <code>paused by daily limit</code> in Health. Cards already in flight continue and can land. Picks resume the next day, or when you raise the limit or set it to <strong>Off</strong>.</td>
+            <td>Caps what the project spends in one local day (from midnight on the Conveyor machine) across all of Conveyor's costs: card steps that ended today (including retried cards), Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions. When today's spend reaches 90% or more of the limit, Conveyor starts no new card (no issue, review follow-up or split part) and shows <code>paused by daily limit</code> in Health. Cards already in flight continue and can land. Picks resume the next day, or when you raise the limit or set it to <strong>Off</strong>.</td>
           </tr>
           <tr>
             <td><strong>Pause at the weekly Claude limit</strong></td>

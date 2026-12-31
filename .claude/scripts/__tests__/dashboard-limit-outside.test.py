@@ -443,6 +443,41 @@ class OutsideCostTotals(unittest.TestCase):
                 self.assertEqual((len(part7), part7[0][1], part7[0][0][2], part7[0][0][6]), (1, 4.00, 500, 50))
                 self.assertAlmostEqual(sum(r[1] for r in r7 if r[1] is not None), 7.75)
 
+    def test_outside_limit_separates_local_and_remote_foreman_ledgers_and_skips_lost_reads(self):
+        # Bug it catches (#4639): including local Foreman ledgers on a 1-machine setup double-counts them,
+        # omitting Board Foreman ledgers on a 2-machine setup drops them, and a lost read would overwrite today's file with $0.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            (state / "foreman").mkdir(parents=True)
+            entry = {"time": limit.iso(MIDWEEK_NOW), "usd": 5.0, "step": {"model": "unknown-agy", "tokens": {"agy": 1}}}
+            (state / "foreman/antigravity-spend.jsonl").write_text(json.dumps(entry) + "\n")
+            host = {"records": [{"repo": "p", "main": str(Path(tmp) / "p")}]}
+            lim_local, lim_remote, lim_lost, lim_fm_lost, lim_ln_part, lim_ln_all = {}, {}, {}, {}, {}, {}
+            limit.outside_totals([], host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW,
+                                 {str(state): "p"}, limit_out=lim_local, include_fm_ledgers=False)
+            limit.outside_totals([], host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW,
+                                 {str(state): "p"}, limit_out=lim_remote, include_fm_ledgers=True)
+            limit.outside_totals([], host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW,
+                                 {str(state): "p"}, main_lost=True, limit_out=lim_lost, include_fm_ledgers=False)
+            # Bug it catches (#4639 E5): summarize_items([], partial=True) returns usd=0.0 (not None), and a partial
+            # lane read with another CLI succeeding returns a non-None float; both must skip writing outside-cost.json.
+            limit.outside_totals([], host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW,
+                                 {str(state): "p"}, fm_lost_states=(str(state),), limit_out=lim_fm_lost, include_fm_ledgers=False)
+            lane_wt = Path(tmp) / "lane"
+            lane_wt.mkdir()
+            lane_host = {"records": [{"repo": "p", "main": str(Path(tmp) / "p"), "lanes": {"fast": {"worktree": str(lane_wt)}}}]}
+            lane_src = [([[MIDWEEK_NOW - 10, "claude-opus-5-5", 0, 0, 0, 0, 500000]], [(str(lane_wt), "s1")])]
+            limit.outside_totals(lane_src, lane_host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW,
+                                 {str(state): "p"}, lane_missed=[("opencode", "p", "read failed")], limit_out=lim_ln_part, include_fm_ledgers=False)
+            limit.outside_totals(lane_src, lane_host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW,
+                                 {str(state): "p"}, lane_missed=[("opencode", None, "read failed")], limit_out=lim_ln_all, include_fm_ledgers=False)
+            self.assertEqual(lim_local["p"]["usd"], {"Foreman": 0.0, "Lanes": 0.0})
+            self.assertEqual(lim_remote["p"]["usd"], {"Foreman": 5.0, "Lanes": 0.0})
+            self.assertNotIn("p", lim_lost)
+            self.assertNotIn("p", lim_fm_lost)
+            self.assertNotIn("p", lim_ln_part)
+            self.assertNotIn("p", lim_ln_all)
+
 
 if __name__ == "__main__":
     unittest.main()

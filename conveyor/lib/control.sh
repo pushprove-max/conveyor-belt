@@ -276,9 +276,9 @@ reading() { # [fresh] [guard | health | ask]
 # or "control record unreadable". The loop, health and the snapshot all ask here. Only a stop ends cards in flight.
 # A caller that also shows the free space passes the one reading it shows (KB, "" for none), so the two agree. The floor
 # is read as jq reads a number, so a floor packget gives as 1E+1 is 10 GB and shows as 10; when packget cannot read it
-# (packok(): the pack's schema takes only a number of 0 or more, and gives the default), it is 3. A loop that would run, with the rule dayusd on, is "paused by daily limit" when today's spend is
+# (packok(): the pack's schema takes only a number of 0 or more, and gives the default), it is 3. A loop that would run, with the rule dayusd on, is "paused by daily limit" when today's spend across all of Conveyor's costs is
 # 90% or more of it (daywhy(), lib/records.sh): read only then, as it prices the day's steps. A loop that would still
-# run is "paused by all-projects daily limit" when the host file's dayUsd is on and the spend of all its records is 90%
+# run is "paused by all-projects daily limit" when the host file's dayUsd is on and the spend of all its records across all of Conveyor's costs is 90%
 # or more of it (machinedaywhy(), lib/records.sh). Only new cards wait for either.
 state() { # <control record> <guard reading or weekly percent> [<free KB>]
   local f fl='' s; if [ $# -ge 3 ]; then f=$3; else f=$(diskfree) || f=''; fi

@@ -30,8 +30,9 @@
     .filter((p) => p && (p.state === LIMIT || (d.state === LIMIT && p.state === 'running'))).map((p) => p.repo));
   // The bar's pause colour: the machine state says the all-projects pause. After a Save (sent) the state is of the limit
   // before it, so the colour stays only while the figure the engine counts reaches the pause mark of the limit saved
-  // (set): exact, today's dollars of the steps priced exactly (the machine part's todayExact; dayspent(),
-  // conveyor/lib/records.sh), never the figure drawn, which holds the steps priced as an estimate too. With no exact
+  // (set): exact, today's dollars of the exact-priced spend across all of Conveyor's costs (the machine part's
+  // todayExact from snap.cost.daySpent.usd, falling back to card-only cost.todayExact on older snapshots; dayspent(),
+  // conveyor/lib/records.sh), never the figure drawn, which holds estimated spend too. With no exact
   // figure (an older snapshot), the snapshot's state.
   const meterOver = (state, sent, exact, set) => state === LIMIT
     && (!sent || !num(exact) || !num(set) || exact * 100 >= set * (PAUSE_AT * 100) - 1e-6);
@@ -317,8 +318,9 @@
     track.append(fill);
     fill.append(shares(d, ctx));
     meter.append(track, mark);
-    // The warning colour once the engine paused the picks (the machine's state): the pause counts only the steps priced
-    // exactly (dayspent(), conveyor/lib/records.sh), while today's figure here holds the ones priced as an estimate too.
+    // The warning colour once the engine paused the picks (the machine's state): the pause counts today's exact-priced
+    // spend across all of Conveyor's costs (dayspent(), conveyor/lib/records.sh), while today's figure here holds
+    // estimated spend too.
     // After a Save, only while that exact figure reaches the pause of the limit saved (meterOver).
     if (meterOver(d.state, AP.sent, d.todayExact, set)) meter.classList.add('over');
     meter.setAttribute('role', 'img');
@@ -423,7 +425,7 @@
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
     line.append(seg, money, ...amounts, save);
     label.htmlFor = field.id; note.setAttribute('role', 'status');
-    return apRow(ctx, label, 'Today\'s spend of every project on this machine, together. At 90% no project starts a new card; cards running finish. Picking starts again at midnight or when you raise the limit.',
+    return apRow(ctx, label, 'Today\'s spend of every project on this machine across all of Conveyor\'s costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions). At 90% no project starts a new card; cards running finish. Picking starts again at midnight or when you raise the limit.',
       ...apSpend(d, set, ctx), line, note);
   }
   const ownLimit = (p, ctx) => !num(p.rules?.dayusd) ? 'not read' : p.rules.dayusd > 0 ? ctx.money(p.rules.dayusd) : 'Off';

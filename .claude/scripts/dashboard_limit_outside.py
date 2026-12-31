@@ -581,7 +581,8 @@ def _fm_match(sid, fm_repos):
 
 
 def outside_totals(sources, host, checkout, midnight, week_since, now, holder_map, fm_by_state=None, *,
-                   extra_lanes=(), lane_missed=(), fm_lost_states=(), main_lost=False):
+                   extra_lanes=(), lane_missed=(), fm_lost_states=(), main_lost=False,
+                   limit_out=None, include_fm_ledgers=False):
     """Compute today, 7-day, and per-project Foreman and Lanes spend across all CLIs.
 
     Returns (today, week, by_repo) where each window is `{"Foreman": summary, "Lanes": summary}`.
@@ -635,17 +636,23 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
     lane_bad_all = any(not r for _, r, *_ in lane_missed)
     fm_bad_repos = {holders_dict.get(st) for st in fm_lost_states if holders_dict.get(st)}
 
-    def _finish_fm(items, states, since, is_partial):
-        s = summarize_items(items, partial=is_partial)
+    def _finish_fm_ledgers(s, states, since):
         for cli in ("opencode", "antigravity"):
             s = ledger_cost(states, f"foreman/{cli}-spend.jsonl", since, now, s)
         s.setdefault("leftOut", 0)
         s.setdefault("partial", False)
         return s
 
+    def _finish_fm(items, states, since, is_partial):
+        s = summarize_items(items, partial=is_partial)
+        return _finish_fm_ledgers(s, states, since)
+
     holders_list = list(holders_dict.keys())
+    fm_today_base = summarize_items(fm_today, partial=fm_partial)
+    fm_today_base.setdefault("leftOut", 0)
+    fm_today_base.setdefault("partial", False)
     today = {
-        "Foreman": _finish_fm(fm_today, holders_list, midnight, fm_partial),
+        "Foreman": _finish_fm_ledgers(fm_today_base, holders_list, midnight),
         "Lanes": summarize_items(ln_today, partial=ln_partial),
     }
     week = {
@@ -662,20 +669,52 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
         *by_repo_ln_w.keys(),
     })
     by_repo = {}
+    day_label = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    read_at = _usage.iso(now)
+
+    def _limit_row(fm_row, ln_row, fm_part, ln_part):
+        if main_lost or fm_part or ln_part:
+            return None
+        return {
+            "day": day_label,
+            "readAt": read_at,
+            "usd": {
+                "Foreman": round(float(fm_row["usd"]), 6) if fm_row.get("usd") is not None else 0.0,
+                "Lanes": round(float(ln_row["usd"]), 6) if ln_row.get("usd") is not None else 0.0,
+            },
+            "unpriced": {
+                "Foreman": int(fm_row.get("leftOut") or 0),
+                "Lanes": int(ln_row.get("leftOut") or 0),
+            },
+        }
+
     for repo in all_repos:
         r_states = [st for st, r in holders_dict.items() if r == repo]
         r_fm_part = bool(main_lost) or repo in fm_bad_repos
         r_ln_part = bool(main_lost) or lane_bad_all or repo in lane_bad_repos
+        r_fm_base = summarize_items(by_repo_fm_t.get(repo, ()), partial=r_fm_part)
+        r_fm_base.setdefault("leftOut", 0)
+        r_fm_base.setdefault("partial", False)
+        r_fm_full = _finish_fm_ledgers(r_fm_base, r_states, midnight)
+        r_ln_t = summarize_items(by_repo_ln_t.get(repo, ()), partial=r_ln_part)
         by_repo[repo] = {
             "today": {
-                "Foreman": _finish_fm(by_repo_fm_t.get(repo, ()), r_states, midnight, r_fm_part),
-                "Lanes": summarize_items(by_repo_ln_t.get(repo, ()), partial=r_ln_part),
+                "Foreman": r_fm_full,
+                "Lanes": r_ln_t,
             },
             "week": {
                 "Foreman": _finish_fm(by_repo_fm_w.get(repo, ()), r_states, week_since, r_fm_part),
                 "Lanes": summarize_items(by_repo_ln_w.get(repo, ()), partial=r_ln_part),
             },
         }
+        if limit_out is not None:
+            row = _limit_row(r_fm_full if include_fm_ledgers else r_fm_base, r_ln_t, r_fm_part, r_ln_part)
+            if row is not None:
+                limit_out[repo] = row
+    if limit_out is not None and not ((host or {}).get("records")):
+        row = _limit_row(today["Foreman"] if include_fm_ledgers else fm_today_base, today["Lanes"], fm_partial, ln_partial)
+        if row is not None:
+            limit_out["project"] = row
     return today, week, by_repo
 
 

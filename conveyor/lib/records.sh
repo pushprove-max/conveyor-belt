@@ -798,17 +798,17 @@ usdstop() { # <worktree>
 # the file's time as the reading's day. Else the file stays empty, and the next call reads the day again. Bug: pricing
 # that ran past midnight gave yesterday's spend today's file time, and paused other projects' picks.
 dayspent() {
-  local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e
+  local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e day start end prices
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi
-  if [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then
-    local day start end prices
-    if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && packget prices prices; then
-      [ -n "$prices" ] || prices='{}'
+  if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && packget prices prices; then
+    [ -n "$prices" ] || prices='{}'
+    if [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then
       l=$(recordask dayspent "$REPO" "$start" "$end" <<<"$prices") && w=$l
+    else
+      [ -d "${CODE:-}" ] || CODE=$HERE
+      l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
+        && l=$(PYTHONPATH="$CODE" DAYPRICES="$prices" python3 -S -c "$PYMOD" pylib.daycost total "${STATE%/*}" "$start" "$end" <<<"$l" 2>/dev/null) && w=$l
     fi
-  else
-    l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
-      && l=$(jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$l" 2>/dev/null) && w=$l
   fi
   if [ -n "${DAYSPENT:-}" ]; then
     { printf '%s\n' "$w" > "$DAYSPENT.new" && e=$(p_stat "$DAYSPENT.new") \
@@ -818,12 +818,8 @@ dayspent() {
   [ "$w" != - ] && printf '%s\n' "$w"
 }
 # The daily dollar limit, the rule dayusd of the control record (whole dollars, 0 for off): with it on and today's
-# spend (dayspent()) at 90% or more of it, this prints why picks pause, "today's spend $<x> is 90% or more of the $<y>
-# daily limit", and succeeds; state() (lib/control.sh) then says "paused by daily limit", and health gives this as its
-# reason. Only new cards wait: a card in flight goes on to its next session (usdstop() has its own limits). It fails
-# when the rule is off, the spend is under 90%, or the spend could not be read (that pauses nothing). With DAYNOTE set
-# (the loop reads the state with it on the maintenance clock), it says in the loop's log when steps of today have no
-# price, or when the spend could not be read.
+# spend (dayspent()) at 90% or more of it, this prints why picks pause (with the split across cards and outside costs,
+# and the reading time when outside-cost.json is stale), and succeeds.
 daywhy() { # <control record>
   local d s
   d=$(jq -er '.rules.dayusd | numbers | select(. > 0)' <<<"${1:-null}" 2>/dev/null) || return 1
@@ -831,8 +827,8 @@ daywhy() { # <control record>
     [ -z "${DAYNOTE:-}" ] || echo "conveyor: the daily dollar limit was not checked: today's spend could not be read" >&2; return 1
   fi
   [ -z "${DAYNOTE:-}" ] || jq -er '.unpriced | select(. > 0) | "conveyor: \(.) step\(if . == 1 then "" else "s" end) of today \(if . == 1 then "has" else "have" end) no price: the daily dollar limit counts only the priced ones"' <<<"$s" >&2 2>/dev/null || :
-  # The spend is held against 90% as it is, not rounded first ($8.996 of $10 is under it); 1e-6 cent takes up the sum's float error.
-  jq -er --argjson d "$d" "$USDFMT"'select(.usd * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend \(.usd | usd) is 90% or more of the $\($d) daily limit"' <<<"$s" 2>/dev/null || return 1
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" CONVEYOR_NOW="${CONVEYOR_NOW:-}" python3 -S -c "$PYMOD" pylib.daycost why "$d" <<<"$s" 2>/dev/null || return 1
 }
 # The state folder that the own commands of the host file's record with main <main> use: this checkout's (STATE's
 # folder) for this checkout, links followed, else what `conveyor.sh state-dir` gives run in that main (the host file's

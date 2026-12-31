@@ -411,14 +411,21 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
         extra_lanes.extend(_outside.antigravity_lane_requests(home, cache_dir, wk_start, now, lmap, missed=lane_missed))
         extra_lanes.extend(_outside.opencode_lane_requests(home, cache_dir, wk_start, now, lmap, missed=lane_missed))
     main_lost = bool(lost_cx) or (rows is None and not _requests.gone(projects))
+    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    from pylib import local_checkout as _lc
+    out_limit = {}
     out_today, out_week, out_by_repo = _outside.outside_totals(
         ((rows, places), (cx, cx_places)), host, checkout, midnight, wk_start, now,
         holder_map, fm_by_state, extra_lanes=extra_lanes, lane_missed=lane_missed,
         fm_lost_states=fm_lost_states, main_lost=main_lost,
+        limit_out=out_limit, include_fm_ledgers=bool(_lc.is_remote_host(host)),
     )
     out["outside"] = out_today
     out["outsideWeek"] = out_week
     out["outsideByRepo"] = out_by_repo
+    out["outsideLimit"] = out_limit
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)

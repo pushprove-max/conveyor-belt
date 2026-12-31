@@ -1352,15 +1352,13 @@ for this issue): its cards spent $31 of $30`.
 The rule `dayusd` sets a daily limit: near it, Conveyor starts no new card until the next day, unless you change the limit. Cards already in
 flight go on, so the day's spend can pass the limit. It is a whole number of dollars from 1 to 100000, or
 `off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
-machine that runs Conveyor, from midnight. Today's spend is the cost of the steps of all the project's cards that
-ended today, also the cards that `conveyor.sh retry` took out of the records, at the same list prices as the other
-limits. The total also includes model calls to check issues before filing, prepare release notes and suggest rules
-for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
-A step with no price is not counted, and the log of the loop says so.
+machine that runs Conveyor, from midnight. Today's spend counts all of Conveyor's costs for the project: card steps that ended today (including cards that `conveyor.sh retry` took out of the records), Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions. It also includes model calls to check issues before filing, prepare release notes and suggest rules for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
+The Board writes today's Foreman and lane totals to `outside-cost.json` in each project's state folder whenever those figures change. The file holds only the day, the reading time, the dollar totals and the counts with no price (no session text, name or path). A file from another day counts as 0. When the Board is off, the last reading of today still counts, and the pause reason gives its reading time once it is more than 15 minutes old. If the file is missing or unreadable, Conveyor keeps picking on card steps and the local spend records, and Health reports that the outside cost was not read.
+On one machine, OpenCode and Antigravity Foreman calls and all plan, self-heal, research review, compare reading and test action calls count once from the build machine's own spend files, never from `outside-cost.json` too.
+A step or call with no price is not counted, and the log of the loop says so.
 
 When today's spend is 90% or more of the daily limit, Conveyor starts no new card: no issue, review follow-up or split
-part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily
-limit`. A card that is already in flight goes on with its sessions and can land. Picks start again the next day, or
+part. Running cards, Foremen and lanes are not stopped. Health and `foreman status` show the total and, when outside costs are present, the split by kind, for example `paused by daily limit: today's spend $1362 is 90% or more of the $1500 daily limit (cards $1190, Foreman $121, lanes $51)`. Picks start again the next day, or
 when you raise the limit or set it to `off`.
 
 ## Blocked cards in a row

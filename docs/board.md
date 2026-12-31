@@ -3128,12 +3128,12 @@ that view.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   With the limit on, type an amount or select $50, $80, $120, $200 or $500. Click **Save** to apply it.
-  When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
-  Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
+  When today's spend across all of Conveyor's costs (cards, Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions) for every project on the machine together reaches 90% of the limit, no project starts a new card.
+  Running cards, Foremen and lanes finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
   "52%" and **The pause comes at** "$720.00". The bar has a warning border when the limit paused the picks. When you save a higher limit, the bar
-  leaves the warning color at once if the spend of today's steps with an exact price is under its new mark. The pause
-  counts only the steps
+  leaves the warning color at once if today's exact-priced spend across all of Conveyor's costs is under its new mark. The pause
+  counts only the calls
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
@@ -3683,7 +3683,8 @@ effort**, and **Save** removes its list
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel counts the split check in the cost of a card.
 For today and the last 7 days, it shows tokens and dollars for **Cards only**, **Foreman**, **Lanes**, **Plans**, **Self-heals**,
 **Research reviews**, **Compare readings** and **Test actions**.
-The last row adds those sessions to the cards in view. Only cards count toward card, issue and daily dollar limits.
+The last row adds those sessions to the cards in view. Only cards count toward card and issue dollar limits. Both daily dollar limits count all of Conveyor's costs.
+If the Board cannot write `outside-cost.json` to a build machine, or the file is missing or unreadable, Health shows an **Outside cost** warning and daily limits count cards and local spend records until it reads.
 If some requests have no price, the Board marks the session cost for this limit week as partial.
 The Board reads Foreman and lane sessions on this machine. It gets the other session costs from each
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.

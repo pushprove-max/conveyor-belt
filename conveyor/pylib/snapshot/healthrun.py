@@ -9,7 +9,7 @@ import os
 import re
 from typing import Any
 
-from .. import dispatch, views
+from .. import daycost, dispatch, views
 from . import acts, health, healthin, hostcli, procs, records, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, localmidnight, todate
@@ -234,7 +234,7 @@ class Machine:
         if st == "paused":
             why = c.get("signin") or ""
         elif st == "paused by daily limit":
-            why = healthin.daywhy(c, spent()) or ""
+            why = healthin.daywhy(c, spent(), now) or ""
         elif st == "paused by all-projects daily limit":
             why = mday() or ""
         elif st == "running":
@@ -512,6 +512,8 @@ def body(f, k, c, r, old, v):
         out["dispatch"] = waits
     if error := readtext(os.path.join(f.st, "record.error")):
         out["recordError"] = error
+    if error := daycost.outside_error(f.st):
+        out["outsideCostError"] = error
     if m.loop and (error := queue_error(f.path("ISSUES"), now, healthin.ghwait(f))):
         out["queueError"] = error
     restart = (m.says or {}).get("restart")

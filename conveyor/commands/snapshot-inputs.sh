@@ -33,7 +33,7 @@ snapinputlist() {
   local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe
   SNAP_INPUTS=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
     "$(_su_cache_path)" "$DEFAULT_VERSION"
-    "$ST/record.error" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
+    "$ST/record.error" "$ST/outside-cost.json" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   SNAP_MATCHES=("$CARDS/*.answered" "$sw/runs.jsonl" "$sw/board.json" "$M/test-map.json" "$M/test-map.run.json" "$M/test-map.build.json" "$M/project.json" "$CARDS/release/run.json")
 }
 snapinputs() {

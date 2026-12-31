@@ -135,6 +135,11 @@ window.DASH_APP.panel({
           ctx.text.fill(h('span', 'detail'), r.recordError, r.repoUrl || null, new Set(), 'why')).next =
           'Check the service log and restart the loop.';
       }
+      if (r.outsideCostError) {
+        check(`Outside cost${of}`, ctx.chip('Not read', 'warn'),
+          ctx.text.fill(h('span', 'detail'), r.outsideCostError, r.repoUrl || null, new Set(), 'why')).next =
+          'Check that the Board runs and can write outside-cost.json on the build machine. Daily limits count cards and local records until it reads.';
+      }
       const guard = window.DASH_APP.use('health-snap', {}).guardRow(r.guard);
       if (guard) check(`Usage guard${of}`, ctx.chip(guard.chip, 'quiet'), guard.text);
       // A loop its control record stops is not meant to run: it is off, not a fault. One meant to run with no
