@@ -681,7 +681,8 @@ class Plans:
         if seq:
             self.send_header('X-Preview-Seq', seq)
         for k, v in (('Content-Type', f'text/{"plain" if source else "html"}; charset=utf-8'), ('Content-Length', str(len(body))),
-                     ('Content-Security-Policy', csp), ('X-Content-Type-Options', 'nosniff'),
+                     ('Content-Security-Policy', csp), ('Permissions-Policy', 'microphone=()'),
+                     ('X-Content-Type-Options', 'nosniff'),
                      ('Referrer-Policy', 'no-referrer'), ('Cache-Control', 'no-store')):
             self.send_header(k, v)
         self.end_headers()
