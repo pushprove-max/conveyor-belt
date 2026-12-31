@@ -210,15 +210,19 @@ t_perfexport() {
   setup '[]'
   pp_code "$R"
   at=$R/src
-  (cd "$R" && python3 -m cProfile -o src/run.prof src/work.py) > /dev/null || fail "no pstats file"
+  (cd "$R" && python3 -c 'import cProfile, time
+code = compile(open("src/work.py").read(), "src/work.py", "exec")
+cProfile.Profile(time.process_time).run(code).dump_stats("src/run.prof")') || fail "no pstats file"
   # The fixture's project is named main, as a function here is: its own name in the profile is no private data.
   (cd "$at" && loop perf-export run.prof ../out.json) > "$err" 2>&1 || fail "perf-export: $(cat "$err")"
-  jq -e --arg sha "$(git -C "$R" rev-parse HEAD)" '.version == 1 and .commit == $sha and .source == "pstats" and .metric == "wall_us"
+  # Bug: the CPU time of this profile's timer is exported as wall time (`wall_us`).
+  jq -e --arg sha "$(git -C "$R" rev-parse HEAD)" '.version == 1 and .commit == $sha and .source == "pstats" and .metric == "time_us"
     and .total >= ([.entries[].self] | add) and all(.entries[]; .path == "src/work.py")
     and ([.entries[] | select(.symbol == "Box.run")] | length == 1 and .[0].calls == 1 and .[0].line == 2)' "$R/out.json" > /dev/null \
     || fail "wrong export: $(cat "$R/out.json")"
-  # Bug: CPU seconds of another timer are called wall time, and nothing tells the user.
-  grep -qF "wrong if the profile did not use cProfile's default timer" "$err" || fail "perf-export did not name the timer it assumes: $(cat "$err")"
+  # Bug: nothing tells the user that the export does not know the kind of its times, or the message names another metric than the file.
+  grep -qF "the metric is $(jq -r .metric "$R/out.json"), because a pstats file does not say if its times are wall time or CPU time" "$err" \
+    || fail "perf-export did not say that the timer is unknown: $(cat "$err")"
   ! grep -qF "$R" "$R/out.json" || fail "the export holds the checkout's path"
   mv "$R/out.json" "$out" && was=$(cat "$out")
 

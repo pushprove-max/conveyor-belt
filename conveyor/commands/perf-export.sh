@@ -24,6 +24,6 @@ perfexport() { # <prof> <out>
   tmp=$(mktemp "${out%/*}/.perf-export.XXXXXX") || { echo "conveyor: perf-export: the folder of <out> cannot be written" >&2; return 1; }
   printf '%s\n' "$json" > "$tmp" && mv -f "$tmp" "$out" || { rm -f "$tmp"; echo "conveyor: perf-export: <out> could not be written" >&2; return 1; }
   echo "conveyor: perf-export: wrote $(jq '.entries | length' <<<"$json") entries of project code at commit ${sha:0:9} to $2"
-  echo "conveyor: perf-export: the times are given as wall time, which is wrong if the profile did not use cProfile's default timer"
+  echo "conveyor: perf-export: the metric is $(jq -r .metric <<<"$json"), because a pstats file does not say if its times are wall time or CPU time"
 }
 perfexport "$2" "$3"

@@ -44,6 +44,7 @@ MIB = 1024 * 1024
 # shown in, its name.
 COSTS = {
     'cpu_us': (100_000, 1000, 'ms CPU'), 'wall_us': (100_000, 1000, 'ms wall time'),
+    'time_us': (100_000, 1000, 'ms wall or CPU time'),  # of a timer that the profile does not name
     'allocated_bytes': (16 * MIB, MIB, 'MiB allocated'), 'read_bytes': (16 * MIB, MIB, 'MiB read'),
     'written_bytes': (None, MIB, 'MiB written'), 'queries': (100, 1, 'queries'), 'samples': (100, 1, 'samples'),
 }
@@ -242,8 +243,8 @@ def _read_pstats(raw):
         calls = _measure(_whole(value[1], f'the calls of function {n}'), f'the calls of function {n}')
         frames.append((_text(path, f'the file of function {n}'), _text(symbol, f'the name of function {n}'),
                        line or None, _measure(seconds * 1_000_000, f'the own time of function {n}'), calls))
-    # cProfile's default timer is a wall clock. The file does not name its timer, so perf-export tells the user that.
-    return {'source': 'pstats', 'metric': 'wall_us', 'frames': frames}
+    # The file does not name its timer, which can be a wall clock (cProfile's default) or a CPU clock.
+    return {'source': 'pstats', 'metric': 'time_us', 'frames': frames}
 
 
 READERS = {'.json': _read_json, '.cpuprofile': _read_cpuprofile, '.folded': _read_folded}

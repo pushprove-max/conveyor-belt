@@ -932,8 +932,8 @@ Tests:
 - `perf-export <prof> <out>` converts a Python `cProfile` file (pstats data) to a performance profile in JSON, and writes it to `<out>`. An existing `<out>` file is replaced.
   Use it only on a file that you made and trust. Python loads this format with `marshal`, and a harmful file can crash Python or do worse.
   Run your program from the top folder of the checkout, for example `python3 -m cProfile -o run.prof app.py`. Then run `perf-export` in the same checkout, at the same commit.
-  Use the default timer of `cProfile`, which measures wall time. A pstats file does not name its timer, so the command cannot find a different one. Do not export a profile made with a CPU timer such as `time.process_time`, because the export would call its times wall time.
-  The export has the version, commit, capture time, source, metric (`wall_us`, microseconds), total and entries. The capture time is when the pstats file was last written.
+  Use a timer that counts in seconds: the default timer of `cProfile`, which measures wall time, or a CPU timer such as `time.process_time`. A pstats file does not name its timer, so the export does not say which kind of time it has.
+  The export has the version, commit, capture time, source, metric (`time_us`, microseconds of wall or CPU time), total and entries. The capture time is when the pstats file was last written.
   Each entry gives a path, its own time in `self` and the number of calls. It gives the line when there is one, and the symbol when the file at that commit has exactly one that matches.
   A file over 512 KiB is not read, so its functions have no symbol. Its top-level code has the symbol `<module>`.
   Only files that Git tracks at the `HEAD` commit get an entry. Code that ran from a path with `..` or through a symbolic link gets none, because the link can change after the run. The time of all other code stays in `total`, so you can see the share of each entry.

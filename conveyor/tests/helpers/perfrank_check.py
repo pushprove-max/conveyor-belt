@@ -97,6 +97,7 @@ def check_limits(sha):
     # Bug: a limit that is not checked, or that refuses a cost exactly at it. Each low cost is a large share.
     for metric, floor, low, shown in (
             ('cpu_us', 100_000, 99_999, '99.9 ms CPU'), ('wall_us', 100_000, 99_999, '99.9 ms wall time'),
+            ('time_us', 100_000, 99_999, '99.9 ms wall or CPU time'),
             ('allocated_bytes', 16 << 20, (16 << 20) - 1, '15.9 MiB allocated'),
             ('read_bytes', 16 << 20, (16 << 20) - 1, '15.9 MiB read'),
             ('queries', 100, 99, '99 queries'), ('samples', 100, 99, '99 samples')):
