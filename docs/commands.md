@@ -1940,3 +1940,23 @@ GitHub and releases:
   or `failed` with its link). It starts the probe once per new version of the workflow file on the default branch. When
   `test.passEnv` names values, or when the repository is private, it adds informational lines that stop nothing
   ([Releases](releases.md)).
+
+### Scheduled automations
+
+- `automation list [--json]` lists saved automations, their schedule, action, enabled state, and last run status.
+- `automation add --id <id> --name <name> --cadence <daily|weekly> [--day <mon..sun|1-7>] --time <HH:MM> [--timezone <IANA>] --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] --gate <cmd> [--gate-timeout <sec>] [--budget <usd>] [--action <plan|held-issue>] (--prompt <text> | --prompt-file <file|->) [--disabled]`
+  saves an automation under the project's state folder (`automations/<id>/definition.json`). `timezone` defaults to
+  `UTC`, `gate-timeout` defaults to 60 seconds, and `action` defaults to `plan`.
+- `automation run <id>` runs one automation now. It checks host pause, project pause, daily dollar limits, and the
+  automation's `budgetUsd` before running the gate or calling a model.
+- `automation pause <id>` and `automation resume <id>` turn scheduled runs off or back on for one automation.
+- `automation delete <id>` removes an automation definition and its run history when no run is active.
+- `automation history [<id>] [--json]` prints past runs newest first, with status, trigger, spend, duration,
+  investigated commit, and any filed issue number.
+
+Gate commands run in a detached worktree of `HEAD` with the configured timeout. Exit `0` sends size-capped stdout
+to a read-only `lane ask` call and saves the report. Exit `1` records `skipped` at `$0.00` with zero model calls.
+Any other exit code or timeout records `gate-failed` at `$0.00` with zero model calls. Non-empty findings with
+`action: "plan"` save the report path for Open in Plan. Non-empty findings with `action: "held-issue"` keep at most
+one open held issue per automation and leave it held until the owner releases it. The `serve` loop starts due
+automations with per-automation locks and period keys so missed windows run once.

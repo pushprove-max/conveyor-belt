@@ -82,6 +82,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [size]='List files exceeding configured size limits'
     [wording]='Print adversarial or review wording rules'
     [lane]='Manage research and fast lanes'
+    [automation]='Manage and run gate-checked scheduled automations'
     [foreman]='Launch, sign in to, check, or manage the Foreman'
     [gh-write]='Run a gh write command through Conveyor'\''s privacy gate'
     [board]='Start, configure, or open the local Board'
@@ -149,7 +150,7 @@ help_summary() {
     tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit \
     full-test release-prep release release-run release-scan lint precheck size wording
   help_print_group 'Lanes & Foreman' \
-    lane foreman gh-write
+    lane automation foreman gh-write
   help_print_group 'Board & diagnostics' \
     board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots term
   help_print_group 'Setup & login' \

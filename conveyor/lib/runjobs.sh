@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/automations.sh" || return 1
 # Only the blocked numbers depend on history. issuework asks for fresh tracker answers each time.
 blockedissues() {
   local f=$ST/blocked-issues.cache key last nums
@@ -26,7 +27,8 @@ cardstep() { # <card>
   stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | last | if .step == "start" then .of else .step end | strings' 2>/dev/null
 }
 
-# The jobs serve starts beside the cards once a minute: the whole test on main and the test-speed survey.
+# The jobs serve starts beside the cards once a minute: mutation checks, the whole test on main, the test-speed survey,
+# and due scheduled automations.
 turnside() {
   # A Board restart can leave requests without a worker.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - utried)) -ge "$UPKEEPGAP" ]; then
@@ -43,6 +45,10 @@ turnside() {
   # once a minute, along with the list of models with no price.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - stried)) -ge "$UPKEEPGAP" ] && ! p_jobruns "$surveyor"; then
     stried=$SECONDS; ( survey; noprice || : ) 8>&- </dev/null & surveyor=$!
+  fi
+  # Due scheduled automations (automationsturn(), lib/automations.sh), checked once a minute with per-automation locks.
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - ${autried:--1000000})) -ge "$UPKEEPGAP" ] && { [ -z "${automator:-}" ] || ! p_jobruns "$automator"; }; then
+    autried=$SECONDS; ( automationsturn ) 8>&- </dev/null & automator=$!
   fi
 }
 
