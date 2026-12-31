@@ -335,8 +335,6 @@ class ProjectWizardE2ETests(unittest.TestCase):
         real_git = shutil.which('git')
         _setup_shared_stubs(cls.bin, cls.gh_bin, cls.g_dir, cls.gh_state, cls.url_map_file, real_git, os.environ)
         shutil.copytree(os.path.join(cls.sample_tpl, 'board-venv'), os.path.join(cls.data, 'conveyor', 'board-venv'))
-        with open(os.path.join(cls.claude_dir, 'plugins', 'installed_plugins.json'), 'w', encoding='utf-8') as f:
-            json.dump({'version': 2, 'plugins': {'mattpocock-skills@claude-plugins-official': [{'scope': 'user'}]}}, f)
         cls.env = dict(os.environ)
         for k in ('CONVEYOR_MAIN', 'CONVEYOR_RERAN', 'CONVEYOR_CARDRUN', 'GH_HOST', 'CONVEYOR_HOST_FILE', 'CONVEYOR_LEDGER'):
             cls.env.pop(k, None)

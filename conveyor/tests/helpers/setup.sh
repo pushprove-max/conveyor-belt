@@ -15,10 +15,10 @@ sample() {
   # The plugin's one release, v1.0.0, is the plugin copy's commit $B (gh lists $G/releases).
   git -C "$D" tag v1.0.0 "$B" && git -C "$D" push -q origin v1.0.0 || fail "the plugin's release was not made"
 }
-# Sample's writable repo, gh stubs, board-venv, releases, host file and Claude plugins, without coderepo or origin copy.
+# Sample's writable repo, gh stubs, board-venv, releases, host file and empty Claude config dir, without coderepo or origin copy.
 samplebase() {
   sampleenv; export XDG_DATA_HOME=$T/$CASE/data
-  template sample samplemake && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_DATA_HOME/conveyor" && cp -a "$FIXTURE.sample/sample" "$S" \
+  template sample samplemake && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_DATA_HOME/conveyor" "$CLAUDE_CONFIG_DIR" && cp -a "$FIXTURE.sample/sample" "$S" \
     && cp -a "$FIXTURE.sample/gh" "$G" && cp -a "$FIXTURE.sample/board-venv" "$XDG_DATA_HOME/conveyor/board-venv" \
     && termsock \
     || fail "the sample repo was not made"
@@ -28,13 +28,11 @@ samplebase() {
   # of the route questions (t_setupproxy, t_apisetup) takes them out.
   echo 'case:Zed' > "$T/$CASE/terms"
   jq -n --arg t "$T/$CASE/terms" '{terms: $t, claudeProxy: {kind: "subscription"}, codexProxy: {kind: "subscription"}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  mkdir -p "$CLAUDE_CONFIG_DIR/plugins" && echo '{"version": 2, "plugins": {"mattpocock-skills@claude-plugins-official": [{"scope": "user"}]}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
 }
 # The names sample sets for the case's folder, and its trap, also for a case whose sample comes copied in a template (doctordone).
 sampleenv() {
   trap 'chmod -R u+w "$T/$CASE"' EXIT
-  # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own, whose record of installed plugins has Matt Pocock's skills,
-  # so setup does not ask --matt-skills (a case of that question, setupskills.test.sh, takes the record out).
+  # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own.
   export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
   # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
   export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json

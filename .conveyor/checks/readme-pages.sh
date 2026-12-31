@@ -43,7 +43,6 @@ gh issue view --repo
 npm install -g @anthropic-ai/claude-code
 npm install -g @openai/codex
 npm install -g @opencode/cli
-claude plugin install mattpocock-skills@claude-plugins-official
 brew install bash jq coreutils findutils gnu-sed grep flock
 opencode auth login
 opencode models

@@ -264,7 +264,7 @@ t_notestssuites() {
 }
 
 # Bug caught: setup --questions --json drifted from setup()'s `setup needs:` flags across fresh, missing-route-key,
-# conditional (link, matt-skills, lint-ready, file-command via listguess, spine-files, broken tests.patterns via
+# conditional (link, lint-ready, file-command via listguess, spine-files, broken tests.patterns via
 # testcheck), and CLI-override setups, overwrote matching owner tests.patterns, made model calls, wrote state, or
 # accepted --questions/--json alone.
 t_questionsmatch() {
@@ -296,14 +296,14 @@ t_questionsmatch() {
 
   # 1b. Host file without claudeProxy and no Anthropic key: both setup and JSON ask --claude-key with no model call (E1).
   jq 'del(.claudeProxy)' <<<"$h0" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "could not strip claudeProxy"
-  local early=(--fast-lane no --research-lane no --matt-skills no)
+  local early=(--fast-lane no --research-lane no)
   sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup "${early[@]}"
   [ "$RC" = 2 ] && [[ $ERR == *"--claude-key"* ]] || fail "missing claudeProxy setup did not ask --claude-key (rc=$RC): err=$ERR"
   need_f=$(sq_need_flags "$ERR")
   sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup --questions --json "${early[@]}"
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "missing claudeProxy --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
-  json_f=$(jq -c 'map(.flag | select(IN("--fast-lane","--research-lane","--matt-skills") | not))' <<<"$OUT")
+  json_f=$(jq -c 'map(.flag | select(IN("--fast-lane","--research-lane") | not))' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "missing claudeProxy flags mismatch: json=$json_f need=$need_f"
   jq -e 'map(select(.flag == "--claude-key"))[0] | .kind == "text" and .required == true and .safeDefault == false' \
     <<<"$OUT" >/dev/null || fail "--claude-key missing or wrong metadata in JSON: $OUT"
@@ -316,11 +316,10 @@ t_questionsmatch() {
   sq_run env PATH="$b:$PATH" bash "$X" setup --json
   [ "$RC" = 2 ] && [[ $ERR == usage:* ]] || fail "setup --json without --questions did not exit 2 (rc=$RC): $ERR"
 
-  # 3. Conditional questions: link, matt-skills, lint-ready, file-command (listguess), and spine-files; CLI answers in detected (E4).
+  # 3. Conditional questions: link, lint-ready, file-command (listguess), and spine-files; CLI answers in detected (E4).
   printf 'node_modules/\n' >> "$S/.gitignore" && mkdir -p "$S/node_modules"
   printf 'severity = "warning"\n' > "$S/.shellcheckrc"
   git -C "$S" add .gitignore .shellcheckrc && git -C "$S" -c user.name=t -c user.email=t${AT}example.com commit -q -m cond || fail "cond commit failed"
-  rm -f "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
   sq_run env PATH="$b:$PATH" CLAUDE_PLUGIN_ROOT="$D" bash "$X" setup --owner Dana --product src/ --test 'node --test'
   [ "$RC" = 2 ] && [[ $ERR == *"setup needs:"* ]] || fail "cond setup did not exit 2 (rc=$RC): err=$ERR"
   need_f=$(sq_need_flags "$ERR")
@@ -329,7 +328,7 @@ t_questionsmatch() {
   sq_check_schema "$OUT"
   jflags=$(jq -c '[ .[].flag | select(IN("--owner","--product","--test") | not) ]' <<<"$OUT")
   [ "$jflags" = "$need_f" ] || fail "cond flags mismatch: json=$jflags need=$need_f"
-  jq -e 'all(["--matt-skills","--link","--file-command","--spine","--lint-ready"][]; . as $f | any($json[]; .flag == $f))' \
+  jq -e 'all(["--link","--file-command","--spine","--lint-ready"][]; . as $f | any($json[]; .flag == $f))' \
     --argjson json "$OUT" -n >/dev/null || fail "cond questions missing expected flags: $jflags"
   sq_run env PATH="$b:$PATH" CLAUDE_PLUGIN_ROOT="$D" bash "$X" setup --questions --json --owner Dana --product src/ --test 'node --test' --fast-lane yes --spine yes --lint true --lint-files src/
   [ "$RC" = 0 ] || fail "spine yes --questions --json failed (rc=$RC): err=$ERR"
@@ -373,7 +372,7 @@ t_questionstestpatterns() {
   [ "$RC" = 0 ] || fail "partial tests.patterns --questions --json failed (rc=$RC): err=$ERR"
   jq -e 'map(select(.flag == "--test-patterns"))[0] | .safeDefault == true and (.text | contains("keep checks/*.sh") and contains("add /src/**/*.test.ts"))' \
     <<<"$OUT" >/dev/null || fail "partial tests.patterns merge prompt wrong: $OUT"
-  sq_run env PATH="$b:$PATH" bash "$X" setup --fast-lane no --research-lane no --matt-skills no --link no --test-patterns yes --file-command no --spine no --test-map no --lint-ready no --survey no --pin
+  sq_run env PATH="$b:$PATH" bash "$X" setup --fast-lane no --research-lane no --link no --test-patterns yes --file-command no --spine no --test-map no --lint-ready no --survey no --pin
   [ "$RC" = 0 ] || fail "partial tests.patterns setup --test-patterns yes failed (rc=$RC): err=$ERR out=$OUT"
   jq -e '(.tests.patterns | index("checks/*.sh") != null) and (.tests.patterns | any(endswith("src/**/*.test.ts")))' \
     "$S/.conveyor/project.json" >/dev/null || fail "setup --test-patterns yes dropped owner glob or missed runner glob: $(jq -c .tests.patterns "$S/.conveyor/project.json")"
@@ -479,7 +478,7 @@ s.handle_request()')
   srv_pid=$!
   read -r api_port <&3 || { kill "$srv_pid" 2>/dev/null || :; exec 3<&-; fail "could not start mock Anthropic API server"; }
   exec 3<&-
-  sq_run env -u CLAUDE_PROXY_KEY PATH="$okb:$b:$PATH" ANTHROPIC_API_KEY=sk-fake CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$api_port" bash "$X" setup --fast-lane no --research-lane no --matt-skills no
+  sq_run env -u CLAUDE_PROXY_KEY PATH="$okb:$b:$PATH" ANTHROPIC_API_KEY=sk-fake CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$api_port" bash "$X" setup --fast-lane no --research-lane no
   kill "$srv_pid" 2>/dev/null || :; wait "$srv_pid" 2>/dev/null || :
   [ "$RC" = 2 ] && [[ $ERR == *"--builder-route <fallback, api, subscription"* ]] \
     || fail "F2 proof setup did not exit 2 asking --builder-route (rc=$RC): err=$ERR"

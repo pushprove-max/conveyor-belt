@@ -239,11 +239,11 @@ t_termserviceensure() {
     termservice_ensure() { calls=$((calls + 1)); printf "%s\n" "${1-}" >> "$cur_args"; return 0; }
     calls=0; cur_args="'"$d"'/args1.txt"; : > "$cur_args"
     boardold() { [ ! -e "'"$d"'/bo1" ] && { : > "'"$d"'/bo1"; printf "123\tdeadbeef\t%s\n" "$pin_c"; }; }
-    setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s1.out" 2>&1 || exit 15
+    setup --fast-lane no --research-lane no --spine no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s1.out" 2>&1 || exit 15
     printf "%s\n" "$calls" > "'"$d"'/calls.txt"
     calls=0; cur_args="'"$d"'/args2.txt"; : > "$cur_args"
     boardold() { return 1; }
-    setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s2.out" 2>&1 || exit 16
+    setup --fast-lane no --research-lane no --spine no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s2.out" 2>&1 || exit 16
     printf "%s\n" "$calls" > "'"$d"'/calls2.txt"
     calls=0; cur_args="'"$d"'/args3.txt"; : > "$cur_args"
     bash() { [ "${1-}" = "$HERE/foreman/foreman.sh" ] && return 0; command bash "$@"; }
@@ -448,7 +448,7 @@ t_setuppinown() {
     && echo y > "$encl/f" && git -C "$encl" add f && git -C "$encl" commit -qm W \
     && W=$(git -C "$encl" rev-parse HEAD) \
     || fail "fixtures failed"
-  local args=(setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --matt-skills no --claude-key none --codex-key none --spine no --survey no --pin)
+  local args=(setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --claude-key none --codex-key none --spine no --survey no --pin)
   # 1. No pack yet: standalone non-git dir fails without creating .conveyor/project.json.
   out=$(cd "$proj" && bash "$solo/conveyor/conveyor.sh" "${args[@]}" 2>&1); rc=$?
   [ "$rc" = 1 ] && [ ! -e "$proj/.conveyor/project.json" ] && grep -qF "remove --pin to follow releases" <<<"$out" \
