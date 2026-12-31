@@ -104,8 +104,7 @@ EOF
     const assert = require("node:assert/strict");
     global.window = global;
     global.document = {};
-    require(process.argv[1] + "/app.js");
-    require(process.argv[1] + "/parts/units-data.js");
+    for (const f of ["app-shared.js", "app.js", "parts/units-data.js"]) require(process.argv[1] + "/" + f);
     const records = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s));
     const steps = records.filter(r => ["retry", "search"].includes(r.stage)).map(pushing =>
       UNITS.beltRows({cards: [], pushes: [{pushing, unpushed: []}]})[0].batchPush.push);
