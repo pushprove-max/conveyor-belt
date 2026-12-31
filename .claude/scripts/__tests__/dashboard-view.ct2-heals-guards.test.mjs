@@ -37,6 +37,8 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   };
   assert.equal($(w, '.sh-pane-guards').hidden, false);
   await send('run', 'guard-audit', [], id);
+  // ACT_FEEDBACK disables the button during its 2.5s ✓ Audit started confirmation; clear it before checking Run->Stop focus transfer.
+  w.ACT_FEEDBACK.clear('guard-audit:sample:start');
   act('run').focus();
   snap(w, snapshot('running'));
   assert.equal(badge(), 'LIVE');

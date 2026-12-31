@@ -43,6 +43,8 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   assert.equal(get('.sh-pane-fallbacks').hidden, false);
   input('area', 'src');
   await post('run', 'fallback-audit', ['--area', 'src'], id);
+  // ACT_FEEDBACK disables the button during its 2.5s ✓ Audit started confirmation; clear it before checking Run->Stop focus transfer.
+  w.ACT_FEEDBACK.clear('fallback-audit:sample:start');
   act('run').focus();
   snap(w, snapshot({ run: { id, state: 'running' } }));
   assert.equal(badge(), 'LIVE');

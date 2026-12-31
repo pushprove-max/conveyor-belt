@@ -190,7 +190,7 @@
       land = make(key, 'land', `Click again to land up to ${plural(count, 'entry', 'entries')}`, repo, rec.id);
       b.after(land);
     }
-    if (land) land.disabled = S.busy;
+    if (land) { land.disabled = S.busy; if (x) window.ACT_FEEDBACK?.apply?.(land, `heals-fix:${repo}:land:${rec.id}`); }
     const line = head.querySelector('.sh-fixrun-read'), said1 = readSaid(rec, mode === 'start' ? n || 0 : 0);
     line.hidden = !said1;
     S.ctx.setText(line, said1);

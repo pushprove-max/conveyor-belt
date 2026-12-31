@@ -5980,6 +5980,10 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   note line under the header shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.
   A move that a later review listed again keeps its badge but has no **Queue again**: that review took its finding out
   of the dropped record, so `heals harm --again` has nothing to queue.
+- **Checks & Auto-Fix** (`view=tools`): **Run check now**, **Stop check**, **Run comment fix with <fixer>**,
+  **Stop the fix run**, **Land the saved work**, and **Audit patterns** show their running state on the button and
+  any refusal beside it. A successful **Audit patterns** start opens **Commit Patterns** on the **Tests** tab and
+  shows the host answer in a toast.
 - **Check which are fixed** box: on **Checks & Auto-Fix**, after a check started. It shows the state (**Running** and its
   minutes, **Done** with its date, time and duration, **Stopped** or **Failed**), main's commit and the cost (so far,
   while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
@@ -6082,7 +6086,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
   the comment before and after. A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
   it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and
-  clears the mark (`conveyor.sh heals check keep`).
+  clears the mark (`conveyor.sh heals check keep`). Both buttons show their running state, result or refusal beside
+  the button, and a toast shows the result when the row leaves the list.
 - **Move up to harm**: use it when the finding shows up in real logs or records. Click it, then click it again. The
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. A Real bug entry is already a harm finding, so on its row and in its
@@ -6160,6 +6165,13 @@ Both keep selections outside the filter. The filing bar counts all selected find
 
 On all three audit tabs, enter an area path to limit the scan or leave it blank for the whole repository.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
+Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
+with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a
+toast shows the result and any message from the build machine. When a single request files multiple findings, the
+button shows an unnumbered ring until snapshot marks confirm items, then counts the confirmed items. When filing
+sends multiple requests in sequence, the count advances as each reply arrives. Each row in a batch shows its state
+(**Waiting**, **Filing**, **Filed**, **Not filed** with its reason, or **Not sent**). After a partial failure,
+**Try the N again** sends only the findings that failed or were not sent.
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
