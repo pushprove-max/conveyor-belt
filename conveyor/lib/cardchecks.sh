@@ -247,12 +247,13 @@ cc_sleep() { # <seconds> <what it waits for>
     tests: null, action: $a} + (if $u == "" then {} else {url: $u} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
   sleep "$1" # sleep: GitHub gives no event to wait for
 }
-# The owner's `github-checks skip` (cc_skip_cmd()) of this card: the run ends, its branch goes, and the card lands.
+# The owner's `github-checks skip` (cc_skip_cmd()) of this card: the run ends, its branch goes, and the card lands. The
+# mark stays, so a second skip while GitHub cancels the run names who the record names; cc_land_cleanup() removes it, or
+# the start of the card's next wait.
 cc_skipped() { # 0 when it was asked for
   local by
   [ -s "$wt.github.skip" ] || return 1
   by=$(jq -er '.by | strings' "$wt.github.skip") || by='someone the mark does not name'
-  rm -f "$wt.github.skip"
   cc_drop "$wt.github"
   cc_save skipped || echo "conveyor: card $c: could not keep that its GitHub check was skipped" >&2
   cc_rec skipped "skipped by $by" "$by"
@@ -263,7 +264,7 @@ cc_skipped() { # 0 when it was asked for
 # new change goes round and runs again), else the card blocked.
 cardghchecks() {
   local cc_wf='' cc_paths='' cc_wait='' cc_repair='' r=0 cur='' slug='' branch=$CC_BRANCH_PREFIX$c ci_sha='' gh_rid='' gh_url=''
-  local prev_rid='' started_at=0 restarts=0 over=' ' asked=0 had='' at lim=${TEST_TIMEOUT:-3600} poll=${CONVEYOR_CARDCHECKS_POLL_SEC:-20}
+  local prev_rid='' started_at=0 restarts=0 over=' ' asked=0 had='' at from=$EPOCHSECONDS lim=${TEST_TIMEOUT:-3600} poll=${CONVEYOR_CARDCHECKS_POLL_SEC:-20}
   cc_cfg || r=$?
   case $r in 1) go=''; return ;; 2) block "$c" "$n" "$wt" "github: $CC_ERR; nothing landed"; return ;; esac
   cc_matches_paths "$wt" "$cc_paths" || r=$?
@@ -286,7 +287,7 @@ cardghchecks() {
     [ -n "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) || away=1
   fi
   at=$(date -u +%FT%TZ)
-  rm -f "$wt.github.skip" # cc_close() of the wait before a fix; no skip is taken before the start line below
+  rm -f "$wt.github.skip" # the mark of the wait before (cc_close(), cc_skipped()); no skip is taken before the start line below
   began "$c" "$n" github
   slug=$(sa_repo_slug 2>&1) || { cc_stop "$(sa_err_line "$slug")"; return; }
   # A run that is on GitHub already takes a place whatever the count is.
@@ -318,8 +319,9 @@ cc_poll() {
       || { cc_stop "could not push the change to $branch: $(sa_err_line "$resp")"; return; }
     cc_dispatch "$slug" "$cc_wf" "$branch" "$c" "$ci_sha" || need=$CC_ERR
   elif [ "$had" = cancelling ]; then going=cut
-  # Going, as the card before this one saw it. Past its time it can have ended since then, so it is read before a cancel.
-  elif [ "$had" = running ] && [ -n "$gh_rid" ] && [ $((started_at + lim)) -gt "$EPOCHSECONDS" ]; then going=1
+  # Going, as the card before this one saw it. Past its time when this card took it up (from), it can have ended long
+  # since, so it is read before a cancel. One whose time ends between then and here is cancelled first, as any other.
+  elif [ "$had" = running ] && [ -n "$gh_rid" ] && [ $((started_at + lim)) -gt "$from" ]; then going=1
   fi
   while :; do
     ! cc_skipped || return 0
@@ -463,18 +465,19 @@ cc_sweep_branches() {
 # `conveyor.sh github-checks skip <card> [--by <who>]`: marks a card that waits on GitHub, or for its turn there, to
 # land without its check. The card reads the mark (cc_skipped()), ends its run and names who did it in its record.
 cc_skip_cmd() { # <card> [who]
-  local f=$CARDS/$1.github.skip by=${2:-${OWNER:-owner}}
+  local f=$CARDS/$1.github.skip by=${2:-${OWNER:-owner}} new
   stdb ask card "$1" | jq -es --arg c "$1" 'map(select(.card == $c)) | last | .step == "start" and .of == "github"' >/dev/null \
     || { echo "conveyor: github-checks skip: card $1 does not wait on a GitHub check; nothing changed" >&2; return 1; }
-  jq -cn --arg by "$by" '{by: $by, at: (now | todate)}' > "$f.new" \
-    || { rm -f "$f.new"; echo "conveyor: github-checks skip: could not write $f" >&2; return 1; }
+  # A file of this command's own: until it is removed it is the mark itself (ln), so another skip must not write to it.
+  new=$(mktemp "$f.XXXXXX") && jq -cn --arg by "$by" '{by: $by, at: (now | todate)}' > "$new" \
+    || { [ -z "$new" ] || rm -f "$new"; echo "conveyor: github-checks skip: could not write $f" >&2; return 1; }
   # ln fails where a mark is: the card's own (cc_close()) when it acts on its result already, or a skip before this one.
-  if ln "$f.new" "$f" 2>/dev/null; then echo "conveyor: card $1 lands without its GitHub check (by $by)"
+  if ln "$new" "$f" 2>/dev/null; then echo "conveyor: card $1 lands without its GitHub check (by $by)"
   # The card's record names who is in the mark that stands.
   elif by=$(jq -er '.by | strings' "$f" 2>/dev/null); then echo "conveyor: card $1 lands without its GitHub check already (skipped by $by); nothing changed"
   else
-    rm -f "$f.new"
+    rm -f "$new"
     echo "conveyor: github-checks skip: the GitHub check of card $1 has ended, or $f could not be written; nothing changed" >&2; return 1
   fi
-  rm -f "$f.new"
+  rm -f "$new"
 }

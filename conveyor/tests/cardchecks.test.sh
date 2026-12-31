@@ -50,7 +50,9 @@ case $ep in
     case $ep in
       */workflows/*) jq -c '{workflow_runs: .runs}' "$C" ;;
       /actions/runs\?*) sha=${ep#*head_sha=}; jq -c --arg s "${sha%%&*}" '{workflow_runs: [.runs[] | select(.head_sha == $s)]}' "$C" ;;
-      */cancel) id=${id%/cancel}; put --argjson id "$id" '.cancelled += [$id]' ;;
+      */cancel) # A cancel first does what $STUB/oncancel says, once.
+        [ ! -e "$STUB/oncancel" ] || { mv "$STUB/oncancel" "$STUB/oncancel.done"; bash "$STUB/oncancel.done"; }
+        id=${id%/cancel}; put --argjson id "$id" '.cancelled += [$id]' ;;
       */jobs*) jq -nc '{total_count: 3, jobs: [{id: 1, name: "linux", conclusion: "success"},
         {id: 3, name: "macos", conclusion: "cancelled", steps: [{name: "Set up", conclusion: "cancelled"}]},
         {id: 2, name: "windows", conclusion: "failure", steps: [{name: "Compile", conclusion: "success"}, {name: "Run tests", conclusion: "failure"}]}]}' ;;
@@ -236,6 +238,36 @@ t_ccskiptwice() {
     || fail "the second skip does not name who the record names: $(cat "$STUB/skip.sam")"
 }
 
+# Bugs: a second skip while Conveyor cancelled the run said that its own actor skipped the check, as the first mark was
+# gone, or as it wrote over that mark through the file both commands used; the card's record names the first. What must
+# stay true: the first mark stands, as it was written, while the card waits. The other writer is the second command. It
+# runs inside the cancel request that the first one caused, and the first is held right after its ln until then. This
+# shell keeps the pipes open for the whole case, so no signal blocks, and it always ends the first command.
+t_ccskipcancel() {
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  local real ev; real=$(PATH=${PATH#"$STUB:"} command -v ln)
+  ev=$(printf 'T=%q CASE=%q SRC=%q\ndeclare -gA EV_FD=()\n' "$T" "$CASE" "$SRC"; declare -f p_devino p_fdis ev_pipe ev_open ev_signal ev_wait)
+  ev_open linked && ev_open release && ev_open ended || fail "the pipes of the case could not be opened"
+  : > "$STUB/hold"
+  # The first ln of a skip mark says that it is done, then waits; every other ln is the real one.
+  { printf '#!/usr/bin/env bash\n%q "$@" || exit\n' "$real"
+    echo '[[ "${*: -1}" == *.github.skip ]] && mv "$STUB/hold" "$STUB/held" 2>/dev/null || exit 0'
+    echo "$ev"; echo 'ev_signal linked; ev_wait release 60'; } > "$STUB/ln"
+  chmod +x "$STUB/ln"
+  { echo "$ev"; echo '{ bash "$SRC/conveyor.sh" github-checks skip c7 --by alex > "$STUB/skip.alex" 2>&1; ev_signal ended; } > /dev/null 2>&1 &'
+    echo 'ev_wait linked 15'; } > "$STUB/onread"
+  { echo "$ev"; echo 'bash "$SRC/conveyor.sh" github-checks skip c7 --by sam > "$STUB/skip.sam" 2>&1'
+    echo '[ -s "$STUB/skip.alex" ] || : > "$STUB/overlap"; ev_signal release'; } > "$STUB/oncancel"
+  ccstep src/a.js 'gh_step; cc_land_cleanup "$wt"'
+  [ -e "$STUB/onread.done" ] || fail "the card did not read its run: $(cat "$T/$CASE/run.out")"
+  ev_signal release; ev_wait ended 30 || fail "the first skip did not end: $(cat "$STUB"/skip.*)"
+  [ -e "$STUB/overlap" ] || fail "the first skip was not held between its ln and its end: $(cat "$STUB"/skip.*)"
+  [ "$(st 'select(.step == "github") | [.result, .skippedBy] | tojson')" = '["skipped","alex"]' ] || fail "the record does not name the first skip: $(st 'select(.step == "github")') $(cat "$STUB"/skip.*)"
+  grep -q '(by alex)' "$STUB/skip.alex" && grep -q 'already (skipped by alex); nothing changed' "$STUB/skip.sam" || fail "the skip in the cancel does not name who the record names: $(cat "$STUB/skip.sam")"
+  ! compgen -G "$FXWT.github.skip*" || fail "a file of the skips is left after the landing"
+}
+
 # Bug: a skip that the command took once the card had read that its run failed was lost: the card started a fix, or was
 # blocked. What must stay true: each skip the command takes lands the card. The other writer is the owner's command, and
 # it runs while the card reads the log of the failed job, after the read that said the run failed.
@@ -289,6 +321,19 @@ t_ccdeadlineagain() {
   ccout first=7 "the first process did not end in its wait"
   [ "$(paste -sd ';' "$STUB/reads")" = '1029 1 [];1030 20 [501]' ] && [ "$(cc '.runs | length')" = 1 ] \
     || fail "the first read of the card that went on could pass the time limit: $(cat "$STUB/reads" "$T/$CASE/run.out")"
+}
+# Bug: a card that took a run up again at second 29 of 30, and had its place on GitHub only at second 30, read the run for
+# up to 20 s before the cancel. The real cc_slot_try() takes the place; the case only moves its clock after it.
+t_ccdeadlinecross() {
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  ccstep src/a.js "$CCCLOCK"'
+    ( sleep() { exit 7; }; gh_step ); echo "first=$?"
+    eval "real_$(declare -f cc_slot_try)"; cc_slot_try() { real_cc_slot_try "$@" && EPOCHSECONDS=1030; }
+    EPOCHSECONDS=1029; gh_step'
+  ccout first=7 "the first process did not end in its wait"
+  [ "$(paste -sd ';' "$STUB/reads")" = '1030 20 [501]' ] && [ "$(cc '[.cancelled, (.runs | length)]')" = '[[501],1]' ] \
+    || fail "the run was read before its cancel at the time limit: $(cat "$STUB/reads" "$T/$CASE/run.out")"
 }
 
 # Bug: the place of a stopped card went once GitHub took the cancel of its run, while the run was still going, so another
