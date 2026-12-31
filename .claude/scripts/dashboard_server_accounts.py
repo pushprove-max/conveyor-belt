@@ -27,7 +27,6 @@ MAX_ACCT_BODY = 1024
 ACCT_READ_LIMIT = 30
 ACCT_ACTION_LIMIT = 60
 ACCT_FLOW_TTL = 1800.0
-ACCT_FLOWS_FILE = os.path.join(os.path.dirname(_base.AUTH), 'account-login-flows.json')
 ACCT_ADMIN_MSG = 'only an admin manages accounts and usage guards'
 ACCT_LOGIN_MSG = 'log in to manage accounts'
 NO_STORE = {'Cache-Control': 'no-store'}
