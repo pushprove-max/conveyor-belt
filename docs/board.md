@@ -356,21 +356,28 @@ shows the host name, **remote** or **local**.
 
 ### Virtual Browser and Snap & Annotate
 
-Each local terminal session can open a live **Virtual Browser** dock next to Terminal or Chat (or full-pane in **Split**
-mode and narrow windows). The **Browser** button stays hidden on `host-` build-host sessions.
+Each terminal session can open a live **Virtual Browser** dock next to Terminal or Chat (or full-pane in **Split**
+mode and narrow windows). On a remote `host-` build-host session, Chromium runs on that build host over an isolated
+`ssh -T` relay that never shares the terminal poll connection and never falls back to a local browser. If the relay
+drops or the Board restarts, the relay reconnects without closing remote Chromium.
 
 - **Browser / Hide / Maximize / ← Terminal:** Toggle the per-terminal browser dock without stealing focus from your
   terminal or chat input. On wide desktop windows, drag the divider to resize the dock. In **Split** mode or narrow
   windows, select **← Terminal** to return to the terminal pane. Hiding the browser or switching to another terminal tab
   pauses the live JPEG screencast.
 - **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
-  address, including `localhost` and private network addresses. Loopback addresses show a **LOCAL** pill. The tab strip
-  follows `window.open()` popup windows (such as OAuth sign-in) and returns to the opener tab when the popup closes.
-  Select **+** to open a tab or **×** to close one.
-- **Links and polite auto-open:** `http:` and `localhost` links clicked in Terminal or Chat open in the Virtual Browser.
-  Board pages and session files continue to open in the page panel. On a wide single-pane desktop window, the dock opens
-  once automatically when the agent navigates for the first time and you have been idle, without stealing focus. When
-  auto-open is off or the window is narrow or split, the **Browser** button shows a dot badge instead.
+  address, including `localhost` and private network addresses. Loopback addresses show a **LOCAL** pill on local
+  sessions and an **SSH · LOCAL** pill on remote build-host sessions. The tab strip follows `window.open()` popup
+  windows (such as OAuth sign-in) and returns to the opener tab when the popup closes. Select **+** to open a tab or
+  **×** to close one.
+- **Links and polite auto-open:** On a local session, `http:` and `localhost` links clicked in Terminal or Chat open in
+  the Virtual Browser. Board pages and session files continue to open in the page panel. On a wide single-pane desktop
+  window, the dock opens once automatically when the agent navigates for the first time and you have been idle, without
+  stealing focus. When auto-open is off or the window is narrow or split, the **Browser** button shows a dot badge
+  instead.
+- **Remote errors:** If the remote Conveyor engine lacks `browserd.py` relay support, Python 3.9+ is missing, or
+  Chromium is not installed on the build host, the dock shows one inline banner explaining what is missing instead of
+  starting a local browser. The remote terminal continues to open normally when browser reservation fails.
 - **Input and native controls:** Click, scroll, type, copy, or paste directly inside the live view at any time with no
   takeover lock. On macOS, `Cmd` maps to `Ctrl` for shortcuts inside the page. `Escape` goes to the page; press `F6`
   or `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show

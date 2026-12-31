@@ -198,12 +198,39 @@ test('desktop side-by-side dock, 660px/split full-pane fallback, tab hide pause,
     assert.equal(browserEl.hidden, true);
     assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === false));
 
-    // Remote host-* session hides the Browser button.
+    // Remote host-* session enables the Browser button, shows SSH · LOCAL pill, and displays missing-engine banner.
     const remoteItem = doc.querySelector(`.sitem[data-session-id="${remote.id}"]`);
     remoteItem.click();
     await settle();
     await settle();
-    assert.equal(btnBrowser.hidden, true);
+    assert.equal(btnBrowser.hidden, false);
+    assert.equal(btnBrowser.disabled, false);
+    btnBrowser.click();
+    await settle();
+    await settle();
+    const remoteWs = sockets.find((ws) => String(ws.url).includes(`/ws/term/${remote.id}/browser`));
+    assert.ok(remoteWs, 'expected remote browser WebSocket');
+    assert.ok(String(remoteWs.url).includes('repo='), 'expected repo query param for remote pinned engine resolution');
+    openFakeWs(remoteWs);
+    await settle();
+    sendWsJson(remoteWs, {
+      type: 'tabs',
+      activeTargetId: 'rt1',
+      tabs: [{ targetId: 'rt1', title: 'Remote App', url: 'http://localhost:5173/', active: true }],
+    });
+    const remotePane = doc.querySelector(`.pane[data-session-id="${remote.id}"]`);
+    const remotePill = remotePane.querySelector('.browser-url-form .browser-pill');
+    assert.equal(remotePill.hidden, false);
+    assert.equal(remotePill.textContent, 'SSH · LOCAL');
+    sendWsJson(remoteWs, {
+      type: 'browserMissing',
+      reason: 'missing-engine',
+      hint: 'Update the Conveyor engine on the remote build host.',
+    });
+    assert.equal(remotePane.querySelector('.browser-missing').hidden, false);
+    assert.equal(remotePane.querySelector('.browser-missing strong').textContent, 'Remote browser unavailable');
+    const remoteMenuInstall = Array.from(remotePane.querySelectorAll('.browser-menu-pop button')).find((b) => b.textContent === 'Install browser');
+    assert.equal(remoteMenuInstall.hidden, true);
   } finally {
     page.close();
   }
@@ -575,6 +602,75 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     assert.ok(adapters[0].pasteCalls.some((p) => String(p).includes('/tmp/conveyor-term-uploads/ct-111122223333/snap.png')));
   } finally {
     if (restoreCanvas) restoreCanvas();
+    page.close();
+  }
+});
+
+test('remote browser WS reconnects on close 1012 and Check again re-opens closed socket', async () => {
+  // Bug: Board restart (close 1012) left open remote browser dock dead (E2),
+  // and Check again on remote missing-engine banner did nothing after server closed WS (E5).
+  const remote = makeSession({
+    id: 'host-ct-999988887777',
+    kind: 'shell-host',
+    cli: '',
+    label: 'buildbox shell',
+    chatSupported: false,
+    browserUrl: '',
+  });
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeDefaultFetch([remote]),
+    setup: (w) => {
+      timers = installFakeTimers(w);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector(`.sitem[data-session-id="${remote.id}"]`).click();
+    await settle();
+    await settle();
+    const btnBrowser = doc.getElementById('btn-browser');
+    btnBrowser.click();
+    await settle();
+    await settle();
+    const browserWsSockets = () => sockets.filter((ws) => String(ws.url).includes(`/ws/term/${remote.id}/browser`));
+    assert.equal(browserWsSockets().length, 1);
+    const ws1 = browserWsSockets()[0];
+    openFakeWs(ws1);
+    await settle();
+
+    // Board restart close code 1012 schedules reconnect and restores streaming on the new WS.
+    ws1.close(1012, 'service restart');
+    await settle();
+    const remotePane = doc.querySelector(`.pane[data-session-id="${remote.id}"]`);
+    assert.match(remotePane.querySelector('.browser-strip-info').textContent, /Reconnecting/);
+    timers.flush(400);
+    await settle();
+    await settle();
+    assert.equal(browserWsSockets().length, 2);
+    const ws2 = browserWsSockets()[1];
+    openFakeWs(ws2);
+    await settle();
+    assert.ok(ws2.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true));
+
+    // Remote missing-engine followed by EOF closes WS; clicking Check again clears banner and reconnects.
+    sendWsJson(ws2, {
+      type: 'browserMissing',
+      reason: 'missing-engine',
+      hint: 'Update the Conveyor engine on the remote build host.',
+    });
+    ws2.close(1000, 'browser viewer closed');
+    await settle();
+    assert.equal(remotePane.querySelector('.browser-missing').hidden, false);
+    const checkAgain = Array.from(remotePane.querySelectorAll('.browser-missing button')).find((b) => b.textContent === 'Check again');
+    assert.ok(checkAgain);
+    checkAgain.click();
+    await settle();
+    await settle();
+    assert.equal(remotePane.querySelector('.browser-missing').hidden, true);
+    assert.equal(browserWsSockets().length, 3);
+  } finally {
     page.close();
   }
 });

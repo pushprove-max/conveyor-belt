@@ -61,9 +61,13 @@
     return Boolean(wide && !splitOpen && !dismissed && autoOpenPref && !open && !autoOpenedOnce && idleMs >= AUTO_OPEN_IDLE_MS);
   }
 
-  function browserWsUrlFor(sessionId) {
+  function browserWsUrlFor(sessionId, session) {
     const proto = window.location.protocol === 'http:' ? 'ws:' : 'wss:';
-    return `${proto}//${window.location.host}/ws/term/${encodeURIComponent(sessionId)}/browser`;
+    const base = `${proto}//${window.location.host}/ws/term/${encodeURIComponent(sessionId)}/browser`;
+    if (session && isRemoteSession(session) && typeof session.repo === 'string' && session.repo.trim()) {
+      return `${base}?repo=${encodeURIComponent(session.repo.trim())}`;
+    }
+    return base;
   }
 
   function mkBtn(text, cls, title) {
@@ -122,9 +126,8 @@
       if (!btn) return;
       const entry = state.activeId ? state.tabs.get(state.activeId) : null;
       const session = state.activeId ? sessionOf(state.activeId) : null;
-      const remote = isRemoteSession(session);
-      btn.hidden = Boolean(!session || remote);
-      btn.disabled = Boolean(!state.unlocked || !session || remote);
+      btn.hidden = Boolean(!session);
+      btn.disabled = Boolean(!state.unlocked || !session);
       const b = entry && entry.browser;
       const isOpen = Boolean(b && b.open);
       btn.classList.toggle('on', isOpen);
@@ -191,6 +194,10 @@
       const url = active ? (active.url || '') : b.activeUrl;
       b.activeUrl = url || '';
       if (document.activeElement !== b.urlInput) b.urlInput.value = b.activeUrl;
+      const isRemote = isRemoteSession(sessionOf(entry.id));
+      b.localPill.textContent = isRemote ? 'SSH · LOCAL' : 'LOCAL';
+      if (isRemote) b.localPill.title = 'Loopback on remote build host';
+      else b.localPill.removeAttribute('title');
       b.localPill.hidden = !isLocalUrl(b.activeUrl);
       b.btnBack.disabled = !b.connected;
       b.btnForward.disabled = !b.connected;
@@ -275,10 +282,14 @@
       const b = entry.browser;
       if (!b || !msg || typeof msg !== 'object') return;
       if (msg.type === 'status') {
-        b.browserMissing = false;
-        b.missingEl.hidden = true;
-        if (b.btnMenuInstall) b.btnMenuInstall.hidden = true;
-        setStatus(b, msg.running ? 'Ready' : 'Idle · click or navigate to start', msg.profileLabel || b.profileLabel);
+        if (msg.reconnecting) {
+          setStatus(b, msg.message || 'Reconnecting to remote browser...', msg.profileLabel || b.profileLabel);
+        } else {
+          b.browserMissing = false;
+          b.missingEl.hidden = true;
+          if (b.btnMenuInstall) b.btnMenuInstall.hidden = true;
+          setStatus(b, msg.running ? 'Ready' : 'Idle · click or navigate to start', msg.profileLabel || b.profileLabel);
+        }
       } else if (msg.type === 'tabs') {
         b.tabs = Array.isArray(msg.tabs) ? msg.tabs : [];
         b.activeTargetId = msg.activeTargetId || (b.tabs[0] && b.tabs[0].targetId) || null;
@@ -307,7 +318,9 @@
         if (inputApi) inputApi.renderNativePicker(b, msg, (p) => send(b, p));
       } else if (msg.type === 'browserMissing') {
         b.browserMissing = true;
-        if (b.btnMenuInstall) b.btnMenuInstall.hidden = false;
+        const remoteErr = msg.reason === 'missing-engine' || msg.reason === 'missing-python';
+        if (b.missingTitle) b.missingTitle.textContent = remoteErr ? 'Remote browser unavailable' : 'Browser not installed';
+        if (b.btnMenuInstall) b.btnMenuInstall.hidden = remoteErr;
         b.missingHint.textContent = msg.hint || msg.error || 'Chromium is not installed on this host.';
         b.missingEl.hidden = false;
       } else if (msg.type === 'snap') {
@@ -326,20 +339,51 @@
       }
     }
 
+    function clearBrowserReconnectTimer(b) {
+      if (b && b.reconnectTimer !== null && b.reconnectTimer !== undefined) {
+        window.clearTimeout(b.reconnectTimer);
+        b.reconnectTimer = null;
+      }
+    }
+
+    function canReconnectBrowser(entry) {
+      const b = entry && entry.browser;
+      return Boolean(b && b.open && !b.browserMissing && !entry.disposed && state.tabs.get(entry.id) === entry && state.unlocked && !state.unloading && !b.ws);
+    }
+
+    function scheduleBrowserReconnect(entry) {
+      const b = entry && entry.browser;
+      if (!canReconnectBrowser(entry)) return;
+      clearBrowserReconnectTimer(b);
+      const delay = window.DASH_TERM_WS.reconnectDelayForAttempt(b.reconnectAttempts, b.lastCloseCode);
+      b.reconnectTimer = window.setTimeout(() => {
+        b.reconnectTimer = null;
+        if (canReconnectBrowser(entry)) connectBrowserWs(entry, true);
+      }, delay);
+    }
+
     async function connectBrowserWs(entry, wantStream) {
       const b = entry.browser;
       if (!b || entry.disposed || state.tabs.get(entry.id) !== entry || !state.unlocked || state.unloading) return false;
-      if (isRemoteSession(sessionOf(entry.id))) return false;
+      const session = sessionOf(entry.id);
       if (b.ws && (b.ws.readyState === 0 || b.ws.readyState === 1)) {
         if (wantStream && b.connected) syncStreamState(entry);
         return true;
       }
+      clearBrowserReconnectTimer(b);
       const seq = (b.connectSeq += 1);
       let ticketData;
       try {
         ticketData = await actions.postJson('/api/terms/ticket', { sessionId: entry.id });
       } catch (err) {
-        if (entry.disposed || state.tabs.get(entry.id) !== entry || seq !== b.connectSeq) return false;
+        if (entry.disposed || state.tabs.get(entry.id) !== entry || seq !== b.connectSeq || !state.unlocked || state.unloading) return false;
+        if (b.reconnectAttempts > 0 && b.open && !b.browserMissing && window.DASH_TERM_WS.shouldRetryTicketError(err, b.reconnectAttempts)) {
+          b.reconnectAttempts += 1;
+          scheduleBrowserReconnect(entry);
+          return false;
+        }
+        b.reconnectAttempts = 0;
+        b.lastCloseCode = null;
         setStatus(b, err && err.message ? err.message : 'Could not get browser ticket.', b.profileLabel);
         return false;
       }
@@ -348,7 +392,7 @@
       }
       const ticket = ticketData && ticketData.ticket;
       if (!ticket) return false;
-      const ws = new window.WebSocket(browserWsUrlFor(entry.id), [BROWSER_WS_PROTO, `conveyor-ticket-${ticket}`]);
+      const ws = new window.WebSocket(browserWsUrlFor(entry.id, session), [BROWSER_WS_PROTO, `conveyor-ticket-${ticket}`]);
       ws.binaryType = 'arraybuffer';
       b.ws = ws;
       ws.addEventListener('open', () => {
@@ -356,6 +400,9 @@
           try { ws.close(); } catch { /* closing stale */ }
           return;
         }
+        clearBrowserReconnectTimer(b);
+        b.reconnectAttempts = 0;
+        b.lastCloseCode = null;
         b.connected = true;
         renderTabs(entry);
         if (b.open || wantStream) syncStreamState(entry);
@@ -376,20 +423,28 @@
           b.renderer.handlePacket(ev.data);
         }
       });
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', (ev) => {
         if (b.ws !== ws) return;
         b.ws = null;
         b.connected = false;
         b.streamActive = false;
+        clearBrowserReconnectTimer(b);
         for (const w of b.snapWaiters.values()) w.reject(new Error('browser socket closed'));
         b.snapWaiters.clear();
         renderTabs(entry);
+        const code = ev && Number.isInteger(ev.code) ? ev.code : null;
+        if (code === 1012 && canReconnectBrowser(entry)) {
+          b.lastCloseCode = 1012;
+          b.reconnectAttempts += 1;
+          setStatus(b, isRemoteSession(sessionOf(entry.id)) ? 'Reconnecting to remote browser...' : 'Reconnecting to browser...', b.profileLabel);
+          scheduleBrowserReconnect(entry);
+        }
       });
       return true;
     }
 
     function openBrowser(entry, opts) {
-      if (!entry || entry.disposed || isRemoteSession(sessionOf(entry.id))) return false;
+      if (!entry || entry.disposed) return false;
       const b = entry.browser;
       if (!b) return false;
       const options = opts || {};
@@ -415,6 +470,9 @@
       if (dismissed) b.dismissed = true;
       if (annot) annot.exitAnnot(entry, b);
       clearAutoOpenTimer(b);
+      clearBrowserReconnectTimer(b);
+      b.reconnectAttempts = 0;
+      b.lastCloseCode = null;
       syncPaneLayout(entry);
       syncToolbar();
       if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
@@ -423,13 +481,13 @@
 
     function toggleActive() {
       const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-      if (!entry || isRemoteSession(sessionOf(entry.id))) return false;
+      if (!entry) return false;
       if (entry.browser && entry.browser.open) return hideBrowser(entry);
       return openBrowser(entry, { stealFocus: false });
     }
 
     function openUrlFromLink(entry, url) {
-      if (!entry || isRemoteSession(sessionOf(entry.id))) return false;
+      if (!entry) return false;
       const b = entry.browser;
       if (!b) return false;
       if (b.connected) send(b, { type: 'nav', action: 'open', url });
@@ -644,12 +702,13 @@
         btnSnap, btnAnnot, btnMenu, statusText, profilePill,
         dialogBar, dialogText, dialogInput, dialogCancel, dialogOk, dialogType: null,
         authBar, authText, authUser, authPass, authCancel, authSubmit,
-        annotBar, pinTray, annotSvg, canvas, nativePicker, missingEl, missingHint, btnMenuInstall,
+        annotBar, pinTray, annotSvg, canvas, nativePicker, missingEl, missingTitle, missingHint, btnMenuInstall,
         menuPop, menuProfile, autoChk,
         ws: null, connected: false, streamActive: false, open: false, maximized: false, dismissed: false,
         browserMissing: false, hasBadge: false, autoOpenedOnce: false, autoOpenTimer: null,
         tabs: [], activeTargetId: null, activeUrl: '', pendingOpenUrl: '',
         profileLabel: 'Profile 1', connectSeq: 0, snapSeq: 0, snapWaiters: new Map(),
+        reconnectTimer: null, reconnectAttempts: 0, lastCloseCode: null,
         annotating: false, annotTool: 'box', annotColor: '#ff5c5c', annotItems: [], annotDraft: null, annotPinSeq: 0,
         renderer: null,
       };
@@ -677,7 +736,14 @@
       btnCloseBrowser.addEventListener('click', () => { menuPop.hidden = true; send(b, { type: 'close' }); });
       btnMenuInstall.addEventListener('click', () => { menuPop.hidden = true; b.missingEl.hidden = false; });
       btnMissingDismiss.addEventListener('click', () => { b.missingEl.hidden = true; });
-      btnInstall.addEventListener('click', () => send(b, { type: 'install' }));
+      btnInstall.addEventListener('click', () => {
+        if (!send(b, { type: 'install' })) {
+          b.browserMissing = false;
+          b.missingEl.hidden = true;
+          clearBrowserReconnectTimer(b);
+          connectBrowserWs(entry, b.open);
+        }
+      });
 
       dialogOk.addEventListener('click', () => {
         send(b, { type: 'dialog', action: 'accept', ...(b.dialogType === 'prompt' ? { text: dialogInput.value } : {}) });
@@ -763,7 +829,7 @@
     }
 
     function initEntry(entry, session) {
-      if (!entry || !entry.pane || isRemoteSession(session)) return;
+      if (!entry || !entry.pane) return;
       buildBrowserDom(entry);
       syncPaneLayout(entry);
       syncToolbar();
@@ -777,6 +843,7 @@
       const b = entry && entry.browser;
       if (!b) return;
       clearAutoOpenTimer(b);
+      clearBrowserReconnectTimer(b);
       b.connectSeq += 1;
       for (const w of b.snapWaiters.values()) w.reject(new Error('disposed'));
       b.snapWaiters.clear();

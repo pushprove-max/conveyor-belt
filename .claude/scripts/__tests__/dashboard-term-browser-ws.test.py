@@ -175,8 +175,9 @@ class TermBrowserWsTests(unittest.TestCase):
         return ctx.wrap_socket(raw, server_hostname='127.0.0.1')
 
     def test_auth_subprotocol_remote_refusal_and_no_pty_leakage(self):
-        # Bug: /ws/term/<id>/browser accepting wrong subprotocol, host-* sessions, or falling through to /ws/term/<id>.
+        # Bug: /ws/term/<id>/browser accepting wrong subprotocol, unconfigured host-* sessions, or falling through to /ws/term/<id>.
         ticket = self._ticket()
+        remote_ticket = self._ticket('host-aabbccddeeff')
         with mock.patch.object(ds._term_ws, 'term_ws_serve') as pty_serve, \
                 mock.patch.object(ds._term_browser, 'resolve_local_browser', return_value={'port': self.upstream.port}):
             # Wrong subprotocol (conveyor-term-v1 instead of conveyor-browser-v1) must be rejected 403.
@@ -188,12 +189,12 @@ class TermBrowserWsTests(unittest.TestCase):
                     ws_events=ws_events,
                 )
                 self.assertEqual(status, 403)
-            # Remote host-* session must be rejected 409 clearly.
+            # Remote host-* session with no configured SSH target is refused 409 (never falls back locally).
             with self._tls_sock() as s:
                 ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
                 status, *_ = twh.ws_handshake(
                     s, ws, '/ws/term/host-aabbccddeeff/browser', host=self.host, origin=self.origin,
-                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{ticket}'],
+                    cookie=self.cookie, subprotocols=['conveyor-browser-v1', f'conveyor-ticket-{remote_ticket}'],
                     ws_events=ws_events,
                 )
                 self.assertEqual(status, 409)

@@ -587,14 +587,19 @@ def term_host_status_sessions(*, deadline=None, observations=None):
         return [], str(e)
 
 
-def _term_host_shell_cmd(cwd, engine=None):
+def _term_host_shell_cmd(cwd, engine=None, *, session_id=None, repo=None, remote_sock=None):
     """Remote shell command that resolves the project's engine install bin/ via conveyor/lib/pluginpin.sh, puts it
-    first on PATH (preserving it after login profile scripts), and execs a login shell."""
+    first on PATH (preserving it after login profile scripts), optionally reserves a browser port when CB_BROWSER_URL
+    is unset, and execs a login shell."""
     q_cwd = shlex.quote(cwd)
     q_eng = shlex.quote(engine) if (
         isinstance(engine, str) and engine.startswith('/') and not _base.CONTROL_CHAR.search(engine)
     ) else "''"
     login_exec = _term_create.term_login_shell_exec_sh('"$b"')
+    reserve_sh = ''
+    if session_id:
+        import dashboard_server_term_browser as _term_browser
+        reserve_sh = _term_browser.remote_browser_shell_reserve_sh(session_id, repo, remote_sock) + '; '
     script = (
         f'cwd={q_cwd}; eng={q_eng}; '
         'p="$cwd/.conveyor/project.json"; e="$cwd/.git/conveyor-engine.json"; '
@@ -611,6 +616,7 @@ def _term_host_shell_cmd(cwd, engine=None):
         'esac; '
         'fi; '
         "case \"$b\" in \"\"|*:*|*$'\\n'*) b=\"\" ;; *) [ -d \"$b\" ] || b=\"\" ;; esac; "
+        f'{reserve_sh}'
         'if [ -n "$b" ]; then '
         f'{login_exec}; '
         'fi; '
@@ -638,8 +644,9 @@ def term_create_host_shell(repo, owner):
         while raw_sid in existing_raw:
             raw_sid = f'ct-{secrets.token_hex(6)}'
         browser_url = _term_browser.reserve_remote_browser(target, remote_sock, raw_sid, repo, cwd, engine)
+        cmd = _term_host_shell_cmd(cwd, engine, session_id=raw_sid, repo=repo, remote_sock=remote_sock)
         args = _term_new_session_args(raw_sid, cwd, 'shell-host', repo, owner, label,
-                                      command=_term_host_shell_cmd(cwd, engine), browser_url=browser_url)
+                                      command=cmd, browser_url=browser_url)
         run = term_tmux_host_run(target, remote_sock, args)
     if run.returncode != 0 and browser_url:
         _term_browser.release_remote_browser(target, remote_sock, raw_sid, cwd, engine)

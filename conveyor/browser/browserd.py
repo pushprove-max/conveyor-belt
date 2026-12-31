@@ -24,12 +24,14 @@ if __package__:
     from . import actions as _actions
     from . import cdp as _cdp
     from . import launch as _launch
+    from . import relay as _relay
     from . import slots as _slots
     from . import viewer as _viewer
 else:
     import actions as _actions
     import cdp as _cdp
     import launch as _launch
+    import relay as _relay
     import slots as _slots
     import viewer as _viewer
 
@@ -968,12 +970,15 @@ async def _run_daemon(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == 'relay':
+        return _relay.main(raw_argv[1:])
     parser = argparse.ArgumentParser(description='Per-terminal virtual browser daemon')
     parser.add_argument('--runtime-dir', default='')
     parser.add_argument('--profiles-dir', default='')
     parser.add_argument('--port-min', type=int, default=DEFAULT_PORT_MIN)
     parser.add_argument('--port-max', type=int, default=DEFAULT_PORT_MAX)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     return asyncio.run(_run_daemon(args))
 
 
