@@ -167,13 +167,14 @@
   }
 
   async function postJson(url, body) {
+    const lockSeq = state.lockSeq;
     const result = await fetchJson(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (url === '/api/terms') invalidate();
-    if (url === '/api/terms' && result?.trustFault) showNotice(result.trustFault, result.id, true);
+    if (url === '/api/terms' && result?.trustFault && lockSeq === state.lockSeq && !state.unloading) showNotice(result.trustFault, result.id, true);
     return result;
   }
 
@@ -200,6 +201,7 @@
     state.unauth = false;
     Object.assign(state, window.DASH_TERM_CHROME.parseCapability(data), window.DASH_TERM_RESEARCH_SETUP.parseRemoteFields(data));
     if (!state.unlocked) {
+      state.lockSeq += 1; // the server locked the page
       closeAllTabs();
       return;
     }

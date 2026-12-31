@@ -838,18 +838,20 @@ again without a click. When the Board runs on the build machine, there is no suc
 
 Claude Code asks whether to trust a folder the first time it runs there. For the copy that it makes, the Board saves
 your trust in Claude Code's own settings, so the first Foreman starts without the question. **Review** tells you this
-before you click **Set up project**: "Claude Code will trust this project's folder on this machine. Its own settings and
-hooks can run commands." You can click **Set up project** when the Board knows whether it makes a copy. If it cannot
+before you click **Set up project**: "If the Board's machine has no checkout of this project, the Board makes a copy and
+Claude Code will trust the copy. The project's own settings and hooks can run commands. A checkout that is there already
+keeps its trust setting." You can click **Set up project** when the Board knows whether it makes copies. If it cannot
 find out, **Review** shows the reason and what Claude Code does if there is a copy. The Board saves your trust for each
 Claude account that it finds on its machine: the default login, the accounts in `host.json`, and the
-`CLAUDE_CONFIG_DIR` folder of the Board and of the terminal service. To read that folder, the Board starts the terminal
-service if terminals are on and the service is down. A checkout that was there before keeps its setting, and an answer
-that you gave for the folder does not change.
+`CLAUDE_CONFIG_DIR` folder of the Board, of the terminal service and of your login shell's profile. To read these
+folders, the Board runs your login shell, and starts the terminal service if terminals are on and the service is down.
+An answer that you gave for the folder does not change. A checkout that you put in place of the copy,
+for example from a backup, keeps its trust setting.
 
-If the Board cannot save the setting, **Copy to this machine** shows the reason and setup continues. Claude Code then
-asks, and the terminal shows **Waiting for input**. Each later start of Claude Code in that copy tries to save the
-setting again, and shows the reason above the terminal if it fails. When the Board runs on the build machine, it makes
-no copy and Claude Code asks as usual.
+If the Board cannot save the setting, **Copy to this machine** shows the reason, also after the Board restarts, and
+setup continues. Claude Code then asks, and the terminal shows **Waiting for input**. Each later start of Claude Code in
+that copy tries to save the setting again, and shows the reason above the terminal if it fails. When the Board runs on
+the build machine, it makes no copy and Claude Code asks as usual.
 
 If a step of the job fails, the folder and any files or repository created so far stay in place. Click **Try again** to
 resume from the first unfinished step.

@@ -463,10 +463,16 @@
   }
 
   // What Review says of the copy that the Board makes on its own machine, which Claude Code will trust. pending: the
-  // server has not said yet whether the Board makes one, and the user cannot confirm before that.
+  // server has not said yet whether the Board makes copies, and the user cannot confirm before that. copiesHere says
+  // only that the build host is another machine: this project can have a checkout here, and setup leaves its trust alone.
   function copyTrust(W) {
-    const trust = "Claude Code will trust this project's folder on this machine. Its own settings and hooks can run commands.";
-    if (W.copiesHere === true) return { text: trust, pending: false };
+    const trust = "Claude Code will trust the copy. The project's own settings and hooks can run commands.";
+    if (W.copiesHere === true) {
+      return {
+        text: `If the Board's machine has no checkout of this project, the Board makes a copy and ${trust} A checkout that is there already keeps its trust setting.`,
+        pending: false,
+      };
+    }
     if (W.copiesHere === false) return { text: '', pending: false };
     if (W.optionsLoading || W.githubLoading) return { text: 'Checking whether the Board copies this project to its own machine…', pending: true };
     const why = (W.optionsError || 'The Board server did not say').replace(/\.$/, '');

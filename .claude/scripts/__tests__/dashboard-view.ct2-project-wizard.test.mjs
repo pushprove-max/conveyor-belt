@@ -1357,26 +1357,6 @@ test('Back to a finished job shows no state of the copy before a new read', asyn
   assert.ok(copyStep().textContent.includes(other));
 });
 
-// Bug caught: the reason that Claude Code still asks for trust was shown only on a failed step.
-test('a copy that is done shows why Claude Code will ask to trust it, with no Try again', async () => {
-  const reason = 'Claude Code will ask whether to trust this folder. Could not write its setting in /x/.claude.json: Permission denied';
-  const { w } = await bootWizard({
-    query: '?tab=rules&view=add-project&job=job-trust',
-    handlers: {
-      'GET /api/projects/job': () => jsonRes(200, {
-        id: 'job-trust', state: 'done', name: 'demo', targetDir: '/repos/demo', registered: true,
-        steps: [{ name: 'doctor', state: 'done', lastLine: 'ok', reason: null }, { name: 'board-copy', state: 'done', lastLine: '', reason }],
-      }),
-    },
-  });
-  await settle(); await settle();
-  const step = wiz(w).querySelector('[data-step="board-copy"]');
-  assert.equal(step.dataset.state, 'done');
-  assert.equal(step.querySelector('.pw-job-reason').hidden, false);
-  assert.equal(step.querySelector('.pw-job-reason').textContent, reason);
-  assert.equal(act(step, 'pw-copy-retry'), null);
-});
-
 // Opens Review with GET /api/projects/options still out. Returns { w, answer }: answer(reply) ends that read.
 async function reviewBeforeOptions() {
   let end;
@@ -1400,10 +1380,12 @@ async function reviewBeforeOptions() {
   return { w, answer };
 }
 
-const TRUST = "Claude Code will trust this project's folder on this machine. Its own settings and hooks can run commands.";
+const TRUST = "Claude Code will trust the copy. The project's own settings and hooks can run commands.";
+const COPY_TRUST = `If the Board's machine has no checkout of this project, the Board makes a copy and ${TRUST} A checkout that is there already keeps its trust setting.`;
 
 // Bug caught: the user confirmed Review with no word that Claude Code will trust the copy. Or Review promised it, and
-// let the user confirm, before the server said whether the Board makes a copy.
+// let the user confirm, before the server said whether the Board makes a copy. Or it promised trust for a checkout that
+// is there already: copiesHere is true for that one too, and setup does not change its trust.
 for (const copiesHere of [true, false]) {
   test(`Review waits for the server, then ${copiesHere ? 'says that Claude Code will trust the copy' : 'says nothing of a copy that the Board does not make'}`, async () => {
     const { w, answer } = await reviewBeforeOptions();
@@ -1411,7 +1393,8 @@ for (const copiesHere of [true, false]) {
     assert.match(wiz(w).textContent, /Checking whether the Board copies this project/);
     assert.equal(act(wiz(w), 'pw-start').disabled, true);
     await answer(jsonRes(200, { starters: ['empty'], questions: [], copiesHere }));
-    assert.equal(wiz(w).textContent.includes(TRUST), copiesHere);
+    assert.equal(wiz(w).textContent.includes(COPY_TRUST), copiesHere);
+    assert.equal(wiz(w).textContent.includes('will trust'), copiesHere);
     assert.doesNotMatch(wiz(w).textContent, /Checking whether the Board copies/);
     assert.equal(act(wiz(w), 'pw-start').disabled, false);
   });

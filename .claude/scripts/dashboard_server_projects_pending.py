@@ -400,7 +400,7 @@ def _copy_state(target_dir, job_id):
         if earlier and earlier != reason:
             reason = f'{earlier.rstrip(".")}. A new check of the checkout also failed: {reason}'
         return {'state': 'failed', 'reason': reason}
-    return {**COPY_DONE, 'reason': _project_checkout.TRUST_FAULTS.get(checkout)}
+    return {**COPY_DONE, 'reason': _project_checkout.trust_fault(checkout)}
 
 
 def read_job(host, target, engine, job_id, exec_fn):

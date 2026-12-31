@@ -21,6 +21,29 @@ def lane_env_args(main_real):
     return args
 
 
+def write_fake_login_shell(path, profile_expr, rewrite_path=''):
+    """Write a hermetic POSIX shell stub simulating `-l -c` profile sourcing without reading host /etc profiles."""
+    dh.write(
+        path,
+        '#!/bin/sh\n'
+        'mode=""\n'
+        'cmd=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  case "$1" in\n'
+        '    -l) mode=login; shift ;;\n'
+        '    -c) cmd="$2"; shift 2 ;;\n'
+        '    *) shift ;;\n'
+        '  esac\n'
+        'done\n'
+        'if [ "$mode" = login ]; then\n'
+        f'{rewrite_path}'
+        f'  [ -r {profile_expr} ] && . {profile_expr}\n'
+        'fi\n'
+        'exec /bin/sh -c "$cmd"\n',
+        mode=0o755,
+    )
+
+
 def init_main_repo(path):
     os.makedirs(path, exist_ok=True)
     subprocess.run(['git', 'init', '-q', '-b', 'main', path], check=True)
