@@ -2644,20 +2644,25 @@ before each of these calls, because a call can take some time.
 The card's record and its timeline on the Board say which route each step used. The Board's Health shows each Claude
 route, the subscription login and the second route, with its state: works, expired, not set, fails, or not checked.
 
-The usage guard watches Claude subscription accounts for the builder, fix, test-fix and reviewer seats.
+The usage guard watches Claude and Codex subscription accounts for the builder, fix, test-fix and reviewer seats.
 It checks each account's latest reading in the saved history, even if another account has many newer readings.
 It skips an account that only the judge uses.
 
-In the control record, `guard` sets the weekly percentage. `guard5h` sets the five-hour percentage.
-The five-hour guard is off by default (`null`). Use `conveyor.sh control guard-5h 80` to pause new picks
-when any of those accounts reaches 80% in five hours. Cards in progress continue.
-Each guard works with the other one off. A missing five-hour reading cannot pause picks.
+In the control record, `guard` sets the Claude weekly percentage and `guard5h` sets the Claude five-hour percentage.
+`codexGuard` sets the Codex weekly percentage and `codexGuard5h` sets the Codex five-hour percentage.
+The five-hour Claude guard and both Codex guards are off by default (`null`). Use `conveyor.sh control guard-5h 80`
+or `conveyor.sh control codex-guard 80` and `conveyor.sh control codex-guard-5h 80` to pause new picks when an account
+reaches that threshold. Cards in progress continue.
+Each guard works with the other guards off. A missing five-hour reading cannot pause picks.
 
-`conveyor.sh health` shows the account, window, reading, threshold (`at`) and reset time (`resetsAt`) under
-`guard`. If both windows hold picks, `seven_day` comes first. Check `fiveHourAt`, `fiveHourReading` and
-`fiveHourResetsAt` for the five-hour limit, highest reading and its reset time.
+`conveyor.sh health` shows the CLI (`cli`), account, window, reading, threshold (`at`) and reset time (`resetsAt`)
+under `guard`. If both windows hold picks, `seven_day` comes first. Check `fiveHourAt`, `fiveHourReading` and
+`fiveHourResetsAt` for the Claude five-hour limit, highest reading and its reset time. Check `codexAt` and
+`codexFiveHourAt` for the Codex guard thresholds, and `accounts` for each tracked Claude and Codex account status
+(`in use`, `at guard`, `limit until HH:MM`, `sign in needed`, or `standby`).
 `fiveHourAvailable` is true when an account reports five-hour usage, even at 0%.
-Conveyor saves the readings and reset times in `limit.jsonl`.
+Conveyor saves the readings and reset times in `limit.jsonl`. Codex accounts are saved under `codex:` (default) or
+`codex:<name>` with opaque `sig` identifiers in the usage cache.
 
 In the snapshot, `health.guard.state` shows `no-subscription` if none of those seats uses a subscription.
 It shows `never-read` if Conveyor has no reading for the accounts it checks. If Claude asks Conveyor to wait

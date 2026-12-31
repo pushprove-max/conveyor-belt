@@ -300,17 +300,36 @@ def build_live(f, err):
 
 
 def guarded(f, c, iss, daily):
-    """The server's guarded list: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
-    if (c.get("guard") or c.get("guard5h")) is None or not isinstance(c.get("cards"), dict):
-        return []
+    """The server's guarded list: each open issue with seats of its own whose accounts are at the guard (cardheld()),
+    plus non-override issues when the project's default seats are held by guard or account-state."""
+    has_guard = any(c.get(k) is not None for k in ("guard", "guard5h", "codexGuard", "codexGuard5h"))
+    has_pool = isinstance(c.get("accountOrder"), dict) and any(
+        isinstance(c["accountOrder"].get(k), list) and c["accountOrder"][k] for k in ("claude", "codex"))
     open_ = {tostring(x.get("number")) for x in iss}
+    cards_map = c.get("cards") if isinstance(c.get("cards"), dict) else {}
+    free = procs.dfk(f.cards) if (has_guard or has_pool) else None
+    def_h = hostcli.Host(f, c)
+    def_blk = hostcli.acctseatblocked(def_h)
+    if not def_blk and (has_guard or has_pool):
+        def_blk = healthin.statenow(f, c, hostcli.guardread(def_h), free, daily) == "paused by guard"
     out = []
-    for n in sorted(c["cards"]):
+    if def_blk:
+        for x in iss:
+            n = tostring(x.get("number"))
+            if not re.fullmatch("[0-9]+", n):
+                continue
+            if n not in cards_map:
+                out.append(int(n))
+                continue
+            h = hostcli.Host(f, c, n)
+            if hostcli.acctseatblocked(h) or ((has_guard or has_pool) and healthin.statenow(f, c, hostcli.guardread(h), free, daily) == "paused by guard"):
+                out.append(int(n))
+        return sorted(out)
+    for n in sorted(cards_map):
         if not re.fullmatch("[0-9]+", n) or n not in open_:
             continue
-        r = hostcli.guardread(hostcli.Host(f, c, n))
-        st = healthin.statenow(f, c, r, procs.dfk(f.cards), daily)
-        if st == "paused by guard":
+        h = hostcli.Host(f, c, n)
+        if hostcli.acctseatblocked(h) or ((has_guard or has_pool) and healthin.statenow(f, c, hostcli.guardread(h), free, daily) == "paused by guard"):
             out.append(int(n))
     return out
 
@@ -786,7 +805,7 @@ def inputs(f, err, *, live=False):
             "tr": parts.testrulesburst(f), "np": np_, "smp": k.samples, "pu": k.pushes + apushes, "every": every,
             "t0d": t0d, "t0w": t0w, "t0p": t0p, "priced": pricedok, "m": models, "ow": parts.pk(f, "owners", []),
             "wait": wait, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
-            "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
+            "accts": cards.accounts(f.host), "ga": [x for x in hostcli.guardaccts(host) if x.get("cli") != "codex"], "pla": f.text("push.landAs"),
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, current), "allp": parts.yespaths(f, k.yes),

@@ -340,6 +340,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
 - `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
   `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
   Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
+  Set the Codex usage guards with `conveyor.sh control codex-guard <1-100|off>` and
+  `conveyor.sh control codex-guard-5h <1-100|off>`. Both are off by default.
 - `conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` pauses new picks until you resume or until the
   set time passes (`conveyor/README.md`, Control). `conveyor.sh control` with no action prints the control record. Its
   other actions (cap, order, rules, models,

@@ -169,6 +169,8 @@ class ControlRecord(Shape):
     usdraise: dict[str, float] | None = ABSENT
     guard: float | None = ABSENT
     guard5h: float | None = ABSENT
+    codexGuard: float | None = ABSENT
+    codexGuard5h: float | None = ABSENT
     held: list[float] = ABSENT
     order: list[float | str] = ABSENT
     now: list[float | str] = ABSENT

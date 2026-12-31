@@ -880,6 +880,51 @@ class CardCostsZeroToken(unittest.TestCase):
                 self.assertIn("unpriced", got[i])
         self.assertIsNone(out["cards"][0]["live"]["usd"])
 
+    def test_codex_sources_includes_named_accounts_without_contaminating_default_quota(self):
+        # Bug it catches (#4608): named Codex accounts under codex-accounts/*/sessions must count toward spend
+        # accounting while never contaminating the default account's quota reading.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_sess = root / "user" / "sessions"
+            named_sess = root / "conveyor" / "codex-accounts" / "second" / "sessions"
+            default_sess.mkdir(parents=True)
+            named_sess.mkdir(parents=True)
+            now = MIDWEEK_NOW
+            (default_sess / "def.jsonl").write_text(_codex_usage_line(now - 120, "def") + _codex_limit_line(now - 120, 12, now + limit.DAY))
+            (named_sess / "sec.jsonl").write_text(_codex_usage_line(now - 60, "sec") + _codex_limit_line(now - 60, 91, now + limit.DAY))
+            os.utime(default_sess / "def.jsonl", (now - 120, now - 120))
+            os.utime(named_sess / "sec.jsonl", (now - 60, now - 60))
+            env = {"XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": str(root / "review")}
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(limit._requests, "_codex_cached_read", return_value=None):
+                srcs = limit.codex_sources(str(default_sess))
+                self.assertIn(str(named_sess), srcs)
+                rows = limit.codex_requests(srcs, str(root / "cache.json"), now - limit.DAY, now, [])
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(limit.codex(str(default_sess), now)["usedPct"], 12)
+
+    def test_load_host_accounts_accepts_legacy_dict_and_list_forms(self):
+        # Bug it catches (#4608): _load_host_accounts() dropped legacy object-form host.json accounts that routes.py accepts.
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / "host.json"
+            for form in (
+                [{"name": "work", "configDir": "~/cfg-work"}],
+                {"0": {"name": "work", "configDir": "~/cfg-work"}},
+            ):
+                host.write_text(json.dumps({"accounts": form}))
+                with mock.patch.dict(os.environ, {"PP_HOST": str(host)}):
+                    _, named = limit._usage._load_host_accounts()
+                self.assertEqual(named, [("work", os.path.join(os.path.expanduser("~"), "cfg-work"))])
+
+    def test_merge_codex_accounts_keeps_distinct_sig_only_rows(self):
+        # Bug it catches (#4608): sig-only Codex rows (no persisted email) collapsed into a single anonymous row.
+        now = MIDWEEK_NOW
+        a = {"sig": "1111111111111111", "usedPct": 25, "resetsAt": limit.iso(now + limit.DAY), "readAt": limit.iso(now - 60)}
+        b = {"sig": "2222222222222222", "fiveHour": {"usedPct": 85, "end": limit.iso(now + 3600)}, "readAt": limit.iso(now - 30)}
+        merged = limit.merge_codex_accounts([a], [b], now)
+        self.assertEqual([(r["sig"], r.get("usedPct"), (r.get("fiveHour") or {}).get("usedPct")) for r in merged],
+                         [("2222222222222222", None, 85), ("1111111111111111", 25, None)])
+
 
 if __name__ == "__main__":
     unittest.main()

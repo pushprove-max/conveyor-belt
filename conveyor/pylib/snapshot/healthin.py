@@ -250,8 +250,14 @@ def statefirst(f, c, pct, free, spent):
         return "stopped"
     threshold = c.get("guard")
     if isinstance(pct, dict):
-        threshold, pct = pct.get("threshold"), pct.get("pct")
-    if threshold is not None and pct is not None and pct >= threshold:
+        cli, win = pct.get("cli"), pct.get("window")
+        wk_k, fv_k = ("codexGuard", "codexGuard5h") if cli == "codex" else ("guard", "guard5h")
+        wt, ft = c.get(wk_k), (c[fv_k] if fv_k in c else (pct.get("threshold") if win == "five_hour" else None))
+        wk = pct.get("weeklyReading") if win == "five_hour" else pct.get("pct")
+        fv = pct.get("fiveHourReading") if isnum(pct.get("fiveHourReading")) else (pct.get("pct") if win == "five_hour" else None)
+        if (wt is not None and isnum(wk) and wk >= wt) or (ft is not None and isnum(fv) and fv >= ft):
+            return "paused by guard"
+    elif threshold is not None and isnum(pct) and pct >= threshold:
         return "paused by guard"
     if free is not None and free < fl * 1048576:
         return f"paused: free disk {tostring(floor(free * 10 / 1048576) / 10)} GB under the {tostring(fl)} GB floor"
@@ -280,8 +286,11 @@ def _guardpct(h):
     g = h.get("guard")
     if not isinstance(g, dict):
         return None
-    if g.get("window") == "five_hour":
-        return {"threshold": g.get("at"), "pct": g.get("reading")}
+    cli = g.get("cli") or ("codex" if str(g.get("account") or "").startswith("codex:") else "claude")
+    if g.get("window") == "five_hour" or cli == "codex":
+        fv = g.get("fiveHourReading") if isnum(g.get("fiveHourReading")) else (g.get("reading") if g.get("window") == "five_hour" else None)
+        return {"cli": cli, "window": g.get("window"), "pct": g.get("reading"), "fiveHourReading": fv,
+                **({"threshold": g.get("at")} if g.get("window") == "five_hour" else {})}
     return g.get("reading")
 
 
@@ -297,7 +306,8 @@ def refreshmode(f, snap, live):
     if not isinstance(old_ctl, dict) or not isinstance(old_h, dict) or old_h.get("state") == "control record unreadable":
         return snap
     old_state = old_h.get("state")
-    ctl = {**old_ctl, **{k: live[k] for k in ("mode", "pauseUntil", "guard") if k in live}}
+    ctl = {**old_ctl, **{k: live[k] for k in ("mode", "pauseUntil", "guard") if k in live},
+           **{k: live[k] for k in ("codexGuard", "codexGuard5h") if k in live and (k in old_ctl or live[k] is not None)}}
     cost = snap.get("cost")
     exact = cost.get("todayExact") if isinstance(cost, dict) else None
     today = {"usd": exact} if isnum(exact) else None
@@ -318,7 +328,7 @@ def _same_mode(old, new):
     """Whether the 5 fields refreshmode() updates match between old and new snapshots."""
     oc, nc = old["control"], new["control"]
     oh, nh = old["health"], new["health"]
-    return (all((k in oc) == (k in nc) and oc.get(k) == nc.get(k) for k in ("mode", "pauseUntil", "guard"))
+    return (all((k in oc) == (k in nc) and oc.get(k) == nc.get(k) for k in ("mode", "pauseUntil", "guard", "codexGuard", "codexGuard5h"))
             and all((k in oh) == (k in nh) and oh.get(k) == nh.get(k) for k in ("state", "reason")))
 
 
@@ -392,12 +402,15 @@ def guardhold(st, row):
     if st != "paused by guard":
         return ""
     g, p = tostring(row["threshold"]), tostring(row["pct"])
+    is_cx = row.get("cli") == "codex" or str(row.get("account") or "").startswith("codex:")
     reset = f" ({row['window']} resets at {row['resetsAt']})" if row.get("resetsAt") else ""
     if row.get("window") == "five_hour":
+        cmd = "codex-guard-5h" if is_cx else "guard-5h"
         return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the five-hour reading falls under {g}% "
-                f"or you turn off the guard (conveyor.sh control guard-5h off){reset}")
+                f"or you turn off the guard (conveyor.sh control {cmd} off){reset}")
+    hint = "conveyor.sh control codex-guard" if is_cx else "conveyor.sh control guard, or Pause at the weekly Claude limit in Rules"
     return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the weekly reading falls under {g}%, or the "
-            f"guard is set above {p}% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules){reset}")
+            f"guard is set above {p}% or turned off ({hint}){reset}")
 
 
 def blocknow(f, c):

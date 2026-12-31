@@ -760,13 +760,15 @@ def _health_limit(lim_obj, nowt):
 
 
 def _codex_row_present(cx):
-    return isinstance(cx, dict) and (isnum(cx.get("usedPct")) or cx.get("readAt") or (isinstance(cx.get("error"), str) and cx["error"]))
+    return isinstance(cx, dict) and (isnum(cx.get("usedPct")) or isinstance(cx.get("fiveHour"), dict) or cx.get("readAt") or (isinstance(cx.get("error"), str) and cx["error"]))
 
 
 def _codex_summary_row(cx):
     row = {k: cx.get(k) for k in ("usedPct", "resetsAt", "readAt", "fiveHour")}
     if isinstance(cx.get("account"), str) and cx["account"]:
         row["account"] = cx["account"]
+    if isinstance(cx.get("sig"), str) and cx["sig"]:
+        row["sig"] = cx["sig"]
     if isinstance(cx.get("error"), str) and cx["error"]:
         row["error"] = cx["error"]
     return row

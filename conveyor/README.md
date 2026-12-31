@@ -520,7 +520,7 @@ line is `bad`.
 
 The loop waits (`turnwait`) for a card or the machine hold's check to end, or for
 the next clock tick. `conveyor.sh control` actions that can start or unblock work (`hold`, `release`, `now`, `order`,
-`resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
+`resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `codex-guard`, `codex-guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
 `undo`, an unheld `retry`, a ready card added to the queue, a card entering its `land` step or waiting for cap room, and
 the Foreman's filing hooks also end the wait, so the next check starts at once. When no card, machine hold check
 or pick remains (`runends`), a `run` waits for the worker to check the last landing and finish any push.

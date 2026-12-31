@@ -104,7 +104,7 @@ PICKCLAMP="$MODELCAT"'def noeff($s; $g): $s == "builder" and $g == "opencode";
 # The call is a card line of its own, step seats (ok or failed, with the call's model, effort, sec,
 # tokens and usage, or unread), so its tokens and price count on the card. Each card asks the judge: a later card of
 # the issue asks again. A seat the owner set for the issue always wins (seat(), lib/control.sh). When
-# the usage guard holds a Claude account for the judge's seats, the card builds on the seats it had before, and
+# the usage guard holds an account for the judge's seats, the card builds on the seats it had before, and
 # asked.guard says so.
 # shellcheck disable=SC2034 # PICKSEAT and PICKSEATS are card()'s, read by seat() in lib/control.sh
 pickjudge() { # <card> <issue> <control record> [<issue json>]
@@ -139,10 +139,14 @@ pickjudge() { # <card> <issue> <control record> [<issue json>]
   fi
   x=$(jq -c '[.asked | to_entries[] | select((.key | IN("reviewer", "judge")) and (.value.model != null)) | {key, value: (.value | {model, effort})}]
     | from_entries' <<<"$PICK" 2>/dev/null) && [ "$x" != '{}' ] && PICKSEATS=$x || :
-  # The usage guard, on the judge's seats: pick read the project's, and a builder or reviewer moved to Claude
-  # can run on an account the guard holds (cardaccts(), lib/paths.sh), so the accounts they run on are asked for here.
-  [ "${PICKSEAT:-}${PICKSEATS:-}" != "$s0$ss0" ] && [ "$(state "$3" "$(SEATCARD=$2 guardread "$3" ask)")" = "paused by guard" ] || return 0
-  x="the usage guard holds a Claude account for the judge's seats, so the card builds on the project's seats"
+  # The usage guard, on the judge's seats: pick read the project's, and a builder or reviewer moved to Claude or Codex
+  # can run on an account the guard holds, so the accounts they run on are asked for here.
+  [ "${PICKSEAT:-}${PICKSEATS:-}" != "$s0$ss0" ] && x=$(SEATCARD=$2 guardread "$3" ask) && [ "$(state "$3" "$x")" = "paused by guard" ] || return 0
+  if jq -e '(.cli == "codex") or ((.account // "") | startswith("codex:"))' <<<"$x" >/dev/null 2>&1; then
+    x="the usage guard holds a Codex account for the judge's seats, so the card builds on the project's seats"
+  else
+    x="the usage guard holds a Claude account for the judge's seats, so the card builds on the project's seats"
+  fi
   echo "conveyor: card $1: Pick settings: $x" >&2
   PICKSEAT=$s0; PICKSEATS=$ss0; PICK=$(jq -c --argjson s "$(jq -c .asked <<<"$PICK")" --arg w "$x" '.asked = $s + {guard: $w}' <<<"$p0") || :
 }

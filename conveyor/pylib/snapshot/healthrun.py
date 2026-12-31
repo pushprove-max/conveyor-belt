@@ -430,7 +430,10 @@ def health_(f, k, c, issues, host, files, pool):
     cyc = bf = None
     if issues is not None:
         cyc, bf = cycles(r, issues), befores(f, issues, r, c)
-    guard = hostcli.guardread(host, ask=True) if isinstance(c, dict) and (c.get("guard") or c.get("guard5h")) else None
+    any_guard = isinstance(c, dict) and any(c.get(k) is not None for k in ("guard", "guard5h", "codexGuard", "codexGuard5h"))
+    any_pool = isinstance(c, dict) and isinstance(c.get("accountOrder"), dict) and any(
+        isinstance(c["accountOrder"].get(k), list) and c["accountOrder"][k] for k in ("claude", "codex"))
+    guard = hostcli.guardread(host, ask=True) if (any_guard or any_pool) else None
     now = f.clock()
     m = Machine(f, c, guard, k.daily, now)
     n = int(f.now) if re.fullmatch("[0-9]+", f.now or "") else int(now)
@@ -460,7 +463,9 @@ def body(f, k, c, r, old, v):
     lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
     rd = v["guard"] or {}
     short = c.get("guard5h") if isinstance(c, dict) else None
-    g = rd.get("threshold") or (c.get("guard") or short if isinstance(c, dict) else None)
+    cx_g = c.get("codexGuard") if isinstance(c, dict) else None
+    cx_short = c.get("codexGuard5h") if isinstance(c, dict) else None
+    g = rd.get("threshold") or (next((x for x in (c.get("guard"), short, cx_g, cx_short) if x is not None), None) if isinstance(c, dict) else None)
     try:
         tr = f.get("test.report")
     except PackError:
@@ -472,9 +477,12 @@ def body(f, k, c, r, old, v):
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "only": m.says["only"] if m.only else None,
            "others": (m.says or {}).get("others") or [],
-           "guard": {"at": g, "reading": rd.get("pct"), "readAt": rd.get("time"), "missing": g is not None and "pct" not in rd,
-                     "account": rd.get("account"), "window": rd.get("window"), "resetsAt": rd.get("resetsAt"),
+           "guard": {"at": g, "reading": rd.get("pct"), "readAt": rd.get("time"),
+                     "missing": rd.get("state") != "no-subscription" and g is not None and "pct" not in rd,
+                     "account": rd.get("account"), "cli": rd.get("cli"), "window": rd.get("window"), "resetsAt": rd.get("resetsAt"),
                      "fiveHourAt": short, "fiveHourReading": rd.get("fiveHourReading"), "fiveHourResetsAt": rd.get("fiveHourResetsAt"),
+                     "codexAt": cx_g, "codexFiveHourAt": cx_short,
+                     "accounts": hostcli.guardaccts(v["host"]),
                      "state": rd.get("state"), "fiveHourAvailable": rd.get("fiveHourAvailable", False), "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
            "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": lw,

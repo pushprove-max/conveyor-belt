@@ -349,13 +349,13 @@ pickcontrol() {
   else ctl=''; why=$(notwhole); fi
   # A record that does not read keeps the last cap read; with none read, nothing is picked. One that names no cap
   # has the seed's.
-  IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // .guard5h // "")"' <<<"${ctl:-null}" 2>/dev/null)"
+  IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // .guard5h // .codexGuard // .codexGuard5h // "")"' <<<"${ctl:-null}" 2>/dev/null)"
   if [ -n "$cap" ]; then base=$cap; else cap=${base:-0}; fi
   [ -z "$lim" ] || [ "$cap" -le "$lim" ] || cap=$lim
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
   local guardrow='' binding=''
   pct=''
-  if [ -n "$guard" ] || { [ -n "$ctl" ] && poolhas "$ctl"; }; then
+  if [ -n "$guard" ] || { [ -n "$ctl" ] && guardpoolon "$ctl"; }; then
     guardrow=$(guardread "$ctl" ask)
     pct=$guardrow
     binding=$(jq -r '"\(.window) \(.account)"' <<<"$guardrow")
@@ -727,8 +727,8 @@ turneligible() {
   if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || latest=''; fi
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     if apifresh || acctqueueblocked "${ctl:-}" || ! healsonce; then waits=1
-    elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
-    elif [ "$ask" != running ]; then asking=1
+    elif { [ "$ask" = running ] || { [ "$ask" = "paused by guard" ] && guardoverride "${ctl:-}"; }; } && ghwait >/dev/null; then waits=1 ghblocked=1
+    elif [ "$ask" != running ] && { [ "$ask" != "paused by guard" ] || ! guardoverride "${ctl:-}"; }; then asking=1
     else
       # shellcheck disable=SC2034 # turnpicks compares the wake count before each pick.
       ISSUESWOKE=${nudged:-}
@@ -752,7 +752,7 @@ turneligible() {
   fi
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
-  [ "$asking" != 1 ] || [ "$ask" != running ] || { [ -z "$guard" ] && ! poolhas "$ctl"; } || [ -z "$issues" ] \
+  [ "$asking" != 1 ] || { [ "$ask" != running ] && [ "$ask" != "paused by guard" ]; } || { [ -z "$guard" ] && ! guardpoolon "$ctl"; } || [ -z "$issues" ] \
     || for n in $(seatissues "$ctl" "$issues"); do
       guardclock "$(SEATCARD=$n guardread "$ctl" ask)"
     done
@@ -761,7 +761,7 @@ turneligible() {
   # of it waits for a slot when it asks for none.
   # shellcheck disable=SC2034 # RUNNING is read by room() and slotput, from lib/pick.sh
   RUNNING=$inuse
-  slotupdate "$([ "$asking" = 1 ] && [ "$ask" = running ] && echo 1)"
+  slotupdate "$([ "$asking" = 1 ] && { [ "$ask" = running ] || { [ "$ask" = "paused by guard" ] && guardoverride "${ctl:-}"; }; } && echo 1)"
 }
 slotupdate() {
   if ! slotturn "$inuse" "${1:-}"; then

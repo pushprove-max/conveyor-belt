@@ -172,7 +172,7 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
 # the loop's guard reads the project's seats.
 cardheld() { # <control record> <issue>
   ! acctseatblocked "$1" "$2" || return 0
-  jq -e --arg n "$2" '((.guard // .guard5h) != null or (.accountOrder.claude | type == "array")) and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
+  anyguardon "$1" && jq -e --arg n "$2" '.cards // {} | has($n)' <<<"${1:-null}" >/dev/null 2>&1 || return 1
   [ "$(state "$(pauselift "$1")" "$(SEATCARD=$2 guardread "$1")")" = "paused by guard" ] # a pause a red release lifts (pauselift(), lib/relfix.sh) holds its fix cards to their seats' guard
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
@@ -560,7 +560,15 @@ drypick() { # <open issues file> <state folder>
   bad=$(head -n "$w" "$READ" | reccheck) || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
   [ -z "$(blocknow "$c")" ] || return 0 # as pick() holds every pick, paused or running, while the count is at the rule blockrun
-  c=$(pauselift "$c") && [ "$(state "$c" "$(guardread "$c")")" = running ] || return 0 # as pick() lifts a pause for a red release's fix cards
+  local st_now DEFGUARD=0
+  c=$(pauselift "$c")
+  st_now=$(state "$c" "$(guardread "$c")")
+  if [ "$st_now" = "paused by guard" ]; then
+    guardoverride "$c" && [ "$(state "$(jq -c 'del(.guard,.guard5h,.codexGuard,.codexGuard5h)' <<<"$c")" "")" = running ] || return 0
+    DEFGUARD=1
+  elif [ "$st_now" != running ]; then
+    return 0
+  fi
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
   STATE=$2/${STATE##*/} upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }

@@ -139,6 +139,8 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.usdraise == null or (.usdraise | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . <= 100000 and . == floor))))
       and (.guard == null or (.guard | type == "number" and . >= 1 and . <= 100))
       and (.guard5h == null or (.guard5h | type == "number" and . >= 1 and . <= 100 and . == floor))
+      and (.codexGuard == null or (.codexGuard | type == "number" and . >= 1 and . <= 100 and . == floor))
+      and (.codexGuard5h == null or (.codexGuard5h | type == "number" and . >= 1 and . <= 100 and . == floor))
       and (.held | type == "array" and all(type == "number"))
       and (.now | type == "array" and length <= $nm and all((type == "number" and . >= 1 and . == floor) or (type == "string" and test($cid) and endswith("-0"))) and length == (unique | length))
       and (.nowAsked == null or (.nowAsked | type == "number" and . >= 1 and . == floor))
@@ -230,16 +232,38 @@ reading() { # [fresh] [guard | health | ask]
     if [ "${1:-}" = fresh ]; then flock -w $((lim + 10)) 7 || exit 0; [ "$(cat "$asked" 2>/dev/null || echo 0)" -le "$t0" ] || exit 0
     else flock -n 7 || exit 0; [ $(($(date +%s) - $(cat "$asked" 2>/dev/null || echo 0))) -ge "$LIMIT_TTL" ] || exit 0; fi
     date +%s > "$asked"
-    # An account the host file no longer lists has no folder to read: no reading. The default login is ~/.claude, the
-    # folder a session started with no account uses (acctrun), never the one whose metadata was written last nor a
-    # CLAUDE_CONFIG_DIR the engine inherited: the Board marks ~/.claude as the default.
-    if [ -n "$ACCT" ]; then CLAUDE_CONFIG_DIR=$(acctdir "$ACCT") || exit 0; else CLAUDE_CONFIG_DIR=$HOME/.claude; fi
-    export CLAUDE_CONFIG_DIR
-    row=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -cse --arg a "$ACCT" "$GUARDRESET"'
-      select(length == 1) | .[0] | (.five_hour | objects // {}) as $five
-      | {time: ((.readAt | select((reset? // null) != null)) // (now | todate)), pct: (.seven_day.utilization | numbers), account: ($a | select(. != "") // null),
-         resetsAt: (.seven_day.resets_at | strings // null), fiveHourPct: ($five.utilization | numbers // null),
-         fiveHourResetsAt: ($five.resets_at | strings // null)} | map_values(select(. != null))' 2>/dev/null) || exit 0
+    if [[ ${ACCT:-} == codex:* ]]; then
+      cxname=${ACCT#codex:}
+      cstore=0
+      if [ -n "$cxname" ]; then
+        cxhome=$(cxloginhome "$cxname") || exit 0
+        cstore=1
+      else
+        cxhome=$(cxloginhome "") || exit 0
+        if [ -n "${HOST:-}" ] && [ -f "$HOST" ] && declare -F ctlask >/dev/null; then
+          cxd=$(ctlask codexauth host="$HOST" home="$HOME" data="$(_cx_data_dir)" st="${ST:-}" 2>/dev/null) && [ -n "$cxd" ] && cstore=1 || :
+        fi
+      fi
+      cxcache=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts
+      row=$(PYTHONPATH="$CODE" timeout "$lim" python3 -S -c "$PYMOD" pylib.snapshot.hostcli codexread "$ACCT" "$cxhome" "$cxcache" "$t0" "$cstore" 2>/dev/null) || exit 0
+      [ -n "$row" ] || exit 0
+      prevt=$(stdb ask limit "$ACCT" 2>/dev/null | tail -n 1 | jq -r '.time // ""' 2>/dev/null || :)
+      [ "$prevt" != "$(jq -r '.time // ""' <<<"$row" 2>/dev/null)" ] || exit 0
+    else
+      # An account the host file no longer lists has no folder to read: no reading. The default login is ~/.claude, the
+      # folder a session started with no account uses (acctrun), never the one whose metadata was written last nor a
+      # CLAUDE_CONFIG_DIR the engine inherited: the Board marks ~/.claude as the default.
+      if [ -n "$ACCT" ]; then CLAUDE_CONFIG_DIR=$(acctdir "$ACCT") || exit 0; else CLAUDE_CONFIG_DIR=$HOME/.claude; fi
+      export CLAUDE_CONFIG_DIR
+      row=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -cse --arg a "$ACCT" "$GUARDRESET"'
+        select(length == 1) | .[0] | (.seven_day | objects // {}) as $seven | (.five_hour | objects // {}) as $five
+        | ($seven.utilization | numbers // null) as $pct
+        | ($five.utilization | numbers // null) as $fpct
+        | select($pct != null or $fpct != null)
+        | {time: ((.readAt | select((reset? // null) != null)) // (now | todate)), pct: $pct, account: ($a | select(. != "") // null),
+           resetsAt: ($seven.resets_at | strings // null), fiveHourPct: $fpct,
+           fiveHourResetsAt: ($five.resets_at | strings // null)} | map_values(select(. != null))' 2>/dev/null) || exit 0
+    fi
     stdb append limit <<<"$row"
     stdb keep limit 4000 2000
   ) 7>>"$LIMIT.lock"
@@ -270,9 +294,15 @@ state() { # <control record> <guard reading or weekly percent> [<free KB>]
     ($fl + 0) as $fl
     | (if ($r | type) == "object" then $r else {pct: $r} end) as $p
     | (if $p.window == "five_hour" then $p.weeklyReading else $p.pct end) as $week
+    | (if ($p.fiveHourReading | type) == "number" then $p.fiveHourReading
+       elif $p.window == "five_hour" then $p.pct else null end) as $five
+    | (if $p.cli? == "codex" then $c.codexGuard else $c.guard end) as $wt
+    | (if $p.cli? == "codex" then $c.codexGuard5h else $c.guard5h end) as $ft
     | (if ($c | type) == "object" then ($c | first(quietuntil, null)) else null end) as $qu
     | if $c == null then "control record unreadable" elif $c.mode == "pause" then "paused"
-    elif $c.mode == "stop" then "stopped" elif ($c.guard != null and $week >= $c.guard) or ($c.guard5h != null and $p.fiveHourReading >= $c.guard5h) then "paused by guard"
+    elif $c.mode == "stop" then "stopped"
+    elif ($wt != null and ($week | type) == "number" and $week >= $wt)
+      or ($ft != null and ($five | type) == "number" and $five >= $ft) then "paused by guard"
     elif $f != "" and ($f | tonumber) < $fl * 1048576 then "paused: free disk \($f | tonumber * 10 / 1048576 | floor / 10) GB under the \($fl) GB floor"
     elif $qu != null then "paused by quiet hours (until \($qu) UTC)"
     elif [$c.rules | objects | .dayusd | numbers | select(. > 0)] != [] then "day" else "running" end') || return
@@ -288,9 +318,10 @@ state() { # <control record> <guard reading or weekly percent> [<free KB>]
 # `foreman status` prints (watch-conveyor.sh STATUS), both take it from here.
 guardhold() { # <state> <selected reading>
   [ "$1" = "paused by guard" ] || return 0
-  jq -r '"picks held by the usage guard: \(.pct)% of \(.threshold)%; " +
-    (if .window == "five_hour" then "picks resume when the five-hour reading falls under \(.threshold)% or you turn off the guard (conveyor.sh control guard-5h off)"
-     else "picks resume when the weekly reading falls under \(.threshold)%, or the guard is set above \(.pct)% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)" end)
+  jq -r '((.cli == "codex") or ((.account // "") | startswith("codex:"))) as $cx |
+    "picks held by the usage guard: \(.pct)% of \(.threshold)%; " +
+    (if .window == "five_hour" then "picks resume when the five-hour reading falls under \(.threshold)% or you turn off the guard (conveyor.sh control \(if $cx then "codex-guard-5h" else "guard-5h" end) off)"
+     else "picks resume when the weekly reading falls under \(.threshold)%, or the guard is set above \(.pct)% or turned off (\(if $cx then "conveyor.sh control codex-guard" else "conveyor.sh control guard, or Pause at the weekly Claude limit in Rules" end))" end)
     + (if .resetsAt then " (\(.window) resets at \(.resetsAt))" else "" end)' <<<"$2"
 }
 # The loop log's word on the usage guard, on the maintenance clock (turnopen(), lib/run.sh), in run()'s own variables (now, guard,
@@ -322,7 +353,7 @@ guardtell() { # <binding window and account> <reading>
     now as $t | $r
     | if $event == "clear" and ($prev | startswith("five_hour ")) and .window != "five_hour" then .fiveHour else . end
     | .threshold as $threshold | {time: ($t | todate), event: $event,
-      account: (.account // ($prev | split(" ")[1] | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))) // ""),
+      account: (.account // ($prev | split(" ")[1] | strings | select(test("^(codex:[A-Za-z0-9._-]{0,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"))) // ""),
       window: (.window // (if $prev | startswith("five_hour ") then "five_hour" else "seven_day" end)),
       pct, threshold: $threshold, ageSec: (if .time then [0, ($t - (.time | reset) | floor)] | max else null end),
       state: (if .stale == false then "fresh" elif .stale and .pct >= $threshold then "stale-held" else null end),
@@ -1206,7 +1237,15 @@ routesnow() {
 }
 # The roles whose Claude sessions run on the subscription login now (routesnow()), one a line: the guard reads the
 # usage limit of their accounts alone, as a role on an API route has no usage limit (billed per token).
-subroles() { routesnow | jq -r '(.subscription.roles // ["builder", "reviewer"])[]' 2>/dev/null; }
+subroles() { # [cli]
+  if [ "${1:-claude}" = codex ]; then
+    local p; p=$(codexproxyset 2>/dev/null) || p=''
+    if [ -z "$p" ]; then printf 'builder\nreviewer\n'
+    else jq -r '(.roles // {}) as $r | ("builder", "reviewer") | select($r[.] == "subscription" or $r[.] == "fallback")' <<<"$p" 2>/dev/null; fi
+  else
+    routesnow | jq -r '(.subscription.roles // ["builder", "reviewer"])[]' 2>/dev/null
+  fi
+}
 # Run in a card session's subshell before claude starts: the route's base URL, its key (routekey()), and with a base
 # URL that is not api.anthropic.com, ENABLE_TOOL_SEARCH (true unless toolSearch names otherwise). A proxy (kind proxy)
 # is sent the key as a Bearer token (ANTHROPIC_AUTH_TOKEN); the Anthropic API (kind api) as its own API key
@@ -1943,7 +1982,7 @@ setupkept() { # <c>
 # where the change made again leaves another, or when the change cannot be made again, the Undo is refused (exit 3).
 # Unset, or no action (a read, as the host's `control` after the Undo): no check. Steps of no shape it reads, an action
 # that is no setting of the Rules tab (as UNDO_ACTIONS, dashboard_server_base.py), are refused (exit 1).
-UNDOACTS='^(rules|cap|lanes|guard|guard-5h|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|relnotes|heals|account|review-account|account-order|start|dep-guard|land-as|pr-merge|push-check|push-ci|standing|split-limits|pick-models)$'
+UNDOACTS='^(rules|cap|lanes|guard|guard-5h|codex-guard|codex-guard-5h|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|relnotes|heals|account|review-account|account-order|start|dep-guard|land-as|pr-merge|push-check|push-ci|standing|split-limits|pick-models)$'
 undokept() { # [action [arguments]]: the Undo about to be made
   local d n i k='' f st=()
   [ -n "${UNDOES+x}" ] && [ -n "${1:-}" ] || return 0
@@ -2041,7 +2080,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-ci <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | codex-guard <1-100|off> | codex-guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-ci <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2097,10 +2136,14 @@ control() { # [action [arguments]]
           echo "conveyor: control lanes from: the lanes are $(jq -c '.lanes // []' <<<"$c") now, not ${!#}: they changed since; nothing changed" >&2; return 2
         fi
       fi ;;
-    guard | guard-5h)
+    guard | guard-5h | codex-guard | codex-guard-5h)
       [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }
-      f='.guard = ($v[0] | if . == "off" then null else tonumber end)'
-      [ "$a" != guard-5h ] || f=${f/guard/guard5h} ;;
+      case $a in
+        guard) f='.guard = ($v[0] | if . == "off" then null else tonumber end)' ;;
+        guard-5h) f='.guard5h = ($v[0] | if . == "off" then null else tonumber end)' ;;
+        codex-guard) f='.codexGuard = ($v[0] | if . == "off" then null else tonumber end)' ;;
+        codex-guard-5h) f='.codexGuard5h = ($v[0] | if . == "off" then null else tonumber end)' ;;
+      esac ;;
     # atonce: the most test files a parallel release suite runs at once, and the slot limit for full-suite and Push landed runs (suiteAtOnce; relatonce() caps it at the test slots).
     atonce) [ $# = 1 ] || { bad; return; }
       [[ $1 =~ ^[1-9][0-9]{0,2}$ ]] || { echo "conveyor: control atonce: \"$1\" is not a whole number from 1 to 999 (the most test files a parallel release suite runs at once, and the slot limit for full-suite and Push landed runs); nothing changed" >&2; return 2; }
@@ -2534,7 +2577,7 @@ control() { # [action [arguments]]
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
   # picked, wake the running loop, so it picks from the new record now, not once its timer or its slot fill ends.
-  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | dep-guard | force | rules | unpin | account-order) wakeloop ;; esac
+  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | codex-guard | codex-guard-5h | dep-guard | force | rules | unpin | account-order) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
   # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
@@ -2603,7 +2646,7 @@ P2BATCHOFF="rules.p2followups is batch while rules.harmbatch is off; P2/P3 follo
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
 # control() makes (ctlsync()).
 # Part 2 of the port: the seats' and accounts' actions (pylib/control/seats.py and routes.py).
-CTLPY='^(pause|resume|stop|cap|guard|guard-5h|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|relnotes|fix|test-fix|card|heals|account|review-account|account-order)$'
+CTLPY='^(pause|resume|stop|cap|guard|guard-5h|codex-guard|codex-guard-5h|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|relnotes|fix|test-fix|card|heals|account|review-account|account-order)$'
 # pylib.control (pylib/control/) called with <args> after the state folder. With CONVEYOR_STDB_SOCK set and
 # CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that socket (its module control,
 # pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own. Else it runs the package by its

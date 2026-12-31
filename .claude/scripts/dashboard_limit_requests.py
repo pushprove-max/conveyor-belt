@@ -310,10 +310,12 @@ def _codex_needs_account_check(codex_home, auth_sig):
     return store in ("keyring", "auto", None) or os.path.exists(os.path.join(codex_home, "auth.json"))
 
 
-def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
+def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET, file_store=False):
     """Query `codex app-server` at most once per ACCOUNT_TTL per codex_home login under a file lock.
 
     When `binary` is explicitly None (e.g. a snapshot whose caller PATH lacks codex), skip probing.
+    When `file_store=True` (managed homes), pass `-c cli_auth_credentials_store=file` and skip keyring checks.
+    Persists only opaque `sig` (16-hex SHA-256) and structured error codes — never emails or raw provider errors.
     """
     if binary is None:
         return None
@@ -323,7 +325,7 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
     key = hashlib.sha256(os.path.realpath(codex_home).encode()).hexdigest()[:8]
     path = os.path.join(cache_dir, f"codex-limit-{key}.json")
     auth_sig = _codex_auth_sig(codex_home)
-    check_keyring = _codex_needs_account_check(codex_home, auth_sig)
+    check_keyring = False if file_store else _codex_needs_account_check(codex_home, auth_sig)
 
     def _hit(kept):
         if not _probes.ag_fresh(kept, now):
@@ -332,7 +334,7 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
             if kept.get("authSig") == auth_sig:
                 return {**_probes.live_codex_entry(kept, now), "_sameAuth": True}
             return None
-        if not check_keyring or kept.get("error") or not isinstance(kept.get("account"), str):
+        if not check_keyring or kept.get("error") or not isinstance(kept.get("sig"), str):
             return {**_probes.live_codex_entry(kept, now), "_sameAuth": False}
         return None
 
@@ -347,24 +349,35 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
         hit = _hit(kept)
         if hit is not None:
             return hit
-        cached_acct = None
-        if check_keyring and _probes.ag_fresh(kept, now) and not kept.get("error") and isinstance(kept.get("account"), str):
-            cached_acct = (kept["account"], kept.get("accountId"))
+        cached_sig = None
+        if check_keyring and _probes.ag_fresh(kept, now) and not kept.get("error") and isinstance(kept.get("sig"), str):
+            cached_sig = kept["sig"]
         same_auth = auth_sig is not None and kept.get("authSig") == auth_sig
         started_at = _probes.time.time()
-        payload, reason = _probes.codex_app_server(codex_bin, codex_home, CODEX_TIMEOUT, cached_account=cached_acct)
+        payload, reason = _probes.codex_app_server(codex_bin, codex_home, CODEX_TIMEOUT,
+                                                   cached_account=cached_sig, file_store=file_store)
         if payload is not None and payload.get("matched"):
-            return {**_probes.live_codex_entry(kept, now), "_sameAuth": True}
+            live = {**_probes.live_codex_entry(kept, now), "_sameAuth": True}
+            if payload.get("account"):
+                live["account"] = payload["account"]
+            if payload.get("accountId"):
+                live["accountId"] = payload["accountId"]
+            return live
         answered_at = int(_probes.time.time())
         if payload is not None:
             try:
                 week, five = _probes.parse_codex_rate_limits(payload["result"], answered_at)
-            except (ValueError, TypeError) as e:
-                payload, reason = None, f"invalid output: {e}"
+            except (ValueError, TypeError):
+                payload, reason = None, "invalid_output"
+        live_identity = {}
         if payload is not None:
+            sig = payload.get("sig") if isinstance(payload.get("sig"), str) else None
+            if payload.get("account"):
+                live_identity["account"] = payload["account"]
+            if payload.get("accountId"):
+                live_identity["accountId"] = payload["accountId"]
             entry = {
-                "at": started_at, "authSig": auth_sig, "readAt": _usage.iso(answered_at),
-                "account": payload["account"], "accountId": payload["accountId"],
+                "at": started_at, "authSig": auth_sig, "sig": sig, "readAt": _usage.iso(answered_at),
                 "week": {"usedPct": week[0], "resetsAt": _usage.iso(week[1])} if week else None,
                 "fiveHour": {"usedPct": five[0], "end": _usage.iso(five[1])} if five else None,
                 "error": None,
@@ -374,9 +387,8 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
             prev = kept if same_auth else {}
             entry = {
                 "at": started_at, "authSig": auth_sig,
+                "sig": prev.get("sig") if isinstance(prev.get("sig"), str) else None,
                 "readAt": prev.get("readAt") if isinstance(prev.get("readAt"), str) else None,
-                "account": prev.get("account") if isinstance(prev.get("account"), str) else None,
-                "accountId": prev.get("accountId") if isinstance(prev.get("accountId"), str) else None,
                 "week": prev.get("week") if isinstance(prev.get("week"), dict) else None,
                 "fiveHour": prev.get("fiveHour") if isinstance(prev.get("fiveHour"), dict) else None,
                 "error": reason,
@@ -385,7 +397,7 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
         with _usage.private_open(tmp) as f:
             json.dump(entry, f)
         os.replace(tmp, path)
-    return {**_probes.live_codex_entry(entry, now), "_sameAuth": same_auth}
+    return {**_probes.live_codex_entry(entry, now), **live_identity, "_sameAuth": same_auth}
 
 
 def codex(sessions_dir, now, *, home=None, cache_dir=None, binary=_UNSET):
@@ -399,7 +411,7 @@ def codex(sessions_dir, now, *, home=None, cache_dir=None, binary=_UNSET):
     if not sessions_dir:
         return out
     files, unread = [], []
-    for folder in codex_sources(sessions_dir, home):
+    for folder in codex_sources(sessions_dir, home, include_named=False):
         for root, _, names in os.walk(folder, onerror=lambda e: isinstance(e, FileNotFoundError) or unread.append(e)):
             for n in names:
                 if n.endswith(".jsonl"):
@@ -446,8 +458,11 @@ def codex(sessions_dir, now, *, home=None, cache_dir=None, binary=_UNSET):
     sess_live = bool(out.get("readAt") and (out.get("usedPct") is not None or "fiveHour" in out))
 
     def _keep_account(row):
-        if same_auth and app.get("account") and not row.get("account"):
-            row["account"] = app["account"]
+        if same_auth:
+            if app.get("sig") and not row.get("sig"):
+                row["sig"] = app["sig"]
+            if app.get("account") and not row.get("account"):
+                row["account"] = app["account"]
             if app.get("accountId") and not row.get("accountId"):
                 row["accountId"] = app["accountId"]
         return row
@@ -477,7 +492,7 @@ def codex_subscription(sessions_dir):
     """
     if not sessions_dir:
         return False
-    for folder in codex_sources(sessions_dir):
+    for folder in codex_sources(sessions_dir, include_named=False):
         try:
             if stat.S_ISDIR(os.stat(folder).st_mode):
                 break
@@ -845,15 +860,36 @@ def cache_writes(rows, now, places=None):
             "cards": sorted(cards.values(), key=lambda c: (-(c["write"] + c["write1h"]), c["card"], c["first"]))}
 
 
-def codex_sources(sessions, home=None):
+def codex_sources(sessions, home=None, *, include_named=True):
     """The Codex session folders that build reads.
 
     Review panes run with CODEX_HOME=~/.codex-review; a test points CONVEYOR_CODEX_REVIEW_HOME at a temp folder so it
-    never reads real spend. With no Codex folder at all, Codex spend stays not measured."""
+    never reads real spend. With no Codex folder at all, Codex spend stays not measured.
+    When `include_named=True` (token-spend accounting), also includes `$XDG_DATA_HOME/conveyor/codex-accounts/*/sessions`.
+    """
     # A snapshot for another home must not mix in this process's session folders.
     here = os.path.expanduser("~")
     home = home or here
     env = os.environ if home == here else {}
     review = env.get("CONVEYOR_CODEX_REVIEW_HOME") or os.path.join(home, ".codex-review")
     data = env.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
-    return [sessions, os.path.join(review, "sessions"), os.path.join(data, "conveyor", "codex", "sessions")] if sessions else []
+    if not sessions:
+        return []
+    out = [sessions, os.path.join(review, "sessions"), os.path.join(data, "conveyor", "codex", "sessions")]
+    if include_named:
+        accts_dir = os.path.join(data, "conveyor", "codex-accounts")
+        try:
+            for name in sorted(os.listdir(accts_dir)):
+                cand = os.path.join(accts_dir, name, "sessions")
+                try:
+                    if stat.S_ISDIR(os.stat(cand).st_mode):
+                        out.append(cand)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    out.append(cand)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as e:
+            print(f"dashboard_limit: could not list {accts_dir}: {e}", file=sys.stderr)
+    return out

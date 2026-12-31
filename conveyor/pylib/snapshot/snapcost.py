@@ -352,6 +352,7 @@ def metrics(s):
     # The Board needs the individual readings to merge projects that share an account.
     m["limitReadings24h"] = [] if start is None else [
         [at, r.get("account") or "", r["pct"]] for r in i["readings"]
-        if isnum(r.get("pct")) and (at := iso_epoch(r.get("time"))) is not None and start <= at <= nowt]
+        if not str(r.get("account") or "").startswith("codex:")
+        and isnum(r.get("pct")) and (at := iso_epoch(r.get("time"))) is not None and start <= at <= nowt]
     m["projection"] = projection(s, h24, nowt, m["limitReadings24h"])
     return m

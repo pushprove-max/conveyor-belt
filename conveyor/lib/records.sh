@@ -876,15 +876,16 @@ guardlast() { # [telemetry | health | ask]
   { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
     | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" "$GUARDRESET"'
       last(inputs | fromjson? | objects
-        | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
-      | now as $now | ($now - (.time | reset) > $old) as $stale
-      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
-      | if $mode == "telemetry" then $r | select($stale | not)
-        else ({window:"seven_day", pct, resetsAt},
+        | select((.account // "") == $a and (((.pct | type) == "number") or ((.fiveHourPct | type) == "number"))
+          and (.time | type == "string") and ((.time | reset) != null)))
+      | (($ENV.CONVEYOR_NOW | tonumber?) // now) as $now | ($now - (.time | reset) > $old) as $stale
+      | {time, pct: (.pct | numbers // null), fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
+      | if $mode == "telemetry" then $r | select((.pct | type == "number") and ($stale | not))
+        else ((select(.pct | type == "number") | {window:"seven_day", pct, resetsAt}),
               (select($mode != "" and $r.fiveHourAvailable)
                | {window:"five_hour", pct:.fiveHourPct, resetsAt:.fiveHourResetsAt}))
           | ((.resetsAt | reset) // null) as $end
-          | if $end != null and (($ENV.CONVEYOR_NOW | tonumber?) // $now) >= $end then
+          | if $end != null and $now >= $end then
               select($mode == "health") | {window, state:"reset-pending"}
             elif ($stale | not) or $end != null then
               $r + {account:$a, window, pct, stale:$stale, resetsAt:(if $end then .resetsAt else null end)}

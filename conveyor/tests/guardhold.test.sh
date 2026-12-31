@@ -267,3 +267,56 @@ t_cardopenacctsig() {
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib import schema; bad = schema.check(open(sys.argv[2], "rb").read().splitlines()); assert not bad, bad' \
     "$SRC" "$ST/cards.jsonl" || fail "schema.check refused worktree line with accountSig/reviewAccountSig"
 }
+
+# Bug it catches (#4608): 5-hour-only Codex usage rows (no weekly pct) were dropped by control.sh, records.sh,
+# and state.py, and codexGuard5h was ignored when Claude guard and guard5h were both null.
+t_codexfivehouronly() {
+  local rc reset row cxhome
+  setup "[$(issue 12 2026-01-01 P2)]"
+  loop control | jq -e '.codexGuard == null and .codexGuard5h == null' >/dev/null || fail "codex guards not off by default"
+  loop control guard off >/dev/null && loop control guard-5h off >/dev/null || fail "could not clear Claude guards"
+  loop control codex-guard-5h 80 >/dev/null || fail "codex-guard-5h 80 refused"
+  loop control reviewer codex gpt-6.1-sol >/dev/null || fail "codex reviewer refused"
+  for rc_in in 0 101; do
+    rc=0
+    loop control codex-guard-5h "$rc_in" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "codex-guard-5h $rc_in exited $rc"
+  done
+  reset=$(jq -nr 'now + 3600 | floor | todate')
+  cxhome=$T/$CASE/cx-default
+  mkdir -p "$cxhome" "$T/$CASE/bin"
+  export PATH=$T/$CASE/bin:$PATH
+  jq -cn '{auth_mode:"chatgpt",tokens:{account_id:"id-cx-1"}}' > "$cxhome/auth.json"
+  cat > "$T/$CASE/bin/codex" <<EOF # stub: exercises reading() -> hostcli codexread -> _codex_cached_read with 5h-only payload
+#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid, method = msg.get("id"), msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"id": mid, "result": {}}), flush=True)
+    elif method == "account/read":
+        print(json.dumps({"id": mid, "result": {"account": {"email": "cx@example.com"}}}), flush=True)
+    elif method == "account/rateLimits/read":
+        print(json.dumps({"id": mid, "result": {"accountId": "id-cx-1", "rateLimits": {
+            "primary": {"usedPercent": 85, "windowDurationMins": 300, "resetsAt": $(jq -nr 'now + 3600 | floor')}
+        }}}), flush=True)
+EOF
+  chmod +x "$T/$CASE/bin/codex"
+  tune '.tunables.limitTtl = 0'
+  export CODEX_HOME=$cxhome
+  fx_in 'c=$(ctl); ACCT="codex:" reading "" ask'
+  [ "$RC" = 0 ] || fail "codex reading failed: $(cat "$T/$CASE/run.out")"
+  jq -e '.account == "codex:" and (has("pct") | not) and .fiveHourPct == 85' "$ST/limit.jsonl" >/dev/null \
+    || fail "5h-only Codex row dropped or altered: $(cat "$ST/limit.jsonl")"
+  ! grep -qi 'cx@example\.com\|id-cx-1' "$ST/limit.jsonl" || fail "limit.jsonl leaked Codex identity"
+  loop health | jq -e --arg t "$reset" '.state == "paused by guard" and .guard.cli == "codex" and .guard.window == "five_hour" and .guard.reading == 85 and .guard.at == 80 and (.guard.said | contains("codex-guard-5h off"))' >/dev/null \
+    || fail "health missed 5h-only Codex guard hold: $(loop health | jq -c '[.state, .guard]')"
+  fx_in 'drypick "$STUB/issues.json" "${CONTROL%/*}"'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "drypick picked through 5h-only Codex hold: $(cat "$T/$CASE/run.out")"
+  snapfresh | jq -e '.health.state == "paused by guard" and .health.guard.cli == "codex" and .health.guard.window == "five_hour"' >/dev/null \
+    || fail "snapshot missed 5h-only Codex guard hold"
+  row=$(PYTHONPATH="$SRC" python3 -S -c 'import sys; from pylib import state; print(len(state.answers(sys.argv[1], [(None, "limit", ["codex:"])])[0]))' "$ST")
+  [ "$row" -ge 1 ] && [ "$row" = "$(wc -l < "$ST/limit.jsonl" | tr -d ' ')" ] \
+    || fail "state.py limit query dropped 5h-only Codex row (got $row of $(wc -l < "$ST/limit.jsonl"))"
+}

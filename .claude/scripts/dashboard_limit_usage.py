@@ -61,7 +61,8 @@ def _load_host_accounts():
         if not isinstance(host, dict):
             return {}, []
         listed = host.get("accounts") or []
-        for a in listed if isinstance(listed, list) else []:
+        items = listed.values() if isinstance(listed, dict) else listed if isinstance(listed, list) else ()
+        for a in items:
             if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("configDir"), str) and a["configDir"]:
                 d = a["configDir"]
                 named.append((a["name"], os.path.join(home, d.removeprefix("~/"))))
@@ -504,6 +505,11 @@ def _codex_clean(row, now):
         out["accountId"] = aid.strip()
     else:
         out.pop("accountId", None)
+    sig = out.get("sig")
+    if isinstance(sig, str) and sig.strip():
+        out["sig"] = sig.strip()
+    else:
+        out.pop("sig", None)
     return out
 
 
@@ -519,10 +525,15 @@ def _codex_better(a, b):
 
 def _codex_same_account(a, b):
     """True when two known-account Codex readings belong to the same account."""
+    sig_a, sig_b = a.get("sig"), b.get("sig")
+    if sig_a and sig_b:
+        return sig_a == sig_b
     aid_a, aid_b = a.get("accountId"), b.get("accountId")
     if aid_a and aid_b:
         return aid_a == aid_b
-    return a["account"].lower() == b["account"].lower()
+    if a.get("account") and b.get("account"):
+        return a["account"].lower() == b["account"].lower()
+    return False
 
 
 def merge_codex_accounts(local_readings, host_readings, now):
@@ -539,7 +550,7 @@ def merge_codex_accounts(local_readings, host_readings, now):
         row = _codex_clean(raw, now)
         if not row.get("readAt") and not row.get("error"):
             continue
-        if not row.get("account"):
+        if not (row.get("account") or row.get("sig")):
             if anon is None:
                 anon = {**row, "_localErr": row.get("error") if is_local else None}
             else:
@@ -557,11 +568,15 @@ def merge_codex_accounts(local_readings, host_readings, now):
             local_err = prev.get("_localErr") or (row.get("error") if is_local else None)
             if _codex_better(row, prev):
                 merged = {**row}
-                if not merged.get("accountId") and prev.get("accountId"):
-                    merged["accountId"] = prev["accountId"]
+                for key in ("accountId", "account", "sig"):
+                    if not merged.get(key) and prev.get(key):
+                        merged[key] = prev[key]
                 merged["_localErr"] = local_err
                 known[match] = merged
             else:
+                for key in ("accountId", "account", "sig"):
+                    if not prev.get(key) and row.get(key):
+                        prev[key] = row[key]
                 prev["_localErr"] = local_err
 
     def finish(entry):
@@ -581,7 +596,7 @@ def merge_codex_accounts(local_readings, host_readings, now):
             winner = {**only, "_localErr": local_err}
         return [finish(winner)]
     rows = [finish(k) for k in known]
-    rows.sort(key=lambda r: (-(epoch(r.get("readAt")) or 0), (r.get("account") or "").lower()))
+    rows.sort(key=lambda r: (-(epoch(r.get("readAt")) or 0), (r.get("account") or r.get("sig") or "").lower()))
     return rows
 
 

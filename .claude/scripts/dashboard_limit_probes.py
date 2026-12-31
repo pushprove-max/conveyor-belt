@@ -2,6 +2,7 @@
 # Part of dashboard_limit.py: direct CLI probes for Codex (`codex app-server`), Antigravity (`agy`),
 # and Claude card `rate_limit_event` lines.
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -71,23 +72,40 @@ def _rpc_wait(fd, buf, want, deadline):
     return got
 
 
+def identity_sig(email, aid):
+    """16-hex sha256 digest of normalized Codex login identity (account_id preferred, else lowercased email)."""
+    norm = (aid.strip().lower() if isinstance(aid, str) and aid.strip() else "") or (
+        email.strip().lower() if isinstance(email, str) and email.strip() else ""
+    )
+    return hashlib.sha256(norm.encode()).hexdigest()[:16] if norm else None
+
+
 def _account_matches(cached, email, aid):
+    if isinstance(cached, str):
+        cur = identity_sig(email, aid)
+        return bool(cur and cur == cached)
     c_acct, c_aid = cached
     if c_aid and aid:
         return c_aid == aid
     return bool(c_acct and email and c_acct.lower() == email.lower())
 
 
-def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_account=None):
-    """Ask `codex app-server` for account/read and account/rateLimits/read; return (payload, error).
+def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_account=None, *, file_store=False):
+    """Ask `codex app-server` for account/read and account/rateLimits/read; return (payload, error_code).
 
-    When `cached_account` ((account, accountId)) is given, ask account/read first and return
-    ({"matched": True}, None) without calling account/rateLimits/read if the login still matches.
+    When `cached_account` (a 16-hex `sig` string or `(account, accountId)` tuple) is given, ask account/read first
+    and return ({"matched": True, ...}, None) without calling account/rateLimits/read if the login still matches.
+    When `file_store=True` (managed homes), pass `-c cli_auth_credentials_store=file` so credentials never hit keyring.
+    Error values are structured snake_case codes only, never raw provider error text.
     """
     env = {**os.environ, "CODEX_HOME": codex_home} if codex_home else None
+    cmd = [codex_bin]
+    if file_store:
+        cmd.extend(["-c", "cli_auth_credentials_store=file"])
+    cmd.append("app-server")
     proc = None
     try:
-        proc = subprocess.Popen([codex_bin, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env)
         fd, buf = proc.stdout.fileno(), bytearray()
         deadline = time.monotonic() + timeout
@@ -96,7 +114,7 @@ def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_accoun
         proc.stdin.flush()
         init = _rpc_wait(fd, buf, {1}, deadline)[1]
         if "error" in init:
-            return None, f"initialize error: {init['error']}"
+            return None, "init_error"
         if cached_account is not None:
             for msg in ({"method": "initialized", "params": {}},
                         {"id": 2, "method": "account/read", "params": {}}):
@@ -104,14 +122,14 @@ def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_accoun
             proc.stdin.flush()
             acc_msg = _rpc_wait(fd, buf, {2}, deadline)[2]
             if "error" in acc_msg:
-                return None, f"account/read error: {acc_msg['error']}"
+                return None, "account_error"
             acc_res = acc_msg.get("result") if isinstance(acc_msg.get("result"), dict) else {}
             acct_obj = acc_res.get("account") if isinstance(acc_res.get("account"), dict) else {}
             routing = acc_res.get("workspaceRouting") if isinstance(acc_res.get("workspaceRouting"), dict) else {}
             email = acct_obj.get("email").strip() if isinstance(acct_obj.get("email"), str) and acct_obj["email"].strip() else None
             aid = routing.get("chatgptAccountId").strip() if isinstance(routing.get("chatgptAccountId"), str) and routing["chatgptAccountId"].strip() else None
             if _account_matches(cached_account, email, aid):
-                return {"matched": True}, None
+                return {"matched": True, "sig": identity_sig(email, aid), "account": email or aid, "accountId": aid}, None
             proc.stdin.write(json.dumps({"id": 3, "method": "account/rateLimits/read", "params": {}}).encode() + b"\n")
             proc.stdin.flush()
             rl_msg = _rpc_wait(fd, buf, {3}, deadline)[3]
@@ -124,10 +142,10 @@ def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_accoun
             got = _rpc_wait(fd, buf, {2, 3}, deadline)
             rl_msg, acc_msg = got[3], got[2]
         if "error" in rl_msg:
-            return None, f"rateLimits error: {rl_msg['error']}"
+            return None, "rate_limits_error"
         rl_res = rl_msg.get("result")
         if not isinstance(rl_res, dict):
-            return None, "invalid output: missing rateLimits result"
+            return None, "invalid_output"
         acc_res = acc_msg.get("result") if "error" not in acc_msg and isinstance(acc_msg.get("result"), dict) else {}
         acct_obj = acc_res.get("account") if isinstance(acc_res.get("account"), dict) else {}
         routing = acc_res.get("workspaceRouting") if isinstance(acc_res.get("workspaceRouting"), dict) else {}
@@ -135,13 +153,13 @@ def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_accoun
         if not aid and isinstance(routing.get("chatgptAccountId"), str) and routing["chatgptAccountId"].strip():
             aid = routing["chatgptAccountId"].strip()
         email = acct_obj.get("email").strip() if isinstance(acct_obj.get("email"), str) and acct_obj["email"].strip() else None
-        return {"account": email or aid, "accountId": aid, "result": rl_res}, None
+        return {"account": email or aid, "accountId": aid, "sig": identity_sig(email, aid), "result": rl_res}, None
     except subprocess.TimeoutExpired:
         return None, "timeout"
-    except OSError as e:
-        return None, f"exec failed: {e}"
-    except (EOFError, ValueError, TypeError) as e:
-        return None, f"invalid output: {e}"
+    except OSError:
+        return None, "exec_failed"
+    except (EOFError, ValueError, TypeError):
+        return None, "invalid_output"
     finally:
         if proc is not None:
             for stream in (proc.stdin, proc.stdout, proc.stderr):
@@ -159,9 +177,8 @@ def codex_app_server(codex_bin, codex_home, timeout=CODEX_TIMEOUT, cached_accoun
 def live_codex_entry(entry, now):
     """Build a Codex limit dict from cached app-server entry `entry`, recomputing pace and dropping expired windows."""
     out = dict(_usage.pace(None, None, now), windowStart=None, resetsAt=None,
-               readAt=None, account=entry.get("account"), error=entry.get("error"))
-    if entry.get("accountId"):
-        out["accountId"] = entry["accountId"]
+               readAt=None, account=None, sig=entry.get("sig") if isinstance(entry.get("sig"), str) else None,
+               error=entry.get("error"))
     week = entry.get("week")
     live_week = isinstance(week, dict) and _usage._num(week.get("usedPct")) and _usage.epoch(week.get("resetsAt")) is not None
     if live_week:
