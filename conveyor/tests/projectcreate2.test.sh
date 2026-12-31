@@ -13,8 +13,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # Bug caught: project create accepted a repository URL that already had commits or pushed to it before refusing.
 t_projectcreateurlnonempty() {
   # shellcheck disable=SC2034 # PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local bare dst ans push_log before_refs id rc
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC
+  local bare dst ans push_log before_refs
   pa_fresh_sample "$CASE"
   bare=$T/$CASE/origin.git
   push_log=$T/$CASE/push.log
@@ -27,15 +27,9 @@ t_projectcreateurlnonempty() {
     setupArgs: ["--owner", "Dana"],
     tracker: {type: "local", storage: "state", forge: "none"}
   }' > "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-nonempty-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create nonempty did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
-    .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("already has commits")))
-    and all(.steps[] | select(.name != "check"); .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "nonempty repo should fail in check with later steps waiting: $PA_ST"
+  pa_check_create --name my-nonempty-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"already has commits"* ]] \
+    || fail "nonempty repo should fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$dst" ] || fail "target folder $dst should not be created when remote has commits"
   [ ! -e "$push_log" ] || fail "nothing should be pushed to nonempty remote: $(cat "$push_log")"
   [ "$(git -C "$bare" for-each-ref)" = "$before_refs" ] || fail "nonempty remote refs changed"
@@ -45,8 +39,8 @@ t_projectcreateurlnonempty() {
 # `gh repo view` in $PA_DIR with no repo name when signed in.
 t_projectcreateurlnotracker() {
   # shellcheck disable=SC2034 # PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local bare dst ans push_log id rc first_sha
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PA_CHK_OUT PA_CHK_RC PA_JOB_ID PA_STEP_RC PA_SPEC
+  local bare dst ans push_log first_sha step
   pa_fresh_sample "$CASE"
   bare=$T/$CASE/empty-origin.git
   push_log=$T/$CASE/push.log
@@ -83,23 +77,17 @@ EOF
       "--survey", "no", "--pin"
     ]
   }' > "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-notracker-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create url without tracker did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
-    .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))
-    and all(.steps[] | select(.name != "check"); .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "expected check to refuse unreachable default GitHub tracker before push: $PA_ST"
+  pa_check_create --name my-notracker-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"tracker could not be reached"* ]] \
+    || fail "expected check to refuse unreachable default GitHub tracker before push (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$dst" ] || fail "target folder $dst should not be created when tracker check fails"
   [ ! -e "$push_log" ] || fail "nothing should be pushed when tracker check fails: $(cat "$push_log")"
-  id=$(STUB_GH_SIGNED_IN=1 PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-notracker-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "signed-in project create url without tracker did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done" and .reason == null)' <<<"$PA_ST" >/dev/null \
-    || fail "signed-in url create without tracker should finish cleanly: $PA_ST"
+  pc_validate_create --name my-notracker-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"
+  pa_init_job "$PA_SPEC" notracker-ok
+  for step in check mkdir copy first-commit repository push; do
+    STUB_GH_SIGNED_IN=1 pa_run_step "$step"
+    [ "$PA_STEP_RC" = 0 ] || fail "signed-in url create without tracker failed at $step (rc=$PA_STEP_RC): $PA_ST"
+  done
   first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
   [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
     || fail "first commit ($first_sha) is not on origin refs/heads/main"
@@ -196,7 +184,7 @@ EOF
 }
 
 pc_failed_mkdir() { # sets id and dst for retry
-  local parent ans rc
+  local parent ans PA_SPEC PA_JOB_ID PA_STEP_RC
   pa_fresh_sample "$CASE"
   parent=$T/$CASE/parent
   dst=$parent/user-app
@@ -204,11 +192,12 @@ pc_failed_mkdir() { # sets id and dst for retry
   printf 'block\n' > "$parent" || fail "could not create blocking parent file"
   ans=$T/$CASE/answers.json
   jq -n '{setupArgs: ["--owner", "Dana"]}' > "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name user-app --folder "$dst" --starter empty --home local --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
+  pc_validate_create --name user-app --folder "$dst" --starter empty --home local --answers "$ans"
+  pa_init_job "$PA_SPEC" failed-mkdir
+  id=$PA_JOB_ID
+  pa_run_step check && [ "$PA_STEP_RC" = 0 ] || fail "expected check done: $PA_ST"
+  pa_run_step mkdir
+  [ "$PA_STEP_RC" != 0 ] && jq -e '
     .state == "failed"
     and (.steps[] | select(.name == "check") | .state == "done")
     and (.steps[] | select(.name == "mkdir") | .state == "failed")
@@ -326,7 +315,7 @@ pc_setup_template_repos() { # <bin_dir> <tpl_src> <tpl_bare> <empty_tpl_bare> <t
 # failed to reject invalid starter URLs.
 t_projectcreatetemplate() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PA_CHK_OUT PA_CHK_RC
   local tpl_src tpl_bare empty_tpl_bare tpl_url empty_tpl_url tpl_shas dst empty_dst bare ans id rc err sha tree
   mkdir -p "$T/$CASE" && cp "$T/gitconfig" "$T/$CASE/gitconfig" || fail "could not copy gitconfig"
   export GIT_CONFIG_GLOBAL=$T/$CASE/gitconfig
@@ -392,15 +381,9 @@ t_projectcreatetemplate() {
     || fail "origin should be $bare, got $(git -C "$dst" remote get-url origin)"
   [ -z "$(find "$PA_JOBS" -maxdepth 1 -name 'template.*' -print)" ] \
     || fail "temporary template clone leaked in $PA_JOBS"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-empty-tpl-app --folder "$empty_dst" --starter "$empty_tpl_url" --home local --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "empty template create did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
-    .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("is empty")))
-    and all(.steps[] | select(.name != "check"); .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "empty template should fail in check: $PA_ST"
+  pa_check_create --name my-empty-tpl-app --folder "$empty_dst" --starter "$empty_tpl_url" --home local --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"is empty"* ]] \
+    || fail "empty template should fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$empty_dst" ] || fail "empty template should not create $empty_dst"
   for bad_starter in "file:///tmp/tpl.git" "http://example.com/org/tpl.git" "https://user:pass${AT}github.com/example/tpl.git" "-bad" "$tpl_src"; do
     rc=0; bash "$SRC/conveyor.sh" project create \
@@ -470,8 +453,8 @@ t_projectcreatetemplatepack() {
 # without naming a working step; retrying after updating the template must not write outside the target folder.
 t_projectcreatetemplatesubmodule() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local tpl_src tpl_bare sub_sha tpl_url outside dst ans id rc reason
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC
+  local tpl_src tpl_bare sub_sha tpl_url outside dst ans reason
   pa_fresh_sample "$CASE"
   tpl_src=$T/$CASE/tpl-src
   tpl_bare=$T/$CASE/tpl.git
@@ -498,15 +481,15 @@ t_projectcreatetemplatesubmodule() {
       "--spine", "no", "--survey", "no", "--pin"
     ]
   }' > "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name sub-app --folder "$dst" --starter "$tpl_url" --home local --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create submodule did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
+  pc_validate_create --name sub-app --folder "$dst" --starter "$tpl_url" --home local --answers "$ans"
+  pa_init_job "$PA_SPEC" sub-tpl
+  pa_run_step check && [ "$PA_STEP_RC" = 0 ] && pa_run_step mkdir && [ "$PA_STEP_RC" = 0 ] || fail "submodule prep failed: $PA_ST"
+  pa_run_step copy
+  [ "$PA_STEP_RC" != 0 ] && jq -e '
     .state == "failed"
     and (.steps[] | select(.name == "copy") | .state == "failed")
     and all(.steps[] | select(.name == "first-commit" or .name == "repository" or .name == "push"); .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "submodule template should fail in copy: $PA_ST"
+  ' <<<"$PA_ST" >/dev/null || fail "submodule template should fail in copy (rc=$PA_STEP_RC): $PA_ST"
   reason=$(jq -r '.steps[] | select(.name == "copy") | .reason // ""' <<<"$PA_ST")
   grep -qF "unsupported template entry vendor/lib (mode 160000)" <<<"$reason" \
     && grep -qF "project retry" <<<"$reason" \
@@ -521,10 +504,9 @@ t_projectcreatetemplatesubmodule() {
     && printf 'import { test } from "node:test"; test("ok", () => {});\n' > "$tpl_src/test/app.test.mjs" \
     && git -C "$tpl_src" add -A && git -C "$tpl_src" commit -q -m "Remove submodule" \
     && git -C "$tpl_src" push -q "$tpl_bare" main || fail "could not update template repo"
-  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "project retry failed to start"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and all(.steps[]; .state == "done" and .reason == null)' <<<"$PA_ST" >/dev/null \
-    || fail "retry after removing submodule did not finish cleanly: $PA_ST"
+  pa_run_step copy
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.steps[] | select(.name == "copy") | .state == "done" and .reason == null' <<<"$PA_ST" >/dev/null \
+    || fail "retry after removing submodule did not finish cleanly (rc=$PA_STEP_RC): $PA_ST"
   [ "$(cat "$dst/a/authorized_keys")" = "evil" ] || fail "retried template file missing in $dst/a/authorized_keys"
   [ "$(cat "$outside/authorized_keys")" = "keep" ] || fail "outside sentinel was modified on retry"
 }

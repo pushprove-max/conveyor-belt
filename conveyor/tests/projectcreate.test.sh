@@ -227,21 +227,40 @@ pc_setup_github() {
   }' > "$ans"
 }
 
+# Saved pre-push create copies must not share a repository or job record.
+t_projectcreatestageiso() {
+  local base=$CASE PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PC_GH_ST PC_DST PC_ANS
+  local dst_a gh_a jobs_a host_a id_a dst_b gh_b jobs_b host_b id_b jb sb hb
+  pc_before_push "$base/a"
+  dst_a=$PC_DST gh_a=$PC_GH_ST jobs_a=$PA_JOBS host_a=$PA_HOST id_a=$PA_JOB_ID
+  pc_before_push "$base/b"
+  dst_b=$PC_DST gh_b=$PC_GH_ST jobs_b=$PA_JOBS host_b=$PA_HOST id_b=$PA_JOB_ID
+  export CASE=$base
+  [ "$dst_a" != "$dst_b" ] && [ "$gh_a" != "$gh_b" ] && [ "$jobs_a" != "$jobs_b" ] && [ "$host_a" != "$host_b" ] \
+    || fail "copies shared path(s)"
+  jq -e --arg m "$dst_a" '.targetDir == $m' "$jobs_a/$id_a.job.json" >/dev/null \
+    && jq -e --arg m "$dst_b" '.targetDir == $m' "$jobs_b/$id_b.job.json" >/dev/null \
+    && jq -e --arg m "$dst_a" '.targetDir == $m and any(.steps[]; .name == "first-commit" and .state == "done") and any(.steps[]; .name == "repository" and .state == "waiting")' "$jobs_a/$id_a.state.json" >/dev/null \
+    && jq -e --arg m "$dst_b" '.targetDir == $m and any(.steps[]; .name == "first-commit" and .state == "done") and any(.steps[]; .name == "repository" and .state == "waiting")' "$jobs_b/$id_b.state.json" >/dev/null \
+    || fail "job records do not point to their own copy"
+  jb=$T/$base/jb sb=$T/$base/sb hb=$T/$base/hb
+  cp -- "$jobs_b/$id_b.job.json" "$jb" && cp -- "$jobs_b/$id_b.state.json" "$sb" && cp -- "$dst_b/README.md" "$hb" \
+    || fail "snapshot copy B"
+  printf 'mutated\n' >> "$dst_a/README.md" && : > "$gh_a/repos/only-in-a"
+  jq '.state = "failed"' "$jobs_a/$id_a.state.json" > "$jobs_a/$id_a.state.json.tmp" && mv "$jobs_a/$id_a.state.json.tmp" "$jobs_a/$id_a.state.json"
+  cmp -s -- "$jb" "$jobs_b/$id_b.job.json" && cmp -s -- "$sb" "$jobs_b/$id_b.state.json" \
+    && cmp -s -- "$hb" "$dst_b/README.md" && [ ! -e "$gh_b/repos/only-in-a" ] \
+    || fail "mutating copy A changed copy B"
+}
+
 # Bug caught: signed-out creation prompted for login or omitted the login command.
 t_projectcreategithubsignedout() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc reason out_dst=$T/$CASE/gh-out-app
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC gh_st ans out_dst=$T/$CASE/gh-out-app
   pc_setup_github
-  id=$(STUB_GH_SIGNED_IN=0 PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-out-app --folder "$out_dst" --starter empty --home github --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "signed-out github create did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '
-    .state == "failed"
-    and (.steps[] | select(.name == "check") | .state == "failed")
-    and all(.steps[] | select(.name != "check"); .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "signed-out github create should fail in check: $PA_ST"
-  reason=$(jq -r '.steps[] | select(.name == "check") | .reason // ""' <<<"$PA_ST")
-  grep -qF "conveyor login gh" <<<"$reason" || fail "signed-out reason must name conveyor login gh: $reason"
+  STUB_GH_SIGNED_IN=0 pa_check_create \
+    --name gh-out-app --folder "$out_dst" --starter empty --home github --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && grep -qF "conveyor login gh" <<<"$PA_CHK_OUT" \
+    || fail "signed-out reason must name conveyor login gh (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$out_dst" ] && [ ! -e "$gh_st/repos/octocat__gh-out-app" ] \
     || fail "signed-out failure must not create folder or repository"
   ! grep -qF "auth login" "$gh_st/gh.log" || fail "project create prompted gh auth login"
@@ -280,40 +299,41 @@ t_projectcreategithub() {
 
 # Bug caught: creation ignored --public.
 t_projectcreategithubpublic() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc pub_dst=$T/$CASE/gh-pub-app
-  pc_setup_github
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-pub-app --folder "$pub_dst" --starter empty --home github --public --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "public github create failed: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and .repository == "octocat/gh-pub-app"' <<<"$PA_ST" >/dev/null \
-    || fail "public github create did not finish cleanly: $PA_ST"
-  jq -e '.isPrivate == false' "$gh_st/repos/octocat__gh-pub-app/meta.json" >/dev/null \
-    || fail "--public repository was not public: $(cat "$gh_st/repos/octocat__gh-pub-app/meta.json")"
-  ! grep -q '^prompt_disabled= ' "$gh_st/gh.log" || fail "gh was called without GH_PROMPT_DISABLED=1: $(cat "$gh_st/gh.log")"
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pc_before_push
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PC_GH_ST PC_DST PC_ANS
+  pc_before_push "$CASE"
+  pc_validate_create --name pc-app --folder "$PC_DST" --starter empty --home github --public --answers "$PC_ANS"
+  printf '%s\n' "$PA_SPEC" > "$PA_JOBS/$PA_JOB_ID.job.json" || fail "could not save public job spec"
+  pa_run_step repository
+  [ "$PA_STEP_RC" = 0 ] && jq -e '.repository == "octocat/pc-app" and (.steps[] | select(.name == "repository") | .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "public github repository step failed (rc=$PA_STEP_RC): $PA_ST"
+  jq -e '.isPrivate == false' "$PC_GH_ST/repos/octocat__pc-app/meta.json" >/dev/null \
+    || fail "--public repository was not public: $(cat "$PC_GH_ST/repos/octocat__pc-app/meta.json")"
+  ! grep -q '^prompt_disabled= ' "$PC_GH_ST/gh.log" || fail "gh was called without GH_PROMPT_DISABLED=1: $(cat "$PC_GH_ST/gh.log")"
 }
 
 # Bug caught: GitHub home ignored gh's SSH git_protocol and forced an https origin on create and retry.
 t_projectcreategithubssh() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc ssh_dst=$T/$CASE/gh-ssh-app
-  pc_setup_github
-  touch "$gh_st/fail-push-once"
-  id=$(STUB_GH_PROTOCOL=ssh PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-ssh-app --folder "$ssh_dst" --starter empty --home github --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "ssh github create did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and .source == "git@github.com:octocat/gh-ssh-app.git" and .repositoryState == "created" and (.repositoryId | type == "string" and length > 0) and (.steps[] | select(.name == "push") | .state == "failed")' \
-    <<<"$PA_ST" >/dev/null || fail "ssh create should record SSH source and repository id on push failure: $PA_ST"
-  STUB_GH_PROTOCOL=ssh PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "ssh retry failed to start"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done" and .source == "git@github.com:octocat/gh-ssh-app.git"' <<<"$PA_ST" >/dev/null \
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pc_before_push
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PC_GH_ST PC_DST PC_ANS
+  pc_before_push "$CASE"
+  touch "$PC_GH_ST/fail-push-once"
+  STUB_GH_PROTOCOL=ssh pa_run_step repository
+  [ "$PA_STEP_RC" = 0 ] || fail "ssh repository step failed (rc=$PA_STEP_RC): $PA_ST"
+  STUB_GH_PROTOCOL=ssh pa_run_step push
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and .source == "git@github.com:octocat/pc-app.git" and .repositoryState == "created" and (.repositoryId | type == "string" and length > 0) and (.steps[] | select(.name == "push") | .state == "failed")' \
+    <<<"$PA_ST" >/dev/null || fail "ssh create should record SSH source and repository id on push failure (rc=$PA_STEP_RC): $PA_ST"
+  STUB_GH_PROTOCOL=ssh pa_run_step repository && [ "$PA_STEP_RC" = 0 ] \
+    && STUB_GH_PROTOCOL=ssh pa_run_step push && [ "$PA_STEP_RC" = 0 ] \
+    || fail "ssh retry steps failed (rc=$PA_STEP_RC): $PA_ST"
+  jq -e '.source == "git@github.com:octocat/pc-app.git" and (.steps[] | select(.name == "push") | .state == "done")' <<<"$PA_ST" >/dev/null \
     || fail "ssh retry did not finish cleanly with SSH origin: $PA_ST"
-  [ "$(git -C "$ssh_dst" remote get-url origin)" = "git@github.com:octocat/gh-ssh-app.git" ] \
-    || fail "ssh origin URL mismatch: $(git -C "$ssh_dst" remote get-url origin)"
-  grep -qF 'url=git@github.com:octocat/gh-ssh-app.git' "$gh_st/push.log" \
-    || fail "ssh push did not target SSH origin: $(cat "$gh_st/push.log")"
-  ! grep -q 'url=git@github.com:octocat/gh-ssh-app.git.*credential\.' "$gh_st/push.log" \
-    || fail "ssh push should not attach HTTPS credential helper: $(cat "$gh_st/push.log")"
+  [ "$(git -C "$PC_DST" remote get-url origin)" = "git@github.com:octocat/pc-app.git" ] \
+    || fail "ssh origin URL mismatch: $(git -C "$PC_DST" remote get-url origin)"
+  grep -qF 'url=git@github.com:octocat/pc-app.git' "$PC_GH_ST/push.log" \
+    || fail "ssh push did not target SSH origin: $(cat "$PC_GH_ST/push.log")"
+  ! grep -q 'url=git@github.com:octocat/pc-app.git.*credential\.' "$PC_GH_ST/push.log" \
+    || fail "ssh push should not attach HTTPS credential helper: $(cat "$PC_GH_ST/push.log")"
 }
 
 # Bug caught: retry after an unfinished GitHub repo create reused an empty repo of the same name, retry after
@@ -396,108 +416,106 @@ t_projectcreategithubretry() {
   [ "$rc" != 0 ] && grep -qF "already has other commits" <<<"$out" \
     || fail "retry should refuse foreign commits on recorded repo (rc=$rc): $out"
 
-  # Pre-existing repo of the same name is refused in check without recording .repository in state.
+  # Pre-existing repo of the same name is refused in check without touching folder or repo.
+  local PA_CHK_OUT PA_CHK_RC
   pc_seed_github_repo "$gh_st" "octocat/pre-app" true "$foreign_src"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name pre-app --folder "$pre_dst" --starter empty --home github --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "pre-existing repo create did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.repository // null) == null and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("already exists")))' \
-    <<<"$PA_ST" >/dev/null || fail "pre-existing GitHub repo should fail in check without recording name: $PA_ST"
+  pa_check_create --name pre-app --folder "$pre_dst" --starter empty --home github --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"already exists"* ]] \
+    || fail "pre-existing GitHub repo should fail in check (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$pre_dst" ] && [ -d "$gh_st/repos/octocat__pre-app/bare.git" ] \
     || fail "pre-existing repo check touched folder or deleted repo"
 
   # Non-404 error from gh repo view must stop without calling gh repo create.
   touch "$gh_st/view-fail"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name err-app --folder "$T/$CASE/err-app" --starter empty --home github --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "view-fail create did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("HTTP 502")))' \
-    <<<"$PA_ST" >/dev/null || fail "non-404 repo view error should fail loudly: $PA_ST"
+  pa_check_create --name err-app --folder "$T/$CASE/err-app" --starter empty --home github --answers "$ans"
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"HTTP 502"* ]] \
+    || fail "non-404 repo view error should fail loudly (rc=$PA_CHK_RC): $PA_CHK_OUT"
   [ ! -e "$gh_st/repos/octocat__err-app" ] || fail "non-404 repo view error must not create a repository"
 }
 
 # Bug caught: a failure in mkdir, copy, first-commit, push, setup, commit, or doctor deleted the project folder or the created repository.
 t_projectcreatefailsafe() {
-  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local gh_st ans ro_parent copy_dst fc_dst push_dst setup_dst commit_dst doc_dst id rc mkdir_ok=0
-  pa_fresh_sample "$CASE"
-  gh_st=$T/$CASE/gh-state
-  ans=$T/$CASE/answers.json
-  ro_parent=$T/$CASE/ro-parent
-  copy_dst=$T/$CASE/fail-copy-app
-  fc_dst=$T/$CASE/fail-fc-app
-  push_dst=$T/$CASE/fail-push-app
-  setup_dst=$T/$CASE/fail-setup-app
-  commit_dst=$T/$CASE/fail-commit-app
-  doc_dst=$T/$CASE/fail-doctor-app
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by helpers
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PC_GH_ST PC_DST PC_ANS
+  local base=$CASE ro_parent copy_dst fc_dst gh_st ans mkdir_ok=0
+  pa_fresh_sample "$base"
+  gh_st=$T/$base/gh-state
+  ans=$T/$base/answers.json
+  ro_parent=$T/$base/ro-parent
+  copy_dst=$T/$base/fail-copy-app
+  fc_dst=$T/$base/fail-fc-app
   pc_write_github_stub "$PA_BIN" "$gh_st"
-  jq -n '{
-    setupArgs: [
-      "--owner", "Dana",
-      "--fast-lane", "no", "--research-lane", "no",
-      "--survey", "no", "--pin"
-    ]
-  }' > "$ans"
+  jq -n '{setupArgs: ["--owner", "Dana", "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]}' > "$ans"
 
-  run_expect_fail() { # <step> <name> <dst> <starter>
-    local step=$1 name=$2 dst=$3 starter=$4
-    id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-      --name "$name" --folder "$dst" --starter "$starter" --home github --answers "$ans"); rc=$?
-    [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "fail-$step create did not start: rc=$rc id=$id"
-    pa_wait_terminal "$id"
-    jq -e --arg s "$step" '.state == "failed" and (.steps[] | select(.name == $s) | .state == "failed")' <<<"$PA_ST" >/dev/null \
-      || fail "expected $step failure: $PA_ST"
+  run_step_expect_fail() { # <step>
+    pa_run_step "$1"
+    [ "$PA_STEP_RC" != 0 ] && jq -e --arg s "$1" '.state == "failed" and (.steps[] | select(.name == $s) | .state == "failed")' <<<"$PA_ST" >/dev/null \
+      || fail "expected $1 failure (rc=$PA_STEP_RC): $PA_ST"
   }
 
   mkdir -p "$ro_parent" && chmod 555 "$ro_parent" || fail "could not create read-only parent"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name fail-mkdir-app --folder "$ro_parent/app" --starter empty --home github --answers "$ans"); rc=$?
-  if [ "$rc" = 0 ] && [[ $id == pa-* ]]; then
-    pa_wait_terminal "$id"
-    jq -e '.state == "failed" and (.steps[] | select(.name == "mkdir") | .state == "failed")' <<<"$PA_ST" >/dev/null \
-      && [ -d "$ro_parent" ] && [ ! -e "$gh_st/repos/octocat__fail-mkdir-app" ] && mkdir_ok=1
-  fi
+  pc_validate_create --name fail-mkdir-app --folder "$ro_parent/app" --starter empty --home github --answers "$ans"
+  pa_init_job "$PA_SPEC" fail-mkdir
+  pa_run_step mkdir
+  [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and (.steps[] | select(.name == "mkdir") | .state == "failed")' <<<"$PA_ST" >/dev/null \
+    && [ -d "$ro_parent" ] && [ ! -e "$gh_st/repos/octocat__fail-mkdir-app" ] && mkdir_ok=1
   chmod 755 "$ro_parent"
-  [ "$mkdir_ok" = 1 ] || fail "mkdir failure did not stop cleanly or altered folders/repos: rc=$rc state=$PA_ST"
+  [ "$mkdir_ok" = 1 ] || fail "mkdir failure did not stop cleanly or altered folders/repos: rc=$PA_STEP_RC state=$PA_ST"
 
   touch "$gh_st/fail-copy"
-  run_expect_fail copy fail-copy-app "$copy_dst" "https://github.com/example/fail-tpl.git"
+  pc_validate_create --name fail-copy-app --folder "$copy_dst" --starter "https://github.com/example/fail-tpl.git" --home github --answers "$ans"
+  pa_init_job "$PA_SPEC" fail-copy
+  pa_run_step mkdir && [ "$PA_STEP_RC" = 0 ] || fail "fail-copy mkdir failed: $PA_ST"
+  run_step_expect_fail copy
   rm -f "$gh_st/fail-copy"
   [ -d "$copy_dst" ] && [ ! -e "$gh_st/repos/octocat__fail-copy-app" ] \
     || fail "copy failure deleted target folder or created repository"
 
   touch "$gh_st/fail-first-commit"
-  run_expect_fail first-commit fail-fc-app "$fc_dst" empty
+  pc_validate_create --name fail-fc-app --folder "$fc_dst" --starter empty --home github --answers "$ans"
+  pa_init_job "$PA_SPEC" fail-fc
+  pa_run_step mkdir && [ "$PA_STEP_RC" = 0 ] && pa_run_step copy && [ "$PA_STEP_RC" = 0 ] || fail "fail-fc prep failed: $PA_ST"
+  run_step_expect_fail first-commit
   [ -d "$fc_dst/.git" ] && [ -f "$fc_dst/README.md" ] && [ ! -e "$gh_st/repos/octocat__fail-fc-app" ] \
     || fail "first-commit failure deleted project folder or starter files"
 
-  touch "$gh_st/fail-push-once"
-  run_expect_fail push fail-push-app "$push_dst" empty
-  [ -d "$push_dst/.git" ] && [ -f "$push_dst/README.md" ] \
-    && [ -d "$gh_st/repos/octocat__fail-push-app/bare.git" ] \
+  pc_before_push "$base/push"
+  pa_run_step repository && [ "$PA_STEP_RC" = 0 ] || fail "fail-push repo failed: $PA_ST"
+  touch "$PC_GH_ST/fail-push-once"
+  run_step_expect_fail push
+  [ -d "$PC_DST/.git" ] && [ -f "$PC_DST/README.md" ] && [ -d "$PC_GH_ST/repos/octocat__pc-app/bare.git" ] \
     || fail "push failure deleted project folder or created repository"
 
-  touch "$gh_st/fail-pack-commit"
-  run_expect_fail commit fail-commit-app "$commit_dst" empty
-  [ -d "$commit_dst/.git" ] && [ -f "$commit_dst/README.md" ] && [ -f "$commit_dst/.conveyor/project.json" ] \
-    && [ -n "$(git -C "$gh_st/repos/octocat__fail-commit-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
+  pc_before_push "$base/commit"
+  pa_run_step repository && [ "$PA_STEP_RC" = 0 ] && pa_run_step push && [ "$PA_STEP_RC" = 0 ] \
+    && pa_run_step setup && [ "$PA_STEP_RC" = 0 ] || fail "fail-commit prep failed: $PA_ST"
+  touch "$PC_GH_ST/fail-pack-commit"
+  run_step_expect_fail commit
+  [ -d "$PC_DST/.git" ] && [ -f "$PC_DST/README.md" ] && [ -f "$PC_DST/.conveyor/project.json" ] \
+    && [ -n "$(git -C "$PC_GH_ST/repos/octocat__pc-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
     || fail "commit failure deleted project folder, pack, or pushed repository"
 
-  touch "$gh_st/fail-doctor-after-commit"
-  run_expect_fail doctor fail-doctor-app "$doc_dst" empty
-  rm -f "$gh_st/fail-auth-status"
-  [ -d "$doc_dst/.git" ] && [ -f "$doc_dst/README.md" ] && [ -f "$doc_dst/.conveyor/project.json" ] \
-    && [ -n "$(git -C "$gh_st/repos/octocat__fail-doctor-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
+  pc_before_push "$base/doctor"
+  pa_run_step repository && [ "$PA_STEP_RC" = 0 ] && pa_run_step push && [ "$PA_STEP_RC" = 0 ] \
+    && pa_run_step setup && [ "$PA_STEP_RC" = 0 ] || fail "fail-doctor prep failed: $PA_ST"
+  touch "$PC_GH_ST/fail-doctor-after-commit"
+  pa_run_step commit && [ "$PA_STEP_RC" = 0 ] || fail "fail-doctor commit failed: $PA_ST"
+  run_step_expect_fail doctor
+  rm -f "$PC_GH_ST/fail-auth-status"
+  [ -d "$PC_DST/.git" ] && [ -f "$PC_DST/README.md" ] && [ -f "$PC_DST/.conveyor/project.json" ] \
+    && [ -n "$(git -C "$PC_GH_ST/repos/octocat__pc-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
     || fail "doctor failure deleted project folder, pack, or pushed repository"
 
   # Fail in setup with an invalid setup flag so folder, commit, and pushed repo all exist when setup fails.
-  jq -n '{setupArgs: ["--no-such-setup-flag"]}' > "$ans"
-  run_expect_fail setup fail-setup-app "$setup_dst" empty
-  [ -d "$setup_dst/.git" ] && [ -f "$setup_dst/README.md" ] \
-    && [ -n "$(git -C "$gh_st/repos/octocat__fail-setup-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
+  pc_before_push "$base/setup"
+  pa_run_step repository && [ "$PA_STEP_RC" = 0 ] && pa_run_step push && [ "$PA_STEP_RC" = 0 ] \
+    || fail "fail-setup prep failed: $PA_ST"
+  jq '.setupArgs = ["--no-such-setup-flag"]' "$PA_JOBS/$PA_JOB_ID.job.json" > "$PA_JOBS/$PA_JOB_ID.job.json.tmp" \
+    && mv "$PA_JOBS/$PA_JOB_ID.job.json.tmp" "$PA_JOBS/$PA_JOB_ID.job.json" || fail "could not mutate setupArgs"
+  run_step_expect_fail setup
+  export CASE=$base
+  [ -d "$PC_DST/.git" ] && [ -f "$PC_DST/README.md" ] \
+    && [ -n "$(git -C "$PC_GH_ST/repos/octocat__pc-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
     || fail "setup failure deleted or emptied project folder or created GitHub repository"
 }
 

@@ -290,3 +290,65 @@ pc_step_push_direct() { # <pa_bin> <pa_jobs> <job_id>
     _pa_step_push "$3"
   ' _ "$SRC" "$2" "$(cat "$2/$3.job.json")" 2>&1
 }
+
+# Validate a `project create` call and set PA_SPEC to its spec JSON.
+pc_validate_create() { # <project create args...> -> sets PA_SPEC
+  pa_load_check_libs
+  PA_SPEC=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-create "$@" 2>&1) \
+    || fail "could not validate project create ($*): $PA_SPEC"
+}
+
+# Build the saved pre-push GitHub `project create` stage once per runner into <folder>.
+pc_before_push_make() ( # <folder>
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC gh_st ans dst
+  pa_fresh_sample "${1#"$T/"}"
+  trap - EXIT # keep the pinned version folder read-only for template copies
+  gh_st=$T/$CASE/gh-state
+  ans=$T/$CASE/answers.json
+  dst=$T/$CASE/pc-app
+  pc_write_github_stub "$PA_BIN" "$gh_st"
+  jq -n '{
+    setupArgs: [
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no", "--pin"
+    ]
+  }' > "$ans" || fail "could not write pre-push template answers"
+  pc_validate_create --name pc-app --folder "$dst" --starter empty --home github --answers "$ans"
+  pa_init_job "$PA_SPEC" pc-before-push
+  for step in check mkdir copy first-commit; do
+    pa_run_step "$step"
+    [ "$PA_STEP_RC" = 0 ] || fail "pre-push template $step step failed (rc=$PA_STEP_RC): $PA_ST"
+  done
+  rm -f "$gh_st/gh.log" "$CONVEYOR_TERM_SOCKET"
+)
+
+# Shared immutable pre-push create template, made once per run; sets PC_BEFORE_PUSH_TPL.
+pc_before_push_tpl() {
+  template pc_before_push pc_before_push_make || fail "the pre-push project create stage was not made"
+  PC_BEFORE_PUSH_TPL=$T/$(readlink "$FIXTURE.pc_before_push")
+}
+
+# Copy the saved pre-push GitHub create stage into $T/<name> with its own paths.
+# Sets PA_URL, PA_HOST, PA_MACH, PA_JOBS, PA_BIN, PA_JOB_ID, PA_ST, PC_GH_ST, PC_DST, PC_ANS, S, G, D, X, and XDG/CLAUDE env vars.
+pc_before_push() { # <name>
+  export CASE=$1
+  doctortpl
+  pc_before_push_tpl
+  sampleenv
+  export XDG_DATA_HOME=$T/$CASE/data
+  doctor_copy_tpl "$PC_BEFORE_PUSH_TPL" "$T/$CASE"
+  termsock || fail "the conveyor-term socket fixture was not made"
+  doctorpath "$DOCTORTPL/code"
+  PA_URL=https://github.com/example/sample.git
+  # shellcheck disable=SC2034 # read by callers sourcing helpers/projectadd.sh
+  PA_HOST=${XDG_CONFIG_HOME}/conveyor/host.json
+  PA_MACH=${XDG_CONFIG_HOME}/conveyor/machine
+  PA_JOBS=$PA_MACH/project-jobs
+  PA_BIN=$T/$CASE/pabin
+  PA_JOB_ID=pc-before-push
+  PC_GH_ST=$T/$CASE/gh-state
+  PC_DST=$T/$CASE/pc-app
+  PC_ANS=$T/$CASE/answers.json
+  PA_ST=$(<"$PA_JOBS/$PA_JOB_ID.state.json") || fail "could not read saved create job state"
+}
