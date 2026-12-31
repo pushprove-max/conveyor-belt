@@ -919,7 +919,7 @@
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
     const read = list.length ? readSource(api, st, list.length) : null;
-    if (api.dr.sections[p.id] !== 'file' || (p.batch == null && !p.filing)) {
+    if (api.dr.sections[p.id] !== 'file') {
       section.append(documentEl(h, ctx, api, list, draft, st, read));
       return section;
     }

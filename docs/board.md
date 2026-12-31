@@ -2117,7 +2117,22 @@ The four tabs at the top of **Plan** show the steps. Each tab has a count.
 - **4. Preflight & File** counts the issues in the draft.
 
 Open a step with its tab or add `#plan/brief`, `#plan/decisions`, `#plan/draft` or `#plan/file` to the Board address.
-You need a selected plan for the last three tabs. The fourth tab stays off until you have a draft or filing record.
+You need a selected plan for the last three tabs. The fourth tab stays off until you have a draft or filing record, unless a plan link opens it.
+
+To link to one saved plan, use `/?repo=<repo>&plan=<id>#plan/<step>`, for example `/?repo=web-app&plan=0123456789ab#plan/decisions`.
+`<repo>` is the project name, and `<id>` is the 12-character plan ID shown in the open plan's header. `<step>` is `brief`, `decisions`, `draft` or `file`.
+The Board selects the project and opens the plan at that step after the plan list loads. `brief` selects the plan on **1. Brief & Plans**.
+If the plan has no draft or filing record, a `file` link opens **4. Preflight & File** with its actions off. Draft the plan in **3. Draft & Review** first.
+If you pick another project before the list loads, the Board drops the link.
+If the list cannot load, click **Retry list** and the link opens when the list loads.
+After the link opens, the Board removes the plan ID from the address. To use the link again, open the original link.
+
+If the link cannot open the plan, **1. Brief & Plans** shows an amber **Not opened** notice with the reason:
+
+- `Plan <id> is in Trash — restore it to open.` Click **Trash** in the saved plans, restore the plan, then open it.
+- `Plan <id> was not found in <repo>.` Check the project and the plan ID in the link.
+- `The plan ID in this link is not valid.` Use the 12-character ID, with only digits and the lowercase letters `a` to `f`.
+- `The project <repo> in this link is not on this Board.` Check the project name, or open the link on the Board that has the project.
 
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft

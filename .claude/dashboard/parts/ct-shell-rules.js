@@ -76,7 +76,7 @@
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
   // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays, but Rules' ?rule= and ?group= on
-  // another tab, ?job= outside Rules' add-project view, Self-heals' legacy ?list=docs once mapped to ?view=, and
+  // another tab, ?plan= outside Plan, ?job= outside Rules' add-project view, Self-heals' legacy ?list=docs once mapped to ?view=, and
   // ?audit= outside Self-heals' audits view (legacy ?view=<scannerKey> maps to ?view=audits&audit=<scannerKey>). The hash
   // goes, but #release-notes on Release. A destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
@@ -94,6 +94,7 @@
       if (auditKeys().includes(prevView) && !u.searchParams.get('audit')) u.searchParams.set('audit', prevView);
     } else u.searchParams.delete('audit');
     if (d[2] !== 'terminal') ['session', 'open'].forEach((k) => u.searchParams.delete(k));
+    if (d[2] !== 'plan') u.searchParams.delete('plan');  // a plan link (parts/plan-page.js followLink())
     u.searchParams.delete('dockFilter');
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();

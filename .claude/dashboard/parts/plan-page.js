@@ -811,8 +811,27 @@
       window.PLAN_LIVE.readTalk(liveApi(), view.repo, plan);
     }
   }
+  // A plan link (?repo=&plan=) is answered once, when the list of its project is read; the address then keeps the step
+  // alone. True when the link opened a plan's workspace, which screen() drew.
+  function followLink() {
+    const { ctx, repo, hostRepos } = view, plan = ctx.param('plan');
+    if (plan === null) return false;
+    const to = window.PLAN_STATE.linked({ plan, repo: ctx.param('repo'), step: ctx.param('view') }, repo, hostRepos, readOf(repo));
+    if (!to) return false;
+    // With view, the shell goes to Brief too: it would open the selected plan at the step the link asked for.
+    ctx.params({ plan: null, ...(to.text ? { view: 'brief' } : {}) });
+    if (to.id && to.stage !== 'list') {
+      screen('work', to.id, to.stage);
+      return true;
+    }
+    const dr = draftOf(repo);
+    Object.assign(dr, { screen: 'list', open: null, armed: null, budgetDialog: null, reviewOpen: false,
+      last: to.id || dr.last, note: to.text ? { word: 'Not opened', tone: 'warn', text: to.text } : null });
+    return false;
+  }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
+    if (followLink()) return;
     const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo), patch = window.PLAN_PATCH;
     dropStaleArm(dr, r);
     if (dr.open && !dr.wait && (!plan || plan.deletedAt)) {
@@ -918,7 +937,7 @@
       followLive(repo);
       if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
     }
-    if (draftOf(repo).screen !== 'work' || !shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();
+    if (ctx.param('plan') !== null || draftOf(repo).screen !== 'work' || !shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();
   }
   window.PLAN_PAGE = { renderKey };
   window.DASH_APP.watchParts?.(() => {

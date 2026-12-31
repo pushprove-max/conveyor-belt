@@ -732,6 +732,7 @@
   }
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).
   function setProject(repo) {
+    if (repo !== param('repo')) params({ plan: null });  // a plan link not answered yet names a plan of the project left
     params(repo ? { project: repo, repo } : { project: null, repo: null });  // every project: no ?repo= kept to name one
     window.DASH_APP.showChanged?.(repo);  // Needs you ends a walk-through of another project (panels/needs.js)
     refollow();  // resubscribe the live feed to the project now in view (healthy or reconnecting)

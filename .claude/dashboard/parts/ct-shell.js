@@ -470,7 +470,7 @@
     return { repos, now: CT.steered(app.param('repo'), repos, held && held.repo) };
   }
   function steer(repo) {
-    app.params({ repo });
+    app.params({ repo, plan: null });  // a plan link not answered yet names a plan of the project left
     app.refollow();
     app.askParts();
     app.redrawAll();
@@ -929,6 +929,9 @@
     });
   }
   function expandAddress() {
+    // A plan link's project comes before a Show filter that names another one.
+    const repo = app.param('plan') && app.param('repo');
+    if (repo && app.param('project') !== repo) app.params({ project: null });
     const to = CT.destAddress(window.location.href);
     if (to) window.history.replaceState(window.history.state, '', to);
   }
