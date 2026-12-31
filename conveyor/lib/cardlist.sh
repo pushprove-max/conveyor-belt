@@ -33,6 +33,8 @@ listcmd() { # <worktree> [report args] [batch: defer linked files]
   # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
   # none it runs nothing: the map's files, the links, main's links and the command's files are the Test step's. With test.cardSpine, the Test step's list is the own files and the Spine alone (spinelist(); not for release-prep's draft, NOSPINE).
   mapfile -t fs < <(owntests "$1")
+  packget test.fileCommand fc || return 1
+  onetarget "$1"
   # With no own files, distinguish a deferred selection from a genuinely untested change (zeroowed).
   local linkedonly='' OWNONLY=${OWNONLY:-}
   if [ "${3:-}" = batch ] && [ ${#fs[@]} = 0 ]; then linkedonly=1; OWNONLY=''; fi
@@ -89,6 +91,8 @@ listcmd() { # <worktree> [report args] [batch: defer linked files]
     TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/${#ALSOFILES[@]}}; c=${c/'<s>'/$([ ${#ALSOFILES[@]} = 1 ] || echo s)}$ALSOCAP
     case $CAPNOTE in '') CAPNOTE="the card ran $c" ;; *.) CAPNOTE+=" It also ran $c." ;; *) CAPNOTE+=", and $c" ;; esac
   fi
+  # Again, for the files and cases the links and the command added; after leftout(), as a file taken off here is not left out.
+  onetarget "$1"
   # Keep the cap note even if links or the command brought every file back.
   # A test runner the change touches (TESTRUNNERS), or a file testsel() took off as no test (SELOFF), is on no list: notTests says why.
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
@@ -175,11 +179,13 @@ listown() { # <worktree>
 # The test files the staged change against <base> (default HEAD, in index <index> when given) adds or changes
 # (listcmd()'s own files), one a line: the pack's test patterns (testpaths()), no shared helper or data file
 # (testonly()) and no helper module of a test folder (nothelpers()). cardland.sh pretest() and followups.sh mainholds()
-# ask it too: a change with none runs no test before its review.
+# ask it too: a change with none runs no test before its review. In a project's first tests, the product files with
+# changed tests inside them too (INLINETESTS: zerotests.sh firsttests()).
 owntests() { # <worktree> [<base>] [<index>]
   local a=(-C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "${2:-HEAD}" --)
   if [ -n "${3:-}" ]; then GIT_INDEX_FILE=$3 git "${a[@]}"
   else git "${a[@]}"; fi 2>/dev/null | testonly | nothelpers "$1"
+  [ -z "${INLINETESTS:-}" ] || printf '%s\n' "$INLINETESTS"
 }
 # Of the test files on stdin (testpaths()), one a line, those that are no helper module of a test folder: a file in a
 # test folder (test, tests, __tests__) whose name no name glob of the pack's tests.patterns matches, nor is named as a

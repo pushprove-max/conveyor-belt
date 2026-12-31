@@ -1775,7 +1775,10 @@ Conveyor reads this from the file's case records, where a skipped case is a reco
 For a runner that writes no case records, it reads the counts that node:test prints for the file (`# pass <n>` and
 `# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`), less node's own line for a file that registers no case (`ok <n> -
 <file>` or `✔ <file>`), or that Python's unittest prints (`Ran <n> tests`, less the `skipped=<k>` of its `OK` or
-`FAILED` line). This run has a result, so it does not run again as a run with no
+`FAILED` line). For the first card with code in a project, it also reads the passed and failed counts that cargo prints
+(`test result: ok. <n> passed; <n> failed`) and those in the last line of pytest. There, `[no tests to run]` or
+`[no test files]` in the output of go also means that no case ran. Go does not report a skipped test, so Conveyor cannot
+see that every test of a Go file was skipped. This run has a result, so it does not run again as a run with no
 result, even when main moved during the run. Nothing of it goes to main. The step's
 `test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
 test-fix round.

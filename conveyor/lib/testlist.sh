@@ -200,6 +200,29 @@ ownrunner() { # <worktree> <file>...
   done
   printf 'bash %q\n' "$HERE/lib/filerun.sh"
 }
+# Takes off the list (listcmd()'s fs) each Rust src/ file whose library or programs the run of another file on it runs:
+# one run of a crate's unit tests is enough. The file that stays runs whole, as the cases named of it (TEST_CASES) are
+# not those of the file that goes. With test.fileCommand (listcmd()'s fc) each file stays.
+onetarget() { # <worktree>
+  local f g w x k=()
+  local -A run=()
+  [ -z "$fc" ] || return 0
+  for f in "${fs[@]}"; do
+    [[ /$f == */src/*.rs ]] && x=$(cd "$1" && CONVEYOR_TEST_RERUN='' bash "$HERE/lib/filerun.sh" --which "$f" 2>/dev/null) || continue
+    run[$f]=${x//$'\t--bin\t'/$'\t--bin='}
+  done
+  [ ${#run[@]} -gt 1 ] || return 0
+  for f in "${fs[@]}"; do
+    for g in "${!run[@]}"; do
+      [ -n "${run[$f]:-}" ] && [ -n "${run[$g]:-}" ] && [ "$f" != "$g" ] && [ "${run[$f]%%$'\t'*}" = "${run[$g]%%$'\t'*}" ] || continue
+      while IFS= read -r w; do [[ ${run[$g]}$'\t' == *$'\t'"$w"$'\t'* ]] || continue 2; done < <(tr '\t' '\n' <<<"${run[$f]#*$'\t'}")
+      TEST_CASES=$(awk -F'\t' -v f="$f" -v g="$g" '$1 != f && $1 != g' <<<"$TEST_CASES"); TEST_CASES=${TEST_CASES:+$TEST_CASES$'\n'}
+      unset 'run[$f]'; continue 2
+    done
+    k+=("$f")
+  done
+  fs=("${k[@]}")
+}
 # The command tests() gives each test file when the pack sets no test.fileCommand: ownrunner()'s, except on a run that
 # checks whether main fails a file (TEST_PACKONLY set: mainred.sh verdicts(), redrun(); #1275). Such a run marks main
 # red, so it runs the file the way the pack's test command does: test.command given the file as test.list says

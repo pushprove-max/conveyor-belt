@@ -1896,8 +1896,11 @@ An empty project starts with `test.command` set to `""`. A card that changes onl
 `.conveyor/` or files such as `.gitignore` and a license can land without tests. Its Test step says that no test
 ran because the project has no tests yet.
 
-The first card that adds product code also adds a test. It sets `test.command`, `test.fileCommand` and
-`productPaths` in `.conveyor/project.json`. It sets `tests.patterns` if the default patterns miss the test.
+The first card that adds product code also adds a test. It sets `test.command` and `productPaths` in
+`.conveyor/project.json`. It sets `test.fileCommand` only when Conveyor has no runner for the test file
+([Which tests a card runs](configuration.md#which-tests-a-card-runs)). If it is missing then, the reason names the file.
+It sets `tests.patterns` if the default patterns miss the test. A Rust unit test inside a file under `src/` counts as a
+test of this card and needs no pattern. If the unit tests of its crate run no case, the step fails.
 The Test step reads these settings from the card's worktree, even for a card that adds only tests and settings.
 It uses them for the card's tests and any hidden tests. The usual rules for skipping tests apply. If the command
 is missing or the test cannot run or fails, Conveyor sends the reason to the builder. After the card lands,

@@ -15,6 +15,9 @@
 #   .py               under pyproject.toml, setup.py, setup.cfg, pytest.ini or tox.ini: `pytest --tb=native <path>`
 #   *_test.go         under go.mod: `go test -count=1 ./<the file's folder>`, its package only
 #   tests/<name>.rs   of a crate (Cargo.toml): `cargo test --test <name>`, that test target only
+#   src/**.rs         of a crate, with a test inside: the unit tests of the target it is part of, `cargo test --lib` or
+#                     `cargo test --bin <name>` (cargo metadata gives the targets); of each, when mod lines of more
+#                     than one reach it
 #   *_spec.rb         under a Gemfile or .rspec: `bundle exec rspec <path>` (with a Gemfile), else `rspec <path>`
 #   src/<set>/java, kotlin or groovy/<package path>/<class>.java .kt .groovy  under build.gradle or build.gradle.kts:
 #                     `gradle test --tests <package>.<class>`, else under pom.xml: `mvn test -Dtest=<package>.<class>`,
@@ -43,15 +46,15 @@
 # `(^| )(<cases>)$`, as for the JavaScript runners, its groups' names before a case's. A
 # path that is no file, and a file with no runner here, run nothing and fail (exit 2), the reason on stderr.
 # `filerun.sh --which <file>` runs nothing: it prints the command, as `<folder><TAB><word>...`, or the reason there is
-# none (exit 1).
+# none (exit 1; 3 for a Rust src/ file with no test inside, which is no test file: zerotests.sh inlinetests()).
 set -u
 which=
 [ "${1:-}" != --which ] || { which=1; shift; }
 [ $# != 0 ] || { echo "filerun: no test file given" >&2; exit 2; }
 f=${!#}; f=${f#./}; extra=("${@:1:$#-1}")
-# No runner for <file>: <why>.
-none() {
-  if [ -n "$which" ]; then printf '%s\n' "$1"; exit 1; fi
+# No runner for <file>: <why>. The exit of --which is <exit>, else 1.
+none() { # <why> [<exit>]
+  if [ -n "$which" ]; then printf '%s\n' "$1"; exit "${2:-1}"; fi
   echo "filerun: $f: $1" >&2; exit 2
 }
 [ -n "$f" ] && [ -f "$f" ] || none "no such test file"
@@ -92,6 +95,61 @@ if [ -s "${CONVEYOR_TEST_RERUN:-}" ] && ! awk -F'\t' -v f="$f" '$1 == "fail" && 
     printf -v 'cs[i]' '%b' "${cs[i]}"
   done
 fi
+# Whether the Rust file has a test case inside: 0 yes, 1 no, 2 the kinds cannot be read. The kinds are those of the
+# pack's tests.inline that can match a Rust file, as bugproof.sh inlinekinds() joins them to the default ones. The
+# default rust kind also starts at #[cfg(test)], which can hold helpers alone, so a line of a case (RUSTCASE) is asked for.
+RUSTCASE='^([^/]|/[^/])*(#\[([[:alnum:]_]+::)*([[:alnum:]_]*test|quickcheck)|(proptest|quickcheck)!)'
+rusttest() {
+  local pack=.conveyor/project.json k=() i
+  [ -e "$pack" ] || pack=/dev/null
+  mapfile -d '' -t k < <(jq -jn --arg c "$RUSTCASE" --slurpfile s "${BASH_SOURCE[0]%/*}/../schema/pack.schema.json" --slurpfile p "$pack" '
+    $s[0].properties.tests.properties.inline.default as $d | ($d + ($p[0].tests.inline // {}))[]
+    | select(any(.files[]; endswith(".rs") or (test("\\.[[:alnum:]]+$") | not)))
+    | (if . == $d.rust then $c, "" else .start, (.has // "") end) | . + "\u0000"'; printf '%s\0' "$?")
+  [ "${k[-1]:-1}" = 0 ] || return 2
+  for ((i = 0; i + 1 < ${#k[@]}; i += 2)); do
+    if grep -qE -e "${k[i]}" "$f" && { [ -z "${k[i + 1]}" ] || grep -qE -e "${k[i + 1]}" "$f"; }; then return 0; fi
+  done
+  return 1
+}
+# Whether the mod lines from the target's root file ROOT reach the file WANT (exit 0): `mod a;` is a.rs or a/mod.rs in
+# the folder of the module, or the file its #[path = "..."] names. A module written inside its file (`mod a {`) adds a
+# folder, kept only when WANT is below it. It reads no cfg, so it can also reach a file that cargo leaves out.
+# shellcheck disable=SC2016 # awk's own $0 and fields
+MODREACH='function norm(x,   a, n, i, m, o) {
+  n = split(x, a, "/"); m = 0
+  for (i = 1; i <= n; i++) if (a[i] == "..") { if (m) m-- } else if (a[i] != "" && a[i] != ".") o[++m] = a[i]
+  x = ""; for (i = 1; i <= m; i++) x = x "/" o[i]
+  return x
+}
+function add(x, own) { x = norm(x); if (!(x in seen)) { seen[x] = 1; q[++nq] = x; o[nq] = own } }
+function folder(x,   i) { for (i = 1; i <= nd; i++) if (dir[i] == x) return; dir[++nd] = x }
+BEGIN {
+  want = norm(ENVIRON["WANT"]); add(ENVIRON["ROOT"], 1)
+  for (at = 1; at <= nq; at++) {
+    g = q[at]; if (g == want) exit 0
+    d = g; sub(/\/[^\/]*$/, "", d); stem = g; sub(/\.rs$/, "", stem)
+    # o: a root, a mod.rs or a file a path names has its modules beside it.
+    nd = 0; np = 0; folder(o[at] || g ~ /\/mod\.rs$/ ? d : stem)
+    while ((getline l < g) > 0) {
+      sub(/\/\/.*/, "", l)
+      while (match(l, /path[ \t]*=[ \t]*"[^"]*"|(^|[^A-Za-z0-9_])mod[ \t]+(r#)?[A-Za-z0-9_]+[ \t]*[;{]/)) {
+        w = substr(l, RSTART, RLENGTH); l = substr(l, RSTART + RLENGTH)
+        if (w ~ /^path/) { sub(/^[^"]*"/, "", w); sub(/"$/, "", w); p[++np] = w; continue }
+        end = substr(w, length(w)); sub(/^.*mod[ \t]+(r#)?/, "", w); sub(/[ \t]*[;{]$/, "", w); n = nd
+        for (i = 1; i <= n; i++) {
+          if (end == "{") { if (index(want, dir[i] "/" w "/") == 1) folder(dir[i] "/" w); continue }
+          add(dir[i] "/" w ".rs", 0); add(dir[i] "/" w "/mod.rs", 1)
+          for (j = 1; j <= np; j++) add(p[j] ~ /^\// ? p[j] : dir[i] "/" p[j], 1)
+        }
+        if (end == ";") for (j = 1; j <= np; j++) add(p[j] ~ /^\// ? p[j] : d "/" p[j], 1)
+        np = 0
+      }
+    }
+    close(g)
+  }
+  exit 1
+}'
 b=() t=()
 case $f in
   *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx)
@@ -143,8 +201,24 @@ case $f in
   *.rs)
     d=$(near Cargo.toml) || none "no Cargo.toml holds it"
     r=${f#"$d"/}
-    [[ $r =~ ^tests/([^/]+)\.rs$ ]] || none "cargo test runs test targets, and it is no tests/<name>.rs file of its crate"
-    b=(cargo test); t=(--test "${BASH_REMATCH[1]}"); [ ${#cs[@]} = 0 ] || t+=(-- --exact "${cs[@]}") ;;
+    if [[ $r =~ ^tests/([^/]+)\.rs$ ]]; then t=(--test "${BASH_REMATCH[1]}")
+    elif [[ $r != src/* ]]; then none "cargo test runs test targets, and it is no tests/<name>.rs file and no src/ file of its crate"
+    else
+      rusttest; case $? in 0) ;; 1) none "it is a src/ file with no test inside" 3 ;; *) none "tests.inline of the project pack could not be read" ;; esac
+      p=$(cd "$d" && pwd -P) && x=$(cd "$d" && cargo metadata --no-deps --format-version 1) || none "cargo metadata could not read its crate"
+      # The crate's library and programs, as <lib or bin><TAB><name><TAB><root>.
+      x=$(jq -r --arg p "$p" '.packages[] | select(.manifest_path == $p + "/Cargo.toml") | .targets[]
+        | (if any(.kind[]; . == "bin") then "bin"
+           elif any(.kind[]; IN("lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro")) then "lib" else empty end) as $k
+        | [$k, .name, .src_path] | @tsv' <<<"$x") || none "the output of cargo metadata could not be read"
+      # Each target whose mod lines reach the file runs: a mod line can be off in one of them (a cfg), and only cargo knows.
+      while IFS=$'\t' read -r k n s; do
+        [ -n "$k" ] && WANT=$p/$r ROOT=$s awk "$MODREACH" || continue
+        if [ "$k" = lib ]; then t+=(--lib); else t+=(--bin "$n"); fi
+      done <<<"$x"
+      [ ${#t[@]} != 0 ] || none "no library or program of its crate has a mod line for it, so cargo would not run its tests"
+    fi
+    b=(cargo test); [ ${#cs[@]} = 0 ] || t+=(-- --exact "${cs[@]}") ;;
   *_spec.rb)
     d=$(near Gemfile .rspec) || none "no Gemfile or .rspec holds it"
     r=${f#"$d"/}; b=(rspec); [ ! -e "$d/Gemfile" ] || b=(bundle exec rspec)

@@ -449,6 +449,14 @@ each such product file alone on main's code, with these tests and without the re
 test file: with `test.fileCommand`, else with the runner of its language, else the check stops with exit 2 and names
 `test.fileCommand`. At least one test must fail there.
 
+The first card with code in a project also runs the tests inside the product files that it changes, when Conveyor has a
+runner for them. It has one for Rust files under `src/` that contain a test case. A file with only helpers under
+`#[cfg(test)]` does not count. It runs Python doctests when the project's pytest settings contain `--doctest-modules`.
+It does not run tests of the `elixir` kind. If you set `test.fileCommand`, that command runs the Rust and Python files
+and the kinds that you add. When it uses pytest, doctests also need `--doctest-modules` in the command or in the pytest
+settings. Later cards do not look for tests inside product files. [Which tests a card runs](#which-tests-a-card-runs)
+says how they get their test files.
+
 Conveyor knows these kinds of test:
 
 | Kind | Files | A test block |
@@ -581,7 +589,10 @@ and retry the card. Only a runner without a shares folder waits up to `testTmpWa
 
 If the pack has no `test.fileCommand`, Conveyor runs each test file with the runner of its language, from the folder
 of the package that holds the file: `node --test`, vitest, jest or `bun test` under a `package.json`, `pytest`, `go
-test` for the package of a `_test.go` file, `cargo test` for a `tests/<name>.rs` file, and `rspec`. It also runs
+test` for the package of a `_test.go` file, `cargo test` for a `tests/<name>.rs` file, and `rspec`. For a Rust file
+under `src/` with a test inside, it runs the unit tests of the library (`cargo test --lib`) or of the program
+(`cargo test --bin <name>`) that the file is part of. If the file is part of more than one, it runs the tests of each.
+When a card's test files include several files of one library or program, these tests run once. It also runs
 the class of a `src/<set>/java/` (or `kotlin/`, `groovy/`) file with Gradle or Maven, through `gradlew` or `mvnw` when
 the project has one. It runs the class named as a `.cs` file with `dotnet test`, and the class named as a
 `Tests/<target>/` file with `swift test`. It runs a `*Test.php` file with PHPUnit, a `*_test.exs` file with `mix test`,
