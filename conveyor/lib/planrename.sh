@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 plannewid() { od -An -N6 -tx1 /dev/urandom | tr -d ' \n'; }
-# Read stdin before taking either lock. Check controls before trimming, including a final newline.
+# The plan name on stdin, trimmed. Check controls before trimming, including a final newline.
+plannameread() {
+  jq -Rers 'select(test("[\\p{Cc}\\p{Zl}\\p{Zp}]") | not)
+    | gsub("^\\p{Zs}+|\\p{Zs}+$"; "") | select(length >= 1 and length <= 80)' \
+    || { plandie "Use one line of 1 to 80 characters."; return; }
+}
+# Read stdin before taking either lock.
 planname() {
   local act=$1 name
   shift
   [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ && $4 = - ]] \
     || { plandie "plan $act takes <id> --rev <planRev> -"; return; }
   [[ $# = 4 || $5 = --description ]] || { plandie "Use plan rename <id> --rev <planRev> - --description <text>."; return; }
-  name=$(jq -Rers 'select(test("[\\p{Cc}\\p{Zl}\\p{Zp}]") | not)
-    | gsub("^\\p{Zs}+|\\p{Zs}+$"; "") | select(length >= 1 and length <= 80)') \
-    || { plandie "Use one line of 1 to 80 characters."; return; }
+  name=$(plannameread) || return
   if [ "$act" = copy ]; then
     local path
     for path in "$PLANS" "$PLANS/index.lock" "$PLANS/$1" "$PLANS/$1/lock"; do

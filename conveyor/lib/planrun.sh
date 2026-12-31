@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
-# The planner: `conveyor.sh plan start | step | mockup | draft | recover | resend | repair | resume | stop | list` (commands/plan.sh). A plan is a talk between the
+# The planner: `conveyor.sh plan start | seed | step | mockup | draft | recover | resend | repair | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/askmodel.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          taken first (planlocked()). `plan list` upgrades from shared to exclusive for pending edits.
@@ -10,8 +10,9 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #   <id>/artifacts/, <id>/reviews/  the plan's decisions, mockups and specs and its review rounds (lib/planreview.sh).
 #   <id>/lock           the plan's own lock, taken second.
 #   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
-#                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
-#                       done, stopped, failed, refused or timed out), run (last run number), runId (launch token), pid and pstart (its live
+#                       start, one more at each write), cli, model, effort (none on a plan seeded with no seat, until its
+#                       first turn), planusd (its cap in dollars), state (seeded: made from a spec with no run yet, planseed(); running,
+#                       done, stopped, failed, refused or timed out), run (last run number, 0 before the first), runId (launch token), pid and pstart (its live
 #                       runner), kind and startedAt of that run, created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest version, decisions or null, acceptedFindings: the accepted versions at launch}),
@@ -262,13 +263,14 @@ plandecfile() {
 }
 # <answer>: the answer as the fence reader marks it in its loose read (unfenced() of pylib/fences.py), for the block
 # readers of jq/plandecision.jq (plandecsave(), plandraftsave()). Isolated (-I), with the engine's own pylib first on
-# the path: a host project's `pylib` or `fences` is never read.
+# the path: a host project's `pylib` or `fences` is never read. [nohtml]: the lines of its HTML blocks are left out, as
+# GitHub shows no Markdown heading in them (plantitle()).
 planmarked() {
   printf '%s' "$1" | python3 -I -S -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import fences
 t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}"
+sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True, html=sys.argv[2] != "nohtml").encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}" "${2-}"
 }
 # <id> <run> <answer>: the decision blocks of a done turn's answer (decblocks, jq/plandecision.jq, of the answer as the
 # fence reader marks it in its loose read: unfenced() of pylib/fences.py, which refuses no answer and reads no fence in
@@ -553,6 +555,10 @@ planpick() {
   [ "$y" != "$x" ] || { echo "conveyor: plan $id: the decision $dec has the choice $opt already; nothing changed"; return 0; }
   prvput "$id" decision "$dec" "$y"
 }
+# <dollars>: 0 when a new plan may have that cap (--usd), else exit 2.
+planusdok() {
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en --argjson c "$1" '$c > 0' > /dev/null || plandie "--usd is a number of dollars above 0, not $1; nothing started"
+}
 # --cli <cli> --model <model> --effort <effort> [--usd <dollars>] [--shot <name> <file>]... <message file | ->: a new plan, its first run
 # started; prints its id.
 planstart() {
@@ -570,7 +576,7 @@ planstart() {
     shift 2
   done
   [ $# = 1 ] || { plandie "plan start needs the message file, or - for stdin, at its end; nothing started"; return; }
-  [[ $cap =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en --argjson c "$cap" '$c > 0' > /dev/null || { plandie "--usd is a number of dollars above 0, not $cap; nothing started"; return; }
+  planusdok "$cap" || return
   planseat "$cli" "$model" "$effort" || return
   m=$(planmsg "$1") || return
   if [ -n "$issue" ]; then
@@ -613,14 +619,16 @@ plansaved() {
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
 }
-# <id> [decisions]: the Decisions tick, true when the plan has 1 decision or more of the form (plandecisions(): JSON that decwhy,
-# jq/plandecision.jq, takes; the files batch and plan, in any case, not counted) and each of them has a chosen, else
+# <id> [decisions]: the Decisions tick, true when the plan has 1 decision or more (the files batch and plan, in any case,
+# not counted) and each of them is of the form (plandecisions(): JSON that decwhy, jq/plandecision.jq, takes) and has a
+# chosen, or when it has no decision saved and has a spec (planspecfile()), which then settles each choice; else
 # false. plansaved() gives it, and a draft turn needs it (plango()).
 plandecticked() {
-  local dec=${2-}
+  local dec=${2-} spec=false
   if [ $# -eq 1 ]; then dec=$(plandecisions "$1") || return 1; fi
-  jq '[.decisions, .names] | transpose | map(select(.[0] != null and (.[1] | ascii_downcase | IN("batch", "plan") | not)) | .[0])
-    | length > 0 and all(.chosen | type == "string" and . != "")' <<<"$dec"
+  ! planspecfile "$1" > /dev/null || spec=true
+  jq --argjson spec "$spec" '[.decisions, .names] | transpose | map(select(.[1] | ascii_downcase | IN("batch", "plan") | not) | .[0])
+    | if length == 0 then $spec else all(.chosen | type == "string" and . != "") end' <<<"$dec"
 }
 # <id>: the plan's mockup artifacts as a JSON
 # array of {name, sha256, from?}, the one written last at the end (by mtime, then name); [] with none.
@@ -763,27 +771,38 @@ planshared() {
   [ -f "$e" ] || { echo false; return 0; }
   jq -Rs 'split("\n") | map(fromjson? | select(type == "object" and .kind == "start")) | last | .sharedAccount == true' "$e"
 }
-# <id>: the plan's automatic title as JSON, PLANTITLE characters at most: the leading `# ` H1 heading of
-# artifacts/decision/plan when saved, else the first line of the first user message of its talk (no CR of a CRLF
-# ending), trimmed on a word boundary with `…` (hard cut at PLANTITLE - 1 with `…` only for a single unbroken token
-# longer than PLANTITLE); null when neither exists. A line that is not JSON is skipped, as planshared() does.
-plantitle() {
-  local p=$PLANS/$1/artifacts/decision/plan m=$PLANS/$1/messages.jsonl h=''
-  local trim='def trimtitle: sub("^\\s+"; "") | sub("\\s+$"; "")
+PLANTRIM='def trimtitle: sub("^\\s+"; "") | sub("\\s+$"; "")
     | if length <= $k then .
       else .[0:$k] as $p
         | (if ($p | test("\\s")) then ($p | sub("\\s+\\S*$"; "")) else "" end) as $w
         | (if ($w | length) > 0 then $w else .[0:($k - 1)] end) + "…"
       end;'
-  if [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; then
-    h=$(jq -Rs --argjson k "$PLANTITLE" "$trim"'
-      ltrimstr("\ufeff") | split("\n") | map(select(test("\\S"))) | .[0] // "" | rtrimstr("\r")
-      | if test("^#[ \t]+") then sub("^#[ \t]+"; "") | sub("(^|[ \t]+)#+[ \t]*$"; "") | trimtitle else "" end
-      | select(length > 0)' "$p") || return 1
-    [ -z "$h" ] || { printf '%s\n' "$h"; return 0; }
+# <any>: the title (JSON) in the `# ` H1 heading that is the first line with text of the Markdown on stdin, or, with any
+# true, in the first line that is one; nothing with none.
+planh1() {
+  jq -Rs --argjson k "$PLANTITLE" --argjson any "$1" "$PLANTRIM"'
+    ltrimstr("\ufeff") | split("\n") | map(select(test("\\S"))) | if $any then . else .[:1] end
+    | first(.[] | rtrimstr("\r") | select(test("^#[ \t]+")) | sub("^#[ \t]+"; "") | sub("(^|[ \t]+)#+[ \t]*$"; "") | trimtitle
+      | select(length > 0))'
+}
+# <id>: the plan's automatic title as JSON, PLANTITLE characters at most: the leading `# ` H1 heading of
+# artifacts/decision/plan when saved, else, when the plan has no name of its own, the first H1 of its spec
+# (planspecfile()) outside fenced and HTML blocks (planmarked()), else the first line of the first user message of its talk (no CR of a CRLF
+# ending), trimmed on a word boundary with `…` (hard cut at PLANTITLE - 1 with `…` only for a single unbroken token
+# longer than PLANTITLE); null when none exists. A line that is not JSON is skipped, as planshared() does.
+plantitle() {
+  local p=$PLANS/$1/artifacts/decision/plan m=$PLANS/$1/messages.jsonl h=''
+  if [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; then h=$(planh1 false < "$p") || return 1; fi
+  if [ -z "$h" ] && p=$(planspecfile "$1") && jq -e '.name == null' "$PLANS/$1/plan.json" > /dev/null; then
+    h=$(planh1 false < "$p") || return 1
+    # A heading that is not the first line can be a line of a code or HTML block: only then is the fence reader started.
+    if [ -z "$h" ] && grep -q '^#[[:blank:]]' "$p"; then
+      p=$(planmarked "$(<"$p")" nohtml) && h=$(planh1 true <<<"$p") || return 1
+    fi
   fi
+  [ -z "$h" ] || { printf '%s\n' "$h"; return 0; }
   [ -f "$m" ] || { echo null; return 0; }
-  jq -Rn --argjson k "$PLANTITLE" "$trim"'
+  jq -Rn --argjson k "$PLANTITLE" "$PLANTRIM"'
     first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
     | if . == null then . else split("\n")[0] | trimtitle end' "$m"
 }
@@ -799,6 +818,7 @@ plancmd() {
   [ ! -d "$PLANS" ] || planhome || { plandie "the plans folder $PLANS could not be made open to its owner alone; nothing done" 1; return; }
   case $c:$# in
     start:*) planstart "$@" ;;
+    seed:*) planseed "$@" ;;
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
@@ -887,6 +907,6 @@ plancmd() {
         preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], spec <id> [--rev <planRev>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] <spec.md | ->, read-spec <id>, recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], repair <id> [--rev <planRev> [-]], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup|spec <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, seed [<option>...] <spec.md | ->, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], spec <id> [--rev <planRev>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] <spec.md | ->, read-spec <id>, recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], repair <id> [--rev <planRev> [-]], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup|spec <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

@@ -1279,6 +1279,17 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 20 dollars. A relative message file is read from the folder
   that you run the command in.
+- `plan seed [--title <title>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] [--cli <cli> --model <model> --effort <effort>] [--usd <dollars>] [--mockup <file.html>] [--shot <name> <file>]... <spec.md | ->`
+  makes a plan from a Markdown spec and prints its id. No planner runs, so the plan has cost nothing. Its `state` is
+  `seeded`, its `planRev` is 1 and its `run` is 0. The spec must be UTF-8 text of up to 300,000 bytes with no NUL
+  byte. Pass `-` to read it from standard input. `--title` sets the plan's `name`, on one line of up to 80
+  characters. `--name`, `--source-path` and `--source-session` are kept with the spec, as for `plan spec`. `--mockup`
+  keeps an HTML page of up to 5,242,880 bytes as the mockup `v1`. Give `--shot` once for each screenshot, up to eight.
+  `--usd` sets the cap, which is 20 dollars without it. If an input is not valid, the command exits 2 and makes no plan.
+  For a spec that is too large, it prints the size in bytes.
+  Start the first turn with `plan step`, or with `plan draft` if the spec leaves nothing to decide. The planner
+  uses the CLI, model and effort that you gave to `plan seed`. If you gave none, add `--cli`, `--model` and `--effort`
+  to that first command.
 - `plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->` sends your next message and
   starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
   are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
@@ -1343,6 +1354,7 @@ Plans:
   Like **Re-draft plan** on the Board, this command includes all accepted findings from any review round
   that no saved draft includes yet.
   A chat, a mockup or a failed draft leaves those findings for the next draft.
+  If the plan has a spec and no saved decision, you can draft from the spec alone.
   If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
   message file or use `-` to read them from standard input. To change seats, give all three seat options.
@@ -1363,8 +1375,8 @@ Plans:
   page. If a closing line is missing, Conveyor names the block. If repair fails, Conveyor gives the line,
   nearby text and the issue number when the error is inside an issue.
   For a small change that fits in one issue, the planner prefers one standalone issue.
-  It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
-  decision: "each decision needs a choice first". When the turn ends with a readable draft, the plan keeps the plan block
+  It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice or cannot be read, or the plan has no
+  decision and no spec: "each decision needs a choice first". When the turn ends with a readable draft, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
@@ -1442,6 +1454,11 @@ Plans:
   Conveyor saves the new bytes, updates the spec metadata in `plan.json`, adds 1 to `planRev`, makes `batchFresh`
   `false`, and marks the latest review round stale. When the bytes match the stored spec, Conveyor prints
   `Spec unchanged` and changes nothing.
+  Each chat, mockup or draft turn gives the planner the whole spec, under "Author-provided spec". The planner treats
+  the choices in the spec as settled and asks you only about the open ones. If the spec file is missing, is a symlink
+  or was changed by hand, the turn does not start. Run `plan spec` again, then `plan resume`. If the plan was seeded
+  with no `--cli`, `--model` and `--effort` and no turn has started yet, also give these three options to
+  `plan resume`.
 - `plan read-spec <id>` prints the stored spec as JSON with `name`, `sha256`, `bytes`, `updatedAt`, `sourcePath`,
   `sourceSessionId`, and `markdown`. It computes `sha256` and `bytes` from `artifacts/spec/spec.md` and uses `null`
   when `sourcePath` or `sourceSessionId` is not set. It exits 2 if the spec is missing, a symlink, not a regular file,
@@ -1498,14 +1515,17 @@ Plans:
   SHA-256 hash (`sha256`), size (`bytes`) and time (`at`). A tool call clears the preview and sets `bytes` to 0.
   A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the leading `# ` heading of the saved plan draft, or the first line of the first message. Conveyor trims longer titles
+  the leading `# ` heading of the saved plan draft, the first `# ` heading of the spec, or the first line of the first
+  message, in that order. The heading of the spec is not used if the plan has a `name`. Conveyor trims longer titles
   on a word boundary with `…`, to 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding
   state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
   decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the
   plan had no decision. It is `pending` before the first run starts, and on a plan that ran before you updated
-  Conveyor until its next run starts. A change of `ground` does not change the plan's `planRev`. Its `saved` tells
-  if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
+  Conveyor until its next run starts. A change of `ground` does not change the plan's `planRev`. Its `spec`
+  gives the `name`, `sha256`, `bytes`, `updatedAt`, `sourcePath` and `sourceSessionId` of the plan's spec, or `null` when
+  it has none. To get the text, run `plan read-spec`. Its `saved` tells
+  if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), or has a spec and no decision. It also tells if the plan has a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
   that each one was saved as, and its `decisionShas` the `sha256` of each one's text, in the same order. The decisions

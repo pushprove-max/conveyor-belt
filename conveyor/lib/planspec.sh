@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Spec artifact validation, attachment, update and readback (`conveyor.sh plan spec | read-spec` and `plan artifact ... spec`).
-# Sourced by lib/planrun.sh.
-PLANSPECBYTES=300000 # the largest spec artifact accepted (planspecpy(), planspecread())
+# Spec artifact validation, attachment, update and readback, and a new plan made from a spec (`conveyor.sh plan seed | spec |
+# read-spec` and `plan artifact ... spec`). Sourced by lib/planrun.sh.
+PLANSPECBYTES=300000 # the largest spec artifact accepted (planspecpy(), planspecread()), so the largest one a prompt gives
 
 # Shared reader and validator for spec artifacts, over the no-follow opener of pylib/nofollow.py.
 #   validate <raw> <path|-> <out> <has_n> <name> <has_sp> <sp> <has_ss> <ss>  -> writes exact bytes to <out>; prints meta JSON
@@ -58,7 +58,8 @@ if mode == "validate":
     if raw == "-":
         data = sys.stdin.buffer.read(limit + 1)
         if len(data) > limit:
-            die(f"spec is over the {limit} byte limit (at least {len(data)} bytes); nothing changed")
+            size = len(data) + sum(len(x) for x in iter(lambda: sys.stdin.buffer.read(1 << 16), b""))
+            die(f"spec is {size} bytes, over the {limit} byte limit; nothing changed")
     else:
         parent, base = os.path.split(path)
         try:
@@ -191,3 +192,76 @@ planspecset() {
 
 # <id>: return JSON {name, sha256, bytes, updatedAt, sourcePath, sourceSessionId, markdown} for artifacts/spec/spec.md.
 planspecread() { planspecpy read "$1" "$PLANS/$1"; }
+
+# <id>: the path of the plan's spec when it is a regular file with bytes in it, no link; else nothing, exit 1.
+planspecfile() {
+  local f=$PLANS/$1/artifacts/spec/spec.md
+  [ ! -L "${f%/*}" ] && [ ! -L "$f" ] && [ -f "$f" ] && [ -s "$f" ] && printf '%s\n' "$f"
+}
+
+# [--title <text>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] [--cli <cli> --model <model>
+# --effort <effort>] [--usd <dollars>] [--mockup <file.html>] [--shot <name> <file>]... <spec.md | ->: a new plan of state
+# seeded with the spec attached; prints its id. No run starts and no ledger line is written: the first turn is a later
+# plan step or plan draft (plango()). Each refusal exits 2 with no plan made.
+planseed() {
+  local -A o=()
+  local -a shots=()
+  local tmp meta title='' rc=0
+  while [ $# -gt 1 ]; do
+    case $1 in
+      --title | --name | --source-path | --source-session | --cli | --model | --effort | --usd | --mockup)
+        [ $# -ge 3 ] && [ -z "${o[$1]+x}" ] || { plandie "plan seed takes one $1 with a value, then <spec.md> or - at its end; nothing created"; return; }
+        o[$1]=$2 ;;
+      --shot) [ $# -ge 4 ] || { plandie "plan seed takes --shot with a name and a file, then <spec.md> or - at its end; nothing created"; return; }
+        shots+=("$2" "$3"); shift ;;
+      *) plandie "plan seed takes --title, --name, --source-path, --source-session, --cli, --model, --effort, --usd, --mockup and --shot, then <spec.md | ->, not $1; nothing created"; return ;;
+    esac
+    shift 2
+  done
+  [ $# = 1 ] && [ -n "$1" ] && { [ "$1" = - ] || [[ $1 != -* ]]; } \
+    || { plandie "plan seed needs <spec.md> or - at its end; nothing created"; return; }
+  [ -z "${o[--title]+x}" ] || title=$(printf '%s' "${o[--title]}" | plannameread) || return 2
+  planusdok "${o[--usd]-$PLANUSD0}" || return
+  [ -z "${o[--cli]+x}${o[--model]+x}${o[--effort]+x}" ] || planseat "${o[--cli]-}" "${o[--model]-}" "${o[--effort]-}" || return
+  tmp=$(mktemp "${TMPDIR:-/tmp}/conveyor-spec.XXXXXX") || return 1
+  if meta=$(planspecval "$1" "$tmp" "${o[--name]+1}" "${o[--name]-}" "${o[--source-path]+1}" "${o[--source-path]-}" \
+    "${o[--source-session]+1}" "${o[--source-session]-}"); then planseedsave || rc=$?
+  else rc=2; fi
+  rm -f "$tmp"; return "$rc"
+}
+
+# The last part of planseed(), with its locals. The plan is made whole in a hidden folder that no reader lists, by the same
+# functions that change a plan, then moved to its id under the index lock. So a refused mockup or screenshot leaves no plan.
+planseedsave() (
+  local stage sid id why f=${o[--mockup]-}
+  planhome || return 1
+  umask 077
+  stage=$(mktemp -d "$PLANS/.seed.XXXXXXXX") || return 1
+  trap 'rm -rf "$stage"' EXIT
+  sid=${stage##*/}
+  id=$(plannewid) && [[ $id =~ ^[0-9a-f]{12}$ ]] || { plandie "could not get a new plan id; nothing created" 1; return; }
+  jq -nc --arg id "$id" --arg title "$title" --arg c "${o[--cli]-}" --arg m "${o[--model]-}" --arg e "${o[--effort]-}" \
+    --argjson u "${o[--usd]-$PLANUSD0}" --arg now "$(clock)" \
+    '{id: $id, planRev: 0, planusd: $u, state: "seeded", run: 0, pid: null, pstart: null, ground: "pending", created: $now, updated: $now, reason: null}
+     + (if $title == "" then {} else {name: $title} end) + (if $c == "" then {} else {cli: $c, model: $m, effort: $e} end)' \
+    > "$stage/plan.json" || return 1
+  planspecstore "$sid" spec.md "$tmp" "$meta" > /dev/null || return
+  if [ -n "${o[--mockup]+x}" ]; then
+    declare -F mockupnot > /dev/null || . "$HERE/commands/mockup.sh" '' || return 1
+    [[ $f == /* ]] || f=$CALLED/$f
+    [[ -f $f && ! -L $f ]] || { plandie "the mockup ${o[--mockup]} must be a regular file and not a link; nothing created"; return; }
+    # One byte over the limit is read, so a larger file shows as larger (as mockupput()).
+    mkdir -p "$stage/artifacts/mockup" && head -c "$((MOCKUP_MAX + 1))" -- "$f" > "$stage/artifacts/mockup/v1" \
+      || { plandie "the mockup ${o[--mockup]} could not be read; nothing created"; return; }
+    why=$(mockupnot "$stage/artifacts/mockup/v1") || { plandie "the mockup ${o[--mockup]} $why; nothing created"; return; }
+  fi
+  while [ ${#shots[@]} -gt 0 ]; do
+    planshotchange add "$sid" "${shots[0]}" "${shots[1]}" > /dev/null || return
+    shots=("${shots[@]:2}")
+  done
+  # The new plan starts at revision 1, with no batch that its spec could make stale.
+  planmoveshots "$stage" "$PLANS/$id" && planwrite "$sid" '.planRev = 1 | del(.batchStale)' || return 1
+  exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && [ ! -e "$PLANS/$id" ] && [ ! -L "$PLANS/$id" ] && mv "$stage" "$PLANS/$id" \
+    || { plandie "the plan's folder could not be made; nothing created" 1; return; }
+  echo "$id"
+)

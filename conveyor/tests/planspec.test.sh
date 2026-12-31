@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
-# Engine cases: attaching, replacing, reading and reviewing plan spec artifacts (`conveyor.sh plan spec | read-spec | artifact ... spec`).
+# Engine cases: attaching, replacing, reading and reviewing plan spec artifacts, and plans made from a spec with their first
+# turn (`conveyor.sh plan spec | read-spec | artifact ... spec | seed`).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -398,4 +399,128 @@ t_planspecartifact() {
     || fail "plan artifact kept the metadata of the spec before it: $(pl_rec "$PFID" .spec)"
   printf '# Nul\0Byte\n' > "$f"
   loop plan artifact "$PFID" spec custom.md "$f" 2>/dev/null; [ $? = 2 ] || fail "plan artifact spec accepted NUL byte"
+}
+
+# Bug it catches: plan seed spent, ran a model, lost an option, a screenshot's final path or an exact byte, or started at
+# another revision; plan list gave the Markdown, no spec key on a plan with none, a title from a line in a code or HTML
+# block, the spec's title on a plan with its own, or the metadata of a spec that a stopped replacement never put in place.
+t_planseed() {
+  local d id bare spec=$T/$CASE/feature.md
+  pl_setup_nohost
+  printf '\n```sh\n# not a title\n```\n\n<pre>\n# Example\n</pre>\n\n# Seeded title #\n\nBODYMARK, no last newline' > "$spec"
+  printf '<html><body>Page</body></html>' > "$T/$CASE/page.html"
+  printf '\211PNG\r\n\032\n' > "$T/$CASE/screen"
+  id=$(loop plan seed --title ' My plan ' --name seed.md --source-path docs/feature.md --source-session s1 --cli claude --model claude-sonnet-5-5 --effort high \
+    --usd 7.5 --mockup "$T/$CASE/page.html" --shot one "$T/$CASE/screen" --shot two "$T/$CASE/screen" "$spec" 2> "$T/$CASE/err") || fail "plan seed failed: $(cat "$T/$CASE/err")"
+  [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "plan seed did not print just an id: $id"
+  d=$ST/plans/$id
+  cmp -s "$spec" "$d/artifacts/spec/spec.md" && cmp -s "$T/$CASE/page.html" "$d/artifacts/mockup/v1" || fail "the spec or the mockup is not stored as given"
+  jq -e --arg id "$id" --arg sha "$(p_sha256 < "$spec")" --argjson n "$(wc -c < "$spec")" --arg dir "$d/attachments/" '
+    .id == $id and .state == "seeded" and .planRev == 1 and .run == 0 and .ground == "pending" and .name == "My plan" and .planusd == 7.5
+    and [.cli, .model, .effort] == ["claude", "claude-sonnet-5-5", "high"] and (has("batchStale") or has("specWas") | not)
+    and (.spec | .name == "seed.md" and .sha256 == $sha and .bytes == $n and .sourcePath == "docs/feature.md" and .sourceSessionId == "s1")
+    and (.shots | map(.name)) == ["one", "two"] and all(.shots[]; .path | startswith($dir))' "$d/plan.json" > /dev/null || fail "the seeded record is wrong: $(cat "$d/plan.json")"
+  cmp -s "$T/$CASE/screen" "$(pl_rec "$id" '.shots[1].path')" || fail "the second screenshot is not at its path"
+
+  bare=$(loop plan seed - < "$spec") || fail "plan seed from stdin with no option failed"
+  jq -e '.planusd == 20 and .spec.name == "spec.md" and (has("name") or has("cli") or has("shots") | not)' "$ST/plans/$bare/plan.json" > /dev/null || fail "the plan with no option is wrong: $(cat "$ST/plans/$bare/plan.json")"
+  [ ! -s "$STUB/pl-args" ] && [ ! -s "$ST/plans/spend.jsonl" ] && [ ! -e "$d/runs" ] && [ ! -e "$d/messages.jsonl" ] || fail "plan seed started a run or wrote a cost"
+
+  # The replacement ends right after the record write, so spec.md still has the first bytes. plan list ends no replacement.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    prvstale() { exit 7; }
+    plancmd spec '"$id"' --name other.md - <<< "# Other"'
+  [ "$RC" = 7 ] && [ "$(pl_rec "$id" .spec.name)" = other.md ] || fail "the replacement did not stop after the record write: exit $RC"
+  loop plan list > "$T/$CASE/list" || fail "plan list failed"
+  jq -e --arg id "$id" --arg bare "$bare" 'INDEX(.id) | (.[$id] | .title == null and .name == "My plan" and .spec.name == "seed.md" and .state == "seeded" and .spent == 0
+      and (.mockups | map(.name)) == ["v1"] and (has("specWas") | not))
+    and (.[$bare] | .title == "Seeded title" and (.spec | keys) == ["bytes", "name", "sha256", "sourcePath", "sourceSessionId", "updatedAt"] and .spec.sourcePath == null)' \
+    "$T/$CASE/list" > /dev/null || fail "plan list is wrong for the seeded plans: $(cat "$T/$CASE/list")"
+  ! grep -qF BODYMARK "$T/$CASE/list" || fail "plan list gives the spec's text"
+  rm -rf "$d/artifacts/spec" && jq -c 'del(.spec, .specWas)' "$d/plan.json" > "$T/$CASE/rec" && cp "$T/$CASE/rec" "$d/plan.json" || fail "the spec could not be removed"
+  loop plan list | jq -e --arg id "$id" '.[] | select(.id == $id) | has("spec") and .spec == null and .title == null' > /dev/null || fail "a plan with no spec has no null spec"
+}
+
+# Bug it catches: plan seed took a bad spec, option, mockup or screenshot, left a folder of the refused plan, gave no exact
+# size for a spec on stdin, or refused a spec of exactly 300,000 bytes.
+t_planseedrefusal() {
+  local w=$T/$CASE/w out rc c nine=()
+  setup '[]'
+  mkdir -p "$w" && printf '# Good\n' > "$w/good" && printf ' \n\t' > "$w/blank" && printf '# a\0b' > "$w/nul" && printf '\377\376' > "$w/latin" && ln -s good "$w/link" \
+    && python3 -c 'import sys; sys.stdout.write("a" * 300000)' > "$w/max" && { cat "$w/max"; printf '%070000d' 0; } > "$w/big" && : > "$w/empty" && printf 'text' > "$w/nopage" \
+    && printf '<p>' > "$w/page" && ln -s page "$w/pagelink" && python3 -c 'print("<" * 5242880)' > "$w/bigpage" || fail "the inputs could not be made"
+  sd_refused() { # <text the refusal holds> <plan seed argument>...
+    out=$(loop plan seed "${@:2}" 2>&1 < "$w/big"); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"$1"* ]] || fail "plan seed ${*:2} was not refused with \"$1\" (exit $rc): $out"
+    out=$(find "$ST/plans" -mindepth 1 ! -name index.lock 2> /dev/null)
+    [ -z "$out" ] || fail "the refused plan seed ${*:2} left files: $out"
+  }
+  sd_refused '370000 bytes' "$w/big"
+  sd_refused '370000 bytes' -
+  for c in blank:empty empty:empty nul:NUL latin:UTF-8 link:symlink gone:'cannot be read'; do sd_refused "${c#*:}" "$w/${c%%:*}"; done
+  sd_refused 'at its end'
+  sd_refused 'one --title' --title a --title b "$w/good"
+  sd_refused '1 to 80 characters' --title $'a\nb' "$w/good"
+  sd_refused '1 to 80 characters' --title "$(printf 'x%.0s' {1..81})" "$w/good"
+  sd_refused 'above 0' --usd 0 "$w/good"
+  sd_refused 'no model name' --cli claude "$w/good"
+  sd_refused 'not a link' --mockup "$w/pagelink" "$w/good"
+  sd_refused 'not an HTML document' --mockup "$w/nopage" "$w/good"
+  sd_refused 'larger than 5242880 bytes' --mockup "$w/bigpage" "$w/good"
+  sd_refused 'PNG, JPEG or WebP' --mockup "$w/page" --shot a "$w/page" "$w/good"
+  sd_refused 'a name and a file' --shot a "$w/good"
+  printf '\211PNG\r\n\032\n' > "$w/screen"
+  for c in {1..9}; do nine+=(--shot "$c" "$w/screen"); done
+  sd_refused 'before adding a ninth' "${nine[@]}" "$w/good"
+  loop plan seed "$w/max" > /dev/null || fail "a spec of 300,000 bytes was refused"
+}
+
+# Bug it catches: a seeded plan could not take its first message, its first turn was no start, a plan with no seat ran on
+# "null" or gave no way on, the prompt had no spec or put it after the talk, or a turn ran without a spec changed by hand.
+t_planseedstep() {
+  local id d out rc
+  pl_setup_nohost
+  id=$(printf '# Spec\n\nKeep one\n\n\nlast line' | loop plan seed --name a.md -) || fail "plan seed failed"
+  d=$ST/plans/$id
+  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'--cli, --model and --effort'* ]] && [ ! -e "$d/messages.jsonl" ] || fail "a step with no seat was not refused with the way on, or left its message (exit $rc): $out"
+  out=$(loop plan resume "$id" --cli claude --model claude-sonnet-5-5 --effort high 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'has no turn yet'* ]] || fail "a resume with no turn was not refused (exit $rc): $out"
+  loop plan step "$id" --cli claude --model claude-sonnet-5-5 --effort high --rev 1 "$STUB/pl-msg" || fail "the first step was refused"
+  pl_wait "$id" 'done' # The real runner gives the planner its prompt.
+  jq -e '.run == 1 and .kind == "start" and .cli == "claude"' "$d/plan.json" > /dev/null || fail "the first turn is not a start: $(cat "$d/plan.json")"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && printf "%s\n\n## Author-provided spec (a.md)\n\nThe owner wrote this spec." "$PLANASK"'
+  [ "$RC" = 0 ] && [[ $(<"$STUB/pl-prompt") == "$(<"$T/$CASE/run.out")"*'Give decision blocks only for the open questions'*$'\n\n# Spec\n\nKeep one\n\n\nlast line\n\n## The owner\n\nwhat next?'* ]] \
+    || fail "the prompt does not have the spec right after PLANASK, before the talk: $(head -c 9000 "$STUB/pl-prompt" | tail -n 30)"
+
+  echo '# By hand' > "$d/artifacts/spec/spec.md"
+  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1) && fail "a step ran with a spec changed by hand"
+  [[ $out == *"Run plan spec $id"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] || fail "the refusal does not name plan spec, or a planner ran: $out"
+}
+
+# Bug it catches: a seeded plan with every choice in its spec could not be drafted, or its draft was no start turn; or a
+# decision with no choice, one not of the form (alone or beside a chosen one), or an empty spec let a draft run.
+t_planseeddraft() {
+  local id d c out rc
+  pl_setup_nohost; pf_bodies
+  id=$(printf '# Spec\n' | loop plan seed --cli claude --model claude-sonnet-5-5 --effort high -) || fail "plan seed failed"
+  d=$ST/plans/$id
+  pl_draft "$(jq -cn --arg a "$PFB2" '[{title: "Plan batch store", body: $a}]')"
+  loop plan draft "$id" || fail "a draft of a seeded plan with no decision was refused"
+  pl_wait "$id" 'done' # The real runner saves the draft.
+  jq -e '.run == 1 and .kind == "start" and .draftRun == 1' "$d/plan.json" > /dev/null || fail "the first draft is not a start turn: $(cat "$d/plan.json")"
+  loop plan list | jq -e '.[0] | .batchFresh == true and .saved.decision == true and .title == "Plan"' > /dev/null || fail "the draft is not saved, or the title is not the saved plan's: $(loop plan list)"
+
+  sd_nodraft() { # <what lets no draft run>
+    out=$(loop plan draft "$id" 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *'each decision needs a choice first'* ]] && [ "$(pl_rec "$id" .run)" = 1 ] || fail "$1 let a draft run (exit $rc): $out"
+  }
+  for c in 'not JSON' '{"id":"D-01","title":"Store","options":[{"id":"A","name":"Files"},{"id":"B","name":"SQLite"}]}'; do
+    echo "$c" > "$d/artifacts/decision/D-01"; sd_nodraft "the decision $c"
+  done
+  loop plan pick "$id" D-01 A > /dev/null || fail "plan pick D-01 A failed"
+  echo 'not JSON' > "$d/artifacts/decision/D-02"; sd_nodraft 'a chosen decision beside one that is not JSON'
+  rm "$d/artifacts/decision/D-01" "$d/artifacts/decision/D-02"; : > "$d/artifacts/spec/spec.md"; sd_nodraft 'an empty spec'
 }

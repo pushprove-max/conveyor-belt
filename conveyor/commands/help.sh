@@ -48,7 +48,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [whole]='Dismiss a whole-feature review finding'
     [mockup]='Attach a mockup file to an issue'
     [hidden]='Manage hidden findings attached to an issue'
-    [plan]='Start, edit, attach specs, review, and file plans'
+    [plan]='Start, seed from a spec, edit, review, and file plans'
     [heals]='Sort, check, batch, and fix self-heals findings'
     [control]='Read or change control record settings and held issues'
     [preset]='List, inspect, apply, save, export, or delete rule presets'

@@ -242,6 +242,11 @@ planlistrow() {
   decisions=$(plandecisions "$1") || return 1
   local record why mode
   record=$(planfindings "$1" list) || return 1
+  # A replacement of the spec that stopped part way, until the next command ends it (planspecsettle()): the metadata here is
+  # that of the bytes in place.
+  if [[ $record == *'"specWas":'* ]]; then
+    record=$(jq -c --arg sha "${planhashes[spec/spec.md]-}" 'if has("specWas") and .spec.sha256 != $sha then .spec = .specWas else . end | del(.specWas)' <<<"$record") || return 1
+  fi
   mode=$(jq -r --arg filing "$PLANFILINGFAIL" 'if any(.draftPoints[]?; .kind == "unreadable") then "answer"
     elif .state == "failed" and ((.reason // "") | startswith($filing)) then "recover"
     elif .state == "failed" and .run == .draftRun then "failed"
@@ -276,7 +281,8 @@ planlistrow() {
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()) and seatsMax (PRVSEATS, the most reviewers a
 # review takes, both for the Board's Review plan), batch (and batchMissingMockup
 # when an unfrozen refused batch names a missing mockup, planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()),
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), spec (the metadata
+# of its spec with each key, or null; plan read-spec gives the text),
 # frozen (whether filing/batch.json exists), ground (the record's, pending when it has none) and live (planlive())
 # for a running plan or review. Return [] with no plans.
 # Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
@@ -310,7 +316,7 @@ planlist() {
       [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
       b=$(planlistrow "$id") \
         && live=$(planlive "$id" "$costs" <<<"$b") \
-        && out+=("$(jq -cs --arg id "$id" --argjson frozen "$frozen" --argjson x "$PRVSEATS" 'if length == 10 then [$id, {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), title: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+        && out+=("$(jq -cs --arg id "$id" --argjson frozen "$frozen" --argjson x "$PRVSEATS" 'if length == 10 then [$id, {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spec: (.[0].spec | values |= {name, sha256, bytes, updatedAt, sourcePath, sourceSessionId}), title: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
           seatsMax: $x, filing: .[7], sharedAccount: .[8], batchFresh: .[9]} + (if (.[6] | type) == "object" then .[6] else {batch: .[6]} end) + $live] else error("not 10 values") end' --argjson live "$live" <<<"$b")") \
         || exit 1
     done
