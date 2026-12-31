@@ -702,6 +702,15 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 `termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
 `termaid` or `uvx`.
 
+### Browser policy
+
+No automated test starts a real or headless browser. The Board uses jsdom for page behavior tests, and checks fail
+any test run that adds a real-browser dependency or invokes a browser launcher. The browser-test check scans
+`conveyor/`, `.claude/` and `bin/` with two exact-path exemptions: `conveyor/commands/shots.sh` (used by
+`conveyor.sh shots`) and `conveyor/browser/launch.py` (used by the per-terminal browser manager). Tests may not
+invoke `conveyor.sh shots` or the terminal browser manager (`cb-browser`, `browserd.py`, `launch.py`), except
+stubbed and fake-CDP test files.
+
 ## Install the Board
 
 By default, Conveyor and the Board run on one machine. The Board reads the belt, the queue, the costs, the usage and

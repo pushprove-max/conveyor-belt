@@ -81,5 +81,8 @@ These rules hold for each session that files an issue here: a lane, the Foreman 
   step runs each file of its list in its own process and test slot, as many side by side as it holds slots
   (`conveyor/lib/fileeach.sh`). Its output prints each file whole, and its results, failures, flaky entries and CPU
   time name the area file, not the case.
-- No test starts a browser; Board tests use jsdom (`.conveyor/no-browser-tests.sh` fails a run that adds one). A card
-  takes pictures only with `conveyor.sh shots`, whose file is the check's one exception.
+- No test starts a browser; Board tests use jsdom (`.conveyor/no-browser-tests.sh` fails a run that adds one). Only two
+  exact paths are exempt from the browser-string scan: `conveyor/commands/shots.sh` (for `conveyor.sh shots`, owner
+  ruling 2026-12-05) and conveyor/browser/launch.py (for the per-terminal browser manager, owner ruling 2026-12-30).
+  Tests may not invoke `conveyor.sh shots` (except `conveyor/tests/shotscmd.test.sh`) or the terminal browser manager
+  (cb-browser, browserd.py, launch.py; except the fake-CDP test .claude/scripts/__tests__/dashboard-term-browser.test.py).
