@@ -610,10 +610,15 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       assert.equal(opt, undefined, 'current user role is read with a plain GET');
       return Promise.resolve(w.meReply || { ok: true, status: 200, json: () => Promise.resolve({ user: 'local', role: 'admin', local: true }) });
     }
-    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file and release-notes addresses: ${url}`);
+    const isFeedback = /^api\/cards\/[^/]+\/feedback$/.test(url);
+    assert.ok(isFeedback || ['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file, release-notes and card feedback addresses: ${url}`);
     assert.equal(opt.method, 'POST');
     assert.equal(opt.headers['Content-Type'], 'application/json');
     w.posts.push({ url, body: JSON.parse(opt.body) });
+    if (isFeedback) {
+      const fb = typeof w.feedbackReply === 'function' ? w.feedbackReply(url, JSON.parse(opt.body)) : w.feedbackReply;
+      return Promise.resolve(fb || { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ok: true, commentPosted: false, idempotent: false })) });
+    }
     // The Time the server keeps (w.timeJson, its time.json), as set_time() keeps it: a send with first is refused
     // (409) when one is kept, and any other send replaces it.
     if (url === 'time' && !(w.replies && w.replies.time)) {

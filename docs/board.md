@@ -2307,9 +2307,19 @@ its last output. The Card Inspector has five tabs. The arrow keys move between t
   that the review read. A finding that names a file alone has no **Reviewed lines**.
 - **Diff**: shows the card's patch when you open the tab. It shows a source badge (**Live worktree**, **Kept patch**,
   **Landed commit**, or **No diff**), a file-change summary with total `+added / -removed` counts and each changed
-  file, and the patch with a **Copy diff** button. When the patch is larger than the size limit, a notice says that the
-  diff is truncated and gives the total size. The open tab reads the patch again when the card starts a step,
-  repeats a step, lands or leaves the belt.
+  file, the patch SHA chip, and a **Copy diff** button. When the patch is larger than the size limit, a notice says
+  that the diff is truncated, gives the total size, and marks the truncated region so you cannot annotate omitted
+  lines. Untracked files carry an untracked label (cannot annotate) and have no note buttons. Click **Diff**,
+  **Screenshots**, or **Brief preview** to switch views beside the **Review Notes** tray. Click a diff line to start a
+  note on its old or new line number, or click a second line in the same hunk to select a contiguous range. Use
+  **Clear range** to cancel the selection, **Edit** or **Remove** to change a note in the tray, and the custom note
+  box for feedback that is not about one line. Unsent notes stay in memory per project, card, and full patch SHA while
+  the page refreshes. **Brief preview** shows the exact quoted text that Conveyor gives the next build session.
+  **Request changes · Retry (N)** sends the batch privately to `POST /api/cards/<card>/feedback`. Public issue
+  commenting stays unchecked by default and is disabled for cards with no GitHub issue. If the kept patch changed
+  (`409`), the tray keeps all draft notes and shows a stale-patch banner with **Reload diff**. If **Reload diff**
+  loads a newer patch, the tray shows the earlier patch's notes so you can copy them as custom notes or discard them.
+  The open tab reads the patch again when the card starts a step, repeats a step, lands or leaves the belt.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
@@ -2475,9 +2485,13 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   this only if the check is required there.", and a **View failed run**, **View run**, or **Open commit checks** link
   when available. **Merge PR #\<number\>** stays enabled and still merges the pull request when you click it.
 - **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
-  shows the same source badge, file-change summary, truncation notice, and patch pane with **Copy diff** as the Card
-  Inspector **Diff** tab. The Board reads the patch only when you open the fold, reads the latest patch each time you
-  open it, and keeps the fold open without reading again when the row updates.
+  shows the same source badge, file-change summary, truncation notice, patch pane with **Copy diff**, **Diff** /
+  **Screenshots** / **Brief preview** tabs, inline line and range annotations, and **Review Notes** tray as the Card
+  Inspector **Diff** tab. **Request changes · Retry (N)** sends private notes to the next build through
+  `POST /api/cards/<card>/feedback` with public commenting off by default. A stale patch (`409`) keeps every draft note
+  with a recovery banner and **Reload diff**. On visible-change approvals, **Approve** and **Decline** stay separate
+  actions that run the card's existing two-click controls. The Board reads the patch only when you open the fold, reads
+  the latest patch each time you open it, and keeps the fold open without reading again when the row updates.
 - **Retried.** After a retry, the card shows "Retried, waiting for its turn" in place of Blocked, with no buttons.
   The card leaves Needs you at the Board's next full read of Conveyor, and a new card builds the issue in its turn.
   This needs the live feed. Without it, the card shows as Blocked until that read. A card that you held is not shown

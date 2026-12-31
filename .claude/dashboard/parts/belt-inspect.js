@@ -363,7 +363,7 @@
   }
   function tabBody(ctx, c) {
     if (S.tab === 'donewhen' || S.tab === 'seats') return own(ctx, c, S.tab);
-    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card, true, S.tabSig)];
+    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card, true, S.tabSig, c)];
     return steps(ctx, c);
   }
   // Steps & Timeline: the step track, then every recorded step open (its lint and test folds, wait · run).
@@ -621,6 +621,7 @@
     head.append(stat);
     const out = [head];
     if (m.truncated) out.push(h('p', 'diff-truncated why-block', `Diff truncated: showing the first part of ${R().diffBytes(m.totalBytes)} total.`));
+    let filesList = null;
     if (m.fileCount) {
       const ul = h('ul', 'diff-files');
       ul.append(...m.files.map((f) => {
@@ -629,19 +630,38 @@
         li.append(h('code', 'diff-file-path', f.path), s);
         return li;
       }));
+      filesList = ul;
       out.push(ul);
     }
-    out.push(m.diff ? ctx.text.unifiedDiff(m.diff, 'Patch diff') : h('p', 'board-from', 'No text diff for this card.'));
+    const card = box.card || { repo: box.dataset.repo, card: box.dataset.card };
+    const DN = window.DASH_APP.use('diff-notes', null);
+    if (m.diff && DN && typeof DN.mount === 'function') {
+      const host = h('div', 'dn-host');
+      const fold = box.closest('details.diff-fold');
+      const row = fold ? fold.closest('li') : null;
+      const approveBtn = () => row?.querySelector(':scope > .yes [data-act="approve"]');
+      const declineBtn = () => row?.querySelector(':scope > .yes [data-act="decline"]');
+      DN.mount(host, ctx, m, card, {
+        filesList,
+        onReload: () => readDiff(box),
+        onApprove: approveBtn() ? () => approveBtn()?.click() : null,
+        onDecline: declineBtn() ? () => declineBtn()?.click() : null,
+      });
+      out.push(host);
+    } else {
+      out.push(m.diff ? ctx.text.unifiedDiff(m.diff, 'Patch diff') : h('p', 'board-from', 'No text diff for this card.'));
+    }
     box.replaceChildren(...out);
   }
   // Diff view container for the Card Inspector's Diff tab (load: true fetches immediately when opened).
-  function diffView(ctx, repo, card, load = true, sig) {
+  function diffView(ctx, repo, card, load = true, sig, cardObj = null) {
     const box = ctx.h('div', 'diff-view');
     if (!hasCardId(repo, card)) {
       box.append(ctx.h('p', 'board-from', 'No diff is available for this card.'));
       return box;
     }
     box.ctx = ctx;
+    box.card = cardObj && typeof cardObj === 'object' ? cardObj : { repo, card };
     box.dataset.repo = repo;
     box.dataset.card = card;
     box.dataset.diffKey = diffKey(repo, card);
@@ -651,8 +671,9 @@
   // Collapsed <details> fold for Needs you rows: fetches /diff only when the operator opens it.
   function diffFold(ctx, c) {
     const h = ctx.h, det = h('details', 'diff-fold'), sum = h('summary', null, 'Inspect diff');
-    const view = diffView(ctx, c.repo, c.card, false);
+    const view = diffView(ctx, c.repo, c.card, false, undefined, c);
     det.ctx = ctx;
+    det.card = c;
     det.dataset.repo = c.repo;
     det.dataset.card = c.card;
     det.append(sum, view);
@@ -671,8 +692,9 @@
     if (!c || !hasCardId(c.repo, c.card)) { if (old) old.remove(); return; }
     if (old && old.dataset.repo === c.repo && old.dataset.card === c.card) {
       old.ctx = ctx;
+      old.card = c;
       const v = old.querySelector(':scope > .diff-view');
-      if (v) v.ctx = ctx;
+      if (v) { v.ctx = ctx; v.card = c; }
       return;
     }
     if (old) old.remove();
