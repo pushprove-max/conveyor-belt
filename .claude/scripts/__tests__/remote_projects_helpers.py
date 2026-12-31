@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A Board with a remote build host that has the project shop, for dashboard-terminal-remote-projects.test.py."""
+"""A Board with a remote build host that has the project shop, for the dashboard-terminal-remote-*.test.py files."""
 import json
 import os
 import re
@@ -45,8 +45,10 @@ class RemoteProjectsCase(unittest.TestCase):
         self.remote_answer = (0, URL + '\n', '')
         self.clis_answer = (0, '')
         self.clis_doc = {'clis': MODELS, 'faults': {'opencode': 'opencode did not give its models: timed out'}}
-        # The conveyor-term service: its variables besides HOME and PATH, its login shell, and why a read of them fails.
+        # The conveyor-term service: its variables besides HOME and PATH, its login shell, why a read of them fails, and
+        # its option update-environment and tmux version.
         self.term_runs, self.term_env, self.term_shell, self.term_fault = True, {}, shell, ''
+        self.term_update, self.term_version = ['DISPLAY', 'SSH_AUTH_SOCK'], '3.6'
         self.ran = []
         self.sessions = []
         self.real_run = ds.run_script
@@ -77,7 +79,9 @@ class RemoteProjectsCase(unittest.TestCase):
                 self.term_runs = True
                 return subprocess.CompletedProcess(args, 0, '', '')
             self.assertEqual(args[2:], ['tmux', '-u', 'show-environment', '-g', '-s', ';',
-                                        'show-options', '-gv', 'default-shell'])
+                                        'display-message', '-p', '#{version}', ';',
+                                        'show-options', '-gv', 'default-shell', ';',
+                                        'show-options', '-gv', 'update-environment'])
             absent = 'conveyor-term: tmux socket absent: /run/tmux.sock (conveyor-term service is not running)\n'
             fault = self.term_fault if self.term_runs else absent
             return subprocess.CompletedProcess(args, 1 if fault else 0, '' if fault else self._tmux_env(), fault)
@@ -97,7 +101,7 @@ class RemoteProjectsCase(unittest.TestCase):
         env = {'HOME': os.environ['HOME'], 'PATH': os.environ['PATH'], **self.term_env}
         quoted = {k: re.sub(r'([$`"\\])', r'\\\1', v) for k, v in env.items()}
         lines = [f'{k}="{v}"; export {k};\n' for k, v in quoted.items()]
-        return ''.join(['unset GONE;\n', *lines, f'{self.term_shell}\n'])
+        return ''.join(['unset GONE;\n', *lines, *(f'{x}\n' for x in (self.term_version, self.term_shell, *self.term_update))])
 
     def _report(self, at, doc):
         dh.write(os.path.join(self.board, 'conveyor', 'state', 'clis.json'), json.dumps({**doc, 'at': at}))
@@ -109,6 +113,11 @@ class RemoteProjectsCase(unittest.TestCase):
 
     def _start(self, **more):
         return dh.post('/api/terms', {'kind': 'foreman', 'repo': 'shop', 'cli': 'claude', **more}, self.jar)
+
+    def _open(self):
+        r = dh.post('/api/terms/models', {}, self.jar)
+        self.assertEqual(r.status, 200, r.body)
+        return r.json()
 
     def _count(self, word):
         return sum(1 for args in self.ran if word in args)

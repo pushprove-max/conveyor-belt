@@ -4,6 +4,7 @@
 # beside the Board's own checkout when a start asks for it. Claude Code gets the user's trust for a copy made here.
 import concurrent.futures
 import contextlib
+import fnmatch
 import json
 import os
 import re
@@ -154,7 +155,10 @@ def _copy_project(repo, url, expected, board):
         except OSError as e:
             raise _copy_refused(f'.git/info/exclude: {e.strerror}') from None
         try:
-            _save_trust_fault(clone, 'Claude Code will ask whether to trust this folder until the Board saves its setting.')
+            with open(os.path.join(clone, '.git', COPY_FILE), 'x', encoding='utf-8'):
+                pass
+            _save_trust_fault(clone, 'Claude Code will ask whether to trust this folder until the Board saves its setting.',
+                              _copy_mark(clone))
         except OSError as e:
             raise _copy_refused(f'.git/{TRUST_FILE}: {e.strerror}') from None
         _publish(clone, dest, repo)
@@ -164,13 +168,15 @@ def _copy_project(repo, url, expected, board):
 
 
 def _terminal_env():
-    """The environment that the conveyor-term service gives each terminal: its unit can name another Claude account or
-    login shell than the Board's own environment does. None when terminals are off and the service does not run. Refused
-    or ValueError gives the reason when it cannot be read."""
+    """The environment that a terminal which the Board starts in the conveyor-term service gets: the service's unit can
+    name another Claude account or login shell than the Board's own environment does. For the variables that the option
+    update-environment names, and for PATH, tmux takes the Board's value in place of the service's. None when terminals
+    are off and the service does not run. Refused or ValueError gives the reason when it cannot be read."""
     import dashboard_server_term as _term
     import dashboard_server_term_policy as _term_policy
     # Without -u tmux writes "_" for each character that is not ASCII when the Board has no UTF-8 locale.
-    read = ('-u', 'show-environment', '-g', '-s', ';', 'show-options', '-gv', 'default-shell')
+    read = ('-u', 'show-environment', '-g', '-s', ';', 'display-message', '-p', '#{version}', ';',
+            'show-options', '-gv', 'default-shell', ';', 'show-options', '-gv', 'update-environment')
     run = _term.term_tmux_run(*read)
     if run.returncode != 0 and _term._term_tmux_matches(run.stderr, _term._TERM_TMUX_ABSENT):
         if _term_policy.term_policy_state()['mode'] == 'off':
@@ -184,9 +190,18 @@ def _terminal_env():
         if found[1]:
             env[found[1]] = re.sub(r'\\(.)', r'\1', found[2], flags=re.DOTALL)
         at = found.end()
-    shell = run.stdout[at:].removesuffix('\n')
-    if not os.path.isabs(shell) or '\n' in shell:
+    # The server's version, its shell, then one line for each pattern of update-environment.
+    version, shell, *patterns = [*run.stdout[at:].removesuffix('\n').split('\n'), '']
+    if not version or not os.path.isabs(shell):
         raise ValueError('tmux gave an environment that the Board does not understand')
+    for pattern in filter(None, patterns):
+        names = sorted(k for k in os.environ if fnmatch.fnmatchcase(k, pattern))
+        if re.match(r'3\.[0-3](?!\d)', version):
+            names = names[:1]  # before 3.4, tmux takes only the first variable that a pattern matches
+        env.pop(pattern, None)  # tmux removes a variable that the Board does not have
+        env.update({k: os.environ[k] for k in names})
+    if 'PATH' in os.environ:
+        env['PATH'] = os.environ['PATH']
     env['SHELL'] = shell  # tmux sets SHELL to this option in each terminal, whatever the service's own SHELL is
     return env
 
@@ -249,8 +264,9 @@ def _claude_lock(path):
         os.rmdir(lock)
 
 
-def _trust_in(path, checkout):
-    """Set the user's trust for checkout in one Claude Code settings file. An entry that has an answer keeps it."""
+def _trust_in(path, checkout, mark):
+    """Set the user's trust for checkout in one Claude Code settings file. An entry that has an answer keeps it. mark is
+    the copy's _copy_mark(). A folder that replaced the copy, also during the wait for the lock, is a ValueError."""
     import dashboard_server_projects_pending as _pending
     with _claude_lock(path):
         real = os.path.realpath(path)  # Claude Code also writes through a link
@@ -265,39 +281,45 @@ def _trust_in(path, checkout):
             raise TypeError('its content does not have the form that Claude Code writes')
         if TRUST_KEY not in entry:
             entry[TRUST_KEY] = True
+            if _copy_mark(checkout) != mark:
+                raise ValueError(f'another folder replaced the copy at {checkout}')
             _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-')
 
 
 def _copy_mark(checkout):
-    """What tells the COPY_FILE that the Board wrote from a copy of it. A move of the checkout keeps both numbers. The
-    system sets the change time, so a restore cannot bring the old one back, also where it gets the same inode."""
-    st = os.stat(os.path.join(checkout, '.git', COPY_FILE))
-    return [st.st_ino, st.st_ctime_ns]
+    """What tells the COPY_FILE that the Board wrote from a copy of it. A move of the checkout keeps the three numbers.
+    The system sets the change time, so a restore cannot bring the old one back, also where it gets the same inode. A
+    Btrfs snapshot keeps both, but it is another subvolume, and Btrfs puts the subvolume's ID in the filesystem ID. The
+    device number is not used: Btrfs can give another one at each mount. A volume that is itself rolled back, as with
+    `zfs rollback`, brings all three back."""
+    path = os.path.join(checkout, '.git', COPY_FILE)
+    st = os.stat(path)
+    return [st.st_ino, st.st_ctime_ns, os.statvfs(path).f_fsid]
 
 
-def _save_trust_fault(checkout, reason):
+def _save_trust_fault(checkout, reason, mark):
+    """mark is the _copy_mark() of the copy, read before any wait: a folder that replaced the copy since then does not
+    match it, and so is not tried again."""
     import dashboard_server_projects_pending as _pending
-    with open(os.path.join(checkout, '.git', COPY_FILE), 'a', encoding='utf-8'):
-        pass  # makes the file, or leaves it as it is
     _pending._write_json_atomic(os.path.join(checkout, '.git', TRUST_FILE),
-                                {'reason': reason, 'mark': _copy_mark(checkout)}, 0o600, '.conveyor-trust.tmp-')
+                                {'reason': reason, 'mark': mark}, 0o600, '.conveyor-trust.tmp-')
 
 
 def _trust_record(checkout):
-    """(why Claude Code asks to trust the copy made at checkout or None, whether the Board can try again to save its
-    trust). (None, False) for a checkout that the Board did not make. One whose files do not read is not tried again:
-    the Board does not know that it made it."""
+    """(why Claude Code asks to trust the copy made at checkout or None, the copy's _copy_mark() if the Board can try
+    again to save its trust, else None). (None, None) for a checkout that the Board did not make. One whose files do not
+    read is not tried again: the Board does not know that it made it."""
     path = os.path.join(checkout, '.git', TRUST_FILE)
     try:
         with open(path, encoding='utf-8') as f:
             doc = json.load(f)
         reason, mark = doc['reason'], doc['mark']
-        return (reason, True) if mark == _copy_mark(checkout) else (None, False)
+        return (reason, mark) if mark == _copy_mark(checkout) else (None, None)
     except (FileNotFoundError, NotADirectoryError):
-        return None, False
+        return None, None
     except (OSError, ValueError, TypeError, KeyError) as e:
         why = getattr(e, 'strerror', None) or e
-        return f'Could not read whether Claude Code trusts this folder in {path}: {why}', False
+        return f'Could not read whether Claude Code trusts this folder in {path}: {why}', None
 
 
 def trust_fault(checkout):
@@ -306,9 +328,9 @@ def trust_fault(checkout):
     return _trust_record(checkout)[0]
 
 
-def _trust_copy(checkout, raw):
-    """Claude Code does not ask to trust the copy made at checkout. A failure does not stop the copy: TRUST_FILE keeps
-    the reason for the wizard's step and for New terminal, and Claude Code asks."""
+def _trust_copy(checkout, raw, mark):
+    """Claude Code does not ask to trust the copy made at checkout, whose _copy_mark() is mark. A failure does not stop
+    the copy: TRUST_FILE keeps the reason for the wizard's step and for New terminal, and Claude Code asks."""
     faults = []
     service = login = None
     try:
@@ -322,14 +344,17 @@ def _trust_copy(checkout, raw):
     inherited = [os.environ.get('CLAUDE_CONFIG_DIR'), (service or {}).get('CLAUDE_CONFIG_DIR'), login]
     for path in _claude_settings_files(raw, inherited):
         try:
-            _trust_in(path, checkout)
+            _trust_in(path, checkout, mark)
         except (OSError, TypeError, ValueError) as e:
             faults.append(f'Could not write its setting in {path}: {getattr(e, "strerror", None) or e}')
     try:
         if faults:
             reason = 'Claude Code will ask whether to trust this folder. ' + '; '.join(faults)
             print(f'dashboard: {checkout}: {reason}', file=sys.stderr, flush=True)
-            _save_trust_fault(checkout, reason)
+        if _trust_record(checkout)[1] != mark:
+            return  # another folder replaced the copy: its files stay as they are
+        if faults:
+            _save_trust_fault(checkout, reason, mark)
         else:
             for name in (TRUST_FILE, COPY_FILE):
                 os.remove(os.path.join(checkout, '.git', name))
@@ -400,8 +425,8 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False):
     with _COPY_LOCKS.setdefault(repo, threading.Lock()):
         real = find() or _copy_project(repo, url, expected, board)
         # A new copy, or one whose trust was not saved. A failed write is tried again, so a start shows a current reason.
-        if _trust_record(real)[1]:
-            _trust_copy(real, meta['raw'])
+        if mark := _trust_record(real)[1]:
+            _trust_copy(real, meta['raw'], mark)
     # GET /api/terms and the Foreman's own launcher look without ssh, by the repository's name. Where that misses this
     # checkout (the project has another name, or a fork is beside it), the saved identity finds it.
     if find(None) != real:
