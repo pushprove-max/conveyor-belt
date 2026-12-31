@@ -747,6 +747,36 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 `termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
 `termaid` or `uvx`.
 
+### Composer pickers, Quick Commands, Session History and CLI handoff
+
+In `/terminal`, the Chat composer, session rail, and pane menus add cross-CLI authoring and recovery tools for local
+sessions. Remote `host-` sessions do not support `@`/`/` suggestions or **Continue in…** handoff; when selected, the
+UI disables handoff or displays the refusal text inline.
+
+- **@ Files and / Skills:** Type `@` or select **@ Files** to search tracked workspace files through
+  `GET /api/terms/<id>/suggest?kind=file&q=`. Selecting a match inserts a backticked repo-relative path without
+  sending the message. Type `/` or select **/ Skills** to search discovered commands and skills through
+  `GET /api/terms/<id>/suggest?kind=command&q=`. Verified native entries insert their `/cmd` or `$skill` trigger;
+  unverified entries insert plain prose text instead, without sending synthetic `Escape` keys. Use `ArrowUp`,
+  `ArrowDown`, `Enter`, `Tab`, and `Escape` to move through and close the picker.
+- **Quick Commands:** Select **Quick Commands** to open a popover on desktop or a bottom sheet above the keyboard on
+  narrow phones (390 px). Commands sync per user through `GET` and `PUT /api/terms/commands`, split into **Global**
+  and **Project** lists. Select **Insert** to add the text to the composer without sending. Select **Run** to send
+  it immediately without overwriting your unsent draft. **Run** is disabled while a turn is active or the terminal is
+  locked. Select **Manage** to add, edit, or delete commands inline.
+- **Session History:** Select **Session History** in the rail footer to search past Claude, Codex, OpenCode, and
+  Antigravity sessions through `GET /api/terms/history/search`. Admins and single-owner local users can switch between
+  **Managed** and **All repo**; non-admin multi-user members see only **Managed**. Each result shows a CLI and lane
+  chip, timestamp, title, matching snippet, and the actions valid for that session: **Open live**, **Resume**
+  (`POST /api/terms/history/<ref>/resume`), **Start fresh with context**, or **Copy prompt**. When a recorded folder
+  no longer exists, **Resume** is omitted and the missing path is shown.
+- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾** to hand
+  off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
+  editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
+  file count, and warnings (for example, when Research startup moves to a newer `main`). **Open in …** refuses while
+  the source turn is running or when the Fast lane already has an active writer. After launch, the brief is staged in
+  the target composer without pressing Enter; if staging fails, a notice explains why.
+
 ### Terminal browser
 
 Each `/terminal` session (local shells, Foremen, Fast lanes, Research lanes, and remote SSH shells) reserves its own

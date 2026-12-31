@@ -27,6 +27,8 @@
       window.DASH_TERM_PULSE.collectPulseEls(byId),
       window.DASH_TERM_SPLIT.collectSplitEls(byId),
       window.DASH_TERM_EXITED.collectExitedEls(byId),
+      window.DASH_TERM_HISTORY_SEARCH ? window.DASH_TERM_HISTORY_SEARCH.collectHistorySearchEls(byId) : {},
+      window.DASH_TERM_HANDOFF ? window.DASH_TERM_HANDOFF.collectHandoffEls(byId) : {},
       window.DASH_TERM_DISPLAY.collectAllEls(byId),
       window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.collectChatEls(byId) : {},
       { btnBrowser: byId('btn-browser') },
@@ -42,6 +44,8 @@
   let termPulse = null;
   let termSplit = null;
   let termExited = null;
+  let termHistorySearch = null;
+  let termHandoff = null;
   let termDesktop = null;
   let termRename = null;
   let termChat = null;
@@ -133,6 +137,7 @@
     termChrome.renderEmptyState();
     termChrome.renderStatusBar();
     if (termExited) termExited.syncClearExited();
+    if (termHistorySearch) termHistorySearch.sync();
     if (termChat) termChat.syncAll();
     if (termUi) termUi.syncToolbar();
     if (termPulse) termPulse.syncScopeUi();
@@ -168,6 +173,14 @@
     });
     if (url === '/api/terms') invalidate();
     return result;
+  }
+
+  async function putJson(url, body) {
+    return fetchJson(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
   }
 
   function pruneDeadTabs(liveIds, keepId) {
@@ -490,6 +503,7 @@
     state.researchSetupDirty = null;
     state.models = {};
     state.efforts = {};
+    if (termHistorySearch) termHistorySearch.reset();
     if (termPage && termPage.reset) termPage.reset();
     closeAllTabs();
   }
@@ -668,6 +682,10 @@
         return;
       }
       if (termChat && termChat.handleEscape()) {
+        ev.preventDefault();
+        return;
+      }
+      if (termHistorySearch && termHistorySearch.handleEscape()) {
         ev.preventDefault();
         return;
       }
@@ -864,12 +882,27 @@
     },
   });
   termExited = window.DASH_TERM_EXITED.createTermExited({ els, state, actions: { focusQuiet, postJson, loadTerms, renderChrome, showNotice, activateSession } });
+  termHistorySearch = window.DASH_TERM_HISTORY_SEARCH ? window.DASH_TERM_HISTORY_SEARCH.createHistorySearch({
+    els, state, actions: { fetchJson, postJson, loadTerms, activateSession, focusQuiet, showNotice, loadMe: () => termModals.loadMe() },
+  }) : null;
+  termHandoff = window.DASH_TERM_HANDOFF ? window.DASH_TERM_HANDOFF.createTermHandoff({
+    els,
+    state,
+    actions: { postJson, setErr, setModalState, activateSession, loadTerms, showNotice },
+    agentStateOf: (id) => {
+      const s = state.sessions.find((x) => x.id === id);
+      const entry = state.tabs.get(id);
+      const st = entry ? entry.status : 'idle';
+      const ag = s && window.CT_TERM_STATUS?.resolveSessionAgentStatus?.(s, entry, st === 'connecting' ? 'idle' : st);
+      return (ag && ag.state) || (s && !s.dead && s.agentState) || null;
+    },
+  }) : null;
   termRename = window.DASH_TERM_STATUS.createRenameController({
     els, state, actions: { postJson, renderChrome, showNotice, focusQuiet, focusEntry, isVisible },
   });
   termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
     els, state,
-    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, onFontSizeChange: () => { if (termChat) termChat.syncAfterFontSize(); }, openRename: (id, opener) => termRename.open(id, opener), pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
+    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, onFontSizeChange: () => { if (termChat) termChat.syncAfterFontSize(); }, openRename: (id, opener) => termRename.open(id, opener), openHandoff: (id, opener) => { if (termHandoff) termHandoff.open(id, opener); }, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
   });
   termSplit = window.DASH_TERM_SPLIT.createTermSplit({
     els,
@@ -887,6 +920,7 @@
       mountAndConnectEntry,
       reconnectIfIdle,
       openRename: (id, opener) => termRename.open(id, opener),
+      openHandoff: (id, opener) => { if (termHandoff) termHandoff.open(id, opener); },
       closeOtherMenus: () => { if (termDesktop) termDesktop.closeMenus(); if (termRename) termRename.close(false); },
       isPulseDocked: () => Boolean(termPulse && termPulse.isDocked()),
       getPulseWidth: () => (termPulse ? termPulse.getWidth() : 0),
@@ -929,6 +963,8 @@
     actions: {
       fetchJson,
       postJson,
+      putJson,
+      openHandoff: (id, opener) => { if (termHandoff) termHandoff.open(id, opener); },
       isEntryVisible,
       focusQuiet,
       focusEntry,

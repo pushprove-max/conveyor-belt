@@ -930,6 +930,8 @@
     isResearchSetupEligible,
     policyMfaBlockReason,
     researchSetupForRepo,
+    researchCliForRepo,
+    researchModelForRepo,
     shellTargetPolicy,
   });
 })();

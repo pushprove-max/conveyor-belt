@@ -339,6 +339,9 @@ export async function bootTerminalPage({
   w.eval(read('terminal-chat-prompt.js'));
   w.eval(read('terminal-chat-pending.js'));
   w.eval(read('terminal-chat-input.js'));
+  w.eval(read('terminal-pickers.js'));
+  w.eval(read('terminal-history-search.js'));
+  w.eval(read('terminal-handoff.js'));
   w.eval(read('terminal-chat-composer.js'));
   w.eval(read('terminal-chat-lightbox.js'));
   w.eval(read('terminal-chat-status.js'));

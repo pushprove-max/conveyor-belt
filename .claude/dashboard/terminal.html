@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 <link rel="stylesheet" href="/terminal.css">
 <link rel="stylesheet" href="/terminal-browser.css">
+<link rel="stylesheet" href="/terminal-mobility.css">
 <link rel="stylesheet" href="/voice-mic.css">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
@@ -67,6 +68,9 @@
 <script defer src="/terminal-chat-input.js"></script>
 <script defer src="/parts/voice-mic-rules.js"></script>
 <script defer src="/parts/voice-mic.js"></script>
+<script defer src="/terminal-pickers.js"></script>
+<script defer src="/terminal-history-search.js"></script>
+<script defer src="/terminal-handoff.js"></script>
 <script defer src="/terminal-chat-composer.js"></script>
 <script defer src="/terminal-chat-lightbox.js"></script>
 <script defer src="/terminal-chat-status.js"></script>
@@ -156,6 +160,7 @@
           <button type="button" class="mitem" id="btn-more-copy-id" disabled><span>Copy session ID</span></button>
           <button type="button" class="mitem" id="btn-more-copy-attach" disabled><span>Copy attach command</span></button>
           <button type="button" class="mitem" id="btn-more-rename" disabled><span>Rename session…</span></button>
+          <button type="button" class="mitem" id="btn-more-handoff" disabled><span>Continue in…</span></button>
           <button type="button" class="mitem" id="btn-more-reset" disabled><span>Reset terminal</span></button>
           <div class="msep"></div>
           <button type="button" class="mitem" id="btn-policy"><span>Policy</span></button>
@@ -172,6 +177,19 @@
       <div class="srail-title"><strong></strong><button type="button" id="rail-close" aria-label="Close">×</button></div>
       <div id="rail-result" role="status"></div>
       <div class="srail-list" id="srail-list"></div>
+      <section class="srail-hist" id="srail-hist" aria-label="Session History" hidden>
+        <div class="srail-hist-head">
+          <strong>Session History</strong>
+          <div class="srail-hist-scope" role="group" aria-label="History scope">
+            <button type="button" class="tbtn active" id="srail-hist-managed" aria-pressed="true">Managed</button>
+            <button type="button" class="tbtn" id="srail-hist-all" aria-pressed="false" hidden>All repo</button>
+            <button type="button" class="tbtn" id="srail-hist-close" aria-label="Close session history">×</button>
+          </div>
+        </div>
+        <input type="search" class="srail-hist-search" id="srail-hist-search" placeholder="Search past sessions…" aria-label="Search past sessions" autocomplete="off" spellcheck="false">
+        <div class="tbanner bad" id="srail-hist-err" role="alert" hidden></div>
+        <div class="srail-hist-list" id="srail-hist-list"></div>
+      </section>
       <div class="srail-foot">
         <div class="clear-exited-pop" id="clear-exited-pop" role="region" aria-label="Clear exited confirmation" hidden>
           <strong id="clear-exited-title"></strong>
@@ -181,6 +199,7 @@
             <button type="button" class="tbtn btn-danger" id="btn-clear-exited-confirm">Remove</button>
           </div>
         </div>
+        <button type="button" class="quick-btn" id="btn-rail-history" aria-expanded="false" aria-controls="srail-hist" hidden><span>Session History</span><span>⌕</span></button>
         <button type="button" class="quick-btn" id="btn-rail-new"><span>+ New terminal</span><span>⌘</span></button>
         <button type="button" class="quick-btn" id="btn-clear-exited" aria-expanded="false" aria-controls="clear-exited-pop" hidden>Clear exited (0)</button>
         <button type="button" class="quick-btn" id="btn-rail-hide"><span>Hide rail</span><span>◧</span></button>
@@ -624,6 +643,48 @@
     <div class="mfoot">
       <button type="button" class="btn" id="policy-cancel">Cancel</button>
       <button type="submit" class="btn btn-primary" id="policy-submit">Save policy</button>
+    </div>
+  </form>
+</div>
+<div class="ov-bg" id="modal-handoff" hidden>
+  <form class="modal wide" id="form-handoff" role="dialog" aria-modal="true" aria-labelledby="handoff-title" novalidate>
+    <div class="mhead">
+      <h2 id="handoff-title">Continue in another CLI</h2>
+      <span class="chip chip-cli-codex" id="handoff-target-chip">Target: Codex</span>
+      <button type="button" class="btn" id="handoff-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="field-grid">
+        <div class="field">
+          <label for="handoff-cli">Target CLI</label>
+          <select id="handoff-cli" name="targetCli">
+            <option value="codex">Codex</option>
+            <option value="claude">Claude</option>
+            <option value="opencode">OpenCode</option>
+            <option value="antigravity">Antigravity</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="handoff-lane">Target lane</label>
+          <select id="handoff-lane" name="targetLane">
+            <option value="lane-fast">Fast lane</option>
+            <option value="lane-research">Research lane</option>
+          </select>
+        </div>
+      </div>
+      <div class="handoff-meta" id="handoff-meta"></div>
+      <div class="warn-box" id="handoff-blocked" role="alert" hidden></div>
+      <div class="info-box" id="handoff-warnings" role="status" hidden></div>
+      <div class="field">
+        <label for="handoff-brief">Editable context brief</label>
+        <textarea class="handoff-brief" id="handoff-brief" name="brief" rows="8"></textarea>
+      </div>
+      <p class="err-box" id="handoff-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="handoff-refresh">Refresh brief</button>
+      <button type="button" class="btn" id="handoff-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="handoff-submit">Open in Codex</button>
     </div>
   </form>
 </div>
