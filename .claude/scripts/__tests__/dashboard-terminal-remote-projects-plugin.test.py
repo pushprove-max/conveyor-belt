@@ -24,6 +24,12 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
         with open(os.path.join(checkout, '.claude', 'settings.local.json'), encoding='utf-8') as f:
             return json.load(f)
 
+    def _one_machine(self, shop):
+        """Make the Board's machine the build host too, with the wizard's job pending for its checkout shop."""
+        ds.enqueue_pending(JOB, 'onebox')  # as the wizard's start does
+        self.hosts = {'host': 'onebox', 'local': True, 'main': self.board, 'records': [{'repo': 'shop', 'main': shop}]}
+        self._write_hosts()
+
     def _failed(self, step):
         """The reason of the wizard's last step, which failed."""
         registered, [(_, state, reason)] = step()
@@ -107,9 +113,7 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
         shop = init_main_repo(os.path.join(self.parent, 'shop-here'))
         self._plugin_records({'id': PLUGIN, 'projectPath': self.board})
         with self._finished_job(shop) as (poll, step):
-            ds.enqueue_pending(JOB, 'onebox')  # as the wizard's start does
-            self.hosts = {'host': 'onebox', 'local': True, 'main': self.board, 'records': [{'repo': 'shop', 'main': shop}]}
-            self._write_hosts()
+            self._one_machine(shop)
             self.assertEqual(step(), (True, [('board-plugin', 'running', None)]))
             poll()
             self._copy_ends()
@@ -128,6 +132,29 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
             self.assertIn('verified local checkout for shop is missing', self._failed(step))
             self.assertFalse(os.path.exists(os.path.join(other, '.claude', 'settings.local.json')))
         self.assertEqual(self._count('clone'), 0)
+
+    def test_wizard_starts_no_session_in_a_checkout_that_is_not_trusted(self):
+        # Bug: the wizard made the plugin's first record with `claude -p --init-only`. Print mode trusts the folder, so
+        # the repository's Setup hook ran as the Board's user where managed settings keep the hooks on.
+        shop, managed = os.path.join(self.parent, 'shop-here'), os.path.join(self.parent, 'managed')
+        hook = {'hooks': [{'type': 'command', 'command': 'touch hook-ran'}]}
+        dh.write(os.path.join(shop, '.claude', 'settings.json'), json.dumps({'hooks': {'Setup': [hook]}}))
+        init_main_repo(shop)  # commits the hook
+        dh.write(os.path.join(managed, 'managed-settings.json'), '{"disableAllHooks": false}')
+        self._plugin_records({'id': PLUGIN, 'projectPath': self.board})
+        self._board_plugin_on()
+        # A configuration profile of the Mac that runs this test would outrank that file.
+        with mock.patch.multiple('pylib.claudeplugin', MANAGED=managed, PROFILES=()), self._finished_job(shop) as (poll, step):
+            self._one_machine(shop)
+            poll()
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-plugin', 'done', None)]))
+        self.assertEqual(self._settings(shop), {'enabledPlugins': {PLUGIN: True}})
+        with open(os.path.join(self.bin, 'calls'), encoding='utf-8') as f:
+            calls = [json.loads(line) for line in f]
+        self.assertIn(os.path.realpath(shop), [folder for folder, _ in calls])
+        # The list runs no hook. Any other command can start a session.
+        self.assertEqual([args for _, args in calls if args != ['plugin', 'list', '--json']], [])
 
     def test_copy_fails_with_no_claude_code(self):
         # Bug: with no Claude Code on the Board's machine the copy was shown as done, with the plugin off.
