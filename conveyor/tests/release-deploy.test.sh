@@ -201,6 +201,55 @@ t_deploylocksuite() {
   echo go > "$STUB/suitego"; wait "$pid" && tagged v1.1.0 || fail "the release did not go out: $(cat "$STUB/run.out")"
 }
 
+# The notes of 1.2.0 saved, and a push under way: it holds its share of the landing lock, as holdtake() takes it, until
+# pushends.
+pushes() {
+  local x
+  mkdir -p "$ST/release" && printf '# 1.2.0\n\n## Fixes\n\n- A fix\n' > "$ST/release/1.2.0.md" && mkfifo "$STUB/pushup" "$STUB/pushgo" || fail "the push could not be set up"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'holdtake; echo "$?" > "$STUB/pushup"; read -r _ < "$STUB/pushgo"' &
+  read -r x < "$STUB/pushup" && [ "$x" = 0 ] || fail "the push did not take its share of the landing lock"
+}
+pushends() { echo go > "$STUB/pushgo"; }
+
+# Bugs: with no release running, a release-prep given open descriptors of prep.lock and the release hold wrote prep.json,
+# which the Board does not show, as if it ran beside a release; and it began its suite while a push was under way.
+t_deployprepalone() {
+  local open hold land hf line='' out='' rel=$T/$CASE/cards/release
+  dtsetup; mkdir -p "$rel"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'echo "$RELHOLD"'; hf=$(tail -n 1 "$T/$CASE/run.out")
+  pushes
+  exec {open}>>"$rel/prep.lock" {hold}>>"$hf" {land}>>"${hf%.hold}.landing" || fail "the locks could not be opened"
+  exec 5< <(CONVEYOR_RELEASE_LOCK=$open CONVEYOR_RELEASE_HOLD=$hf CONVEYOR_RELEASE_HOLD_FDS="$hold $land" loop release-prep 1.2.0 2>&1)
+  exec {open}>&- {hold}>&- {land}>&-
+  while [[ $line != *'a push runs: the run starts once it ends'* ]]; do
+    read -r -t 60 line <&5 || fail "release-prep did not wait for the push: $out"
+    out+=$line$'\n'
+  done
+  [ ! -e "$RUN" ] && [[ $out != *'the suite runs on'* ]] || fail "release-prep began while a push was under way: $out"
+  pushends; out+=$(cat <&5); exec 5<&-
+  [ "$(jq -c '[.step, .version, .state]' "$RUN")" = '["release-prep","1.2.0","passed"]' ] && [ ! -e "$rel/prep.json" ] \
+    || fail "the record of a release-prep with no release beside it: $(cat "$RUN" "$rel/prep.json" 2>&1) $out"
+}
+
+# Bug: a release-run prep begun beside a release wrote over that release's record, which `release-run deploy again` reads,
+# when its deployment failed before the release-prep read the record. A push holds the release-prep there meanwhile.
+t_deployprephanded() {
+  local pid out rel=$T/$CASE/cards/release
+  dtsetup; dtblock; echo '[{"context":"conveyor/release-suite","state":"success"}]' > "$STUB/statuses"
+  loop release 1.1.0 > "$STUB/run.out" 2>&1 & pid=$!
+  dtwaits; pushes
+  out=$(loop release-run prep 1.2.0 2>&1) || fail "release-run prep did not start: $out"
+  dtset '.runs[0] += {status: "completed", conclusion: "failure"} | .jobs[1] += {status: "completed", conclusion: "failure"} | .jobs[1].steps[0].conclusion = "failure"'
+  dtgo; wait "$pid" && fail "the release went out over a failed deployment: $(cat "$STUB/run.out")"
+  [ ! -e "$rel/prep.json" ] || fail "the release-prep did not wait for the push: $(cat "$rel/prep.log")"
+  pushends; flock -w 120 "$rel/prep.lock" true || fail "the release-prep did not end: $(cat "$rel/prep.log")"
+  [ "$(jq -c '[.step, .version, .state, .deploy.status]' "$RUN")" = '["release","1.1.0","refused","failed"]' ] \
+    && [ "$(jq -c '[.step, .version, .state]' "$rel/prep.json")" = '["release-prep","1.2.0","passed"]' ] \
+    || fail "the records of a release-prep whose release failed first: $(cat "$RUN" "$rel/prep.json" "$rel/prep.log" 2>&1)"
+}
+
 # Bug: a release tagged a commit whose suite failed during its wait: the pass it began on was a box's, and the suite of
 # a release-prep on this machine then posted a failure on the same commit.
 t_deployprepred() {

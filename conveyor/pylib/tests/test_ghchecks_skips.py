@@ -214,12 +214,36 @@ jobs:
         # another form than the parser: its Deploy was read as the matrix's, which asks for failure().
         failing = text.replace("- name: Deploy\n", "- name: Deploy\n        if: failure()\n")
         for own, name in (("name: >-\n          Audit\n          trail\n        run: ./audit.sh", "Audit trail"),
+                          # GitHub cuts the name at a line break that YAML keeps: at a blank line, or in a literal text.
+                          ("name: >-\n          Audit\n\n          trail\n        run: ./audit.sh", "Audit"),
+                          ("name: |-\n          Audit\n          trail\n        run: ./audit.sh", "Audit"),
                           ("run: >\n          ./audit.sh\n          --all", "Run ./audit.sh --all"),
                           ("name: !!str Audit\n        run: ./audit.sh", "Audit")):
             staging = f"\n      - {own}\n      - name: Deploy\n        if: ${{{{ false }}}}\n        run: ./deploy.sh"
             answer = skips.verdict(failing % staging, [job("build (linux)", ("Deploy", "skipped"), ("Report", "skipped")),
                                                        job("build (staging)", (name, "success"), ("Deploy", "skipped"), ("Report", "success"))])
             self.assertEqual((answer["ok"], answer["step"]), (False, "Deploy"), own)
+
+    def test_folded_step_names_with_one_first_line(self) -> None:
+        """Bug: a deployment that passed was refused, as each of two folded names was read as its first line and any
+        text, so the skipped `Notify failure` was read as `Notify success` too."""
+        text = """
+jobs:
+  deploy:
+    steps:
+      - name: >-
+          Notify
+          failure
+        if: failure()
+        run: ./notify.sh failure
+      - name: >-
+          Notify
+          success
+        run: ./notify.sh success
+"""
+        steps = [{"name": "Notify failure", "conclusion": "skipped"}, {"name": "Notify success", "conclusion": "success"}]
+        self.assertEqual(skips.verdict(text, [{"name": "deploy", "conclusion": "success", "steps": steps}]),
+                         {"ok": True, "reason": "", "job": "", "step": ""})
 
 
 if __name__ == "__main__":

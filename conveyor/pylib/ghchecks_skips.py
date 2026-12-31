@@ -14,6 +14,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import Any
 
 from .ghchecks_yaml import YamlError, parse_workflow
@@ -39,41 +40,54 @@ def only_after_failure(cond: Any) -> bool:
     return all(any(term.strip() in ON_FAILURE for term in part.split("&&")) for part in text.split("||"))
 
 
-def _text(value: Any) -> str:
-    """The text GitHub shows for a name in the file, with ANY where this file does not settle it: the parser keeps the
-    lines of a folded (`>`) text apart, a tag or an anchor in the text, and a number or a true as its value."""
+def _first_lines(text: str) -> list[str]:
+    """What GitHub can show of a step's text, which it cuts at the first line break. The parser does not tell a literal
+    (`|`) text, cut after its first line, from a folded (`>`) one, whose lines YAML joins with a space up to a blank
+    line or one with a deeper indent."""
+    first, *more = EXPR_RE.sub(ANY, text).strip().splitlines() or [""]
+    joined = takewhile(lambda line: line.strip() and line[0] not in " \t", more)
+    return list(dict.fromkeys([first.strip(), " ".join([first, *joined]).strip()]))
+
+
+def _texts(value: Any) -> list[str]:
+    """The texts GitHub can show for a name in the file, ANY where this file does not settle it: the parser keeps a tag
+    or an anchor in the text, and a number or a true as its value."""
     if not isinstance(value, str) or value[:1] in ("!", "&", "*"):
-        return ANY
-    return ANY.join(line.strip() for line in EXPR_RE.sub(ANY, value).strip().splitlines())
+        return [ANY]
+    return _first_lines(value)
 
 
-def _step_name(step: dict[str, Any]) -> str:
-    """The name GitHub gives the step in a run."""
+def _step_names(step: dict[str, Any]) -> list[str]:
+    """The names GitHub can give the step in a run."""
     if step.get("name") is not None:
-        return _text(step["name"])
-    if step.get("uses") is not None:
-        return f"Run {_text(step['uses'])}"
-    # GitHub shows the first line of the script. Of a folded one, that line can go on with the next.
-    first, *more = EXPR_RE.sub(ANY, str(step.get("run") or "")).strip().splitlines() or [""]
-    return f"Run {first.strip()}" + (ANY if more else "")
+        return _texts(step["name"])
+    shown = _texts(step["uses"]) if step.get("uses") is not None else _first_lines(str(step.get("run") or ""))
+    return [f"Run {text}" for text in shown]
+
+
+def _job_names(name: Any) -> list[str]:
+    """The names GitHub can show for the job. Whether it cuts one at a line break is not known: all its lines count too."""
+    names = _texts(name)
+    lines = EXPR_RE.sub(ANY, str(name)).strip().splitlines()
+    return names if len(lines) < 2 else [*names, ANY.join(line.strip() for line in lines)]
 
 
 @dataclass
 class Part:
-    """A job of the workflow, or a step of a job, with its name (_text()) and its `if:` (None without one)."""
-    name: str
+    """A job of the workflow, or a step of a job, with the names it can show as and its `if:` (None without one)."""
+    names: list[str]
     cond: Any
     matrix: bool = False
     steps: list[Part] = field(default_factory=list)
 
     def shown_once(self) -> bool:
         """True when each run shows it one time, by just this name."""
-        return not self.matrix and not EXPR_RE.search(self.name)
+        return not self.matrix and len(self.names) == 1 and not EXPR_RE.search(self.names[0])
 
     def can_show(self, shown: str) -> bool:
         """Whether GitHub can show it as shown: an expression gives any text, a matrix can add " (<values>)"."""
-        text = ".*".join(re.escape(part) for part in EXPR_RE.split(self.name))
-        return re.fullmatch(text + (r"( \(.*)?" if self.matrix else ""), shown, re.DOTALL) is not None
+        texts = (".*".join(re.escape(part) for part in EXPR_RE.split(name)) for name in self.names)
+        return any(re.fullmatch(text + (r"( \(.*)?" if self.matrix else ""), shown, re.DOTALL) for text in texts)
 
 
 def workflow_jobs(text: str) -> list[Part]:
@@ -85,11 +99,11 @@ def workflow_jobs(text: str) -> list[Part]:
     for key, job in doc_jobs.items():
         if not isinstance(job, dict):
             raise YamlError(f"the job {key} is not a mapping")
-        mine = Part(_text(job["name"]) if job.get("name") else str(key), job.get("if"), bool(job.get("strategy")))
+        mine = Part(_job_names(job["name"]) if job.get("name") else [str(key)], job.get("if"), bool(job.get("strategy")))
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 raise YamlError(f"a step of the job {key} is not a mapping")
-            mine.steps.append(Part(_step_name(step), step.get("if")))
+            mine.steps.append(Part(_step_names(step), step.get("if")))
         jobs.append(mine)
     return jobs
 
@@ -97,7 +111,7 @@ def workflow_jobs(text: str) -> list[Part]:
 def _named(shown: list[str], name: str, parts: list[Part]) -> list[Part]:
     """The parts that the item GitHub shows as name can be, of all the names shown. A run lists each part, so when the
     name stands there just as often as the file has it, no expression made it."""
-    own = [part for part in parts if part.shown_once() and part.name == name]
+    own = [part for part in parts if part.shown_once() and part.names == [name]]
     if own and len(own) == shown.count(name):
         return own
     return [part for part in parts if part.can_show(name)]

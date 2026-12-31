@@ -1306,6 +1306,8 @@ RELLANDING=${STATE%/*}/release.landing
 # relhold <command name>: both, kept until this process ends, for release-prep and release (rellock()) and for the
 # run release-run starts (releasego()). Its release-prep and release are told by CONVEYOR_RELEASE_HOLD (RELHOLD's
 # path) that the run that started them holds it: they inherit it, and a second hold of their own would wait for ever.
+# Both locks are asked of the inherited descriptors too, which answer at once when they hold them: one that is only
+# open holds nothing, and waits here for the push or landing under way, as any other run.
 # The run's version goes into RELHOLD before it is held, and so before the wait on the landings and pushes under way:
 # the snapshot names the release the queue waits for from it while the hold is held (relwait(),
 # pylib/snapshot/assemble.py), as the run's record names the release before (relstart() writes it after the wait).
@@ -1316,9 +1318,10 @@ RELLANDING=${STATE%/*}/release.landing
 # whole run (the wait on the deployment test, lib/reldeploy.sh), and relholdtake() takes them again for all of it.
 RELHOLDFDS=''
 relhold() { # <command name> <version>
-  local h l
-  if [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ]; then RELHOLDFDS=${CONVEYOR_RELEASE_HOLD_FDS:-}; unset CONVEYOR_RELEASE_HOLD CONVEYOR_RELEASE_HOLD_FDS; return 0; fi
-  { exec {h}>>"$RELHOLD" {l}>>"$RELLANDING"; } 2>/dev/null || { echo "conveyor: $1: the release hold could not be made; nothing run" >&2; return 1; }
+  local h='' l=''
+  [ "${CONVEYOR_RELEASE_HOLD:-}" != "$RELHOLD" ] || read -r h l <<<"${CONVEYOR_RELEASE_HOLD_FDS:-}"
+  unset CONVEYOR_RELEASE_HOLD CONVEYOR_RELEASE_HOLD_FDS
+  { p_fdis "$h" "$RELHOLD" && p_fdis "$l" "$RELLANDING"; } || { exec {h}>>"$RELHOLD" {l}>>"$RELLANDING"; } 2>/dev/null || { echo "conveyor: $1: the release hold could not be made; nothing run" >&2; return 1; }
   printf '%s\n' "$2" > "$RELHOLD" 2>/dev/null || :
   RELHOLDFDS="$h $l"
   relholdtake "$1" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
