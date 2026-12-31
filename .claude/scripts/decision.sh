@@ -142,9 +142,9 @@ answered() {
   append "$2"
 }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-# PICKED: the end of an answer given in a session's picker, " (<ruling id>)" (.claude/hooks/ruling-log.sh). Twin of
-# FOREMANPICK (conveyor/lib/foremanfirst.sh).
-PICKED=' \([A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
+# PICKED: the end of an answer given in a session's picker, " (<ruling id>)" or " (typed, <ruling id>)"
+# (.claude/hooks/ruling-log.sh). Twin of FOREMANPICK (conveyor/lib/foremanfirst.sh).
+PICKED=' \((typed, )?[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
 # said <row>: what became of a decision, for a refusal: the answer, who gave it (its mark, else a picker's ruling id) and when.
 said() {
   local mk=${L%.jsonl}.answeredby.jsonl; [ -e "$mk" ] || mk=/dev/null

@@ -155,9 +155,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   retrynotes_apply "$l" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
   # The blocked line carries when the owner gave the card back (retriedAt): the wait ends there, not at the next pick. The blocked line of card SAIDCARD carries the owner's answers in SAIDFILE as ownerSaid (ownerdecided(), commands/retry.sh; saidbody(), lib/lane.sh). A card whose kept patch branchback() made from its branch (BACKKEPT) is marked branchPatch (branchmark(), lib/lane.sh). A field it adds goes in RETRYTAGS (lib/lane.sh) too.
   MOVETAG='(if $bk != "" and .step == "blocked" then (if (.kept // "") == "" then .kept = $bk else . end) | .branchPatch = true else . end) | if .step == "blocked" and .retriedAt == null then . + {retriedAt: $at} + (if $why == "" then {} else {retriedWhy: $why} end) + (if $by == "" then {} else {retriedBy: $by} end) + (if .card == $sc and ($sd[0] // []) != [] then {ownerSaid: $sd[0]} else {} end) else . end' \
-    moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYREC:-${RETRYBY:-}}" --arg bk "$BACKKEPT" --arg sc "${SAIDCARD:-}" --slurpfile sd "${SAIDFILE:-/dev/null}" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
-  # The Foreman's question on a card given back ends now, not at the loop's next pass (lib/foremanfirst.sh); that pass ends one left open here.
-  for c in $(jq -r 'select(.step == "blocked") | .card' <<<"$l" | sort -u); do foremanclosed "$c" 'Closed: the card was given back' || :; done
+    foremanclosing "$(jq -r 'select(.step == "blocked") | .card' <<<"$l" | sort -u)" 'Closed: the card was given back' moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYREC:-${RETRYBY:-}}" --arg bk "$BACKKEPT" --arg sc "${SAIDCARD:-}" --slurpfile sd "${SAIDFILE:-/dev/null}" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
   echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"; [ "$k" = '.issue == $n' ] || partback "$n" # the parts blocked waiting on this card wait on it again (lib/partwait.sh)
   [ -z "${2:-}" ] || { [ ! -d "$d" ] || freshattempt "$([ "$k" = '.issue == $n' ] && echo "$n" || attemptkey "$(jq -rs 'map(.issue | numbers) | first // 0' <<<"$l")" "$n")" "$d" "$ends" || :; echo "conveyor: its next card $([ -n "$BACKKEPT" ] && echo "starts from its branch's tip" || echo 'builds from nothing'); $([ -d "$d" ] && echo "its kept work is in $d" || echo "it had no kept work")"; return 0; } # freshattempt(): the line of the attempts record of the issue, or of the key its card's lines give (attemptkey(), lib/attempts.sh)
   [ -z "${OWNERLAND:-}" ] || { echo "conveyor: $what is queued to land its kept patch and release open findings as follow-ups"; return 0; }
@@ -221,8 +219,8 @@ shut() { # <closed issue numbers, a json array, or a card id: of a card of an is
   check || return 1
   [[ $1 == '['* ]] || { closed=$(jq -cn --arg c "$1" '$c'); t='.[0].card == $closed and (.[0].issue != 0 or any(.[]; .step == "picked" and (.mainRed or .testFile or .noIssue or .branch)))'; }
   while read -r c n b o; do
-    l=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$([ "$o" = own ] && echo "$ownr" || echo "$SHUT")" '{reason: $r}')") && append "$l" || return 1
-    found=1; foremanclosed "$c" 'Closed: the card was shut' || :
+    l=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$([ "$o" = own ] && echo "$ownr" || echo "$SHUT")" '{reason: $r}')") && foremanclosing "$c" 'Closed: the card was shut' append "$l" || return 1
+    found=1
     # A self-heals batch card or docs sweep card shut before it lands gives its entries back to their list (healsfree(), lib/followups.sh).
     healsfree "$c" "$n" || echo "conveyor: card $c was shut, but the list entries it holds could not be given back to their list" >&2
     # The GitHub check that a card whose process was gone left to its retry (cc_block_cleanup(), lib/cardchecks.sh) ends. Beside the lock: GitHub can be slow.

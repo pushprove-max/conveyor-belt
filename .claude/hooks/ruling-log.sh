@@ -122,7 +122,10 @@ ROWS=$(printf '%s' "$INPUT" | jq -c --arg mode "$MODE" --arg pre "$PREFIX" --arg
   | {id:"\($pre)-\($stamp)-\($k + 1)-\($rnd)", utc:$utc, time:$time, session:$in.session_id, cwd:$in.cwd,
      source:"ask", header:($q.header // null), question:$q.question, answer:$a,
      annotations:(($r.annotations // $in.tool_input.annotations // {})[$q.question]),
+     # Words typed in place of an option can read the same as a label. Claude names them in .response, but not in each
+     # version: with no .response, such words count as the label, as nothing in the event tells them apart.
      pick:((if $mode == "--terminal" then $r.selected
+            elif $a != "" and $r.response == $a then null
             elif $labels | index($a) then [$a] elif $a != "" and ($parts | all(. as $p | $labels | index($p))) then $parts
             else null end) as $chosen
            | if $chosen == null then "typed" elif any($chosen[]; test("\\(Recommended\\)")) then "recommended"
@@ -135,15 +138,30 @@ if [ "$MODE" = --terminal ]; then printf '%s\n' "$ROWS"; exit 0; fi
 # before midnight is answered after it). A reused header names an older row asking something else: that row is not
 # this answer's, so the question must match too; of several, the latest asked. With no such row, the open decision a
 # repeat picker asked afresh under its own id (ask-records-decision.sh writes the picker's exact question to it).
-answer_decisions --argjson rows "$(printf '%s\n' "$ROWS" | jq -s .)" --arg day "$DAY" '
+# The engine runs the step of a blocked card's answer by its label, so a picked label goes there without the picker's
+# mark, and typed words as they are, with "typed" beside the id. Twin of ruled(), conveyor/pylib/foreman/note.py.
+# A text that several blocked cards ask (card_asked(), or two open rows here) closes none of their questions: "shared"
+# holds each such text of this answer, null when the Foreman's questions cannot be read, which closes none either.
+SHARED=$(printf '%s\n' "$ROWS" | jq -c .question | { all=()
+  while IFS= read -r q; do
+    c=$(card_asked "$LOG" "$(jq -r . <<<"$q")") || { echo null; exit; }
+    [[ $c != *' '* ]] || all+=("$q")
+  done
+  printf '%s\n' ${all[@]+"${all[@]}"} | jq -cs .; })
+answer_decisions --argjson rows "$(printf '%s\n' "$ROWS" | jq -s .)" --arg day "$DAY" --argjson shared "$SHARED" '
   include "decision-id";
   . as $in | (($in.tool_response // {}).questions // $in.tool_input.questions // []) | to_entries[]
   | $rows[.key] as $row | select($row.answer != "")
   | (.value | decision_id($day)) as $today | ($today | .[:-11]) as $k | (.value.question // "") as $q
   | ([$open[] | select(.question == $q and (.id | startswith($k + "-") and (.[($k | length) + 1:] | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))))]
       | sort_by(.askedAt) | last
-    // ([$open[] | select(.question == $q)] | sort_by(.askedAt) | last)) as $hit
-  | [($hit.id // $today), "\($row.answer) (\($row.id))", $hit != null]'
+    // ([$open[] | select(.question == $q)] | (map(select(.id | startswith("blocked-"))) | length) as $n
+      | map(select((.id | startswith("blocked-") | not) or ($n == 1 and $shared != null and ($shared | index($q)) == null)))
+      | sort_by(.askedAt) | last)) as $hit
+  | (if $hit.id // "" | startswith("blocked-") | not then "\($row.answer) (\($row.id))"
+     elif $row.pick == "typed" then "\($row.answer) (typed, \($row.id))"
+     else "\($row.answer | sub("\\s*\\(Recommended\\)$"; "")) (\($row.id))" end) as $said
+  | [($hit.id // $today), $said, $hit != null]'
 MSG="ruling logged: $(printf '%s\n' "$ROWS" | jq -r '"\(.id) (\(.pick))"' | paste -sd, - | sed 's/,/, /g')"
 printf '%s\n' "$ROWS" | jq -e 'select(.answer == "")' >/dev/null 2>&1 && HOOK_FIRE_ADVISE=1 && MSG="$MSG
 The owner's answer came back blank; ask again."
@@ -152,6 +170,11 @@ The owner's answer came back blank; ask again."
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   c=$(card_asked "$LOG" "$(jq -r .question <<<"$row")") || { HOOK_FIRE_ADVISE=1; MSG+=$'\nThe questions on blocked cards could not be read. Run foreman.sh note <card> --answer <answer>.'; continue; }
+  if [[ $c == *' '* ]]; then
+    HOOK_FIRE_ADVISE=1
+    MSG+=$'\n'"The blocked cards $c have a question with this same text, so the answer went to none of them. Post the question of each card again with the card's ID in it, then ask the owner again."
+    continue
+  fi
   [ -z "$c" ] || MSG+=$'\n'$(bash "${BASH_SOURCE[0]%/*}/../../conveyor/foreman/foreman.sh" note "$c" --answer "$(jq -r .answer <<<"$row")" 2>&1)
 done < <(! owner_session "${ROOT:-.}" || printf '%s\n' "$ROWS" | jq -c 'select(.answer != "")')
 jq -cn --arg m "$MSG" '{hookSpecificOutput:{hookEventName:"PostToolUse", additionalContext:$m}}'

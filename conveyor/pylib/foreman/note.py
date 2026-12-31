@@ -3,7 +3,8 @@
 Foreman's first (lib/foremanfirst.sh).
   <card> <what you do about it>: a note, one line, and since when (now). /pulse and the Board show the card as the
 Foreman's, with the note and its age, apart from the cards that wait for the owner.
-  <card> --ask <question> --options <file>: the question to the owner with its answers, OPTIONS below. It becomes the
+  <card> --ask <question> --options <file>: the question to the owner with its answers, OPTIONS below. It is refused
+when another card's question has the same text: a picker's answer finds its card by that text. It becomes the
 card's open decision, on the Board and in the ledger, and the engine runs the step of the answer.
   <card> --ask <question>: the card waits for the owner's answer to a picker; it stays with the cards that need the
 owner, and says so.
@@ -129,16 +130,23 @@ def _keep(asked):
 
 
 def posted(question):
-    """(card, at) of the newest question put to the owner with that text; None with none. Twin of card_asked(),
-    guards/lib/rulings.sh."""
-    found = [(card, ask["at"]) for card, ask in _asked().items() if ask["question"] == oneline(question)]
-    return found[-1] if found else None
+    """(card, at) of each question put to the owner with that text. A picker's answer has the text alone, so with more
+    than one card it is no card's. Twin of card_asked(), guards/lib/rulings.sh."""
+    return [(card, ask["at"]) for card, ask in _asked().items() if ask["question"] == oneline(question)]
+
+
+def shared(question, card):
+    """Why an answer to the question cannot go to the card: another card's question has the same text. Else ""."""
+    others = [c for c, _ in posted(question) if c != card]
+    return f"{', '.join(others)} has a question with the same text, so an answer to it names no card: write {card} in the question" if others else ""
 
 
 def ruled(card, answer):
     """The owner's first picker answer to the card's question since it was put to them, as the ledger keeps it, "<answer>
     (<ruling id>)", and that question; None when there is none, or it is another answer. An answer from before the question
-    never counts: the same words can now stand for another step."""
+    never counts: the same words can now stand for another step. A picked label goes without the picker's mark. Words the
+    owner typed go as they are, with "typed" beside the id, so the engine never takes them for a label (foremansaid(),
+    lib/foremanfirst.sh). Twin of ruling-log.sh's."""
     if not (ask := _asked().get(card)):
         return None
     rows = _rulings()
@@ -149,20 +157,11 @@ def ruled(card, answer):
         if (row.get("source") == "ask" and row.get("void") is not True and isinstance(row.get("question"), str)
                 and oneline(row["question"]) == ask["question"] and isinstance(row.get("answer"), str) and row["answer"]):
             text = oneline(row["answer"])
-            if oneline(answer) not in (text, text.removesuffix(MARK).rstrip()):
+            label = text.removesuffix(MARK).rstrip()
+            if oneline(answer) not in (text, label):
                 return None
-            return f"{text} ({row['id']})", ask["question"]
+            return f"{text} (typed, {row['id']})" if row.get("pick") == "typed" else f"{label} ({row['id']})", ask["question"]
     return None
-
-
-def _spent(card, answer):
-    """The ruling of the card's answer counts for no other card whose question has the same text."""
-    asked = _asked()
-    rid = answer.rpartition(" (")[2].removesuffix(")")
-    same = [c for c, ask in asked.items() if c != card and ask["question"] == asked[card]["question"]]
-    for c in same:
-        asked[c]["after"] = rid
-    return _keep(asked) if same else ""
 
 
 def put(sid, card, kind, text, recs, opts=None, refused=None):
@@ -185,10 +184,15 @@ def _put(sid, card, kind, text, recs, opts):
         return f"{card} is a card of none of the {common.NAME}'s projects"
     question = None
     if kind == "--answer":
+        # Two questions posted by an older version can have one text.
+        if (ask := _asked().get(card)) and (why := shared(ask["question"], card)):
+            return f"{why}, post it again and ask the owner again"
         if (found := ruled(card, text)) is None:
             return NORULING
         text, question = found
     if opts is not None:
+        if why := shared(text, card):
+            return why
         asked, rows = _asked(), _rulings()
         asked.pop(card, None)
         asked[card] = {"question": text, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "after": rows[-1]["id"] if rows else ""}
@@ -209,7 +213,7 @@ def _put(sid, card, kind, text, recs, opts):
                 break
     if rc != 0:
         return f"nothing is kept: {out or 'the host of the record did not answer'}"
-    return _spent(card, text) if kind == "--answer" else ""
+    return ""
 
 
 def matches(card, repo):

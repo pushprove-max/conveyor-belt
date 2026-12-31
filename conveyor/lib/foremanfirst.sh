@@ -91,22 +91,48 @@ foremanput() {
 }
 # foremanclear <card>: the steps of its question and its whole text go, once the question has its end.
 foremanclear() { rm -f "$ASKED/blocked-$1.ask.json" "$ASKED/blocked-$1.txt"; }
-# foremanclosed <card> <text>: the card is no longer blocked, or the Foreman acts on it: its open question is answered
-# <text> at once, so a later answer is refused and told who answered and when. A question answered already stays so.
-foremanclosed() {
+# foremanclose <card> <text>: the card's open question is answered <text>, so a later answer is refused and told who
+# answered and when. FCLOSED is 1 when this call closed it: a question answered already stays so, also by an answer that
+# came after this read of the row (the Board takes the ledger's lock alone), which decision.sh keeps.
+foremanclose() {
   local row e
-  [ -e "$ASKED/blocked-$1.ask.json" ] || return 0
+  FCLOSED=''
   row=$(foremanrow "$1") || { echo "conveyor: the decision ledger could not be read, so the question on $1 is still open" >&2; return 1; }
-  if jq -e '. != null and .answer == null' <<<"$row" >/dev/null; then
-    e=$(foremandec answer "blocked-$1" "$2" --by engine 2>&1 >/dev/null) \
-      || { echo "conveyor: the question on $1 could not be closed: ${e//$'\n'/ }" >&2; return 1; }
-  fi
-  foremanclear "$1"
+  jq -e '. != null and .answer == null' <<<"$row" >/dev/null || return 0
+  if e=$(foremandec answer "blocked-$1" "$2" --by engine 2>&1 >/dev/null); then FCLOSED=1; return 0; fi
+  row=$(foremanrow "$1") && jq -e '. != null and .answer != null' <<<"$row" >/dev/null && return 0
+  echo "conveyor: the question on $1 could not be closed: ${e//$'\n'/ }" >&2; return 1
 }
-# FOREMANPICK: the end of an answer the owner gave in a session's picker, " (<ruling id>)": the hooks and the terminal's
-# picker write it with the ruling log's row (.claude/hooks/ruling-log.sh), and foreman.sh note --answer only for a row
-# that is there. Twin of decision.sh's PICKED.
-FOREMANPICK=' \([A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
+# foremanclosed <card> <text>: the Foreman acts on the card, so its question ends.
+foremanclosed() {
+  [ -e "$ASKED/blocked-$1.ask.json" ] || return 0
+  foremanclose "$1" "$2" && foremanclear "$1"
+}
+# foremanclosing <cards> <text> <command>...: runs the command that writes the end of the blocked cards (a shut, a retry),
+# under the records' lock, with the Foreman's questions on them closed first: the Board takes only the ledger's lock, so
+# a question closed after the end takes an answer in between, for nothing. Fails, with the questions it closed open
+# again, when a question cannot be closed or the command fails. The command sees these locals, so each starts with fc_.
+foremanclosing() {
+  local fc_cards=$1 fc_text=$2 fc_c fc_e fc_ok=1 fc_had=() fc_shut=()
+  shift 2
+  for fc_c in $fc_cards; do
+    [ -e "$ASKED/blocked-$fc_c.ask.json" ] || continue
+    foremanclose "$fc_c" "$fc_text" || { fc_ok=''; break; }
+    fc_had+=("$fc_c"); [ -z "$FCLOSED" ] || fc_shut+=("$fc_c")
+  done
+  if [ -n "$fc_ok" ] && "$@"; then
+    for fc_c in ${fc_had[@]+"${fc_had[@]}"}; do foremanclear "$fc_c"; done
+    return 0
+  fi
+  for fc_c in ${fc_shut[@]+"${fc_shut[@]}"}; do
+    fc_e=$(foremandec reopen "blocked-$fc_c" 2>&1 >/dev/null) || echo "conveyor: the question on $fc_c could not be opened again: ${fc_e//$'\n'/ }" >&2
+  done
+  return 1
+}
+# FOREMANPICK: the end of an answer the owner gave in a session's picker, " (<ruling id>)", or " (typed, <ruling id>)" for
+# their own words: the hooks and the terminal's picker write it with the ruling log's row (.claude/hooks/ruling-log.sh),
+# and foreman.sh note --answer only for a row that is there. Twin of decision.sh's PICKED.
+FOREMANPICK=' \((typed, )?[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
 # askedby <ledger> <rows: decision.sh list's array>: the rows, each with _by "owner" when decision.sh marked that row as
 # the owner's answer (answer --by owner, the Board's) in the mark file beside the ledger, else "decision" (auto decide's,
 # a Foreman's), the one owner check of needsask(), askcards() and the Foreman's question. jq reads the mark file itself (--slurpfile): as one
@@ -115,13 +141,16 @@ askedby() {
   local mk=${1%.jsonl}.answeredby.jsonl; [ -e "$mk" ] || mk=/dev/null
   jq -c --slurpfile m "$mk" '[$m[] | select(.by == "owner") | .row] as $o | map(. as $r | . + {_by: (if any($o[]; . == $r) then "owner" else "decision" end)})' <<<"$2"
 }
-# foremansaid <answer> <owner | decision, askedby()'s>: FSAID, the answer without what a session's picker adds to a label
-# (its ruling id, and before that the mark of the recommended answer), and FSAIDBY: a picker's answer is the owner's.
+# foremansaid <answer> <owner | decision, askedby()'s>: FSAID, the answer without the ruling id a session's picker adds,
+# FSAIDBY (a picker's answer is the owner's) and FSAIDSEEN, true for a picker's answer. An answer marked as the owner's
+# is the Board's, whatever its end: no word of it goes. The ruling log knows what the owner picked, and its writers take
+# the mark off a label and write "typed" after their own words (ruled(), pylib/foreman/note.py; ruling-log.sh). Typed
+# words keep that end in FSAID, so they are never one of the labels, also when they read the same.
 foremansaid() {
-  FSAID=$1 FSAIDBY=$2
-  [[ $1 =~ $FOREMANPICK ]] || return 0
-  FSAID=${1% (*} FSAIDBY=owner
-  [[ ! $FSAID =~ ^(.*[^[:space:]])[[:space:]]*\(Recommended\)$ ]] || FSAID=${BASH_REMATCH[1]}
+  FSAID=$1 FSAIDBY=$2 FSAIDSEEN=false
+  [ "$2" != owner ] && [[ $1 =~ $FOREMANPICK ]] || return 0
+  FSAIDBY=owner FSAIDSEEN=true
+  [ -n "${BASH_REMATCH[1]}" ] || FSAID=${1% (*}
 }
 # foremanended <answer>: whether an answer that is not the owner's says only that no one answered: the engine closed the
 # question (Closed: ...), or the owner wrote a message in the session in place of an answer (declined: ...). FSAID and
@@ -129,11 +158,9 @@ foremansaid() {
 foremanended() { [ "$FSAIDBY" != owner ] && [[ $FSAID == 'Closed: '* || $FSAID == 'declined: '* ]]; }
 # foremanback <card> <answer> <answered at> <question>: the owner's answer goes to the Foreman, once: its watcher takes
 # it from the next renewal (commands/foreman-note.sh) and wakes the session. An answer given in the Foreman's own
-# session is seen there already. The card is the Foreman's again from that time.
+# session is seen there already (FSAIDSEEN is set: foremansaid()). The card is the Foreman's again from that time.
 foremanback() {
-  local seen=false
-  [[ ! $2 =~ $FOREMANPICK ]] || seen=true
-  askput "blocked-$1.back.json" "$(jq -cn --arg c "$1" --arg a "$2" --arg at "$3" --arg q "$4" --argjson s "$seen" \
+  askput "blocked-$1.back.json" "$(jq -cn --arg c "$1" --arg a "$2" --arg at "$3" --arg q "$4" --argjson s "$FSAIDSEEN" \
     '{card: $c, back: true, at: $at, question: $q, answer: $a, seen: $s}')" \
     || { echo "conveyor: the answer on card $1 could not be kept in $ASKED for the Foreman" >&2; return 1; }
   foremanclear "$1"
@@ -175,7 +202,7 @@ foremanstep() {
     *) e="the step \"$s\" is not known" rc=1 ;;
   esac
   [ -z "$e" ] || printf '%s\n' "$e" >&2
-  # The retry or the shut took the question away with the block (foremanclosed()), also when it then failed.
+  # The retry or the shut took the question away with the block (foremanclosing()), also when it then failed.
   [ "$rc" != 0 ] && [ -e "$f" ] || return 0
   e=${e##*$'\n'}; e=${e#conveyor: }
   row=$(foremanrow "$c") && foremanput "$(jq -c --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" \

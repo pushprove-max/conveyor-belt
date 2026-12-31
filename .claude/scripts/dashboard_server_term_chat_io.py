@@ -662,20 +662,37 @@ def _prompt_of(session_id):
         prompt_meta, {'cli': _resolve_chat_source(meta) or '', 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts)
 
 
-def term_chat_answer_question(actor, question, answer):
-    """Answer the open picker of each waiting session that asks exactly this question, as chat/reply does: with the option
-    of that label, else as the owner's own words. Returns (replies, errors); a session that asks something else is left alone."""
+def _asks_decision(active, decision_id):
+    """Whether a picker is the blocked card's own: two cards can ask in the same words. A terminal Foreman's names the
+    decision in its prompt id (pylib/foreman/picker.py); a Claude one names it only by a question with no other card's id."""
+    if active['id'].startswith('pick:'):
+        return active['id'] == f'pick:{decision_id}'
+    return {f'blocked-{card}' for card in _base.BELTCARD.findall(active['body'])} == {decision_id}
+
+
+def term_chat_answer_question(actor, repo, decision_id, question, answer):
+    """Answer the open picker of each waiting session that asks this blocked card's question, as chat/reply does: with the
+    option of that label, else as the owner's own words. Only a session of the project repo or of its Foreman group counts:
+    two projects can give one card id. Returns (replies, errors); any other session is left alone."""
     import dashboard_server_term as _term
+    import dashboard_server_term_foreman as _term_foreman
     import dashboard_server_term_host as _term_host
+    try:
+        projects = _term_foreman._term_group_for_repo(_term_foreman._term_host_meta(), repo)
+    except ValueError as e:
+        return [], [str(e)]
     host_sessions, host_error = _term_host.term_host_status_sessions()
     done, errors = [], [host_error] if host_error else []
     body = _sanitize_agent_text(question, max_bytes=800, keep_newlines=True)
     for session in _term.term_list_sessions() + host_sessions:
-        if session.get('dead') or session.get('agentState') != 'waiting' or not session.get('chatSupported'):
+        if (session.get('repo') not in projects or session.get('dead') or session.get('agentState') != 'waiting'
+                or not session.get('chatSupported')):
             continue
         try:
             pane_id, active = _prompt_of(session['id'])
             if active is None or active['kind'] == 'permission' or 'questions' in active or active['body'] != body:
+                continue
+            if not _asks_decision(active, decision_id):
                 continue
             picks = [c['id'] for c in active['choices'] if c['label'].removesuffix('(Recommended)').rstrip() == answer]
             reply = _parse_reply_body({

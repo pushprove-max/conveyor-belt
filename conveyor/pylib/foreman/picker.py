@@ -69,7 +69,7 @@ def pending(history):
         raise step.Pause("Answer the pending question in its original project.")
     if "card" in data:
         # The card's record says whether the question is still open, once the owner answers here (_card_answer).
-        if note.posted(data["ask"]["question"]) == (data["card"], data["askedAt"]):
+        if note.posted(data["ask"]["question"]) == [(data["card"], data["askedAt"])]:
             return history
         history._put("accepted", {"interrupted": True})
         print("The card's question changed. Check the card.", flush=True)
@@ -92,9 +92,12 @@ def open_question(history, ask, proposal=None):
     _call("conveyor/guards/worker-ask-guard.sh", **event)
     # The Foreman's question on a blocked card has its one decision in the card's own ledger, which can be another
     # project's or on the build host: the picker opens no second one, and sends the answer there (_card_answer).
-    if proposal is None and (card := note.posted(ask["question"])):
-        return history._put("ask", {"ask": ask, "decisionId": f"blocked-{card[0]}", "askedAt": card[1],
-                                    "root": common._real(run.MAIN), "card": card[0]})
+    if proposal is None and (cards := note.posted(ask["question"])):
+        card, at = cards[-1]
+        if why := note.shared(ask["question"], card):
+            raise step.Pause(f"No question opened: {why}, and post it again.")
+        return history._put("ask", {"ask": ask, "decisionId": f"blocked-{card}", "askedAt": at,
+                                    "root": common._real(run.MAIN), "card": card})
     if os.path.exists(common.FD + "/rulings.jsonl"):
         previous = _call(DECIDE, "rulings", ask["question"])
         if previous:
