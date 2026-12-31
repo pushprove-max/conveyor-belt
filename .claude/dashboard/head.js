@@ -140,23 +140,39 @@
   };
   window.DASH_APP.timedPause = { resumeText, options: timedPauseOptions, select: timedPauseSelect, chip: timedPauseChip, tick: timedPauseTick };
 
-  let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null, pauseUntil?}
+  const MACHINE_KEY = 'machine-toggle';
+  let sent = null;  // the machine control sent last: {state: the state it was sent in, undo, to: the state the host took it to, or null, pauseUntil?}
   let lastMachine = null;
-  // Pause and resume undo each other: one click, and the line that says it was done has Undo. While the change waits
-  // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
-  // through takes back a change the loop never showed: the state read is right again, so the button comes back.
-  function sendMachine(act, back, onDone, args) {
+  const machineRedraw = () => {
+    if (!lastMachine) return;
+    lastMachine.el.dataset.key = '';
+    machine(lastMachine.el, lastMachine.d, lastMachine.ctx);
+  };
+  // Pause and resume undo each other: one click, and the shared feedback message carries the host fact and Undo.
+  // Progress shows at the pressed control (or the shared toast when hidden), and a pause that takes effect later
+  // reports Started while the existing head view tracks the state.
+  function sendMachine(act, back, onDone, args, opts = {}) {
     if (!lastMachine) return false;
-    const { el, d, ctx } = lastMachine;
+    const af = window.ACT_FEEDBACK;
+    if (af?.isRunning(MACHINE_KEY)) return false;
+    const { d, ctx } = lastMachine;
     const margs = act === 'pause' && Array.isArray(args) && args.length ? args : null;
+    const focus = opts.focus || `machine-${act}`;
+    const btn = opts.btn || null;
+    const doneWord = act === 'pause' ? (d.state === 'paused' ? 'Paused' : 'Started') : 'Resumed';
     // A refused or unanswered change leaves the machine as the host last took it: that state stays (to).
     const was = (sent && sent.state === d.state && sent.to) || null;
-    const say = (text, undo, to, ok, pauseUntil) => {
-      sent = { text, state: d.state, undo, to: to || was, pauseUntil };
-      el.dataset.key = '';
-      machine(el, d, ctx);
-      if (typeof onDone === 'function') onDone(text, undo, ok);
-    };
+    const wasUntil = sent && sent.state === d.state ? sent.pauseUntil : undefined;
+    const handle = af?.start({
+      key: MACHINE_KEY,
+      focus,
+      btn,
+      page: 'Machine Pulse',
+      running: act === 'pause' ? 'Pausing' : 'Resuming',
+      done: doneWord,
+      onDraw: machineRedraw,
+      onRetry: () => sendMachine(act, back, onDone, args, { ...opts, btn: null }),
+    });
     const body = margs ? { action: act, args: margs } : { action: act };
     ctx.post('machine', body).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       if (!r.ok) return [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null, false, undefined];
@@ -168,13 +184,36 @@
         : 'Resumed every project. The head shows it in about a minute.';
       return [msg, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running', true, pu];
     }),
-    (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false, undefined]).then(([text, undo, to, ok, pu]) => say(text, undo, to, ok, pu));
+    (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false, undefined]).then(([text, undo, to, ok, pu]) => {
+      if (ok) {
+        sent = { state: d.state, undo, to: to || was, pauseUntil: pu };
+        if (handle) {
+          handle.ok({
+            doneText: doneWord,
+            detail: text,
+            doneAction: undo ? { label: 'Undo', run: () => sendMachine(undo, true) } : null,
+            showToast: true,
+          });
+        } else {
+          machineRedraw();
+        }
+      } else {
+        sent = was ? { state: d.state, undo: null, to: was, pauseUntil: wasUntil } : null;
+        if (handle) handle.fail({ reason: text });
+        else machineRedraw();
+      }
+      if (typeof onDone === 'function') onDone(text, undo, ok);
+    });
     return true;
   }
   function machine(el, d, ctx) {
     lastMachine = { el, d, ctx };
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
-    if (sent && sent.state !== d.state) sent = null;
+    const af = window.ACT_FEEDBACK;
+    if (sent && sent.state !== d.state) {
+      sent = null;
+      if (af?.stateOf(MACHINE_KEY)?.phase === 'bad') af.clear(MACHINE_KEY);
+    }
     const bp = window.DASH_APP.partData && window.DASH_APP.partData('board');
     const reset = (bp && bp.guard && typeof bp.guard.fiveHourResetsAt === 'string' && bp.guard.fiveHourResetsAt) || null;
     const pauseUntil = sent && sent.state === d.state && sent.pauseUntil !== undefined
@@ -182,8 +221,14 @@
       : (d.state === 'paused' && typeof d.pauseUntil === 'string' && d.pauseUntil ? d.pauseUntil : null);
     // "Build machine" only when one is set up; on one machine Conveyor runs on this one (#112).
     const where = ctx.answerer === 'the build machine' ? 'Build machine' : 'This machine';
-    const key = JSON.stringify([d.host, where, d.state, pauseUntil, reset, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.todayParts, d.dayUsd, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
-    if (el.dataset.key === key) return;
+    const key = JSON.stringify([d.host, where, d.state, pauseUntil, reset, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.todayParts, d.dayUsd, repos, ctx.project(), ctx.sorted(), Boolean(sent && sent.undo)]);
+    if (el.dataset.key === key) {
+      const b = el.querySelector('[data-act="machine-pause"], [data-act="machine-resume"]');
+      const sel = el.querySelector('[data-act="machine-pause-timed"]');
+      if (b) af?.apply(b, MACHINE_KEY);
+      if (sel) af?.apply(sel, MACHINE_KEY);
+      return;
+    }
     const held = el.contains(el.ownerDocument.activeElement) ? el.ownerDocument.activeElement.dataset.act : null;
     el.dataset.key = key;
     el.dataset.state = String(d.state);
@@ -211,16 +256,23 @@
     const gapUnit = Array.isArray(d.todayParts) ? ['call has', 'calls have'] : ['step has', 'steps have'];
     const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, gapUnit[0], gapUnit[1])} no price`, 'warn')] : []);
     const parts = [name, state(), ...(pauseUntil ? [timedPauseChip(h, ctx, pauseUntil)].filter(Boolean) : []), slots, cost, ...gap()];
+    let ctlBtn = null, ctlSel = null;
     if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped' || d.state === LIMIT) && !(sent && sent.undo)) {
       const act = d.state === 'paused' ? 'resume' : 'pause';
       // Named by its scope, so it is not taken for one project's pause or the Board's.
       const b = h('button', 'btn', act === 'pause' ? 'Pause all projects' : 'Resume all projects');
-      b.type = 'button'; b.dataset.act = `machine-${act}`;
+      b.type = 'button'; b.dataset.act = `machine-${act}`; b.dataset.focus = `machine-${act}`;
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
-      b.addEventListener('click', () => { b.disabled = true; sendMachine(act); });
+      b.onclick = () => { sendMachine(act, false, null, null, { btn: b, focus: `machine-${act}` }); };
+      ctlBtn = b;
       // What it does, printed at phone width (ct-base.css, .phone-note), where no hover text shows.
       parts.push(b);
-      if (act === 'pause') parts.push(timedPauseSelect(h, 'machine-pause-timed', 'Pause all projects for a set time', reset, (args) => sendMachine('pause', false, null, args)));
+      if (act === 'pause') {
+        const sel = timedPauseSelect(h, 'machine-pause-timed', 'Pause all projects for a set time', reset, (args) => sendMachine('pause', false, null, args, { btn: sel, focus: 'machine-pause-timed' }));
+        sel.dataset.focus = 'machine-pause-timed';
+        ctlSel = sel;
+        parts.push(sel);
+      }
       parts.push(h('span', 'phone-note', b.title));
     }
     // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is
@@ -248,11 +300,9 @@
       sort.append(box, h('span', null, 'Sort by project'));
       parts.push(pick, sort);
     }
-    const note = h('span', 'machine-note');
-    if (sent) note.append(sent.undo ? ctx.undoLine(sent.text, () => sendMachine(sent.undo, true)) : sent.text);
-    note.setAttribute('role', 'status');
-    parts.push(note);
     el.replaceChildren(...parts);
+    if (ctlBtn) af?.apply(ctlBtn, MACHINE_KEY);
+    if (ctlSel) af?.apply(ctlSel, MACHINE_KEY);
     if (held) { const again = el.querySelector(`[data-act="${held}"]`); ctx.focusQuiet(again); }
   }
   // The cards of Needs you's part d that ask: each with a card id, a question, when it asked and 2 to 4 options, all
@@ -280,7 +330,7 @@
       part: 'machine',
       draw: machine,
       set: (read) => (sent && sent.to && sent.state === read ? sent.to : null),
-      send: (act, back, onDone, args) => sendMachine(act, back, onDone, args),
+      send: (act, back, onDone, args, opts) => sendMachine(act, back, onDone, args, opts),
     },
     tiles: [
       // With the all-projects daily limit on (the machine part's dayUsd), "of $<limit>" after the figure, in the warning

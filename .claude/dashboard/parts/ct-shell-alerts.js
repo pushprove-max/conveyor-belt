@@ -7,11 +7,12 @@
   const POLL_SHOW_MS = 4000;
 
   // A line of the alert strip; its button runs fn, on a second click when twice (a restart costs the collector's time).
-  function alertRow(ctx, word, text, label, fn, twice) {
+  function alertRow(ctx, word, text, label, fn, twice, focus) {
     const app = ctx.app(), h = (...a) => app.h(...a);
     const row = h('div', 'ct-row-wrap ct-alert'), b = h('button', 'btn btn-primary', label);
     b.type = 'button';
-    if (twice) app.twice(b, 'spend', 'Click again to restart the Board\'s feed', fn); else b.addEventListener('click', fn);
+    if (focus) b.dataset.focus = focus;
+    if (twice) app.twice(b, 'spend', 'Click again to restart the Board\'s feed', () => fn(b)); else b.addEventListener('click', () => fn(b));
     row.append(app.chip(word, 'warn'), h('span', null, text), b);
     return row;
   }
@@ -53,24 +54,23 @@
       const rows = [];
       if (paused) rows.push(alertRow(ctx, 'Machine paused', text || app.pausedSaid('paused', null, null), 'Resume all projects', pressHead(ctx, 'machine-resume')));
       if (limit) rows.push(alertRow(ctx, 'Paused by the all-projects daily limit', text, 'Raise or turn off the limit', pressHead(ctx, 'machine-raise')));
-      if (polling) rows.push(alertRow(ctx, 'Polling', 'The live feed is not open. The page reads the Board\'s data again at each refresh.', 'Restart the Board\'s feed', restartFeed, true));
+      if (polling) rows.push(alertRow(ctx, 'Polling', 'The live feed is not open. The page reads the Board\'s data again at each refresh.', 'Restart the Board\'s feed', (b) => restartFeed(b, 'alert-restart', 'Alerts'), true, 'alert-restart'));
       if (updRow) rows.push(updRow.node);
       box.replaceChildren(...rows);
+      window.ACT_FEEDBACK?.sync(box);
     }
     const banner = byId('banner'), feed = !banner.hidden || !byId('restart').hidden, fresh = !byId('new-view').hidden;
-    const noted = byId('restart-note').textContent.trim() !== '';
     const hasWarn = paused || limit || polling;
-    app.setHidden(byId('alert-strip'), !(box.childElementCount || feed || fresh || noted));
+    app.setHidden(byId('alert-strip'), !(box.childElementCount || feed || fresh));
     app.setData(byId('alert-strip'), 'tone', hasWarn ? 'warn' : feed ? banner.dataset.tone || 'bad' : updRow ? updRow.tone : 'info');
   }
 
   function create(ctx) {
     const state = { pollTimer: null, pollShown: false };
     const drawAlerts = () => renderAlerts(ctx, state, drawAlerts, restartFeed);
-    // Show the restart note immediately and update it when the host replies.
-    function restartFeed() {
-      ctx.app().restart().then(drawAlerts);
-      drawAlerts();
+    // Show restart progress on the pressed control via ACT_FEEDBACK and refresh alerts when it answers.
+    function restartFeed(btn, focus = 'alert-restart', page = 'Alerts') {
+      ctx.app().restart({ btn, focus, page }).then(drawAlerts);
     }
     return { restartFeed, drawAlerts };
   }

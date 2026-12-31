@@ -311,11 +311,10 @@ for LINE in "${COMMAND_SEGS[@]}"; do
         if [ -z "$CARD_RG_ROOT" ] && [ "$WR_BRIEF" != 0 ] && [ "${CONVEYOR_WHOLE:-}" != 1 ]; then
           CARD_RG_ROOT=$(guard_git rev-parse --show-toplevel)
         fi ;;
-    grep) word_match '^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$' "$@" || continue
-          SHORT_VALUED=$GREP_SHORT_VALUED; LONG_VALUED=$GREP_LONG_VALUED ;;
+    grep) SHORT_VALUED=$GREP_SHORT_VALUED; LONG_VALUED=$GREP_LONG_VALUED ;;
     *) continue ;;
   esac
-  PATTERN=""; HAVE_PATTERN=0; FILES_MODE=0; STDIN=${LINE:0:1}; PATHS=(); OPTS_DONE=0
+  PATTERN=""; HAVE_PATTERN=0; STDIN=${LINE:0:1}; PATHS=(); OPTS_DONE=0; RECURSIVE=0
   while [ $# -gt 0 ]; do
     W=$1; shift
     case "$W" in
@@ -328,21 +327,28 @@ for LINE in "${COMMAND_SEGS[@]}"; do
       case "$W" in
         --) OPTS_DONE=1; continue ;;
         -) STDIN=1; continue ;;
+        --recursive|--dereference-recursive) RECURSIVE=1; continue ;;
         --regexp=*|--file=*) HAVE_PATTERN=1; PATTERN=${W#*=}; continue ;;
         --regexp|--file) HAVE_PATTERN=1; PATTERN=${1-}; shift; continue ;;
-        --files|--type-list) HAVE_PATTERN=1; FILES_MODE=1; continue ;;
+        --files|--type-list) HAVE_PATTERN=1; continue ;;
         --*=*) continue ;;
         --*) case "$LONG_VALUED" in *" $W "*) shift ;; esac; continue ;;
         -?*)
-          short_value "$W" "$SHORT_VALUED" || continue
-          V=${BASH_REMATCH[2]}
-          [ -n "$V" ] || { V=${1-}; shift; }
-          case "${BASH_REMATCH[1]}" in e|f) HAVE_PATTERN=1; PATTERN=$V ;; esac
+          if short_value "$W" "$SHORT_VALUED"; then
+            OPT_CH=${BASH_REMATCH[1]}; V=${BASH_REMATCH[2]}
+            FLAG_PRE=${W%%"$OPT_CH"*}
+            [[ $TOOL = grep && $FLAG_PRE =~ ^-[a-zA-Z]*[rR] ]] && RECURSIVE=1
+            [ -n "$V" ] || { V=${1-}; shift; }
+            case "$OPT_CH" in e|f) HAVE_PATTERN=1; PATTERN=$V ;; esac
+          else
+            [[ $TOOL = grep && $W =~ ^-[a-zA-Z]*[rR] ]] && RECURSIVE=1
+          fi
           continue ;;
       esac
     fi
     PATHS+=("$W")
   done
+  [ "$TOOL" = grep ] && [ "$RECURSIVE" = 0 ] && continue
   # The first operand is the pattern only when no -e/-f/--files names one, wherever that flag sits.
   [ "$HAVE_PATTERN" = 0 ] && [ ${#PATHS[@]} -gt 0 ] && PATTERN=${PATHS[0]} && PATHS=("${PATHS[@]:1}")
   BAD="" NBAD=1
@@ -383,7 +389,7 @@ for LINE in "${COMMAND_SEGS[@]}"; do
     *) case "$(strip_quoted "$CMD")" in *['|;&<>()~*?[{']*) ;; *) SIMPLE_SEARCH=1 ;; esac ;;
   esac
   # Keep the 200-line rewrite without a pack, but never retarget an outside path.
-  if [ "$TOOL" = rg ] && [ -n "${CONVEYOR_CARD:-}" ]; then
+  if [ "$TOOL" = rg ]; then
     if [ -n "$WR_PACK" ] || [[ $BAD != "(no path)" && $BAD != . ]]; then SIMPLE_SEARCH=0; fi
   fi
   if [ "$NBAD" = 1 ] && [ "$SIMPLE_SEARCH" = 1 ] && SEARCH_ROOT=$(guard_git rev-parse --show-toplevel) &&[ -n "$SEARCH_ROOT" ]; then
@@ -404,13 +410,11 @@ for LINE in "${COMMAND_SEGS[@]}"; do
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecisionReason: $r, updatedInput: ($ti + {command: $c})}}'
     exit 0
   fi
+  [ "$TOOL" = rg ] && continue
   # The checkout's own tracked top-level folders; outside a checkout there are none, and no Try line is given.
   roots; ROOTS=${ROOTS_DIRS//$'\n'/ }
-  if [ -z "$ROOTS" ]; then TRY=""
-  elif [ "$FILES_MODE" = 1 ]; then TRY="rg --files $ROOTS"
-  elif [ "$TOOL" = grep ]; then TRY="grep -rn -e $(shq "$PATTERN") $ROOTS"
-  else TRY="rg -n -e $(shq "$PATTERN") $ROOTS"; fi
-  echo "BLOCKED: $TOOL over an unbounded path: $BAD. Name a directory relative to the checkout, an existing file, or an absolute log path such as /tmp/conveyor/<unit>-*.log -- never the checkout root, a parent of it, or an unresolved variable. A repo-wide search took main down on 2026-09-10 (.claude/rules/agents.md, Token efficiency).
+  [ -z "$ROOTS" ] && TRY="" || TRY="grep -rn -e $(shq "$PATTERN") $ROOTS"
+  echo "BLOCKED: $TOOL over an unbounded path: $BAD. Name a directory relative to the checkout, an existing file, or an absolute log path such as /tmp/conveyor/<unit>-*.log -- never the checkout root, a parent of it, or an unresolved variable.
 Instead: the same search on one named directory, for example rg <pattern> <directory>/." >&2
   [ -z "$ROOTS" ] || echo "To search the tree anyway, name the roots: $TOOL ... $ROOTS" >&2
   [ -z "$TRY" ] || echo "Try: $TRY" >&2

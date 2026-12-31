@@ -381,7 +381,7 @@
   }
   // ---- the alert strip, the view ribbon and the page heading ----
   const alerts = CT_ALERTS.create({ app: () => app, byId, headEl, limited, toggle, keyed, upd: () => upd });
-  const restartFeed = () => alerts.restartFeed();
+  const restartFeed = (btn, focus, page) => alerts.restartFeed(btn, focus, page);
   const drawAlerts = () => alerts.drawAlerts();
   // The count a panel's head shows (app-feed.js putCount()), or null.
   const panelCount = (id) => { const p = app.panels.get(id); return p && p.count && !p.count.hidden && p.count.textContent !== '' ? p.count.textContent : null; };
@@ -598,24 +598,21 @@
     });
     return el;
   }
-  // What the host answered to the last quick pause: the note keeps it through each draw of Machine Pulse.
-  let pauseSaid = '';
   function projectsBlock(m) {
-    const el = h('div', 'pulse-block'), list = h('div', 'ct-col'), note = h('p', 'ct-muted pulse-note', pauseSaid);
-    note.setAttribute('role', 'status');
-    (Array.isArray(m.projects) ? m.projects : []).filter((p) => p && typeof p.repo === 'string').forEach((p) => list.append(projectRow(p, note)));
-    el.append(h('div', 'ct-fw6', 'Projects on this machine'), list, note);
+    const el = h('div', 'pulse-block'), list = h('div', 'ct-col');
+    (Array.isArray(m.projects) ? m.projects : []).filter((p) => p && typeof p.repo === 'string').forEach((p) => list.append(projectRow(p)));
+    el.append(h('div', 'ct-fw6', 'Projects on this machine'), list);
     return el;
   }
   // One project's quick pause: Pause after current, or Resume, as its own record says (mode; else its state).
-  function projectRow(p, note) {
+  function projectRow(p) {
     const row = h('div', 'ct-between pulse-project'), left = h('div', 'ct-row'), right = h('div', 'ct-row'), state = String(p.state || 'not read');
-    const act = CT.projectAct(p);
+    const act = CT.projectAct(p), focus = `pulse-proj:${p.repo}:${act}`;
     left.append(app.tag(p.repo), app.chip(window.DASH_APP.stateLabel(state), state === 'running' ? 'ok' : state.startsWith('paused') ? 'warn' : 'bad'));
     const b = h('button', 'btn btn-quiet', act === 'pause' ? 'Pause' : 'Resume');
-    b.type = 'button'; b.dataset.act = `project-${act}`; b.dataset.project = p.repo;
+    b.type = 'button'; b.dataset.act = `project-${act}`; b.dataset.project = p.repo; b.dataset.focus = focus;
     b.setAttribute('aria-label', act === 'pause' ? `Pause ${p.repo} after current` : `Resume ${p.repo}`);
-    b.addEventListener('click', () => { b.disabled = true; quickPause(p.repo, act, note); });
+    b.onclick = () => quickPause(p.repo, act, b, focus);
     const costText = h('span', 'ct-mono ct-muted', `${fig(p.used)}/${fig(p.cap)} · ${num(p.todayUsd) ? app.money(p.todayUsd) : '—'}`);
     const split = window.DASH_APP.costSplitText?.(p.todayParts, { money: app.money });
     if (split) costText.title = split;
@@ -623,13 +620,20 @@
     row.append(left, right);
     return row;
   }
-  function quickPause(repo, act, note, onToast = false) {
-    const who = app.answerer(), say = (text) => {
-      pauseSaid = text;
-      const pulseMore = byId('pulse-more'), now = (pulseMore && pulseMore.querySelector('.pulse-note')) || note;
-      if (now) app.setText(now, text);
-    };
-    say(`Asking ${who} to ${act} ${repo}…`);
+  function quickPause(repo, act, btn = null, focus = `pulse-proj:${repo}:${act}`) {
+    const af = window.ACT_FEEDBACK, key = `pulse:proj:${repo}`, who = app.answerer();
+    if (af?.isRunning(key)) return;
+    const doneWord = act === 'pause' ? 'Started' : 'Resumed';
+    const handle = af?.start({
+      key,
+      focus,
+      btn,
+      page: 'Machine Pulse',
+      running: act === 'pause' ? 'Pausing' : 'Resuming',
+      done: doneWord,
+      onDraw: () => { if (OV.shows(byId('pulse-pop'))) drawPulseMore(); },
+      onRetry: () => quickPause(repo, act, null, focus),
+    });
     app.post('control', { action: act, args: [], repo }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const said = String(t).trim();
       if (r.ok) {
@@ -637,23 +641,17 @@
         try { rec = JSON.parse(said); } catch { /* text answer */ }
         if (rec && typeof rec === 'object' && typeof rec.mode === 'string') DA.control.answered(null, repo, rec, DA.answeredAt(r), true);
         const msg = `${act === 'pause' ? `Paused ${repo} after current` : `Resumed ${repo}`}. The Board shows it in about a minute.`;
-        if (onToast) OV.toast(msg, 'ok', () => quickPause(repo, act === 'pause' ? 'resume' : 'pause', null, true));
-        return msg;
+        handle?.ok({ doneText: doneWord, detail: msg, doneAction: { label: 'Undo', run: () => quickPause(repo, act === 'pause' ? 'resume' : 'pause') }, showToast: true });
+        return;
       }
-      const err = `Not changed: ${said || `${who} answered ${r.status}`}`;
-      if (onToast) OV.toast(err, 'bad');
-      return err;
+      handle?.fail({ reason: `Not changed: ${said || `${who} answered ${r.status}`}` });
     }), (e) => {
-      const err = e?.localError || `Not changed: ${who} did not answer. Check it is on, then try again.`;
-      if (onToast) OV.toast(err, 'bad');
-      return err;
-    }).then(say);
+      handle?.fail({ reason: e?.localError || `Not changed: ${who} did not answer. Check it is on, then try again.` });
+    });
   }
   function pauseMachine(act, back = false) {
     const send = app.headMod && app.headMod.machine && app.headMod.machine.send;
-    if (typeof send !== 'function' || !send(act, back, (msg, undo, ok) => {
-      OV.toast(msg, ok ? 'ok' : 'bad', undo ? () => pauseMachine(undo, true) : null);
-    })) {
+    if (typeof send !== 'function' || !send(act, back, null, null, { focus: `machine-${act}` })) {
       OV.toast(`Not changed: ${app.answerer()} state is not ready.`, 'bad');
     }
   }
@@ -661,14 +659,15 @@
   function feedBlock() {
     const el = h('div', 'ct-between pulse-block'), left = h('div', 'ct-col'), b = h('button', 'btn', 'Restart feed');
     left.append(h('span', 'ct-fw6', 'Board\'s live feed'), h('span', 'ct-mono ct-muted', `State: ${byId('status').textContent.trim() || 'Loading'} · Updated ${byId('updated').textContent}`));
-    b.type = 'button'; b.dataset.act = 'pulse-restart';
-    app.twice(b, 'spend', 'Click again to restart the Board\'s feed', restartFeed);
+    b.type = 'button'; b.dataset.act = 'pulse-restart'; b.dataset.focus = 'pulse-restart';
+    app.twice(b, 'spend', 'Click again to restart the Board\'s feed', () => restartFeed(b, 'pulse-restart', 'Machine Pulse'));
     el.append(left, b);
     return el;
   }
   function drawPulseMore() {
     const m = app.machinePart() || {}, ver = upd.pulseBlock();
     byId('pulse-more').replaceChildren(limitBlock(m), ...(ver ? [ver] : []), weeklyBlock(m), projectsBlock(m), feedBlock());
+    window.ACT_FEEDBACK?.sync(byId('pulse-more'));
   }
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
@@ -681,11 +680,12 @@
     body.append(termItem);
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
-    const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart';
-    app.twice(r, 'spend', 'Click again to restart the Board\'s feed', restartFeed);
+    const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart'; r.dataset.focus = 'menu-restart';
+    app.twice(r, 'spend', 'Click again to restart the Board\'s feed', () => restartFeed(r, 'menu-restart', 'Menu'));
     body.append(r, item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
     menuRestart();
+    window.ACT_FEEDBACK?.apply(r, 'feed-restart');
     term.menuTerminal();
   }
   // Menu's Restart feed shows while the feed has a fault (#restart shows, app-feed.js status()), set in place as Menu is
@@ -946,7 +946,7 @@
     write(false);
     apply();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
-    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine, update: upd });
+    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act), pauseMachine, update: upd });
     window.CT_NOTIFY?.start?.({ app, go, openNeeds });
     window.CT_ACCOUNT.start(app, OV);
     wire();

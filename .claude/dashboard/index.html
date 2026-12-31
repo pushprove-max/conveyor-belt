@@ -70,8 +70,8 @@
 </header>
 
 <!-- Shown while one of its lines has something to say: the machine paused or held by the all-projects daily limit, or
-     Polling with its Restart (parts/ct-shell.js), a feed fault with its Restart (app.js status()), the answer to a
-     restart (#restart-note), or a new version that waits (newView()). -->
+     Polling with its Restart (parts/ct-shell.js), a feed fault with its Restart (app.js status()), or a new version
+     that waits (newView()). -->
 <section id="alert-strip" class="alert-strip" aria-label="Alerts" hidden>
   <div id="ct-alerts" class="ct-alerts"></div>
   <div class="row-wrap ct-feed">
@@ -79,7 +79,6 @@
     <button type="button" id="restart" class="btn btn-quiet" hidden>Restart the Board's feed</button>
   </div>
   <span id="new-view" class="new-view" hidden>New version. <button type="button" id="reload" class="btn btn-quiet">Reload</button></span>
-  <p id="restart-note" class="note" role="status"></p>
 </section>
 <!-- The 7 KPI tiles: head.js states them and app.js draws them in #stats. -->
 <div id="kpi-strip" class="kpi-strip">

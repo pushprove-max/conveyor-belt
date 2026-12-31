@@ -74,6 +74,16 @@ test('verbs maps actions and retry flags to action-specific running and done lab
   assert.deepEqual(Array.from(V('card-issue', ['c1'])), ['Filing', 'Filed']);
   assert.deepEqual(Array.from(V('stop-card', ['c1'])), ['Stopping', 'Stopped']);
   assert.deepEqual(Array.from(V('undo-auto', ['r1'])), ['Undoing', 'Undone']);
+  assert.deepEqual(Array.from(V('pause')), ['Pausing', 'Started']);
+  assert.deepEqual(Array.from(V('stop')), ['Stopping', 'Stopped']);
+  assert.deepEqual(Array.from(V('machine-pause')), ['Pausing', 'Started']);
+  assert.deepEqual(Array.from(V('machine-resume')), ['Resuming', 'Started']);
+  assert.deepEqual(Array.from(V('full-test')), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('full-test-push')), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('release-skip')), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('merge-pr')), ['Merging', 'Started']);
+  assert.deepEqual(Array.from(V('skip-tests-land')), ['Stopping tests', 'Started']);
+  assert.deepEqual(Array.from(V('skip-tests-fix')), ['Stopping tests', 'Started']);
   assert.deepEqual(Array.from(V('unknown-act')), ['Working', 'Done']);
 });
 

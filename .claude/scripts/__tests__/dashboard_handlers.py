@@ -97,9 +97,12 @@ _spec.loader.exec_module(ds)
 # Today's scrypt costs about 0.1 s a hash; each case hashes and checks passwords many times. A hash keeps the
 # parameters it was made with, so a lower cost here is the same code path at a lower price.
 ds.SCRYPT = {'n': 2 ** 4, 'r': 8, 'p': 1}
-# Unrelated handler tests should not start the local browser daemon; browser tests patch these directly.
+# Unrelated handler tests should not start the local browser daemon or run remote SSH;
+# browser tests patch these directly.
 ds._term_browser.reserve_local_browser = lambda *a, **kw: None
 ds._term_browser.release_local_browser = lambda *a, **kw: False
+ds._term_browser.reserve_remote_browser = lambda *a, **kw: None
+ds._term_browser.release_remote_browser = lambda *a, **kw: False
 SERVER = types.SimpleNamespace(server_address=('127.0.0.1', PORT))
 LOG = io.StringIO()  # the server's log (its stderr) since fresh()
 

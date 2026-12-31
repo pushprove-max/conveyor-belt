@@ -139,3 +139,73 @@ def build_term_run_fixture(root: Path, base: Path, *, daemon_name: str, helper_m
     )
     tmux_stub.chmod(0o755)
     return service_sh, tmux_stub, ready_fifo, ppid_file, stopped_file
+
+
+def assert_shadowed_python39_discovery(tc, tb, *, sock_name: str) -> None:
+    """Verify _remote_browser_script() and _find_python39() check fallback Python 3.9+ paths after shadowing."""
+    import json
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix='cbpy-', dir='/tmp') as td:
+        base = Path(td)
+        bad_bin = base / 'bad'
+        bad_bin.mkdir()
+        for name in ('python3', 'python'):
+            stub = bad_bin / name
+            stub.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+            stub.chmod(0o755)
+        fake_hb = base / 'hb-python3'
+        fake_ul = base / 'ul-python3'
+        for p in (fake_hb, fake_ul):
+            p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding='utf-8')
+            p.chmod(0o755)
+
+        rscript = tb._remote_browser_script('release', '', None, 'ct-f2', '', '/run/tmux.sock')
+        tc.assertIn('for c in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do', rscript)
+
+        # Shadow PATH with failing python3/python; verify both /opt/homebrew and /usr/local fallbacks deliver /release.
+        for label, hb_body in (
+            ('homebrew', f'#!/bin/sh\nexec "{sys.executable}" "$@"\n'),
+            ('usr-local', '#!/bin/sh\nexit 1\n'),
+        ):
+            fake_hb.write_text(hb_body, encoding='utf-8')
+            fake_hb.chmod(0o755)
+            rt = base / f'rt-{label}'
+            rt.mkdir(mode=0o700)
+            ready = base / f'ready-{label}'
+            os.mkfifo(ready)
+            received = base / f'rel-{label}.json'
+            srv = start_one_shot_unix_release_server(rt / sock_name, ready, received)
+            try:
+                with open(ready, encoding='utf-8') as f:
+                    f.read()
+                patched = (
+                    rscript
+                    .replace('/opt/homebrew/bin/python3', str(fake_hb))
+                    .replace('/usr/local/bin/python3', str(fake_ul))
+                )
+                env = {'PATH': f'{bad_bin}:/usr/bin:/bin', 'CB_BROWSER_STATE_DIR': str(rt), 'HOME': str(base)}
+                res = subprocess.run(['bash', '-c', patched], env=env, capture_output=True, text=True, check=False)
+                tc.assertEqual(res.returncode, 0, f'{label}: {res.stderr}')
+                srv.wait(timeout=5)
+                tc.assertEqual(json.loads(received.read_text(encoding='utf-8')), {'sessionId': 'ct-f2'}, label)
+            finally:
+                if srv.poll() is None:
+                    srv.kill()
+                    srv.wait(timeout=5)
+
+        fake_hb.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding='utf-8')
+        fake_hb.chmod(0o755)
+        bad_py = str(bad_bin / 'python3')
+        bad_p = str(bad_bin / 'python')
+        for sys_exe, which_map, want in (
+            (bad_py, {'python3': bad_py, 'python': None, '/opt/homebrew/bin/python3': str(fake_hb),
+                      '/usr/local/bin/python3': None, bad_py: bad_py}, str(fake_hb)),
+            (bad_py, {'python3': bad_py, 'python': bad_p, '/opt/homebrew/bin/python3': None,
+                      '/usr/local/bin/python3': str(fake_ul), bad_py: bad_py}, str(fake_ul)),
+            (str(fake_ul), {'python3': bad_py, 'python': None, '/opt/homebrew/bin/python3': None,
+                            '/usr/local/bin/python3': None, str(fake_ul): str(fake_ul)}, str(fake_ul)),
+        ):
+            with mock.patch.object(tb.sys, 'executable', sys_exe), \
+                    mock.patch.object(tb.shutil, 'which', side_effect=lambda n, m=which_map: m.get(n)):
+                tc.assertEqual(tb._find_python39(), want)

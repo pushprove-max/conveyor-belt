@@ -35,6 +35,12 @@ On **Needs**, select a card. Press **a** to approve, **d** to decline, **r** to 
 to read the saved lines in the evidence drawer. Choose **Before** or **After** to enlarge a screenshot.
 Press **Esc** to return to the card.
 
+When you press a control in `/pulse`, the button shows a ring and its action word while the request runs.
+On success, the button turns green briefly and the bottom notice shows the accepted result and any **Undo** button.
+A pause or push that starts later reports **Started**, and the status view tracks what follows.
+On a refusal, the button shows **Try again** with the reason beside it.
+If the control disappears before the answer arrives, the bottom notice shows the result or the reason.
+
 ## In Claude Code
 
 Run `/pulse` to see the board once. Run `/pulse pane on` to keep it open beside your session.

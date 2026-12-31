@@ -273,6 +273,9 @@ class Pages:
         csp_sent, self._csp_sent = getattr(self, '_csp_sent', False), False
         if not csp_sent:
             self.send_header('Content-Security-Policy', csp or "frame-ancestors 'none'")
+        pp, self._pp = getattr(self, '_pp', None), None
+        if pp:
+            self.send_header('Permissions-Policy', pp)
         super().end_headers()
 
     def resolve_dir(self, path):
@@ -463,6 +466,7 @@ class Pages:
         return self.send_authed_head(asked, path)
 
     def send_authed_head(self, asked, path):
+        self._pp = 'microphone=(self)' if path in ('/', '/index.html') or path in TERMINAL_PATHS else None
         if path in ('/pulse', '/pulse/'):
             self.path = asked._replace(path='/pulse.html').geturl()
         elif path in ('/terminal', '/terminal/'):

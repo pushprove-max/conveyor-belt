@@ -398,7 +398,7 @@
     // carry() (parts/app-parts.js) can move this listener onto a kept button o whose copy is b, so check
     // e.currentTarget.isConnected (the button on the page) rather than b.isConnected.
     b.addEventListener('click', (e) => {
-      if (b.disabled || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
+      if (b.disabled || b.dataset.afPhase || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
       if (timer === null) {
         const now = Date.now(), set = Number(b.dataset.armEnd), end = set > now && set <= now + ARM_MS ? set : now + ARM_MS;
         if (typeof ask === 'string') b.textContent = ask; else b.replaceChildren(ask.cloneNode(true)); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
@@ -611,7 +611,7 @@
       },
       // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
       focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto, say,
-      get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, drawTrack: app.drawTrack, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
+      get retry() { return retryText(); }, restartButton: (scope) => restartHere(scope ? `${mod.id}:${scope}` : mod.id), faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, drawTrack: app.drawTrack, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, askRules: app.askRules, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id, set) => hrefWith(panelHref(id), set), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText, rawButton: app.rawButton,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a), setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
@@ -887,7 +887,9 @@
     });
     watchResize();
     // A restart costs the collector's time: it asks for a second click.
-    twice(byId('restart'), 'spend', 'Click again to restart the Board\'s feed', restart);
+    const rs = byId('restart');
+    rs.dataset.focus = 'head-restart';
+    twice(rs, 'spend', 'Click again to restart the Board\'s feed', () => restart({ btn: rs, focus: 'head-restart', page: 'Alerts' }));
     tick();
     window.setInterval(tick, 1000);
     doc.addEventListener('visibilitychange', shownAgain);

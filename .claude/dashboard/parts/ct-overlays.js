@@ -47,6 +47,7 @@
     }
     if (back && typeof s.opener === 'function') s.opener = s.opener();
     if (back && s.opener && s.opener.isConnected) (quiet ? DASH_FOCUS.focusQuiet : DASH_FOCUS.focusInto)(s.opener);
+    window.ACT_FEEDBACK?.refreshToasts?.();
   }
   function show(kind, el, opener, button) {
     slot = { kind, el, opener, button };

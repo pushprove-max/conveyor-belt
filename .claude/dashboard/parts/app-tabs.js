@@ -6,9 +6,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, fill, h, helpLine, icon, idsOf,
+  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, byId, doc, draw, drawHead, drawTabs, fill, h, helpLine, icon, idsOf,
     follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
-  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, fill, h,
+  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, byId, doc, draw, drawHead, drawTabs, fill, h,
     helpLine, icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
@@ -896,17 +896,18 @@
   // restart button (restartHere()), which the panel shows next to it (#115): the head's shows only at a fault.
   const retryText = () => (remote() ? 'Make sure that the build machine is on. Then press Restart the Board\'s feed in this panel.'
     : 'Press Restart the Board\'s feed in this panel. If this continues, the details say what to correct.');
-  // A "Restart the Board's feed" button for a text that tells the owner to press it, with what the host answered
-  // beside it: that it is asking, then the answer (restart()). A restart costs the collector's time: a second click.
-  function restartHere() {
-    const box = h('span', 'restart-here'), b = h('button', 'btn btn-quiet', 'Restart the Board\'s feed'), said = h('span', 'detail');
-    b.type = 'button'; b.dataset.act = 'restart';
-    said.setAttribute('role', 'status');
+  // A "Restart the Board's feed" button for a text that tells the owner to press it: progress and result show
+  // through ACT_FEEDBACK on the button and in the shared toast. A restart costs the collector's time: a second click.
+  let restartSeq = 0;
+  function restartHere(scope) {
+    const focus = scope ? `panel-restart:${scope}` : `panel-restart:${++restartSeq}`;
+    const box = h('span', 'restart-here'), b = h('button', 'btn btn-quiet', 'Restart the Board\'s feed');
+    b.type = 'button'; b.dataset.act = 'restart'; b.dataset.focus = focus;
     twice(b, 'spend', 'Click again to restart the Board\'s feed', () => {
-      b.disabled = true; said.textContent = asking();
-      restart().then((t) => { said.textContent = t; b.disabled = false; });
+      restart({ btn: b, focus, page: 'Board' });
     });
-    box.append(b, said);
+    box.append(b);
+    window.ACT_FEEDBACK?.apply(b, 'feed-restart');
     return box;
   }
   // Whether a panel of the tab in view, Health aside, could not read or draw its data (an error, or a note over the

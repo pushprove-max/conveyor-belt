@@ -201,13 +201,13 @@ test('at phone width an event for another tab reads no KPI box', () => {
   assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'the KPI row is not measured');
   w.dispatchEvent(new w.Event('scroll'));
   assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'the full-screen dock ignores scroll');
-  w.document.getElementById('restart-note').textContent = 'Restarting. The page catches up in about a minute.';
+  w.document.getElementById('new-view').hidden = false;
   tick(w, 1000);
-  assert.equal(w.document.getElementById('alert-strip').hidden, false, 'the note shows the strip');
-  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'restart notes do not reposition the dock');
+  assert.equal(w.document.getElementById('alert-strip').hidden, false, 'the new-view notice shows the strip');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'alert changes do not reposition the dock');
 });
 
-test('at phone width Restart feed shows the alert immediately without measuring behind the full-screen dock', async () => {
+test('at phone width Restart feed shows progress in its button without measuring behind the full-screen dock', async () => {
   const w = v2({ feed: true, reducedMotion: true, width: 390, query: '?dock=open' });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
@@ -222,7 +222,8 @@ test('at phone width Restart feed shows the alert immediately without measuring 
   btn.click(); // arm
   const asked = counted(w);
   btn.click(); // confirm
-  assert.equal(w.document.getElementById('alert-strip').hidden, false, 'confirming Restart feed shows the alert strip');
+  assert.equal(btn.classList.contains('is-run'), true, 'confirming Restart feed shows progress on the button');
+  assert.equal(btn.textContent, 'Restarting');
   assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'confirm skips KPI measurement');
   finish({ ok: true, status: 200, text: () => Promise.resolve('restarted') });
   await settle(); await settle();
@@ -1005,10 +1006,6 @@ test('phone idle ticks and alert updates skip alert serialization and KPI measur
   tick(w, 1000);
   assert.equal(htmlReads, 0, 'phone idle ticks never read #alert-strip.innerHTML');
   assert.equal(kpiReads(), 0, 'phone idle ticks skip #kpi-strip measurement');
-  w.document.getElementById('restart-note').textContent = 'Restarting.';
-  tick(w, 1000);
-  assert.equal(htmlReads, 0, 'phone restart note update never reads #alert-strip.innerHTML');
-  assert.equal(kpiReads(), 0, 'restart note skips measurement');
   w.document.getElementById('new-view').hidden = false;
   tick(w, 1000);
   assert.equal(htmlReads, 0, 'phone visibility change inside visible alert strip never reads innerHTML');

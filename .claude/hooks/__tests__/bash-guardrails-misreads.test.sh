@@ -129,12 +129,17 @@ for cmd in 'cd conveyor/lib && rg -n foo' 'rg -n foo | head -50' "rg -n 'foo\('"
   if run_hook "$cmd" CONVEYOR_CARD=c1 CONVEYOR_WHOLE=0 CONVEYOR_DEADLINE='' && grep -qF outbrief.sh "$T/out"; then echo "ok   card $cmd"
   else echo "FAIL card refused bounded search $cmd"; FAIL=1; fi
 done
-for cmd in 'rg foo /' 'rg foo ~' 'rg foo . .. | head' 'grep -rn x . | head' 'CONVEYOR_WHOLE=1 rg foo | head'; do
+# Bug (#4687): rg is never refused for its path, alone or in a chain; recursive grep stays refused without 2026-09-10.
+for cmd in 'rg foo /' 'rg foo ~' 'rg foo . .. | head' 'CONVEYOR_WHOLE=1 rg foo | head'; do
   rc=0
   run_hook "$cmd" CONVEYOR_CARD=c1 CONVEYOR_WHOLE=0 CONVEYOR_DEADLINE='' || rc=$?
-  if [ "$rc" = 2 ] && grep -qF 'unbounded path' "$T/err"; then echo "ok   card $cmd"
-  else echo "FAIL card lost unbounded search refusal for $cmd (exit $rc)"; FAIL=1; fi
+  if [ "$rc" = 0 ]; then echo "ok   card $cmd"
+  else echo "FAIL card refused rg search $cmd (exit $rc): $(cat "$T/err")"; FAIL=1; fi
 done
+rc=0
+run_hook 'grep -rn x . | head' CONVEYOR_CARD=c1 CONVEYOR_WHOLE=0 CONVEYOR_DEADLINE='' || rc=$?
+if [ "$rc" = 2 ] && grep -qF 'unbounded path' "$T/err" && ! grep -qF '2026-09-10' "$T/err"; then echo "ok   card grep -rn x . | head"
+else echo "FAIL card recursive grep refusal for grep -rn x . | head (exit $rc): $(cat "$T/err")"; FAIL=1; fi
 ln -s "$T/p/conveyor/privacy/check.sh" "$T/privlink"
 check_priv() { # <expected exit> <command> <why it matters> (in a card session on the default empty pack)
   local rc=0
@@ -441,4 +446,27 @@ if run_hook "cat '$T/stdin.txt'" CONVEYOR_CARD='' CONVEYOR_DEADLINE='' &&
   ! grep -qF 'exec < /dev/null' "$T/out"; then
   echo 'ok   #4536 non-card session unchanged'
 else echo "FAIL #4536 non-card session was rewritten (out: $(cat "$T/out"))"; FAIL=1; fi
+# Bug (#4687, D1): chained rg over checkout root, non-recursive grep with glob (and -r as pattern after -e/--),
+# recursive grep refusals without 2026-09-10, and standalone rg rewrite preserved without retargeting outside paths.
+# Fixture HOME with a git repo under repos/ keeps ~/repos/* unbounded regardless of the host's $HOME.
+mkdir -p "$T/home/repos/a/.git"
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 "cd $T/p; rg -n foo . | cut -c1-9; rg -n a docs | head" 'chained rg over checkout root passes'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 'echo ok; grep -l x ~/repos/*/package.json' 'chained non-recursive grep with glob passes'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 'grep -l -e -r x ~/repos/*/package.json' '-r after -e is pattern, not recursive flag'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 'grep -l -- -r ~/repos/*/package.json' '-r after -- is operand, not recursive flag'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 'grep -er x ~/repos/*/package.json' 'r attached to -e is pattern, not recursive flag'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 'rg -n foo /' 'standalone rg on / passes without retargeting'
+HOME="$T/home" check_4046 "$T/p" "$T/p" 0 'rg -n foo ..' 'standalone rg on .. passes without retargeting'
+for cmd in 'grep -rn x ~' 'grep -re x ~' 'grep --recursive x ~' 'grep -rn x / | head' 'grep -rn x .. | head'; do
+  HOME="$T/home" check_4046 "$T/p" "$T/p" 2 "$cmd" 'recursive grep stays refused' 'unbounded path:'
+  if grep -qF '2026-09-10' "$T/err"; then echo "FAIL #4687 $cmd refusal still mentions 2026-09-10"; FAIL=1; fi
+done
+for cmd in 'rg -n foo' 'rg -n foo .'; do
+  rc_rg=0
+  jq -cn --arg c "$cmd" --arg d "$T/p" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
+    | (cd "$T/p" && env -u AWS_PROFILE -u CDPATH HOME="$T/home" CONVEYOR_CARD='' CONVEYOR_PROJECT_DIR="$T/p" CLAUDE_CONFIG_DIR="$T" bash "$HOOK") > "$T/out" 2> "$T/err" || rc_rg=$?
+  if [ "$rc_rg" = 0 ] && jq -e '.hookSpecificOutput.updatedInput.command | contains("head -n 200")' "$T/out" >/dev/null; then
+    echo "ok   #4687 standalone $cmd rewritten"
+  else echo "FAIL #4687 standalone $cmd (exit $rc_rg, out: $(cat "$T/out"), err: $(cat "$T/err"))"; FAIL=1; fi
+done
 exit $FAIL

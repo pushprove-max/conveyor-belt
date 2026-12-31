@@ -684,10 +684,9 @@ test('Pause all keeps the head and toast Undo when the 200 body is lost', async 
   w.replies = { machine: lostBody() };
   pickCmdk(w, 'Pause all', 'Pause all projects');
   await settle();
-  assert.match($(w, '#machine-head .machine-note').textContent, /Paused every project/);
-  assert.ok($(w, '#machine-head .machine-note button'));
+  assert.equal($(w, '#machine-head .machine-note'), null, 'legacy .machine-note is removed');
   assert.ok([...w.document.querySelectorAll('#toast-stack .toast')].some((el) =>
-    el.textContent.includes('Paused every project') && el.querySelector('button')));
+    el.textContent.includes('Started') && el.textContent.includes('Paused every project') && el.querySelector('button')));
 });
 
 test('Pause all projects with no answer releases the machine controls at the machine deadline', async () => {
@@ -697,14 +696,15 @@ test('Pause all projects with no answer releases the machine controls at the mac
   deliver(w, two());
   await settle();
   pickCmdk(w, 'Pause all', 'Pause all projects');
-  const note = () => $(w, '#machine-head .machine-note').textContent;
+  const why = () => ([...w.document.querySelectorAll('#toast-stack .toast')].map((el) => el.textContent).join(' '));
   advance(w, 16999);
   await settle();
-  assert.doesNotMatch(note(), /No answer/);
+  assert.doesNotMatch(why(), /No answer/);
   advance(w, 1);
   await settle();
-  assert.match(note(), /^No answer from the Board\./);
+  assert.match(why(), /No answer from the Board\./);
   assert.equal($(w, '#machine-head [data-act="machine-pause"]').disabled, false);
+  assert.equal($(w, '#machine-head [data-act="machine-pause"]').textContent, 'Try again');
 });
 
 // Bug it catches (#3876): Pause/Resume from Cmd+K bypassed /control or /machine with Undo toast, Switch scope did not
@@ -752,7 +752,7 @@ test('command palette runs Pause/Resume with Undo toast, switches scope, and foc
     await settle();
     assert.deepEqual(posts[2], { url: 'machine', body: { action: 'pause' } });
     assert.equal($(w, '#machine-head [data-act="machine-pause"]'), null, 'head bar hides Pause all projects while pending');
-    assert.ok($(w, '#machine-head .machine-note button'), 'head bar shows Undo line while pending');
+    assert.equal($(w, '#machine-head .machine-note'), null, 'legacy .machine-note is removed');
     const undoAll = Array.from(w.document.querySelectorAll('#toast-stack .toast')).find((el) => el.textContent.includes('Paused every project'))?.querySelector('button');
     assert.ok(undoAll, 'Undo toast shown for Pause all projects');
     key(w, 'k', w.document.body, { ctrlKey: true });
@@ -771,6 +771,77 @@ test('command palette runs Pause/Resume with Undo toast, switches scope, and foc
     // Switch scope updates URL ?project= via setProject.
     pickCmdk(w, 'Switch scope: widgetshop', 'Switch scope: widgetshop');
     assert.equal(new w.URL(w.location.href).searchParams.get('project'), 'widgetshop');
+  } finally {
+    w.fetch = origFetch;
+  }
+});
+
+// Bug it catches (#4644 slice 3): Machine Pulse buttons showed legacy note lines or generic/duplicate progress
+// instead of action-specific ACT_FEEDBACK progress, host facts, refusal reasons, and Undo.
+test('head Pause all, Pulse project Pause, and Pulse Restart feed show ACT_FEEDBACK progress without legacy notes', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  const data = full();
+  data.panels.board.data.state = 'running';
+  data.panels.board.data.control.mode = 'run';
+  data.panels.machine.data.state = 'running';
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') return new Promise((r) => { finish = r; });
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, data);
+    await settle();
+    $(w, '#pill-pulse').click();
+    assert.equal($(w, '#machine-head .machine-note'), null, 'no empty .machine-note');
+    assert.equal($(w, '#pulse-more .pulse-note'), null, 'no empty .pulse-note');
+
+    // Project Pause shows Pausing + ring in button, then Started + host fact + Undo in toast.
+    const projBtn = $(w, '#pulse-more [data-act="project-pause"][data-project="sample"]');
+    projBtn.click();
+    assert.equal(projBtn.classList.contains('is-run'), true);
+    assert.equal(projBtn.textContent, 'Pausing');
+    assert.ok(projBtn.querySelector('.af-ring'));
+    assert.equal($(w, '#pulse-more .pulse-note'), null, 'no .pulse-note while running');
+    finish({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ mode: 'pause' }) });
+    await settle();
+    assert.ok([...w.document.querySelectorAll('#toast-stack .toast')].some((el) =>
+      el.textContent.includes('Started') && el.textContent.includes('Paused sample after current') && el.querySelector('button')?.textContent === 'Undo'));
+
+    // Restart feed shows Restarting + ring in button, then Try again + reason on refusal.
+    const rsBtn = $(w, '#pulse-more [data-act="pulse-restart"]');
+    rsBtn.click(); // arm
+    rsBtn.click(); // confirm
+    assert.equal(rsBtn.classList.contains('is-run'), true);
+    assert.equal(rsBtn.textContent, 'Restarting');
+    assert.equal($(w, '#restart-note'), null, 'legacy #restart-note removed');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'collector busy' });
+    await settle();
+    assert.equal(rsBtn.textContent, 'Try again');
+    assert.match(rsBtn.nextElementSibling?.textContent || '', /collector busy/);
+
+    // Clicking Try again retries directly without re-arming.
+    rsBtn.click();
+    assert.equal(rsBtn.classList.contains('is-run'), true);
+    assert.equal(rsBtn.textContent, 'Restarting');
+    finish({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'ok' });
+    await settle();
+    assert.equal(rsBtn.classList.contains('is-ok'), true);
+    assert.match(rsBtn.textContent, /Started/);
+    assert.ok([...w.document.querySelectorAll('#toast-stack .toast')].some((el) =>
+      el.textContent.includes('Restarting. The page catches up in about a minute.')));
+
+    // Pause all projects from head button shows Pausing + ring, then Started + host fact + Undo.
+    const pauseAll = $(w, '#machine-head [data-act="machine-pause"]');
+    pauseAll.click();
+    assert.equal(pauseAll.classList.contains('is-run'), true);
+    assert.equal(pauseAll.textContent, 'Pausing');
+    finish({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'paused' });
+    await settle();
+    assert.equal($(w, '#machine-head [data-act="machine-pause"]'), null);
+    assert.ok([...w.document.querySelectorAll('#toast-stack .toast')].some((el) =>
+      el.textContent.includes('Started') && el.textContent.includes('Paused every project') && el.querySelector('button')?.textContent === 'Undo'));
   } finally {
     w.fetch = origFetch;
   }
@@ -830,7 +901,7 @@ test('timed-pause menu offers durations, gates 5h reset, and ticks countdown chi
     const machChip = $(w, '#machine-head [data-pause-until="2026-12-21T04:00:00Z"]');
     assert.ok(machChip, 'Machine Pulse countdown chip shows after timed machine pause');
     assert.equal(machChip.title, `Paused until ${w.DASH_APP.stamp(Date.parse('2026-12-21T04:00:00Z'), { date: true })}`);
-    assert.ok($(w, '#machine-head .machine-note').textContent.includes(w.DASH_APP.stamp(Date.parse('2026-12-21T04:00:00Z'), { date: true })), 'machine reply line formats time with stamp()');
+    assert.ok([...w.document.querySelectorAll('#toast-stack .toast')].some((el) => el.textContent.includes(w.DASH_APP.stamp(Date.parse('2026-12-21T04:00:00Z'), { date: true }))), 'machine reply toast formats time with stamp()');
 
     tp.tick(w.document, Date.parse('2026-12-21T02:59:18Z'));
     assert.equal(projChip.textContent, 'Resumes in under a minute', 'tick updates project countdown chip with ago()');
@@ -1205,4 +1276,174 @@ test('embedded Terminal settles turns to top 0 without keyboard and keeps offset
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
     { msg: { type: 'conveyor-term-keyboard-closed' }, origin: w.location.origin },
   ]);
+});
+
+// Bug it catches (#4644 slice 3 E4/E6): retrying Restart feed after reopening Machine Pulse painted the detached
+// button instead of the live button, and starting alert-restart reused feed-restart without dropping pulse-restart's focus map.
+test('Restart feed retries on live redrawn button and keeps distinct focuses isolated', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  const data = full();
+  data.panels.board.data.state = 'running';
+  data.panels.board.data.control.mode = 'run';
+  data.panels.machine.data.state = 'running';
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') return new Promise((r) => { finish = r; });
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, data);
+    await settle();
+    $(w, '#pill-pulse').click();
+    const b1 = $(w, '#pulse-more [data-act="pulse-restart"]');
+    b1.click(); // arm
+    b1.click(); // confirm
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'busy' });
+    await settle();
+    assert.equal(b1.textContent, 'Try again');
+
+    // E4: close and reopen Machine Pulse so drawPulseMore creates live b2, then click Try again on b2.
+    $(w, '#pill-pulse').click();
+    $(w, '#pill-pulse').click();
+    const b2 = $(w, '#pulse-more [data-act="pulse-restart"]');
+    assert.notEqual(b2, b1);
+    assert.equal(b2.textContent, 'Try again');
+    b2.click();
+    assert.equal(b2.disabled, true, 'live b2 transitions to Restarting on retry');
+    assert.equal(b2.classList.contains('is-run'), true);
+    assert.equal(b2.textContent, 'Restarting');
+    assert.equal(w.document.querySelectorAll('#toast-stack .toast.run').length, 0, 'no running toast while live b2 is visible');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'still busy' });
+    await settle();
+
+    // E6: close Machine Pulse, start alert-restart (same key feed-restart), reopen Machine Pulse.
+    $(w, '#pill-pulse').click();
+    coreOf(w).restart({ btn: null, focus: 'alert-restart', page: 'Alerts' });
+    $(w, '#pill-pulse').click();
+    const b3 = $(w, '#pulse-more [data-act="pulse-restart"]');
+    assert.equal(b3.dataset.focus, 'pulse-restart', 'pulse-restart keeps its own data-focus');
+    assert.equal(b3.classList.contains('is-run'), false, 'pulse-restart does not show alert-restart progress');
+    finish({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'ok' });
+    await settle();
+  } finally {
+    w.fetch = origFetch;
+  }
+});
+
+// Bug it catches (#4644 slice 3 E5): refreshToasts() overwrote IntersectionObserver's inView=false, removing
+// the scroll-away running toast whenever an overlay closed.
+test('refreshToasts preserves IntersectionObserver inView=false when an overlay closes', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  const observers = [];
+  w.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() {}
+  };
+  try {
+    deliver(w, full());
+    await settle();
+    const btn = w.document.createElement('button');
+    btn.dataset.focus = 'io-test-btn';
+    w.document.body.append(btn);
+    const h = w.ACT_FEEDBACK.start({ key: 'io-test-key', focus: 'io-test-btn', btn, page: 'Tests', running: 'Filing', done: 'Filed' });
+    assert.ok(h);
+    const obs = observers.find((o) => o.targets.includes(btn));
+    assert.ok(obs, 'IntersectionObserver watches the button');
+    obs.cb([{ isIntersecting: false }]);
+    assert.equal(w.document.querySelectorAll('#toast-stack .toast.run').length, 1, 'toast shows when scrolled out of view');
+    w.ACT_FEEDBACK.refreshToasts();
+    assert.equal(w.document.querySelectorAll('#toast-stack .toast.run').length, 1, 'toast stays after refreshToasts');
+    h.ok();
+    w.ACT_FEEDBACK.clear('io-test-key');
+    btn.remove();
+  } finally {
+    delete w.IntersectionObserver;
+  }
+});
+
+// Bug it catches (#4644 slice 3 E7): restartHere() used a fixed data-focus="panel-restart", so pressing the
+// second inline restart button painted and cleared the first button instead.
+test('restartHere gives each panel its own data-focus so the second button tracks its own state', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') return new Promise((r) => { finish = r; });
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, full());
+    await settle();
+    const core = coreOf(w);
+    const box1 = core.restartHere('cost:err');
+    const box2 = core.restartHere('needs');
+    w.document.body.append(box1, box2);
+    const b1 = box1.querySelector('button'), b2 = box2.querySelector('button');
+    assert.notEqual(b1.dataset.focus, b2.dataset.focus);
+    b2.click(); // arm
+    b2.click(); // confirm
+    assert.equal(b2.disabled, true);
+    assert.equal(b2.textContent, 'Restarting');
+    assert.equal(b1.disabled, false);
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'fail-2' });
+    await settle();
+    assert.equal(b2.disabled, false);
+    assert.equal(b2.textContent, 'Try again');
+    assert.match(b2.nextElementSibling?.textContent || '', /fail-2/);
+    assert.equal(b1.textContent, 'Restart the Board\'s feed');
+    w.ACT_FEEDBACK.clear('feed-restart');
+    box1.remove();
+    box2.remove();
+  } finally {
+    w.fetch = origFetch;
+  }
+});
+
+// Bug it catches (#4644 slice 3 E7): app.js scoped restartButton only by panel ID, so two projects' Fast lanes
+// in the Lanes panel shared data-focus="panel-restart:lanes" and left the second button stuck on Restarting.
+test('Lanes panel gives each project Fast lane restart button its own data-focus', async () => {
+  const data = full();
+  data.panels.lanes = {
+    data: {
+      cardsError: 'read failed',
+      records: [
+        { repo: 'alpha', fast: { present: true, branch: 'fast-a', ahead: 1, dirty: 0, tracked: 0, subject: 'a', landing: null, run: null }, research: null },
+        { repo: 'beta', fast: { present: true, branch: 'fast-b', ahead: 2, dirty: 0, tracked: 0, subject: 'b', landing: null, run: null }, research: null },
+      ],
+    },
+  };
+  const w = v2({ width: 1381, query: '?tab=overview&view=lanes', open: ['lanes'] });
+  let finish;
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') return new Promise((r) => { finish = r; });
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, data);
+    await settle();
+    const btns = [...panel(w, 'lanes').querySelectorAll('button[data-act="restart"]')];
+    assert.equal(btns.length, 2, 'both Fast lanes render an inline restart button');
+    const [b1, b2] = btns;
+    assert.notEqual(b1.dataset.focus, b2.dataset.focus);
+    assert.equal(b1.dataset.focus, 'panel-restart:lanes:fast:alpha');
+    assert.equal(b2.dataset.focus, 'panel-restart:lanes:fast:beta');
+    b2.click(); // arm
+    b2.click(); // confirm
+    assert.equal(b2.disabled, true);
+    assert.equal(b2.textContent, 'Restarting');
+    assert.equal(b1.disabled, false);
+    assert.equal(b1.textContent, 'Restart the Board\'s feed');
+    finish({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'lanes-fail-2' });
+    await settle();
+    assert.equal(b2.disabled, false);
+    assert.equal(b2.textContent, 'Try again');
+    assert.match(b2.nextElementSibling?.textContent || '', /lanes-fail-2/);
+    assert.equal(b1.textContent, 'Restart the Board\'s feed');
+    w.ACT_FEEDBACK.clear('feed-restart');
+  } finally {
+    w.fetch = origFetch;
+  }
 });

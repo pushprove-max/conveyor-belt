@@ -40,6 +40,7 @@ import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
 import dashboard_server_users as _users
+import dashboard_server_voice as _voice
 import dashboard_server_webpush as _webpush
 from dashboard_server_auth import (
     read_store,
@@ -363,6 +364,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.tracker_get(self.path)
         if path.startswith('/api/push/'):
             return _webpush.handle_get(self, path)
+        if path == '/api/voice/config':
+            return _voice.handle_get_config(self)
         return super().do_GET()
 
     def json_reply(self, code, data, headers=None):
@@ -775,4 +778,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _feedback.handle_post(self, path)
         if path.startswith('/api/push/'):
             return _webpush.handle_post(self, path)
+        if path == '/api/voice/config':
+            return _voice.handle_post_config(self)
+        if path == '/api/voice/transcribe':
+            return _voice.handle_post_transcribe(self)
         return super().do_POST()  # Terms, then Plans

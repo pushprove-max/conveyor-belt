@@ -41,11 +41,16 @@ def browser_control_socket(env=None):
     return str(_cb_browserd.default_control_socket(os.environ if env is None else env))
 
 
+_PYTHON_CANDIDATES = ('python3', 'python', '/opt/homebrew/bin/python3', '/usr/local/bin/python3')
+
+
 def _find_python39():
-    for name in ('python3', 'python'):
-        found = shutil.which(name)
-        if not found:
+    seen = set()
+    for name in (sys.executable, *_PYTHON_CANDIDATES):
+        found = shutil.which(name) if name else None
+        if not found or found in seen:
             continue
+        seen.add(found)
         try:
             res = subprocess.run(
                 [found, '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'],
@@ -344,7 +349,7 @@ def _remote_browser_script(op, cwd, engine, sid, repo, remote_sock):
         'fi; '
         'bd=""; [ -n "$root" ] && [ -f "$root/conveyor/browser/browserd.py" ] && bd="$root/conveyor/browser/browserd.py"; '
         f'{rel_fallback}'
-        'py=""; for c in python3 python; do '
+        'py=""; for c in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do '
         'command -v "$c" >/dev/null 2>&1 || continue; '
         '"$c" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" </dev/null >/dev/null 2>&1 || continue; '
         'py=$c; break; done; '
