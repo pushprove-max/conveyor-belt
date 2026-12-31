@@ -317,7 +317,9 @@ t_pushsearchnewcase() {
   jq -se 'last | [.verdicts[].verdict] == ["main"] and .brokeMain == "c2"' "$T/$CASE/run.out" >/dev/null ||
     fail "want the failure as main's, broken by c2: $(cat "$T/$CASE/run.out")"
 }
-# Bug it catches: a case that the whole file's fix card does have was searched for, and got a second fix card.
+# Bug it catches: the push searched for the landing that broke a case, though the whole file's open fix card has that
+# case (failed). Such a search filed no second fix card, so only the runs show it; that cw stays the only card is a
+# check of the result, not of that bug.
 t_pushsearchwholecase() {
   local tip
   wholefix '["other", "total"]'
