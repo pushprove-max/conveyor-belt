@@ -296,7 +296,7 @@ export async function bootTerminalPage({
   w.WebSocket = makeFakeWsClass(sockets);
   w.CT_TERM = termAdapter || makeFakeTermAdapter(adapters);
   if (typeof setup === 'function') setup(w);
-  for (const script of w.document.querySelectorAll('script[src="/focus.js"], script[src="/refusals.js"]')) {
+  for (const script of w.document.querySelectorAll('script[src="/focus.js"], script[src="/refusals.js"], script[src="/app-shared.js"]')) {
     w.eval(read(script.getAttribute('src').slice(1)));
   }
   const origQuiet = w.DASH_FOCUS.focusQuiet;
@@ -351,6 +351,8 @@ export async function bootTerminalPage({
   w.eval(read('terminal-browser-annot.js'));
   w.eval(read('terminal-browser-touch.js'));
   w.eval(read('terminal-browser.js'));
+  w.eval(read('parts/needs-actions.js'));
+  w.eval(read('terminal-alert.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();

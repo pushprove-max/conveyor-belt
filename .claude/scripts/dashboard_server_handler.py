@@ -673,13 +673,15 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         built}, part_of(). The page asks when it shows a project or a tab whose data it does not hold yet.
         X-Answered-At is this machine's clock when it answered, as POST /control gives it: the batch sheet whose filing
         got no answer judges the list only from a project's snapshot (the list's readAt) begun at or after it, not by
-        updatedAt, which a --publish gives a snapshot it keeps. 400 for a repo or tab of another
-        shape, 404 for a project the parts do not hold, 503 before the feed has read data.js."""
+        updatedAt, which a --publish gives a snapshot it keeps. A tab of HOST_TABS takes no repo and gives its parts
+        whole. 400 for a repo or tab of another shape, 404 for a project the parts do not hold, 503 before the feed has
+        read data.js."""
         if not self.authed():
             return self.reply(401, 'log in to see the dashboard')
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, tab = (q.get('repo') or [''])[0], (q.get('tab') or [''])[0]
-        if not _base.REPO.fullmatch(repo) or tab not in _feed.PART_TABS:
+        host = tab in _feed.HOST_TABS and not repo and 'output' not in q
+        if not host and (not _base.REPO.fullmatch(repo) or tab not in _feed.PART_TABS):
             return self.reply(400, 'no repo or tab of the shape the Board names')
         feed = _feed.FEED[0]
         if feed is None:

@@ -390,6 +390,15 @@
         if (!src.disabled && !src.hidden) src.click();
       });
     }
+    // The Board's Scope can change with no redraw of this page: each link is brought up to date as it is followed.
+    for (const link of [els.btnPopout, els.btnMorePopout]) {
+      for (const type of ['click', 'auxclick']) {
+        link?.addEventListener(type, () => {
+          syncPopoutHref(ctx.state);
+          syncOverflowItem(els.btnMorePopout, els.btnPopout);
+        });
+      }
+    }
     if (els.btnMorePopout) {
       els.btnMorePopout.addEventListener('click', () => setMoreOpen(els, false));
     }
@@ -422,6 +431,23 @@
     if (els.btnAlerts) {
       els.btnAlerts.addEventListener('click', () => setMoreOpen(els, false));
     }
+  }
+
+  // The address of this page in a tab of its own: the active session, and the project of the Board's Scope, which its
+  // Needs you badge counts (terminal-alert.js).
+  function popoutHref(state) {
+    const params = new URLSearchParams(window.location.search);
+    const set = (key, value) => (value ? params.set(key, value) : params.delete(key));
+    set('session', state?.activeId);
+    set('project', new URLSearchParams(window.top.location.search).get('project'));
+    const qs = params.toString();
+    return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  }
+
+  function syncPopoutHref(state) {
+    if (!window.DASH_TERM_CHROME.isEmbedded()) return;
+    const popout = document.getElementById('btn-popout');
+    if (popout) popout.href = popoutHref(state);
   }
 
   function createTermDisplay(deps) {
@@ -521,6 +547,7 @@
     syncFontSizeForAll,
     zoomShortcutDelta,
     copyTextWithNotice,
+    syncPopoutHref,
     createTermDisplay,
     attachDesktop,
   });

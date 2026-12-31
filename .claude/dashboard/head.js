@@ -309,23 +309,6 @@
     if (ctlSel) af?.apply(ctlSel, MACHINE_KEY);
     if (held) { const again = el.querySelector(`[data-act="${held}"]`); ctx.focusQuiet(again); }
   }
-  // The cards of Needs you's part d that ask: each with a card id, a question, when it asked and 2 to 4 options, all
-  // text; an entry of any other shape is left out. The Needs you tile counts them here, and the Needs you panel lists
-  // and counts them with it (panels/needs.js): this file loads on every page, a panel file only where panels are drawn.
-  const asksOf = (d) => (d.cards && Array.isArray(d.cards.asks) ? d.cards.asks.filter((x) => x && typeof x.card === 'string' && typeof x.question === 'string' && typeof x.since === 'string'
-    && Array.isArray(x.options) && x.options.length >= 2 && x.options.length <= 4 && x.options.every((o) => typeof o === 'string')) : []);
-  window.DASH_APP.asksOf = asksOf;
-  const heldCardsOf = (d) => (Array.isArray(d.entries?.heldCards) ? d.entries.heldCards.filter((x) => x && typeof x.card === 'string' && x.card) : []);
-  window.DASH_APP.heldCardsOf = heldCardsOf;
-  const stoppedOf = (d) => {
-    const c = d?.cards;
-    if (!Array.isArray(c?.waiting) || !Array.isArray(c.blocked)) return null;
-    const covered = Array.isArray(d.entries?.covered) ? d.entries.covered.filter((x) => x && typeof x === 'object') : [];
-    const { pushOwner, givenOf, foremanOwned } = window.DASH_APP.needActions;
-    const given = givenOf(d);
-    return c.waiting.concat(c.blocked.filter((x) => !foremanOwned(x, given) && (!x.push || !pushOwner(x, given))), asksOf(d), heldCardsOf(d), covered);
-  };
-  window.DASH_APP.stoppedOf = stoppedOf;
   window.DASH_APP.head({
     label: 'At a glance',
     // set(read): the state the host took the machine to, while the state read is still the one it was sent in, or null
@@ -391,21 +374,20 @@
       { key: 'landed', label: 'Landed today', panel: 'landed', drop: 3,
         read: (part) => { const l = part('landed'); return { value: l ? n(l.count) : null }; } },
       // Cards stopped for the owner: held, waiting for their yes, blocked, or asking a decision (cards.asks, read as the
-      // Needs you panel reads it: asksOf, above). When none wait, count the other open items in the dock. With more than
-      // one project on the host, each project's count follows, so a block in the project not on screen is seen.
+      // Needs you panel reads it: asksOf, parts/needs-actions.js). When none wait, count the other open items in the
+      // dock. With more than one project on the host, each project's count follows, so a block in the project not on
+      // screen is seen.
       { key: 'needs', label: 'Needs you', panel: 'needs',
         read: (part) => {
-          const c = part('needs') && part('needs').cards;
+          const { stoppedOf, othersOf, needsTotal } = window.DASH_APP.needActions;
           // With one item a project of the held issues a collaborator or someone outside opened (cards.opened), as
           // the Needs you panel shows them.
-          const asks = c && Array.isArray(c.opened) ? Array.from(new Set(c.opened.filter((x) => x && typeof x.repo === 'string').map((x) => x.repo))) : [];
+          const asks = othersOf(part('needs'));
           const stopped = stoppedOf(part('needs'));
           const cards = stopped === null ? null : stopped.length;
           const k = cards === null ? null : cards + asks.length;
-          if (k === 0 && window.DASH_APP.needsCount) {
-            const open = window.DASH_APP.needsCount(part('needs'));
-            if (open) return { value: open, tone: 'bad', said: plural(open, 'item needs you', 'items need you') };
-          }
+          const total = needsTotal(part('needs'), window.DASH_APP.needsCount);
+          if (k === 0 && total) return { value: total, tone: 'bad', said: plural(total, 'item needs you', 'items need you') };
           const repos = part('board') && Array.isArray(part('board').repos) ? part('board').repos : [];
           const per = k !== null && repos.length > 1 ? repos.map((r) => `${r} ${stopped.filter((x) => x && x.repo === r).length + (asks.includes(r) ? 1 : 0)}`).join(' · ') : null;
           const said = [cards ? `${plural(cards, 'card is', 'cards are')} stopped for you` : '', asks.length ? 'issues opened by others wait for your yes' : ''].filter(Boolean).join(', and ');

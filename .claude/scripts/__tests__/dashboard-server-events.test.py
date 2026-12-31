@@ -937,6 +937,10 @@ class FeedEvents(unittest.TestCase):
             self.assertEqual(dh.get('/part?repo=ghost&tab=board', self.jar).status, 404)
             self.assertEqual(len(part_calls), 3)
             self.assertFalse(any(k[0] == 'ghost' for k in feed.events.parts))
+            # Bug it catches (#4733): /terminal shows no one project, and its badge could not read Needs you.
+            needs = feed.events.data['panels']['needs'] = {'error': None, 'data': {'cards': {'waiting': [{'repo': 'sample'}]}}}
+            self.assertEqual(dh.get('/part?tab=needs', self.jar).json()['panels'], {'needs': needs})
+            self.assertEqual([dh.get(p, self.jar).status for p in ('/part?tab=board', '/part?tab=needs&repo=sample')], [400, 400])
 
     def test_part_cache_serializes_concurrent_requests_for_same_key(self):
         # Bug it catches (#3648): concurrent GET /part requests for the same (repo, tab) on a cold feed version must

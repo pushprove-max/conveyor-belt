@@ -968,7 +968,7 @@
     apply();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
     OV.start({ app, go, showDock, showPulse: () => toggle('pill-pulse', true), pauseProject: (repo, act) => quickPause(repo, act), pauseMachine, update: upd });
-    window.CT_NOTIFY?.start?.({ app, go, openNeeds });
+    window.CT_NOTIFY?.start?.({ app, go, openNeeds, showTermAlerts: term.showAlerts });
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();

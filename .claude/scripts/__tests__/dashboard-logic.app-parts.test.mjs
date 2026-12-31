@@ -103,7 +103,7 @@ test('app-parts: waitLine shares the Wait text, preserves Undo across repeated w
 test('app.js: DASH_APP.NO_ANSWER is the single source of the no-answer wording across the dashboard', async () => {
   const win = { document: {} };
   win.window = win;
-  vm.runInNewContext(read('app.js'), win);
+  vm.runInNewContext(read('app-shared.js') + read('app.js'), win);
   const expected = 'the build machine did not answer. Make sure that it is on. Then try again';
   assert.equal(win.DASH_APP.NO_ANSWER, expected, 'app.js exposes canonical DASH_APP.NO_ANSWER');
 
@@ -134,7 +134,7 @@ test('app.js: DASH_APP.NO_ANSWER is the single source of the no-answer wording a
 test('app.js: board-rows.js glide() reads DASH_APP.MOTION_MS instead of defining a local MOTION_MS', () => {
   const win = { document: {} };
   win.window = win;
-  vm.runInNewContext(read('app.js'), win);
+  vm.runInNewContext(read('app-shared.js') + read('app.js'), win);
   assert.equal(win.DASH_APP.MOTION_MS, 260, 'app.js exposes canonical DASH_APP.MOTION_MS');
 
   const parts = {}, timers = [];
@@ -175,7 +175,7 @@ test('app.js: board-rows.js glide() reads DASH_APP.MOTION_MS instead of defining
 test('app.js: DASH_APP.DEPENDS_MAX is the single browser definition across dashboard files', () => {
   const win = { document: {} };
   win.window = win;
-  vm.runInNewContext(read('app.js'), win);
+  vm.runInNewContext(read('app-shared.js') + read('app.js'), win);
   assert.equal(win.DASH_APP.DEPENDS_MAX, 20, 'app.js exposes canonical DASH_APP.DEPENDS_MAX');
   const depDefs = dashFiles().filter((f) => /\bconst\s+DEPENDS_MAX\b/.test(read(f)));
   assert.deepEqual(depDefs, ['app.js'], 'const DEPENDS_MAX must be defined only in app.js');

@@ -13,6 +13,7 @@ const LIMIT = 'paused by all-projects daily limit';
 
 const headWin = { document: {} };
 headWin.window = headWin;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/app-shared.js', import.meta.url), 'utf8'), headWin);
 vm.runInNewContext(appSrc, headWin);
 headWin.DASH_APP.panel = () => {}; // The rules need the app's state labels but no page layout.
 vm.runInNewContext(src, { window: headWin });

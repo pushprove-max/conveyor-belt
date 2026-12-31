@@ -109,6 +109,13 @@ test('a host timeout keeps the remote wait without alerting again on recovery', 
   assert.equal(alerts.created.length, 1);
 });
 
+// The page of #term-frame is loading, or loaded: jsdom loads no frame, so its page never gets there itself.
+function frameState(w, state) {
+  const frame = $(w, '#term-frame');
+  Object.defineProperty(frame.contentDocument, 'readyState', { configurable: true, value: state });
+  if (state === 'complete') frame.dispatchEvent(new w.Event('load'));
+}
+
 function openTerminalFrame(w) {
   $(w, '#nav-terminal').click();
   const frame = $(w, '#term-frame');
@@ -182,6 +189,7 @@ test('existing browser opt-in stays quiet until Agent waiting for input is enabl
   open.click();
   assert.equal($(w, '#term-view').hidden, false);
   assert.equal(new URL($(w, '#term-frame').src).searchParams.get('session'), 'ct-1');
+  frameState(w, 'complete');  // with a page that shows no alerts, such as the login page: the Board shows them
   for (const api of [Object.assign(alerts.ctor, { permission: 'denied' }), undefined]) {
     w.Notification = api;
     await poll('working');
@@ -838,6 +846,7 @@ test('clicking a Needs You notification or toast from Terminal leaves Terminal, 
   $(w, '#nav-terminal').click();
   await settle();
   assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  frameState(w, 'complete');  // with a page that shows no alerts, such as the login page: the Board shows them
   const d2 = clone(d1);
   d2.panels.needs.data.cards.asks = [{ repo: 'alpha', card: 'c71', issue: 71, title: 'Alpha ask', since: '2026-12-30T19:12:00Z' }];
   w.sources.at(-1).emit('panel', { id: 'needs', part: d2.panels.needs, updatedAt: '2026-12-30T19:13:00Z' });
@@ -853,6 +862,98 @@ test('clicking a Needs You notification or toast from Terminal leaves Terminal, 
   assert.equal($(w, '#action-dock').hidden, false);
   assert.equal($(w, '.dock-fbtn[data-dock-filter="asks"]')?.getAttribute('aria-pressed'), 'true');
   assert.equal(new URL(w.location.href).searchParams.get('project'), null);
+});
+
+// The Board on its Terminal tab with alerts on, and what it posts to the frame. block(...issues) blocks these cards.
+async function alertBoard() {
+  const d0 = full();
+  d0.panels.machine.data.repos = ['alpha', 'beta'];
+  d0.panels.needs.data.cards.blocked = [];
+  const store = { [layoutKey]: JSON.stringify({ notify: { enabled: true, events: { needs: true, suite: true, idle: false, terminal: true } } }) };
+  const w = live({ width: 1280, query: '?tab=terminal&project=beta', store,
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }] }) };' }, d0);
+  const stub = installNotifyStub(w, 'granted');
+  await settle();
+  await settle();
+  const frame = $(w, '#term-frame'), posted = [];
+  frame.contentWindow.postMessage = (data, origin) => { if (data.type === 'conveyor-term-alert') posted.push([data.alerts, origin]); };
+  const block = async (...issues) => {
+    const d1 = clone(d0);
+    d1.panels.needs.data.cards.blocked = issues.map((issue) => ({ repo: 'alpha', card: `c${issue}`, issue, title: 'Broken', reason: 'fail', since: `2026-12-30T19:10:${issue - 60}Z` }));
+    w.sources[0].emit('panel', { id: 'needs', part: d1.panels.needs, updatedAt: '2026-12-30T19:11:00Z' });
+    await settle();
+    return d1;
+  };
+  return { w, stub, frame, posted, block, toasts: () => $(w, '#toast-stack').children.length };
+}
+
+// Bug it catches (#4733): an alert that came while the Terminal page loaded covered the tab as a toast, or was lost when
+// the user left the tab, or the page did not come.
+test('an alert that comes while the Terminal page loads waits for it, and is a toast if the tab is left first', async () => {
+  const { w, frame, posted, block, toasts } = await alertBoard();
+  await block(70);
+  await block(70, 71);
+  assert.deepEqual([toasts(), posted.length], [0, 0]);
+  frame.contentWindow.DASH_TERM_ALERT = true;
+  frameState(w, 'complete');
+  assert.deepEqual([toasts(), posted.length], [0, 1]);
+  assert.deepEqual(Array.from(posted[0][0], (a) => a.ref), ['#70', '#71']);
+
+  frame.contentWindow.DASH_TERM_ALERT = false;
+  frameState(w, 'loading');
+  await block(70, 71, 72);
+  assert.equal(toasts(), 0);
+  $(w, '#nav-live').click();
+  await settle();
+  assert.deepEqual([toasts(), posted.length], [1, 1]);
+
+  $(w, '#nav-terminal').click();
+  await block(70, 71, 72, 73);
+  assert.equal(toasts(), 1);
+  frameState(w, 'complete');
+  assert.deepEqual([toasts(), posted.length], [2, 1], 'the frame came with another page, such as the login page');
+});
+
+// Bug it catches (#4733): the line named the agent last in the saved order as the newest, not the one that waits last.
+test('waiting agents of one poll go to the frame with the time each began to wait', async () => {
+  const { w, frame, posted } = await alertBoard();
+  frame.contentWindow.DASH_TERM_ALERT = true;
+  const rows = (agentState) => [['a', 'Late', '2026-12-30T10:05:00Z'], ['b', 'Early', '2026-12-30T10:01:00Z']].map(([id, label, agentUpdatedAt]) => ({ id, label, agentState, agentUpdatedAt }));
+  w.CT_NOTIFY.onTerminalSessions(rows('working'), null);
+  w.CT_NOTIFY.onTerminalSessions(rows('waiting'), null);
+  assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, '2 agents waiting for input · newest: Late');
+});
+
+// Bug it catches (#4733): alerts on the Terminal tab covered the message box as toasts, one update went to the frame as
+// several messages (each read out), or Open did not open what the line is about.
+test('on the Terminal tab one update\'s alerts go to the frame in one message with no toast, and its Open opens them', async () => {
+  const { w, stub, frame, posted, block } = await alertBoard();
+  frame.contentWindow.DASH_TERM_ALERT = true;
+  const d1 = await block(70, 71, 72, 73, 74, 75, 76);
+  assert.equal($(w, '#toast-stack').children.length, 0);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0][1], w.location.origin);
+  assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, '7 cards blocked · newest: #76', 'the alerts past the first five count too');
+  assert.equal(stub.created.length, 5, 'browser notifications do not change');
+  assert.equal($(w, '#pill-needs .ct-mono').textContent, '0', 'the Board counts the project in Scope');
+
+  const open = async (alerts, origin = w.location.origin) => {
+    w.dispatchEvent(new w.MessageEvent('message', { source: frame.contentWindow, origin, data: { type: 'conveyor-term-alert-open', alerts } }));
+    await settle();
+  };
+  const seen = () => [w.document.documentElement.dataset.ctDest, $(w, '.dock-fbtn[aria-pressed="true"]')?.dataset.dockFilter, new URL(w.location.href).searchParams.get('project')];
+  const [first] = posted[0][0];
+  await open([first], 'https://other.example');
+  assert.equal(seen()[0], 'terminal', 'a message of another origin opens nothing');
+  await open([first]);
+  assert.deepEqual(seen(), ['live', 'blocked', null], 'one alert opens its own filter and project');
+  assert.equal($(w, '#pill-needs .ct-mono').textContent, String(w.DASH_APP.needActions.needsTotal(d1.panels.needs.data)), 'the badge of /terminal has this count');
+
+  $(w, '#nav-terminal').click();
+  await settle();
+  await open(posted[0][0]);
+  assert.deepEqual(seen(), ['live', 'all', null], 'several alerts open Needs you');
+  assert.equal($(w, '#action-dock').hidden, false);
 });
 
 // Bug it catches (#4620): multi-repo Push/Suite clicks ignored ev.repo instead of steering, kept a conflicting

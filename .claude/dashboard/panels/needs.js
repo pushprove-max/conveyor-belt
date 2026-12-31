@@ -40,9 +40,6 @@
 // A landed card whose push fails and is tried again by the loop (retrying: each with the fix card building for it, if
 // any) needs nothing of the owner: with nothing else here, the line under the tick says so, so a red "Failing" in
 // Health is never beside a bare "Nothing needs you".
-const beforeOf = (d) => (d.cards && Array.isArray(d.cards.before) ? d.cards.before : []);
-const pipelineOf = (d) => (d.cards && Array.isArray(d.cards.pipeline) ? d.cards.pipeline : []);
-const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.farDeps : []);
 // A reply of POST /control or /answer, read as {ok, status, said, taken}: said is the host's answer, trimmed; a reply whose body cannot be read is
 // still its answer (its status says what happened). taken: the host did the action or recorded the answer, a 2xx, or a 5xx that
 // ends "ruling NOT logged" (dashboard_server_handler.py: done, then its ruling log write failed). Any other 5xx may have done nothing.
@@ -83,31 +80,16 @@ const stepOf = (c, said) => {
   const kind = STEPS.find(([re]) => re.test(head));
   return kind ? kind[1] : `Blocked because: ${String(said).replace(/[.…]+$/, '')}. Retry starts a new card, from the kept work if there is any.`;
 };
-const { fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven: cardGiven, foremanOwned, pushOwner } = window.DASH_APP.needActions;
-const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
-const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
-const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);
-const pricesOf = (d) => (Array.isArray(d.prices) ? d.prices.filter((x) => x && Array.isArray(x.models) && x.models.length) : []);
-const unservedOf = (d) => (Array.isArray(d.unserved) ? d.unserved.filter((x) => x && typeof x.kind === 'string' && Number.isInteger(x.count) && x.count > 0) : []);
-// The kinds of Needs you, in order (kinds: .claude/scripts/dashboard_needs.json, the list the Foreman watcher reads too), each
-// a group here. A kind with a row of its own below reads its own part; any other (one added to the list later) shows
-// its entries (entries[kind]), so no kind is on the list and missing here.
-// The Foreman's note and retried helpers live in parts/needs-actions.js so head.js shares them.
-const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
-const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
-  heldCards: (d) => window.DASH_APP.heldCardsOf(d),
-  waiting: (d) => (d.cards ? d.cards.waiting : []),
-  blocked: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => !x.push && !foremanOwned(x, g)); },
-  foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)); },
-  pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)); },
-  asks: (d) => window.DASH_APP.asksOf(d) };
+// The Foreman's note and retried helpers, and the items and counts of each kind, live in parts/needs-actions.js so
+// head.js and the standalone Terminal page share them.
+const { fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven: cardGiven, pushOwner,
+  deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, unreadOf } = window.DASH_APP.needActions;
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
 // wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
 // through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. An address with walk
 // opens it on one group: the address's walk (collaborator or outside), read once. An issue a label also holds (holds) stays out of the queue after its
 // release, and the note says so. A walk-through is of the project Show showed when it began: a change of Show ends it, so it never releases one out of view.
-const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
-const openedRepos = (d) => Array.from(new Set(openedOf(d).map((x) => x.repo))), shownNow = (ctx) => ctx.param('project') || '';
+const shownNow = (ctx) => ctx.param('project') || '';
 const laterKey = (d, r) => `${r}:${openedOf(d).filter((x) => x.repo === r).map((x) => x.issue).sort((a, b) => a - b).join(',')}`;
 // The walk-through ({id: new for each, so a new one is drawn anew; items, i, note; show: the project Show showed}), the last part drawn, the items put off (laterKey).
 let needsWalk = null, needsSeen = null, needsLater = new Set(), walkIds = 0; const newWalk = (ctx, items) => ({ id: ++walkIds, items, i: 0, note: '', show: shownNow(ctx) });
@@ -194,9 +176,6 @@ function needsWalkRow(ctx, btn, again, g) {
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
 }
-const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
-const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
-  : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
 const drawPoolAlerts = (el, ctx) => {
   const isAdmin = Boolean(window.DASH_APP.update?.isAdmin?.());
   const snap = window.DASH_APP.use('health-snap', {});
@@ -226,13 +205,12 @@ const needsPanel = {
     return stopped ? stopped.length + openedRepos(d).length : 0;
   },
   count(d) {
-    return Object.values(this.counts(d)).reduce((n, size) => n + size, 0);
+    return sumOf(this.counts(d));
   },
   // Each group's count as count() sums them ({kind: n, decisions, opened}): index.html's Action Dock counts its filters
   // from them (parts/ct-shell-rules.js dockCounts).
   counts(d) {
-    const g = givenOf(d);
-    return { ...Object.fromEntries(Object.entries(itemsOf(d)).filter(([k]) => k !== 'foremanHas').map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !x.push || !pushOwner(x, g)).length : 0])), opened: openedShown(d) };
+    return { ...countsOf(d), opened: openedShown(d) };
   },
   foremanCount(d) {
     return itemsOf(d).foremanHas.length;
@@ -240,7 +218,7 @@ const needsPanel = {
   // The same part drawn again: the walk-through still reads the address (its walk), and pool alerts follow Health/me.
   same(el, d, ctx) { drawPoolAlerts(el, ctx); needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
-  isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && !itemsOf(d).pushes.length && !itemsOf(d).foremanHas.length && this.count(d) === 0; },
+  isEmpty(d) { return !unreadOf(d).length && !itemsOf(d).pushes.length && !itemsOf(d).foremanHas.length && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
   emptyInPlace: true,
   empty(el, ctx, d) {
@@ -303,7 +281,7 @@ const needsPanel = {
     keyOf.foremanHas = (c) => (c.push ? keyOf.pushes(c) : `blocked:${c.card}`);
     keyOf.whole = (x) => `whole:${x.repo}#${x.issue}:${x.since}`;
     const items = itemsOf(d);
-    const onlyForeman = Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null)
+    const onlyForeman = !unreadOf(d).length
       && this.count(d) === 0 && !items.pushes.length && !items.blocked.length && items.foremanHas.length > 0;
     let calm = el.querySelector(':scope > .foreman-only-empty');
     if (onlyForeman) {

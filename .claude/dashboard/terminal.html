@@ -16,6 +16,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <script defer src="/focus.js"></script>
 <script defer src="/refusals.js"></script>
+<script defer src="/app-shared.js"></script>
 <script defer src="/vendor/xterm/xterm.js"></script>
 <script defer src="/vendor/xterm/addon-fit.js"></script>
 <script defer src="/vendor/xterm/addon-web-links.js"></script>
@@ -80,6 +81,8 @@
 <script defer src="/terminal-browser-annot.js"></script>
 <script defer src="/terminal-browser-touch.js"></script>
 <script defer src="/terminal-browser.js"></script>
+<script defer src="/parts/needs-actions.js"></script>
+<script defer src="/terminal-alert.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
 <body>
@@ -99,6 +102,7 @@
       <a class="nav-link hide-phone" href="/" title="Back to Board (/)">Board ↗</a>
       <a class="nav-link hide-phone" href="/pulse" title="Open Pulse (/pulse)">Pulse ↗</a>
       <button type="button" class="tbtn on btn-rail" id="btn-rail" aria-controls="srail" aria-expanded="true" aria-label="Toggle session rail" title="Toggle session rail">◧</button>
+      <a class="needs-badge" id="needs-badge" href="/?tab=overview&amp;view=active&amp;dock=open" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d=""/></svg><span id="needs-badge-count"></span></a>
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
@@ -216,6 +220,7 @@
         <button type="button" class="tbtn" id="btn-upload-insert" hidden>Insert path</button>
         <button type="button" class="tbtn" id="btn-upload-action">Cancel</button>
       </div>
+      <div class="tbanner warn" id="needs-notice" role="status" hidden><span id="needs-notice-text"></span><button type="button" class="tbanner-close" id="btn-needs-notice-dismiss" aria-label="Dismiss Needs you notice" title="Dismiss Needs you notice"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="tbanner warn" id="term-notice" role="status" hidden><span id="term-notice-text"></span><button type="button" class="tbanner-close" id="btn-notice-dismiss" aria-label="Dismiss notice" title="Dismiss notice" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="tbanner warn" id="banner-disc" role="status" hidden>
         <span id="banner-disc-text"><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
@@ -403,6 +408,7 @@
     <p class="touch-more-hint">Auto fits phone width when solo and switches to passive Wide when a desktop viewer is attached.</p>
   </section>
 
+  <div class="sbar-slot" id="sbar-slot">
   <footer class="sbar" id="sbar">
     <div class="sbar-group">
       <span class="dot dot-muted" id="sbar-dot"></span>
@@ -419,6 +425,13 @@
       <button type="button" class="sbar-act danger" id="btn-sbar-end" hidden>End</button>
     </div>
   </footer>
+  <div class="sbar-alert" id="sbar-alert">
+    <svg id="sbar-alert-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d=""/></svg>
+    <span class="sbar-alert-text" id="sbar-alert-text" role="status"></span>
+    <button type="button" id="btn-alert-open" hidden>Open</button>
+    <button type="button" id="btn-alert-close" aria-label="Dismiss alert" title="Dismiss alert" hidden>×</button>
+  </div>
+  </div>
 </div>
 
 <div class="term-pop ctx-menu" id="term-ctx-menu" role="menu" aria-label="Terminal context menu" hidden>

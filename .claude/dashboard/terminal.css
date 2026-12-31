@@ -1555,6 +1555,62 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .sbar-act:hover { color: var(--chrome-text); }
 .sbar-act.danger { color: var(--bad); }
 
+/* An alert of the Board, laid over the status line at its size (terminal-alert.js). The status line keeps its place. */
+.sbar-slot { position: relative; flex-shrink: 0; }
+.sbar-slot.alerting > .sbar { visibility: hidden; }
+.sbar-alert {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  overflow: hidden;
+  pointer-events: none;
+  font: 12.5px/1 var(--font);
+  color: var(--chrome-text);
+}
+.sbar-slot.alerting > .sbar-alert {
+  pointer-events: auto;
+  background: var(--chrome-bg);
+  border-top: 1px solid var(--chrome-border);
+}
+.sbar-alert svg, .needs-badge svg { width: 15px; height: 15px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; }
+.sbar-alert[data-tone="bad"] svg { color: var(--bad); }
+.sbar-alert[data-tone="warn"] svg { color: var(--warn); }
+.sbar-alert[data-tone="info"] svg { color: var(--info); }
+.sbar-alert[data-tone="ok"] svg { color: var(--ok); }
+.sbar-alert-text { flex: 1; min-width: 0; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sbar-alert button {
+  align-self: stretch;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 700 12.5px/1 var(--font);
+  cursor: pointer;
+}
+.sbar-alert button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#btn-alert-close { color: var(--chrome-muted); font-size: 16px; }
+
+/* The Needs you count, on /terminal alone, and why it can miss items (terminal-alert.js) */
+#needs-notice-text { flex: 1; min-width: 0; }
+.needs-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-left: 3px;
+  padding: 0 8px;
+  border: 1px solid var(--bad);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bad) 16%, transparent);
+  color: var(--bad);
+  font: 700 12.5px var(--font);
+  text-decoration: none;
+}
+
 /* Option A Chat-native bottom status bar (#sbar.sbar-chat) */
 .sbar:not(.sbar-chat) > .sbar-chat-g { display: none; }
 .sbar.sbar-chat {
@@ -1947,6 +2003,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     justify-content: flex-end;
   }
   .tbtn { padding: 0 6px; }
+  .needs-badge { height: 32px; padding: 0 10px; font-size: 14px; }
   .tab-strip {
     order: 3;
     flex: 1 0 100%;
@@ -2120,6 +2177,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     align-self: center;
   }
   .sbar { display: none; }
+  /* With no status line here, an alert takes the place of the top bar, away from the message box. */
+  .shell-app { position: relative; }
+  .sbar-slot { position: static; }
+  .sbar-alert { inset: 0 0 auto; height: 32px; z-index: 36; }
+  .sbar-slot.alerting > .sbar-alert { border-top: 0; border-bottom: 1px solid var(--chrome-border); }
   .touch-bar,
   .shell-app.embedded .touch-bar {
     grid-template-columns: repeat(14, minmax(0, 1fr));

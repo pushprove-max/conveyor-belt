@@ -245,6 +245,7 @@ test('orderBack: the Undo of Order first that pinned 51 issues unpins all 51, 50
 test('post: release --plain gives the host line as said and the record as rec', async () => {
   const c = vm.createContext({ document: {} });
   c.window = c;
+  vm.runInContext(read('app-shared.js'), c);
   vm.runInContext(read('app.js'), c);
   vm.runInContext(read('parts/rules-moves.js'), c);
   let answer = `${plainSaid(['7'], T1)}\n{"mode":"run","held":[]}`;

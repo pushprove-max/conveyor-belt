@@ -6,7 +6,9 @@ import { readFileSync } from 'node:fs';
 
 const window = { document: {} };
 window.window = window;
-vm.runInNewContext(readFileSync(new URL('../../dashboard/app.js', import.meta.url), 'utf8'), window);
+for (const file of ['app-shared', 'app']) {
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/' + file + '.js', import.meta.url), 'utf8'), window);
+}
 for (const file of ['app-text', 'app-followups', 'app-split', 'app-worker', 'needs-actions', 'units-data']) {
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), window);
 }

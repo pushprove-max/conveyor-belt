@@ -8,7 +8,7 @@ import vm from 'node:vm';
 
 const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8');
 const app = { bind: (f) => f() };
-vm.runInNewContext(read('parts/app-tabs.js'), { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
+vm.runInNewContext(read('app-shared.js') + read('parts/app-tabs.js'), { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
 const rows = (...ns) => ns.map((n) => ({ card: `card-${n}`, wait: 0 }));
 
 // Bug it catches: a list patch was one head/tail splice, so a row added at the front and a row changed at the end
@@ -133,7 +133,7 @@ function tabsHarness({ query = '?tab=selfheals&project=sample&repo=sample', tab 
     follow() {},
     say() {},
   };
-  vm.runInNewContext(read('parts/app-tabs.js'), { window: win, URL, Map, Set, Array, Object, Number, Boolean, String, JSON, encodeURIComponent, decodeURIComponent });
+  vm.runInNewContext(read('app-shared.js') + read('parts/app-tabs.js'), { window: win, URL, Map, Set, Array, Object, Number, Boolean, String, JSON, encodeURIComponent, decodeURIComponent });
   return { core, asks, win, url };
 }
 const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });

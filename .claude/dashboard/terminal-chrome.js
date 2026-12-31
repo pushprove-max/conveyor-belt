@@ -406,7 +406,7 @@
     const canNew = !state.unauth && state.enrolled && state.mode !== 'off';
     els.btnNew.disabled = !canNew;
     els.btnRailNew.disabled = !canNew;
-    syncPopoutHref(ctx);
+    window.DASH_TERM_DISPLAY.syncPopoutHref(state);
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
     if (window.DASH_TERM_CHAT_STATUS?.render({ els, state, session, entry, actions, effectiveStatus })) return;
@@ -519,20 +519,6 @@
     }
   }
 
-  function popoutHref(state) {
-    const params = new URLSearchParams(window.location.search);
-    if (state && state.activeId) params.set('session', state.activeId);
-    else params.delete('session');
-    const qs = params.toString();
-    return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
-  }
-
-  function syncPopoutHref(ctx) {
-    if (!isEmbedded()) return;
-    const popout = document.getElementById('btn-popout');
-    if (popout) popout.href = popoutHref(ctx.state);
-  }
-
   function focusEscapeKey(ev) {
     if (ev.altKey || ev.metaKey) return '';
     if (ev.key === 'F6' && !ev.ctrlKey) return 'f6';
@@ -602,7 +588,7 @@
     document.getElementById('term-shell').classList.toggle('embedded', embedded);
     document.getElementById('btn-popout').hidden = !embedded;
     if (!embedded) return;
-    document.getElementById('btn-popout').href = popoutHref(null);
+    window.DASH_TERM_DISPLAY.syncPopoutHref(null);
     for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link')) {
       el.hidden = true;
     }
@@ -712,6 +698,7 @@
     setElInert(els.tbar, pulseSheet || rail);
     setElInert(els.srail, pulseSheet);
     setElInert(els.sbar, pulseSheet || rail);
+    setElInert(document.getElementById('sbar-alert'), pulseSheet || rail);
     actions.syncTouchBar();
   }
 

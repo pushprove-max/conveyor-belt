@@ -98,27 +98,8 @@
   };
   const projectOnly = () => { const p = param('project'); return p && repoNames().includes(p) ? p : null; };
   const projectSort = () => param('psort') === '1';
-  // A part with only the rows of one project, or with each project's rows together: every list in it whose items all
-  // name their project (repo) is filtered, then sorted by project, the order inside a project kept. A part's byRepo
-  // ({repo: fields}) holds what is one project's where the part itself holds the sum of all (the belt's cap): filtered,
-  // the part carries that project's.
-  function byProject(d, repo, sort) {
-    if (Array.isArray(d)) {
-      let a = d.map((x) => byProject(x, repo, sort));
-      if (a.length && a.every((x) => x && typeof x === 'object' && typeof x.repo === 'string')) {
-        if (repo) a = a.filter((x) => x.repo === repo);
-        if (sort) a = a.map((x, i) => [x, i]).sort((x, y) => (x[0].repo < y[0].repo ? -1 : x[0].repo > y[0].repo ? 1 : x[1] - y[1])).map((x) => x[0]);
-      }
-      return a;
-    }
-    if (!d || typeof d !== 'object') return d;
-    const o = {};
-    Object.keys(d).forEach((k) => { o[k] = k === 'byRepo' ? d[k] : byProject(d[k], repo, sort); });
-    const hs = repo ? healsSummary(d) : null;
-    if (hs) o.healsSummary = { active: healsSummaryCount(d, repo), byRepo: hs.byRepo };
-    const forRepo = repo && d.byRepo && typeof d.byRepo === 'object' && Object.prototype.hasOwnProperty.call(d.byRepo, repo) ? d.byRepo[repo] : null;
-    return forRepo && typeof forRepo === 'object' ? Object.assign(o, forRepo) : o;
-  }
+  // One project's rows, and the Self-heals counts of a cut snapshot: app-shared.js, as /terminal counts with them too.
+  const { byProject, healsSummary, healsSummaryCount } = window.DASH_SHARED;
   // ---- the history: the older entries of the lists the snapshot cuts to its newest (conveyor/README.md, The snapshot) ----
   // A panel with older(live, history) is drawn from its live part with the older entries laid in from the history:
   // the page server's GET /history, the same part built from every entry. It is asked for when such a panel is drawn
@@ -297,22 +278,6 @@
   // part, parts/rules-spine.js): their asks go out with t's own, and their answer draws those panels again (redrawParts).
   const readTabs = (t) => Object.keys(PART_TABS).filter((k) => k !== t && idsOf(t).some((id) => app.readsOf(id).includes(PART_TABS[k][1][0])));
   const own = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
-  const nonNegInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
-  // Compact active Self-heals counts attached to a cut declined snapshot (dashboard_server_feed.py heals_summary):
-  // {active, byRepo: {repo: count}}. Null when absent or of another shape (an older server's cut snapshot).
-  function healsSummary(d) {
-    const s = isObj(d) ? d.healsSummary : null;
-    if (!isObj(s) || !nonNegInt(s.active) || !isObj(s.byRepo)) return null;
-    for (const v of Object.values(s.byRepo)) if (!nonNegInt(v)) return null;
-    return s;
-  }
-  // Active count from d's healsSummary for one project (repo) or the whole host (falsy repo); null with no valid summary.
-  function healsSummaryCount(d, repo) {
-    const s = healsSummary(d);
-    if (!s) return null;
-    if (!repo) return s.active;
-    return own(s.byRepo, repo) ? s.byRepo[repo] : 0;
-  }
   // Whether a cut declined snapshot with no heals list still needs a background heals fetch to paint the tab badge:
   // true only for an older server whose cut snapshot carries no valid healsSummary.
   const healsBadgeNeedsFetch = (d) => isObj(d) && !own(d, 'heals') && !healsSummary(d);

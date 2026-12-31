@@ -483,6 +483,9 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
+  A badge at the top left shows the Board's **Needs you** count when it is more than 0. Select it to open the list on
+  the Board. If you open the page with **Pop out** while the Board shows one project, the badge counts that project only.
+  If Conveyor cannot read the full list, a notice above the terminal gives the reason. Select **×** to close it.
   Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input.
   When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
   If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
@@ -1585,6 +1588,15 @@ to get alerts across all tabs, including when the Board tab is in the background
   a push through Apple's push service and shows the service's answer.
 
 If more than five alerts arrive in one Board update, the fifth says how many more there are.
+
+On the Board's **Terminal** tab, an alert shows in the status line at the bottom for eight seconds, so it does not
+cover the message box or move the page. Select **Open** to go to the item, or **×** to close the alert. If you
+press the alert or move the keyboard focus to it, it stays until you leave it. If more alerts arrive, one line shows how
+many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. **Open**
+then goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line
+is back. A phone on its side has no status line, so the alert shows in the top bar. While the terminal page loads, the
+alert waits for it. If you leave the tab first, or the tab shows another page, such as the login page, the alert shows in
+a box, as on the other tabs.
 
 When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. On an
 iPhone home-screen app (iOS 18.4 or later) or another browser with `window.pushManager`, the same click subscribes the

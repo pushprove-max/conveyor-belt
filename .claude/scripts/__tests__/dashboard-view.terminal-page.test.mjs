@@ -609,3 +609,214 @@ test('probeUrl drops answers after lock, 403, or tab close and retries after unl
     page.close();
   }
 });
+
+// The page inside the Board (or alone), its 8-second and 15-second timers run by hand, and what it posts to the Board.
+async function alertPage({ embedded = true, needs = null, url } = {}) {
+  const timers = new Map(), polls = [], posted = [], asked = [];
+  const page = await bootTerminalPage({
+    url,
+    parentUrl: embedded ? 'https://localhost:8443/?tab=terminal' : null,
+    setup(w) {
+      const { setTimeout: later, clearTimeout: drop, setInterval: every } = w;
+      w.setTimeout = (fn, ms, ...rest) => {
+        if (ms !== 8000) return later.call(w, fn, ms, ...rest);
+        const id = `alert-${timers.size + 1}`;
+        timers.set(id, fn);
+        return id;
+      };
+      w.clearTimeout = (id) => (timers.has(id) ? timers.set(id, null) : drop.call(w, id));
+      w.setInterval = (fn, ms, ...rest) => { if (ms === 15000) { polls.push(fn); return 0; } return every.call(w, fn, ms, ...rest); };
+      if (embedded) w.parent.postMessage = (data, origin) => posted.push([data, origin]);
+      const style = w.document.createElement('style');
+      style.textContent = read('terminal.css');
+      w.document.head.append(style);
+    },
+    fetchHandler: (target) => {
+      if (target === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [], foremen: [] });
+      if (target === '/part?tab=needs') { asked.push(target); return needs.now(); }
+      return jsonResp({});
+    },
+  });
+  const { w, doc } = page, el = (id) => doc.getElementById(id);
+  const send = (alerts, { origin = w.location.origin, source = w.parent } = {}) => w.dispatchEvent(new w.MessageEvent('message', {
+    origin, source, data: { type: 'conveyor-term-alert', alerts } }));
+  return { ...page, el, send, asked, polls,
+    opened: () => posted.filter(([data]) => data.type === 'conveyor-term-alert-open'),
+    running: () => [...timers.values()].filter(Boolean).length,
+    pass8s: () => { for (const [id, fn] of timers) if (fn) { timers.set(id, null); fn(); } },
+    line: () => (el('sbar-slot').classList.contains('alerting') ? el('sbar-alert-text').textContent : null) };
+}
+
+const blocked = (issue, since, title = 'Add <b>login</b>') => ({ key: `demo:blocked:${issue}:blocked`, kind: 'blocked', tone: 'bad', repo: 'demo',
+  ref: `#${issue}`, since, line: `Blocked: #${issue} ${title}`, target: { kind: 'dock', filter: 'blocked' } });
+
+// Bug it catches (#4733): an alert covered the message box, moved the page, or left the status line changed after it.
+test('an alert takes the place of the status line for 8 seconds, out of the page flow, as plain text', async () => {
+  const page = await alertPage();
+  try {
+    const { w, el, send, line } = page;
+    const sbar = el('sbar'), before = sbar.innerHTML;
+    send([blocked(512)], { origin: 'https://other.example' });
+    send([blocked(512)], { source: w });
+    assert.equal(line(), null, 'a message of another origin or window is not an alert');
+
+    send([blocked(512)]);
+    assert.equal(line(), 'Blocked: #512 Add <b>login</b>');
+    assert.equal(el('sbar-alert-text').children.length, 0, 'the text is not read as HTML');
+    assert.equal(el('sbar-alert-text').getAttribute('role'), 'status');
+    assert.deepEqual([el('btn-alert-open').hidden, el('btn-alert-close').hidden], [false, false]);
+    assert.equal(w.getComputedStyle(el('sbar-alert')).position, 'absolute');
+    assert.deepEqual([w.getComputedStyle(sbar).display, w.getComputedStyle(sbar).visibility], ['flex', 'hidden'], 'the status line keeps its place');
+
+    page.pass8s();
+    assert.equal(line(), null);
+    assert.equal(el('sbar-alert-text').textContent, '');
+    assert.equal(w.getComputedStyle(sbar).visibility, 'visible');
+    assert.equal(sbar.innerHTML, before);
+
+    send([blocked(512)]);
+    el('btn-alert-close').click();
+    assert.deepEqual([line(), page.running(), page.opened().length], [null, 0, 0]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): each alert had a line of its own, ended on the first one's time, or Open lost the others.
+test('alerts that come while one shows share its line, start the time again, and Open sends them all', async () => {
+  const page = await alertPage();
+  try {
+    const { w, el, send, line } = page;
+    send([blocked(510, '2026-12-30T10:00:00Z')]);
+    send([blocked(512, '2026-12-30T10:02:00Z')]);
+    send([blocked(511, '2026-12-30T10:01:00Z')]);
+    assert.equal(line(), '3 cards blocked · newest: #512');
+    assert.equal(page.running(), 1, 'only the newest alert\'s time runs');
+    send([blocked(511, '2026-12-30T10:01:00Z')]);
+    assert.equal(line(), '3 cards blocked · newest: #512', 'one alert sent twice counts once');
+    el('btn-alert-open').click();
+    assert.equal(line(), null);
+    assert.deepEqual(JSON.parse(JSON.stringify(page.opened())), [[{ type: 'conveyor-term-alert-open',
+      alerts: Array(3).fill({ target: { kind: 'dock', filter: 'blocked' }, repo: 'demo' }) }, w.location.origin]]);
+    send([blocked(513)]);
+    assert.equal(line(), 'Blocked: #513 Add <b>login</b>', 'the opened alerts are not counted again');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): the line went away under a finger or the keyboard focus, or ran out unseen while the phone
+// keyboard had the status line off the page.
+test('a press or the keyboard focus holds the line, and an alert waits for the status line to be on the page', async () => {
+  const page = await alertPage();
+  try {
+    const { w, doc, el, send, line } = page;
+    const fire = (type) => el('sbar-alert').dispatchEvent(new w.Event(type, { bubbles: true }));
+    send([blocked(512)]);
+    fire('pointerdown');
+    page.pass8s();
+    assert.notEqual(line(), null, 'held by the press');
+    fire('pointerleave');
+    assert.equal(line(), null);
+
+    el('btn-rail').focus();
+    send([blocked(512)]);
+    el('btn-alert-open').focus();
+    page.pass8s();
+    el('btn-alert-close').focus();
+    assert.notEqual(line(), null, 'held by the focus, also from one button to the other');
+    el('btn-alert-close').click();
+    assert.equal(line(), null);
+    assert.equal(doc.activeElement, el('btn-rail'), 'the focus goes back where it was');
+
+    // What syncKeyboardChrome() (terminal-viewport.js) sets while the keyboard is open.
+    el('sbar').hidden = true;
+    send([blocked(512)]);
+    assert.deepEqual([line(), page.running()], [null, 0]);
+    el('sbar').hidden = false;
+    await settle();
+    assert.deepEqual([line(), page.running()], ['Blocked: #512 Add <b>login</b>', 1]);
+    el('btn-alert-close').click();
+
+    // What terminal.css sets on a phone on its side, which has no status line (jsdom reads no media query): never shown.
+    el('sbar').style.display = 'none';
+    send([blocked(512)]);
+    assert.deepEqual([line(), page.running()], ['Blocked: #512 Add <b>login</b>', 1]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): the page opened from a Board cut to one project counted every project in its badge.
+test('Pop out keeps the project of the Board\'s Scope, and the badge counts and opens that project alone', async () => {
+  const card = (repo, issue) => ({ repo, card: `c${issue}`, issue });
+  const needs = { now: () => jsonResp({ panels: { needs: { error: null, data: { decisions: [],
+    cards: { waiting: [card('beta', 1)], blocked: [card('alpha', 2), card('alpha', 3)], asks: [], before: [], pipeline: [] } } } } }) };
+  const inside = await alertPage({ needs });
+  let href;
+  try {
+    const { w, doc, el } = inside;
+    doc.addEventListener('click', (ev) => ev.preventDefault());
+    w.top.history.replaceState(null, '', '/?tab=terminal&project=beta');
+    el('btn-popout').click();
+    href = el('btn-popout').href;
+    assert.equal(new URL(href).searchParams.get('project'), 'beta');
+    w.top.history.replaceState(null, '', '/?tab=terminal');
+    el('btn-more-popout').click();
+    assert.equal(new URL(el('btn-more-popout').href).searchParams.get('project'), null);
+  } finally {
+    inside.close();
+  }
+  const page = await alertPage({ embedded: false, needs, url: href });
+  try {
+    const badge = page.el('needs-badge');
+    assert.deepEqual([badge.hidden, badge.textContent], [false, '1']);
+    assert.equal(badge.getAttribute('href'), '/?tab=overview&view=active&dock=open&project=beta');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4733): the badge showed beside the Board's own count, or with no count above 0, or a list that was
+// not read in full passed for 0 with no word of it.
+test('the Needs you badge has the Board\'s count on /terminal alone, and none for 0 or inside the Board', async () => {
+  const part = (cards, extra) => jsonResp({ panels: { needs: { error: null, data: { cards, decisions: [], ...extra } } } });
+  const cards = { waiting: [], blocked: [], asks: [], before: [], pipeline: [] };
+  const needs = { now: () => part({ ...cards, waiting: [{ repo: 'demo', card: 'c1', issue: 1 }],
+    blocked: [{ repo: 'demo', card: 'c2', issue: 2 }, { repo: 'demo', card: 'c3', issue: 3, foreman: { note: 'On it', since: '2026-12-30T10:00:00Z' } }] }) };
+  const page = await alertPage({ embedded: false, needs });
+  try {
+    const badge = page.el('needs-badge');
+    const reread = async (now) => { needs.now = now; page.polls.forEach((fn) => fn()); await settle(); await settle(); };
+    assert.deepEqual([badge.hidden, badge.textContent, badge.getAttribute('aria-label')], [false, '2', 'Needs you: 2'], 'a card the Foreman has is not counted');
+    assert.equal(badge.getAttribute('href'), '/?tab=overview&view=active&dock=open');
+    await reread(() => part(cards));
+    assert.equal(badge.hidden, true);
+    await reread(() => part(cards, { decisions: [{ repo: 'demo' }] }));
+    assert.deepEqual([badge.hidden, badge.textContent], [false, '1'], 'with no card, the other open items count');
+    const notice = page.el('needs-notice');
+    assert.equal(notice.hidden, true);
+    await reread(() => new Response('the live feed is not running', { status: 503 }));
+    assert.deepEqual([badge.hidden, notice.hidden], [true, false], 'no count, no badge: the notice says why');
+    assert.match(notice.textContent, /the live feed is not running/);
+    page.el('btn-needs-notice-dismiss').click();
+    await reread(needs.now);
+    assert.equal(notice.hidden, true, 'a closed notice stays closed while its reason is the same');
+    await reread(() => part({ ...cards, before: null }));
+    assert.deepEqual([badge.hidden, notice.hidden], [true, false]);
+    assert.match(notice.textContent, /issues that wait for a yes before their build/);
+    await reread(() => part({ ...cards, waiting: [{ repo: 'demo', card: 'c1', issue: 1 }] }, { decisionsError: 'the ledger is damaged' }));
+    assert.deepEqual([badge.textContent, notice.hidden], ['1', false], 'a count that can miss items shows with the reason');
+    assert.match(notice.textContent, /the ledger is damaged/);
+    await reread(() => part(cards));
+    assert.equal(notice.hidden, true);
+  } finally {
+    page.close();
+  }
+  const inside = await alertPage({ needs });
+  try {
+    assert.deepEqual([inside.el('needs-badge').hidden, inside.asked.length], [true, 0]);
+  } finally {
+    inside.close();
+  }
+});
