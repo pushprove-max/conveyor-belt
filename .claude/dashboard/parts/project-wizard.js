@@ -18,20 +18,6 @@
     ['review', 'Review'],
     ['setup', 'Set up'],
   ];
-  const STEP_LABELS = {
-    check: 'Check repository and tools',
-    mkdir: 'Create project folder',
-    copy: 'Prepare project files',
-    'first-commit': 'Create first commit',
-    repository: 'Create repository',
-    push: 'Push first commit',
-    clone: 'Clone repository',
-    credential: 'Save tracker credential',
-    setup: 'Configure project',
-    preset: 'Apply preset',
-    commit: 'Commit Conveyor pack',
-    doctor: 'Verify project',
-  };
 
   let sh = null;
   let ps = null;
@@ -114,12 +100,26 @@
 
   const isWizardView = () => Boolean(window.DASH_APP && window.DASH_APP.tab === 'rules' && paramOf('view') === 'add-project');
 
+  function pwFb(btn, key, running, done) {
+    if (!window.ACT_FEEDBACK || !btn) return null;
+    btn.dataset.focus = key;
+    return window.ACT_FEEDBACK.start({ key, focus: key, btn, repo: '', page: 'Add a project', dest: 'rules', sub: 'add-project', running, done, onDraw: render });
+  }
+  const pwClear = (...keys) => keys.forEach((k) => window.ACT_FEEDBACK?.clear?.(k));
+  function clearInspectFb() {
+    if (!window.ACT_FEEDBACK?.isActive?.('pw:inspect')) return;
+    pwClear('pw:inspect');
+    const nb = rootEl?.querySelector?.('[data-act="pw-next"]');
+    if (nb && W.step === 1 && !W.inspecting) { nb.disabled = false; nb.textContent = 'Next'; }
+  }
+
   function invalidateTest(st) {
     testGen += 1;
     st.testing = false;
     st.testResult = null;
     st.testTime = null;
     st.testError = null;
+    pwClear(st.fbKey || 'pw:tracker-test');
   }
 
   function freshTrackerState() {
@@ -133,6 +133,7 @@
       saving: false, advOpen: false, armed: false, armTimer: null, template: 'Agile',
       clearTestOnChange: true,
       showTestOk: true,
+      fbKey: 'pw:tracker-test',
       onTest: runTestConnection,
       onChange: () => {
         invalidateTest(W.tracker);
@@ -143,7 +144,10 @@
       },
       onInput: () => {
         login.update(rootEl);
-        const hadTest = Boolean(W.tracker.testing || W.tracker.testResult || W.tracker.testTime || W.tracker.testError);
+        const hadTest = Boolean(
+          W.tracker.testing || W.tracker.testResult || W.tracker.testTime || W.tracker.testError
+          || window.ACT_FEEDBACK?.isActive?.(W.tracker.fbKey || 'pw:tracker-test'),
+        );
         invalidateTest(W.tracker);
         W.needsToken = W.tracker.authMethod === 'token' && !W.tracker.tokenDraft.trim();
         W.fieldErrors.delete('tracker');
@@ -322,38 +326,49 @@
     return true;
   }
 
-  function runInspect() {
+  function runInspect(btn) {
     W.fieldErrors.clear();
     const field = W.flow === 'create' ? 'templateUrl' : 'target';
     if (field === 'templateUrl') W.maxStep = 1;
-    if (field === 'target' && !checkTargetFields()) { render(); return; }
+    if (field === 'target' && !checkTargetFields()) { pwClear('pw:inspect'); render(); return; }
     const target = W[field].trim();
     if (W.inspecting) return;
     const reqGen = ++inspectGen;
     W.inspecting = true;
+    const fb = pwFb(btn, 'pw:inspect', 'Checking', 'Checked');
     render();
     apiCall('/api/projects/inspect', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ target }),
     }).then((r) => {
       if (reqGen !== inspectGen) return;
       W.inspecting = false;
-      if (W[field].trim() !== target) { render(); return; }
-      if (!r.ok) { W.fieldErrors.set(field, r.data.error || `Could not inspect repository (HTTP ${r.status}).`); render(); return; }
-      if (field === 'templateUrl' && !ps.validateCreateRepo(W, W.fieldErrors)) { render(); return; }
+      if (W[field].trim() !== target) { pwClear('pw:inspect'); render(); return; }
+      if (!r.ok) {
+        const reason = r.data.error || `Could not inspect repository (HTTP ${r.status}).`;
+        W.fieldErrors.set(field, reason);
+        fb?.fail({ reason });
+        render();
+        return;
+      }
+      if (field === 'templateUrl' && !ps.validateCreateRepo(W, W.fieldErrors)) { pwClear('pw:inspect'); render(); return; }
+      fb?.ok({ doneText: 'Checked' });
       finishRepository(r.data, target);
     }).catch(() => {
       if (reqGen !== inspectGen) return;
       W.inspecting = false;
-      W.fieldErrors.set(field, 'Could not reach the Board server to inspect this repository.');
+      const reason = 'Could not reach the Board server to inspect this repository.';
+      W.fieldErrors.set(field, reason);
+      fb?.fail({ reason });
       render();
     });
   }
 
-  function runTestConnection() {
+  function runTestConnection(btn) {
     const tf = trackerForm(), st = ensureTracker();
     if (!tf || st.testing || !isAdmin()) return;
     if (ps.usesAuthPayload(W, st) && ps.loginError(st)) return;
     if (st.draft.type !== 'local' && st.authMethod === 'token' && !st.tokenDraft.trim()) {
+      pwClear(st.fbKey || 'pw:tracker-test');
       st.testError = 'Enter your token again to test the connection.';
       st.testResult = null; st.testTime = null;
       render();
@@ -363,6 +378,7 @@
     const authOnly = testAuthOnly(st);
     const reqKey = trackerTestKey(st, tf);
     st.testing = true; st.testError = null; st.testResult = null;
+    const fb = pwFb(btn, st.fbKey || 'pw:tracker-test', 'Testing', 'Tested');
     render();
     const body = { tracker: tf.toPackTracker(st.draft) };
     const auth = tf.buildAuthPayload(st);
@@ -375,19 +391,28 @@
     }).then((r) => {
       if (reqGen !== testGen) return;
       st.testing = false;
-      if (trackerTestKey(st, tf) !== reqKey) { render(); return; }
-      if (!r.ok) { st.testError = r.data.error || `Connection test failed (HTTP ${r.status}).`; st.testResult = null; }
-      else { st.testResult = r.data; st.testTime = Date.now(); }
+      if (trackerTestKey(st, tf) !== reqKey) { pwClear(st.fbKey || 'pw:tracker-test'); render(); return; }
+      if (!r.ok) {
+        const reason = r.data.error || `Connection test failed (HTTP ${r.status}).`;
+        st.testError = fb ? null : reason; st.testResult = null;
+        fb?.fail({ reason });
+      } else {
+        st.testResult = r.data; st.testTime = Date.now();
+        fb?.ok({ doneText: 'Tested' });
+      }
       render();
     }).catch(() => {
       if (reqGen !== testGen) return;
       st.testing = false;
-      if (trackerTestKey(st, tf) !== reqKey) { render(); return; }
-      st.testError = 'Connection test request failed.'; render();
+      if (trackerTestKey(st, tf) !== reqKey) { pwClear(st.fbKey || 'pw:tracker-test'); render(); return; }
+      const reason = 'Connection test request failed.';
+      st.testError = fb ? null : reason;
+      fb?.fail({ reason });
+      render();
     });
   }
 
-  function runStart() {
+  function runStart(btn) {
     const st = ensureTracker();
     if (W.starting || !isAdmin()) return;
     if (ps.usesAuthPayload(W, st) && ps.loginError(st)) { W.step = 2; render(); return; }
@@ -397,6 +422,7 @@
       return;
     }
     W.starting = true; W.startError = null;
+    const fb = pwFb(btn, 'pw:start', 'Starting', 'Started');
     render();
     apiCall('/api/projects/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -404,8 +430,10 @@
     }).then((r) => {
       W.starting = false;
       if (!r.ok) {
-        W.startError = r.data.error || `Could not start project setup (HTTP ${r.status}).`;
-        if (r.data && r.data.runningJobId) W.startError += ` Running job: ${r.data.runningJobId}`;
+        const reason = (r.data.error || `Could not start project setup (HTTP ${r.status}).`)
+          + (r.data && r.data.runningJobId ? ` Running job: ${r.data.runningJobId}` : '');
+        W.startError = fb ? null : reason;
+        fb?.fail({ reason });
         render();
         return;
       }
@@ -415,17 +443,25 @@
         : (ps.usesTargetDir(W) && W.targetDir.trim()) || W.target.trim();
       const job = { id, state: r.data.state || 'running', name: currentName().trim(), targetDir: dir, steps: [] };
       st.tokenDraft = '';
-      clearState();
+      clearState('pw:start');
       W.jobId = id; W.job = job; W.step = 5; W.maxStep = 5;
       setUrlJob(id);
+      fb?.ok({ doneText: 'Started' });
       render();
       startPolling();
-    }).catch(() => { W.starting = false; W.startError = 'Could not reach the Board server to start setup.'; render(); });
+    }).catch(() => {
+      W.starting = false;
+      const reason = 'Could not reach the Board server to start setup.';
+      W.startError = fb ? null : reason;
+      fb?.fail({ reason });
+      render();
+    });
   }
 
-  function runRetry() {
+  function runRetry(btn) {
     if (W.retrying || !W.jobId || !isAdmin()) return;
     W.retrying = true; W.jobError = null;
+    const fb = pwFb(btn, 'pw:retry', 'Retrying', 'Started');
     render();
     const tok = W.retryToken.trim();
     apiCall('/api/projects/retry', {
@@ -433,16 +469,30 @@
       body: JSON.stringify(tok ? { id: W.jobId, token: tok } : { id: W.jobId }),
     }).then((r) => {
       W.retrying = false;
-      if (!r.ok) { W.jobError = r.data.error || `Could not retry job (HTTP ${r.status}).`; render(); return; }
+      if (!r.ok) {
+        const reason = r.data.error || `Could not retry job (HTTP ${r.status}).`;
+        W.jobError = fb ? null : reason;
+        fb?.fail({ reason });
+        render();
+        return;
+      }
       W.retryToken = '';
       if (W.job) W.job.state = 'running';
+      fb?.ok({ doneText: 'Started' });
       render();
       startPolling();
-    }).catch(() => { W.retrying = false; W.jobError = 'Could not reach the Board server to retry this job.'; render(); });
+    }).catch(() => {
+      W.retrying = false;
+      const reason = 'Could not reach the Board server to retry this job.';
+      W.jobError = fb ? null : reason;
+      fb?.fail({ reason });
+      render();
+    });
   }
 
-  function clearState() {
+  function clearState(keepFb = null) {
     inspectGen += 1; testGen += 1;
+    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry'].filter((k) => k !== keepFb));
     draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
@@ -483,7 +533,7 @@
     return true;
   }
 
-  function onNext() {
+  function onNext(btn) {
     if (W.step === 0) {
       W.step = 1; W.maxStep = Math.max(W.maxStep, 1);
       if (W.flow === 'create') pc.loadOptions('init');
@@ -491,9 +541,9 @@
     } else if (W.step === 1) {
       if (W.flow === 'create') {
         if (!ps.validateCreateRepo(W, W.fieldErrors)) { render(); return; }
-        if (W.starterChoice === 'template') runInspect();
+        if (W.starterChoice === 'template') runInspect(btn);
         else finishRepository(W.createOptions, 'empty');
-      } else runInspect();
+      } else runInspect(btn);
     } else if (W.step === 2) {
       if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W)) { render(); return; }
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
@@ -505,6 +555,7 @@
 
   function onBack() {
     if (W.step <= 0 || W.step >= 5 || W.inspecting || W.starting) return;
+    pwClear('pw:inspect', 'pw:start');
     W.fieldErrors.clear(); W.startError = null; W.step -= 1;
     ps.saveDraft(W, ensureTracker());
     render();
@@ -513,6 +564,7 @@
 
   function goToStep(idx) {
     if (W.step >= 5 || W.inspecting || W.starting || idx > W.maxStep || idx === W.step || idx < 0) return;
+    pwClear('pw:inspect', 'pw:start');
     W.fieldErrors.clear(); W.startError = null;
     if (idx > W.step) {
       for (let s = W.step; s < idx; s += 1) {
@@ -602,6 +654,7 @@
       grid.append(pc.choiceCard(label, desc, `pw-flow-${val}`, W.flow === val, () => {
         if (W.flow === val) return;
         testGen += 1;
+        pwClear('pw:inspect', 'pw:tracker-test', 'pw:start');
         W.flow = val;
         W.trackerHomeSynced = null;
         W.lastAutoRepo = '';
@@ -723,34 +776,7 @@
   }
 
   const bodyReview = () => pr.bodyReview();
-
-  function jobStepItem(s) {
-    const li = hEl('li', `pw-job-step pw-job-${s.state || 'waiting'}`);
-    const tone = s.state === 'done' ? 'ok' : s.state === 'failed' ? 'bad' : s.state === 'running' ? 'info' : 'quiet';
-    li.append(chipEl(s.state || 'waiting', tone), ' ', hEl('strong', null, STEP_LABELS[s.name] || s.name));
-    if (s.lastLine) li.append(hEl('div', 'tracker-hint ct-mono', s.lastLine));
-    if (s.reason) li.append(hEl('div', 'tracker-banner tracker-banner-bad', s.reason));
-    return li;
-  }
-
-  function bodySetup() {
-    const job = W.job, out = [hEl('h3', 'board-head', job && job.state === 'done' ? 'Project added' : 'Set up')];
-    if (W.jobError) { const er = hEl('div', 'tracker-banner tracker-banner-bad', W.jobError); er.setAttribute('role', 'alert'); out.push(er); }
-    if (!job) { out.push(hEl('p', 'tracker-hint', `Loading job ${W.jobId || ''}…`)); return out; }
-    out.push(hEl('p', 'board-from', `Job ${job.id}: ${job.state}`));
-    const steps = Array.isArray(job.steps) ? job.steps : [];
-    if (steps.length) { const ol = hEl('ol', 'pw-job-steps'); steps.forEach((s) => ol.append(jobStepItem(s))); out.push(ol); }
-    if (ps.showFinishPage(job)) {
-      out.push(pf.renderFinish(job));
-    } else if (job.state === 'failed') {
-      const credStep = steps.find((s) => s.name === 'credential');
-      if (credStep && credStep.state !== 'done') {
-        out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
-      }
-      out.push(mkBtn(W.retrying ? 'Retrying…' : 'Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', runRetry, W.retrying));
-    }
-    return out;
-  }
+  const bodySetup = () => pf.bodySetup();
 
   function stepMeta(i) {
     const done = (i < W.maxStep && i !== W.step) || (W.step === 5 && isJobDone());
@@ -852,8 +878,16 @@
     if (W.step >= 5) return foot;
     foot.append(mkBtn('Back', 'btn-quiet', 'pw-back', 'Previous step', onBack, W.step === 0 || W.inspecting || W.starting));
     if (W.flow === 'create' && W.starterChoice === 'empty' && W.step >= 3 && !W.createOptions) return foot;
-    if (W.step === 4) foot.append(mkBtn(W.starting ? 'Starting…' : 'Set up project', 'btn-primary', 'pw-start', 'Start adding this project', runStart, W.starting));
-    else foot.append(mkBtn(W.inspecting ? 'Checking…' : 'Next', 'btn-primary', 'pw-next', 'Next step', onNext, W.inspecting));
+    if (W.step === 4) {
+      const sb = mkBtn('Set up project', 'btn-primary', 'pw-start', 'Start adding this project', () => runStart(sb), W.starting);
+      sb.dataset.focus = 'pw:start';
+      window.ACT_FEEDBACK?.apply?.(sb, 'pw:start');
+      foot.append(sb);
+    } else {
+      const nb = mkBtn('Next', 'btn-primary', 'pw-next', 'Next step', () => onNext(nb), W.inspecting);
+      if (W.step === 1 && (W.flow !== 'create' || W.starterChoice === 'template')) { nb.dataset.focus = 'pw:inspect'; window.ACT_FEEDBACK?.apply?.(nb, 'pw:inspect'); }
+      foot.append(nb);
+    }
     return foot;
   }
 
@@ -892,6 +926,7 @@
     body.append(...builders[W.step]());
     el.replaceChildren(buildStudio(body, buildFoot()));
     login.update(el);
+    window.ACT_FEEDBACK?.sync?.(el);
     restoreFocus(el, savedFocus);
   }
 
@@ -920,15 +955,15 @@
     ps = window.DASH_APP.use('project-wizard-state');
     login = window.DASH_APP.use('project-wizard-login').create({ W, ps, apiCall, render, fillText, hEl, mkBtn, currentName });
     folders = window.DASH_APP.use('project-wizard-folders').create({
-      W, ps, hEl, mkBtn, textField, errLine, fillText, chipEl, apiCall, hostName, ensureTracker, syncStepNav, render,
+      W, ps, hEl, mkBtn, textField, errLine, fillText, chipEl, apiCall, hostName, ensureTracker, syncStepNav, render, clearInspectFb,
     });
     pc = window.DASH_APP.use('project-wizard-create').create({
       W, ps, hEl, mkBtn, textField, errLine, fillText, trackerForm, folders,
-      apiCall, isAdmin, isWizardView, ensureTracker, invalidateTest, hostName,
+      apiCall, isAdmin, isWizardView, ensureTracker, invalidateTest, clearInspectFb, hostName,
       syncStepNav, render, lastCtxOf: () => lastCtx,
     });
     pf = window.DASH_APP.use('project-wizard-finish').create({
-      W, ps, hEl, mkBtn, fillText, trackerForm, resetWizard, runRetry, machineData,
+      W, ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, machineData,
     });
     pr = window.DASH_APP.use('project-wizard-review').create({
       W, ps, pc, hEl, textField, trackerForm, ensureTracker,

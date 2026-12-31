@@ -301,3 +301,181 @@ test('Health renders Issue tracker (<provider>) per project and Configure jumps 
   assert.equal(params.get('tab'), 'rules');
   assert.equal(params.get('repo'), 'billing');
 });
+
+// Bug caught: tracker actions used legacy progress strings or lost entered token/reason on save failure.
+test('Rules -> Issue tracker uses shared feedback, retains token on failure without leaking it, and toasts removed auth profile', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  let resolveTest, resolveSave;
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({
+      authRefs: [{ ref: 'gitlab-corp', type: 'gitlab', method: 'token', token: '****9f3a' }],
+    })),
+    'POST /api/tracker/detect': () => jsonRes(200, baseConfig().detected),
+    'POST /api/tracker/test': () => new Promise((res) => { resolveTest = () => res(jsonRes(200, { ok: true, checks: [] })); }),
+    'POST /api/tracker/config': () => new Promise((res) => { resolveSave = () => res(jsonRes(500, { error: 'Config write refused.' })); }),
+    'DELETE /api/tracker/auth': () => jsonRes(200, { ok: true, authRefs: [] }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+
+  // Test connection shows Testing without legacy Running tracker test… line.
+  act(sec(), 'tracker-test').click();
+  assert.equal(act(sec(), 'tracker-test').textContent, 'Testing');
+  assert.doesNotMatch(sec().querySelector('.tracker-ts').textContent, /Running tracker test/);
+  resolveTest();
+  await settle(); await settle();
+  assert.match(act(sec(), 'tracker-test').textContent, /Tested/);
+
+  // Save failure retains entered token and shows Try again + reason with no token in feedback or toast.
+  act(sec(), 'tracker-auth-token').click();
+  await settle();
+  const secret = 'ghp-secret-never-leak-99';
+  act(sec(), 'tracker-token-input').value = secret;
+  act(sec(), 'tracker-token-input').dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-save').click();
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Saving');
+  resolveSave();
+  await settle(); await settle();
+  assert.equal(act(sec(), 'tracker-token-input').value, secret);
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Try again');
+  assert.match(act(sec(), 'tracker-save').parentElement.querySelector('.af-why').textContent, /Config write refused\./);
+  assert.ok(!JSON.stringify(w.ACT_FEEDBACK.stateOf('tracker:sample:save')).includes(secret));
+
+  // Removing unused auth profile shows Removed toast once row disappears.
+  act(sec(), 'tracker-auth-remove-gitlab-corp').click();
+  await settle(); await settle();
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast'));
+  assert.ok(toasts.some((t) => /Removed/.test(t.textContent) && /gitlab-corp/.test(t.textContent)));
+});
+
+// Bug caught: E2 — detect and Use detected settings kept failed save state and bypassed 2-click switch confirmation.
+test('Rules -> Issue tracker detect and Use detected settings clear failed save before provider switch', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  const calls = mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/detect': () => jsonRes(200, baseConfig().detected),
+    'POST /api/tracker/config': () => jsonRes(500, { error: 'Save failed.' }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+
+  const failGithubSave = async () => {
+    act(sec(), 'tracker-repo').value = 'team/app';
+    act(sec(), 'tracker-repo').dispatchEvent(new w.Event('input'));
+    act(sec(), 'tracker-save').click();
+    await settle(); await settle();
+    assert.equal(act(sec(), 'tracker-save').textContent, 'Try again');
+  };
+
+  await failGithubSave();
+  const savesBeforeApply = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config').length;
+  act(sec(), 'tracker-apply-detect').click();
+  await settle();
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Switch to GitLab…');
+  act(sec(), 'tracker-save').click();
+  await settle();
+  assert.equal(act(sec(), 'tracker-save').dataset.armed, 'tracker-switch');
+  assert.equal(calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config').length, savesBeforeApply);
+
+  act(sec(), 'tracker-discard').click();
+  await settle();
+  await failGithubSave();
+  const savesBeforeDetect = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config').length;
+  act(sec(), 'tracker-detect').click();
+  await settle(); await settle();
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Switch to GitLab…');
+  act(sec(), 'tracker-save').click();
+  await settle();
+  assert.equal(act(sec(), 'tracker-save').dataset.armed, 'tracker-switch');
+  assert.equal(calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config').length, savesBeforeDetect);
+});
+
+// Bug caught: E4 — syncSaveBar re-enabled a dead Try again Save button when token was cleared or edit was reverted.
+test('Rules -> Issue tracker disables Save and clears failed feedback when token is cleared or edit is reverted', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/config': () => jsonRes(500, { error: 'Save refused.' }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+
+  act(sec(), 'tracker-auth-token').click();
+  await settle();
+  const tok = act(sec(), 'tracker-token-input');
+  tok.value = 'tok-temp';
+  tok.dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-save').click();
+  await settle(); await settle();
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Try again');
+
+  tok.value = '';
+  tok.dispatchEvent(new w.Event('input'));
+  assert.equal(act(sec(), 'tracker-save').disabled, true);
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Save tracker settings');
+  assert.equal(act(sec(), 'tracker-save').parentElement.querySelector('.af-why'), null);
+
+  act(sec(), 'tracker-auth-cli').click();
+  await settle();
+  act(sec(), 'tracker-repo').value = 'team/tmp';
+  act(sec(), 'tracker-repo').dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-save').click();
+  await settle(); await settle();
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Try again');
+
+  act(sec(), 'tracker-repo').value = '';
+  act(sec(), 'tracker-repo').dispatchEvent(new w.Event('input'));
+  assert.equal(act(sec(), 'tracker-save').disabled, true);
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Save tracker settings');
+  assert.equal(act(sec(), 'tracker-save').parentElement.querySelector('.af-why'), null);
+});
+
+// Bug caught: E8 — syncSaveBar cleared ACT_FEEDBACK after setting button state, restoring Confirm switch label on edit after a switch and keeping blocked switch state clean after a 409 failure.
+test('Rules -> Issue tracker keeps Save label after post-switch edit and keeps blocked switch disabled after 409 failure', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/config': () => jsonRes(200, { ok: true, switched: true, tracker: { type: 'gitlab', project: 'team/app', host: 'https://gitlab.com' } }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+
+  act(sec(), 'tracker-pick-gitlab').click();
+  await settle();
+  act(sec(), 'tracker-repo').value = 'team/app';
+  act(sec(), 'tracker-repo').dispatchEvent(new w.Event('input'));
+  act(sec(), 'tracker-save').click();
+  await settle();
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Confirm switch to GitLab (holds existing issues)');
+  act(sec(), 'tracker-save').click();
+  await settle(); await settle();
+  assert.match(act(sec(), 'tracker-save').textContent, /Switched/);
+
+  act(sec(), 'tracker-repo').value = 'team/app-2';
+  act(sec(), 'tracker-repo').dispatchEvent(new w.Event('input'));
+  assert.equal(act(sec(), 'tracker-save').textContent, 'Save tracker settings');
+  assert.equal(act(sec(), 'tracker-save').disabled, false);
+
+  const w2 = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w2, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({ activeCards: 0, activeCardIds: [] })),
+    'POST /api/tracker/config': () => jsonRes(409, { error: 'Cards running.', activeCardIds: ['c-1'] }),
+  });
+  deliver(w2, full());
+  await settle(); await settle();
+  const sec2 = () => rulesP(w2).querySelector('[data-set="tracker"]');
+  act(sec2(), 'tracker-pick-gitlab').click();
+  await settle();
+  act(sec2(), 'tracker-repo').value = 'team/app';
+  act(sec2(), 'tracker-repo').dispatchEvent(new w2.Event('input'));
+  act(sec2(), 'tracker-save').click();
+  await settle();
+  act(sec2(), 'tracker-save').click();
+  await settle(); await settle();
+  assert.equal(act(sec2(), 'tracker-save').disabled, true);
+  assert.equal(act(sec2(), 'tracker-save').textContent, 'Blocked: 1 card running');
+});

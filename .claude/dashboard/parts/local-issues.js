@@ -197,14 +197,39 @@
     }
   }
 
-  async function submitComposer(st, destination) {
+  function startFeedback(btn, key, repo, page, running, done, el) {
+    if (!window.ACT_FEEDBACK || !btn) return null;
+    const orig = btn.dataset.afOrig || (btn.dataset.afOrig = btn.textContent);
+    btn.dataset.focus = key;
+    return window.ACT_FEEDBACK.start({
+      key, focus: key, btn, repo, page, running, done,
+      onDraw: () => {
+        const live = el?.querySelector?.(`[data-focus="${key}"]`);
+        if (live && !window.ACT_FEEDBACK.isActive(key)) { live.disabled = false; live.textContent = orig; }
+        syncFeedback(el);
+      },
+    });
+  }
+
+  function syncFeedback(el) {
+    if (el) window.ACT_FEEDBACK?.sync?.(el);
+  }
+
+  function clearFeedback(key) {
+    window.ACT_FEEDBACK?.clear?.(key);
+  }
+
+  async function submitComposer(st, destination, btn) {
+    if (st.busy) return;
     if (!st.titleIn.value.trim() || !st.check || st.check.pending || !st.check.ok) {
       updateComposerValidation(st);
       return;
     }
     st.busy = true;
     st.msgEl.replaceChildren();
-    updateComposerValidation(st);
+    const otherBtn = destination === 'queue' ? st.heldBtn : st.queueBtn;
+    otherBtn.disabled = true;
+    const fb = startFeedback(btn, `local-issue:${st.repo}:create:${destination}`, st.repo, 'Local issues', 'Creating', 'Created', st.el);
     try {
       const payload = {
         repo: st.repo,
@@ -217,10 +242,15 @@
       const data = await apiJson('/api/tracker/local/issues', { method: 'POST', body: JSON.stringify(payload) });
       setTrackerType(st.repo, 'local');
       const num = data.issue && data.issue.number;
-      openIssue(st.repo, num, st.opener, `Created #${num} in ${destination === 'queue' ? 'Queue' : 'Held'}.`);
+      const fact = `Created #${num} in ${destination === 'queue' ? 'Queue' : 'Held'}.`;
+      clearFeedback(`local-issue:${st.repo}:create:${destination === 'queue' ? 'held' : 'queue'}`);
+      fb?.ok({ doneText: 'Created', doneDetail: fact });
+      openIssue(st.repo, num, st.opener, fb ? null : fact);
     } catch (err) {
       st.busy = false;
-      st.msgEl.replaceChildren(banner(err.message || 'Could not create issue.', 'bad'));
+      const reason = err.message || 'Could not create issue.';
+      if (fb) fb.fail({ reason });
+      else st.msgEl.replaceChildren(banner(reason, 'bad'));
       updateComposerValidation(st);
     }
   }
@@ -254,14 +284,16 @@
     const heldBtn = h('button', 'btn', 'Create in Held');
     heldBtn.type = 'button';
     heldBtn.dataset.act = 'local-create-held';
+    heldBtn.dataset.focus = `local-issue:${repo}:create:held`;
     const queueBtn = h('button', 'btn btn-primary', 'Create & Queue');
     queueBtn.type = 'button';
     queueBtn.dataset.act = 'local-create-queue';
-    const st = { repo, opener, msgEl, statusEl, heldBtn, queueBtn, busy: false, checkSeq: 0, check: null, ...inputs };
+    queueBtn.dataset.focus = `local-issue:${repo}:create:queue`;
+    const st = { repo, opener, el, msgEl, statusEl, heldBtn, queueBtn, busy: false, checkSeq: 0, check: null, ...inputs };
     inputs.titleIn.addEventListener('input', () => updateComposerValidation(st));
     inputs.bodyIn.addEventListener('input', () => runComposerCheck(st));
-    heldBtn.addEventListener('click', () => submitComposer(st, 'held'));
-    queueBtn.addEventListener('click', () => submitComposer(st, 'queue'));
+    heldBtn.addEventListener('click', () => submitComposer(st, 'held', heldBtn));
+    queueBtn.addEventListener('click', () => submitComposer(st, 'queue', queueBtn));
     body.append(
       msgEl,
       field('Title', inputs.titleIn),
@@ -330,6 +362,7 @@
     msIn.dataset.act = 'local-edit-milestone';
     const saveBtn = h('button', 'btn btn-primary', 'Save changes');
     saveBtn.type = 'button'; saveBtn.dataset.act = 'local-save';
+    saveBtn.dataset.focus = `local-issue:${st.repo}:${st.num}:save`;
     const cancelBtn = h('button', 'btn btn-quiet', 'Cancel');
     cancelBtn.type = 'button'; cancelBtn.dataset.act = 'local-cancel-edit';
     saveBtn.addEventListener('click', () => patchIssue(st, {
@@ -337,8 +370,12 @@
       body: bodyIn.value,
       labels: parseLabelsInput(labelsIn.value),
       milestone: msIn.value.trim() || null,
-    }, 'Changes saved.', true));
-    cancelBtn.addEventListener('click', () => { st.editing = false; drawIssueView(st); });
+    }, { btn: saveBtn, key: saveBtn.dataset.focus, running: 'Saving', done: 'Saved', detail: 'Changes saved.' }, true));
+    cancelBtn.addEventListener('click', () => {
+      clearFeedback(saveBtn.dataset.focus);
+      st.editing = false;
+      drawIssueView(st);
+    });
     const acts = h('div', 'local-issue-actions');
     acts.append(saveBtn, cancelBtn);
     form.append(field('Title', titleIn), field('Body', bodyIn), field('Labels', labelsIn), field('Milestone', msIn), acts);
@@ -351,8 +388,11 @@
     ta.rows = 3; ta.placeholder = 'Write a comment…'; ta.dataset.act = 'local-comment-body';
     const sendBtn = h('button', 'btn', 'Post comment');
     sendBtn.type = 'button'; sendBtn.dataset.act = 'local-comment-submit';
-    sendBtn.addEventListener('click', () => postComment(st, ta));
-    box.append(field('Add comment', ta), sendBtn);
+    sendBtn.dataset.focus = `local-issue:${st.repo}:${st.num}:comment`;
+    sendBtn.addEventListener('click', () => postComment(st, ta, sendBtn));
+    const acts = h('div', 'local-issue-actions');
+    acts.append(sendBtn);
+    box.append(field('Add comment', ta), acts);
     return box;
   }
 
@@ -381,11 +421,24 @@
     const editBtn = h('button', 'btn', st.editing ? 'Viewing' : 'Edit');
     editBtn.type = 'button'; editBtn.dataset.act = 'local-edit';
     editBtn.disabled = st.busy || st.editing;
-    editBtn.addEventListener('click', () => { st.editing = true; st.notice = null; drawIssueView(st); });
+    editBtn.addEventListener('click', () => {
+      clearFeedback(`local-issue:${st.repo}:${st.num}:save`);
+      st.editing = true; st.notice = null;
+      drawIssueView(st);
+    });
     const stateBtn = h('button', 'btn', isOpen ? 'Close issue' : 'Reopen issue');
     stateBtn.type = 'button'; stateBtn.dataset.act = isOpen ? 'local-close' : 'local-reopen';
+    stateBtn.dataset.focus = `local-issue:${st.repo}:${st.num}:${isOpen ? 'close' : 'reopen'}`;
     stateBtn.disabled = st.busy;
-    stateBtn.addEventListener('click', () => patchIssue(st, isOpen ? { state: 'closed', stateReason: 'completed' } : { state: 'open' }, isOpen ? 'Issue closed.' : 'Issue reopened.', false));
+    const spec = isOpen
+      ? { btn: stateBtn, key: stateBtn.dataset.focus, running: 'Closing', done: 'Closed', detail: 'Issue closed.' }
+      : { btn: stateBtn, key: stateBtn.dataset.focus, running: 'Reopening', done: 'Reopened', detail: 'Issue reopened.' };
+    stateBtn.addEventListener('click', () => patchIssue(
+      st,
+      isOpen ? { state: 'closed', stateReason: 'completed' } : { state: 'open' },
+      spec,
+      false,
+    ));
     parts.push(editBtn, stateBtn);
     return parts;
   }
@@ -395,48 +448,62 @@
     if (titleEl && st.issue) titleEl.textContent = `#${st.issue.number} ${st.issue.title || ''}`.trim();
     st.body.replaceChildren(...renderViewerBody(st));
     st.foot.replaceChildren(...renderViewerFoot(st));
+    syncFeedback(st.el);
   }
 
-  async function patchIssue(st, changes, okMsg, exitEdit) {
+  async function patchIssue(st, changes, fbSpec, exitEdit) {
+    if (st.busy) return;
     st.busy = true; st.notice = null;
     st.msgEl.replaceChildren();
+    const fb = startFeedback(fbSpec.btn, fbSpec.key, st.repo, `Issue #${st.num}`, fbSpec.running, fbSpec.done, st.el);
     try {
       const data = await apiJson(`/api/tracker/local/issues/${st.num}`, {
         method: 'PATCH',
         body: JSON.stringify({ repo: st.repo, ...changes }),
       });
       st.issue = data.issue;
-      st.notice = okMsg;
       if (exitEdit) st.editing = false;
-    } catch (err) {
-      st.msgEl.replaceChildren(banner(err.message || 'Could not update issue.', 'bad'));
-      return;
-    } finally {
       st.busy = false;
+      const opp = fbSpec.key.endsWith(':close') ? fbSpec.key.replace(/:close$/, ':reopen')
+        : fbSpec.key.endsWith(':reopen') ? fbSpec.key.replace(/:reopen$/, ':close') : null;
+      if (opp) clearFeedback(opp);
+      if (fb) fb.ok({ doneText: fbSpec.done, doneDetail: fbSpec.detail });
+      else st.notice = fbSpec.detail;
+      drawIssueView(st);
+    } catch (err) {
+      st.busy = false;
+      const reason = err.message || 'Could not update issue.';
+      if (fb) fb.fail({ reason });
+      else st.msgEl.replaceChildren(banner(reason, 'bad'));
     }
-    drawIssueView(st);
   }
 
-  async function postComment(st, ta) {
+  async function postComment(st, ta, btn) {
+    if (st.busy) return;
     const text = ta.value.trim();
     st.notice = null;
     if (!text) { st.msgEl.replaceChildren(banner('Comment cannot be empty.', 'bad')); return; }
     st.busy = true;
     st.msgEl.replaceChildren();
+    const key = btn?.dataset?.focus || `local-issue:${st.repo}:${st.num}:comment`;
+    const fb = startFeedback(btn, key, st.repo, `Issue #${st.num}`, 'Posting', 'Posted', st.el);
     try {
       const data = await apiJson(`/api/tracker/local/issues/${st.num}/comments`, {
         method: 'POST',
         body: JSON.stringify({ repo: st.repo, body: text }),
       });
       st.issue = data.issue;
-      st.notice = 'Comment posted.';
-    } catch (err) {
-      st.msgEl.replaceChildren(banner(err.message || 'Could not post comment.', 'bad'));
-      return;
-    } finally {
+      ta.value = '';
       st.busy = false;
+      if (fb) fb.ok({ doneText: 'Posted', doneDetail: 'Comment posted.' });
+      else st.notice = 'Comment posted.';
+      drawIssueView(st);
+    } catch (err) {
+      st.busy = false;
+      const reason = err.message || 'Could not post comment.';
+      if (fb) fb.fail({ reason });
+      else st.msgEl.replaceChildren(banner(reason, 'bad'));
     }
-    drawIssueView(st);
   }
 
   async function loadIssue(st) {
@@ -457,6 +524,7 @@
     body.append(h('p', 'tracker-hint', `Loading #${num}…`));
     const st = { repo, num, el, body, foot, issue: null, editing: false, busy: false, notice: notice || null };
     showDrawer(el, el.querySelector('[data-close-overlay]'), opener);
+    syncFeedback(el);
     loadIssue(st);
   }
 

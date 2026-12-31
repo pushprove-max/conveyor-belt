@@ -1332,3 +1332,177 @@ test('D4 (#4016): Review shows inspected commands as plain text with checkbox of
   assert.equal(startsEmpty.length, 3);
   assert.deepEqual(startsEmpty[2].body.answers.reviewed, { commit: sha1, commands: false });
 });
+
+// Bug caught: wizard inspect/start/retry used legacy progress text or cleared inputs/tokens on failure.
+test('wizard inspect, start, and retry use shared feedback and keep entered values on failure', async () => {
+  let resolveInspect, resolveStart, resolveRetry;
+  let inspectFail = true;
+  const { w } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => new Promise((res) => {
+        resolveInspect = () => res(inspectFail ? jsonRes(500, { error: 'Inspect refused.' }) : jsonRes(200, sampleInspect()));
+      }),
+      'POST /api/projects/start': () => new Promise((res) => {
+        resolveStart = () => res(jsonRes(500, { error: 'Start refused.' }));
+      }),
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-r1', state: 'failed', steps: [{ name: 'credential', state: 'failed', reason: 'Bad token' }],
+      }),
+      'POST /api/projects/retry': () => new Promise((res) => {
+        resolveRetry = () => res(jsonRes(500, { error: 'Retry refused.' }));
+      }),
+    },
+  });
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  await chooseRepo(w, 'demo');
+
+  // Inspect shows Checking without legacy Inspecting repository… line, then Try again + reason on failure.
+  act(wiz(w), 'pw-next').click();
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Checking');
+  assert.doesNotMatch(wiz(w).textContent, /Inspecting repository and reading setup questions/);
+  resolveInspect();
+  await settle(); await settle();
+  assert.equal(act(wiz(w), 'pw-target').textContent, '/repos/demo');
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Try again');
+  assert.match(act(wiz(w), 'pw-next').parentElement.querySelector('.af-why').textContent, /Inspect refused\./);
+
+  // Retry inspect succeeds and advances cleanly without disabling step 2 Next.
+  inspectFail = false;
+  act(wiz(w), 'pw-next').click();
+  resolveInspect();
+  await settle(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Next');
+  assert.equal(act(wiz(w), 'pw-next').disabled, false);
+
+  act(wiz(w), 'tracker-pick-local').click();
+  act(wiz(w), 'pw-next').click();
+  act(wiz(w), 'pw-q-owner').value = 'team-keep';
+  act(wiz(w), 'pw-q-owner').dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+
+  // Start failure keeps Review open with entered values and shows Try again + reason.
+  act(wiz(w), 'pw-start').click();
+  assert.equal(act(wiz(w), 'pw-start').textContent, 'Starting');
+  resolveStart();
+  await settle(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Review');
+  assert.match(wiz(w).textContent, /team-keep/);
+  assert.equal(act(wiz(w), 'pw-start').textContent, 'Try again');
+  assert.match(act(wiz(w), 'pw-start').parentElement.querySelector('.af-why').textContent, /Start refused\./);
+
+  // Retry failure keeps retry token and shows Try again + reason with no token in feedback state.
+  w.history.pushState(null, '', '?tab=rules&view=add-project&job=job-r1');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  const retryTok = 'tok-keep-secret-42';
+  act(wiz(w), 'pw-retry-token').value = retryTok;
+  act(wiz(w), 'pw-retry-token').dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-retry').click();
+  assert.equal(act(wiz(w), 'pw-retry').textContent, 'Retrying');
+  resolveRetry();
+  await settle(); await settle();
+  assert.equal(act(wiz(w), 'pw-retry-token').value, retryTok);
+  assert.equal(act(wiz(w), 'pw-retry').textContent, 'Try again');
+  assert.match(act(wiz(w), 'pw-retry').parentElement.querySelector('.af-why').textContent, /Retry refused\./);
+  assert.ok(!JSON.stringify(w.ACT_FEEDBACK.stateOf('pw:retry')).includes(retryTok));
+});
+
+// Bug caught: E1 — runStart cleared pw:start before calling fb.ok so the Started toast never appeared on Step 5.
+test('wizard start shows Started toast after transitioning to Step 5', async () => {
+  const { w } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      'POST /api/projects/start': () => jsonRes(200, { id: 'job-ok1', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, { id: 'job-ok1', state: 'running', name: 'demo', targetDir: '/repos/demo', steps: [] }),
+    },
+  });
+  await toTrackerStep(w);
+  act(wiz(w), 'tracker-pick-local').click();
+  act(wiz(w), 'pw-next').click();
+  act(wiz(w), 'pw-q-owner').value = 'team-a';
+  act(wiz(w), 'pw-q-owner').dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  act(wiz(w), 'pw-start').click();
+  await settle(); await settle();
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast'));
+  assert.ok(toasts.some((t) => /Started/.test(t.textContent)), 'expected Started toast after wizard start');
+});
+
+// Bug caught: E5 — failed pw:inspect stayed on Next when switching starter or repository mode and spawned a toast on Step 2.
+test('wizard clears failed inspect feedback when switching starter to Empty project or switching repository mode', async () => {
+  const { w } = await bootWizard({
+    handlers: {
+      'GET /api/projects/options': () => jsonRes(200, {
+        home: '/home/example',
+        folderBase: '/home/example/repos',
+        starters: ['empty', 'template'],
+        questions: [],
+        github: { installed: true, signedIn: true, account: 'acme' },
+      }),
+      'POST /api/projects/inspect': () => jsonRes(500, { error: 'Copy inspect failed.' }),
+    },
+  });
+  // Existing repo mode switch clears failed pw:inspect.
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  await chooseRepo(w, 'demo');
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Try again');
+  act(wiz(w), 'pw-mode-url').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Next');
+  assert.equal(act(wiz(w), 'pw-next').parentElement.querySelector('.af-why'), null);
+
+  // Create flow: Copy another repository inspect failure clears when switching to Empty project.
+  act(wiz(w), 'pw-back').click();
+  await settle();
+  act(wiz(w), 'pw-flow-create').click();
+  await settle();
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+  act(wiz(w), 'pw-create-name').value = 'fresh-proj';
+  act(wiz(w), 'pw-create-name').dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-starter-template').click();
+  await settle();
+  act(wiz(w), 'pw-template-url').value = 'https://example.com/org/tpl.git';
+  act(wiz(w), 'pw-template-url').dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Try again');
+
+  act(wiz(w), 'pw-starter-empty').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Next');
+  assert.equal(act(wiz(w), 'pw-next').parentElement.querySelector('.af-why'), null);
+
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast'));
+  assert.equal(toasts.some((t) => /Checking failed|Copy inspect failed/.test(t.textContent)), false);
+});
+
+// Bug caught: E6 — editing a tracker field after failed Test connection dropped .af-why but left button stuck on Try again.
+test('wizard tracker input clears failed Test connection button back to Test connection', async () => {
+  const { w } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      'POST /api/projects/test': () => jsonRes(500, { error: 'Token rejected.' }),
+    },
+  });
+  await toTrackerStep(w);
+  act(wiz(w), 'tracker-test').click();
+  await settle(); await settle();
+  assert.equal(act(wiz(w), 'tracker-test').textContent, 'Try again');
+  assert.match(act(wiz(w), 'tracker-test').parentElement.querySelector('.af-why').textContent, /Token rejected\./);
+
+  const repoInp = act(wiz(w), 'tracker-repo');
+  repoInp.value = 'acme/updated';
+  repoInp.dispatchEvent(new w.Event('input'));
+  await settle();
+  assert.equal(act(wiz(w), 'tracker-test').textContent, 'Test connection');
+  assert.equal(act(wiz(w), 'tracker-test').parentElement.querySelector('.af-why'), null);
+});

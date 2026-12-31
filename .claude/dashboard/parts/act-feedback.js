@@ -317,6 +317,7 @@
     if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     if (st.phase === 'bad') return st.reason || place;
     if (st.phase === 'lost') return lostText(st, c);
+    if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     return place;
   }
 
@@ -539,7 +540,7 @@
         if (b) paintButton(b, st);
         updateToast(st);
       },
-      ok({ count, refs, doneText, note, detail, action, doneAction, duration, doneDuration, toastDuration, forceToast, showToast, keepDisabled } = {}) {
+      ok({ count, refs, doneText, doneDetail, note, detail, action, doneAction, duration, doneDuration, toastDuration, forceToast, showToast, keepDisabled } = {}) {
         if (states.get(st.key) !== st) return;
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
         for (const k of st.items) {
@@ -552,6 +553,7 @@
         if (doneText) st.done = doneText;
         st.okMsg = note ? String(note) : '';
         if (detail !== undefined) st.doneDetail = detail ? String(detail) : '';
+        else st.doneDetail = doneDetail ? String(doneDetail) : '';
         if (action !== undefined) st.doneAction = action || null;
         if (doneAction !== undefined) st.doneAction = doneAction || null;
         if (duration !== undefined) st.doneDuration = duration;

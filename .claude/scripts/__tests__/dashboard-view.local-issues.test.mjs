@@ -236,3 +236,157 @@ test('clicking #N on local project opens drawer to edit, comment, close, and reo
   assert.ok(act(drawer(), 'local-close'), 'reopened issue should offer Close');
   assert.equal(calls.filter((c) => c.method === 'PATCH').length, 3);
 });
+
+// Bug caught: delayed close showed no Closing state or dropped Closed result when local-close swapped to local-reopen.
+test('delayed close shows Closing then Closed in shared toast when control disappears, and failed actions keep text', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const issueState = {
+    number: 20, title: 'Local bug', body: VALID_BODY, state: 'OPEN',
+    stateReason: null, labels: [{ name: 'bug' }], milestone: null,
+    author: { login: 'owner' }, comments: [],
+  };
+  let resolveClose, failNextPatch = false, failComment = true;
+  mockLocalFetch(w, {
+    'GET /api/tracker/local/issues/20': () => jsonRes(200, { ok: true, issue: structuredClone(issueState) }),
+    'PATCH /api/tracker/local/issues/20': (_u, body) => {
+      if (failNextPatch) return jsonRes(500, { error: 'Disk full.' });
+      if (body.state === 'closed') {
+        return new Promise((res) => {
+          resolveClose = () => {
+            issueState.state = 'CLOSED';
+            issueState.stateReason = 'COMPLETED';
+            res(jsonRes(200, { ok: true, issue: structuredClone(issueState) }));
+          };
+        });
+      }
+      if (body.state === 'open') {
+        issueState.state = 'OPEN';
+        issueState.stateReason = 'REOPENED';
+      }
+      return jsonRes(200, { ok: true, issue: structuredClone(issueState) });
+    },
+    'POST /api/tracker/local/issues/20/comments': (_u, body) => {
+      if (failComment) return jsonRes(500, { error: 'Comment refused.' });
+      issueState.comments.push({ author: { login: 'owner' }, body: body.body, createdAt: '2026-12-21T12:00:00Z' });
+      return jsonRes(201, { ok: true, issue: structuredClone(issueState) });
+    },
+  });
+  deliver(w, localData());
+  bcard(w, 20).querySelector('button.local-issue-link').click();
+  await settle(); await settle();
+  const drawer = () => w.document.querySelector('.local-issue-drawer');
+  const toasts = () => Array.from(w.document.querySelectorAll('#toast-stack .toast'));
+
+  // Delayed close shows Closing in the button, then Closed in the shared toast after the button swaps to Reopen.
+  const closeBtn = act(drawer(), 'local-close');
+  closeBtn.click();
+  assert.equal(closeBtn.classList.contains('is-run'), true);
+  assert.equal(closeBtn.textContent, 'Closing');
+  resolveClose();
+  await settle(); await settle();
+  assert.ok(act(drawer(), 'local-reopen'));
+  assert.ok(toasts().some((t) => /Closed/.test(t.textContent) && /Issue closed\./.test(t.textContent)), 'expected Closed toast after button swapped');
+
+  // Reopen succeeds and posts Reopened toast when button swaps back to Close without keeping ✓ Closed.
+  act(drawer(), 'local-reopen').click();
+  await settle(); await settle();
+  const reopenCloseBtn = act(drawer(), 'local-close');
+  assert.ok(reopenCloseBtn);
+  assert.equal(reopenCloseBtn.disabled, false);
+  assert.equal(reopenCloseBtn.textContent, 'Close issue');
+  assert.ok(toasts().some((t) => /Reopened/.test(t.textContent)));
+
+  // Failed comment keeps typed text, shows Try again and reason beside button; retry succeeds with ✓ Posted.
+  const ta = act(drawer(), 'local-comment-body');
+  ta.value = 'Keep this comment';
+  act(drawer(), 'local-comment-submit').click();
+  await settle(); await settle();
+  assert.equal(ta.value, 'Keep this comment');
+  assert.equal(act(drawer(), 'local-comment-submit').textContent, 'Try again');
+  assert.match(act(drawer(), 'local-comment-submit').parentElement.querySelector('.af-why').textContent, /Comment refused\./);
+
+  failComment = false;
+  act(drawer(), 'local-comment-submit').click();
+  assert.equal(act(drawer(), 'local-comment-submit').textContent, 'Posting');
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-comment-submit').classList.contains('is-ok'), true);
+  assert.match(act(drawer(), 'local-comment-submit').textContent, /Posted/);
+  assert.equal(act(drawer(), 'local-comment-body').value, '');
+
+  // Failed edit keeps editor open with entered values and shows Try again + reason.
+  failNextPatch = true;
+  act(drawer(), 'local-edit').click();
+  act(drawer(), 'local-edit-title').value = 'Edited unsaved title';
+  act(drawer(), 'local-save').click();
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-edit-title').value, 'Edited unsaved title');
+  assert.equal(act(drawer(), 'local-save').textContent, 'Try again');
+  assert.match(act(drawer(), 'local-save').parentElement.querySelector('.af-why').textContent, /Disk full\./);
+});
+
+// Bug caught: composer create lost factual destination message or cleared inputs on failure.
+test('local issue composer shows Creating, keeps inputs on failure, and shows Created toast on success', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  let failCreate = true;
+  mockLocalFetch(w, {
+    'POST /api/tracker/local/issues/check': () => jsonRes(200, { ok: true, error: '', items: 1 }),
+    'POST /api/tracker/local/issues': (_u, body) => (failCreate
+      ? jsonRes(500, { error: 'Cannot write issue.' })
+      : jsonRes(201, { ok: true, issue: { number: 12, title: body.title, body: body.body, state: 'OPEN', labels: [], comments: [] } })),
+    'GET /api/tracker/local/issues/12': () => jsonRes(200, { ok: true, issue: { number: 12, title: 'Retry task', body: VALID_BODY, state: 'OPEN', labels: [], comments: [] } }),
+  });
+  deliver(w, localData());
+  w.document.querySelector('[data-act="local-issue-new"]').click();
+  await settle();
+  const drawer = () => w.document.querySelector('.local-issue-drawer');
+  act(drawer(), 'local-title').value = 'Retry task';
+  act(drawer(), 'local-title').dispatchEvent(new w.Event('input'));
+  act(drawer(), 'local-body').value = VALID_BODY;
+  act(drawer(), 'local-body').dispatchEvent(new w.Event('input'));
+  await settle();
+
+  act(drawer(), 'local-create-queue').click();
+  assert.equal(act(drawer(), 'local-create-queue').textContent, 'Creating');
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-title').value, 'Retry task');
+  assert.equal(act(drawer(), 'local-create-queue').textContent, 'Try again');
+  assert.match(act(drawer(), 'local-create-queue').parentElement.querySelector('.af-why').textContent, /Cannot write issue\./);
+
+  failCreate = false;
+  act(drawer(), 'local-create-queue').click();
+  await settle(); await settle();
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast'));
+  assert.ok(toasts.some((t) => /Created/.test(t.textContent) && /Created #12 in Queue\./.test(t.textContent)));
+  assert.equal(drawer().dataset.mode, 'viewer');
+});
+
+// Bug caught: E7 — failing Create & Queue then succeeding with Create in Held left a persistent Creating failed toast.
+test('local issue composer clears the other destination failure when create succeeds', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  mockLocalFetch(w, {
+    'POST /api/tracker/local/issues/check': () => jsonRes(200, { ok: true, error: '', items: 1 }),
+    'POST /api/tracker/local/issues': (_u, body) => (body.destination === 'queue'
+      ? jsonRes(500, { error: 'Queue refused.' })
+      : jsonRes(201, { ok: true, issue: { number: 15, title: body.title, body: body.body, state: 'OPEN', labels: [], comments: [] } })),
+    'GET /api/tracker/local/issues/15': () => jsonRes(200, { ok: true, issue: { number: 15, title: 'Held task', body: VALID_BODY, state: 'OPEN', labels: [], comments: [] } }),
+  });
+  deliver(w, localData());
+  w.document.querySelector('[data-act="local-issue-new"]').click();
+  await settle();
+  const drawer = () => w.document.querySelector('.local-issue-drawer');
+  act(drawer(), 'local-title').value = 'Held task';
+  act(drawer(), 'local-title').dispatchEvent(new w.Event('input'));
+  act(drawer(), 'local-body').value = VALID_BODY;
+  act(drawer(), 'local-body').dispatchEvent(new w.Event('input'));
+  await settle();
+
+  act(drawer(), 'local-create-queue').click();
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-create-queue').textContent, 'Try again');
+
+  act(drawer(), 'local-create-held').click();
+  await settle(); await settle();
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast'));
+  assert.ok(toasts.some((t) => /Created/.test(t.textContent) && /Created #15 in Held\./.test(t.textContent)));
+  assert.equal(toasts.some((t) => /Creating failed|Queue refused/.test(t.textContent)), false);
+});

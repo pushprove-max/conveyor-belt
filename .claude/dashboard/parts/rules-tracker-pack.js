@@ -55,5 +55,63 @@ window.DASH_APP.part('rules-tracker-pack', () => {
     return t;
   }
 
-  return { toPackTracker };
+  function renderCapabilities(h, st, deps) {
+    const { provOf, chip, button, clearArm, redrawTracker } = deps;
+    const prov = provOf(st.draft.type);
+    const sec = h('section', 'rules-group rules-card tracker-card');
+    const head = h('div', 'tracker-card-head');
+    const hleft = h('div');
+    hleft.append(h('h5', 'rules-group-name', `3. How Conveyor behaves with ${prov.name}`), h('p', 'tracker-desc', 'Conveyor adapts close-on-push, approvals, and sub-issues to this tracker.'));
+    head.append(hleft, chip(`Issue format: ${prov.keySample}`, 'info'));
+    const grid = h('div', 'tracker-cap-grid');
+    prov.caps.forEach(([k, v, tone, note]) => {
+      const item = h('div', 'tracker-cap-item');
+      item.append(h('div', 'tracker-cap-k', k));
+      const val = h('div', 'tracker-cap-v');
+      const dot = h('span', `tracker-dot tracker-dot-${tone}`);
+      dot.setAttribute('aria-hidden', 'true');
+      val.append(dot, v);
+      item.append(val, h('div', 'tracker-cap-note', note));
+      grid.append(item);
+    });
+    sec.append(head, grid);
+    if (prov.standalone) {
+      const fp = h('div', 'tracker-forge-pair');
+      const top = h('div', 'tracker-card-head');
+      const fl = h('div');
+      fl.append(h('strong', null, 'Git Forge pairing'), h('p', 'tracker-desc', 'Choose whether Conveyor also opens Pull Requests on your git remote.'));
+      const seg = h('div', 'tracker-seg');
+      [['auto', 'Auto from git remote'], ['none', 'Plain Git push only (Main)']].forEach(([v, label]) => {
+        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-forge-${v}`, label, () => { if (!st.isAdmin) return; st.draft.forge = v; clearArm(st); redrawTracker(); });
+        b.disabled = !st.isAdmin;
+        b.setAttribute('aria-pressed', String((st.draft.forge || (st.draft.type === 'linear' ? 'auto' : 'none')) === v));
+        seg.append(b);
+      });
+      top.append(fl, seg);
+      fp.append(top, h('span', 'tracker-hint mono', st.draft.forge === 'none' ? 'Landing pushes commits directly to main. No Pull Requests or forge statuses are created.' : `Uses ${st.remoteUrl || 'origin'} for Pull Requests and repository visibility checks.`));
+      sec.append(fp);
+    }
+    return sec;
+  }
+
+  function renderPreview(h, st, deps) {
+    const { fillText, button, buildAuthPreview, redrawTracker } = deps;
+    const sec = h('section', 'rules-group rules-card tracker-card');
+    const head = h('div', 'tracker-card-head');
+    const hl = h('div');
+    hl.append(h('h5', 'rules-group-name', 'Files written on save'), fillText(h('p', 'tracker-desc'), 'Team-shared coordinates go in `.conveyor/project.json`. Credentials stay local.'));
+    const seg = h('div', 'tracker-seg');
+    [['pack', '.conveyor/project.json'], ['auth', '~/.config/conveyor/tracker-auth.json (0600)']].forEach(([v, label]) => {
+      const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-code-${v}`, `Preview ${label}`, () => { st.codeTab = v; redrawTracker(); });
+      b.setAttribute('aria-pressed', String(st.codeTab === v));
+      seg.append(b);
+    });
+    head.append(hl, seg);
+    const pre = h('pre', 'tracker-code-block');
+    pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft, st.saved) }, null, 2) : buildAuthPreview(st);
+    sec.append(head, pre);
+    return sec;
+  }
+
+  return { toPackTracker, renderCapabilities, renderPreview };
 });

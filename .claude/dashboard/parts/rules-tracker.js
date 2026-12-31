@@ -149,7 +149,15 @@
     return out;
   }
 
-  let toPackTracker;
+  let toPackTracker, renderCapabilities, renderPreview;
+
+  function startFb(btn, key, repo, running, done) {
+    if (!window.ACT_FEEDBACK || !btn) return null;
+    btn.dataset.focus = key;
+    return window.ACT_FEEDBACK.start({ key, focus: key, btn, repo, page: 'Issue tracker', dest: 'rules', sub: '', running, done, onDraw: () => redrawTracker() });
+  }
+  const fbKeyOf = (repo, name) => `tracker:${repo}:${name}`;
+  const testFbKey = (repo, st) => st.fbKey || (repo ? fbKeyOf(repo, 'test') : 'pw:tracker-test');
 
   function defaultDraftFor(type, st, repo) {
     const det = st.detected && typeof st.detected === 'object' ? st.detected : {};
@@ -307,10 +315,11 @@
     return b;
   };
 
-  function runDetect(repo) {
+  function runDetect(repo, btn) {
     const st = stateOf(repo);
     if (st.detecting || !st.isAdmin) return;
     st.detecting = true; st.error = null; st.notice = null;
+    const fb = startFb(btn, fbKeyOf(repo, 'detect'), repo, 'Detecting', 'Detected');
     redrawTracker();
     apiJson('/api/tracker/detect', {
       method: 'POST',
@@ -319,20 +328,26 @@
     }).then((r) => {
       st.detecting = false;
       if (!r.ok) {
-        st.error = r.data.error || `Auto-detect failed (HTTP ${r.status}).`;
+        const reason = r.data.error || `Auto-detect failed (HTTP ${r.status}).`;
+        st.error = fb ? null : reason;
+        fb?.fail({ reason });
       } else {
         st.detected = r.data;
         st.remoteUrl = r.data.remoteUrl || st.remoteUrl;
         const dt = r.data.tracker && r.data.tracker.type ? r.data.tracker.type : 'github';
+        window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
         st.draft = defaultDraftFor(dt, st, repo);
         syncAuthFromSaved(st);
         clearArm(st);
         st.notice = `Pre-filled ${provOf(dt).name} settings from git remote origin.`;
+        fb?.ok({ doneText: 'Detected', doneDetail: st.notice });
       }
       redrawTracker();
     }).catch(() => {
       st.detecting = false;
-      st.error = 'Auto-detect request failed.';
+      const reason = 'Auto-detect request failed.';
+      st.error = fb ? null : reason;
+      fb?.fail({ reason });
       redrawTracker();
     });
   }
@@ -352,10 +367,11 @@
     return null;
   }
 
-  function runTest(repo) {
+  function runTest(repo, btn) {
     const st = stateOf(repo);
     if (st.testing || !st.isAdmin) return;
     st.testing = true; st.error = null; st.notice = null;
+    const fb = startFb(btn, testFbKey(repo, st), repo, 'Testing', 'Tested');
     redrawTracker();
     const body = { repo, tracker: toPackTracker(st.draft, st.saved) };
     const auth = buildAuthPayload(st);
@@ -367,27 +383,34 @@
     }).then((r) => {
       st.testing = false;
       if (!r.ok) {
-        st.error = r.data.error || `Connection test failed (HTTP ${r.status}).`;
+        const reason = r.data.error || `Connection test failed (HTTP ${r.status}).`;
+        st.error = fb ? null : reason;
+        fb?.fail({ reason });
       } else {
         st.testResult = r.data;
         st.testTime = Date.now();
+        fb?.ok({ doneText: 'Tested' });
       }
       redrawTracker();
     }).catch(() => {
       st.testing = false;
-      st.error = 'Connection test request failed.';
+      const reason = 'Connection test request failed.';
+      st.error = fb ? null : reason;
+      fb?.fail({ reason });
       redrawTracker();
     });
   }
 
-  function finishSave(repo, st, packTracker, r) {
+  function finishSave(repo, st, packTracker, r, fb, switching) {
     st.saving = false;
     if (!r.ok) {
       if (r.status === 409 && Array.isArray(r.data.activeCardIds)) {
         st.activeCardIds = r.data.activeCardIds;
         st.activeCards = r.data.activeCardIds.length;
       }
-      st.error = r.data.error || `Save failed (HTTP ${r.status}).`;
+      const reason = r.data.error || `Save failed (HTTP ${r.status}).`;
+      st.error = fb ? null : reason;
+      fb?.fail({ reason });
       redrawTracker();
       return;
     }
@@ -404,15 +427,17 @@
     } else {
       st.notice = `Saved ${pname} settings for ${repo}.`;
     }
+    fb?.ok({ doneText: switching ? 'Switched' : 'Saved', doneDetail: st.notice });
     redrawTracker();
   }
 
-  function runSave(repo) {
+  function runSave(repo, btn) {
     const st = stateOf(repo);
     if (st.saving || !st.isAdmin || !isDirty(st) || needsToken(st)) return;
     const switching = isSwitching(st);
     if (switching && st.activeCards > 0) return;
-    if (switching && !st.armed) {
+    const retrying = window.ACT_FEEDBACK?.stateOf?.(fbKeyOf(repo, 'save'))?.phase === 'bad';
+    if (switching && !st.armed && !retrying) {
       st.armed = true;
       if (st.armTimer) window.clearTimeout(st.armTimer);
       st.armTimer = window.setTimeout(() => { st.armed = false; st.armTimer = null; redrawTracker(); }, ARM_MS);
@@ -421,19 +446,27 @@
     }
     clearArm(st);
     st.saving = true; st.error = null; st.notice = null;
+    const fb = startFb(btn, fbKeyOf(repo, 'save'), repo, switching ? 'Switching' : 'Saving', switching ? 'Switched' : 'Saved');
     const packTracker = toPackTracker(st.draft, st.saved), auth = buildAuthPayload(st);
     if (auth && !packTracker.authRef) packTracker.authRef = auth.ref;
     const body = auth ? { repo, tracker: packTracker, auth } : { repo, tracker: packTracker };
     redrawTracker();
     apiJson('/api/tracker/config', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-    }).then((r) => finishSave(repo, st, packTracker, r)).catch(() => { st.saving = false; st.error = 'Save request failed.'; redrawTracker(); });
+    }).then((r) => finishSave(repo, st, packTracker, r, fb, switching)).catch(() => {
+      st.saving = false;
+      const reason = 'Save request failed.';
+      st.error = fb ? null : reason;
+      fb?.fail({ reason });
+      redrawTracker();
+    });
   }
 
-  function runDeleteAuth(repo, ref) {
+  function runDeleteAuth(repo, ref, btn) {
     const st = stateOf(repo);
     if (st.removingRef || !st.isAdmin) return;
     st.removingRef = ref; st.error = null; st.notice = null;
+    const fb = startFb(btn, fbKeyOf(repo, `auth-remove:${ref}`), repo, 'Removing', 'Removed');
     redrawTracker();
     apiJson(`/api/tracker/auth?ref=${encodeURIComponent(ref)}&repo=${encodeURIComponent(repo)}`, {
       method: 'DELETE',
@@ -441,15 +474,20 @@
     }).then((r) => {
       st.removingRef = null;
       if (!r.ok) {
-        st.error = r.data.error || `Could not remove auth profile ${ref} (HTTP ${r.status}).`;
+        const reason = r.data.error || `Could not remove auth profile ${ref} (HTTP ${r.status}).`;
+        st.error = fb ? null : reason;
+        fb?.fail({ reason });
       } else {
         if (Array.isArray(r.data.authRefs)) st.authRefs = r.data.authRefs;
         st.notice = `Removed auth profile ${ref}.`;
+        fb?.ok({ doneText: 'Removed', doneDetail: st.notice });
       }
       redrawTracker();
     }).catch(() => {
       st.removingRef = null;
-      st.error = `Could not remove auth profile ${ref}.`;
+      const reason = `Could not remove auth profile ${ref}.`;
+      st.error = fb ? null : reason;
+      fb?.fail({ reason });
       redrawTracker();
     });
   }
@@ -470,6 +508,16 @@
     if (!note || !save) return;
     const dirty = isDirty(st), switching = isSwitching(st), pname = provOf(st.draft.type).name;
     const oldName = provOf(st.saved.type).name, blocked = switching && st.activeCards > 0;
+    const saveKey = fbKeyOf(repo, 'save');
+    save.dataset.focus = saveKey;
+    const fbPhase = window.ACT_FEEDBACK?.stateOf?.(saveKey)?.phase;
+    // Clear before updating the button so ACT_FEEDBACK.clear() does not restore stale disabled/label state.
+    const cleared = Boolean(fbPhase) && (
+      blocked ||
+      (dirty && !st.saving && fbPhase === 'ok') ||
+      ((!dirty || needsToken(st)) && fbPhase !== 'ok' && !st.saving)
+    );
+    if (cleared) window.ACT_FEEDBACK?.clear?.(saveKey);
     if (disc) disc.disabled = !dirty || st.saving;
     delete save.dataset.armed;
     if (!dirty || needsToken(st)) {
@@ -497,9 +545,10 @@
     } else {
       save.disabled = st.saving;
       save.className = 'btn tracker-btn-primary';
-      save.textContent = st.saving ? 'Saving…' : 'Save tracker settings';
+      save.textContent = 'Save tracker settings';
       note.textContent = `Unsaved changes for ${repo}. Ready to save.`;
     }
+    if (!blocked && !cleared) window.ACT_FEEDBACK?.apply?.(save, saveKey);
   }
 
   function syncLive(el, repo, st) {
@@ -721,8 +770,11 @@
       );
       row.append(info);
       if (st.isAdmin) {
-        const rm = button(st.removingRef === item.ref ? 'Removing…' : 'Remove', 'btn-quiet', `tracker-auth-remove-${item.ref}`, `Remove unused auth profile ${item.ref}`, () => runDeleteAuth(repo, item.ref));
-        rm.disabled = !!st.removingRef;
+        const key = fbKeyOf(repo, `auth-remove:${item.ref}`);
+        const rm = button('Remove', 'btn-quiet', `tracker-auth-remove-${item.ref}`, `Remove unused auth profile ${item.ref}`, (e) => runDeleteAuth(repo, item.ref, e?.currentTarget || rm));
+        rm.dataset.focus = key;
+        rm.disabled = Boolean(st.removingRef) && st.removingRef !== item.ref;
+        window.ACT_FEEDBACK?.apply?.(rm, key);
         row.append(rm);
       }
       listEl.append(row);
@@ -735,16 +787,19 @@
     const box = h('div', 'tracker-test-box');
     const head = h('div', 'tracker-test-head');
     const title = h('div');
-    title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testing ? 'Running tracker test…' : st.testTime ? `Last checked ${window.DASH_APP.stamp(st.testTime, { seconds: true })}` : 'Not checked yet'));
+    title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testTime ? `Last checked ${window.DASH_APP.stamp(st.testTime, { seconds: true })}` : 'Not checked yet'));
     head.append(title);
     if (st.isAdmin) {
-      const onTest = typeof st.onTest === 'function' ? st.onTest : () => runTest(repo);
-      const btn = btnOf(st, h, st.testing ? 'Testing…' : 'Test connection', 'tracker-btn-primary', 'tracker-test', 'Test tracker connection without saving', onTest);
+      const key = testFbKey(repo, st);
+      const onTest = typeof st.onTest === 'function' ? () => st.onTest(btn) : () => runTest(repo, btn);
+      const btn = btnOf(st, h, 'Test connection', 'tracker-btn-primary', 'tracker-test', 'Test tracker connection without saving', onTest);
+      btn.dataset.focus = key;
       btn.disabled = st.testing;
+      window.ACT_FEEDBACK?.apply?.(btn, key);
       head.append(btn);
     }
     box.append(head);
-    if (st.testError) {
+    if (st.testError && !window.ACT_FEEDBACK?.isActive?.(testFbKey(repo, st))) {
       const er = h('div', 'tracker-banner tracker-banner-bad', st.testError);
       er.setAttribute('role', 'alert');
       box.append(er);
@@ -770,62 +825,6 @@
     return box;
   }
 
-  function renderCapabilities(h, st) {
-    const prov = provOf(st.draft.type);
-    const sec = h('section', 'rules-group rules-card tracker-card');
-    const head = h('div', 'tracker-card-head');
-    const hleft = h('div');
-    hleft.append(h('h5', 'rules-group-name', `3. How Conveyor behaves with ${prov.name}`), h('p', 'tracker-desc', 'Conveyor adapts close-on-push, approvals, and sub-issues to this tracker.'));
-    head.append(hleft, S.ctx.chip(`Issue format: ${prov.keySample}`, 'info'));
-    const grid = h('div', 'tracker-cap-grid');
-    prov.caps.forEach(([k, v, tone, note]) => {
-      const item = h('div', 'tracker-cap-item');
-      item.append(h('div', 'tracker-cap-k', k));
-      const val = h('div', 'tracker-cap-v');
-      const dot = h('span', `tracker-dot tracker-dot-${tone}`);
-      dot.setAttribute('aria-hidden', 'true');
-      val.append(dot, v);
-      item.append(val, h('div', 'tracker-cap-note', note));
-      grid.append(item);
-    });
-    sec.append(head, grid);
-    if (prov.standalone) {
-      const fp = h('div', 'tracker-forge-pair');
-      const top = h('div', 'tracker-card-head');
-      const fl = h('div');
-      fl.append(h('strong', null, 'Git Forge pairing'), h('p', 'tracker-desc', 'Choose whether Conveyor also opens Pull Requests on your git remote.'));
-      const seg = h('div', 'tracker-seg');
-      [['auto', 'Auto from git remote'], ['none', 'Plain Git push only (Main)']].forEach(([v, label]) => {
-        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-forge-${v}`, label, () => { if (!st.isAdmin) return; st.draft.forge = v; clearArm(st); redrawTracker(); });
-        b.disabled = !st.isAdmin;
-        b.setAttribute('aria-pressed', String((st.draft.forge || (st.draft.type === 'linear' ? 'auto' : 'none')) === v));
-        seg.append(b);
-      });
-      top.append(fl, seg);
-      fp.append(top, h('span', 'tracker-hint mono', st.draft.forge === 'none' ? 'Landing pushes commits directly to main. No Pull Requests or forge statuses are created.' : `Uses ${st.remoteUrl || 'origin'} for Pull Requests and repository visibility checks.`));
-      sec.append(fp);
-    }
-    return sec;
-  }
-
-  function renderPreview(h, st) {
-    const sec = h('section', 'rules-group rules-card tracker-card');
-    const head = h('div', 'tracker-card-head');
-    const hl = h('div');
-    hl.append(h('h5', 'rules-group-name', 'Files written on save'), fillText(h('p', 'tracker-desc'), 'Team-shared coordinates go in `.conveyor/project.json`. Credentials stay local.'));
-    const seg = h('div', 'tracker-seg');
-    [['pack', '.conveyor/project.json'], ['auth', '~/.config/conveyor/tracker-auth.json (0600)']].forEach(([v, label]) => {
-      const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-code-${v}`, `Preview ${label}`, () => { st.codeTab = v; redrawTracker(); });
-      b.setAttribute('aria-pressed', String(st.codeTab === v));
-      seg.append(b);
-    });
-    head.append(hl, seg);
-    const pre = h('pre', 'tracker-code-block');
-    pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft, st.saved) }, null, 2) : buildAuthPreview(st);
-    sec.append(head, pre);
-    return sec;
-  }
-
   function renderSaveBar(h, repo, st) {
     const bar = h('div', 'tracker-save-bar');
     const note = h('div', 'tracker-save-note');
@@ -840,9 +839,10 @@
       syncAuthFromSaved(st);
       clearArm(st);
       st.error = null; st.notice = null;
+      window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
       redrawTracker();
     });
-    const save = button('Save tracker settings', 'btn tracker-btn-primary', 'tracker-save', 'Save tracker settings', () => runSave(repo));
+    const save = button('Save tracker settings', 'btn tracker-btn-primary', 'tracker-save', 'Save tracker settings', () => runSave(repo, save));
     actions.append(disc, save);
     bar.append(note, actions);
     syncSaveBar(bar, repo, st);
@@ -882,6 +882,7 @@
     card.append(top, h('div', 'tracker-prov-name', p.name), h('div', 'tracker-prov-tag', p.tagline), badges);
     card.addEventListener('click', () => {
       if (!st.isAdmin || st.draft.type === p.id) return;
+      if (repo) window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
       st.draft = st.saved && p.id === st.saved.type ? clone(st.saved) : defaultDraftFor(p.id, st, repo);
       syncAuthFromSaved(st); clearArm(st); st.testResult = null; st.testTime = null; redrawTracker(st);
     });
@@ -894,8 +895,11 @@
     s1l.append(h('h5', 'rules-group-name', '1. Choose issue tracker'), h('p', 'tracker-desc', `Pick where Conveyor reads issues, posts comments, and closes work for ${repo}.`));
     s1h.append(s1l);
     if (st.isAdmin) {
-      const db = button(st.detecting ? 'Detecting…' : 'Auto-detect from git remote', 'btn', 'tracker-detect', 'Detect issue tracker from git remote origin', () => runDetect(repo));
+      const key = fbKeyOf(repo, 'detect');
+      const db = button('Auto-detect from git remote', 'btn', 'tracker-detect', 'Detect issue tracker from git remote origin', () => runDetect(repo, db));
+      db.dataset.focus = key;
       db.disabled = st.detecting;
+      window.ACT_FEEDBACK?.apply?.(db, key);
       s1h.append(db);
     }
     s1.append(s1h);
@@ -906,6 +910,7 @@
       if (st.isAdmin) {
         bar.append(button('Use detected settings', 'btn', 'tracker-apply-detect', 'Pre-fill detected tracker settings', () => {
           const dt = st.detected.tracker && st.detected.tracker.type ? st.detected.tracker.type : 'github';
+          window.ACT_FEEDBACK?.clear?.(fbKeyOf(repo, 'save'));
           st.draft = defaultDraftFor(dt, st, repo); syncAuthFromSaved(st); clearArm(st); redrawTracker();
         }));
       }
@@ -950,7 +955,9 @@
     set.append(head);
     if (st.loading && !st.loaded) { set.append(h('p', 'tracker-hint', `Loading tracker settings for ${repo}…`)); return set; }
     renderBanners(h, repo, st, set);
-    set.append(renderStep1(h, repo, st), renderStep2(h, repo, st), renderCapabilities(h, st), renderPreview(h, st), renderSaveBar(h, repo, st));
+    const deps = { provOf, chip: S.ctx.chip, button, clearArm, redrawTracker, fillText, buildAuthPreview };
+    set.append(renderStep1(h, repo, st), renderStep2(h, repo, st), renderCapabilities(h, st, deps), renderPreview(h, st, deps), renderSaveBar(h, repo, st));
+    window.ACT_FEEDBACK?.sync?.(set);
     return set;
   }
 
@@ -962,7 +969,7 @@
   }
 
   window.DASH_APP.part('rules-tracker', (shared) => {
-    ({ toPackTracker } = window.DASH_APP.use('rules-tracker-pack', shared));
+    ({ toPackTracker, renderCapabilities, renderPreview } = window.DASH_APP.use('rules-tracker-pack', shared));
     ({ S, ARM_MS, button, draw, relength } = shared);
     return { rulesTracker, ensureTrackerLoaded, trackerToPack: toPackTracker,
       trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, makeField, selectInput, renderAdvanced, renderTestBox, clearArm, apiJson } };

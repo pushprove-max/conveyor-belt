@@ -236,7 +236,7 @@
     grid.setAttribute('aria-label', label);
     const pickStarter = (id) => {
       if (W.inspecting) return;
-      if (id !== W.starterChoice) W.maxStep = 1;
+      if (id !== W.starterChoice) { W.maxStep = 1; d.clearInspectFb?.(); }
       W.starterChoice = id;
       W.fieldErrors.delete('starter');
       if (id !== 'template') W.fieldErrors.delete('templateUrl');
@@ -254,7 +254,7 @@
     if (W.starterChoice === 'template') {
       sec.append(textField('Address of the repository to copy', W.templateUrl, 'https://example.com/owner/repo.git', 'pw-template-url', 'templateUrl', (v) => {
         W.templateUrl = v;
-        if (v.trim() !== W.inspectedTarget) W.maxStep = 1;
+        if (v.trim() !== W.inspectedTarget) { W.maxStep = 1; d.clearInspectFb?.(); }
         d.syncStepNav();
         W.fieldErrors.delete('templateUrl');
         ps.saveDraft(W, d.ensureTracker());

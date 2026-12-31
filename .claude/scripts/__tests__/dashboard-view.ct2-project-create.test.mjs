@@ -292,7 +292,7 @@ test('Copy cannot skip home validation during inspection or keep forward links a
   clickByText(wiz(w), 'Copy another repository');
   setInput(w, 'pw-template-url', 'https://example.com/team/source.git');
   act(wiz(w), 'pw-next').click();
-  assert.equal(act(wiz(w), 'pw-next').textContent, 'Checking…');
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Checking');
   clickByText(wiz(w), 'Use an empty repository');
   finish(jsonRes(200, { questions: [] }));
   await settle();
