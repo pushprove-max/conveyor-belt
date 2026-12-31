@@ -934,10 +934,10 @@ In a project that is not the plugin's own repository, the Foreman does not file 
 This covers `gh issue create`, the issues that the research lane files, and `foreman.sh ask <project> card`,
 `testissue`, `parts <parent> --new` and `planissues`. First, the issue is refused when its title or a body names a file
 of the plugin that the project's checkout does not have, by its whole path in the plugin's repository, with or without
-`:<line>` after it, such as `hooks/hooks.json` or `shim.sh:42`. A name with no `/` counts only when it has a dot,
-so a plain word such as LICENSE is not read as a file. A file of the plugin is a file that git tracks in the Conveyor
-version that the project runs. Files under `.conveyor/` (your pack) and files that your checkout has too are your own,
-and are not refused. When the project's checkout is on the build host that the host file's `ssh` names, the Foreman
+`:<line>` after it, such as `hooks/hooks.json` or `hooks/hooks.json:42`. A file name with no folder, such as
+`.gitignore` or `package.json`, does not count, because a new project can ask for such a file. A file of the plugin
+is a file that git tracks in the Conveyor version that the project runs. Files under `.conveyor/` (your pack) and
+files that your checkout has too are your own, and are not refused. When the project's checkout is on the build host that the host file's `ssh` names, the Foreman
 looks for the files there. When it cannot reach that host, this part of the check does not run. Then, when no such file is named, the
 model of the Judge seat reads the title and the body, with a limit of 30 seconds. It answers whether the issue is about
 Conveyor itself (its engine, Foreman, hooks, Board or lane commands) or about the project's own code, pack or scripts.

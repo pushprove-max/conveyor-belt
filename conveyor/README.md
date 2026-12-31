@@ -3023,9 +3023,9 @@ cannot be written, the loop's log says so, and nothing is filed.
 
 The same rule holds for every issue that Conveyor files, in any project that is not the plugin's own repository: a
 review follow-up, a test issue, a self-heal or an issue filed from the Board. When the title or the body names a file
-of the plugin that the project's checkout does not have, such as `conveyor/lib/push.sh`, `hooks/hooks.json` or
-`shim.sh` (with or without `:<line>` after it), the issue is about Conveyor itself. A name with no `/` counts only when
-it has a dot, so a plain word such as LICENSE is not read as a file. Conveyor files nothing. The step that filed it fails
+of the plugin that the project's checkout does not have, such as `conveyor/lib/push.sh` or `hooks/hooks.json`
+(with or without `:<line>` after it), the issue is about Conveyor itself. A file name with no folder, such as
+`.gitignore` or `package.json`, does not count, because a new project can ask for such a file. Conveyor files nothing. The step that filed it fails
 as for any other refused write, and the loop's log names the path. A file of the plugin is a file that git tracks in
 the Conveyor version that the project runs. Files under `.conveyor/` (your pack) and files that your checkout has too
 are your own, and do not count. Such a problem goes to the plugin's repository, from the Plugin problems pane.

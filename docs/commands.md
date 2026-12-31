@@ -1986,8 +1986,8 @@ GitHub and releases:
   posts nothing ([Privacy](configuration.md#privacy)). It also refuses an `issue create` that `plugin-issue` refuses.
 - `plugin-issue <owner/name | ->` reads the text of an issue on its standard input, before Conveyor files it in
   `<owner/name>` (`-`: the repository of this project's checkout). In a project that is not the plugin's own
-  repository, it ends with exit 1 and prints the path when the text names a file of the plugin that the checkout does
-  not have. `plugin-issue --judge` asks the model of the Judge seat whether the issue on its standard input is about
+  repository, it ends with exit 1 and prints the path when the text names a file of the plugin, by a path with a
+  folder in it, that the checkout does not have. `plugin-issue --judge` asks the model of the Judge seat whether the issue on its standard input is about
   Conveyor itself, and prints its one-line answer ([Foreman](foreman.md)).
 - `release-prep <version> [--parallel | --serial]` prepares a release ([Releases](releases.md)). `--parallel` runs
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless

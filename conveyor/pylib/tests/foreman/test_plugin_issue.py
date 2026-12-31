@@ -110,11 +110,12 @@ class Paths(unittest.TestCase):
     def test_named_reads_only_whole_paths(self):
         # Bug caught: a path the check did not read as the plugin's (one with :<line>, or at a sentence's end) let an
         # issue about Conveyor through, and one it read in a URL, a ./ path or a variable's path refused a host's own.
-        # A file at the root (shim.sh) is read too; a plain word that is the name of one (LICENSE) is not a path.
+        # A name with no folder (shim.sh, LICENSE) is not read, alone or before a path that is.
         files = {"conveyor/lib/push.sh", "hooks/hooks.json", "shim.sh", "LICENSE"}
         with tempfile.TemporaryDirectory() as host:
             for text, want in (("", ""), ("no path here", ""), ("`conveyor/lib/push.sh:917`", "conveyor/lib/push.sh"),
-                               ("Fix `shim.sh:42`.", "shim.sh"), ("See the LICENSE.", ""), ("conveyor/shim.sh", ""),
+                               ("Fix `shim.sh:42`.", ""), ("See the LICENSE.", ""), ("conveyor/shim.sh", ""),
+                               ("shim.sh runs conveyor/lib/push.sh", "conveyor/lib/push.sh"),
                                ("See conveyor/lib/push.sh.", "conveyor/lib/push.sh"),
                                ("https://example.com/o/r/blob/main/conveyor/lib/push.sh", ""),
                                ("./conveyor/lib/push.sh and $CODE/lib/push.sh", ""), ("conveyor/lib/push.shx", ""),
@@ -172,6 +173,23 @@ class Hook(Base):
         self.assertIn("it names conveyor/lib/push.sh, a file of the plugin", why)
         self.assertIn("Plugin problem (for the conveyor-belt repo):", why)
         self.assertEqual(calls, [], "the record was marked, or the judge asked, for a filing the path check refused")
+
+    def test_files_a_new_projects_root_files(self):
+        # Bug caught: a new project's issue that asks for its first .gitignore and package.json was refused, as the
+        # plugin has files of those names at its root and the new checkout has none.
+        self.assertLessEqual({".gitignore", "package.json"}, plugin_issue.engine_files())
+        text = "Add `.gitignore` and `package.json`." + FORM
+        self.assertEqual(plugin_issue.path_check("", self.b, text), "")
+        out, calls = self.filing(text)
+        self.assertIsNone(out)
+        self.assertEqual(calls[:2], ["beta plugin-issue --judge", "beta control"])
+
+    def test_judge_decides_on_a_name_with_no_folder(self):
+        # Bug caught: a filing that names only shim.sh was refused by its name, and the judge never read its text.
+        os.environ["JUDGE"] = "conveyor: the shim is Conveyor's"
+        out, calls = self.filing("Fix `shim.sh`." + FORM)
+        self.assertIn("the Judge seat's model says so: the shim is Conveyor's", self.denied(out))
+        self.assertEqual(calls, ["beta plugin-issue --judge"], "the record was marked for a refused filing")
 
     def test_refuses_what_the_judge_says_is_conveyor(self):
         # Bug caught: an issue about Conveyor that names only the host's own script (the fast lane's) was filed there.
