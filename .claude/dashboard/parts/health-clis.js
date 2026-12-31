@@ -3,7 +3,9 @@
   'use strict';
   const rules = window.HEALTH_CLIS;
   let current, pendingCheck, checkedBadge;
-  const acctState = { inv: null, error: null, conflict: null, busyKey: null, loading: false, fetchedFor: null };
+  const acctState = { inv: null, error: null, conflict: null, busyKey: null, loading: false, fetchedFor: null, pendingHost: null };
+  // Same visibility predicate as parts/health-perf.js (shown).
+  const panelShown = (el) => Boolean(el && el.isConnected && !el.closest('[hidden], [data-collapsed="true"], [data-ct-off]'));
   function clearAcctCache() {
     acctState.fetchedFor = null;
     acctState.loading = false;
@@ -133,8 +135,11 @@
     const h = ctx.h;
     const isAdmin = opts.isAdmin === true;
     const hostKey = `${d?.host?.local ? 'local' : 'ssh'}:${d?.host?.name || ''}`;
-    if (isAdmin && acctState.fetchedFor !== hostKey && !acctState.loading && !opts.skipAutoFetch) {
-      loadAcctInventory(ctx, hostKey, false);
+    if (isAdmin && acctState.fetchedFor !== hostKey && !acctState.loading) {
+      if (opts.skipAutoFetch) acctState.pendingHost = hostKey;
+      else { acctState.pendingHost = null; loadAcctInventory(ctx, hostKey, false); }
+    } else if (!isAdmin || acctState.fetchedFor === hostKey) {
+      acctState.pendingHost = null;
     }
     const model = snap.cliAccountsView(d, window.DASH_APP.partData('machine')?.projects, isAdmin ? acctState.inv : null, { isAdmin });
     const sec = h('section', 'health-section cli-accts');
@@ -511,5 +516,13 @@
     window.clearTimeout(current?.timer);
     current = null;
   }
-  window.DASH_APP.part('health-clis', () => ({ view, count, leave, accountsSection, clearAcctCache, existingNames }));
+  function wakeAccts(el, ctx) {
+    if (!acctState.pendingHost) return;
+    if (!window.DASH_APP.update?.isAdmin?.()) { acctState.pendingHost = null; return; }
+    if (!panelShown(el) || !el.querySelector('.cli-accts')) return;
+    const hostKey = acctState.pendingHost;
+    acctState.pendingHost = null;
+    if (acctState.fetchedFor !== hostKey && !acctState.loading) loadAcctInventory(ctx, hostKey, false);
+  }
+  window.DASH_APP.part('health-clis', () => ({ view, count, leave, accountsSection, clearAcctCache, existingNames, panelShown, wakeAccts }));
 })();

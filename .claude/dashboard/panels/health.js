@@ -618,7 +618,10 @@ window.DASH_APP.panel({
       det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), ...fine.map(card));
       section.append(keyed(det, 'fine'));
     }
-    out.push(keyed(window.DASH_APP.use('health-clis', {}).accountsSection(ctx, d, snap, { isAdmin }), 'cli-accounts'));
+    // Defer /api/accounts/list while Health is detached or hidden (e.g. keepHealth() or setMe redraws on another tab);
+    // health-clis records the pending host and wake() loads it as soon as Health Status is shown.
+    const clis = window.DASH_APP.use('health-clis', {});
+    out.push(keyed(clis.accountsSection(ctx, d, snap, { isAdmin, skipAutoFetch: !clis.panelShown(el) }), 'cli-accounts'));
     if (pace.length) {
       const box = h('section', 'health-section'), title = h('h3', 'group-title', 'Accounts & API Billing Pace');
       title.append(h('span', 'detail', name));
@@ -642,8 +645,9 @@ window.DASH_APP.panel({
   },
   // Out of view (app-layout.js applyLayout): the Performance tab's read in flight is cancelled; tick reads again.
   away() { window.DASH_APP.use('health-tuning', {}).away(); },
+  wake(el, ctx) { window.DASH_APP.use('health-tuning', {}).wake(el, ctx); },
   tick(el, ctx) {
-    window.DASH_APP.use('health-tuning', {}).wake(el); // the Performance tab's live reads, back in view
+    window.DASH_APP.use('health-tuning', {}).wake(el, ctx); // Performance live reads and deferred CLI Accounts fetch, back in view
     // A Live not heard from in time turns into its age, with no new data to say so, as a row does when alive.js brings
     // another heard time; a row whose rank changes, in the fold or pinned out of it, moves: the panel is drawn again.
     let moved = false;

@@ -92,6 +92,7 @@
         if (!on.has(id)) return;
         const p = app.panels.get(id);
         if (p && p.dirty && !p.body.hidden) app.draw(p, app.last ? app.last.panels[app.partOf(id)] : p.later);
+        else if (p && !p.body.hidden && p.state === 'ready' && typeof p.mod.wake === 'function') p.mod.wake(p.body, p.ctx);
       });
     }
     app.arrangeSoon();

@@ -498,3 +498,43 @@ test('OpenCode mounts xterm with scrollback 0, linkHandler null, OSC52 swallowed
   assert.equal(disposed, true);
   assert.equal(wsClosed, true);
 });
+
+// Bug it catches (E1): deferring /api/accounts/list while Health is hidden under data-ct-off on Live Floor
+// left the CLI Accounts inventory unloaded when opening Telemetry -> Health Status via #nav-telemetry.
+test('Opening Telemetry -> Health Status from Live Floor loads deferred CLI account inventory', async () => {
+  const { w, calls } = bootAccounts({
+    role: 'admin',
+    route: '?tab=overview&view=active',
+    list: ['health', 'needs', 'belt'],
+    fetchHandler: (url) => (url === '/api/accounts/list'
+      ? jsonResp({ ok: true, accounts: { claude: [{ name: 'standby-acct', isDefault: false, configDir: '~/.claude-standby', hasCredentials: true, state: null }], codex: [], antigravity: [], opencode: [] } })
+      : jsonResp({ ok: false, error: 'host_error' }, 502)),
+  });
+  deliver(w, populatedData());
+  await settle(w);
+  assert.equal(calls.filter((c) => c.url === '/api/accounts/list').length, 0, 'no fetch while Health is hidden on Live Floor');
+  w.document.querySelector('#nav-telemetry').click();
+  await settle(w);
+  assert.equal(calls.filter((c) => c.url === '/api/accounts/list').length, 1, 'inventory loads immediately on opening Health Status');
+  assert.match(panel(w, 'health').textContent, /standby-acct/, 'standby account from /api/accounts/list renders');
+});
+
+// Bug it catches (E1): deferring /api/accounts/list while Health is detached on Tests
+// left the CLI Accounts inventory unloaded when opening Telemetry -> Health Status via #nav-telemetry.
+test('Opening Telemetry -> Health Status from Tests loads deferred CLI account inventory', async () => {
+  const { w, calls } = bootAccounts({
+    role: 'admin',
+    route: '?tab=tests&view=explorer',
+    list: ['health', 'tests'],
+    fetchHandler: (url) => (url === '/api/accounts/list'
+      ? jsonResp({ ok: true, accounts: { claude: [{ name: 'standby-tests', isDefault: false, configDir: '~/.claude-standby', hasCredentials: true, state: null }], codex: [], antigravity: [], opencode: [] } })
+      : jsonResp({ ok: false, error: 'host_error' }, 502)),
+  });
+  deliver(w, populatedData());
+  await settle(w);
+  assert.equal(calls.filter((c) => c.url === '/api/accounts/list').length, 0, 'no fetch while Health is detached on Tests');
+  w.document.querySelector('#nav-telemetry').click();
+  await settle(w);
+  assert.equal(calls.filter((c) => c.url === '/api/accounts/list').length, 1, 'inventory loads immediately on opening Health Status');
+  assert.match(panel(w, 'health').textContent, /standby-tests/, 'standby account from /api/accounts/list renders');
+});
