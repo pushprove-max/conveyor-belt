@@ -807,7 +807,7 @@ Tests:
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
-  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit` or `security-audit` before `stop`.
+  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit`, `security-audit` or `leak-audit` before `stop`.
 - `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
@@ -866,6 +866,15 @@ Tests:
 - `security-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and the current head.
   A deleted, moved or unreadable file gives `Could not verify`. An unresolved match gives `Still present`.
   A removed hardcoded secret gives `Verified` with a credential-rotation note.
+- `testaction leak-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Resource Leaks** at a pinned commit.
+  It scans Python, JS/TS, Shell, Go and Rust across the full repository so cross-file eviction and residency stay visible, and uses `--area` to filter reported candidates only.
+  It checks listeners, timers, observers, handles, locks, subprocesses and unbounded collections in long-lived code, and checks orphaned temp files (`mktemp`, `mkstemp`, `delete=False`) in one-shot CLIs too.
+  Use `testaction leak-audit stop <id>` to stop the audit.
+- `leak-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Never released** (P1) before **Error path leaks** (P2) and **Grows forever** (P2).
+- `leak-audit dismiss <pair id> --why <reason>` dismisses a finding. `leak-audit restore <pair id>` opens it again.
+- `leak-audit verify [<pair id>]` checks landed fixes on the default branch by replaying the stored witness without quotas or residency cutoffs.
+  A missing file or syntax error gives `Could not verify`. A matching leak gives `Still present`. When the leak is gone, it gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read
