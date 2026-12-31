@@ -76,6 +76,27 @@ test('autopilotOf selects per-repo data and never leaks steered autopilot when b
   assert.deepEqual(plain(CT.autopilotOf({ autopilot: alpha }, 'sample')), alpha);
   assert.equal(CT.autopilotOf(null, 'sample'), null);
 });
+// Bug it catches (#4653): missing or blank connector provenance would render an empty provider badge,
+// or drop the answering user when `via` is present.
+test('rulingProvenance formats connector user and provider badge and omits empty or missing via', () => {
+  for (const via of ['Telegram', 'Slack', 'Discord', 'iMessage']) {
+    assert.deepEqual(plain(CT.rulingProvenance({ user: 'owner', via })), {
+      user: 'owner', via, label: 'Answered by owner', badge: `via ${via}`,
+    });
+  }
+  assert.deepEqual(plain(CT.rulingProvenance({ user: '  @dev_owner  ', via: '  Telegram  ' })), {
+    user: '@dev_owner', via: 'Telegram', label: 'Answered by @dev_owner', badge: 'via Telegram',
+  });
+  assert.deepEqual(plain(CT.rulingProvenance({ via: 'Slack' })), {
+    user: '', via: 'Slack', label: '', badge: 'via Slack',
+  });
+  assert.deepEqual(plain(CT.rulingProvenance({ user: 42, via: 'iMessage' })), {
+    user: '', via: 'iMessage', label: '', badge: 'via iMessage',
+  });
+  for (const bad of [null, undefined, {}, { user: 'owner' }, { user: 'owner', via: '' }, { user: 'owner', via: '   ' }, { user: 'owner', via: 123 }]) {
+    assert.equal(CT.rulingProvenance(bad), null);
+  }
+});
 const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
 
 // Bug it catches: DESTS out of the owner's order moves a shortcut (4 not Plan, 9 not Benchmarks), or 0 and other keys
