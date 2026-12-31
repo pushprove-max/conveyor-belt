@@ -222,7 +222,10 @@ test('Empty Trash hides when empty, disables read-only, confirms count, purges s
 
   // Confirm purges all trashed plans sequentially and hides Empty Trash afterward.
   $(w, '#plan-empty-trash').click();
+  assert.equal($(w, '.plan-trash-progress'), null, 'superseded .plan-trash-progress line removed');
   $(w, '#plan-confirm-empty-trash').click();
+  assert.ok($(w, '#plan-confirm-empty-trash').classList.contains('is-run'), 'Empty Trash shows shared running feedback');
+  assert.equal($(w, '#plan-confirm-empty-trash').textContent, 'Deleting 1 of 2');
   await settle(); await settle(); await settle();
   assert.deepEqual(posts.splice(0), [
     [`api/plans/${t1.id}/purge`, { repo: 'sample', rev: 3 }],
@@ -231,6 +234,7 @@ test('Empty Trash hides when empty, disables read-only, confirms count, purges s
   assert.equal($(w, '#plan-empty-trash-dialog'), null, 'dialog closes on full success');
   assert.equal($(w, '#plan-empty-trash'), null, 'Empty Trash hides once Trash is empty');
   assert.match($(w, '.plan-trash-status').textContent, /Emptied Trash\. Permanently deleted 2 plans/);
+  assert.match($(w, '#toast-stack .toast.ok').textContent, /Deleted 2 plans.*Emptied Trash/s);
 
   // Partial failure: continues purging remaining plans, rereads list, and surfaces failure in the dialog.
   list = [t1, t2, t3];
@@ -252,6 +256,41 @@ test('Empty Trash hides when empty, disables read-only, confirms count, purges s
   $(w, '#plan-cancel').click();
   assert.equal($(w, '#plan-empty-trash-dialog'), null);
   assert.equal(w.document.querySelectorAll('.plan-resume-row').length, 1, 'only the failed plan remains in Trash');
+  assert.equal(w.ACT_FEEDBACK.stateOf('plan:sample:empty-trash'), null, 'closing failed Empty Trash clears ACT_FEEDBACK state');
+
+  // Bug it catches (E1, E3): confirmPurge closed #plan-purge-dialog before the purge request ran, dropping progress
+  // and keeping no dialog open on refusal; dismissing a failed purge dialog must also clear its ACT_FEEDBACK state.
+  let releasePurge;
+  w.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && /^api\/plans\/[^/]+\/purge$/.test(url)) {
+      return new Promise((res) => { releasePurge = res; });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => list });
+  };
+  $(w, `#plan-purge-${t2.id}`).click();
+  const purgeDlg = $(w, '#plan-purge-dialog');
+  assert.ok(purgeDlg?.open, 'purge dialog opens');
+  const confirmPurgeBtn = $(w, '#plan-confirm-purge');
+  confirmPurgeBtn.click();
+  assert.ok($(w, '#plan-purge-dialog')?.open, 'purge dialog stays open while request runs');
+  assert.ok(confirmPurgeBtn.classList.contains('is-run'), 'Delete forever shows shared running state');
+  releasePurge({ ok: false, status: 409, text: async () => 'Revision conflict' });
+  await settle();
+  assert.ok($(w, '#plan-purge-dialog')?.open, 'purge dialog stays open on refusal');
+  assert.equal($(w, '#plan-confirm-purge').textContent, 'Try again');
+  assert.match($(w, '#plan-purge-dialog [role="alert"]').textContent, /Revision conflict/);
+  $(w, '#plan-cancel').click();
+  assert.equal($(w, '#plan-purge-dialog'), null);
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${t2.id}:purge:dlg`), null, 'canceling failed purge dialog clears ACT_FEEDBACK state');
+
+  // Retry succeeds and closes dialog with shared completion toast.
+  $(w, `#plan-purge-${t2.id}`).click();
+  $(w, '#plan-confirm-purge').click();
+  list = [];
+  releasePurge({ ok: true, status: 200, text: async () => 'deleted' });
+  await settle(); await settle();
+  assert.equal($(w, '#plan-purge-dialog'), null, 'purge dialog closes on success');
+  assert.match(Array.from(w.document.querySelectorAll('#toast-stack .toast.ok')).at(-1).textContent, /Deleted.*Trash two/s);
 });
 
 // Missing redraws left File disabled after approval, kept the mockup loading or prevented the review drawer reopening.

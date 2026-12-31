@@ -392,8 +392,6 @@ button, input { font: inherit; color: inherit; }
 .saved-card .btn-xs:not(.btn-primary) { background: var(--surface); border-color: var(--border); }
 .saved-card-open { flex: none; white-space: nowrap; margin-left: auto; }
 .plan-trash-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; margin: 0 0 var(--sp-3); padding: 9px var(--sp-3); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); }
-.plan-trash-progress { font-size: var(--fs-sm); color: var(--muted); }
-.plan-trash-progress:empty { display: none; }
 .edit-form { display: flex; flex-direction: column; gap: var(--sp-2); }
 .edit-form strong { font-size: var(--fs-xs); color: var(--accent); text-transform: uppercase; }
 .edit-form .field { width: 100%; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--bg); font-size: var(--fs-sm); }

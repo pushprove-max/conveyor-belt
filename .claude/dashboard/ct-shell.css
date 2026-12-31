@@ -512,7 +512,8 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
   .toast-stack { left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); width: auto; max-width: none; bottom: calc(12px + env(safe-area-inset-bottom)); }
   .af-foot { flex-direction: column; align-items: stretch; }
   .btn.af-go { width: 100%; min-width: 0; }
-  .rules-ctl .af-why, .rules-ctl .af-sum { flex-basis: 100%; }
+  .upd-modal .ct-row, .pulse-update .ct-row { flex-wrap: wrap; }
+  .rules-ctl .af-why, .rules-ctl .af-sum, .plan-name-actions .af-why, .plan-name-actions .af-sum, .sheet-foot .af-why, .sheet-foot .af-sum, .upd-modal .af-why, .upd-modal .af-sum, .pulse-update .af-why, .pulse-update .af-sum { flex-basis: 100%; }
 }
 .bench-runs tr.is-bad td { background: var(--bad-bg); }
 .bench-runs tr.is-done td { color: var(--muted); }

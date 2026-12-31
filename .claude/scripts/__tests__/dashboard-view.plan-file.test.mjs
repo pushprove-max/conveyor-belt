@@ -965,7 +965,7 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   bodyTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
   assert.equal(w.planPosts.length, 2);
   assert.equal($(w, '#plan-save-draft').disabled, true);
-  assert.equal($(w, '#plan-save-draft').textContent, 'Saving…');
+  assert.equal($(w, '#plan-save-draft').textContent, 'Saving');
   assert.equal($(w, '#plan-save-draft').getAttribute('aria-busy'), 'true');
   releaseSave({ ok: true, status: 200, text: async () => 'Draft saved · rev 4' });
   await settle(); await settle();

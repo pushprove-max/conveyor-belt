@@ -121,7 +121,7 @@
     if (!btn) return;
     if (typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function') {
       st.obsEl = btn;
-      st.inView = isShown(btn) && onSameView(st);
+      st.inView = isShown(btn) && !btn.closest?.('[hidden]') && onSameView(st);
       return;
     }
     if (st.obsEl === btn) return;
@@ -326,7 +326,8 @@
     const same = onSameView(st);
     const btn = same ? findByFocus(st.focus) : null;
     const isHidden = Boolean(btn && (btn.hidden || btn.closest?.('[hidden], [data-ct-off], [data-dock-off], .is-pending')));
-    const visible = Boolean(same && isShown(btn) && !isHidden && st.inView !== false);
+    const shown = isShown(btn) && !isHidden;
+    const visible = Boolean(same && shown && st.inView !== false);
     if (st.phase === 'run') {
       if (visible) {
         if (st.toastEl && st.toastEl.isConnected) st.toastEl.remove();
@@ -367,7 +368,7 @@
         detail: st.doneDetail || st.okMsg || metaDetail(st, c),
         action,
         closeable: Boolean(st.doneAction),
-        duration,
+        duration: st.doneDuration || duration,
       });
       return;
     }
@@ -538,7 +539,7 @@
         if (b) paintButton(b, st);
         updateToast(st);
       },
-      ok({ count, refs, doneText, note, detail, action, doneAction, duration, toastDuration, forceToast, showToast, keepDisabled } = {}) {
+      ok({ count, refs, doneText, note, detail, action, doneAction, duration, doneDuration, toastDuration, forceToast, showToast, keepDisabled } = {}) {
         if (states.get(st.key) !== st) return;
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
         for (const k of st.items) {
@@ -550,10 +551,11 @@
         }
         if (doneText) st.done = doneText;
         st.okMsg = note ? String(note) : '';
-        if (detail !== undefined) st.doneDetail = String(detail || '');
+        if (detail !== undefined) st.doneDetail = detail ? String(detail) : '';
         if (action !== undefined) st.doneAction = action || null;
         if (doneAction !== undefined) st.doneAction = doneAction || null;
         if (duration !== undefined) st.doneDuration = duration;
+        if (typeof doneDuration === 'number' && doneDuration > 0) st.doneDuration = doneDuration;
         if (typeof toastDuration === 'number') st.toastDuration = toastDuration;
         if (forceToast !== undefined) st.forceToast = Boolean(forceToast);
         if (showToast !== undefined) st.showToast = Boolean(showToast);
@@ -586,6 +588,8 @@
           st.itemStates = res.itemStates;
           st.retryKeys = res.retryKeys;
           st.summary = res.summary;
+        } else {
+          st.summary = summary ? String(summary) : '';
         }
         st.toastDismissed = false;
         const b = findByFocus(st.focus);
@@ -799,6 +803,9 @@
         if (st.hasRows && c.total > 0) {
           clearSibling(btn, 'af-why');
           putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
+        } else if (st.summary) {
+          putSibling(btn, 'af-sum', st.summary, 'status');
+          putSibling(btn, 'af-why', st.reason, 'alert');
         } else {
           clearSibling(btn, 'af-sum');
           putSibling(btn, 'af-why', st.reason, 'alert');

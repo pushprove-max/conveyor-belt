@@ -112,6 +112,43 @@
       api.archive(p), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
     if (api.inFlight(p)) lockRun(more);
   }
+  const OPPOSITE_ACT = { archive: 'unarchive', unarchive: 'archive', delete: 'restore', restore: 'delete' };
+  const PLAN_VERBS = {
+    rename: ['Saving', 'Saved'],
+    copy: ['Duplicating', 'Duplicated'],
+    move: ['Moving', 'Moved'],
+    delete: ['Moving to Trash', 'Moved to Trash'],
+    restore: ['Restoring', 'Restored'],
+    archive: ['Archiving', 'Archived'],
+    unarchive: ['Unarchiving', 'Unarchived'],
+    purge: ['Deleting', 'Deleted'],
+    'empty-trash': ['Deleting', 'Deleted'],
+  };
+  function startPlanFb(repo, planId, act, btn, opts = {}) {
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    if (!af) return null;
+    const key = opts.key || `plan:${repo}:${planId}:${act}`;
+    const [defRun, defDone] = PLAN_VERBS[act] || ['Saving', 'Saved'];
+    const el = btn && btn.isConnected ? btn : null;
+    if (el) el.dataset.focus = key;
+    if (!el && !opts.allowNoBtn) return null;
+    return af.start({
+      key,
+      focus: key,
+      btn: el,
+      inline: false,
+      repo,
+      page: 'Plan',
+      dest: (typeof document !== 'undefined' && document.documentElement?.dataset?.ctDest) || 'plan',
+      sub: '',
+      running: opts.running || defRun,
+      done: opts.done || defDone,
+      items: opts.items || [],
+      hasRows: Boolean(opts.hasRows),
+      onRetry: null,
+      onDraw: opts.onDraw || null,
+    });
+  }
   function editForm(h, api, p, edit, off, cancel, save) {
     const form = h('div', 'edit-form'), buttons = h('div', 'plan-name-actions');
     const heading = h('strong', null, 'Edit plan');
@@ -127,8 +164,9 @@
       field.addEventListener('input', () => { edit[key] = field.value; });
       form.append(field);
     }
-    buttons.append(api.button(h, 'Cancel', 'btn btn-xs', `plan-cancel-${p.id}`, edit.saving, cancel),
-      api.button(h, 'Save changes', 'btn btn-xs btn-primary', `plan-save-${p.id}`, off, save));
+    const saveBtn = api.button(h, 'Save changes', 'btn btn-xs btn-primary', `plan-save-${p.id}`, off, save);
+    saveBtn.dataset.focus = `plan:${api.repo}:${p.id}:rename`;
+    buttons.append(api.button(h, 'Cancel', 'btn btn-xs', `plan-cancel-${p.id}`, edit.saving, cancel), saveBtn);
     form.append(buttons);
     if (edit.rev !== p.planRev) form.append(h('p', 'board-danger', 'This plan changed. Cancel and edit the latest version.'));
     return form;
@@ -142,7 +180,7 @@
     head.append(info, ctx.chip(repo, 'quiet'));
     return head;
   }
-  function planRow(h, ctx, api, item, state, change, blocked) {
+  function planRow(h, ctx, api, item, state, change, openPurge, blocked) {
     const { p, title, spend, seat, shots, label, when, locked } = item;
     const row = h('article', 'plan-resume-row saved-card' + (p.archivedAt && !p.deletedAt ? ' archived' : ''));
     row.setAttribute('aria-labelledby', `plan-title-${p.id}`);
@@ -151,10 +189,11 @@
     const edit = state.edits.get(p.id);
     if (edit && !p.deletedAt) {
       row.append(editForm(h, api, p, edit, off || edit.rev !== p.planRev, () => {
+        window.ACT_FEEDBACK?.clear?.(`plan:${api.repo}:${p.id}:rename`);
         state.edits.delete(p.id);
         api.refresh();
         ctx.focusQuiet(document.getElementById(`plan-edit-${p.id}`));
-      }, () => change(p, 'rename', { name: edit.name, description: edit.description })));
+      }, (event) => change(p, 'rename', { name: edit.name, description: edit.description }, event?.currentTarget)));
       return row;
     }
     row.append(planHead(h, ctx, item, api.repo));
@@ -171,21 +210,23 @@
     if (shots) meta.append(ctx.chip(`🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`, 'quiet'));
     meta.append(label, ctx.since(when, ' ago'));
     foot.append(acts);
-    const action = (act, label, fn = () => change(p, act)) => {
+    const action = (act, label, fn = (event) => change(p, act, undefined, event?.currentTarget)) => {
       const danger = act === 'delete' || act === 'purge';
-      acts.append(api.button(h, label, 'btn btn-xs' + (danger ? ' board-danger' : ''), `plan-${act}-${p.id}`,
-        off || (act === 'copy' && !window.CT_SHELL.planCopyReady(p)), fn));
+      const btn = api.button(h, label, 'btn btn-xs' + (danger ? ' board-danger' : ''), `plan-${act}-${p.id}`,
+        off || (act === 'copy' && !window.CT_SHELL.planCopyReady(p)), fn);
+      if (PLAN_VERBS[act]) btn.dataset.focus = `plan:${api.repo}:${p.id}:${act}`;
+      acts.append(btn);
     };
     if (p.deletedAt) {
       action('restore', 'Restore');
-      action('purge', 'Delete forever', (event) => confirmPurge(h, ctx, api, event.currentTarget, title, () => change(p, 'purge')));
+      action('purge', 'Delete forever', (event) => openPurge(p, event?.currentTarget, title));
     } else {
       action('edit', 'Rename', () => {
         state.edits.set(p.id, { rev: p.planRev, name: title, description: p.description || '' });
         api.refresh();
         ctx.focusQuiet(document.getElementById(`plan-name-${p.id}`));
       });
-      action('copy', 'Duplicate', () => change(p, 'copy', { name: window.CT_SHELL.planCopyName(title) }));
+      action('copy', 'Duplicate', (event) => change(p, 'copy', { name: window.CT_SHELL.planCopyName(title) }, event?.currentTarget));
       if (p.archivedAt) action('unarchive', 'Unarchive');
       else action('archive', 'Archive');
       action('delete', 'Delete');
@@ -262,7 +303,8 @@
     const initial = compute();
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
     let trashBar = null, emptyEl = null;
-    const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
+    const change = (p, act, fields, btn) => changePlan(h, ctx, api, r, draft, p, act, fields, btn);
+    const openPurge = (p, from, title) => confirmPurge(h, ctx, api, r, draft, p, from, title);
     const grid = h('div', 'plans-grid');
     const { controls, search, sync } = filters(h, api, state, initial.counts, Boolean(r.list), () => patch());
     box.prepend(controls);
@@ -272,7 +314,8 @@
       sync(counts);
       trashBar = syncTrashBar(h, ctx, api, r, draft, nowBlocked, search, trashBar, state.filter === 'Trash' && counts.Trash > 0);
       emptyEl = syncEmpty(h, ctx, api, state, counts, grid, emptyEl, Boolean(!r.failed && r.list && !rows.length), patch);
-      grid.replaceChildren(...rows.map((row) => planRow(h, ctx, api, row, state, change, draft.busy || nowBlocked)));
+      grid.replaceChildren(...rows.map((row) => planRow(h, ctx, api, row, state, change, openPurge, draft.busy || nowBlocked)));
+      if (box.isConnected) window.ACT_FEEDBACK?.sync?.(box);
     };
     function patch() {
       apply();
@@ -311,21 +354,36 @@
     }
     return blank;
   }
-  function undoToast(h, ctx, api, r, draft, p, act) {
-    if (act !== 'archive' && act !== 'delete') return;
+  function undoInfo(h, ctx, api, r, draft, p, act) {
+    if (act !== 'archive' && act !== 'delete') return null;
     // Only undo this write. A later read can already hold someone else's change.
     const changed = r.list.find((x) => x.id === p.id && x.planRev === p.planRev + 1);
-    if (r.failed || !changed) return;
+    if (r.failed || !changed) return null;
     const archive = act === 'archive', title = window.PLAN_ACTIONS.titleOf(p);
-    const message = archive ? `Archived "${title}"` : `Moved "${title}" to Trash`;
-    window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), message, '', new Set(), 'title'), 'ok', () => {
-      changePlan(h, ctx, api, r, draft, changed, archive ? 'unarchive' : 'restore');
-    }, 5000);
+    return {
+      detail: archive ? `Archived "${title}"` : `Moved "${title}" to Trash`,
+      doneAction: {
+        label: 'Undo',
+        run: () => {
+          window.ACT_FEEDBACK?.clear?.(`plan:${api.repo}:${p.id}:${act}`);
+          changePlan(h, ctx, api, r, draft, changed, archive ? 'unarchive' : 'restore');
+        },
+      },
+    };
   }
-  async function changePlan(h, ctx, api, r, draft, p, act, fields) {
+  function undoToast(h, ctx, api, r, draft, p, act) {
+    const info = undoInfo(h, ctx, api, r, draft, p, act);
+    if (!info) return;
+    window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), info.detail, '', new Set(), 'title'), 'ok', info.doneAction.run, 5000);
+  }
+  async function changePlan(h, ctx, api, r, draft, p, act, fields, btn) {
     const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
+    const trig = btn || document.getElementById(act === 'rename' ? `plan-save-${p.id}` : `plan-${act}-${p.id}`);
+    const fb = startPlanFb(api.repo, p.id, act, trig, { allowNoBtn: true, onDraw: () => api.refresh() });
     if (draft.busy || r.failed || r.readOnly) {
-      window.CT_OVERLAYS.toast('Cannot change this plan now. Check the plan list.', 'bad');
+      const msg = 'Cannot change this plan now. Check the plan list.';
+      if (fb) fb.fail({ reason: msg });
+      else window.CT_OVERLAYS.toast(msg, 'bad');
       return;
     }
     const edit = state.edits.get(p.id);
@@ -334,20 +392,39 @@
     api.refresh();
     try {
       await saveChange(ctx, api.repo, draft, p, act, fields);
+      if (OPPOSITE_ACT[act]) window.ACT_FEEDBACK?.clear?.(`plan:${api.repo}:${p.id}:${OPPOSITE_ACT[act]}`);
       draft.listNotice = null;
       state.edits.delete(p.id);
       if (act === 'copy') Object.assign(state, { filter: 'Active', q: '' });
       if (draft.screen !== 'work' && draft.last === p.id && (act === 'archive' || act === 'delete' || act === 'purge')) draft.last = null;
       await api.reread(api.repo);
-      undoToast(h, ctx, api, r, draft, p, act);
+      draft.busy = false;
+      if (edit) edit.saving = false;
+      api.refresh();
+      const undo = undoInfo(h, ctx, api, r, draft, p, act);
+      const title = window.PLAN_ACTIONS.titleOf(p);
+      if (fb) {
+        fb.ok({
+          doneText: PLAN_VERBS[act]?.[1] || 'Saved',
+          detail: undo ? undo.detail : (act === 'restore' ? `Restored "${title}"` : act === 'unarchive' ? `Unarchived "${title}"` : act === 'copy' ? `Duplicated "${title}"` : act === 'purge' ? `Deleted "${title}"` : `Updated "${title}"`),
+          doneAction: undo ? undo.doneAction : null,
+          doneDuration: undo ? 5000 : 0,
+        });
+      } else {
+        undoToast(h, ctx, api, r, draft, p, act);
+      }
     } catch (err) {
       const lost = isLostReply(err);
       if (lost) await api.reread(api.repo);
       const msg = copyFailMsg(err, lost, act === 'copy' ? 'duplicating' : '');
-      window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), msg, '', new Set(), 'reason'), 'bad');
-    } finally {
       draft.busy = false;
       if (edit) edit.saving = false;
+      if (fb) {
+        if (lost) fb.lost({ msg });
+        else fb.fail({ reason: msg });
+      } else {
+        window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), msg, '', new Set(), 'reason'), 'bad');
+      }
       api.refresh();
     }
   }
@@ -368,20 +445,34 @@
   }
   async function submitConfirm({ ctx, repo, dr, p, act, named, reread, openPlan, close, save, cancel, dismiss, field, error }) {
     const copy = act === 'copy', remove = act === 'delete';
-    save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
+    const fb = startPlanFb(repo, p.id, act, save, { key: `plan:${repo}:${p.id}:${act}:dlg` });
+    cancel.disabled = dismiss.disabled = field.disabled = true;
+    if (!fb) save.disabled = true;
     try {
       const id = await saveChange(ctx, repo, dr, p, act, named ? { name: field.value } : undefined);
-      if (remove) Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: 'Moved to Trash. Use Trash to restore this plan.' });
+      const detail = remove
+        ? 'Moved to Trash. Use Trash to restore this plan.'
+        : copy ? `Duplicated "${window.PLAN_ACTIONS.titleOf(p)}".`
+          : `Renamed to "${field.value.trim()}".`;
+      if (remove) Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: detail });
       await reread(repo);
-      close();
+      close(true);
+      fb?.ok({ doneText: PLAN_VERBS[act]?.[1] || 'Saved', detail });
       if (copy) openPlan(id);
     } catch (e) {
       const lost = isLostReply(e);
       if (lost) await reread(repo);
+      const msg = copyFailMsg(e, lost, copy ? 'duplicating' : '');
       error.replaceChildren();
-      ctx.text.fill(error, copyFailMsg(e, lost, copy ? 'duplicating' : ''), '', new Set(), 'reason');
+      if (fb) {
+        if (lost) fb.lost({ msg });
+        else fb.fail({ reason: msg });
+      } else {
+        ctx.text.fill(error, msg, '', new Set(), 'reason');
+      }
       cancel.disabled = dismiss.disabled = false;
-      if (!copy || !lost) save.disabled = field.disabled = false;
+      if (copy && lost) save.disabled = field.disabled = true;
+      else { save.disabled = false; field.disabled = false; }
       ctx.focusQuiet(named && !field.disabled ? field : cancel);
     }
   }
@@ -395,12 +486,13 @@
     error.setAttribute('role', 'alert');
     field.value = copy ? window.CT_SHELL.planCopyName(window.PLAN_ACTIONS.titleOf(p)) : window.PLAN_ACTIONS.nameOf(p) || p.id;
     label.append(field);
-    function close() {
+    function close(saved = false) {
+      if (saved !== true) window.ACT_FEEDBACK?.clear?.(`plan:${repo}:${p.id}:${act}:dlg`);
       dialog.remove();
       ctx.focusQuiet(document.getElementById('plan-header-more') || document.getElementById('plan-query'));
     }
-    const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
-    const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
+    const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, () => close(false));
+    const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, () => close(false));
     const save = button(h, copy ? 'Duplicate' : named ? 'Save name' : 'Move to Trash',
       remove ? 'btn btn-final' : 'btn btn-primary', named ? 'plan-save-name' : 'plan-confirm-trash', false,
       () => submitConfirm({ ctx, repo, dr, p, act, named, reread, openPlan, close, save, cancel, dismiss, field, error }));
@@ -422,13 +514,22 @@
     else dialog.open = true;
     ctx.focusQuiet(named ? field : cancel);
   }
-  async function runEmptyTrash({ h, ctx, api, r, draft, trashed, close, purgeBtn, cancel, dismiss, progress, error }) {
+  async function runEmptyTrash({ ctx, api, r, draft, trashed, close, purgeBtn, cancel, dismiss, error }) {
     if (draft.busy || r.failed || r.readOnly) {
       error.replaceChildren();
       ctx.text.fill(error, 'Cannot empty Trash now. Check the plan list.', '', new Set(), 'reason');
       return;
     }
-    purgeBtn.disabled = cancel.disabled = dismiss.disabled = true;
+    const fbKey = `plan:${api.repo}:empty-trash`;
+    const fb = startPlanFb(api.repo, 'trash', 'empty-trash', purgeBtn, {
+      key: fbKey,
+      items: trashed.map((p) => p.id),
+      hasRows: false,
+      running: 'Deleting',
+      done: 'Deleted',
+    });
+    if (!fb) purgeBtn.disabled = true;
+    cancel.disabled = dismiss.disabled = true;
     draft.busy = true;
     api.refresh();
     let deleted = 0;
@@ -436,10 +537,11 @@
     try {
       for (let i = 0; i < trashed.length; i++) {
         const p = trashed[i];
-        progress.textContent = `Deleting ${i + 1} of ${trashed.length}…`;
+        fb?.progress({ completed: i, currentKey: p.id });
         try {
           await saveChange(ctx, api.repo, draft, p, 'purge');
           deleted += 1;
+          fb?.progress({ completed: deleted });
           if (draft.screen !== 'work' && draft.last === p.id) draft.last = null;
         } catch (err) {
           const msg = err && err.message ? err.message : 'The Board lost the reply.';
@@ -448,13 +550,20 @@
       }
       await api.reread(api.repo);
       if (!failures.length) {
-        draft.listNotice = `Emptied Trash. Permanently deleted ${deleted} ${deleted === 1 ? 'plan' : 'plans'}.`;
-        return close();
+        const detail = `Emptied Trash. Permanently deleted ${deleted} ${deleted === 1 ? 'plan' : 'plans'}.`;
+        draft.listNotice = detail;
+        close(true);
+        fb?.ok({ doneText: `Deleted ${deleted} ${deleted === 1 ? 'plan' : 'plans'}`, detail });
+        return;
       }
-      progress.textContent = `Deleted ${deleted} of ${trashed.length}. ${failures.length} failed.`;
+      const summary = `Deleted ${deleted} of ${trashed.length}. ${failures.length} failed.`;
+      const reason = failures.map((f) => `${f.title}: ${f.msg}`).join('; ');
       error.replaceChildren();
-      for (const f of failures) {
-        error.append(ctx.text.fill(h('p', null), `${f.title}: ${f.msg}`, '', new Set(), 'reason'));
+      if (fb) {
+        fb.fail({ summary, reason });
+        purgeBtn.disabled = true;
+      } else {
+        ctx.text.fill(error, `${summary} ${reason}`, '', new Set(), 'reason');
       }
       cancel.textContent = 'Close';
       cancel.disabled = dismiss.disabled = false;
@@ -464,14 +573,55 @@
       api.refresh();
     }
   }
-  function confirmPurge(h, ctx, api, from, title, purge) {
+  async function runPurge({ ctx, api, r, draft, p, title, close, purgeBtn, cancel, dismiss, error }) {
+    if (draft.busy || r.failed || r.readOnly) {
+      error.replaceChildren();
+      ctx.text.fill(error, 'Cannot delete this plan now. Check the plan list.', '', new Set(), 'reason');
+      return;
+    }
+    const fbKey = `plan:${api.repo}:${p.id}:purge:dlg`;
+    const fb = startPlanFb(api.repo, p.id, 'purge', purgeBtn, { key: fbKey });
+    if (!fb) purgeBtn.disabled = true;
+    cancel.disabled = dismiss.disabled = true;
+    draft.busy = true;
+    api.refresh();
+    let closed = false;
+    try {
+      await saveChange(ctx, api.repo, draft, p, 'purge');
+      if (draft.screen !== 'work' && draft.last === p.id) draft.last = null;
+      await api.reread(api.repo);
+      draft.busy = false;
+      api.refresh();
+      closed = true;
+      close(true);
+      fb?.ok({ doneText: 'Deleted', detail: `Deleted "${title}"` });
+    } catch (err) {
+      const lost = isLostReply(err);
+      if (lost) await api.reread(api.repo);
+      const msg = copyFailMsg(err, lost, 'deleting');
+      error.replaceChildren();
+      if (fb) {
+        if (lost) fb.lost({ msg });
+        else fb.fail({ reason: msg });
+      } else {
+        ctx.text.fill(error, msg, '', new Set(), 'reason');
+      }
+      cancel.disabled = dismiss.disabled = false;
+      purgeBtn.disabled = lost;
+      ctx.focusQuiet(purgeBtn.disabled ? cancel : purgeBtn);
+    } finally {
+      if (!closed) {
+        draft.busy = false;
+        api.refresh();
+      }
+    }
+  }
+  function confirmPurge(h, ctx, api, r, draft, p, from, title) {
     const info = h('div', 'plan-bar plan-delete-info');
     info.append(ctx.text.fill(h('strong'), title, '', new Set(), 'title'),
       h('p', null, 'This plan, its saved drafts and its screenshots will be permanently deleted. You cannot undo this.'));
-    trashDialog(h, ctx, api, from, 'purge', 'Delete forever', info, ({ close }) => {
-      close();
-      purge();
-    });
+    trashDialog(h, ctx, api, from, 'purge', 'Delete forever', info,
+      (controls) => runPurge({ ctx, api, r, draft, p, title, ...controls }), `plan:${api.repo}:${p.id}:purge:dlg`);
   }
   function emptyTrash(h, ctx, api, r, draft, from) {
     const trashed = (Array.isArray(r.list) ? r.list : []).filter((p) => p && p.deletedAt);
@@ -480,26 +630,28 @@
     const info = h('div', 'plan-bar plan-delete-info',
       `Permanently delete ${countText} in Trash and their screenshots. This cannot be undone. Plans in Trash do not auto-expire.`);
     trashDialog(h, ctx, api, from, 'empty-trash', 'Empty Trash', info,
-      (controls) => runEmptyTrash({ h, ctx, api, r, draft, trashed, ...controls }));
+      (controls) => runEmptyTrash({ ctx, api, r, draft, trashed, ...controls }), `plan:${api.repo}:empty-trash`);
   }
-  function trashDialog(h, ctx, api, from, act, label, info, submit) {
+  function trashDialog(h, ctx, api, from, act, label, info, submit, fbKey) {
     if (document.getElementById(`plan-${act}-dialog`)) return;
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     const heading = h('h2', null, label);
-    const progress = h('div', 'plan-trash-progress'), error = h('div'), acts = h('div', 'plan-name-actions');
+    const error = h('div'), acts = h('div', 'plan-name-actions');
     dialog.id = `plan-${act}-dialog`;
     heading.id = `plan-${act}-heading`;
     dialog.setAttribute('aria-labelledby', heading.id);
-    progress.setAttribute('role', 'status');
     error.setAttribute('role', 'alert');
-    const close = () => {
+    const close = (saved = false) => {
+      if (fbKey && saved !== true && window.ACT_FEEDBACK?.stateOf?.(fbKey)?.phase !== 'ok') {
+        window.ACT_FEEDBACK?.clear?.(fbKey);
+      }
       dialog.remove();
-      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-filter-Trash') || document.getElementById('plan-query'));
+      ctx.focusQuiet(document.getElementById(from?.id) || document.getElementById('plan-filter-Trash') || document.getElementById('plan-query'));
     };
-    const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
-    const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
+    const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, () => close(false));
+    const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, () => close(false));
     const purgeBtn = api.button(h, label, 'btn btn-final', `plan-confirm-${act}`, false,
-      () => submit({ close, purgeBtn, cancel, dismiss, progress, error }));
+      () => submit({ close, purgeBtn, cancel, dismiss, error }));
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
       if (!cancel.disabled) close();
@@ -511,29 +663,40 @@
     });
     head.append(heading, dismiss);
     acts.append(cancel, purgeBtn);
-    dialog.append(head, info, progress, acts, error);
+    dialog.append(head, info, acts, error);
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.open = true;
     ctx.focusQuiet(cancel);
   }
   async function submitMove({ ctx, api, p, dr, to, close, save, cancel, dismiss, field, error }) {
-    save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
+    const fb = startPlanFb(api.repo, p.id, 'move', save, { key: `plan:${api.repo}:${p.id}:move:dlg` });
+    cancel.disabled = dismiss.disabled = field.disabled = true;
+    if (!fb) save.disabled = true;
     try {
       const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/move`, { repo: api.repo, to, rev: p.planRev });
       if (!res.ok) throw Object.assign(new Error(await res.text() || `The server answered ${res.status}.`), { status: res.status });
       Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: `Moved plan to ${to}.` });
       await api.reread(api.repo);
       await api.reread(to);
-      close();
-      window.CT_OVERLAYS?.toast?.(ctx.text.fill(ctx.h('span'), `Moved "${window.PLAN_ACTIONS.titleOf(p)}" to ${to}`, '', new Set(), 'title'), 'ok', null, 5000);
+      close(true);
+      const detail = `Moved "${window.PLAN_ACTIONS.titleOf(p)}" to ${to}`;
+      if (fb) fb.ok({ doneText: 'Moved', detail });
+      else window.CT_OVERLAYS?.toast?.(ctx.text.fill(ctx.h('span'), detail, '', new Set(), 'title'), 'ok', null, 5000);
     } catch (e) {
       const lost = isLostReply(e);
       if (lost) { await api.reread(api.repo); await api.reread(to); }
+      const msg = copyFailMsg(e, lost, 'moving');
       error.replaceChildren();
-      ctx.text.fill(error, copyFailMsg(e, lost, 'moving'), '', new Set(), 'reason');
+      if (fb) {
+        if (lost) fb.lost({ msg });
+        else fb.fail({ reason: msg });
+      } else {
+        ctx.text.fill(error, msg, '', new Set(), 'reason');
+      }
       cancel.disabled = dismiss.disabled = false;
-      if (!lost) save.disabled = field.disabled = false;
+      if (lost) save.disabled = field.disabled = true;
+      else { save.disabled = false; field.disabled = false; }
       ctx.focusQuiet(field.disabled ? cancel : field);
     }
   }
@@ -546,12 +709,13 @@
     dialog.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
     label.append(field);
-    function close() {
+    function close(saved = false) {
+      if (saved !== true) window.ACT_FEEDBACK?.clear?.(`plan:${api.repo}:${p.id}:move:dlg`);
       dialog.remove();
-      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-query'));
+      ctx.focusQuiet(document.getElementById(from?.id) || document.getElementById('plan-query'));
     }
-    const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
-    const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
+    const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, () => close(false));
+    const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, () => close(false));
     const save = api.button(h, 'Move plan', 'btn btn-primary', 'plan-confirm-move', false,
       () => submitMove({ ctx, api, p, dr, to: field.value, close, save, cancel, dismiss, field, error }));
     dialog.addEventListener('cancel', (event) => {

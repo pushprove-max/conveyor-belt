@@ -135,3 +135,97 @@ test('classifyPartial marks every failedKeys entry with the failure reason and u
   assert.equal(R.toastTitle({ phase: 'bad', hasRows: true, itemWords: ['moved up', 'not moved up', 'not sent'] },
     { total: 5, filed: 1, notFiled: 2, notSent: 2 }), '1 moved up, 4 not moved up');
 });
+
+// Bug it catches (#4645 slice 1): ACT_FEEDBACK dropped doneDetail/doneAction/doneDuration when a control disappeared,
+// skipped repainting the button on fail/lost without onDraw, or omitted summary when hasRows is false (Empty Trash).
+test('ACT_FEEDBACK preserves doneDetail/doneAction/doneDuration on ok and repaints summary+reason on fail without onDraw', () => {
+  const makeEl = (tag, cls = '', text = '') => {
+    const classes = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
+    const attrs = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: cls,
+      dataset: {},
+      style: {},
+      textContent: String(text),
+      isConnected: true,
+      disabled: false,
+      onclick: null,
+      parentElement: null,
+      children,
+      classList: {
+        add: (...xs) => xs.forEach((x) => classes.add(x)),
+        remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+        contains: (x) => classes.has(x),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      replaceChildren: (...ns) => { children.length = 0; children.push(...ns); el.textContent = ns.map((n) => n?.textContent || '').join(''); },
+      append: (...ns) => { children.push(...ns); },
+      after: (n) => {
+        if (!el.parentElement) return;
+        n.parentElement = el.parentElement;
+        const i = el.parentElement.children.indexOf(el);
+        el.parentElement.children.splice(i + 1, 0, n);
+      },
+      remove: () => {
+        if (!el.parentElement) return;
+        const i = el.parentElement.children.indexOf(el);
+        if (i >= 0) el.parentElement.children.splice(i, 1);
+      },
+      closest: () => null,
+      querySelectorAll: (sel) => (sel.startsWith('.') ? children.filter((c) => c.classList.contains(sel.slice(1))) : []),
+      getBoundingClientRect: () => ({ width: 80 }),
+    };
+    return el;
+  };
+  const parent = makeEl('div');
+  const btn = makeEl('button', 'btn', 'Empty Trash');
+  parent.children.push(btn);
+  btn.parentElement = parent;
+  const toasts = [];
+  const doc = {
+    documentElement: { dataset: { ctDest: 'plan' } },
+    createElement: (tag) => makeEl(tag),
+    querySelectorAll: (sel) => {
+      if (sel === '[data-focus]') return btn.isConnected ? [btn] : [];
+      if (sel.startsWith('.')) return parent.children.filter((c) => c.classList.contains(sel.slice(1)));
+      return [];
+    },
+  };
+  const w = {
+    document: doc,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    DASH_APP: { text: { fill: (el, t) => { el.textContent = t; return el; } } },
+    CT_OVERLAYS: {
+      actionToast: (opts) => { toasts.push(opts); return { isConnected: true, remove: () => {} }; },
+    },
+  };
+  w.window = w;
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback-rules.js', import.meta.url), 'utf8'), { window: w });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/act-feedback.js', import.meta.url), 'utf8'), { window: w, document: doc });
+
+  // fail({ summary, reason }) repaints immediately with no onDraw callback.
+  const fb1 = w.ACT_FEEDBACK.start({ key: 'k1', focus: 'k1', btn, items: ['a', 'b'], hasRows: false, running: 'Deleting', done: 'Deleted' });
+  assert.equal(btn.textContent, 'Deleting 1 of 2');
+  fb1.fail({ summary: 'Deleted 1 of 2. 1 failed.', reason: 'Plan B: conflict' });
+  assert.equal(btn.textContent, 'Try again');
+  assert.equal(parent.children.find((c) => c.getAttribute('role') === 'status').textContent, 'Deleted 1 of 2. 1 failed.');
+  assert.equal(parent.children.find((c) => c.getAttribute('role') === 'alert').textContent, 'Plan B: conflict');
+
+  // When control leaves DOM before ok(), toast carries doneDetail, doneAction, and doneDuration.
+  const undoFn = () => {};
+  const fb2 = w.ACT_FEEDBACK.start({ key: 'k2', focus: 'k2', btn, running: 'Archiving', done: 'Archived' });
+  btn.isConnected = false;
+  fb2.ok({ doneText: 'Archived', detail: 'Archived "Digest"', doneAction: { label: 'Undo', run: undoFn }, doneDuration: 5000 });
+  const t = toasts.at(-1);
+  assert.equal(t.tone, 'ok');
+  assert.equal(t.title, 'Archived');
+  assert.equal(t.detail, 'Archived "Digest"');
+  assert.equal(t.action.label, 'Undo');
+  assert.equal(t.action.run, undoFn);
+  assert.equal(t.duration, 5000);
+});

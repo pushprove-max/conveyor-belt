@@ -1052,7 +1052,7 @@ test('Lost copy reply refreshes the plan list before offering actions and keeps 
   assert.equal($(w, '#plan-save-name').disabled, true, 'Duplicate stays disabled after a lost copy reply');
   assert.equal($(w, 'dialog input').disabled, true, 'name input stays disabled after a lost copy reply');
   assert.equal($(w, '#plan-cancel').disabled, false, 'Cancel is enabled after reread finishes');
-  assert.match($(w, 'dialog [role=alert]').textContent, /may or may not have changed.*Check Saved plans/i);
+  assert.match($(w, 'dialog [role=status]').textContent, /may or may not have changed.*Check Saved plans/i);
   $(w, '#plan-save-name').click();
   await settle();
   assert.deepEqual(events, ['copy', 'reread'], 'clicking disabled Duplicate sends no second copy');
@@ -1065,7 +1065,9 @@ test('Lost copy reply refreshes the plan list before offering actions and keeps 
   $(w, `#plan-copy-${p.id}`).click();
   await settle(); await settle();
   assert.deepEqual(events, ['copy', 'reread'], 'Duplicate 504 on Saved plans must reread the list');
-  assert.match($(w, '.toast-stack').textContent, /Check Saved plans/i);
+  // E4: with the card button visible, ACT_FEEDBACK shows the lost-reply message inline instead of a duplicate toast.
+  assert.match($(w, `#plan-copy-${p.id}`).parentElement.querySelector('[role="status"]').textContent, /Check Saved plans/i);
+  assert.equal($(w, '.toast-stack').textContent, '', 'no duplicate toast while the Duplicate button is visible');
 });
 
 // Bug it catches (#3598): clicking the last decision's dock button launched an unconfirmed paid POST /draft without
@@ -2578,4 +2580,110 @@ test('Edit limit and Raise limit & continue are disabled while running or read-o
   await settle(); await settle();
   assert.equal($(ro, '#plan-budget-edit').disabled, true, 'Edit limit disabled in read-only mode');
   assert.equal($(ro, '#plan-budget-continue').disabled, true, 'Raise limit & continue disabled in read-only mode');
+});
+
+// Bug it catches (#4645 slice 1): Rename and Edit limit dialogs showed no ACT_FEEDBACK progress or lost entered text/toast detail.
+test('Rename and Edit limit show action-specific ACT_FEEDBACK progress, retain values on refusal, and toast on close', async () => {
+  const plan = { ...PLAN, title: 'Original plan', planRev: 2, spent: 1, planusd: 5 };
+  const w = await onPlan([plan]);
+  const fetch = w.fetch;
+  let releasePost;
+  w.fetch = (url, opt) => {
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    return new Promise((res) => { releasePost = res; });
+  };
+  $(w, `#plan-rename-${plan.id}`).click();
+  const input = $(w, 'dialog input');
+  input.value = 'Updated name';
+  const saveName = $(w, '#plan-save-name');
+  saveName.click();
+  assert.ok(saveName.classList.contains('is-run'));
+  assert.equal(saveName.textContent, 'Saving');
+  releasePost({ ok: false, status: 409, text: async () => 'Name already used' });
+  await settle();
+  assert.equal($(w, 'dialog input').value, 'Updated name', 'refused rename keeps typed name');
+  assert.equal(saveName.textContent, 'Try again');
+  assert.match($(w, 'dialog [role="alert"]').textContent, /Name already used/);
+  saveName.click();
+  w.listNow = [{ ...plan, name: 'Updated name', planRev: 3 }];
+  releasePost({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.equal(w.document.querySelector('dialog'), null, 'rename dialog closes on success');
+  assert.match($(w, '#toast-stack .toast.ok').textContent, /Saved.*Renamed to "Updated name"/s);
+
+  // Edit limit suppresses bare Working… chip while saving through ACT_FEEDBACK.
+  $(w, '#plan-budget-edit').click();
+  $(w, '#plan-budget-add-5').click();
+  $(w, '#plan-budget-save').click();
+  assert.ok($(w, '#plan-budget-save').classList.contains('is-run'));
+  assert.equal($(w, '#plan-budget-save').textContent, 'Saving');
+  assert.doesNotMatch($(w, '#plan-bar').textContent, /Working…/, 'no bare Working… chip during Edit limit save');
+  w.listNow = [{ ...plan, name: 'Updated name', planRev: 4, planusd: 10 }];
+  releasePost({ ok: true, status: 200, text: async () => 'ok' });
+  await settle(); await settle();
+  assert.equal($(w, '#plan-budget-dialog'), null);
+  const toasts = Array.from(w.document.querySelectorAll('#toast-stack .toast.ok'));
+  assert.match(toasts.at(-1).textContent, /Limit saved.*\$10\.00/s);
+});
+
+// Bug it catches (E3, E7, E9): dismissing failed/lost Rename/Move/Edit-limit dialogs left stale ACT_FEEDBACK state,
+// archiving from More showed a bare Working… chip with no running toast, and local validation after a 409 in Edit limit
+// showed both the validation error and the stale server refusal at once.
+test('Plan dialogs clear failed/lost feedback on dismiss or local error, and More Archive shows toast instead of Working…', async () => {
+  const plan = { ...PLAN, title: 'Open plan', planRev: 2, spent: 1, planusd: 5 };
+  const w = await onPlan([plan]);
+  const fetch = w.fetch;
+  let releasePost;
+  w.fetch = (url, opt) => {
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    return new Promise((res) => { releasePost = res; });
+  };
+
+  // E3: failed Rename cleared when user clicks Cancel.
+  $(w, `#plan-rename-${plan.id}`).click();
+  $(w, 'dialog input').value = 'New name';
+  $(w, '#plan-save-name').click();
+  releasePost({ ok: false, status: 409, text: async () => 'Rename conflict' });
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:rename:dlg`)?.phase, 'bad');
+  $(w, '#plan-cancel').click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:rename:dlg`), null, 'Cancel clears failed rename state');
+
+  // E9: local validation error after server refusal clears stale ACT_FEEDBACK state.
+  $(w, '#plan-budget-edit').click();
+  $(w, '#plan-budget-add-5').click();
+  $(w, '#plan-budget-save').click();
+  releasePost({ ok: false, status: 409, text: async () => 'Revision conflict' });
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:budget`)?.phase, 'bad');
+  const bIn = $(w, '#plan-budget-input');
+  bIn.value = '0';
+  bIn.dispatchEvent(new w.Event('input'));
+  $(w, '#plan-budget-save').click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:budget`), null, 'local validation error clears stale refusal state');
+  const alerts = $(w, '#plan-budget-dialog').querySelectorAll('[role="alert"]');
+  assert.equal(alerts.length, 1, 'only one alert renders after local validation error');
+  assert.doesNotMatch(alerts[0].textContent, /Revision conflict/);
+
+  // E3: lost Edit limit cleared when user clicks Cancel.
+  const bIn2 = $(w, '#plan-budget-input');
+  bIn2.value = '12';
+  bIn2.dispatchEvent(new w.Event('input'));
+  $(w, '#plan-budget-save').click();
+  releasePost({ ok: false, status: 502, text: async () => 'bad gateway' });
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:budget`)?.phase, 'lost');
+  $(w, '#plan-cancel').click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(`plan:sample:${plan.id}:budget`), null, 'Cancel clears lost budget state');
+
+  // E7: Archive from More popover shows Archiving toast and suppresses bare Working… chip in #plan-bar.
+  $(w, '#plan-header-more').click();
+  $(w, `#plan-archive-${plan.id}`).click();
+  await settle();
+  assert.doesNotMatch($(w, '#plan-bar').textContent, /Working…/, 'no bare Working… chip while archiving from More');
+  assert.match($(w, '#toast-stack .toast.run')?.textContent || '', /Archiving/, 'Archiving toast appears when popover closes');
+  w.listNow = [{ ...plan, planRev: 3, archivedAt: PLAN.updated }];
+  releasePost({ ok: true, status: 200, text: async () => 'archived' });
+  await settle(); await settle();
+  assert.match(Array.from(w.document.querySelectorAll('#toast-stack .toast.ok')).at(-1).textContent, /Archived/);
 });

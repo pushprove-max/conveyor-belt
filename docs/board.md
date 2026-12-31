@@ -1287,6 +1287,9 @@ Keys on the page:
     disabled.
   - Members can open both tabs, filter versions, and read scope, drift, and release notes. Mutating buttons are
     hidden, and the modal shows an **Admin only** chip.
+  - Each update button shows a ring and its action word while the request runs, and turns green with the result on
+    success. When the modal closes after an action succeeds, the result and any queued or server reply show in a toast.
+    On failure, the modal stays open with your entered text and shows the reason beside the button so you can retry.
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys, including the Plan shortcuts. `Esc` closes it, and the focus goes back to where it was.
 - On **Plan** (**2. Decisions**), `Alt+1` to `Alt+8` pick an option, and `ArrowLeft` and `ArrowRight` step to the previous or next decision.
@@ -1929,6 +1932,7 @@ After you archive a plan, or delete a plan from its card, you have 5 seconds to 
 In **Trash**, click **Restore** to return the plan to its previous list.
 **Delete forever** opens a dialog that shows the plan name. If you confirm, the Board permanently deletes the plan, its saved drafts and its screenshots.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
+Saved-plan buttons (**Rename**, **Duplicate**, **Move to…**, **Archive**, **Unarchive**, **Delete**, **Restore**, **Delete forever**, **Empty Trash**, **Edit limit**, and **Save draft**) show a ring and their action word while the request runs. When a dialog closes or a row leaves on success, the result, **Undo** (for **Archive** and **Delete**), and any server reply stay in the toast. On failure, the dialog stays open with your entered values and shows the reason beside the button.
 
 Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
 When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.

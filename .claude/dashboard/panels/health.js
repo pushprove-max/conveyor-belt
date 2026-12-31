@@ -531,9 +531,10 @@ window.DASH_APP.panel({
           const btn = h('button', `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-quiet'}`, a.label);
           btn.type = 'button';
           btn.dataset.act = `update-${a.id}`;
+          btn.dataset.focus = `update:health:${a.id}`;
           if (a.disabled) btn.disabled = true;
           if (a.title) btn.title = a.title;
-          btn.addEventListener('click', () => { if (updApi && typeof updApi.act === 'function') updApi.act(a.id, cu, null); });
+          btn.addEventListener('click', () => { if (updApi && typeof updApi.act === 'function') updApi.act(a.id, cu, null, btn); });
           if (a.id === 'check') checkNow = btn;
           else detail.push(btn);
         });
@@ -628,6 +629,7 @@ window.DASH_APP.panel({
     out.push(work);
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, here, d.cliVersions, d.records));
     el.dataset.faults = String(totals.badge);
+    window.ACT_FEEDBACK?.sync?.(el);
     el.dataset.faultCount = String(totals.faults);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);

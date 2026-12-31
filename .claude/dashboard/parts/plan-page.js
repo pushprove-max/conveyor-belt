@@ -891,6 +891,7 @@
     }
     restoreDrawer(); restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
+    window.ACT_FEEDBACK?.sync?.(el);
     patch.centerDecision(el);
     patch.restoreFocus(ctx, el, savedFocus);
     window.DASH_APP.putScroll?.(savedScroll);

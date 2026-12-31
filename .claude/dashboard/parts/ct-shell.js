@@ -667,7 +667,7 @@
   function drawPulseMore() {
     const m = app.machinePart() || {}, ver = upd.pulseBlock();
     byId('pulse-more').replaceChildren(limitBlock(m), ...(ver ? [ver] : []), weeklyBlock(m), projectsBlock(m), feedBlock());
-    window.ACT_FEEDBACK?.sync(byId('pulse-more'));
+    window.ACT_FEEDBACK?.sync?.(byId('pulse-more'));
   }
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };

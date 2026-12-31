@@ -518,12 +518,12 @@
     return pol.mode === 'notify' ? 'Notify only' : 'Off';
   }
 
-  function pulseActions(pin, drift, run, upd, admin, checking) {
+  function pulseActions(pin, drift, run, upd, admin) {
     const syncLabel = run.version ? `Sync Board to ${run.version}` : 'Sync Board';
     const detailLabel = upd && !pin ? (admin ? 'Update / Rollback' : 'Details') : 'Versions & Rollback';
     return filterActions([
       ...(pin ? [{ id: 'unpin', label: 'Unpin', primary: false }] : []),
-      ...(!pin ? [{ id: 'check', label: checking ? 'Checking…' : 'Check now', primary: false, disabled: checking }] : []),
+      ...(!pin ? [{ id: 'check', label: 'Check now', primary: false, disabled: false }] : []),
       ...(drift.drift ? [{ id: 'sync-board', label: syncLabel, primary: false }] : []),
       { id: 'versions', label: detailLabel, primary: Boolean(upd && admin && !pin) },
     ], admin);
@@ -540,7 +540,6 @@
     const pol = policyOf(cu);
     const w = workerOf(cu);
     const drift = driftOf(cu);
-    const checking = opts.checking === true;
     const upd = hasUpdate(cu);
     const failure = failedCheckChip(cu, state, upd);
     const checkedPart = typeof opts.checkedAgo === 'string' && opts.checkedAgo
@@ -551,9 +550,9 @@
       verChip: failure || pulseVerChip(state, pin, drift, w, lat, run, upd),
       versionLine: pulseVersionLine(cu, drift, run),
       policyLabel: pol.channel ? pulsePolicyLabel(pin, pol) : UNKNOWN_POLICY,
-      metaLine: checking ? 'Checking GitHub releases…' : failure ? failure.error : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
+      metaLine: failure ? failure.error : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
       drift,
-      actions: pulseActions(pin, drift, run, upd, admin, checking),
+      actions: pulseActions(pin, drift, run, upd, admin),
       readonlyNote: admin ? null : 'Checking and updating Conveyor requires an Admin account.',
       error: nonEmpty(cu.error),
     };
@@ -736,12 +735,12 @@
   }
 
   function healthVerRow(cu, state, ctx) {
-    const { admin, run, lat, pin, pol, w, drift, checking, upd, ref, checkedPart, pinAgo } = ctx;
+    const { admin, run, lat, pin, pol, w, drift, upd, ref, checkedPart, pinAgo } = ctx;
     const outputText = state === 'blocked' ? ((ref && ref.reason) || (isBlockedLive(w, run, lat, pin) && w.error) || nonEmpty(cu.error)) : '';
     const actions = filterActions([
       { id: state === 'blocked' ? 'details' : 'versions', label: state === 'blocked' ? 'View details' : 'Versions / Rollback', primary: state === 'blocked' || (upd && !pin && state !== 'off') },
       ...(pin ? [{ id: 'unpin', label: 'Unpin', primary: true }] : []),
-      { id: 'check', label: checking ? 'Checking…' : 'Check now', primary: false, disabled: checking },
+      { id: 'check', label: 'Check now', primary: false, disabled: false },
     ], admin);
     const failure = failedCheckChip(cu, state, upd);
     const text = healthVerText(cu, state, pin, drift, run, lat, w, upd);
@@ -791,7 +790,7 @@
     const w = workerOf(cu);
     const rows = [healthVerRow(cu, state, {
       admin, run, lat, pin: pinOf(cu), pol: policyOf(cu), w, drift,
-      checking: opts.checking === true, upd: hasUpdate(cu),
+      upd: hasUpdate(cu),
       ref: lat ? refusedProjectOf(cu, lat.commit) : null, checkedPart, pinAgo,
     })];
     const mr = healthMachineRestartRow(cu, w);

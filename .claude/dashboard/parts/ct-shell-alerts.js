@@ -50,7 +50,8 @@
     // Polling (app-feed.js status()): fresh data with no live feed, which index.html does not count a fault.
     const polling = pollingAlert(ctx, state, drawAlerts);
     const updRow = ctx.upd().alertNode();
-    if (ctx.keyed(box, [paused, limit, text, polling, updRow ? updRow.key : null])) {
+    const replaced = ctx.keyed(box, [paused, limit, text, polling, updRow ? updRow.key : null]);
+    if (replaced) {
       const rows = [];
       if (paused) rows.push(alertRow(ctx, 'Machine paused', text || app.pausedSaid('paused', null, null), 'Resume all projects', pressHead(ctx, 'machine-resume')));
       if (limit) rows.push(alertRow(ctx, 'Paused by the all-projects daily limit', text, 'Raise or turn off the limit', pressHead(ctx, 'machine-raise')));
@@ -63,6 +64,7 @@
     const hasWarn = paused || limit || polling;
     app.setHidden(byId('alert-strip'), !(box.childElementCount || feed || fresh));
     app.setData(byId('alert-strip'), 'tone', hasWarn ? 'warn' : feed ? banner.dataset.tone || 'bad' : updRow ? updRow.tone : 'info');
+    if (replaced) window.ACT_FEEDBACK?.sync?.(box);
   }
 
   function create(ctx) {
