@@ -30,6 +30,7 @@ def _rich_fixture():
     conv = fixture[0]
     conv["records"][0]["snap"]["selfheals"]["deadcode"] = {"open": [{"pairId": "c"}]}
     conv["records"][0]["snap"]["selfheals"]["contracts"] = {"open": [{"pairId": "d"}]}
+    conv["records"][0]["snap"]["selfheals"]["security"] = {"open": [{"pairId": "e"}], "repoVisibility": "public"}
     return fixture
 
 
@@ -302,7 +303,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(len(out["panels"]["landed"]["data"]["cards"]), 3)
         # Catch history losing audit findings or inventing them for older snapshots.
         rows = out["panels"]["declined"]["data"]["heals"]
-        for key in ("fallbacks", "guards", "deadcode", "contracts"):
+        for key in ("fallbacks", "guards", "deadcode", "contracts", "security"):
             self.assertEqual(rows[0][key], conv["records"][0]["snap"]["selfheals"][key])
             self.assertIsNone(rows[1][key])
 

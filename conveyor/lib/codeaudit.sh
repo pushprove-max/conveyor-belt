@@ -12,7 +12,59 @@ CA_DOSSIERPIDS='[objects | .candidates | arrays // [] | .[] | objects | .pairIds
 CA_STOREOK='if length == 1 then .[0] else null end | objects | select(.findings | type == "array") | select(.findings | all(.[]; type == "object" and (.pairId | type) == "string"))'
 CA_EMPTY='{"version": 1, "watermarkSha": null, "lastScanId": null, "lastScanAt": null, "lastCoverage": null, "findings": []}'
 
+CA_PUBLIC_NOCARD=false
+CA_REDACT_WT=false
+
 ca_is_audit() { (ca_spec "$@"); }
+
+ca_securityspec() {
+  CA_SUB=security
+  CA_STORE=$CA_SUB/findings.json
+  CA_LOCK=$CA_SUB/findings.lock
+  CA_PAIRRX='^(untrusted-command|untrusted-query|untrusted-markup|untrusted-path|untrusted-url|unsafe-decode|authz-parity|weak-verification|exposed-secret|ci-privilege):[0-9a-f]{16}$'
+  CA_TOOL=securityaudit.py # closure: load
+  CA_LABEL=Security
+  CA_TOPIC='Security finding'
+  CA_PRIORITY='{"Anyone": 1, "Exposed secret": 1, "Signed-in user": 2, "Local or CI input": 3}'
+  CA_SIDES='["site","context"]' CA_SIDE_LABELS='{"site":"Site","context":"Context"}' CA_FORCE_HELD=false
+  CA_PUBLIC_NOCARD=true CA_REDACT_WT=true
+  CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
+  CA_PROMPT="Perform a defensive code security review at the pinned commit. Read only. Never edit files, file issues or change state.
+Focus strictly on defensive remediation. Do not write exploit code, attack payloads, proof-of-concept scripts or attack steps.
+Ignore handled pairIds. Secrets are pre-redacted in the dossier and worktree.
+If you decline to assess a candidate, give one line:
+DECLINED: <pairId> | <one-line reason>
+For a false positive or mitigated candidate, give one line using only an allowlisted reason code:
+SKIP: <pairId> | <guarded | trusted-input | unreachable | not-production | intended> | <one-line reason>
+
+For each real defect give exact pinned lines at the listed SITE location and symbol.
+Include CONTEXT and CONTEXT QUOTE whenever the dossier lists a context location (such as a protected sibling route or caller).
+Do not invent a SEVERITY field; the scanner assigns CWE.
+Name no person, email address, link, handle, home path or raw secret token.
+
+FINDING: <pairId>
+KIND: <Injection | Access control | Path or URL | Decoding | Verification>
+CONDITION: <Anyone | Signed-in user | Local or CI input>
+FIX: <PARAMETERIZE | CONTAIN-PATH | ALLOWLIST | ADD-CHECK | SAFE-API>[, LINT-GUARD]
+TRUST BOUNDARY: <one line, up to 300 characters>
+DATAFLOW: <one line, up to 300 characters>
+CHECKED: <one line, up to 300 characters>
+IMPACT: <one line, up to 300 characters>
+SITE: <path>:<startLine>-<endLine> | <symbol>
+SITE QUOTE:
+<exact lines>
+END QUOTE
+CONTEXT: <path>:<startLine>-<endLine> | <symbol>
+CONTEXT QUOTE:
+<exact lines>
+END QUOTE
+END FINDING
+
+CARD: <one-line title>
+FOR: <pairId>
+<issue body with ## Cause, ## Design and ## Done when with at least one bullet>
+END CARD"
+}
 
 ca_guardspec() {
   CA_SUB=guards
@@ -55,8 +107,11 @@ END CARD"
 }
 
 ca_spec() { # <action>
+  CA_PUBLIC_NOCARD=false
+  CA_REDACT_WT=false
   case ${1:-} in
     guard-audit) ca_guardspec ;;
+    security-audit) ca_securityspec ;;
     contract-audit)
       CA_SUB=contracts
       CA_STORE=$CA_SUB/findings.json
@@ -298,11 +353,45 @@ ca_cov() { # <facts file>
     + (if (.batchCount | type) == "number" then {batchCount} else {} end)' "$1" 2>/dev/null
 }
 
+# Validate direct (0-LLM) findings and cards from a manifest file through issueform() and psprivate().
+ca_direct() { # <facts file>
+  local raw n pid title body sum why bad='{}'
+  raw=$(jq -ce '{findings: (.direct // []), cards: (.directCards // [])}' "$1" 2>/dev/null) || { echo '{"findings":[],"cards":[],"skipped":[]}'; return 0; }
+  [ "$(jq -r '(.findings | length) + (.cards | length)' <<<"$raw")" -gt 0 ] || { echo '{"findings":[],"cards":[],"skipped":[]}'; return 0; }
+  while IFS=$'\t' read -r n pid title body sum; do
+    pid=$(jq -r . <<<"$pid") title=$(jq -r . <<<"$title") body=$(jq -r . <<<"$body") sum=$(jq -r . <<<"$sum")
+    if ! why=$(issueform "$body"); then
+      [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
+    else
+      why=$(psprivate "$title" "$body"$'\n'"$sum"); [ -n "$why" ] || continue; why="DIRECT $n $why"
+    fi
+    bad=$(jq -c --arg p "$pid" --arg w "$why" '.[$p] = {line: 0, about: $p, why: $w}' <<<"$bad")
+  done < <(jq -r '
+    .findings as $fs | .cards[] | .pairId as $p
+    | (first($fs[] | select(.pairId == $p)) // {}) as $f
+    | ([($f.summary, $f.trustBoundary, $f.dataflow, $f.checked, $f.impact, $f.site.quote) | strings] | join("\n")) as $s
+    | "\(.n)\t\(.pairId | tojson)\t\(.title | tojson)\t\(.body | tojson)\t\($s | tojson)"' <<<"$raw")
+  jq -c --argjson bad "$bad" '
+    {findings: [.findings[] | select($bad[.pairId] == null)],
+     cards: ([.cards[] | select($bad[.pairId] == null)] | to_entries | map(.value + {n: (.key + 1)})),
+     skipped: [$bad[]]}' <<<"$raw"
+}
+
 # Finalize an $CA_ACT record when ca_run() or ca_waves() completes or stops.
 ca_finish() { # <record> <file prefix> <state> <why or null> <extra json>
-  local w=null
+  local w=null extra=$5
   [ "$4" = null ] || w=$(jq -cn --arg r "$4" '$r[0:600]')
-  taput "$2.json" "$(jq -c --arg t "$(clock)" --arg s "$3" --argjson w "$w" --slurpfile hv <(printf '%s' "$5") \
+  if [ -n "${ca_direct_hv:-}" ] && jq -e 'has("findings")' <<<"$extra" >/dev/null 2>&1; then
+    extra=$(jq -cn --slurpfile d <(printf '%s' "$ca_direct_hv") --slurpfile e <(printf '%s' "$extra") '
+      $d[0] as $dh | $e[0] as $eh
+      | ($dh.findings | map({key: .pairId, value: true}) | from_entries) as $seen
+      | $eh + {
+          findings: ($dh.findings + [($eh.findings // [])[] | select($seen[.pairId] == null)]),
+          cards: ($dh.cards + [($eh.cards // [])[] | select($seen[.pairId] == null)] | to_entries | map(.value + {n: (.key + 1)})),
+          skipped: ($dh.skipped + ($eh.skipped // []))
+        }' 2>/dev/null) || extra=$5
+  fi
+  taput "$2.json" "$(jq -c --arg t "$(clock)" --arg s "$3" --argjson w "$w" --slurpfile hv <(printf '%s' "$extra") \
     '$hv[0] as $hv | . + {end: $t, state: $s, verdict: null} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$1")"
 }
 
@@ -320,7 +409,7 @@ ca_prompt() { # <sha> <area or null> <held map json> <filtered dossier json>
 # handled pairs before running $CA_TOOL into bounded batch dossiers, skips model execution with 0 spend when no
 # actionable candidates remain, and routes both 1-batch and multi-batch runs through ca_waves().
 ca_run() { # <the record> <worktree>
-  local r=$1 wt=$2 id sha area tc f sdir bdir exfile sp='' rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false
+  local r=$1 wt=$2 id sha area tc f sdir bdir exfile sp='' rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
   trap 'stopped=1' TERM
   jqget "$r" id id commit sha area area cli tc || return 1
   f=$TESTACTS/$id sdir=$TESTACTS/$CA_SUB bdir=$sdir/$id.batches exfile=$sdir/$id.exclude
@@ -359,24 +448,38 @@ ca_run() { # <the record> <worktree>
   fi
   mapfile -t bfiles < <(jq -r '.batchFiles[]' "$sdir/$id.facts")
   bcount=${#bfiles[@]}
+  ca_direct_hv=$(ca_direct "$sdir/$id.facts")
+  direct_n=$(jq -r '.findings | length' <<<"$ca_direct_hv" 2>/dev/null) || direct_n=0
   if [ "$bcount" = 0 ]; then
-    printf 'No open %s candidates found at %s (0 model calls).\n' "$CA_TOPIC" "${sha:0:12}" > "$f.txt"
-    ca_store "$r" '{"findings": [], "cards": [], "skipped": [], "unjudged": []}' "$cov"; rc=$?
-    if [ "$rc" = 3 ] || [ -n "$stopped" ]; then
-      ca_finish "$r" "$f" stopped null '{}'
-    elif [ "$rc" != 0 ]; then
-      ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE could not be written" '{}'
+    if [ "$direct_n" -gt 0 ]; then
+      printf 'Stored %d direct %s(s) at %s (0 model calls).\n' "$direct_n" "$CA_TOPIC" "${sha:0:12}" > "$f.txt"
     else
-      hv=$(jq -cn --argjson cov "$cov" --argjson wh "$ssotwh" '{findings: [], cards: [], skipped: [], unjudged: [], coverage: $cov, modelSkipped: true, watermarkHeld: $wh}')
-      ca_finish "$r" "$f" "done" null "$hv"
+      printf 'No open %s candidates found at %s (0 model calls).\n' "$CA_TOPIC" "${sha:0:12}" > "$f.txt"
+    fi
+    ca_store "$r" "$(jq -c '. + {unjudged: []}' <<<"$ca_direct_hv")" "$cov"; rc=$?
+    if [ "$rc" = 3 ] || [ -n "$stopped" ]; then
+      ca_direct_hv=''; ca_finish "$r" "$f" stopped null '{}'
+    elif [ "$rc" != 0 ]; then
+      ca_direct_hv=''; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE could not be written" '{}'
+    else
+      hv=$(jq -c --argjson cov "$cov" --argjson wh "$ssotwh" '. + {unjudged: [], coverage: $cov, modelSkipped: true, watermarkHeld: $wh}' <<<"$ca_direct_hv")
+      ca_direct_hv=''; ca_finish "$r" "$f" "done" null "$hv"
     fi
     taqueue; return 0
   fi
+  local direct_done='{}'
+  if [ "$direct_n" -gt 0 ]; then
+    ca_store "$r" "$(jq -c '. + {unjudged: []}' <<<"$ca_direct_hv")" "$cov" 0 \
+      || { rm -rf "$bdir"; ca_direct_hv=''; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE could not be written" '{}'; taqueue; return 0; }
+    direct_done=$(jq -c --argjson cov "$cov" '. + {unjudged: [], coverage: $cov, modelSkipped: false, watermarkHeld: true}' <<<"$ca_direct_hv")
+  fi
   need_agy=$(jq -r '[.cli, (.fallbacks // [] | .[] | .cli), (.skeptic.cli // empty)] | any(. == "antigravity")' <<<"$r" 2>/dev/null) || need_agy=false
-  out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$need_agy" != true ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
-    || { tadrop "$wt"; ca_finish "$r" "$f" failed "the copy of $BRANCH the session reads could not be made: ${out:0:300}" '{}'; taqueue; return 0; }
+  out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null \
+    && { [ "${CA_REDACT_WT:-false}" != true ] || python3 "$CODE/tools/$CA_TOOL" --redact-worktree "$wt" 2>&1; } \
+    && { [ "$need_agy" != true ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
+    || { tadrop "$wt"; ca_direct_hv=''; ca_finish "$r" "$f" failed "the copy of $BRANCH the session reads could not be made: ${out:0:300}" "$direct_done"; taqueue; return 0; }
   if [ -n "$stopped" ]; then
-    tadrop "$wt"; ca_finish "$r" "$f" stopped null '{}'; taqueue; return 0
+    tadrop "$wt"; ca_direct_hv=''; ca_finish "$r" "$f" stopped null "$direct_done"; taqueue; return 0
   fi
   ca_waves "$r" "$wt" "$cov" "$bdir" "${bfiles[@]}"
 }
@@ -683,7 +786,10 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
             | (["### F\($idx): \($it.title)",
                 "- Pair: `\($it.pairId)`",
                 (if $cls != "" then "- Classification: \($cls)" else empty end),
+                (if ($f.cwe | type) == "string" and $f.cwe != "" then "- CWE: \($f.cwe)" else empty end),
                 (if $can != null then "- \(sidelabel($s0)): \($can)" else empty end),
+                txtfield($f.trustBoundary; "Trust boundary"),
+                txtfield($f.dataflow; "Dataflow"),
                 txtfield($f.trigger; "Trigger"),
                 txtfield($f.hiddenEffect; "Hidden effect"),
                 txtfield($f.impact; "Impact"),

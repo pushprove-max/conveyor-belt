@@ -74,6 +74,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [guard-audit]='File, dismiss, restore, or verify guard conflicts'
     [deadcode-audit]='File, dismiss, restore, or verify dead code findings'
     [contract-audit]='File, dismiss, restore, or verify contract drift findings'
+    [security-audit]='File, dismiss, restore, or verify security audit findings'
     [full-test]='Run, override, or stop the full test suite'
     [release-prep]='Prepare release notes and run the release suite'
     [release]='Cut a release commit and tag'
@@ -149,7 +150,7 @@ help_summary() {
   help_print_group 'Rules & control' \
     control preset auto pick split-limits prices pitfalls tuning
   help_print_group 'Tests & releases' \
-    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit deadcode-audit contract-audit \
+    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit deadcode-audit contract-audit security-audit \
     full-test release-prep release release-run release-scan lint precheck size wording
   help_print_group 'Lanes & Foreman' \
     lane automation foreman gh-write

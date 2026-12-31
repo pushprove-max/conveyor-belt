@@ -474,6 +474,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 - **Docs sweeps.** Docs drift collects on the docs list, with optional automatic sweeps and harm batches.
 - **Batch triage.** On the Self-heals tab, inspect proof, bundle entries into a batch card, promote hits to harm, or drop them. Check which entries main already fixed, or let a small model fix wrong comments and doc text.
 - **Backlog sorting.** The judge sorts your existing follow-up and audit issues onto the self-heals list or into the queue.
+- **Security audit.** Run `conveyor.sh testaction security-audit` to scan source, workflows and Dockerfiles with redacted secrets, direct zero-model findings for exposed credentials and CI privilege risks, and local-card filing on public repositories ([Commands](docs/commands.md)).
 
 ### Models, cost control and scheduling
 

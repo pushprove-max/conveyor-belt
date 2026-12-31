@@ -419,7 +419,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         do = [{**x, "heal": healof(x)} for x in _open(ds)]
         dropped = harmends(kept, en)
         acts = os.path.join(f.st, "testactions")
-        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts"}
+        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security"}
         records = {action: [] for action in audits}
         if actions is None:
             actions = actrecords(acts)
@@ -705,6 +705,16 @@ def _audit_card_numbers(recs):
     return card_ns
 
 
+def _repo_visibility(st):
+    """Read cached repository visibility from privacy-visibility.json; fail closed to 'public'."""
+    data = readjson(os.path.join(st, "privacy-visibility.json"))
+    if (isinstance(data, dict) and set(data.keys()) == {"repo", "visibility", "at"}
+            and isinstance(data.get("repo"), str) and isinstance(data.get("at"), str)
+            and data.get("visibility") == "private"):
+        return "private"
+    return "public"
+
+
 def auditpart(acts, recs, subdir):
     """Project one audit's findings and action records into the live snapshot."""
     folder = os.path.join(acts, subdir)
@@ -748,6 +758,8 @@ def auditpart(acts, recs, subdir):
     dp = max(0, ep - len(unjudged)) if ep is not None else None
     out = {"run": None if raw_run is None else _audit_run(raw_run, folder), "coverage": cov,
            "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp}
+    if subdir == "security":
+        out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)

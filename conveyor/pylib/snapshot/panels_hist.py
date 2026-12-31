@@ -406,6 +406,7 @@ def _panel_declined(records, cerr):
             "guards": sh.get("guards"),
             "deadcode": sh.get("deadcode"),
             "contracts": sh.get("contracts"),
+            "security": sh.get("security"),
             "entries": [_heal_entry(x, r, True) for x in each(sh.get("entries"), True) if isinstance(x, dict)],
             "batched": batched if isinstance(batched, dict) else {},
             "docs": docs,

@@ -91,6 +91,8 @@ def _load_dossier_pairs(dossier_path, sha, spec=SPEC):
                 'locations': list(_candidate_locations(cand)), 'evidenceFingerprint': cand.get('evidenceFingerprint')}
         if 'witness' in cand:
             meta['witness'] = cand['witness']
+        if 'cwe' in cand:
+            meta['cwe'] = cand['cwe']
         for pid in cand['pairIds']:
             if not isinstance(pid, str) or not spec.pair_id_re.fullmatch(pid):
                 raise ValueError(f'invalid dossier pairId: {pid!r}')
