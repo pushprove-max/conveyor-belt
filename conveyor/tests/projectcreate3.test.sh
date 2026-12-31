@@ -407,7 +407,8 @@ t_projectcreategithublegacypush() {
 }
 
 # Bugs caught: the step filed the issue on a tracker that the pack got after setup, a failure after the filing lost its
-# reason, a retry filed a second issue when the owner had closed and renamed the first, a retry took an older issue with
+# reason, `project retry` lost the recorded issue and filed a second one or did not hold the first, a retry with no
+# record filed a second issue when the owner had closed and renamed the first, a retry took an older issue with
 # a copied job id on a tracker that does not name the job's login, or a missing CLI of the default builder left the issue
 # on that builder, or on the project's with no word of it.
 t_projectcreateskeleton() {
@@ -415,7 +416,7 @@ t_projectcreateskeleton() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC PC_DST PC_CTL PC_ISSUES
   local PATH=$PATH control pack why='claude is not installed on this host (not on PATH)'
   pc_local_ready
-  PATH=$(pc_path_without claude)
+  PATH=$(without claude) || fail "without claude gave no PATH"
   pack=$PC_DST/.conveyor/project.json
   cp "$pack" "$T/$CASE/pack.kept" && jq '.tracker = {type: "github"}' "$T/$CASE/pack.kept" > "$pack" || fail "could not change the tracker"
   pa_run_step skeleton
@@ -430,11 +431,22 @@ t_projectcreateskeleton() {
   [ "$PA_STEP_RC" != 0 ] && jq -e '.state == "failed" and .skeletonIssue.ref == "#2" and .skeletonIssue.held == false
     and (.steps[-1] | .name == "skeleton" and .state == "failed" and (.reason | startswith("could not hold issue #2: conveyor: ")))' \
     <<<"$PA_ST" >/dev/null || fail "the failed hold is not in the job status (rc=$PA_STEP_RC): $PA_ST"
-  # The worst moment for a retry: the issue is filed but not recorded, the owner closed and renamed it, and another
-  # member copied its job id to their older issue.
+  cp "$T/$CASE/control.kept" "$control" || fail "could not restore the control record"
+  # The owner took the job id out of the issue, so only the record that the failed hold saved leads the retry to it.
+  pc_local "$PC_DST" 'tracker_call list_issues "{\"state\":\"all\"}"' | jq -ce '.[] | select(.number == 2) | {number, body}' > "$T/$CASE/body.kept" \
+    && pc_local "$PC_DST" 'tracker_call edit_issue "{\"number\":2,\"body\":\"No job id.\"}"' >/dev/null || fail "could not take out the job id"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$PA_JOB_ID" >/dev/null || fail "the retry after the failed hold did not start"
+  pa_wait_terminal "$PA_JOB_ID"
+  jq -e '.state == "done" and .skeletonIssue.number == 2 and .skeletonIssue.held == true and .steps[-1].heldCount == 1' <<<"$PA_ST" >/dev/null \
+    || fail "project retry did not finish the failed hold: $PA_ST"
+  pc_skeleton "$PC_DST"
+  jq -e '.held == [2]' <<<"$PC_CTL" >/dev/null && jq -e 'length == 2' <<<"$PC_ISSUES" >/dev/null \
+    || fail "project retry filed again or did not hold issue #2: $PC_CTL $PC_ISSUES"
+  # The worst moment for a retry: the issue is filed but not recorded or held, the owner closed and renamed it, and
+  # another member copied its job id to their older issue.
   cp "$T/$CASE/control.kept" "$control" || fail "could not restore the control record"
   pc_forget_skeleton "$PA_JOB_ID"
-  pc_local "$PC_DST" 'tracker_call close_issue "{\"number\":2}" && tracker_call edit_issue "{\"number\":2,\"title\":\"Skeleton\"}"
+  pc_local "$PC_DST" 'tracker_call edit_issue "$(cat "'"$T/$CASE/body.kept"'")" && tracker_call close_issue "{\"number\":2}" && tracker_call edit_issue "{\"number\":2,\"title\":\"Skeleton\"}"
     tracker_call edit_issue "{\"number\":1,\"title\":\"Set up the project skeleton\",\"body\":\"Filed by Conveyor project job '"$PA_JOB_ID"'.\"}"' \
     >/dev/null || fail "could not change the issues"
   pa_run_step skeleton

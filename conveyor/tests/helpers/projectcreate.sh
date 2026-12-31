@@ -321,32 +321,23 @@ pc_forget_skeleton() { # <job_id>
   jq 'del(.skeletonIssue)' "$st" > "$st.new" && mv "$st.new" "$st" || fail "could not drop the issue from $st"
 }
 
-# Run the real steps of an empty `--home local` create up to the pack, with no --about.
+# Run the real steps of an empty `--home local` create up to the skeleton step, with no --about. Only doctor is marked done
+# without a run: it fails on a host whose temp folder has a path too long for the conveyor-term socket.
 pc_local_ready() { # -> sets PC_DST, PA_JOB_ID, PA_ST and what pa_fresh_sample sets
-  local step
+  local step st
   pa_fresh_sample "$CASE"
   PC_DST=$T/$CASE/app
   jq -n '{setupArgs: ["--owner", "Dana", "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]}' \
     > "$T/$CASE/answers.json" || fail "could not write answers"
   pc_validate_create --name app --folder "$PC_DST" --starter empty --home local --answers "$T/$CASE/answers.json"
   pa_init_job "$PA_SPEC" pc-local
-  for step in mkdir copy first-commit repository push setup; do
+  for step in check mkdir copy first-commit repository push setup commit; do
     pa_run_step "$step"
     [ "$PA_STEP_RC" = 0 ] || fail "local create $step step failed (rc=$PA_STEP_RC): $PA_ST"
   done
-}
-
-# PATH without the folders that hold <cli>. A folder of links to the other programs of $G stands in for $G.
-pc_path_without() { # <cli>
-  local d f out=$T/$CASE/without-$1
-  mkdir -p "$out" || fail "could not create $out"
-  for f in "$G"/*; do
-    [ ! -x "$f" ] || [ "${f##*/}" = "$1" ] || ln -s "$f" "$out/" || fail "could not link $f"
-  done
-  while IFS= read -r -d : d; do
-    [ -x "$d/$1" ] || out+=:$d
-  done <<<"$PATH:"
-  printf '%s\n' "$out"
+  st=$PA_JOBS/$PA_JOB_ID.state.json
+  jq '.steps |= map(if .name == "doctor" then .state = "done" else . end)' "$st" > "$st.new" && mv "$st.new" "$st" \
+    || fail "could not mark doctor done in $st"
 }
 
 # Build the saved pre-push GitHub `project create` stage once per runner into <folder>.

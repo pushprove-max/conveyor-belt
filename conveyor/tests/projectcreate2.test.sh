@@ -115,38 +115,35 @@ t_projectcreatecopyro() {
 
 # Bug caught: non-clone marketplace copy could not create a machine-only local project with failing gh because
 # headof() did not fall back to _su_release_git() when gh was unavailable or unauthenticated; or its skeleton step
-# failed as the release that the project follows has no lib/automations.sh and no heldopen().
+# failed as the release that the project follows has no lib/automations.sh and no heldopen(), after it filed and held the
+# issue and before it said that the issue has no builder, as claude is not installed.
 t_projectcreatenoclone() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local encl copy plugin_src plugin_bare dst bare ans id rc first_sha ghlog
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PC_CTL PC_ISSUES PATH=$PATH
+  local encl copy plugin_src plugin_bare dst bare ans id rc first_sha ghlog why='claude is not installed on this host (not on PATH)'
   pa_fresh_sample "$CASE"
+  PATH=$(without claude) || fail "without claude gave no PATH"
   encl=$T/$CASE/encl
   copy=$encl/cache/plugin
   plugin_src=$T/$CASE/plugin-src
   plugin_bare=$T/$CASE/plugin-origin.git
   ghlog=$T/$CASE/gh.log
-  mkdir -p "$copy/.claude-plugin" "$copy/.claude/scripts" "$plugin_src/.claude-plugin" "$plugin_src/.claude/scripts" \
-    || fail "could not create marketplace copy dirs"
+  mkdir -p "$copy/.claude-plugin" "$copy/.claude/scripts" "$plugin_src" || fail "could not create marketplace copy dirs"
   copy_engine "$copy/conveyor" || fail "copy_engine failed"
-  copy_engine "$plugin_src/conveyor" || fail "copy_engine plugin_src failed"
   cp "$SRC/../.claude/scripts/requirements.txt" "$copy/.claude/scripts/requirements.txt" \
-    && cp "$SRC/../.claude/scripts/requirements.txt" "$plugin_src/.claude/scripts/requirements.txt" \
     || fail "could not copy Board requirements.txt"
-  # The release as one from before both: doctor has the count under another name.
-  rm "$plugin_src/conveyor/lib/automations.sh" \
-    && perl -ni -e 'print unless m{/automations\.sh"}' "$plugin_src/conveyor/lib/runjobs.sh" \
-    && perl -pi -e 's/\bheldopen\b/oldheld/' "$plugin_src/conveyor/lib/tracker.sh" "$plugin_src/conveyor/lib/setup.sh" \
-    && ! grep -rqw heldopen "$plugin_src/conveyor/lib/tracker.sh" "$plugin_src/conveyor/lib/setup.sh" \
-    || fail "could not make the older release"
+  # The real release, with neither lib/automations.sh nor heldopen().
+  git -C "$SRC/.." archive -o "$T/$CASE/release.tar" v1.68.0 -- . ':(exclude)conveyor/tests' \
+    && tar -xf "$T/$CASE/release.tar" -C "$plugin_src" \
+    || fail "could not read release v1.68.0 from this checkout: it needs the tag (git fetch origin tag v1.68.0)"
   jq -n '{name: "conveyor-belt", repository: "https://github.com/example/conveyor-belt"}' \
     > "$copy/.claude-plugin/plugin.json" || fail "could not write plugin manifest"
   cp "$copy/.claude-plugin/plugin.json" "$plugin_src/.claude-plugin/plugin.json" || fail "could not copy manifest"
-  git -C "$plugin_src" init -q -b main && git -C "$plugin_src" add -A \
-    && git -C "$plugin_src" commit -q -m "Release v1.0.0" \
-    && git -C "$plugin_src" tag -a v1.0.0 -m "v1.0.0" \
+  git -C "$plugin_src" init -q -b main && git -C "$plugin_src" add -A -f \
+    && git -C "$plugin_src" commit -q -m "Release v1.68.0" \
+    && git -C "$plugin_src" tag -a v1.68.0 -m "v1.68.0" \
     && git init -q --bare -b main "$plugin_bare" \
-    && git -C "$plugin_src" push -q "$plugin_bare" main v1.0.0 \
+    && git -C "$plugin_src" push -q "$plugin_bare" main v1.68.0 \
     || fail "could not build tagged plugin bare repository"
   git config --global "url.file://$plugin_bare.insteadOf" "https://github.com/example/conveyor-belt" \
     || fail "could not configure git insteadOf for plugin repository"
@@ -174,12 +171,26 @@ EOF
     --name noclone-app --folder "$dst" --starter empty --home local --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create from non-clone copy did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
+  # The default builder runs on claude, so doctor stops the job until the owner sets a builder that is installed.
+  jq -e '.state == "failed" and (.steps[-2:] | map(.state) == ["failed", "waiting"])' <<<"$PA_ST" >/dev/null \
+    || fail "create without claude should stop at doctor: $PA_ST"
+  (cd "$dst" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN=$dst bash "$X" control model codex gpt-6.1-sol medium) >/dev/null \
+    || fail "could not set the project's builder"
+  PATH="$PA_BIN:$PATH" bash "$copy/conveyor/conveyor.sh" project retry "$id" >/dev/null || fail "project retry from the non-clone copy did not start"
+  pa_wait_terminal "$id"
   jq -e '
     .state == "done"
     and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor", "skeleton"])
     and all(.steps[]; .state == "done" and .reason == null)
   ' <<<"$PA_ST" >/dev/null || fail "non-clone create should finish with failing gh via git tag fallback: $PA_ST"
-  grep -Fq "release v1.0.0, the newest release" "$PA_JOBS/$id.log" || fail "doctor missed the release found from tags"
+  jq -e --arg w "$why" '.skeletonIssue.number == 1 and .skeletonIssue.held == true and .skeletonIssue.noBuilder == $w
+    and (.steps[-1] | .heldCount == 1 and (.lastLine | endswith("with no builder of its own: " + $w)))' <<<"$PA_ST" >/dev/null \
+    || fail "the skeleton step did not say what it filed: $PA_ST"
+  pc_skeleton "$dst"
+  jq -e '.held == [1] and .cards == {}' <<<"$PC_CTL" >/dev/null || fail "wrong hold or builder: $PC_CTL"
+  jq -e --arg w "$why" 'length == 1 and (.[0].body | contains("This issue has no builder of its own: " + $w))' <<<"$PC_ISSUES" >/dev/null \
+    || fail "wrong issues: $PC_ISSUES"
+  grep -Fq "release v1.68.0, the newest release" "$PA_JOBS/$id.log" || fail "doctor missed the release found from tags"
   ! jq -e 'any(.setupArgs[]?; . == "--pin")' "$PA_JOBS/$id.job.json" >/dev/null \
     || fail "saved job unexpectedly injected --pin: $(cat "$PA_JOBS/$id.job.json")"
   jq -e '.tracker == {"type":"local","storage":"state","forge":"none"} and .defaultBranch == "main" and .plugin == {"follow":"releases"}' \
