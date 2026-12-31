@@ -34,7 +34,7 @@ planrenamesave() {
 # Both locks stay held until the complete plan becomes visible to plan list.
 plancopysave() (
   local src=$PLANS/$1 id stage kind dir f name decisions=0 versions=0
-  for f in "$src/"{plan.json,messages.jsonl,artifacts,artifacts/decision,artifacts/mockup,attachments,filing,filing/journal.json,reviews}; do
+  for f in "$src/"{plan.json,messages.jsonl,artifacts,artifacts/decision,artifacts/mockup,artifacts/spec,attachments,filing,filing/journal.json,reviews}; do
     [ ! -L "$f" ] || { plandie "Cannot duplicate a plan through a link."; return; }
   done
   planidle "$1" || return
@@ -50,7 +50,7 @@ plancopysave() (
   stage=$(mktemp -d "$PLANS/.copy.XXXXXXXX") || return 1
   trap 'rm -rf "$stage"' EXIT
   cp "$src/messages.jsonl" "$stage/" || return 1
-  for dir in artifacts/decision artifacts/mockup attachments; do
+  for dir in artifacts/decision artifacts/mockup artifacts/spec attachments; do
     kind=${dir##*/}
     mkdir -p "$stage/$dir" || return 1
     for f in "$src/$dir/"*; do
@@ -66,7 +66,7 @@ plancopysave() (
   done
   jq -ec --arg id "$id" --arg name "$2" --arg now "$(clock)" \
     '{id: $id, name: $name, created: $now, updated: $now, planRev: 1, state: "done", cli, model, effort, planusd, run, pid: null, pstart: null, reason: null}
-     + (with_entries(select(.key | IN("shots", "issueNum", "issueTitle", "description", "issueRepo"))))' \
+     + (with_entries(select(.key | IN("shots", "issueNum", "issueTitle", "description", "issueRepo", "spec"))))' \
     "$src/plan.json" > "$stage/plan.json" || return 1
   planmoveshots "$stage" "$PLANS/$id" \
     || { plandie "Plan $1 has an invalid or missing screenshot or its paths could not be saved; nothing copied" 1; return; }

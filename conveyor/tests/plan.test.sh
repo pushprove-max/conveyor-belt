@@ -401,7 +401,7 @@ t_plandraft() {
   [ "$(loop plan list | jq -c '.[0].batchFresh')" = false ] || fail "a pick after the draft left batchFresh true"
   n=$(wc -l < "$STUB/pl-args")
   out=$(loop plan review "$id" --seat claude,claude-sonnet-5-5,high,arch 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"the plan has no draft of its issues for the decisions as they are: run plan draft $id"* ]] \
+  [ "$rc" = 2 ] && [[ $out == *"the plan has no draft of its issues for the decisions, mockups and spec as they are: run plan draft $id"* ]] \
     && [ ! -e "$ST/plans/$id/reviews/2" ] && [ "$(wc -l < "$STUB/pl-args")" = "$n" ] \
     || fail "plan review on a stale batch was not refused with the text that names plan draft, or started a round (exit $rc): $out"
 }

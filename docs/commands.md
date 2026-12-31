@@ -1435,7 +1435,20 @@ Plans:
   plan's `planRev`. `<dollars>` must be a positive number up to `999999.999999`, with up to 6 decimal places. The
   command changes nothing and exits 2 for an invalid amount, a stale `--rev`, a live run or review, or an unfinished
   filing.
-- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan recover`, `plan resend`, `plan repair`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
+- `plan spec <id> [--rev <planRev>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] <spec.md | ->`
+  attaches or replaces `artifacts/spec/spec.md` on an idle plan. Conveyor accepts non-blank UTF-8 Markdown without
+  NUL bytes up to 300,000 bytes. Pass `-` to read the spec from standard input. It refuses symlinks, non-regular
+  files, stale revisions, active runs, active reviews, and plans where filing has started. When the content changes,
+  Conveyor saves the new bytes, updates the spec metadata in `plan.json`, adds 1 to `planRev`, makes `batchFresh`
+  `false`, and marks the latest review round stale. When the bytes match the stored spec, Conveyor prints
+  `Spec unchanged` and changes nothing.
+- `plan read-spec <id>` prints the stored spec as JSON with `name`, `sha256`, `bytes`, `updatedAt`, `sourcePath`,
+  `sourceSessionId`, and `markdown`. It computes `sha256` and `bytes` from `artifacts/spec/spec.md` and uses `null`
+  when `sourcePath` or `sourceSessionId` is not set. It exits 2 if the spec is missing, a symlink, not a regular file,
+  or over 300,000 bytes, or if `spec.md` was changed by hand. If `plan spec` fails while it saves, `plan read-spec`
+  still prints the spec from before, but `planRev` can be 1 higher and `batchFresh` `false`. Run `plan spec` again to
+  finish the update, or save a new draft to keep the spec from before.
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan spec`, `plan recover`, `plan resend`, `plan repair`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
@@ -1450,7 +1463,7 @@ Plans:
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
-  decisions, mockups, screenshots, description, linked GitHub issue, planner and cap. It starts at revision 1
+  decisions, mockups, specs, screenshots, description, linked GitHub issue, planner and cap. It starts at revision 1
   with no spend, draft, review or issues filed from the plan.
 - `plan move <id> --to <project> --rev <planRev>` moves an idle, unfiled plan to another local project in
   `conveyor/host.json`. If a screenshot is missing, the plan stays in the source project.
@@ -1497,15 +1510,17 @@ Plans:
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
   that each one was saved as, and its `decisionShas` the `sha256` of each one's text, in the same order. The decisions
   `batch` and `plan` are not in them. Its `batchFresh`
-  is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
-  now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
-  `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
+  is `true` when the plan has a decision `batch` that `plan draft` made from the decisions, mockups and
+  specs as they are now. For a batch that you kept with `plan artifact` on a plan that no draft has kept a batch for, it
+  is `true` until a spec changes. After a spec change, a batch of either kind stays out of date even if you put the
+  earlier spec back. Run `plan draft <id>`, or keep a changed batch if no draft has kept one. `batchFresh` is `false` when the plan has no
+  `batch`, or when a pick, a decision, a mockup or a spec changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on a Claude account that can hold back the cards because every Claude account on the
   host can, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none.
   While that round runs or if it stops or fails, `previousP0` counts open P0s in the last completed round. The
-  round's `manifest` gives the `artifact` and `sha256` of each decision and mockup that the round reviewed. Its
+  round's `manifest` gives the `artifact` and `sha256` of each decision, mockup and spec that the round reviewed. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
   not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`
@@ -1516,9 +1531,10 @@ Plans:
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), `queue`
   (`true` or `false`), `queued` (the UTC time of the release, or `null`), and the
   state of each issue: `null` before a filing.
-- `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
-  `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
-  text again changes nothing.
+- `plan artifact <id> decision|mockup|spec <name> <file | ->` keeps a decision, a mockup or a spec of the plan, in
+  `artifacts/` of its folder. It refuses symlinks and non-regular files. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
+  text again changes nothing. A spec follows the rules of `plan spec`: the plan must be idle, with no filing started. The
+  name `spec.md` replaces the spec that `plan read-spec` prints, and its metadata.
 - `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
   6 reviewers, and then with a Judge if you give one. The Judge is not one of the 6. Reviewers on CLIs other than Codex
   run at the same time. Then each Codex reviewer runs on its own. Each seat is
@@ -1571,7 +1587,7 @@ Plans:
   needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
-  If you change a decision or mockup after `plan draft <id>`, both `plan preflight` and the first `plan file`
+  If you change a decision, mockup or spec after `plan draft <id>`, both `plan preflight` and the first `plan file`
   refuse the draft. Run `plan draft <id>` again. If a filing stopped after Conveyor saved its journal,
   `plan file` resumes with the frozen batch even if a decision or mockup changed.
 - `plan file <id> [--rev <planRev>] [--queue]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan

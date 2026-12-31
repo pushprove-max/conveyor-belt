@@ -29,7 +29,7 @@ pf_generated() {
 pf_recorddraft() {
   local of record=$ST/plans/$PFID/plan.json
   of=$( . "$SRC/lib/planreview.sh" && . "$SRC/lib/plandraft.sh" && PLANS=$ST/plans plandraftof "$PFID" ) &&
-    jq --arg of "$of" '.draftOf = $of' "$record" > "$record.new" && mv "$record.new" "$record" || fail "record draft inputs"
+    jq --arg of "$of" '.draftOf = $of | del(.batchStale)' "$record" > "$record.new" && mv "$record.new" "$record" || fail "record draft inputs"
 }
 # The setup of a plain-plan filing case (pf_setup's artifacts plus decision/plain, decision/batch with no mockup,
 # round 1 with no finding, and plain.md alongside plan.md, ui.html, b2, b3, batch.json).

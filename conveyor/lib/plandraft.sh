@@ -97,7 +97,7 @@ plandraftsave() {
   [[ ${5:-} != preview ]] || return 0
   why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '(. + {draftOf: $h, draftPoints: ($faults + $points[0])}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
+    && plansave "$1" '(. + {draftOf: $h, draftPoints: ($faults + $points[0])}) | del(.batchStale) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
       --argjson faults "$faults" \
       --slurpfile points <(printf '%s' "$why") --arg h "$o" --arg rn "$rn" \
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
@@ -144,21 +144,23 @@ planrecover() {
   plansave "$1" '.state = "done" | .reason = null | .incorporatedFindings = .draftFrom.acceptedFindings'
 }
 # <id> [manifest]: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
-# decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
+# decision/plan, the two a draft writes: the state of the decisions, mockups and specs a batch was drafted from (draftOf).
 plandraftof() {
   local m=${2-}
   if [ $# -eq 1 ]; then m=$(prvmanifest "$PLANS/$1/artifacts") || return 1; fi
   m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
 }
-# <id> [manifest]: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
-# they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false with no
-# batch, or one drafted from others (a pick, a decision or a mockup saved since its draft turn started, while it ran
-# too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
+# <id> [manifest]: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions, mockups
+# and specs as they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false
+# with no batch, one saved before the last spec change (batchStale, planspecstore(): the old spec put back does not make it
+# fresh), or one drafted from others (a pick, a decision, a mockup or a spec saved since its draft turn started, while it
+# ran too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
 planbatchfresh() {
   local o x
   [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
-  o=$(jq -r '.draftOf // empty' "$PLANS/$1/plan.json") || return 1
+  o=$(jq -r 'if .batchStale then "stale" else .draftOf // empty end' "$PLANS/$1/plan.json") || return 1
   [ -n "$o" ] || { echo true; return 0; }
+  [ "$o" != stale ] || { echo false; return 0; }
   x=$(plandraftof "$@") || return 1
   if [ "$x" = "$o" ]; then echo true; else echo false; fi
 }

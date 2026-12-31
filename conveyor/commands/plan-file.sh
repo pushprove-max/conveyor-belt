@@ -150,7 +150,7 @@ pfready() {
       elif .kind == "planItems" then "Issue \(.issue): \(.text)" else empty end) // empty' "$PLANS/$1/plan.json") || return 1
     [ -z "$fault" ] || { plandie "$fault"; return; }
     fresh=$(planbatchfresh "$1") || return 1
-    [ "$fresh" = true ] || { plandie "A decision or mockup changed since the draft. Run plan draft $1 before you check or file the issues."; return; }
+    [ "$fresh" = true ] || { plandie "A decision, mockup or spec changed since the draft. Run plan draft $1 before you check or file the issues."; return; }
   fi
   pfplanissues "$2" --check
 }

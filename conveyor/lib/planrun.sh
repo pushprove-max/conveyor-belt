@@ -7,7 +7,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #   spend.jsonl         the planning spend ledger, one line a run: {plan, run, time, cli, model, effort, usd, step};
 #                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh). A review seat's
 #                       line has review and seat in place of run (lib/planreview.sh).
-#   <id>/artifacts/, <id>/reviews/  the plan's decisions and mockups and its review rounds (lib/planreview.sh).
+#   <id>/artifacts/, <id>/reviews/  the plan's decisions, mockups and specs and its review rounds (lib/planreview.sh).
 #   <id>/lock           the plan's own lock, taken second.
 #   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
 #                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
@@ -17,6 +17,9 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       mockup: the newest version, decisions or null, acceptedFindings: the accepted versions at launch}),
 #                       incorporatedFindings (the last successful draft's acceptedFindings, planfinish()),
 #                       draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
+#                       batchStale (true from a spec change, planspecstore(), until the next batch is saved),
+#                       spec (the metadata of artifacts/spec/spec.md) and specWas (that of the spec it replaces, or null:
+#                       there only while that replacement is not finished, planspecsettle()),
 #                       draftPoints (filing faults at the last save and any unreadable answer since then),
 #                       repairRun and repairRev (the targeted repair run and its revision at launch),
 #                       draftRepair (the repair note when the saved draft's issues block was repaired, plandraftsave();
@@ -97,7 +100,7 @@ planlocked() {
   local id=$1; shift
   planhome || return 1
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" \
-      && planeditfinish "$id" && planvisible "$id" "$1" && "$@" )
+      && planeditfinish "$id" && planvisible "$id" "$1" && planspecsettle "$id" && "$@" )
 }
 # <id> <jq filter> [jq option...]: plan.json changed by the filter, written to a new file then moved over it. The
 # caller holds the plan's lock.
@@ -784,6 +787,7 @@ plantitle() {
     first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
     | if . == null then . else split("\n")[0] | trimtitle end' "$m"
 }
+. "$HERE/lib/planspec.sh" || exit 1
 . "$HERE/lib/planedit.sh" || exit 1
 . "$HERE/lib/planlist.sh" || exit 1
 . "$HERE/lib/planshots.sh" || exit 1
@@ -798,7 +802,7 @@ plancmd() {
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
-    update-issue:3 | edit:4 | edit:5 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | recover:1 | recover:3 | resend:1 | resend:3 | repair:1 | repair:3 | repair:4 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
+    update-issue:3 | edit:4 | edit:5 | read-draft:1 | spec:[2-9] | spec:10 | read-spec:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | recover:1 | recover:3 | resend:1 | resend:3 | repair:1 | repair:3 | repair:4 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -852,6 +856,8 @@ plancmd() {
         move) planmove "$@" ;;
         edit) planedit "$@" ;;
         read-draft) planlocked "$1" planreaddraft "$1" ;;
+        spec) planspecset "$@" ;;
+        read-spec) planlocked "$1" planspecread "$1" ;;
         step) m=$(planmsg "$u") || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" "" "" "$cli" "$model" "$effort" ;;
         mockup) m=$(planmsg "$u") || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" mockup ;;
         draft)
@@ -881,6 +887,6 @@ plancmd() {
         preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], repair <id> [--rev <planRev> [-]], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], spec <id> [--rev <planRev>] [--name <filename.md>] [--source-path <path>] [--source-session <id>] <spec.md | ->, read-spec <id>, recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], repair <id> [--rev <planRev> [-]], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup|spec <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }
