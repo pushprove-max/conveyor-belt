@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Active count, expiry, last read time and guide shared by the eight Self-heals views.
+// Active count, expiry, last read time and guide shared by the six Self-heals views.
 window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
   const RULES_AT = { view: 'settings', group: 'automation' };  // where Rules › Self-heals opens (headEl, drawHead)
   const CARDS_DOC ='https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';

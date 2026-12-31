@@ -7,7 +7,7 @@
     first: 'Scan tracked files at one commit and compare each guard with the code it blocks.',
     judge: 'A read-only model reviews possible conflicts and drafts cards.',
     finding: 'conflict', left: 'Guard', right: 'Conflicting feature / guard', leftKey: 'guard', rightKey: 'conflict',
-    callouts: true,
+    callouts: true, impactLabel: 'Broken functionality:',
     pairId: /^(?:guard-blocks-feature|guard-contradiction|guard-false-positive|guard-breaks-recovery):[0-9a-f]{16}$/,
     conditions: [
       { label: 'Breaks feature', chip: 'breaks', tone: 'bad', priority: 'P1' },

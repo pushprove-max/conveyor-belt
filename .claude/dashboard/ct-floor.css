@@ -712,3 +712,10 @@ li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); bor
 @media (max-width: 900px) {
   .sh-audit-callouts { grid-template-columns: minmax(0, 1fr); }
 }
+/* Unified Code Audits scanner switcher (parts/heals-audits-hub.js). */
+.sh-pane-audits:not([hidden]) { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sh-audits-hub { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.sh-audits-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.sh-audits-pill:hover { border-color: var(--border-strong); }
+.sh-audits-pill.active, .sh-audits-pill[aria-selected="true"] { background: var(--info-bg); border-color: var(--accent); color: var(--accent); }
+.sh-audit-dot-live { background: var(--accent); }

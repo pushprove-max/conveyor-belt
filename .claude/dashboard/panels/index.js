@@ -4,6 +4,14 @@ window.DASH_PANELS = ['machine', 'board','rules', 'needs', 'belt', 'belt3d', 'te
 // The one list of the Benchmarks tab's pages ([key, label], its ?view=), in their order: panels/bench.js's own row of
 // pages and, on index.html, the Benchmarks views of the view ribbon (parts/ct-shell-rules.js).
 window.DASH_BENCH_PAGES = [['score', 'Scoreboard'], ['versions', 'Versions & Drift'], ['compare', 'Compare'], ['run', 'Live Run'], ['task', 'Task'], ['map', 'Task Map'], ['plan', 'Plan a Run']];
+// The one ordered list of Self-heals code audit scanners ({key, label, part}). Adding a scanner is one config part
+// (parts/heals-<key>.js), one entry in DASH_PARTS, and one entry here; DASH_APP.codeAudits aliases this list.
+window.DASH_CODE_AUDITS = [
+  { key: 'ssot', label: 'SSOT Drift', part: 'heals-ssot' },
+  { key: 'fallbacks', label: 'Silent Fallbacks', part: 'heals-fallbacks' },
+  { key: 'guards', label: 'Guard Conflicts', part: 'heals-guards' },
+];
+if (window.DASH_APP) window.DASH_APP.codeAudits = window.DASH_CODE_AUDITS;
 // The files split from the panel files (parts/), loaded after app.js's own parts (app.js, DASH_APP.parts) and before
 // the panels: each panel file's, in the order that file asks for them; and parts/plan-page.js, the Plan tab's page,
 // which registers its panel itself, after its parts plan-state.js, plan-poll.js, plan-md.js, plan-decisions.js, plan-review.js, plan-start.js, plan-file-edit.js, plan-file.js, plan-actions.js, plan-list.js, plan-patch.js, plan-picks.js and plan-live.js.
@@ -13,4 +21,4 @@ window.DASH_PARTS = ['parts/units-data.js', 'parts/local-issues.js', 'parts/belt
   'parts/verify-ui.js', 'parts/failed-tests.js',
   'parts/tests-runs.js', 'parts/tests-mutation.js', 'parts/tests-actions.js', 'parts/tests-debug.js', 'parts/tests-suite.js', 'parts/tests-patterns.js', 'parts/tests-reset.js', 'parts/tests-sort.js', 'parts/tests-rows.js',
   'parts/bench-score.js', 'parts/bench-versions.js', 'parts/bench-run.js', 'parts/bench-plan.js',
-  'parts/heals-cards.js', 'parts/heals-sheet.js', 'parts/heals-audit.js', 'parts/heals-check.js', 'parts/heals-fix.js', 'parts/heals-help.js', 'parts/heals-head.js', 'parts/heals-docs.js', 'parts/heals-quotes.js', 'parts/heals-audit-tabs.js', 'parts/heals-audit-actions.js', 'parts/heals-codeaudit.js', 'parts/heals-ssot.js', 'parts/heals-fallbacks.js', 'parts/heals-guards.js', 'parts/heals-dropped.js', 'parts/heals-detail.js', 'parts/heals-page.js', 'parts/metrics-read.js', 'parts/metrics-spark.js', 'parts/metrics-rates.js', 'parts/needs-actions.js', 'parts/needs-amend.js', 'parts/needs-ask.js', 'parts/needs-autopilot.js', 'parts/needs-decisions.js', 'parts/needs-shots.js','parts/health-work.js', 'parts/health-steps.js', 'parts/health-snap.js','parts/health-clis-rules.js', 'parts/health-clis.js', 'parts/health-perf.js', 'parts/health-tuning.js', 'parts/health-plugin.js', 'parts/health-stream.js','parts/release-actions.js', 'parts/release-skip.js', 'parts/release-notes.js', 'parts/release-scan.js'];
+  'parts/heals-cards.js', 'parts/heals-sheet.js', 'parts/heals-audit.js', 'parts/heals-check.js', 'parts/heals-fix.js', 'parts/heals-help.js', 'parts/heals-head.js', 'parts/heals-docs.js', 'parts/heals-quotes.js', 'parts/heals-audit-tabs.js', 'parts/heals-audit-actions.js', 'parts/heals-codeaudit.js', 'parts/heals-ssot.js', 'parts/heals-fallbacks.js', 'parts/heals-guards.js', 'parts/heals-audits-hub.js', 'parts/heals-dropped.js', 'parts/heals-detail.js', 'parts/heals-page.js', 'parts/metrics-read.js', 'parts/metrics-spark.js', 'parts/metrics-rates.js', 'parts/needs-actions.js', 'parts/needs-amend.js', 'parts/needs-ask.js', 'parts/needs-autopilot.js', 'parts/needs-decisions.js', 'parts/needs-shots.js','parts/health-work.js', 'parts/health-steps.js', 'parts/health-snap.js','parts/health-clis-rules.js', 'parts/health-clis.js', 'parts/health-perf.js', 'parts/health-tuning.js', 'parts/health-plugin.js', 'parts/health-stream.js','parts/release-actions.js', 'parts/release-skip.js', 'parts/release-notes.js', 'parts/release-scan.js'];

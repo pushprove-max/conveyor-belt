@@ -5929,7 +5929,7 @@ whose failure heals by itself. A card waits longer, a step runs again, or text i
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
-With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
 - Each view starts with its name, the project and the active count. The line below gives the expiry
   and when the Board read the list. Real bugs never expire. **What is a self-heal?** opens the guide.
@@ -5993,11 +5993,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. Beside the guide, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
-- **Sub-views**: the view ribbon splits **Self-heals** into eight views with live counts: **Overview &
-  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Silent Fallbacks** (`view=fallbacks`), **Guard Conflicts** (`view=guards`), **Checks &
+- **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
+  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
-  message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks` or `view=guards` maps to `view=audits` with
+  `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
+  message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
   with at least 10 entries and shows the total entries in those areas.
   **Seen Again** counts entries seen again in the last 7 days. **Leave in 7d** counts those with 7 days or less
@@ -6151,11 +6152,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **SSOT Drift**, **Silent Fallbacks** and **Guard Conflicts** keep the scan bar, count tiles and tabs even with
-  no findings. Use the tiles or tabs to see open, filed or dismissed findings. Filter open findings by condition
-  or search their text. **Show 50 more** adds 50 rows. With all projects in **Show**, you can read findings across
-  projects. Pick one project to run an audit or change a finding.
-- **SSOT Drift** (`view=ssot`) compares copies with their source at one commit
+- **Code Audits** (`view=audits`) groups **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts** and any
+  added scanner under one permanent sub-tab. The ribbon badge shows **LIVE** while any scanner runs or waits in
+  the queue, or the sum of open findings across all scanners. Switch scanners with the pills (`audit=<key>`).
+  Each scanner keeps its own unsaved card edits, filters, expanded cards and selections when you switch pills.
+  Each scanner keeps the scan bar, count tiles and tabs even with no findings. Use the tiles or tabs to see open,
+  filed or dismissed findings. Filter open findings by condition or search their text. **Show 50 more** adds 50 rows.
+  With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
+- **SSOT Drift** (`audit=ssot`, or legacy `view=ssot`) compares copies with their source at one commit
   ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
   Click **Run SSOT Drift audit** twice. Step cards show progress above earlier results.
   You can also stop the audit with **Stop** on the Tests tab.
@@ -6165,16 +6169,16 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
   For one finding, open **Preview card spec** and select **File held** or **File & queue** twice.
 
-- **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
+- **Silent Fallbacks** (`audit=fallbacks`, or legacy `view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
   Choose one project and enter an optional area path. Select **Run Silent Fallbacks audit** twice to start a bounded scan.
-  The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
   Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
   Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for verification results.
 
-- **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
+- **Guard Conflicts** (`audit=guards`, or legacy `view=guards`) shows where a guard blocks a feature or conflicts with another guard.
   Choose a project and select **Run Guard Conflicts audit** twice.
   Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
   Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
@@ -6195,7 +6199,7 @@ To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as i
 **Select all visible** checks the matching findings. **Invert** switches the checks on those findings.
 Both keep selections outside the filter. The filing bar counts all selected findings. **Clear** removes all checks.
 
-On all three audit tabs, enter an area path to limit the scan or leave it blank for the whole repository.
+In each scanner under **Code Audits**, enter an area path to limit the scan or leave it blank for the whole repository.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a

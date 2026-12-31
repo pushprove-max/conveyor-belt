@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals Board v2 subribbon views (SUBS.selfheals in parts/ct-shell-rules.js, parts/ct-shell.js,
-// parts/heals-page.js, parts/heals-docs.js, parts/heals-dropped.js; issue 3667): eight ribbon tabs with live counts,
+// parts/heals-page.js, parts/heals-docs.js, parts/heals-dropped.js; issues 3667, 4673): six ribbon tabs with live counts,
 // backward-compatible ?list=docs -> ?view=docs routing, KPI tile and area kind pill jumps into filtered Entries and
-// Dropped & Harm, per-view empty state (keeping docs, ssot, fallbacks, guards, tools and dropped usable at 0 active entries), Docs lazy
+// Dropped & Harm, per-view empty state (keeping docs, audits with ssot/fallbacks/guards, tools and dropped usable at 0 active entries), Docs lazy
 // render/rowSig/checks, and in-place refreshes.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
@@ -105,7 +105,7 @@ test('All three audits keep their controls and read-only tabs with all projects 
   }));
   const w = live({ query: '?tab=selfheals&view=ssot' }, d);
   for (const view of ['ssot', 'fallbacks', 'guards']) {
-    $(w, `#subribbon [data-sub="${view}"]`).click();
+    $(w, `.sh-audits-hub [data-audit="${view}"]`).click();
     await settle();
     const pane = $(w, `.sh-pane-${view}`);
     assert.equal(pane.querySelectorAll('.vfy-kpi').length, 3);
@@ -221,9 +221,9 @@ test('Self-heals keeps the active count without repeating the page title', () =>
   assert.doesNotMatch(facts.textContent, /Overview & Areas/);
 });
 
-// Bug it catches (#3667): Self-heals lacked the eight Board v2 .subribbon tabs with live counts, left the old inline
+// Bug it catches (#3667, #4673): Self-heals lacked the six Board v2 .subribbon tabs with live counts, left the old inline
 // 2-tab bar, failed to switch panes cleanly on ribbon clicks, or broke backward-compatible ?list=docs -> ?view=docs routing.
-test('Subribbon: eight tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {
+test('Subribbon: six tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {
   const w = show();
   assert.equal($(w, '#subribbon').hidden, false, 'Self-heals shows the Board v2 subribbon');
   assert.equal($(w, '.sh-head + [role="tablist"]'), null, 'old inline 2-tab bar is removed');
@@ -231,9 +231,7 @@ test('Subribbon: eight tabs with live counts switch panes and preserve ?list=doc
     ['areas', 'Overview & Areas', '2', 'true'],
     ['entries', 'Entries', '3', 'false'],
     ['docs', 'Docs', '2', 'false'],
-    ['ssot', 'SSOT Drift', null, 'false'],
-    ['fallbacks', 'Silent Fallbacks', null, 'false'],
-    ['guards', 'Guard Conflicts', null, 'false'],
+    ['audits', 'Code Audits', null, 'false'],
     ['tools', 'Checks & Auto-Fix', null, 'false'],
     ['dropped', 'Dropped & Harm', '3', 'false'],
   ]);
@@ -241,11 +239,11 @@ test('Subribbon: eight tabs with live counts switch panes and preserve ?list=doc
   assert.equal(shown($(w, '.sh-tiles')), true);
   assert.equal(shown($(w, '.sh-entries')), false);
 
-  for (const sub of ['entries', 'docs', 'ssot', 'fallbacks', 'guards', 'tools', 'dropped', 'areas']) {
+  for (const sub of ['entries', 'docs', 'audits', 'tools', 'dropped', 'areas']) {
     $(w, `#subribbon [data-sub="${sub}"]`).click();
     await settle();
     assert.equal(new URL(w.location.href).searchParams.get('view'), sub, `clicking ${sub} updates ?view=`);
-    assert.deepEqual(activePane(w), [sub], `only the ${sub} pane is visible`);
+    assert.deepEqual(activePane(w), sub === 'audits' ? ['audits', 'ssot'] : [sub], `${sub} pane is visible alone`);
   }
 
   // Checks & Auto-Fix houses the three tool buttons and sort log outside the daily header.
@@ -398,9 +396,9 @@ test('Per-view empty state: 0 active entries shows empty state inside areas and 
   assert.equal($(w, '.sh-pane-docs .state-empty'), null);
   assert.equal(w.document.querySelectorAll('.sh-docs .sh-doc').length, 2, 'Docs stays usable at 0 active entries');
 
-  $(w, '#subribbon [data-sub="ssot"]').click();
+  $(w, '#subribbon [data-sub="audits"]').click();
   await settle();
-  assert.equal(shown($(w, '.sh-pane-ssot .sh-ssot')), true, 'SSOT Drift placeholder stays usable at 0 active entries');
+  assert.equal(shown($(w, '.sh-pane-audits .sh-pane-ssot .sh-ssot')), true, 'Code Audits stays usable at 0 active entries');
 
   $(w, '#subribbon [data-sub="tools"]').click();
   await settle();

@@ -802,7 +802,8 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const doc = w.document;
 
   // Ribbon badge reflects open SSOT findings count; pinned SHA badge separates SHA from hash (#3691) and truncated-coverage banner reads cleanly.
-  assert.equal(doc.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, '3');
+  assert.equal(doc.querySelector('#subribbon [data-sub="audits"] .sub-count').textContent, '3');
+  assert.equal(doc.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, '3');
   const shaBadge = doc.querySelector('.sh-ssot-sha-badge');
   assert.ok(shaBadge.classList.contains('chip'));
   assert.equal(shaBadge.querySelector('.sh-ssot-sha-label')?.textContent, 'SHA');
@@ -1021,7 +1022,8 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(wZero.ACT_FEEDBACK.stateOf('ssot-audit:sample:start'), null, 'transient start feedback clears once run appears');
   assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, 'Stop audit', 'start ok feedback does not overwrite Stop audit');
   assert.equal(wZero.document.querySelector('[data-act="ssot-area"]').disabled, true, 'area input disabled while audit is queued');
-  assert.equal(wZero.document.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, 'LIVE');
+  assert.equal(wZero.document.querySelector('#subribbon [data-sub="audits"] .sub-count').textContent, 'LIVE');
+  assert.equal(wZero.document.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, 'LIVE');
   assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);

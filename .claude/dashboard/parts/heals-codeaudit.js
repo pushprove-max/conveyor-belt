@@ -30,6 +30,7 @@
     max_groups_and_max_bytes: 'candidate group and dossier byte limits reached',
     max_batches: 'wave limit reached',
     max_batches_and_max_bytes: 'wave and dossier byte limits reached',
+    quota: 'quota limit reached',
   };
 
   // ---- pure data helpers (exported for dashboard-logic.heals-ssot.test.mjs) ----
@@ -74,7 +75,7 @@
   function filterOpen(inst, items, cond = 'all', query = '') {
     const q = query.trim().toLowerCase();
     return sortOpen(inst, items).filter((f) => (!cond || cond === 'all' || f.condition === cond) &&
-      (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.fix,
+      (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix,
         ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
         .some((s) => str(s).toLowerCase().includes(q))));
   }
@@ -311,7 +312,8 @@
   }
   const redrawNow = (inst) => {
     const { S } = inst.deps;
-    if (S.m && S.parts && !S.parts.panes[inst.cfg.key].hidden) draw(inst, S.m, true);
+    const pane = S.parts?.panes?.[inst.cfg.key];
+    if (S.m && pane && !pane.hidden && !S.parts.panes.audits?.hidden) draw(inst, S.m, true);
   };
 
   function actionsOf(inst) {
@@ -586,10 +588,13 @@
     top.append(h('code', 'sh-key', f.pairId));
     det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
     if (inst.cfg.callouts) {
+      const impactLabel = inst.cfg.impactLabel || 'Impact:';
       if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
-      if (f.impact) det.append(said(h('p', 'why-block'), `Broken functionality: ${f.impact}`, x));
+      if (f.impact) det.append(said(h('p', 'why-block'), `${impactLabel} ${f.impact}`, x));
       if (f.hiddenEffect) det.append(said(h('p', 'why-block'), `Hidden effect: ${f.hiddenEffect}`, x));
       if (f.effect) det.append(said(h('p', 'why-block'), `Effect: ${f.effect}`, x));
+      if (f.checked) det.append(said(h('p', 'why-block'), `Checked: ${f.checked}`, x));
+      if (f.mismatch) det.append(said(h('p', 'why-block'), `Mismatch: ${f.mismatch}`, x));
     }
     det.append(inst.quotesEl(inst, f, x, sha));
     const slot = inst.ui.cur ? actionsOf(inst).rowFbState(det, x.repo, id, x.repoUrl) : null;

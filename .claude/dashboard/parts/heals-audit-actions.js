@@ -58,8 +58,26 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   function startFb(opts) {
     const af = window.ACT_FEEDBACK;
     if (!af) return null;
+    const onShow = () => {
+      const ov = window.CT_OVERLAYS;
+      const ctx = inst.deps.S?.ctx;
+      const curRepo = ov?.currentRepo?.() || '';
+      if (opts.repo && curRepo && curRepo !== opts.repo && typeof ov?.setProject === 'function') {
+        ov.setProject(opts.repo);
+      }
+      const ds = document.documentElement.dataset;
+      if (ds.ctDest !== 'selfheals' || ds.ctSub !== 'audits') {
+        if (ctx?.param?.('audit') !== inst.cfg.key) ctx?.params?.({ audit: inst.cfg.key, list: null });
+        ov?.go?.('selfheals', 'audits');
+      }
+      if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== inst.cfg.key) {
+        ctx?.params?.({ view: 'audits', audit: inst.cfg.key, list: null });
+      }
+      if (inst.deps.S.parts?.panes?.[inst.cfg.key]?.hidden !== false) ctx?.redraw?.();
+    };
     return af.start({
-      page: inst.cfg.title, dest: 'selfheals', sub: inst.cfg.key,
+      page: inst.cfg.title, dest: 'selfheals', sub: 'audits',
+      onShow,
       onDraw: () => redrawNow(inst),
       ...opts,
       ...(opts.onDraw ? { onDraw: opts.onDraw } : {}),

@@ -22,7 +22,8 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   const w = live({ query: '?tab=selfheals&view=fallbacks&project=sample' }, snapshot({ open: [] }));
   const get = (selector) => w.document.querySelector(selector);
   const act = (name) => get(`[data-act="fallback-${name}"]`);
-  const badge = () => get('#subribbon [data-sub="fallbacks"] .sub-count').textContent;
+  const badge = () => get('#subribbon [data-sub="audits"] .sub-count').textContent;
+  const pillBadge = () => get('.sh-audits-hub [data-audit="fallbacks"] .chip').textContent;
   const input = (name, value, event = 'input') => {
     const el = act(name);
     el.value = value;
@@ -48,6 +49,7 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   act('run').focus();
   snap(w, snapshot({ run: { id, state: 'running' } }));
   assert.equal(badge(), 'LIVE');
+  assert.equal(pillBadge(), 'LIVE');
   assert.equal(w.document.activeElement, act('stop'));
   await post('stop', 'fallback-audit-stop', [id], id);
 
@@ -59,6 +61,7 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   const verified = { ...finding('error-coerced', 'Hides failure', 4), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot({ run: { id, state: 'done' }, open: [a, b, c], filed: [verified] }));
   assert.equal(badge(), '3');
+  assert.equal(pillBadge(), '3');
   get('.sh-pane-fallbacks .vfy-kpi:nth-child(2)').click();
   assert.match(get('[data-fold="filed"]').textContent, /Verified/);
   get('.vfy-tabs button').click();

@@ -23,7 +23,8 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   };
   const w = live({ query: '?tab=selfheals&view=guards&project=sample' }, snapshot('done'));
   const act = name => $(w, `[data-act="guard-${name}"]`);
-  const badge = () => $(w, '#subribbon [data-sub="guards"] .sub-count').textContent;
+  const badge = () => $(w, '#subribbon [data-sub="audits"] .sub-count').textContent;
+  const pillBadge = () => $(w, '.sh-audits-hub [data-audit="guards"] .chip').textContent;
   const send = async (name, action, args, reply) => {
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
@@ -42,6 +43,7 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   act('run').focus();
   snap(w, snapshot('running'));
   assert.equal(badge(), 'LIVE');
+  assert.equal(pillBadge(), 'LIVE');
   assert.equal(w.document.activeElement, act('stop'));
   await send('stop', 'guard-audit-stop', [id], id);
 
@@ -54,6 +56,7 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   const verified = { ...finding(5, 'guard-blocks-feature', 'Breaks feature'), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot('done', [a, d, b, c], [verified]));
   assert.equal(badge(), '4');
+  assert.equal(pillBadge(), '4');
   $(w, '.sh-pane-guards .vfy-kpi:nth-child(2)').click();
   assert.match($(w, '[data-fold="filed"]').textContent, /Verified/);
   $(w, '.vfy-tabs button').click();

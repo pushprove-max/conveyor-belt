@@ -820,7 +820,7 @@
   }
   function fbMeta(raw, repo, where) {
     if (!raw || typeof raw.closest !== 'function' || !repo) return null;
-    if (raw.closest('.rules-note [data-act="undo"], [data-act="preset-undo"], [data-act="undo-bar"]')) return null;
+    if (raw.closest('.rules-note [data-act="undo"], .rules-last [data-act="undo"], [data-act="preset-undo"], [data-act="undo-bar"]')) return null;
     if (raw.closest('.lanes') && (raw.classList?.contains('lanes-grid') || raw.closest('.lanes-tok, .lanes-lane'))) {
       const rEl = raw.closest('.rules-row[data-rule]');
       const rk = rEl ? rEl.dataset.rule : 'lanes';

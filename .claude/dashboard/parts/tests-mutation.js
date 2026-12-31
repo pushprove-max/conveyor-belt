@@ -305,7 +305,7 @@
   const actSaid = (a) => `${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}`;
   // Code audits have a dedicated stop action. Plans and scans take stop as their first argument.
   function stopButton(a, label) {
-    const audit = ['ssot-audit', 'fallback-audit', 'guard-audit'].includes(a.action);
+    const audit = typeof a.action === 'string' && a.action.endsWith('-audit');
     const action = ['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction';
     const b = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', label, () =>
       send(audit ? `${a.action}-stop` : action, audit ? [a.id] : ['stop', a.id],
