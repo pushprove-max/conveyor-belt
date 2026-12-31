@@ -820,7 +820,7 @@ def _resolve_rw_candidates(rw_events, scope_meta, long_lived, lines_by_path, emi
                          [f'{cont["path"]}:{cont["owner"]}:{cont["line"]}'])
 
 
-def _collect_all(valid, trees, cleaned, masked, long_lived, scope_meta, scopes_by_file, scope_text, callers,
+def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, scope_text, callers,
                  use_stale_async, emit):
     lines_by_path = {sf.path: sf.lines for sf in valid}
     rw_events = []
@@ -922,7 +922,7 @@ def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None, u
             site, contender, evidence, subkind, callers=caller_refs,
         ))
 
-    _collect_all(valid, trees, cleaned, masked, long_lived, scope_meta, scopes_by_file, scope_text,
+    _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, scope_text,
                  callers, use_stale_async, emit)
 
     if area:

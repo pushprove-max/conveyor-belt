@@ -426,6 +426,7 @@ class TermBrowserSshUnitTests(unittest.TestCase):
         # Stream toggle sent while reconnecting (open=False, closed=False) must govern post-reconnect resume.
         now = [10.0]
         sent_after_reconn = []
+        stream_active_ev = threading.Event()
 
         def fake_proc(in_r, _out_w, _err_w, _argv):
             dec = _RELAY_MOD.RelayFrameDecoder()
@@ -435,7 +436,10 @@ class TermBrowserSshUnitTests(unittest.TestCase):
                     return 0
                 for kind, payload in dec.feed(chunk):
                     if kind == _RELAY_MOD.RELAY_FRAME_TEXT:
-                        sent_after_reconn.append(json.loads(payload.decode('utf-8')))
+                        msg = json.loads(payload.decode('utf-8'))
+                        sent_after_reconn.append(msg)
+                        if msg == {'type': 'stream', 'active': True}:
+                            stream_active_ev.set()
 
         up = ds._term_browser_host.SshRelayUpstream(
             ['ssh', '-T', '--', _TARGET, 'true'],
@@ -461,9 +465,7 @@ class TermBrowserSshUnitTests(unittest.TestCase):
             now[0] = 12.5
             up.poll_reconnect()
             up.flush_write()
-            deadline = time.monotonic() + 2.0
-            while time.monotonic() < deadline and not any(m == {'type': 'stream', 'active': True} for m in sent_after_reconn):
-                time.sleep(0.02)
+            self.assertTrue(stream_active_ev.wait(timeout=2.0), sent_after_reconn)
             self.assertIn({'type': 'stream', 'active': True}, sent_after_reconn)
         finally:
             up.close()
@@ -572,6 +574,7 @@ class TermBrowserSshRelayTests(unittest.TestCase):
         spawn_count = 0
         seen_argvs = []
         seen_after_reconn = []
+        reconn_stream_ev = threading.Event()
 
         def fake_ssh_script(in_r, out_w, err_w, argv):
             nonlocal spawn_count
@@ -597,7 +600,10 @@ class TermBrowserSshRelayTests(unittest.TestCase):
                     return 0
                 for kind, payload in dec.feed(chunk):
                     if kind == _RELAY_MOD.RELAY_FRAME_TEXT:
-                        seen_after_reconn.append(json.loads(payload.decode('utf-8')))
+                        msg = json.loads(payload.decode('utf-8'))
+                        seen_after_reconn.append(msg)
+                        if msg == {'type': 'stream', 'active': True}:
+                            reconn_stream_ev.set()
 
         def make_relay_upstream(argv, **_kw):
             return orig_relay_cls(
@@ -631,9 +637,7 @@ class TermBrowserSshRelayTests(unittest.TestCase):
             self.assertGreaterEqual(len(bins), 2)
             # Confirm diagnostic stderr never leaked into any text message.
             self.assertFalse(any('diagnostic noise' in json.dumps(t) for t in texts))
-            deadline = time.monotonic() + 2.0
-            while time.monotonic() < deadline and not any(m == {'type': 'stream', 'active': True} for m in seen_after_reconn):
-                time.sleep(0.02)
+            self.assertTrue(reconn_stream_ev.wait(timeout=2.0), seen_after_reconn)
             self.assertIn({'type': 'stream', 'active': True}, seen_after_reconn)
             self.assertTrue(any('--repo api' in a[a.index('--') + 2] for a in seen_argvs), seen_argvs)
             s.sendall(ws.send(ws_events.CloseConnection(code=1000)))

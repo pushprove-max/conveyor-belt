@@ -2892,8 +2892,9 @@ record then keeps the preset's name, its version and the values it applied. A se
 installed stays as it is. An account that the host file does not list stays as it is. A devbox for Release suite runs
 on stays as it is on a machine with no `devbox` command. A named devbox that `devbox list` does not show stays as it is
 too. Apply sets a devbox under this project's own tag, as `conveyor.sh control suite-machine devbox` does. On the Board,
-only an admin changes Release suite runs on. A member's apply or Put back keeps it, and a member's Undo of an apply
-that changed it is refused. The preview marks each of these `kept`. Apply writes Cards at once before the lanes, in the
+only an admin changes Release suite runs on (`suiteMachine`), the usage guard (`guard`), Card account (`account`) or
+Review account (`reviewAccount`). A member's apply or Put back keeps them, and a member's Undo of an apply that changed
+any of them is refused. The preview marks each of these `kept`. Apply writes Cards at once before the lanes, in the
 same write. When an apply, Put back or Undo changes Cards at once or the lanes, and the project would then have more
 lanes than Cards at once, Conveyor refuses it and changes nothing. For apply, this holds when the preset's lanes are
 the same as the project's, and when you skip one of the two. The default of Cards at once applies when the project has Cards at once Off. When the preset's lanes drop a lane that has
