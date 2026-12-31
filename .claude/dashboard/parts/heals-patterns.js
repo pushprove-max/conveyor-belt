@@ -144,6 +144,9 @@
       let root = el.querySelector(':scope > .tests');
       if (root) return root;
       root = h('div', 'tests');
+      root.addEventListener('click', (e) => {
+        localS.lastBtn = e.target?.closest ? e.target.closest('button') : null;
+      }, true);
       const note = h('p', 'tests-note');
       note.setAttribute('aria-live', 'polite');
       el.replaceChildren(root, note);

@@ -300,3 +300,95 @@ test('Command Palette and Back switch Code Audits panes without polluting Tests 
   assert.equal($(w, '.sh-pane-patterns').hidden, false);
   assert.equal($(w, '.sh-pane-ssot').hidden, true);
 });
+
+// Bug it catches (#4683 F1): window.DASH_APP.openAuditPane was assigned inside the lazy heals-audit-actions
+// factory, so clicking Show on a Commit Patterns toast before opening another scanner pill threw TypeError.
+test('Commit Patterns hub: toast Show opens Commit Patterns before another scanner pill loads', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  assert.equal(typeof w.DASH_APP.openAuditPane, 'function', 'openAuditPane is defined before any other scanner opens');
+  const origFetch = w.fetch;
+  let resolvePost;
+  w.fetch = (url, opts) => {
+    if (opts?.method === 'POST' && String(url).includes('control')) {
+      return new Promise((resolve) => { resolvePost = resolve; });
+    }
+    return origFetch.call(w, url, opts);
+  };
+  $(w, '.sh-pane-patterns [data-act="pattern-file"]').click();
+  await settle();
+  w.CT_OVERLAYS.go('queue', 'board');
+  await settle();
+  const toast = $(w, '#toast-stack .toast.run');
+  assert.ok(toast, 'running toast appears on Queue tab');
+  const showBtn = [...toast.querySelectorAll('button')].find((b) => b.textContent === 'Show');
+  assert.ok(showBtn, 'toast has Show button');
+  showBtn.click();
+  await settle();
+  const u = new URL(w.location.href);
+  assert.equal(u.searchParams.get('tab'), 'selfheals');
+  assert.equal(u.searchParams.get('view'), 'audits');
+  assert.equal(u.searchParams.get('audit'), 'patterns');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'selfheals');
+  assert.equal(w.document.documentElement.dataset.ctSub, 'audits');
+  assert.equal($(w, '.sh-pane-patterns').hidden, false);
+  assert.equal($(w, '#toast-stack .toast.run'), null, 'toast clears once Commit Patterns is visible again');
+  resolvePost?.({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'Card 1, wave 1: #10' });
+  await settle();
+});
+
+// Bug it catches (#4683 F2): heals-patterns never captured clicked buttons into localS.lastBtn, so clicks that
+// keep focus elsewhere (jsdom .click() / Safari) fell back to pattern-send:* instead of the button's data-focus,
+// skipping ACT_FEEDBACK binding and raising spurious off-view toasts.
+test('Commit Patterns hub: clicks keeping focus elsewhere bind ACT_FEEDBACK to button data-focus without off-view toast', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const origFetch = w.fetch;
+  let resolvePost;
+  w.fetch = (url, opts) => {
+    if (opts?.method === 'POST' && String(url).includes('control')) {
+      return new Promise((resolve) => { resolvePost = resolve; });
+    }
+    return origFetch.call(w, url, opts);
+  };
+
+  // Case 1: Confirm dismiss clicked while focus remains in pattern-why input.
+  $(w, '.sh-pane-patterns [data-act="pattern-dismiss"]').click();
+  await settle();
+  const whyInput = $(w, '.sh-pane-patterns [data-act="pattern-why"]');
+  assert.ok(whyInput, 'inline dismiss reason input rendered');
+  whyInput.focus();
+  whyInput.value = 'Accepted limit';
+  whyInput.dispatchEvent(new w.Event('input'));
+  assert.equal(w.document.activeElement, whyInput, 'focus is on pattern-why input');
+  const confirmBtn = $(w, '.sh-pane-patterns button[data-act="pattern-dismiss"]');
+  assert.equal(confirmBtn.textContent, 'Confirm dismiss');
+  confirmBtn.click();
+  await settle();
+  w.ACT_FEEDBACK.refreshToasts();
+  const dismissFocus = 'pattern-dismiss:sample:p-open';
+  const dismissSt = w.ACT_FEEDBACK.stateOf(`tests:sample:${dismissFocus}`);
+  assert.ok(dismissSt, 'ACT_FEEDBACK keyed by Confirm dismiss data-focus');
+  assert.equal(w.ACT_FEEDBACK.stateOf('tests:sample:pattern-send:sample:pattern-scan-dismiss'), null, 'no pattern-send fallback');
+  assert.equal(dismissSt.focus, dismissFocus);
+  assert.equal(dismissSt.inView, true, 'Confirm dismiss button recognized as in-view');
+  assert.equal($(w, '#toast-stack .toast.run'), null, 'no spurious off-view toast while viewing Confirm dismiss');
+  resolvePost?.({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'Dismissed p-open' });
+  await settle();
+
+  // Case 2: Run scan clicked while focus remains on pattern-search input.
+  const searchInput = $(w, '.sh-pane-patterns [data-act="pattern-search"]');
+  searchInput.focus();
+  assert.equal(w.document.activeElement, searchInput, 'focus is on pattern-search input');
+  $(w, '.sh-pane-patterns [data-act="pattern-run"]').click();
+  await settle();
+  w.ACT_FEEDBACK.refreshToasts();
+  const runFocus = 'pattern-run:sample';
+  const runSt = w.ACT_FEEDBACK.stateOf(`tests:sample:${runFocus}`);
+  assert.ok(runSt, 'ACT_FEEDBACK keyed by Run scan data-focus');
+  assert.equal(w.ACT_FEEDBACK.stateOf('tests:sample:pattern-send:sample:pattern-scan'), null, 'no pattern-send fallback');
+  assert.equal(runSt.focus, runFocus);
+  // sentBox() replaces runRow() while a scan is in flight, so only key/focus binding is asserted here.
+  resolvePost?.({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'abcdef012345' });
+  await settle();
+});

@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Code audit mutation handlers and ACT_FEEDBACK wiring shared by SSOT Drift, Silent Fallbacks, and Guard Conflicts.
 // Loaded right before parts/heals-codeaudit.js (panels/index.js).
+window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
+  'use strict';
+  const ov = window.CT_OVERLAYS;
+  const ctx = S?.ctx;
+  const curRepo = ov?.currentRepo?.() || '';
+  if (repo && curRepo && curRepo !== repo && typeof ov?.setProject === 'function') {
+    ov.setProject(repo);
+  }
+  const ds = document.documentElement.dataset;
+  const want = { view: 'audits', audit: key, list: null };
+  if (ds.ctDest !== 'selfheals' || ds.ctSub !== 'audits') {
+    ov?.go?.('selfheals', 'audits', true, false, null, want);
+    if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) ctx?.params?.(want);
+  } else if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) {
+    ctx?.params?.(want);
+  }
+  if (S?.parts?.panes?.[key]?.hidden !== false) ctx?.redraw?.();
+};
+
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   'use strict';
   const {
@@ -55,29 +74,10 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     inst.ui.drafts.delete(draftKey(repo, pairId));
   }
 
-  function openAuditPane(key, repo, S) {
-    const ov = window.CT_OVERLAYS;
-    const ctx = S?.ctx;
-    const curRepo = ov?.currentRepo?.() || '';
-    if (repo && curRepo && curRepo !== repo && typeof ov?.setProject === 'function') {
-      ov.setProject(repo);
-    }
-    const ds = document.documentElement.dataset;
-    const want = { view: 'audits', audit: key, list: null };
-    if (ds.ctDest !== 'selfheals' || ds.ctSub !== 'audits') {
-      ov?.go?.('selfheals', 'audits', true, false, null, want);
-      if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) ctx?.params?.(want);
-    } else if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) {
-      ctx?.params?.(want);
-    }
-    if (S?.parts?.panes?.[key]?.hidden !== false) ctx?.redraw?.();
-  }
-  window.DASH_APP.openAuditPane = openAuditPane;
-
   function startFb(opts) {
     const af = window.ACT_FEEDBACK;
     if (!af) return null;
-    const onShow = () => openAuditPane(inst.cfg.key, opts.repo, inst.deps.S);
+    const onShow = () => window.DASH_APP.openAuditPane(inst.cfg.key, opts.repo, inst.deps.S);
     return af.start({
       page: inst.cfg.title, dest: 'selfheals', sub: 'audits',
       onShow,
