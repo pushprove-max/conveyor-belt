@@ -124,6 +124,8 @@ exec {shlex.quote(os.path.join(g_dir, 'systemctl'))} "$@"
     _write_exec(os.path.join(bin_dir, 'agy'), '''#!/usr/bin/env bash
 printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"OK","num_turns":1}}'
 ''')
+    # stub: go, the test command of the Go sample, which doctor looks for on the PATH; the host can lack it.
+    _write_exec(os.path.join(bin_dir, 'go'), '#!/bin/sh\n')
     # stub: log github.com git calls to git-gh.log, serve url-map.json tracker repos, and delegate the rest to pc_write_github_git_stub.
     _write_exec(os.path.join(bin_dir, 'git'), f'''#!/usr/bin/env bash
 ST_DIR={shlex.quote(gh_state)}
@@ -157,8 +159,9 @@ lookup_mapped() {{
   [ -n "$mapped" ] || return 1
   printf '%s\\n' "$mapped"
 }}
-if [ "$subcmd" = push ] && lookup_mapped "$origin_url" >/dev/null; then
-  exec "$ST_DIR/url-bin/git" "$@"
+# origin_url is set only for a git call to the remote. _map_remote() wrote the pa_write_git_stub git of each mapped one.
+if bare=$(lookup_mapped "${{origin_url:-}}"); then
+  exec "$bare.bin/git" "$@"
 elif [ "$subcmd" = ls-remote ]; then
   url=${{args[${{#args[@]}}-1]}}
   if [[ $url == refs/tags/* ]]; then
@@ -195,6 +198,18 @@ def _stop_proc(proc):
             proc.wait(timeout=5)
     if proc.stderr and not proc.stderr.closed:
         proc.stderr.close()
+
+
+def _stop_server_tree(proc):
+    # The server builds each project's Self-heals in a session of its own (dashboard.sh --part). Stopping only the
+    # server leaves those builds writing into the fixture while it is deleted.
+    try:
+        if proc.poll() is None:
+            # run.sh reads settings that only conveyor.sh sets, so it cannot load under set -u.
+            _run_engine_helper('set +u; HERE=$SRC; . "$HERE/lib/run.sh"; kill -KILL $(freeze "$1")', str(proc.pid))
+            proc.wait(timeout=5)
+    finally:
+        _stop_proc(proc)
 
 
 def _start_azdo_server(top_dir, token):
@@ -290,6 +305,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         cls.sample_tpl = os.path.join(cls.top, 'sample-tpl')
         cls.g_dir = os.path.join(cls.sample_tpl, 'gh')
         cls.claude_dir = os.path.join(cls.top, 'claude')
+        # Dedicated credential-only dir: on Linux, doctor refuses any other Codex login home (cxreviewready()).
+        cls.codex_auth = os.path.join(cls.top, 'codex-auth')
         cls.gh_state = os.path.join(cls.top, 'gh-state')
         cls.url_map_file = os.path.join(cls.top, 'url-map.json')
         cls.repos_dir = os.path.join(cls.top, 'repos')
@@ -302,6 +319,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
             cls.home, os.path.join(cls.cfg, 'conveyor'), os.path.join(cls.data, 'conveyor'),
             cls.run_dir, cls.out, cls.bin, os.path.join(cls.claude_dir, 'plugins'),
             os.path.join(cls.gh_state, 'repos'), cls.repos_dir, os.path.dirname(cls.auth),
+            cls.codex_auth,
         ):
             os.makedirs(d, mode=0o700, exist_ok=True)
 
@@ -314,6 +332,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
         release_bin = os.path.join(cls.gh_state, 'release-bin')
         os.makedirs(release_bin)
         _run_engine_helper('pa_write_git_stub "$1" "" "" ""', release_bin)
+        shutil.copy2(os.path.join(release_bin, 'ssh'), cls.bin)
         cls.env['PA_RELEASE_SHA'] = head_sha
         _git('clone', '-q', '--shared', '--no-checkout', ROOT, ver_dir, env=cls.env)
         _git('-C', ver_dir, 'remote', 'set-url', 'origin', 'https://github.com/example/conveyor-belt.git', env=cls.env)
@@ -345,6 +364,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
             'XDG_DATA_HOME': cls.data,
             'XDG_RUNTIME_DIR': cls.run_dir,
             'CLAUDE_CONFIG_DIR': cls.claude_dir,
+            'CONVEYOR_CODEX_LOGIN_HOME': cls.codex_auth,
             'CONVEYOR_DASHBOARD_AUTH': cls.auth,
             'CONVEYOR_DASHBOARD_DIR': cls.out,
             'CONVEYOR_RULING_LOG': cls.rulings,
@@ -408,7 +428,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
             [sys.executable, SERVER_PY, str(cls.port), cls.out],
             env=cls.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
-        cls.addClassCleanup(_stop_proc, cls.srv_proc)
+        cls.addClassCleanup(_stop_server_tree, cls.srv_proc)
         cls._wait_server_ready()
         cls.cookie = cls._login()
 
@@ -416,6 +436,15 @@ class ProjectWizardE2ETests(unittest.TestCase):
     def _write_url_map(cls):
         with open(cls.url_map_file, 'w', encoding='utf-8') as f:
             json.dump(cls.url_map, f)
+
+    @classmethod
+    def _map_remote(cls, remote_url, bare):
+        # Runs with the test's own PATH, so the stub's real git is the host's and not the fixture's git stub.
+        stub_bin = f'{bare}.bin'
+        os.makedirs(stub_bin)
+        _run_engine_helper('pa_write_git_stub "$@"', stub_bin, bare, remote_url, os.path.join(stub_bin, 'clone.count'))
+        cls.url_map[remote_url] = bare
+        cls._write_url_map()
 
     @classmethod
     def _seed_gh_bare(cls, full_name, src_dir=None):
@@ -427,6 +456,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
 
     @classmethod
     def _init_sample_repo(cls, path, remote_url=None, push_to_gh=False, with_pkg=False, go_test=False):
+        # Returns the stand-in GitHub's bare repository when push_to_gh seeds one, else None.
+        bare = None
         os.makedirs(path, exist_ok=True)
         _git('init', '-q', '-b', 'main', path, env=cls.env)
         _git('-C', path, 'config', '--local', 'core.untrackedCache', 'keep', env=cls.env)
@@ -448,9 +479,10 @@ class ProjectWizardE2ETests(unittest.TestCase):
             _git('-C', path, 'remote', 'add', 'origin', remote_url, env=cls.env)
             if push_to_gh:
                 full = remote_url.removeprefix('https://github.com/').removesuffix('.git')
-                cls._seed_gh_bare(full, src_dir=path)
+                bare = cls._seed_gh_bare(full, src_dir=path)
                 _git('-C', path, 'update-ref', 'refs/remotes/origin/main', 'HEAD', env=cls.env)
                 _git('-C', path, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main', env=cls.env)
+        return bare
 
     @classmethod
     def _wait_server_ready(cls):
@@ -658,7 +690,10 @@ class ProjectWizardE2ETests(unittest.TestCase):
         # Bug caught: adding an existing folder project via server+engine fails steps or omits project from Board list.
         self._reset_host_records()
         folder = os.path.join(self.repos_dir, 'folder-app')
-        self._init_sample_repo(folder, remote_url='https://github.com/example/folder-app.git', push_to_gh=True)
+        remote_url = 'https://github.com/example/folder-app.git'
+        bare = self._init_sample_repo(folder, remote_url=remote_url, push_to_gh=True)
+        # The job reaches an existing project's remote with the user's own Git sign-in, not with gh credentials.
+        self._map_remote(remote_url, bare)
         status, start = self._post_json('/api/projects/start', {
             'kind': 'add',
             'target': folder,
@@ -713,8 +748,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
         # Setup stops if inspection omitted the pattern choice or the files for --spine yes.
         self._init_sample_repo(src_dir, go_test=True)
         _git('clone', '-q', '--bare', src_dir, bare, env=self.env)
-        self.url_map[remote_url] = bare
-        self._write_url_map()
+        self._map_remote(remote_url, bare)
         target_dir = os.path.join(self.repos_dir, 'addr-app')
         issues = 'example/addr-issues'
         self._seed_gh_bare(issues, src_dir)
@@ -753,12 +787,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self._reset_host_records()
         remote_url = 'https://github.com/example/empty-new-app.git'
         bare = self._seed_gh_bare('example/empty-new-app', src_dir=None)
-        # An existing address uses the URL push fixture. Only --home github sets up gh credentials.
-        url_bin = os.path.join(self.gh_state, 'url-bin')
-        os.makedirs(url_bin)
-        _run_engine_helper('pc_write_url_git_stub "$@"', url_bin, bare, remote_url, os.path.join(self.gh_state, 'push.log'))
-        self.url_map[remote_url] = bare
-        self._write_url_map()
+        # An existing address goes through the URL map. Only --home github sets up gh credentials.
+        self._map_remote(remote_url, bare)
         target_dir = os.path.join(self.repos_dir, 'empty-new-app')
         self._wizard('starter', target_dir, remote_url)
         refs = _git('-C', bare, 'for-each-ref', env=self.env)

@@ -88,8 +88,14 @@ if [ -n "\${PA_RELEASE_SHA:-}" ] && [ "\${1:-}" = ls-remote ]; then
 fi
 if [ "\$1" = -c ] || [ "\$1" = -C ]; then
   # Approved jobs push settings and verify the tip against the same bare repository as clone.
-  sub=\${3:-}; [ "\$sub" != -c ] || sub=\${5:-}
-  if [ "\$1" = -C ] && [[ \$sub == push || \$sub == ls-remote || \$sub == fetch ]]; then
+  # The -c options can come before -C (_pa_git_remote()) or after it (packpushwait()).
+  dir='' n=1
+  while [[ \${!n:-} == -[cC] ]]; do
+    [ "\${!n}" = -c ] || dir=1
+    n=\$((n + 2))
+  done
+  sub=\${!n:-}
+  if [ -n "\$dir" ] && [[ \$sub == push || \$sub == ls-remote || \$sub == fetch ]]; then
     exec "\$REAL_GIT" -c "url.ssh://git@example.com\$BARE.insteadOf=\$CLONE_URL" "\$@"
   fi
   args=("\$@")
