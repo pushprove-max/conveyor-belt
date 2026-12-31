@@ -664,6 +664,7 @@ def term_create_host_shell(repo, owner):
         'attached': 0,
         'attachedCount': 0,
     }
+    session['chatSupported'] = _term._term_chat._resolve_chat_source(session) is not None
     if browser_url:
         session['browserUrl'] = browser_url
     attach_cmd = term_host_attach_command(target, remote_sock, raw_sid)

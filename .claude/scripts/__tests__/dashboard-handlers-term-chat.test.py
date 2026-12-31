@@ -2,6 +2,7 @@
 """Tests for GET /api/terms pane/chat identity fields and GET /api/terms/:id/chat incremental normalization."""
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -75,6 +76,30 @@ class TerminalChatTests(unittest.TestCase):
             self.assertEqual(sessions[sid]['agentSessionId'], aid, sid)
         for sid in ('lf-sh', 'sh-loc', 'sh-ext'):
             self.assertEqual(sessions[sid]['chatSupported'], False, sid)
+
+    def test_start_answer_has_the_same_chat_supported_as_the_session_list(self):
+        # Bug (#4776): the POST /api/terms answer had no chatSupported, so a new session had no Chat toggle.
+        rows, repo, lane = [], str(self.tmp), ds._term_lane
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({'host': os.uname().nodename.split('.')[0], 'main': repo}))
+
+        def tmux(*args, **_kw):
+            if args[:1] == ('new-session',):
+                opts = {args[i - 1]: v for i, v in enumerate(args) if args[i - 1].startswith('@')}
+                opts['session_name'] = args[args.index('-s') + 1]
+                rows.append(re.sub(r'#\{([^}]+)\}', lambda m: opts.get(m[1], ''), ds.TERM_TMUX_LIST_FMT))
+            return _ok_tmux('\n'.join(rows) if args[:1] == ('list-sessions',) else '')
+
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        clis = ('claude', 'codex', 'opencode', 'antigravity')
+        cases = [(k, c) for k in ('foreman', 'lane-fast', 'lane-research') for c in clis] + [('lane-fast', 'shell-local'), ('shell-local', None)]
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=tmux), mock.patch.object(ds._term_browser, 'reserve_local_browser', return_value=None), \
+                mock.patch.object(lane._term_foreman, '_term_resolve_foreman_checkout', return_value={'primaryRepo': 'project', 'projects': ['project'], 'group': False, 'cwd': repo, 'foremanDir': repo}), \
+                mock.patch.multiple(lane, _term_resolve_fast_lane=lambda _r: (repo, repo), _term_resolve_research_lane=lambda _r: (repo, repo), _term_read_research_cli=lambda *_a, **_k: ('claude', None)):
+            for kind, cli in cases:
+                made = dh.post('/api/terms', {'kind': kind, 'repo': 'project', **({'cli': cli} if cli else {})}, jar).json()
+                listed = {s['id']: s for s in dh.get('/api/terms', jar).json()['sessions']}[made['id']]
+                self.assertEqual((made.get('chatSupported'), listed['chatSupported']), (cli in clis,) * 2, (kind, cli))
 
     def test_chat_endpoint_auth_parity_query_validation_and_remote_dispatch(self):
         # Bug (#4513): /chat diverging from /history auth/policy/grant/audit checks, accepting bad query params,
