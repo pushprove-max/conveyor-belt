@@ -453,6 +453,8 @@ body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-
 .btn.is-run > .af-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .28; }
 .btn.is-ok, .btn.is-ok:disabled { opacity: 1; background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
 .af-ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); flex: none; animation: afs .8s linear infinite; }
+.af-ctl-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); line-height: 1; flex: none; }
+.af-ctl-state.is-ok { color: var(--ok); font-weight: 700; }
 @keyframes afs { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .af-ring { animation: none; } }
 :root[data-motion="off"] .af-ring { animation: none; }

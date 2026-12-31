@@ -27,7 +27,7 @@
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part; SH: all they
   // give, read at a draw (accountCtl and neverCtl are of rules-rows.js, asked for after this part).
   let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, TESTSKIPBAD, SOLOBAD, OTHER, CAP0,
-    LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, SH;
+    LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, fbStart, fbDirect, fbClearMatch, SH;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
@@ -329,12 +329,12 @@
     const all = Object.assign(sentAll(), { [repo]: what });
     try { window.localStorage.setItem(SENT_KEY, JSON.stringify(all)); } catch { /* the line then shows for this visit's draws alone */ }
   };
-  const changeTo = (steps, repo, what) => {
+  const changeTo = (steps, repo, what, extFb) => {
     const undo = ['undo', '--at', ''];
     const one = steps.map(([a, args]) => [a, args, (res) => { const t = res && res.rec && res.rec.preset && res.rec.preset.at; undo[2] = typeof t === 'string' ? t : ''; sent(what, repo); }]);
-    return run(one, what, null, [['preset', undo]], repo === S.d.repo ? undefined : repo);
+    return run(one, what, null, [['preset', undo]], repo === S.d.repo ? undefined : repo, undefined, undefined, extFb);
   };
-  const applyTo = (p, skips, repo, what) => changeTo([['preset', applyArgs(p, skips)]], repo, what);
+  const applyTo = (p, skips, repo, what, extFb) => changeTo([['preset', applyArgs(p, skips)]], repo, what, extFb);
   // Put back <keys> of the preset in force in <repo> (none: every rule) to the values it applied, never a newer version's.
   function putBack(f, keys, repo = S.d.repo) {
     const what = keys.length === 1 ? `put ${nameOf(keys[0])} back to ${named(f)}'s ${fmt(keys[0], at(f.set, keys[0]))}` : `put back the preset ${named(f)}`;
@@ -358,15 +358,26 @@
       .filter((k) => UNDER.has(k) ? rec && rec.rules && k in rec.rules : rec && k in rec).map((k) => [k, at(rec, k)]));
   }
   // A read of the host that changes nothing (an export, an import): the answer's text, or null with the reason said.
-  function ask(args) {
+  function ask(args, fb) {
     return S.ctx.post('control', { action: 'preset', args, repo: S.d.repo }).then((r) => r.text().then((t) => {
       if (r.ok) return String(t).trim();
-      say(`Not done: ${S.ctx.refusal(String(t).trim())}`); return null;
-    })).catch(() => { say('Cannot read the answer from the host.'); return null; });
+      const msg = `Not done: ${S.ctx.refusal(String(t).trim())}`;
+      if (fb) fb.fail({ reason: msg });
+      else say(msg);
+      return null;
+    })).catch(() => {
+      const msg = 'Cannot read the answer from the host.';
+      if (fb) fb.lost({ msg });
+      else say(msg);
+      return null;
+    });
   }
-  function exportIt(id, label) {
-    return ask(id ? ['export', id] : ['export']).then((text) => {
+  function exportIt(id, label, btn) {
+    const repo = S.d.repo, fk = `rules:${repo}:preset-export:${id || 'current'}`;
+    const fb = btn && fbDirect ? fbDirect(btn, fk, repo, 'rules-presets', 'Exporting', 'Exported', () => exportIt(id, label, btn)) : null;
+    return ask(id ? ['export', id] : ['export'], fb).then((text) => {
       if (text === null) return;
+      fb?.ok();
       const name = `${id || 'these-rules'}.conveyor-preset.json`;
       if (window.URL && typeof window.URL.createObjectURL === 'function') {
         const a = S.ctx.h('a'); a.href = window.URL.createObjectURL(new window.Blob([text], { type: 'application/json' })); a.download = name;
@@ -375,12 +386,20 @@
       say(`Exported ${label} as ${name}. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.`);
     });
   }
-  function importIt(file) {
-    return file.text().then((text) => ask(['import', text])).then((text) => {
+  function importIt(file, btn) {
+    const repo = S.d.repo, fk = `rules:${repo}:preset-import`;
+    const fb = btn && fbDirect ? fbDirect(btn, fk, repo, 'rules-presets', 'Importing', 'Imported') : null;
+    return file.text().then((text) => ask(['import', text], fb)).then((text) => {
       if (text === null) return;
       let o;
       try { o = JSON.parse(text); } catch { o = null; }
-      if (!o || !o.preset) { say('Not done: the host gave no preset for the file.'); return; }
+      if (!o || !o.preset) {
+        const msg = 'Not done: the host gave no preset for the file.';
+        if (fb) fb.fail({ reason: msg });
+        else say(msg);
+        return;
+      }
+      fb?.ok();
       openEdit({ id: null, name: o.preset.name, what: o.preset.what, from: o.preset.from, version: 0, set: o.preset.set, builtin: false },
         { copy: true, from: o.preset.from, skipped: list(o.skipped) });
       say('The preset is in the editor. Nothing is saved or applied until you save it.');
@@ -444,7 +463,11 @@
         const id = all.some((p) => p.id === P.to[repo]) ? P.to[repo] : f && f.p ? f.p.id : all[0].id, sel = h('select', 'field board-select');
         sel.dataset.act = `preset-to-${repo}`; sel.setAttribute('aria-label', `The preset for ${repo}`);
         all.forEach((p) => seatOpt(sel, p.id, p.name, p.id === id));
-        sel.addEventListener('change', () => { P.to[repo] = sel.value; });
+        sel.addEventListener('change', () => {
+          P.to[repo] = sel.value;
+          const pat = `:btn:preset-change-${repo}`;
+          if (fbClearMatch?.(S.d.repo, (k) => k.includes(pat) && window.ACT_FEEDBACK?.stateOf?.(k)?.phase !== 'run')) draw();
+        });
         ch.append(sel, ' ', button('Change preset', '', `preset-change-${repo}`, `Apply the preset chosen to ${repo}`, () => {
           const p = byId(P.to[repo] || id);
           return p ? applyTo(p, [], repo, repo === S.d.repo ? `applied ${p.name}` : `applied ${p.name} to ${repo}`) : false;
@@ -474,15 +497,19 @@
       : f.changed.length ? `${plural(f.changed.length, 'rule', 'rules')} changed since it was applied.` : `${repo} has this preset's rules.`));
     if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${named(f)}`, () => putBack(f, f.changed)));
     const pick = h('input'), mine = ordered().filter((p) => !p.builtin); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
-    pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
-    b.append(button('Save as new preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
-      button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')), button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
+    const impBtn = button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click());
+    impBtn.dataset.focus = `rules:${repo}:preset-import`;
+    const expCur = button('Export these rules', 'btn-quiet', 'preset-export-rules', null, () => exportIt(null, 'the current rules', expCur));
+    expCur.dataset.focus = `rules:${repo}:preset-export:current`;
+    pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0], impBtn); });
+    b.append(button('Save as new preset', 'btn-quiet', 'preset-save-rules', null, () => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
+      expCur, impBtn,
       button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), ...(mine.length ? [overwrite(mine, repo)] : []), pick);
     return b;
   }
   function overwrite(mine, repo) {
     const h = S.ctx.h, box = h('span', 'pre-over'), sel = h('select', 'field board-select'), p = mine.find((x) => x.id === P.over) || null;
-    sel.dataset.act = 'preset-over-pick'; sel.setAttribute('aria-label', `The preset of yours to overwrite with ${repo}'s rules`); sel.addEventListener('change', () => { P.over = sel.value || null; draw(); });
+    sel.dataset.act = 'preset-over-pick'; sel.setAttribute('aria-label', `The preset of yours to overwrite with ${repo}'s rules`); sel.addEventListener('change', () => { fbClearMatch?.(repo, (k) => k.includes(':btn:preset-overwrite')); P.over = sel.value || null; draw(); });
     [{ id: '', name: 'Choose a preset of yours' }, ...mine].forEach((x) => seatOpt(sel, x.id, x.name, x.id === (p ? p.id : '')));
     const b = guarded(`preset-over:${p ? p.id : ''}`, 'final', 'Overwrite', p ? `Click again to replace the rules of ${p.name} with ${repo}'s rules` : '', 'preset-overwrite', p ? `Save ${repo}'s rules over ${p.name}` : 'Choose a preset of yours first',
       () => { const what = `saved ${repo}'s rules over ${p.name} as version ${p.version + 1}`; return run([['preset', ['save', p.name, '--id', p.id, '--version', String(p.version)], () => { sent(what, repo); }]], what, null, null); });  // kept as sent once saved, for the project it was sent from
@@ -624,9 +651,11 @@
       l.append(cb, h('span', null, `Also apply to ${others.join(', ')}`));
       acts.append(l);
     }
+    const expBtn = button('Export', 'btn-quiet', `preset-export-${p.id}`, `Export ${p.name}`, () => exportIt(p.id, p.name, expBtn));
+    expBtn.dataset.focus = `rules:${repo}:preset-export:${p.id}`;
     acts.append(...(p.builtin ? [button('Duplicate to edit', '', `preset-duplicate-${p.id}`, `Duplicate ${p.name} to edit it`, () => openEdit(p, { copy: true, from: p.id }))]
       : [button('Edit', '', `preset-edit-${p.id}`, `Edit ${p.name}`, () => openEdit(p)), deleteBtn(p, 'side')]),
-    button('Export', 'btn-quiet', `preset-export-${p.id}`, `Export ${p.name}`, () => exportIt(p.id, p.name)),
+    expBtn,
     button('Copy the command', 'btn-quiet', 'preset-copy', 'Copy the preset apply command', () => {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd).catch(() => {});
       say(`The command: ${cmd}`);
@@ -646,12 +675,18 @@
     // another project's view writes nothing.
     const here = S.d.repo, to = P.also && P.also.on === here ? P.also.to : [];
     const repos = projects().slice(1).filter(([r, rec]) => rec && r !== here && to.includes(r)).map(([r]) => r);
+    const liveApply = repos.length ? document.querySelector(`#panel-${ID} button[data-act="preset-apply"]`) : null;
+    const batch = repos.length && fbStart ? fbStart(here, ID, liveApply) : null;
+    const stepFb = batch ? { ...batch, ok: () => draw() } : undefined;
     let chain = Promise.resolve(true);
-    repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, all, r, `applied ${p.name} to ${r}`) : false)); });
+    repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, all, r, `applied ${p.name} to ${r}`, stepFb) : false)); });
     return chain.then((ok) => {
-      if (!ok) return false;
+      if (!ok) {
+        if (batch && window.ACT_FEEDBACK?.stateOf?.(batch.key)?.phase === 'run') window.ACT_FEEDBACK.clear(batch.key);
+        return false;
+      }
       P.also = null; P.skip.clear();
-      return applyTo(p, skips, here, `applied ${p.name} (${plural(n, 'rule', 'rules')})`);
+      return applyTo(p, skips, here, `applied ${p.name} (${plural(n, 'rule', 'rules')})`, batch || undefined);
     });
   }
 
@@ -866,7 +901,7 @@
 
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, TESTSKIPBAD, SOLOBAD, OTHER, CAP0,
-      LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf } = shared); SH = shared;
+      LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, fbStart, fbDirect, fbClearMatch } = shared); SH = shared;
     // A row's keys from the Rules tab's own map (ROWKEYS and ROWKEYS_EXTRA, rules-moves.js), as preset keys.
     ROWS = Object.fromEntries(Object.entries(Object.assign({}, shared.ROWKEYS, shared.ROWKEYS_EXTRA))
       .map(([r, ks]) => [r, ks.map((k) => k.replace(/^rules\./, '')).filter((k) => RULE.has(k))]));

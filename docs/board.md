@@ -3073,6 +3073,13 @@ choose **Add an existing project** in the **Add a project** wizard ([Add a proje
 
 When the Board refreshes, the first rule in view stays in place even if a rule above it takes more or less space.
 
+When you change a switch or stepper, it shows the new value at once with a spinner ring beside it. On success, a green
+check shows for 2.5 seconds. If the build machine refuses the change, the old value comes back and the reason shows
+beside the control. A labeled button (such as **Save**, **Apply**, **Export**, **Import**, **Check now**, or
+**Merge**) shows a ring and its action word while the request runs, turns green with its result for 2.5 seconds on
+success, or becomes **Try again** with the reason beside it on refusal. If a dialog or edit form closes, or you scroll
+away, the same status follows in a toast. Host facts and **Undo** stay in the panel's message line.
+
 If the Board gets no answer within the time limit for the change plus 10 seconds, the controls come back on.
 This limit also applies when you pause or resume all projects or change the daily limit for the machine.
 On the Rules tab, the old value shows until the next snapshot gives the saved value. The Board shows this line.

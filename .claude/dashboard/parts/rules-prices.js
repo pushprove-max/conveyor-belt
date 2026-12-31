@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw;
+  let MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw, fbClearMatch;
 
   // Model prices (pricesSection, redesign B, #1886): every model the built-in table or the pack prices, from the part's
   // prices: builtIn (the built-in rows), aliases (the built-in aliases: {alias: model}), overrides (the pack's entries:
@@ -359,7 +359,7 @@
     PRICE_KEYS.forEach(([k, t]) => box.append(priceMoney(`price-${k}`, t, ed[k], (v) => { ed[k] = v; }, k === 'cacheWrite' ? '1.25 × input' : '0')));
     // The name a voice control hears starts with the words on the button.
     box.append(button(m.endsWith(':fast') ? 'Save :fast' : 'Save', 'btn-primary', 'price-save', m.endsWith(':fast') ? `Save :fast price of ${m.slice(0, -5)}` : `Save ${m}`, () => editSave(P, m, e, ed)),
-      button('Cancel', 'btn-quiet', 'price-cancel', `Close ${m} with nothing saved`, () => { S.priceEdit = null; draw(); }));
+      button('Cancel', 'btn-quiet', 'price-cancel', `Close ${m} with nothing saved`, () => { fbClearMatch?.(S.d.repo, (k) => k.includes(':btn:price-save')); S.priceEdit = null; draw(); }));
     if (priced(e) && b) box.append(resetButton(P, m, b));
     return box;
   }
@@ -698,7 +698,7 @@
       priceField('price-add-name', 'Display name', f.name, (v) => { f.name = v; }, 'Display name'), prov,
       ...PRICE_KEYS.map(([k, t]) => priceMoney(`price-add-${k}`, t, f[k], (v) => { f[k] = v; }, k === 'cacheWrite' ? '1.25 × input' : '0')), same,
       button('Save model', 'btn-quiet', 'price-add-save', 'Save model in the pack', () => addSave(P, f)),
-      button('Cancel', 'btn-quiet', 'price-add-cancel', 'Close Add model with nothing saved', () => { S.priceAdd = null; draw(); }));
+      button('Cancel', 'btn-quiet', 'price-add-cancel', 'Close Add model with nothing saved', () => { fbClearMatch?.(S.d.repo, (k) => k.includes(':btn:price-add-save')); S.priceAdd = null; draw(); }));
     return form;
   }
   // Why Add model cannot save the model typed (f), or null. An ID another pack model has as an alias is refused first,
@@ -724,7 +724,7 @@
   // which panels/rules.js gives this part as it loads.
   window.RULES_PRICES = { priceFacts, pricesShown, priceOf, seatPrice, usd };
   window.DASH_APP.part('rules-prices', function (shared) {
-    ({ MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw } = shared);
+    ({ MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw, fbClearMatch } = shared);
     return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave, exampleCost };
   });
 })();

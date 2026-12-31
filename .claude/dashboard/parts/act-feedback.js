@@ -237,13 +237,26 @@
     st.obs.observe(btn);
   }
 
+  const ownClick = new WeakSet();
+  const origClick = new WeakMap();
+  const noopClick = (e) => { e.preventDefault(); e.stopPropagation(); };
+  ownClick.add(noopClick);
+  function rememberClick(btn) {
+    if (btn && (!btn.onclick || !ownClick.has(btn.onclick))) origClick.set(btn, btn.onclick || null);
+  }
+  function restoreClick(btn) {
+    if (btn && btn.onclick && ownClick.has(btn.onclick)) btn.onclick = origClick.has(btn) ? origClick.get(btn) : null;
+  }
+
   function clearBtn(btn) {
     if (!btn) return;
+    restoreClick(btn);
     btn.classList.remove('is-run', 'is-ok');
     btn.removeAttribute('aria-busy');
     btn.style.minWidth = '';
     clearSibling(btn, 'af-why');
     clearSibling(btn, 'af-sum');
+    clearSibling(btn, 'af-ctl-state');
   }
 
   function clearState(key) {
@@ -439,8 +452,9 @@
     const focus = opts.focus || opts.key;
     const sameFocus = Boolean(prev && prev.focus === focus);
     const btn = opts.btn || findByFocus(focus);
-    let width = sameFocus && prev.width ? prev.width : 0;
-    if (!width && btn && typeof btn.getBoundingClientRect === 'function') {
+    const inline = Boolean(opts.inline);
+    let width = !inline && sameFocus && prev.width ? prev.width : 0;
+    if (!inline && !width && btn && typeof btn.getBoundingClientRect === 'function') {
       const w = Math.ceil(btn.getBoundingClientRect().width || 0);
       if (w > 0) width = w;
     }
@@ -449,6 +463,7 @@
     const st = {
       key: opts.key,
       focus,
+      inline,
       repo: opts.repo || '',
       page: opts.page || 'Tests',
       dest: opts.dest || '',
@@ -591,8 +606,42 @@
     btn.after(span);
   }
 
+  function putCtlState(anchor, ok) {
+    clearSibling(anchor, 'af-ctl-state');
+    const span = h('span', ok ? 'af-ctl-state is-ok' : 'af-ctl-state');
+    span.dataset.forFocus = anchor.dataset.focus || '';
+    span.setAttribute('role', 'status');
+    if (ok) span.textContent = '✓';
+    else span.append(ringEl());
+    anchor.after(span);
+  }
+
+  function paintInline(anchor, st) {
+    const c = syncItems(st);
+    anchor.dataset.focus = st.focus;
+    if (st.phase === 'run') {
+      clearSibling(anchor, 'af-why');
+      clearSibling(anchor, 'af-sum');
+      putCtlState(anchor, false);
+    } else if (st.phase === 'ok') {
+      clearSibling(anchor, 'af-why');
+      clearSibling(anchor, 'af-sum');
+      putCtlState(anchor, true);
+    } else if (st.phase === 'bad') {
+      clearSibling(anchor, 'af-ctl-state');
+      clearSibling(anchor, 'af-sum');
+      putSibling(anchor, 'af-why', st.reason, 'alert');
+    } else if (st.phase === 'lost') {
+      clearSibling(anchor, 'af-ctl-state');
+      clearSibling(anchor, 'af-why');
+      putSibling(anchor, 'af-sum', lostText(st, c), 'status');
+    }
+  }
+
   function paintButton(btn, st) {
     if (!btn) return;
+    if (st.inline) { paintInline(btn, st); return; }
+    rememberClick(btn);
     const c = syncItems(st);
     btn.dataset.focus = st.focus;
     if (st.width > 0) btn.style.minWidth = `${st.width}px`;
@@ -615,7 +664,7 @@
       btn.replaceChildren(...parts);
       clearSibling(btn, 'af-why');
       clearSibling(btn, 'af-sum');
-      btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); };
+      btn.onclick = noopClick;
     } else if (st.phase === 'ok') {
       btn.disabled = true;
       btn.classList.add('is-ok');
@@ -624,7 +673,7 @@
       btn.replaceChildren(txt);
       clearSibling(btn, 'af-why');
       clearSibling(btn, 'af-sum');
-      btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); };
+      btn.onclick = noopClick;
     } else if (st.phase === 'bad') {
       btn.disabled = false;
       btn.textContent = buttonRetryLabel(st, c);
@@ -636,16 +685,21 @@
         putSibling(btn, 'af-why', st.reason, 'alert');
       }
       if (typeof st.onRetry === 'function') {
-        btn.onclick = () => {
+        const retryClick = () => {
           const keys = st.hasRows && c.total > 0 ? c.retryKeys.slice() : [];
           st.onRetry(keys);
         };
+        ownClick.add(retryClick);
+        btn.onclick = retryClick;
+      } else {
+        restoreClick(btn);
       }
     } else if (st.phase === 'lost') {
       btn.disabled = false;
       btn.textContent = c.total > 0 && st.hasRows ? `${c.filed} of ${c.total} filed` : (st.origLabel || btn.textContent);
       clearSibling(btn, 'af-why');
       putSibling(btn, 'af-sum', lostText(st, c), 'status');
+      restoreClick(btn);
     }
   }
 

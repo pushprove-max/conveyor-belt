@@ -85,7 +85,8 @@ test('Card Spine picker keeps the draft without claiming refusal after a save ti
   act(row(w), 'spine-save').click();
   advance(w, 110000);
   await settle();
-  assert.match(row(w).querySelector('.rules-refused').textContent, /^No answer from the Board\. The change may not have been made\./);
+  assert.match(row(w).querySelector('.af-sum[role="status"]').textContent, /^No answer from the Board\. The change may not have been made\./);
+  assert.equal(row(w).querySelector('.rules-refused'), null, 'no duplicate legacy refusal line');
   assert.ok(boxes(w).find((b) => b.value === X).checked);
 });
 
@@ -97,9 +98,10 @@ test('Card Spine row: a refused save shows its reason, and the Spine is unchange
   open(w);
   toggle(w, E2E);
   assert.deepEqual(await sent(w, () => act(row(w), 'spine-save').click()), [['control', { action: 'spine', args: ['add', E2E], repo: 'sample' }]]);
-  const no = row(w).querySelector('.rules-refused[role="alert"]');
+  const no = row(w).querySelector('.af-why[role="alert"]');
   assert.ok(no, `no refusal drawn: ${row(w).textContent}`);
   assert.equal(no.textContent, `Not saved: ${why}`);
+  assert.equal(row(w).querySelector('.rules-refused'), null, 'no duplicate legacy refusal line');
   assert.match(chip(w), /2 files, 12 s$/, 'the Spine shown is the one before the save');
   assert.deepEqual(checked(w), [MERGE, X, E2E], 'the files picked stay, to fix or cancel');
 });

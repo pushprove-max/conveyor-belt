@@ -298,7 +298,9 @@ test('Rules Self-heals row reverts optimistic state and shows refusal when Save 
   doc.querySelector('[data-act="heals-fix-fixer-save"]').click();
   await settle(); await settle();
   const row = doc.querySelector('.rules-row[data-rule="heals-fix-fixer"]');
-  assert.match(row.querySelector('.rules-refused').textContent, /bad control action/, 'refusal shown in row');
+  assert.match(row.querySelector('.af-why[role="alert"]').textContent, /bad control action/, 'refusal shown beside Save');
+  assert.equal(row.querySelector('.rules-refused'), null, 'no duplicate legacy refusal line');
+  assert.equal(row.querySelector('[data-act="heals-fix-fixer-save"]').textContent, 'Try again', 'button becomes Try again on refusal');
   assert.equal(row.querySelector('[data-act="heals-fix-fixer-save"]').hidden, false, 'draft stays Unsaved after refusal');
   doc.querySelector('[data-act="heals-fix-fixer-cancel"]').click();
   await settle();

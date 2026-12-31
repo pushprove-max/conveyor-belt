@@ -347,7 +347,7 @@
 .pre-grow { flex: 1 1 24ch; }
 .pre-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 .pre-listbox { display: grid; gap: var(--sp-2); min-width: 0; }
-.pre-listbox > .rules-note:empty { display: none; }
+.pre-listbox > .rules-note:empty, .rules-note:empty { display: none; }
 .pre-find { flex: 1 1 20ch; max-width: 40ch; }
 .pre-count { margin-left: auto; }
 /* The projects' table scrolls in its place; so do the preset cards, in a grid as wide as the side lets. */
