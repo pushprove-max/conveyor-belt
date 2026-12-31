@@ -967,6 +967,18 @@ class ActionsCLIScreencastTest(unittest.TestCase):
                     term_proc.kill()
                     term_proc.communicate(timeout=5)
 
+    def test_python39_discovery_checks_fallback_paths_after_shadowing(self):
+        # Bug (F2, #4665): _remote_browser_script() and _find_python39() stopped at a shadowing
+        # /usr/bin/python3 stub or Python < 3.9 without checking sys.executable, /opt/homebrew/bin/python3,
+        # or /usr/local/bin/python3.
+        from term_browser_lifecycle_helpers import (
+            assert_shadowed_python39_discovery,
+            load_term_browser_module,
+        )
+
+        tb, _ = load_term_browser_module(ROOT)
+        assert_shadowed_python39_discovery(self, tb, sock_name='browserd.sock')
+
 
 if __name__ == '__main__':
     unittest.main()

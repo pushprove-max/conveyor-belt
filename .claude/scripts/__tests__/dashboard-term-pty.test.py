@@ -320,9 +320,12 @@ class TerminalPruneRouteTests(unittest.TestCase):
             'ct-dead1', 'ct-dead1', 'ct-dead2', 'ct-live', 'ct-mixed', 'ct-raced',
             'ct-empty', 'ct-bad', 'ct-wrong', 'ct-gone', 'host-ct-remdead', 'host-ct-remlive',
         ]
+        # Bug (F1, #4665): remote prune must not invoke unstubbed remote browser SSH.
         with mock.patch.object(ds._term, 'term_tmux_run', side_effect=fake_local), \
                 mock.patch.object(ds._term_host, '_term_require_remote_host', return_value=('buildbox', 'box', None, {})), \
                 mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/sock'), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh',
+                                  side_effect=AssertionError('must not invoke unstubbed ssh')), \
                 mock.patch.object(ds._term_host, 'term_tmux_host_run', side_effect=fake_remote):
             r_empty = dh.post('/api/terms/prune', {'sessionIds': []}, jar)
             self.assertEqual((r_empty.status, r_empty.json()), (200, {'killed': [], 'skipped': []}))

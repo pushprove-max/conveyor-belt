@@ -311,8 +311,11 @@ esac
             'host': 'buildbox', 'ssh': TARGET, 'main': ghost_cwd, 'records': [{'repo': 'api', 'main': ghost_cwd}],
         }))
         seen_args = []
+        # Bug (F1, #4665): shell-host creation must not invoke unstubbed remote browser SSH.
         with mock.patch.object(ds, 'term_host_socket_path', return_value=OLD_SOCK), \
                 mock.patch.object(ds, 'term_host_list_sessions', return_value=[]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh',
+                                  side_effect=AssertionError('must not invoke unstubbed ssh')), \
                 mock.patch.object(ds, 'term_tmux_host_run',
                                   side_effect=lambda t, s, a, **kw: (seen_args.append(a), subprocess.CompletedProcess(a, 0, '1700000000\n', ''))[1]):
             r_host = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, self.jar)
