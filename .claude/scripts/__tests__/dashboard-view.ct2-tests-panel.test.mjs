@@ -2584,7 +2584,8 @@ test('ACT_FEEDBACK E9: settings Save refusal shows one alert and Cancel clears T
 test('ACT_FEEDBACK E10: ct-shell.css mobile rule wraps feedback siblings without stacking .rules-ctl', () => {
   const shellMobile = cssAt(760, read('ct-shell.css'));
   assert.doesNotMatch(shellMobile, /(?:^|[\s,}])\.rules-ctl\s*\{/);
-  assert.match(shellMobile, /\.rules-ctl\s+\.af-why\s*,\s*\.rules-ctl\s+\.af-sum\s*\{[^}]*flex-basis:\s*100%/);
+  assert.match(shellMobile, /(?:^|[\s,}])\.rules-ctl\s+\.af-why\s*(?:,[^{]*)?\{[^}]*flex-basis:\s*100%/);
+  assert.match(shellMobile, /(?:^|[\s,}])\.rules-ctl\s+\.af-sum\s*(?:,[^{]*)?\{[^}]*flex-basis:\s*100%/);
 });
 
 // Bug it catches (#4642 reload & settings): a reload during filing lacked Waiting/Filed rows with no bar, and Save
