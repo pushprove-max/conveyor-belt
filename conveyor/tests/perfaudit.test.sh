@@ -170,12 +170,16 @@ EOF
 
   # A second run judges the pair that is left and gives its finding to the skeptic. The store keeps the first one.
   perf_block "$look_id" CPU Lookup "Repeated work" INDEX 7 6 "$(perf_count "linear lookup steps" 7 10)" > "$STUB/ta-last"
+  # Bug: the Skeptic gave the judge's reply, with no verdict in it, so the case passed when Conveyor dropped every verdict.
+  printf 'CONFIRM: %s | The list grows with the ids\n' "$look_id" > "$STUB/ta-skeptic"
   id=$(loop testaction perf-audit --model claude:m:low --skeptic claude:sk:low) || fail "start the second audit"
   # wait_until: the background runner ends after the judge and the skeptic.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "second run not done"
   out=$(cat $(grep -l 'You are the Skeptic' "$STUB"/ta-prompt.*)) || fail "the skeptic was not asked"
   [[ $out == *"COMPLEXITY: O(n) -> O(1)"* && $out == *"INVARIANT: the rows keep their order"* ]] || fail "the skeptic was not told the cost claim: $out"
   jq -e '.findings | length == 2' "$store" >/dev/null || fail "the second finding was not kept: $(cat "$store")"
+  jq -e --arg p "$look_id" 'any(.findings[]; .pairId == $p and .corroboration.verdict == "confirmed" and .corroboration.by == "claude:sk:low")' "$store" >/dev/null \
+    || fail "the verdict of the skeptic was lost: $(cat "$store")"
 
   loop perf-audit dismiss "$look_id" --why "Small input" || fail "dismiss"
   jq -e --arg p "$look_id" 'any(.findings[]; .pairId == $p and .status == "Dismissed")' "$store" >/dev/null || fail "dismissal lost"
@@ -193,6 +197,9 @@ EOF
     && [[ $out == *"the edit of card 1"*"at most half the size"*"nothing filed"* ]] || fail "filed an edit with a limit the loop meets: $out"
   ! out=$(loop perf-audit file "$id" --edit 1 'Use a set' "${body/linear lookup steps/writes}" 2>&1) \
     && [[ $out == *"the edit of card 1"*"linear lookup steps"*"nothing filed"* ]] || fail "filed an edit that counts other work: $out"
+  # Bug: an edit could replace the bullets with a rate for each hour and equal row counts.
+  ! out=$(loop perf-audit file "$id" --edit 1 'Use a set' $'## Done when\n- Operation count: queries per hour <= 5 for 100 ids\n- Same result: a test asserts that the old and new row counts are equal' 2>&1) \
+    && [[ $out == *"the edit of card 1"*"Operation count"*"nothing filed"* ]] || fail "filed an edit with a rate: $out"
   jq -e 'all(.findings[]; .status == "Open")' "$store" >/dev/null || fail "the refused edit was filed: $(cat "$store")"
   out=$(loop perf-audit file "$id" --edit 1 'Use a set' "${body//10 /9 }" 2>&1) || fail "file: $out"
   card=$(jq -er --arg p "$look_id" '.findings[] | select(.pairId == $p).filedIssue' "$store") || fail "missing filed ref: $(cat "$store")"

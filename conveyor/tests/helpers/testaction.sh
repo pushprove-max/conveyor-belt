@@ -5,7 +5,7 @@
 # The setup of a test-action case: main holds the test file tests/x.test.sh, and claude is a Tests session that keeps
 # its arguments ($STUB/ta-args) and prompt ($STUB/ta-prompt.<pid>), writes its first words, tries to file an issue
 # and to write a file of the repo it runs in (each try's exit status in $STUB/ta-tries), waits for $STUB/ta-go, then
-# writes $STUB/ta-last (when there is one) and ends.
+# writes $STUB/ta-last (when there is one) and ends. When the case has a $STUB/ta-skeptic, the Skeptic writes that instead.
 tasetup() {
   setup "[$(issue 7 2026-01-01)]"
   mkdir -p "$R/tests" && echo 'echo ok' > "$R/tests/x.test.sh" && git -C "$R" add tests && git -C "$R" commit -qm 'a test file' || fail "the test file could not be committed"
@@ -19,7 +19,9 @@ echo '{"type":"assistant","message":{"content":[{"type":"text","text":"first wor
 gh issue create --title t --body b > /dev/null 2>&1; echo "gh $?" >> "$STUB/ta-tries"
 { echo changed >> a.txt; } 2>/dev/null; echo "write $?" >> "$STUB/ta-tries"
 wait_poll [ -e "$STUB/ta-go" ]
-[ ! -f "$STUB/ta-last" ] || jq -cn --rawfile t "$STUB/ta-last" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+last=$STUB/ta-last
+[ ! -f "$STUB/ta-skeptic" ] || ! grep -q 'You are the Skeptic' "$STUB/ta-prompt.$$" || last=$STUB/ta-skeptic
+[ ! -f "$last" ] || jq -cn --rawfile t "$last" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
 echo '{"type":"result","is_error":false,"result":"end"}'
 EOF
   chmod +x "$STUB/claude"

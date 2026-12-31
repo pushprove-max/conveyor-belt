@@ -12,8 +12,9 @@ from difflib import SequenceMatcher
 
 from concurrencyaudit_scan import _nonpy_scopes, _py_scopes
 from leakaudit_graph import _resolve_py_mod
-from perfaudit_rules import SQL_LIMIT_RE
-from ssotaudit_scan import BRACE_LANGS, prepare_files
+from perfaudit_brace import CLOSERS
+from perfaudit_rules import SQL_LIMIT_RE, lang_key
+from ssotaudit_scan import BRACE_LANGS, CLIKE_SCAN, prepare_files
 
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -36,6 +37,16 @@ CLOSURE_RE = re.compile(r'=>|\b(?:function|func|fn)\b|[)\]][ \t]*\(|\w`')
 TEMPLATE_CALL_RE = re.compile(r'\$\{[^}]*\(')
 COPY_RE = re.compile(r'\.\.\.|(?<!\+)\+(?!\+)|\[[^\]\n]*:[^\]\n]*\]')
 MADE_RE = re.compile(r'\b(?:const|let|var)\s+(\w+)[ \t]*(?::[^=\n]+)?=[ \t]*(?:new\s+(?:Set|Map)\([^()\n]*\)|\[\]|\{\})[ \t]*;?[ \t]*$', re.MULTILINE)
+# The literals that CLIKE_SCAN does not know: a regex, a raw string, a string over many lines, and the quote of a lifetime.
+LITERALS = {
+    'js': r'(?:(?<=[=(,:;!&|?{\[>\n])|(?<=\breturn))[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*',
+    'go': r'`[^`]*`',
+    'rust': r'''\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?=[A-Za-z_]\w*\b(?!'))''',
+}
+# An operator with no value after it. A second + or -, a ::* and the dots of a range or of a rest argument need none.
+DANGLING_RE = re.compile(r'(?:=>|(?<!\+)\+|(?<!-)-|(?<!:)\*|(?<![.\d])\.|[=/%<&|^])\s*(?=[;,)\]}]|\Z)')
+# The start of a Rust macro's rules or input. The tokens in it are free, so an operator there can stand alone: $($x),* or (+).
+RUST_MACRO_RE = re.compile(r'(?:\bmacro_rules!\s*\w+|\w!)\s*[(\[{]')
 BRACE_WORDS = frozenset({'if', 'for', 'while', 'switch', 'catch', 'match', 'return', 'await', 'typeof', 'range', 'in', 'of'})
 # A command that runs other code for its input, or a command whose name is in a variable.
 SHELL_RUN_RE = re.compile(r'\b(?:xargs|parallel|find|eval|source|exec|env|bash|sh)\b|\.(?:sh|py|js|mjs)\b|(?:^|[;|&(])\s*"?\$[\w{]', re.MULTILINE)
@@ -360,6 +371,37 @@ def _call_name(node):
 
 
 # Other languages: no syntax tree, so all of the symbol must have only calls that the check knows
+
+
+def syntax_miss(sf):
+    """Why a file in JavaScript, TypeScript, Go or Rust does not parse, or None. This is no parser: it finds brackets that do
+    not pair and, outside a Rust macro, operators with no value after them."""
+    literal = LITERALS.get(lang_key(sf.lang))
+    if literal is None:
+        return None
+
+    def blank(m):
+        return ('' if m[0].startswith(('//', '/*')) else '0') + '\n' * m[0].count('\n')
+
+    code = re.sub(f'{literal}|{CLIKE_SCAN.pattern}', blank, sf.text)
+    starts = {m.end() - 1 for m in RUST_MACRO_RE.finditer(code)} if sf.lang == 'rust' else ()
+    unpaired, opened, macros = None, [], []
+    for m in re.finditer(r'[()\[\]{}]', code):
+        if m[0] not in CLOSERS:
+            opened.append(m)
+        elif opened and opened[-1][0] == CLOSERS[m[0]]:
+            start = opened.pop().start()
+            if start in starts:
+                macros.append((start, m.start()))
+        else:
+            unpaired = opened[-1] if opened else m
+            break
+    dangling = (m for m in DANGLING_RE.finditer(code) if not any(a < m.start() < b for a, b in macros))
+    bad = next(dangling, None) or unpaired or (opened[-1] if opened else None)
+    if bad is None:
+        return None
+    line = code.count('\n', 0, bad.start()) + 1
+    return f'{sf.path} has a parse error at line {line}'
 
 
 def _body(sf, symbol):

@@ -19,11 +19,13 @@ state data. Pinned Git reads happen strictly through auditcommon.load_files() in
 """
 import argparse
 import ast
+import io
 import json
 import math
 import os
 import re
 import sys
+import tokenize
 from collections import Counter, defaultdict, namedtuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,7 +63,10 @@ from perfaudit_rules import (
     walk_own_stmts,
 )
 from perfaudit_shell import scan_shell
+from pylib.shellline import walk
 from ssotaudit_scan import (
+    BRACE_LANGS,
+    CLIKE_SCAN,
     _py_call_name,
     _py_imports,
     evidence_digest,
@@ -73,6 +78,7 @@ VERSION = 1
 PER_FILE = 4
 PER_DETECTOR = 24
 EXTRA_EXTS = frozenset({'.sql'})
+SQL_SCAN = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'")
 SUPPORTED_LANGS = frozenset({'python', 'javascript', 'typescript', 'shell', 'go', 'rust', 'sql'})
 DET_PRIORITY = {
     'quadratic-lookup': 0,
@@ -116,24 +122,56 @@ def _pair_id(project, det, path, symbol, ordinal):
     return f'{det}:{stable_digest([project, det, path, symbol, ordinal])}'
 
 
+def _cut_comments(text, tokens):
+    """The text with no comments and the same line numbers. tokens finds each comment and each string, and a string stays as
+    it is. The spaces beside a comment go too, so that a new comment in a line leaves the code as it was."""
+    marked = tokens.sub(lambda m: '\0' + '\n' * m[0].count('\n') if m[0].startswith(('//', '/*', '--')) else m[0], text)
+    return re.sub(r'[ \t\0]*\0(?=[ \t]*(?:[),;\]\n]|\Z))|\0[ \t\0]*', '', marked)
+
+
+def code_lines(sf):
+    """The lines of a file with no comments. The masked texts of prepare_files() do not serve here: they cut a Python string
+    at a #, blank the strings of shell, and leave spaces in the place of a comment."""
+    text = '\n'.join(sf.lines)
+    if sf.lang == 'sql':
+        return _cut_comments(text, SQL_SCAN).split('\n')
+    if sf.lang in BRACE_LANGS:
+        return _cut_comments(text, CLIKE_SCAN).split('\n')
+    if sf.lang == 'python':
+        # The syntax tree has its line numbers from the text, and splitlines() ends a line at more characters.
+        lines = sf.text.split('\n')
+        for tok in tokenize.generate_tokens(io.StringIO(sf.text).readline):
+            if tok.type == tokenize.COMMENT:
+                lines[tok.start[0] - 1] = lines[tok.start[0] - 1][:tok.start[1]]
+        return lines
+    lines = list(sf.lines)
+    for no, _, _, comment in walk(sf.lines):
+        lines[no - 1] = lines[no - 1][:len(lines[no - 1]) - len(comment)]
+    return lines
+
+
 def site_text(lines, site):
-    """The lines of a site or context location with no indent, so that a move to another depth keeps the text."""
-    return '\n'.join(ln.strip() for ln in lines[site['line'] - 1:site['endLine']])
+    """The code of a site or context location with no indent, so that a move to another depth keeps the text. lines are
+    those of code_lines(), and a line that had only a comment is left out."""
+    return '\n'.join(ln.strip() for ln in lines[site['line'] - 1:site['endLine']] if ln.strip())
 
 
-def _set_pair_ids(items, lines, project):
+def _set_pair_ids(items, files, project):
     """Give each candidate its pair ID. The ordinal of a site is its text and the text of its loop. A plain position would
     give the ID of a fixed site, and its dismissal, to the next site.
 
     The text does not tell which of two copies in a symbol is the old one after a change. So the ordinal of a copy is also
-    its number and the text of its file: any change to the file gives the copies new IDs, and they are shown again."""
+    its number and the code of its file: any change to that code gives the copies new IDs, and they are shown again.
+    A comment is in none of these texts."""
     groups = defaultdict(list)
+    lines = {path: code_lines(files[path]) for path in {c['path'] for c in items}}
     for c in sorted(items, key=lambda c: (c['path'], c['line'])):
         texts = [site_text(lines[c['path']], loc) if loc else '' for loc in (c['site'], c['context'])]
         groups[c['detector'], c['path'], c['symbol'], *texts].append(c)
     for (det, path, symbol, *texts), copies in groups.items():
         for n, c in enumerate(copies, 1):
-            ordinal = texts if len(copies) == 1 else [*texts, n, stable_digest(lines[path])]
+            code = [ln.rstrip() for ln in lines[path] if ln.strip()] if len(copies) > 1 else None
+            ordinal = [*texts, n, stable_digest(code)] if code else texts
             c['id'] = _pair_id(project, det, path, symbol, ordinal)
             c['pairIds'] = [c['id']]
 
@@ -670,12 +708,8 @@ def _scan_python(sf, tree, small_enums, tree_indexes, tree_caps, emit):
 # SQL
 
 
-def _strip_sql_comments(text):
-    return re.sub(r'--[^\n]*|/\*[\s\S]*?\*/', lambda m: '\n' * m.group(0).count('\n'), text)
-
-
 def _scan_sql(sf, emit):
-    clean = _strip_sql_comments(sf.text)
+    clean = _cut_comments(sf.text, SQL_SCAN)
     for m in re.finditer(r'\bWITH\s+([A-Za-z_]\w*)\s+AS\s*\(([^;]+?)\)\s*(SELECT\b[^;]+)', clean, re.IGNORECASE | re.DOTALL):
         if (re.search(r'\bSELECT\b', m.group(2), re.IGNORECASE) and not SQL_LIMIT_RE.search(m.group(2))
                 and (SQL_LIMIT_RE.search(m.group(3)) or re.search(r'\b(?:COUNT|EXISTS)\s*\(', m.group(3), re.IGNORECASE))):
@@ -718,23 +752,24 @@ def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbound
     for sf in sql_files:
         _scan_sql(sf, emit)
 
-    _set_pair_ids(raw_items, {sf.path: sf.lines for sf in supported}, project)
+    _set_pair_ids(raw_items, {sf.path: sf for sf in supported}, project)
     raw_items.sort(key=lambda c: (c['priority'], DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
     total_before_quota = len(raw_items)
+    # A handled candidate must not use up the quota of an open one, or no later scan shows the open one.
+    actionable, handled = auditcommon.filter_handled(raw_items, exclude_ids or frozenset(), fingerprints)
     if unbounded:
-        selected, quota_dropped = raw_items, 0
+        selected, quota_dropped = actionable, 0
     else:
         selected, per_file, per_det, quota_dropped = [], Counter(), Counter(), 0
-        for item in raw_items:
+        for item in actionable:
             if per_file[item['path']] >= PER_FILE or per_det[item['detector']] >= PER_DETECTOR:
                 quota_dropped += 1
                 continue
             per_file[item['path']] += 1
             per_det[item['detector']] += 1
             selected.append(item)
-    actionable, handled = auditcommon.filter_handled(selected, exclude_ids or frozenset(), fingerprints)
     return {
-        'candidates': actionable,
+        'candidates': selected,
         'coverage': {
             'scannedFiles': len(scanned) + len(sql_files),
             'parseErrors': parse_errors,

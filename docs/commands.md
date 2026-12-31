@@ -907,10 +907,11 @@ Tests:
   files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Repeated work** (P2) and **Startup work** (P2) before **Large input** (P3).
   The text you give with `--edit` must pass the same checks for its finding. If it does not, Conveyor files nothing.
 - `perf-audit dismiss <pair id> --why <reason>` dismisses a finding. `perf-audit restore <pair id>` opens it again.
-  A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID.
-  If a function has two or more loops that look the same, a dismissal holds only until the file changes. After a change the audit cannot tell which loop was dismissed, so it can propose all of them again.
+  A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID. A change to a comment keeps the ID.
+  If a function has two or more loops that look the same, a dismissal holds only until the code of the file changes. After a change the audit cannot tell which loop was dismissed, so it can propose all of them again.
 - `perf-audit verify [<pair id>]` checks landed fixes on the default branch. It scans the original commit and the current head again, and runs no project code.
   A site that the scan still finds gives `Still present`. A missing file or symbol, or a parse error, gives `Could not verify`. So does a new site of the same type in another file or symbol, because the code can have moved there.
+  In JavaScript, TypeScript, Go and Rust, the check for parse errors finds only brackets that do not pair and operators with no value after them, such as `const a = ;`. In a Rust macro, it checks only the brackets.
   It gives `Verified` only when the site is gone and the text of the new code proves that the repeated work is gone too. For example, one query before the loop is a proof.
   If the check cannot follow a call, the result is `Could not verify`, even when the fix is right. Examples are a lambda, a wrapper from a library, or another name for the call, such as `query = cur.execute`.
   The result is also `Could not verify` when the parameters of the function changed, or when another function can now do the same work.

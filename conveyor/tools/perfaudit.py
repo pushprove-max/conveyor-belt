@@ -19,7 +19,7 @@ import perfaudit_scan as scan
 import ssotaudit
 import ssotaudit_gate as gate
 from concurrencyaudit_scan import _nonpy_scopes, _py_scopes
-from perfaudit_proof import unproven
+from perfaudit_proof import syntax_miss, unproven
 from pylib.foreman.filing_donewhen import _dwbullets
 from securityaudit import _check_path_state
 from ssotaudit_scan import prepare_files
@@ -172,11 +172,12 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
 
 
 def _rescan(root, sha, project):
-    """Every candidate of the commit, with no caps, each with the text of its site; and the files the scan read."""
+    """Every candidate of the commit, with no caps, each with the code of its site; and the files the scan read."""
     files, _ = auditcommon.load_files(root, sha, None, extra_exts=scan.EXTRA_EXTS, skip_path=scan._skip_path)
     by_path = {sf.path: sf for sf in files}
     doc = scan.scan(files, project, unbounded=True)
-    return [(c, scan.site_text(by_path[c['path']].lines, c['site'])) for c in doc['candidates']], by_path
+    lines = {path: scan.code_lines(by_path[path]) for path in {c['path'] for c in doc['candidates']}}
+    return [(c, scan.site_text(lines[c['path']], c['site'])) for c in doc['candidates']], by_path
 
 
 def _unparsed_change(old_files, new_files):
@@ -210,7 +211,7 @@ def _symbol_miss(sf, symbol):
         spans = _symbol_spans(sf, symbol)
     except ValueError as exc:
         return str(exc)
-    return None if spans else f'symbol {symbol} in {sf.path} is missing or renamed'
+    return syntax_miss(sf) or (None if spans else f'symbol {symbol} in {sf.path} is missing or renamed')
 
 
 def _judge_change(pair_id, before, after, old_files, new_files):

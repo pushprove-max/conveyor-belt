@@ -142,6 +142,9 @@ def check_judge(repo):
         # Bug: a card compared only the result that the fix does not change, or the results of another function.
         (f'{count}\n- Same result: a test compares the rows before and after the fix', 'Same result'),
         (f'{count}\n{SAME.format("other")}', 'Same result'), (count, 'Same result'),
+        # Bug: a rate for each hour passed as a count, and equal row counts passed as an equal result.
+        (f'- Operation count: queries per hour <= 5 for 100 ids\n{same}', fixed),
+        (f'{count}\n- Same result: a test asserts that the old and new row counts are equal', 'Same result'),
     ):
         got = refused(reply(cand, lines, done=done), why)
         assert got['skipped'][0]['about'] == pid, got
@@ -235,13 +238,14 @@ def check_verify(repo):
         _, open_now = pa.scan_candidates(repo, commit(repo, files), 'demo', None, frozenset({cand['id']}), None)
         assert [c['path'] for c in open_now].count(cand['path']) == 1, (cand['path'], open_now)
 
-    def shown_after(old_text, new_text, pick=slice(None)):
+    def shown_after(old_text, new_text, pick=slice(None), path='app/twin.py'):
         """The lines the next scan shows in a file after a dismissal of the picked sites in its old text."""
-        was = pa.scan.scan_repo(repo, commit(repo, {**base, 'app/twin.py': old_text}), 'demo')['candidates']
-        handled = frozenset(c['id'] for c in [c for c in was if c['path'] == 'app/twin.py'][pick])
+        was = pa.scan.scan_repo(repo, commit(repo, {**base, path: old_text}), 'demo')['candidates']
+        handled = frozenset(c['id'] for c in [c for c in was if c['path'] == path][pick])
         assert handled, was
-        _, now = pa.scan_candidates(repo, commit(repo, {'app/twin.py': new_text}), 'demo', None, handled, None)
-        return [c['line'] for c in now if c['path'] == 'app/twin.py']
+        _, now = pa.scan_candidates(repo, commit(repo, {path: new_text}), 'demo', None, handled, None)
+        commit(repo, {path: base.get(path)})
+        return [c['line'] for c in now if c['path'] == path]
 
     # Bug: a new copy above a dismissed loop took over the dismissal and was hidden.
     assert shown_after(one_twin, twin) == [3, 5]
@@ -251,6 +255,27 @@ def check_verify(repo):
     assert shown_after(twin, twin + LOOP_A) == [3, 5, 7]
     # Bug: a dismissal of one of two copies did not hold while the file stayed the same.
     assert shown_after(twin, twin, slice(1)) == [5]
+    # Bug: after a swap of two blocks that look the same, the loop on the replica took over the dismissal of the primary one.
+    blocks = [f'    cur = {name}.cursor()\n{LOOP_A}' for name in ('primary', 'replica')]
+    swap_head = 'def twin(primary, replica, a):\n'
+    assert shown_after(swap_head + ''.join(blocks), swap_head + ''.join(blocks[::-1]), slice(1)) == [4, 7]
+    # Bug: a comment gave a dismissed site a new ID, so it came back. The two loops of twin need the same text of the file too.
+    noted = LOOP_A.replace('a:\n', 'a:  # each id\n        # one row\n').replace('(i,))\n', '(i,))  # by key\n')
+    assert shown_after(one_twin, head + noted) == []
+    assert shown_after(twin, head + noted + LOOP_A, slice(1)) == [6]
+    ts = "function f(db, ids) {\n  for (const i of ids) {\n    db.prepare('SELECT v FROM t WHERE k = ?').get(i);\n  }\n}\n"
+    ts_noted = ts.replace('ids) {\n  for', 'ids) {\n  // each\n  for').replace('get(i);', 'get(/* the id */ i /* key */); // one row')
+    assert shown_after(ts, ts_noted, path='app/f.ts') == []
+    assert shown_after(script, script.replace('jq . "$x"', 'jq . "$x" # one'), path='app/s.sh') == []
+    sql = "SELECT * FROM (SELECT id FROM t WHERE k = '--a') s LIMIT 5;\n"
+    assert shown_after(sql, sql.replace(';', '; -- the first rows'), path='app/q.sql') == []
+    # Bug: a string that looks like a comment was cut, so a changed query kept the dismissal of the old one.
+    assert shown_after(one_twin.replace('= ?', "= ? AND c = ' #a'"), one_twin.replace('= ?', "= ? AND c = ' #b'")) == [3]
+    assert shown_after(script, script.replace('"$x"', '"$x.json"'), path='app/s.sh') == [3]
+    assert shown_after(sql, sql.replace('--a', '--b'), path='app/q.sql') == [1]
+    # Bug: four dismissed loops used up the limit of a file, so the fifth one never got to the judge.
+    five = head + ''.join(LOOP_A.replace('SELECT v', f'SELECT v{n}') for n in range(5))
+    assert shown_after(five, five) == [11]
     # Bug: an edit above the sites gave them new IDs, so a dismissed one came back.
     _, open_now = pa.scan_candidates(repo, commit(repo, {**base, 'app/db.py': '# moved down\n' + FETCH}), 'demo', None, frozenset({first['id']}), None)
     assert [c['id'] for c in open_now if c['path'] == 'app/db.py'] == [second['id']], open_now
@@ -294,6 +319,11 @@ def check_verify(repo):
     expect('Could not verify', 'to one in app/one.py', verify(first, app_db__py=each, app_one__py=one))
     batch = "def many(cur, ids):\n    return cur.executemany('SELECT v FROM t WHERE k = ?', ids)\n"
     expect('Verified', 'no longer detected', verify(first, app_db__py=call.format('many', 'many(cur, ids)', 'one'), app_one__py=batch))
+    # Bug: a call matched a function by its name alone, in a file that its import does not name.
+    for name, args, path, text in (('wrap', '(cur, ids)', 'app_wrap__py', wrap), ('one', '(cur, i) for i in ids', 'app_one__py', one),
+                                   ('many', '(cur, ids)', 'app_one__py', batch)):
+        expect('Could not verify', f'cannot follow the call {name}()',
+               verify(first, app_db__py=call.format(name, name + args, 'lists'), **{path: text}))
     # Bug: a loop that makes the same call through another name read as fixed.
     query = "('SELECT v FROM t WHERE k = ?', (i,))"
     by_name = FIRST.replace('cur.execute', 'query')
@@ -371,6 +401,29 @@ def check_verify(repo):
     held({'app/api.ts': api, 'app/db.py': None}, {'app_api__ts': top_line + each + end}, why='cannot follow the call query()')
     at_once = "  const rows = db.prepare('SELECT v FROM t WHERE k IN (SELECT k FROM want)').get();\n  for (const r of rows) {\n    out.push(r);\n  }\n"
     held({'app/api.ts': api, 'app/db.py': None}, {'app_api__ts': top_line + at_once + end}, 'Verified', 'no longer detected')
+    # Bug: TypeScript with a syntax error read as fixed, because only Python files were parsed.
+    d1 = "export async function fetch(db: any, ids: string[]) {\n  for (const id of ids) {\n    await db.prepare('SELECT v FROM t WHERE k = ?').get(id);\n  }\n}\n"
+    d1_head = d1.split('  for')[0]
+    for body, line in (('  const result = ;\n}\n', 2), ('  const result = [1, 2;\n}\n', 2), ('  return 1;\n}\nconst a = 1 +\n', 4), ('  return 1;\n}\nif (a) {\n', 4)):
+        held({'app/d.ts': d1, 'app/db.py': None}, {'app_d__ts': d1_head + body}, why=f'app/d.ts has a parse error at line {line}')
+    # Bug: valid code read as a syntax error, for a bracket or an operator in a regex, a template, a lifetime or a glob.
+    for lang, text in (
+        ('typescript', "import * as p from 'p';\nconst r = /[(=]/g, s = t.replace(/\\/=;/, `${a}(=`);\nlet n = 1; n++; type M = Map<string, A[]>;\nconst u = v!, w = a / b, x = (c) / (d);\n"),
+        ('go', 'func f(ch <-chan int, xs ...int) { g(xs...); n--; s := xs[1:]; c := \'(\' }\n'),
+        ('rust', "use a::*;\nfn f<'a>(x: &'a str) -> Vec<&'a str> { let c = '('; let y = g()?; h(&y[1..]); v.iter().map(|q| q * 2) }\n"),
+    ):
+        sf = pa.auditcommon.ScannedFile('app/x', lang, text, tuple(text.splitlines()), True)
+        assert pa.syntax_miss(sf) is None, (lang, pa.syntax_miss(sf))
+    # Bug: a lone operator in a Rust macro (a repetition, a token to match, an argument) read as a syntax error, so no
+    # finding in the file could get a verdict. An operator with no value outside the macros is still an error.
+    macros = ('macro_rules! ids { ($($x:expr),*) => { vec![$($x),*] }; ($($x:tt)+) => { 1 }; }\n'
+              'macro_rules! op { (+) => { 2 }; }\nfn two() -> i32 { op!(+) }\n')
+    rs_head, rs_end = macros + 'fn fetch(conn: &Conn, ids: &[i64]) {\n', '}\n'
+    rs_loop = '    for id in ids {\n        conn.execute("SELECT v FROM t WHERE k = ?", id);\n    }\n'
+    rs = {'app/m.rs': rs_head + rs_loop + rs_end, 'app/db.py': None}
+    held(rs, {'app_m__rs': rs_head + '    conn.execute("SELECT v FROM t", ids);\n' + rs_end}, 'Verified', 'no longer detected')
+    held(rs, {'app_m__rs': rs['app/m.rs'] + 'fn one() {}\n'}, 'Still present', '')
+    held(rs, {'app_m__rs': rs_head + '    let a = 1 +;\n' + rs_end}, why='app/m.rs has a parse error at line 5')
     # Bug: a lookup in the same list through a second name read as fixed.
     look = 'def fetch(ids):\n    seen = []\n    for i in ids:\n        if i in seen:\n            continue\n        seen.append(i)\n    return seen\n'
     held({'app/db.py': look}, {'app_db__py': look.replace('    for', '    s = seen\n    for').replace('in seen:', 'in s:')}, why='has a lookup in a loop')
