@@ -371,9 +371,11 @@ def _read_kept(cli):
         return None
     except OSError as exc:
         raise _refuse(f'cannot read the kept commands of the CLI: {exc.strerror}', 500) from exc
-    commands = kept.get('commands')
-    if not (isinstance(kept.get('version'), str) and isinstance(kept.get('path'), str)
-            and isinstance(kept.get('binary'), list) and isinstance(commands, list)
+    mark, commands = kept.get('binary'), kept.get('commands')
+    # Only what _keep() writes: a whole _binary_mark(), and at least one command, as a menu read never finds none.
+    if not (isinstance(kept.get('version'), str) and isinstance(kept.get('path'), str) and os.path.isabs(kept['path'])
+            and isinstance(mark, list) and [type(part) for part in mark] == [str, int, int, int, int]
+            and isinstance(commands, list) and commands
             and all(isinstance(row, list) and len(row) == 2 and all(isinstance(text, str) for text in row)
                     for row in commands)):
         raise _refuse(f'the saved command list of {cli} is damaged. Delete {path}, then try again', 500)

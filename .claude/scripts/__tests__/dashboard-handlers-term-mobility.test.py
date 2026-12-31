@@ -643,7 +643,13 @@ class TerminalMobilityTests(unittest.TestCase):
             self.assertEqual((read.call_count, version.call_count), (2, 2), 'the typed / picker started a process')
 
             # Bug: a damaged saved list taken for none, or ending the request with no reason for the picker.
-            for damaged in ('', '{"version": "1.0"}'):
+            # Bug: a record with an incomplete file identity or no command taken as good, so the picker shows an empty or
+            # old list and saves it again with a valid identity.
+            mark = _menu._binary_mark(str(cli))
+            good = {'version': '1.0', 'path': str(cli), 'binary': mark, 'commands': menu}
+            bad_fields = ({'binary': [], 'commands': []}, {'binary': []}, {'binary': mark[:-1]},
+                          {'binary': [*mark[:-1], None]}, {'path': 'claude'}, {'commands': []})
+            for damaged in ('', '{"version": "1.0"}', *(json.dumps({**good, **bad}) for bad in bad_fields)):
                 Path(_menu._kept_path('claude')).write_text(damaged, encoding='utf-8')
                 for kind in ('builtin', 'command'):
                     with self.subTest(damaged=damaged, kind=kind):
