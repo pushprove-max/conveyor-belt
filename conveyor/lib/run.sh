@@ -575,7 +575,7 @@ turnsay() { # Write loop.json when the counts or state change, including between
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
   turnsleep
-  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$((building - ${unreaped:-0}))" --argjson w "$idles" \
+  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-${nocli:-}}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$((building - ${unreaped:-0}))" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
     --arg oc "${othercards:-}" --argjson since "${restartsince:-null}" --arg wait "${restartwhy:-}" \
     '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}

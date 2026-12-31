@@ -118,8 +118,8 @@ retryreview() { # <review function> <kept note> <seconds> <review arguments ...>
   bothsaid "$s" "$f"; return $rc
 }
 codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex review, ending as review() says
-  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o CXHOME=$CXHOME KEEP=() CODEX_SB=()
-  sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1"; return 1; }
+  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o REVIEW_ERR='' CXHOME=$CXHOME KEEP=() CODEX_SB=()
+  sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1${REVIEW_ERR:+: $REVIEW_ERR}"; return 1; }
   [ "${#tmpbinds[@]}" -gt 0 ] || [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && cxcardargs "" "${CXACCT:-}" && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3" "$2")" > "$1.events" 2> "$1.err" 8>&-) &

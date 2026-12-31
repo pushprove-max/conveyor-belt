@@ -1055,9 +1055,10 @@ On Linux, a Codex review with private mounts uses only `bwrap`. It can read the 
 without an approval request. It can write only its answer, its event and error logs, files in its temporary
 folder (which holds its Codex home for the review), and, for non-proxy reviews, the verified mode-`0700` credential-only
 directory (`~/.codex-<name>` for a named account, or `codexAuthHome` for the default login) so token refresh locks and
-atomic renames persist. A Linux Codex review refuses to bind a general-purpose or unsafe `~/.codex` directory writable;
-run `conveyor.sh login codex --account <name>`, set `codexAuthHome` in `host.json`, or route reviews through
-`codexProxy`. A review without private mounts uses Codex's read-only sandbox.
+atomic renames persist. A Linux Codex review refuses to bind a general-purpose or unsafe `~/.codex` directory writable; `conveyor.sh doctor`
+fails and the loop holds new picks with that message until you run `conveyor.sh login codex --account <name>`, set
+`codexAuthHome` in `host.json`, or route reviews through `codexProxy`. A review without private mounts uses Codex's
+read-only sandbox.
 On macOS, a review with private mounts uses a temporary Codex home (`<worktree>.tmp/codex`). For a review without
 private mounts or for a judge call, the engine names Codex's automatic approval reviewer
 (`-c approvals_reviewer="auto_review"`), because `codex exec` has no person to ask: Codex itself reviews each command

@@ -527,6 +527,7 @@ APIFOLD="$TRYFOLD"'
 tmpbinds=() # Only a session under apitries has private mounts.
 reviewwords() { # [Codex answer file]
   local tmp cred
+  REVIEW_ERR=''
   slot_keepwords
   if [ "$#" -gt 0 ]; then
     # Codex needs the real path for -o even when the cards folder is reached through a symlink.
@@ -548,7 +549,14 @@ reviewwords() { # [Codex answer file]
       KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
         --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --die-with-parent --)
     else
-      cred=$(cxreviewcred "${CXACCT:-}") || return 1
+      if ! cred=$(cxreviewcred "${CXACCT:-}" 2>"$tmp/.cxcred.err"); then
+        cat -- "$tmp/.cxcred.err" >&2 2>/dev/null || :
+        REVIEW_ERR=$(cxcrederr "$(cat -- "$tmp/.cxcred.err" 2>/dev/null)" strip)
+        rm -f -- "$tmp/.cxcred.err"
+        return 1
+      fi
+      [ ! -s "$tmp/.cxcred.err" ] || cat -- "$tmp/.cxcred.err" >&2 2>/dev/null || :
+      rm -f -- "$tmp/.cxcred.err"
       KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
         --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --bind "$cred" "$cred" --die-with-parent --)
     fi

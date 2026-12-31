@@ -1607,6 +1607,7 @@ codexready() {
   s=$(seat reviewer) && jqget "$s" agent a model m || return 0
   [ "$a" = codex ] || return 0
   m=$(codexmodel "$m") || { echo "$m"; return 1; }
+  cxreviewready "$a" || return 1
 }
 # For doctor, a part of a role's route line: what one real call on <cli> gives, as the machine's service makes it.
 # login: on the CLI's own login (routecall()). route: through the route set for the CLI (its JSON), with its key as the

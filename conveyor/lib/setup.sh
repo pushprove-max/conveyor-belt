@@ -2357,6 +2357,10 @@ doctor() {
     sw=$(seatwarns)
     while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"
     routes || { bad=1; build_bad=1; }
+    if ! e=$(cxreviewready); then
+      if [[ $e == *'; run '* ]]; then no_build "${e%%; run *}" "${e#*; }"
+      else no_build "$e" "run 'conveyor.sh login codex --account <name>' or configure a dedicated mode-0700 credential-only codexAuthHome in host.json"; fi
+    fi
     # routes accepts exit 0 even with an empty stream. askcheck requires an answer from askmodel at low effort.
     askcheck || { bad=1; build_bad=1; }
     doctorclaude
