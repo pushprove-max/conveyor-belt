@@ -14,7 +14,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # SPLIT_FILES files at most). The judge answers keep, or split into 2 to 6 slices (SPLITASK), told to keep each to the pack's split.partFiles files (no file count is checked). An answer is used only
 # when it holds to the rules (SPLITREAD): each slice has a title, Done-when items of its own and the parent's items it
 # covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it.
-# A one-item slice shares no planned file with a dependency. Only the judge's answer needs file lists. An answer
+# A one-item slice shares no planned file with a dependency. Each slice keeps its file list. An answer
 # that breaks the rules (or holds no JSON object) is sent back once with the reason and its text (splitask()); a second
 # invalid answer, a keep or a call that fails keeps the issue whole, and the line says why.
 # A slice over split.doneWhen also gets one retry. A valid second split stands with the excess in its reason.
@@ -26,7 +26,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # An applied patch skips the check (verdict kept, with no hash or size).
 # The card's split line records a check: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
 # (under: under the thresholds; keep; split; invalid: an answer that broke the rules; failed: the call failed), why,
-# size, slices ({title, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
+# size, slices ({title, files, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
 # held (On only: whether they started held, as the issue was, or queued), resumed (the card whose plan this card
 # finished or ended: splitplan()), answer (the start of an answer that broke the rules), first ({why, answer} of the
 # first answer when the judge was asked twice)}, and model (the judge's) when
@@ -154,6 +154,7 @@ SPLITREAD="$SPLITTYPES"'
   | if $bad != null then {verdict: "invalid", why: $bad, answer: $raw[0:2000]}
     elif .verdict == "keep" then {verdict: "keep", why: $why}
     else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
+      files: (.files | unique),
       doneWhen: (.doneWhen | active),
       covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}]}
     | ([.slices | to_entries[] | select((.value.doneWhen | length) > $limit)
@@ -412,9 +413,10 @@ splitfrom() { # <parent number>
   fromtext "$1"
 }
 # The slices of a split, filed as follow-ups of <issue>: its priority, area and type labels and milestone, the follow-up
-# label, a body opening "Follow-up of #<issue>", its Done-when items, the items of the parent it covers, and a `Depends
-# on: #N` line for each slice it depends on. They start held when the control
-# record holds the parent (splitplace()), else queued. Prints {filed: their numbers, held: whether held}; when one
+# label, a body opening "Follow-up of #<issue>", its Done-when items, its ## Files section, the items of the parent it
+# covers, and any `Depends on:` or `Beside:` lines. They start held when the control
+# record holds the parent (splitplace()), else queued. Prints {filed: their numbers, held: whether held, slices: their
+# slices with files and dependsOn}; when one
 # cannot be filed or they cannot be placed, prints why and fails, the ones filed before it, the kept ones of <made> after
 # it, and one GitHub saved though its create failed (splitlost()) held and withdrawn (splitback()): when a card took
 # one, one could not be held or a close is not confirmed, the exit is 2, the reason naming each that may still be open. A failed
@@ -425,10 +427,32 @@ splitfrom() { # <parent number>
 # waits on each slice now in a place it depends on that its `Depends on:` does not name (`control depends`: filed for a
 # withdrawn one, by this card or one that stopped first); else it prints why, nothing withdrawn, and the exit is 2. Bug:
 # a kept slice that named only the closed one could start before the one in that place landed, also after a restart.
+# Compares each new slice's files against earlier slices of the same split, open parts of other splits, and other
+# running cards (pylib.releaseoverlap --split). Prints {slices, lines} where slices keeps any new intra-split dependsOn.
+splitoverlap() { # <card> <issue number> <mode: issues|cards> <slices json> <made json> <completed json>
+  local tp='[]' iss='[]' c='{}' code payload
+  code=${CODE:-${BASH_SOURCE[0]%/*}/..}
+  packget tests.patterns tp 2>/dev/null || echo "conveyor: split overlap check could not read tests.patterns; using no test-file filter" >&2
+  [ -n "$tp" ] || tp='[]'
+  iss=$(openissues number,title,body,labels,authorAssociation 2>/dev/null) \
+    || { echo "conveyor: split overlap check could not read open issues; comparing against this split and local cards only" >&2; iss='[]'; }
+  [ -n "$iss" ] || iss='[]'
+  c=$(ctl 2>/dev/null) || { echo "conveyor: split overlap check could not read the control record; manual holds not excluded" >&2; c='{}'; }
+  [ -n "$c" ] || c='{}'
+  payload=$(jq -cn --arg card "$1" --argjson issue "$2" --arg mode "$3" --arg fu "${FOLLOWUP:-}" \
+    --slurpfile slices <(printf '%s' "$4") --slurpfile made <(printf '%s' "$5") \
+    --slurpfile completed <(printf '%s' "$6") --slurpfile tp <(printf '%s' "$tp") --slurpfile ow <(printf '%s' "${PACKOWNERS:-[]}") \
+    '{card: $card, issue: $issue, mode: $mode, slices: $slices[0], made: $made[0], completed: $completed[0], testPatterns: $tp[0], followup: $fu, owners: $ow[0]}') || return 1
+  jq -cn --slurpfile payload <(printf '%s' "$payload") --slurpfile issues <(printf '%s' "$iss") --slurpfile control <(printf '%s' "$c") \
+    '{payload: $payload[0], issues: $issues[0], control: $control[0]}' \
+    | PYTHONPATH="$code" python3 -S -c "$PYMOD" pylib.releaseoverlap --split "$ST" "$CARDS" "$MAIN" "${TACARDS:-$ST/testactions/cards.json}"
+}
 splitfile() { # <card> <issue json> <slices json> <1: take the parent's place in order; 0: not> [<made json> [<completed issues json>]]
-  local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost from
-  n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
+  local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost from sl ov lines='[]'
+  n=$(jq -r .number <<<"$2") && sl=$3 && k=$(jq length <<<"$sl") || { echo "the slices could not be read"; return 1; }
   from=$(splitfrom "$n") || return 1
+  ov=$(splitoverlap "$1" "$n" issues "$sl" "${5:-[]}" "${6:-[]}") && sl=$(jq -c .slices <<<"$ov") && lines=$(jq -c .lines <<<"$ov") \
+    || { echo "conveyor: split overlap check failed; filing parts with no overlap lines" >&2; sl=$3; lines='[]'; }
   mapfile -t more < <(jq -r --arg a "$AREA" --arg t "$TYPE" --argjson p "$PRIOS" '(.labels // [] | map(.name)
       | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique[] | "--label", .), (.milestone.title // empty | "--milestone", .)' <<<"$2")
   pa=$(jq -r --arg a "$AREA" '.labels // [] | map(.name | select(startswith($a))) | .[0] // empty' <<<"$2")
@@ -439,7 +463,7 @@ splitfile() { # <card> <issue json> <slices json> <1: take the parent's place in
       # is done), read from the open issues (DEPS needs).
       out='the open issues could not be read'
       # shellcheck disable=SC2086 # one issue number a word
-      add=$(jq -c --argjson i "$i" --argjson s "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" '[.[$i].dependsOn // [] | .[] | $s[. - 1]]' <<<"$3") \
+      add=$(jq -c --argjson i "$i" --argjson s "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" '[.[$i].dependsOn // [] | .[] | $s[. - 1]]' <<<"$sl") \
         && { [ "$add" = '[]' ] || { { [ -n "$open" ] || open=$(openissues number,body); } \
           && add=$(jq -r --argjson x "$num" --argjson a "$add" "$DEPS"'.[] | select(.number == $x) | $a - needs | .[]' <<<"$open") \
           && { [ -z "$add" ] || out=$(depends "$num" add $add 2>&1 >/dev/null); }; }; } \
@@ -448,15 +472,20 @@ splitfile() { # <card> <issue json> <slices json> <1: take the parent's place in
     fi
     # A parent with no area label: each slice has the area of the first file it builds again, else of the file its body
     # names, else the map's other (filearea(), lib/areas.sh).
-    out='' sa='' t=$(jq -r --argjson i "$i" '.[$i].files[0]? // empty' <<<"$3")
-    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson nums "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" --arg from "$from" \
+    out='' sa='' t=$(jq -r --argjson i "$i" '.[$i].files[0]? // empty' <<<"$sl")
+    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$sl" --argjson ln "$(jq -c --argjson i "$i" '.[$i] // {deps:[],beside:[]}' <<<"$lines")" --argjson nums "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" --arg from "$from" \
       '. as $iss | ('"$SPLITSIZE"' | .doneWhen) as $dw | $iss | .number as $n | $sl[$i] as $s | (if $from == "" then "" else $from + "\n\n" end) as $from
+      | ([($s.dependsOn // [] | map("Depends on: #\($nums[. - 1])")[]), ($ln.deps // [] | map("Depends on: " + .)[] )]) as $deps
+      | ($ln.beside // [] | map("Beside: \(if has("slice") then "#\($nums[.slice])" else .ref end) both change \(.files | join(", "))")) as $beside
+      | ($s.files // []) as $files
       | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands or is already done on main.\n\n"
           + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
-          + (if $s.dependsOn == [] then "" else "\n\n" + ($s.dependsOn | map("Depends on: #\($nums[. - 1])") | join("\n")) end)
+          + (if $files == [] then "" else "\n\n## Files\n" + ($files | map("- " + .) | join("\n")) end)
+          + (if $deps == [] then "" else "\n\n" + ($deps | join("\n")) end)
+          + (if $beside == [] then "" else "\n\n" + ($beside | join("\n")) end)
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \
       && { [ -n "$pa" ] || sa=$(filearea "" "${t:-$body}") || sa=''; } \
-      && out=$(printf '%s' "$body" | GHGATE=splitsent gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body-file - 2>&1) \
+      && out=$(printf '%s' "$body" | GHGATE=splitsent gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$sl")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body-file - 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
       || { if [[ $out != *"$SPLITSENT"* ]]; then lost='' w=''
            elif ! lost=$(splitlost "$1" "$n" "$((i + 1))"); then lost='' w=". Whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2
@@ -469,36 +498,43 @@ splitfile() { # <card> <issue json> <slices json> <1: take the parent's place in
            t=$(splitback "$n" 'filed before it' "${nums[@]}" $lost $t) || r=2; echo "slice $((i + 1)) was not filed: ${out:0:300}$w$t"; return "$r"; }
     nums+=("$num")
   done
-  held=$(locked splitplace "$n" "$4" "${5:-[]}" "$1" "$3" "${6:-[]}" "${nums[@]}") && [[ $held =~ ^(true|false)$ ]] \
+  held=$(locked splitplace "$n" "$4" "${5:-[]}" "$1" "$sl" "${6:-[]}" "${nums[@]}") && [[ $held =~ ^(true|false)$ ]] \
     || { w=$(splitback "$n" filed "${nums[@]}") || r=2
          echo "the control record could not be read or written, so the slices could not be held or queued as their issue is$w"; return "$r"; }
-  jq -cn --argjson h "$held" '{filed: ($ARGS.positional | map(tonumber)), held: $h}' --args "${nums[@]}"
+  jq -cn --argjson h "$held" --argjson sl "$sl" '{filed: ($ARGS.positional | map(tonumber)), held: $h, slices: $sl}' --args "${nums[@]}"
 }
 # The slices of a split as cards with no GitHub issue (rules.splitissues false: tcadd(), lib/testaction.sh), in the
 # place of splitfile()'s issues: the same bodies, each `Depends on:` line naming the card id of an earlier slice, the
 # parent's priority, area and type labels and the follow-up label as the stand-in issue's, held when the control record
 # holds <issue>. Prints {filed: [], cards: their ids, held: whether they start held, labels: {<id>: the labels of its
-# entry}} (an entry the record does not hold left out), which the split line keeps: partrestore() (lib/partwait.sh) puts
+# entry}, slices: their slices with files and dependsOn} (an entry the record does not hold left out), which the split line keeps: partrestore() (lib/partwait.sh) puts
 # a part's entry back with them once the parent is closed and so in no open-issue list. When one cannot be made, prints
 # why and fails, the ones made before it and the kept ones of <made> after it taken out again (splitdrop(): when one
 # stays, the exit is 2). <made>: as
 # splitfile()'s.
 splitcards() { # <card> <issue json> <slices json> <order: 1 or 0, as splitfile()> [<made json>]
-  local n k i body held ids=() id x labels later=() from
-  n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
+  local n k i body held ids=() id x labels later=() from sl ov lines='[]'
+  n=$(jq -r .number <<<"$2") && sl=$3 && k=$(jq length <<<"$sl") || { echo "the slices could not be read"; return 1; }
   from=$(splitfrom "$n") || return 1
+  ov=$(splitoverlap "$1" "$n" cards "$sl" "${5:-[]}" '[]') && sl=$(jq -c .slices <<<"$ov") && lines=$(jq -c .lines <<<"$ov") \
+    || { echo "conveyor: split overlap check failed; filing parts with no overlap lines" >&2; sl=$3; lines='[]'; }
   labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$2") \
     || { echo "the labels of #$n could not be read"; return 1; }
   for ((i = 0; i < k; i++)); do
     id=$(jq -r --argjson i "$i" '.[$i] // empty' <<<"${5:-[]}") || { echo "the slices made before could not be read"; return 1; }
     [ -z "$id" ] || { ids+=("$id"); continue; }
-    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" --arg from "$from" \
+    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$sl" --argjson ln "$(jq -c --argjson i "$i" '.[$i] // {deps:[],beside:[]}' <<<"$lines")" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" --arg from "$from" \
       '. as $iss | ('"$SPLITSIZE"' | .doneWhen) as $dw | .number as $n | $sl[$i] as $s | (if $from == "" then "" else $from + "\n\n" end) as $from
+      | ([($s.dependsOn // [] | map("Depends on: \($ids[. - 1])")[]), ($ln.deps // [] | map("Depends on: " + .)[] )]) as $deps
+      | ($ln.beside // [] | map("Beside: \(if has("slice") then $ids[.slice] else .ref end) both change \(.files | join(", "))")) as $beside
+      | ($s.files // []) as $files
       | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands, is already done on main or has its current card shut by you (a slice cut from a grown slice must land).\n\n"
         + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
-        + (if $s.dependsOn == [] then "" else "\n\n" + ($s.dependsOn | map("Depends on: \($ids[. - 1])") | join("\n")) end)
+        + (if $files == [] then "" else "\n\n## Files\n" + ($files | map("- " + .) | join("\n")) end)
+        + (if $deps == [] then "" else "\n\n" + ($deps | join("\n")) end)
+        + (if $beside == [] then "" else "\n\n" + ($beside | join("\n")) end)
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \
-      && id=$(tcadd "" "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" "$body" "" "Split part of #$n" "$labels" "$n") \
+      && id=$(tcadd "" "$(jq -r --argjson i "$i" '.[$i].title' <<<"$sl")" "$body" "" "Split part of #$n" "$labels" "$n") \
       || { # The kept cards at later places of <made> too. Bug: one not reached yet stayed queued beside the whole issue.
            mapfile -t later < <(jq -r --argjson i "$i" '.[$i + 1:][] | values' <<<"${5:-[]}") && jq -e . <<<"${5:-[]}" >/dev/null \
              || { echo "slice $((i + 1)) was not made a card, and the cards made before could not be read, so they may stay in the queue"; return 2; }
@@ -506,10 +542,10 @@ splitcards() { # <card> <issue json> <slices json> <order: 1 or 0, as splitfile(
            echo "slice $((i + 1)) was not made a card"; return 1; }
     ids+=("$id")
   done
-  held=$(locked splitplace "$n" "$4" "${5:-[]}" "$1" "$3" '[]' "${ids[@]}") && [[ $held =~ ^(true|false)$ ]] \
+  held=$(locked splitplace "$n" "$4" "${5:-[]}" "$1" "$sl" '[]' "${ids[@]}") && [[ $held =~ ^(true|false)$ ]] \
     || { echo "the parts of #$n could not be held or queued as their issue is"; return 2; }
   x=$(jq -c '[.cards[]? | select((.id | IN($ARGS.positional[])) and (.labels | type == "array" and all(type == "string"))) | {(.id): .labels}] | add // {}' "$TACARDS" --args "${ids[@]}" 2>/dev/null) || x='{}'
-  jq -cn --argjson h "$held" --argjson l "$x" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l}' --args "${ids[@]}"
+  jq -cn --argjson h "$held" --argjson l "$x" --argjson sl "$sl" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l, slices: $sl}' --args "${ids[@]}"
 }
 # A resumed plan can already have placed its parts. Clear their old requests before placement or withdrawal.
 SPLITUNNOW='def unnow($s): .now -= $s

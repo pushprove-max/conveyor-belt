@@ -413,6 +413,7 @@ class SplitSlice(Shape):
     dependsOn: list[float]
     doneWhen: Strs
     title: str
+    files: Strs = ABSENT
 
 class SplitFirst(Shape):
     """The first invalid answer before the split judge was asked once more (splitask(), lib/slices.sh)."""
