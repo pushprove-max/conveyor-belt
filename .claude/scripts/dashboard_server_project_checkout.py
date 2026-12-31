@@ -355,10 +355,8 @@ def _trust_record(checkout):
     """(why Claude Code asks to trust the copy made at checkout or None, the copy's _copy_mark() if the Board can try
     again to save its trust, else None). (None, None) for a checkout that the Board did not make. One whose files do not
     read is not tried again: the Board does not know that it made it. An older Board saved a mark with no filesystem ID,
-    or with only the ID's first word. Such a mark is the same in a snapshot. But the Board renames each copy into the
-    folder that holds its own checkout, and a rename stays in one Btrfs subvolume or ZFS dataset. So a folder in another
-    one than that folder is not the copy. A snapshot of the whole folder, the Board's checkout included, is not told
-    from the copy by an older mark."""
+    or with only the ID's first word. Such a mark is the same in a restored snapshot, and nothing else on the disk tells
+    the two apart: a snapshot can hold the Board's checkout too. So it gives a reason and never a retry."""
     path = os.path.join(checkout, '.git', TRUST_FILE)
     try:
         with open(path, encoding='utf-8') as f:
@@ -367,9 +365,10 @@ def _trust_record(checkout):
         if mark == now:
             return reason, now
         copy_file = os.path.join(checkout, '.git', COPY_FILE)
-        older = mark in (now[:2], [*now[:2], os.statvfs(copy_file).f_fsid])
-        if older and _filesystem_id(os.path.dirname(copy_path('', _control.board_main()))) == now[2]:
-            return reason, now
+        if mark in (now[:2], [*now[:2], os.statvfs(copy_file).f_fsid]):
+            return (f'{reason} The Board does not try again: an older Board made the record of this copy, and that record '
+                    'is the same in a restored snapshot. Answer the question in Claude Code. Then, to stop this message, '
+                    f'delete {path}'), None
         return None, None
     except (FileNotFoundError, NotADirectoryError):
         return None, None

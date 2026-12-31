@@ -851,8 +851,10 @@ takes the trust back. If it cannot, the start stops, and the message names the s
 
 If the Board cannot save the setting, **Copy to this machine** shows the reason, also after the Board restarts, and
 setup continues. Claude Code then asks, and the terminal shows **Waiting for input**. Each later start of Claude Code in
-that copy tries to save the setting again, and shows the reason above the terminal if it fails. When the Board runs on
-the build machine, it makes no copy and Claude Code asks as usual.
+that copy tries to save the setting again, and shows the reason above the terminal if it fails. If an older version of
+the Board made the copy, the Board may be unable to tell it from a restored snapshot. The Board then does not try again,
+and the message names the file to delete after you answer Claude Code. When the Board runs on the build machine, it
+makes no copy and Claude Code asks as usual.
 
 If a step of the job fails, the folder and any files or repository created so far stay in place. Click **Try again** to
 resume from the first unfinished step.

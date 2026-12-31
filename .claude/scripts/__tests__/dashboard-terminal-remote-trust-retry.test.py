@@ -59,21 +59,23 @@ class TrustRetry(RemoteProjectsCase):
         self.assertEqual(self._start().status, 201)
         self._assert_trusted(path)
 
-    def _restore_snapshot(self, statvfs_id=None):
+    def _restore_snapshot(self, statvfs_id=None, whole_parent=False):
         """Put a Btrfs snapshot of the copy at the copy's path. A test cannot make a subvolume: this copies the folder,
         and gives its marker the numbers that a snapshot has, the same inode and change time and another filesystem ID.
-        statvfs_id is the part of that ID that statvfs() gives."""
+        statvfs_id is the part of that ID that statvfs() gives. With whole_parent, the snapshot is of the folder that
+        holds the copy and the Board's checkout, so that folder has the new filesystem ID too."""
         copy_file = os.path.join(os.path.realpath(self.dest), '.git', 'conveyor-copy')
+        restored = {copy_file, *((self.parent, os.path.realpath(self.parent)) if whole_parent else ())}
         real_stat, real_statvfs = os.stat, os.statvfs
         kept = real_stat(copy_file)
         volume = real_statvfs(copy_file).f_fsid + 1 if statvfs_id is None else statvfs_id
         os.rename(self.dest, self.dest + '-aside')
         shutil.copytree(self.dest + '-aside', self.dest, symlinks=True)
-        self.filesystem_ids[copy_file] = 'cbde79246adc2107'
+        self.filesystem_ids.update(dict.fromkeys(restored, 'cbde79246adc2107'))
         self.enterContext(mock.patch.object(
             os, 'stat', lambda p, *a, **kw: kept if p == copy_file else real_stat(p, *a, **kw)))
         self.enterContext(mock.patch.object(
-            os, 'statvfs', lambda p: mock.Mock(f_fsid=volume) if p == copy_file else real_statvfs(p)))
+            os, 'statvfs', lambda p: mock.Mock(f_fsid=volume) if p in restored else real_statvfs(p)))
 
     def test_retry_does_not_trust_a_snapshot_that_replaced_the_copy(self):
         # Bug it catches: a Btrfs snapshot keeps the inode and the change time, so the retry trusted a restored checkout.
@@ -190,18 +192,6 @@ class TrustRetry(RemoteProjectsCase):
         doc = self._json(record)
         dh.write(record, json.dumps({**doc, 'mark': doc['mark'][:2]}))
 
-    def test_upgraded_board_trusts_the_copy_of_an_older_board(self):
-        # Bug it catches: the mark of an older Board has no filesystem ID, so after an upgrade the copy was taken for a
-        # folder that replaced it: no retry, and no word why Claude Code asks. On Btrfs and ZFS the copy was taken for a
-        # snapshot. statvfs() gives half of the ID here, so that `stat` is asked: its stub refuses a read of the type.
-        real_statvfs = os.statvfs
-        self.enterContext(mock.patch.object(
-            os, 'statvfs', lambda p: mock.Mock(wraps=real_statvfs(p), f_fsid=0xcbde7924)))
-        path = self._failed_trust()
-        self._older_record()
-        self.assertNotIn('trustFault', self._start_after_restart())
-        self._assert_trusted(path)
-
     def test_upgraded_board_still_shows_why_the_trust_is_not_saved(self):
         # Bug it catches: with the settings not yet repaired, the upgrade dropped the warning.
         path = self._failed_trust()
@@ -210,12 +200,15 @@ class TrustRetry(RemoteProjectsCase):
         self.assertIn(path, self._start_after_restart()['trustFault'])
 
     def test_upgraded_board_does_not_trust_a_snapshot_with_an_older_record(self):
-        # Bug it catches: the older mark is the same in a Btrfs snapshot, so its restored folder got the trust.
+        # Bug it catches: the older mark is the same in a Btrfs snapshot. With a snapshot of the whole folder that holds
+        # the copy and the Board's checkout, both had the new filesystem ID, and the restored project got the trust.
         path = self._failed_trust()
         self._older_record()
-        self._restore_snapshot()
-        self.assertNotIn('trustFault', self._start_after_restart())
+        self._restore_snapshot(whole_parent=True)
+        fault = self._start_after_restart().get('trustFault', '')
         self.assertEqual(self._json(path), {'projects': {}})
+        # Bug it catches: the Board stopped its retries with no word of why, or of how to end the message.
+        self.assertIn(f'delete {os.path.join(os.path.realpath(self.dest), ".git", "conveyor-trust.json")}', fault)
 
     def test_retry_does_not_trust_a_copy_whose_trust_file_does_not_read(self):
         # Bug it catches: a file that does not say who made the checkout was taken for a yes.
