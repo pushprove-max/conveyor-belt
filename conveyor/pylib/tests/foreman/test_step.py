@@ -565,28 +565,28 @@ class Turn(unittest.TestCase):
             terminal_filing.prepare(proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
 
     def test_standing_retry(self):
-        """A review retry needs its own project's live permission and a receipt even with auto off."""
+        """A review retry needs its own project's live permission and a receipt even with auto off, a split part's too."""
         self.group()
-        card = "c20260101T000000-beta-7"
+        card, part, other = (f"c20260101T00000{n}-beta-{i}" for n, i in ((0, 7), (1, 0), (2, 0)))
         block = {"card": card, "issue": 7, "reason": "the fix for [P2] wrong count did not hold after 2 rounds"}
-        act = {"project": "beta", "verb": "retry", "args": [7], "rulingId": None}
+        parts = [dict(block, card=c, issue=0, name="Split part of #7", reviewRetried=False) for c in (part, other)]
+        acts = [{"project": "beta", "verb": "retry", "args": [target], "rulingId": None} for target in (7, part)]
         line = "Done without asking (review-retry): retried #7; logged as example."
         with mock.patch.object(actions, "guard"), mock.patch.object(history.stop, "check_reply"), \
                 mock.patch.object(common, "askrun", side_effect=[
-                    (0, json.dumps({"blocked": [block]})), (0, "- review-retry: once"),
-                    (0, '["password"]'), (0, "retried"), (0, line)]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
-            self.files([{"act": act}])
-        self.assertIn(line, out.getvalue())
+                    (0, json.dumps({"blocked": [block, *parts]})), (0, "- review-retry: once"),
+                    (0, '["password"]'), (0, "retried"), (0, line)] * 2) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
+            self.files([{"act": act} for act in acts])
+        self.assertEqual(out.getvalue().count(line), 2)
         rows = list(map(json.loads, common._read(common.FD + "/turns.jsonl").splitlines()))
         self.assertNotIn("ask", [row["kind"] for row in rows])
-        request, = [row["data"] for row in rows if row["kind"] == "request"]
-        self.assertEqual(request["standing"], "review-retry")
-        self.assertEqual(request["act"], act)
+        requests = [row["data"] for row in rows if row["kind"] == "request"]
+        self.assertEqual([(r["standing"], r["act"]) for r in requests], [("review-retry", act) for act in acts])
         history.History(common.marked())._load()
         commands = [call.args[0] for call in ask.call_args_list]
-        self.assertIn("CONVEYOR_REVIEWRETRY=" + card, commands[3])
-        self.assertIn("retry 7", commands[3])
-        self.assertIn("auto act review-retry", commands[4])
+        for n, c, target, did in ((3, card, "7", f"#7: its card {card}"), (8, part, part, rf"Split part of #7 \(card {part}\): it")):
+            self.assertRegex(commands[n], rf"(?s)CONVEYOR_REVIEWRETRY={c}\b.* retry {target}\b")
+            self.assertRegex(commands[n + 1], rf"(?s)CONVEYOR_REVIEWRETRY={c}\b.*auto act review-retry 'retried {did} was blocked by its review'")
         self.assertTrue(all(call.kwargs["host"] == "build.example.com" for call in ask.call_args_list))
 
     def test_retry_by_card(self):

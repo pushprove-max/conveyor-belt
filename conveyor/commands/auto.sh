@@ -23,7 +23,8 @@
 #   standing <kind> on|off: the Board's Rules tab turns one standing kind on or off in the pack (auto.standing).
 #   standing <kind> how: the rest of that kind's rule, which the rule names (lib/standing.sh standinghow).
 #   act <kind> <what>: the Foreman logs one act under a kind that is on (the ruling log, source "standing") and gets the
-#   line it tells the owner; a kind that is off is refused, so the step goes to the owner.
+#   line it tells the owner; a kind that is off is refused, so the step goes to the owner (but a retry review-retry
+#   made before it was turned off is logged).
 #   reserved: what waits for the owner, as one JSON list (lib/standing.sh heldlist): the pack's auto.reserved and the
 #   owner's profile items. The Foreman's watcher asks it, on the record's host, before it retries a review block.
 #   reserved add|remove <term> edits only the pack's list.
@@ -224,7 +225,11 @@ EOF
       '.auto.standing = ((.auto.standing // []) - [$k] + (if $on then [$k] else [] end) | . as $s | $all | map(select(IN($s[]))))' || exit 1
     echo "auto: the standing kind $3 is $4. $([ "$4" = on ] && echo 'The Foreman takes it without asking, and logs each act.' || echo 'Each such step goes to the owner again.')" ;;
   act)
-    standingon "$3" || { echo "conveyor: auto: the standing kind $3 is not on in the pack (auto.standing), so this step goes to the owner: ask them" >&2; exit 1; }
+    # A card review-retry gave back (CONVEYOR_REVIEWRETRY, its card id, as its runners set it; the retried line says so)
+    # went back while the kind was on (retryagain(), commands/retry.sh), so the act is logged though the kind is off now.
+    # Bug: the owner's `off` between the two left a retry with no row in the ruling log.
+    standingon "$3" || { [ "$3" = review-retry ] && [ -n "${CONVEYOR_REVIEWRETRY:-}" ] && stdb ask retriedcard "$CONVEYOR_REVIEWRETRY" \
+        | jq -es 'any(.[]; .step == "blocked" and .retriedBy == "review-retry")' > /dev/null; } || { echo "conveyor: auto: the standing kind $3 is not on in the pack (auto.standing), so this step goes to the owner: ask them" >&2; exit 1; }
     id=$(standinglog "$3" "${4//$'\n'/ }") || exit 1
     echo "Done without asking ($3): ${4//$'\n'/ }; logged as $id." ;;
   reserved)
@@ -249,8 +254,10 @@ EOF
           end)' || exit 1
     fi ;;
   rulings)
-    # One file, so one rename keeps the rulings and the profile items sent with them together.
-    mkdir -p "$AD" && transferrows receive > "$AD/rulings.$$.new" \
+    # One file, so one rename keeps the rulings and the profile items sent with them together. The rename waits for the
+    # pack's lock, as each other write of what waits for the owner does (heldlist(), lib/standing.sh). Bug: a review-retry
+    # that had read the items before this gave back a card whose block reason names an item sent here since.
+    mkdir -p "$AD" && transferrows receive > "$AD/rulings.$$.new" && packlock lk \
       && mv "$AD/rulings.$$.new" "$AD/rulings.jsonl" || { rm -f "$AD/rulings.$$.new"; die "the rulings of the owner's machine could not be kept in $AD/rulings.jsonl"; }
     echo "auto: $(jq -nR '[inputs | fromjson | select(.source == "ask")] | length' "$AD/rulings.jsonl") ruling(s) and $(jq -nR '[inputs | fromjson | select(.source == "profile") | .held[]] | unique | length' "$AD/rulings.jsonl") item(s) of the owner's profile from the owner's machine kept in $AD/rulings.jsonl" ;;
   send)

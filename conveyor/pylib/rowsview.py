@@ -11,6 +11,7 @@ jq does), and one it only passes on is kept as it was read.
 import functools
 import json
 import math
+import os
 import re
 
 from .cardruns import epoch, isnum
@@ -31,6 +32,18 @@ ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "tim
            "diff", "paths", "batch", "limit", "waitsOn", "filing", "open")
 # How each block of a failed filing's reason starts, and the sentence each has (landfile(), lib/cardland.sh; FILINGGONE).
 FILINGWHY, FILINGKEPT = "the card landed, but ", "The findings are in the kept review"
+VIEWSSH = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "views.sh")
+
+
+@functools.cache
+def reviewblock():
+    """lib/views.sh's REVIEWBLOCK, the jq regex of the reason of a card blocked by its review; read from that file, as
+    packgone() (pack.py) reads its fact. ValueError unless the file sets it once, in single quotes on one line."""
+    with open(VIEWSSH, encoding="utf-8") as f:
+        sets = re.findall(r"^REVIEWBLOCK='([^'\n]+)'$", f.read(), re.MULTILINE)
+    if len(sets) != 1:
+        raise ValueError(f"{VIEWSSH}: REVIEWBLOCK='...' is set {len(sets)} times, not once")
+    return sets[0]
 
 
 def filingfail(x):

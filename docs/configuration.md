@@ -239,7 +239,7 @@ Some pack settings that this site names:
   fix you asked for is filed and queued at once), `review-followup` (a follow-up that only finishes or corrects the
   change of a card you approved is queued), `release-check` (a failed check in a release you asked for gets its fix
   cards, with the cards of failed test files bundled by area, then the release goes on), `fixed-block` (a card blocked by a cause that a landed fix removed waits on that
-  fix and is tried again), `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
+  fix and is tried again), `review-retry` (a card blocked by its review is tried again, one time for each issue or each part with no issue, with no wake
   of the Foreman, unless the review marks a visible change as unapproved or another hold applies),
   `shut-on-main` (shut a card whose change is already on main), `push-retry` (retry a safe push once
   per failed head) and `first-test-retry` (log the failure and

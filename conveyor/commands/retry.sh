@@ -497,7 +497,7 @@ refileup() { # <card> <issue> <kept review, less .review> <the card's lines>
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was. Its name is
 # not again(): lib/donewhen.sh, which this command loads, has an again() that card.sh calls (tools/fnclash.sh).
 retryagain() { # <issue | card id> [fresh]
-  local held=false c u hs='' ab ah aw # hs: the issue is held and this retry leaves it held (below)
+  local held=false c u hs='' ab ah aw pl='' # hs: the issue is held and this retry leaves it held (below); pl: the pack's lock, for review-retry
   [[ ! $1 =~ ^[0-9]+$ ]] || held=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') \
     || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
   # The standing review-retry's retry (RETRYBY review-retry) gives an issue back once (reviewretried(), lib/views.sh),
@@ -513,23 +513,47 @@ retryagain() { # <issue | card id> [fresh]
   # the old card's id, or with none blocked failed and woke the Foreman. A card the owner shut (a closed line with
   # OWNSHUT after its blocked one, or a blocked line whose reason starts with it: shut(), lib/issues.sh) is refused too:
   # retry() counts it as blocked and gives it back. Bug: a stale review-retry undid the owner's `shut`.
-  if [ "$RETRYBY" = review-retry ] && [[ $1 =~ ^[0-9]+$ ]]; then
-    c=$({ stdb ask issue cards "$1" | jq -c '. + {now: true}' && stdb ask issue retried "$1"; } | jq -rs --argjson n "$1" --arg k "$CONVEYOR_REVIEWRETRY" --arg own "$OWNSHUT" "$REVIEWAGAIN"'
+  # A card with no GitHub issue (its card id, issue 0) is counted so by the cards of its part alone (retrykeys(),
+  # jq/reviewretried.jq), as each retry gives the part a new card id. Its retry gives back that card alone, so an approval that
+  # an earlier card of the part still waits for (land-branch took the part over: slicetake(), lib/lane.sh) does not stop it.
+  # A card whose work a later card took over (replaced, jq/rows.jq, as health leaves it out) is not given back. Bug: the
+  # block of a part's card before land-branch took the part over was retried, which spent the one retry of its card now.
+  # The pack's lock (packlock(), lib/packread.sh) is held from here until the card's lines have moved, and the switch and
+  # the words that wait for the owner (heldlist(), lib/standing.sh) are read under it for each card, as both runners read
+  # them once, before a list of cards: what the owner turned off or reserved holds for each give-back after it. Lock
+  # order: the records' lock, then the pack's. Bugs: the owner's `off`, `auto reserved add`, then `auto rulings` (the
+  # profile's items, sent to this host) ended while a retry waited (for a snapshot's copy: moveout(), lib/issues.sh),
+  # and the card went back all the same.
+  if [ "$RETRYBY" = review-retry ]; then
+    local n=0 what="the work of card $1" of='' by='a retry' tc=/dev/null mr=/dev/null res
+    [[ ! $1 =~ ^[0-9]+$ ]] || { n=$1; what="issue #$1"; of=" of issue #$1" by=review-retry; }
+    [ ! -e "$TACARDS" ] || tc=$TACARDS
+    [ ! -e "$MAINRED" ] || mr=$MAINRED
+    packlock pl || { echo "conveyor: the pack could not be locked, so card $CONVEYOR_REVIEWRETRY is not given back; nothing changed" >&2; return 1; }
+    heldlist res || { echo "conveyor: the pack's auto.reserved or the owner's profile could not be read, so card $CONVEYOR_REVIEWRETRY is not given back; nothing changed" >&2; return 1; }
+    c=$({ stdb ask issue cards "$n" | jq -c '. + {now: true}' && stdb ask issue retried "$n"; } | jq -rs --argjson n "$n" --argjson res "$res" --slurpfile tc "$tc" --slurpfile mr "$mr" --arg k "$CONVEYOR_REVIEWRETRY" --arg own "$OWNSHUT" "$REVIEWAGAIN$ROWDEFS"'
       def mine: .card == $k and .step == "blocked";
-      if any(.[]; mine and .retriedBy == "review-retry" and (.retriedAt | type) == "string") then "gave\t\($k)"
-      elif any(.[]; .now == true and .step == "blocked" and .retriedAt == null and (.reason | strings | approvalblock)) then "approval"
+      retrykeys([]; $tc[0]) as $ks | ($n == 0) as $alone | (if $alone then $ks[$k] // $k else $n end) as $n | map(select(retrykey($ks) == $n))
+      | [.[] | select(.now == true and (.card == $k or ($alone | not)) and .step == "blocked" and .retriedAt == null) | .reason | strings] as $why
+      | if any(.[]; mine and .retriedBy == "review-retry" and (.retriedAt | type) == "string") then "gave\t\($k)"
+      elif ($tc[0] + $mr[0] | replaced)[$k] != null then "replaced\t\($k)"
+      elif any($why[]; approvalblock) then "approval"
+      elif any($why[]; heldin($res)) then "held\t\([$why[] | heldnames($res)[]] | unique | join(", ") | gsub("\\s+"; " "))"
       elif any(.[]; .card == $k and .now == true and .retriedAt == null
         and (.step == "closed" and .reason == $own or .step == "blocked" and (.reason // "" | tostring | startswith($own)))) then "shut\t\($k)"
-      else (retrylines([]) as $all | reviewretried($n; $all) | .card // "") as $g
-        | if $g != "" then "once\t\($g)" elif any(.[]; mine and .now == true and .retriedAt == null) then "" else "gone\t\($k)" end end') \
-      || { echo "conveyor: the card records of issue #$1 could not be read; nothing changed" >&2; return 1; }
+      else (partlines([]; $ks) as $all | reviewretried($n; $all) | .card // "") as $g
+        | if $g != "" and $g != $k then "once\t\($g)" elif any(.[]; mine and .now == true and .retriedAt == null) then "" else "gone\t\($k)" end end') \
+      || { echo "conveyor: the card records of $what could not be read; nothing changed" >&2; return 1; }
     case ${c%%$'\t'*} in
-      approval) echo "conveyor: review-retry left issue #$1 for the owner: a visible change is not approved" >&2; return 1 ;;
-      gave) echo "conveyor: review-retry already gave back card ${c#*$'\t'} of issue #$1; nothing changed" >&2; return 3 ;;
-      once) echo "conveyor: review-retry already gave issue #$1 back once (its card ${c#*$'\t'} was blocked by its review), and neither the owner's retry nor a landed card came after; nothing changed: it waits for the owner" >&2; return 1 ;;
-      shut) echo "conveyor: the owner shut card ${c#*$'\t'} of issue #$1, so review-retry does not give it back; nothing changed: a retry by the owner or the Foreman does" >&2; return 1 ;;
-      gone) echo "conveyor: card ${c#*$'\t'} of issue #$1 is not blocked now (it was given back, or is not a card of the issue), so review-retry gives back no other card; nothing changed" >&2; return 1 ;;
+      approval) echo "conveyor: review-retry left $what for the owner: a visible change is not approved" >&2; return 1 ;;
+      gave) echo "conveyor: review-retry already gave back card ${c#*$'\t'}$of; nothing changed" >&2; return 3 ;;
+      replaced) echo "conveyor: a later card took over the work of card ${c#*$'\t'}$of, so review-retry does not give it back; nothing changed" >&2; return 1 ;;
+      held) echo "conveyor: review-retry left $what for the owner: its block reason names ${c#*$'\t'}, which waits for the owner (auto.reserved or the owner's profile); nothing changed" >&2; return 1 ;;
+      once) echo "conveyor: $by already gave $what back once (its card ${c#*$'\t'} was blocked by its review), and neither the owner's retry nor a landed card came after; nothing changed: it waits for the owner" >&2; return 1 ;;
+      shut) echo "conveyor: the owner shut card ${c#*$'\t'}$of, so review-retry does not give it back; nothing changed: a retry by the owner or the Foreman does" >&2; return 1 ;;
+      gone) echo "conveyor: card ${c#*$'\t'}$of is not blocked now (it was given back${of:+, or is not a card of the issue}), so review-retry gives back no other card; nothing changed" >&2; return 1 ;;
     esac
+    standingon review-retry || { echo "conveyor: the standing kind review-retry is not on in the pack (auto.standing), so card $CONVEYOR_REVIEWRETRY is not given back; nothing changed: it waits for the owner" >&2; return 1; }
   fi
   # The retry of an approval or the Board's Decline (yescards(), lib/needsask.sh; CONVEYOR_RETRYYES, the card answered) goes on only while that
   # card still waits for the yes (yeswaits(), lib/views.sh), read here under the lock. Bug: the approval line's write
@@ -595,6 +619,7 @@ retryagain() { # <issue | card id> [fresh]
     fi
     [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
       || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; fi
+  [ -z "$pl" ] || exec {pl}>&- # a return before this ends the shell of `locked`, which frees the pack's lock too
   [ -z "$USDRAISE" ] || echo "conveyor: the dollar limit of issue #$USDISSUE is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"
   [ -z "$USDONLY" ] || { echo "conveyor: no card was given back. ${USDONLYMSG:-A card of issue #$1 is in the queue or on the belt}"; return 0; }
   [ -z "$NOTESIDEM" ] || return 0

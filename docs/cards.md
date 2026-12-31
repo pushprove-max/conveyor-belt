@@ -1383,7 +1383,7 @@ the card for its automatic retry. A failed test that a fix did not repair, a req
 or a session question can still stop the card.
 
 At the limit, only serious findings go to the fix session. A new P0 or P1 gets another fix and review.
-A finding with no level counts as P1. The automatic retry runs once per issue when the fix does not hold.
+A finding with no level counts as P1. The automatic retry runs once per issue, or once per part with no issue, when the fix does not hold.
 Before the limit, a last review with a serious finding can get one extra fix session unless the last fix
 was for lint. A finding the judge declined is never filed. Findings the judge sends to a list stay on that list.
 

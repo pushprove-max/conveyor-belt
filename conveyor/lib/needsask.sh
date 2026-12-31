@@ -528,30 +528,45 @@ needsauto() {
 # profile (lib/standing.sh heldlist: that one waits for the owner), is given back with `conveyor.sh retry <issue>`, and
 # the act is logged by `conveyor.sh auto act review-retry`, as the watcher logs it. The retry is marked as review-retry's
 # (CONVEYOR_REVIEWRETRY, commands/retry.sh), and each issue is given back once: a later card of the issue, blocked by
-# its review again (reviewretried(), REVIEWAGAIN, lib/views.sh), goes to the owner with both block reasons.
+# its review again (reviewretried(), REVIEWAGAIN, lib/views.sh), goes to the owner with both block reasons. A card with
+# no GitHub issue goes back with `conveyor.sh retry <card>`, once for its part (retrykeys(), jq/reviewretried.jq). A card
+# whose work a later card took over (replaced, jq/rows.jq) is left out, as health leaves it out. `auto act` gets
+# CONVEYOR_REVIEWRETRY too, so it logs a give-back also when the owner turned the kind off right after it.
 # Each card is tried once ($ST/auto/review-retry.cards): one whose retry failed stays blocked,
 # and needsask() puts it to the owner. The watcher can give the card back between this read and this retry: `retry`
 # then says so with status 3 (retryagain(), commands/retry.sh), and that is no failure, and no second act to log.
 needsretry() {
-  local cs old c n out res rc
+  local cs old c n name out res rc ref of did defs rows tc=/dev/null mr=/dev/null
   automode "$ST/auto/mode.json" >/dev/null && standingon review-retry || return 0
   recsboth cs old || { echo "conveyor: the card records could not be read; no card was given back by review-retry" >&2; return 0; }
   # A block reason that holds a word of the pack's auto.reserved (a finding tagged [security], say) or an item of the
   # owner's profile, as a whole word (HELDIN, lib/standing.sh), waits for the owner.
   heldlist res || { echo "conveyor: the pack's auto.reserved or the owner's profile could not be read; no card was given back by review-retry" >&2; return 0; }
-  while IFS=$'\t' read -r c n; do
+  # A card's name is written as the watcher writes it: by who and squeeze of pylib/foreman/watch_jq.py.
+  defs=$(PYTHONPATH="$HERE" python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.foreman.watch_jq import ONE, REF; print(REF + ONE)') || { echo "conveyor: the names of the cards could not be made; no card was given back by review-retry" >&2; return 0; }
+  [ ! -e "$TACARDS" ] || tc=$TACARDS
+  [ ! -e "$MAINRED" ] || mr=$MAINRED
+  rows=$(jq -rs --argjson r "$res" --arg rb "$REVIEWBLOCK" --slurpfile tc "$tc" --slurpfile mr "$mr" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN$ROWDEFS$defs"'retrykeys($old; $tc[0]) as $ks | cardnames($old) as $names | partlines($old; $ks) as $all
+    | ($tc[0] + $mr[0] | replaced) as $replaced
+    | group_by(.card)[] | select($replaced[.[0].card] == null and all(.step != "pushed")) | map(select(.step | IN("landed", "closed", "blocked"))) | last
+    | select(. != null and .step == "blocked" and ((.issue | numbers) > 0 or $ks[.card] != null) and (.reason | strings | test($rb))
+      and (.reason | approvalblock or heldin($r) | not)
+      and reviewretried(retrykey($ks); $all) == null) | "\(.card)\t\(.issue)\t\({card, issue, name: $names[.card]} | who | squeeze)"' <<<"$cs") \
+    || { echo "conveyor: the card records, the record of the cards with no GitHub issue or the main-red record could not be read; no card was given back by review-retry" >&2; return 0; }
+  while IFS=$'\t' read -r c n name; do
+    [ -n "$c" ] || continue
     ! grep -qxF -- "$c" "$ST/auto/review-retry.cards" 2>/dev/null || continue
     printf '%s\n' "$c" >> "$ST/auto/review-retry.cards" || continue
+    if [ "$n" = 0 ]; then n=$c ref="card $c" of='' did="retried $name: it was blocked by its review"
+    else ref="#$n (card $c)" of=" of issue #$n" did="retried #$n: its card $c was blocked by its review"; fi
     out=$(CONVEYOR_REVIEWRETRY=$c bash "$HERE/conveyor.sh" retry "$n" < /dev/null 2>&1); rc=$?
     if [ "$rc" = 0 ]; then
-      bash "$HERE/conveyor.sh" auto act review-retry "retried #$n: its card $c was blocked by its review" < /dev/null 2>&1 | sed 's/^/conveyor: /' >&2
-    elif [ "$rc" = 3 ] && [[ $out == *"review-retry already gave back card $c of issue #$n;"* ]]; then :
-    else echo "conveyor: the review-retry of #$n (card $c) failed, so it waits for the owner: ${out//$'\n'/ }" >&2; fi
-  done < <(jq -rs --argjson r "$res" --arg rb "$REVIEWBLOCK" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN"'retrylines($old) as $all
-    | group_by(.card)[] | select(all(.step != "pushed")) | map(select(.step | IN("landed", "closed", "blocked"))) | last
-    | select(. != null and .step == "blocked" and (.issue | numbers) > 0 and (.reason | strings | test($rb))
-      and (.reason | approvalblock or heldin($r) | not)
-      and reviewretried(.issue; $all) == null) | "\(.card)\t\(.issue)"' <<<"$cs")
+      CONVEYOR_REVIEWRETRY=$c bash "$HERE/conveyor.sh" auto act review-retry "$did" < /dev/null 2>&1 | sed 's/^/conveyor: /' >&2
+    elif [ "$rc" = 3 ] && [[ $out == *"review-retry already gave back card $c$of;"* ]]; then :
+    else echo "conveyor: the review-retry of $ref failed, so it waits for the owner: ${out//$'\n'/ }" >&2; fi
+  done <<<"$rows"
 }
 # needsnotify: one notice to a webhook for each card that waits for the owner, so an owner away from the Board and the
 # Foreman learns of it. Off unless the host file's notify.webhookEnv names an environment variable that holds an https

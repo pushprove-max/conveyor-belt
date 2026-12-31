@@ -590,7 +590,7 @@ seconds again:
   its benefit (its `Benefit:` or `Guards:` line) is the exception: only the snapshot shows that hold, so its wake
   comes with the next snapshot that works, not from health. With the standing kind
   `review-retry` on, a card that its review blocked gives no wake, unless its retry fails, `review-retry` already
-  retried an earlier card of its issue one time, the review marks a visible change as unapproved,
+  retried an earlier card of its issue one time, its part with no issue already had its one retry, the review marks a visible change as unapproved,
   its reason holds a word of `auto.reserved` or an item of your profile, or the watcher
   cannot read these words on the host ([Standing yes](#standing-yes)).
 - A stopped process: the engine, or the process of a card, is stopped (state T in `ps`). The wake names it. Run
@@ -1442,7 +1442,12 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   of its own and a P2 or P3 goes on the self-heals list, in place of a follow-up. This kind acts only on a card that the card records
   still show blocked because the fix for a finding did not hold after its fix rounds. The Foreman's watcher runs
   `conveyor.sh retry <issue>` for that card on the host itself, one time for each issue, and logs the step in the
-  ruling log. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
+  ruling log. For a card with no GitHub issue, such as a split part or a review follow-up, it runs
+  `conveyor.sh retry <card>`, and the log gives the name of the card. Each retry gives such a part a new card ID, but
+  the part still gets only one retry. If the belt or the Foreman already retried a review block of that part, that was
+  its one retry. Your own retry starts the count again. A card whose work a later card took over is not retried. If you
+  turn the kind off, or add a word to `auto.reserved`, the change holds for each retry after it, also when the watcher
+  already has a list of cards. The same is true on a build host after it gets a new item of your profile. A retry made just before you turn the kind off still goes in the ruling log. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
   Foreman gets no wake for that card and does not tell you. If the retry fails, the blocked card wakes the Foreman, and
   the wake gives the reason of the failed retry. The engine does not retry a card whose block reason holds a word of
   `auto.reserved` (a finding tagged `[security]`, for example) or an item of the owner's profile, or when it cannot
@@ -1450,7 +1455,7 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   "already". The watcher then leaves the card blocked and wakes the Foreman with the block's reason. For a word or an
   item, the wake and each later reminder of the card also say that review-retry left the card for you, and name the word. The Foreman puts the card to you. The retried card goes through its review, its tests and
   its landing as any card does. If a fix fails to hold again, the card comes to you in **Needs you** with both
-  block reasons. Auto leaves the decision to you. A review block of another form,
+  block reasons. A card with no issue shows only the reason of its last block there. Auto leaves the decision to you. A review block of another form,
   such as "review <n> is NO-GO with no finding to fix", is not one that `review-retry` acts on. It gets the usual
   decision, and auto can answer it with a retry.
 - `shut-on-main`: when Needs You says a change is already on main, the Foreman shuts the card. For a split part,

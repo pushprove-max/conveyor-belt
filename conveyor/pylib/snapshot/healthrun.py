@@ -495,7 +495,8 @@ def body(f, k, c, r, old, v):
     own = v["own"]
     shut = aliveshut(k.cards, {y["card"] for y in sk + lw if y.get("card") in own})
     sk, lw = stuck.withalive(sk, own, shut), stuck.withalive(lw, own, shut)
-    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
+    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "",
+                           readjson(os.path.join(f.st, "testactions", "cards.json")))
     rd = v["guard"] or {}
     short = c.get("guard5h") if isinstance(c, dict) else None
     cx_g = c.get("codexGuard") if isinstance(c, dict) else None

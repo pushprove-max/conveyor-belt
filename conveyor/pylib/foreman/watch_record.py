@@ -419,20 +419,21 @@ class Record:
         return rc
 
     def reviewretry(self):
-        """Each card review-retry gives back is given back with `conveyor.sh retry <issue>` on the record's host, its
-        act logged; its line keeps only its key. A failed retry or unlogged act wakes as the block does, with why."""
+        """Each card review-retry gives back is given back with `conveyor.sh retry <issue>` on the record's host, or
+        `retry <card>` for a card with no GitHub issue, its act logged; its line keeps only its key. A failed retry or
+        unlogged act wakes as the block does, with why."""
         rr = common_wake.retryable(self.rec, ".health.blocked", self.repo, self.main, self.errf, SEEN)
         self.cur = common_wake.rrheld(rr, self.cur)
-        for card, issue in ((f(x, 0), f(x, 1)) for x in rr if f(x, 0) != "" and f(x, 1) != "held"):
-            rc, out = ask(self.repo, self.main, "retry", issue, limit=SLOW_S, merge=True, envs={"CONVEYOR_REVIEWRETRY": card})
-            note = f"the review-retry of #{issue} failed"
-            if rc == 3 and f"review-retry already gave back card {card} of issue #{issue};" in out:
+        for card, target, ref, of, did in common_wake.retryacts(rr):
+            rc, out = ask(self.repo, self.main, "retry", target, limit=SLOW_S, merge=True, envs={"CONVEYOR_REVIEWRETRY": card})
+            note = f"the review-retry of {ref} failed"
+            if rc == 3 and f"review-retry already gave back card {card}{of};" in out:
                 note = ""
             elif rc == 0:
                 note = ""
-                act, out = ask(self.repo, self.main, "auto", "act", "review-retry", f"retried #{issue}: its card {card} was blocked by its review", merge=True)
+                act, out = ask(self.repo, self.main, "auto", "act", "review-retry", did, merge=True, envs={"CONVEYOR_REVIEWRETRY": card})
                 if act != 0:
-                    rc, note = act, f"#{issue} was retried (review-retry), but the act was not logged"
+                    rc, note = act, f"{ref} was retried (review-retry), but the act was not logged"
             out = squeeze(out + "\n").strip(" ")[:200]
             n = f"{note}: {out or f'exit {rc}'}" if note else ""
             self.cur = [_retried(x, card, n) for x in self.cur]

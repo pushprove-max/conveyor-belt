@@ -2,7 +2,7 @@
 """The parts of health (lib/views.sh, health()) made of the card lines, and the machine parts of the snapshot, each as
 its jq there makes it. rec and old are the card records and the retried lines as health reads them (healthlines()).
 
-  lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv)
+  lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv, tc)
                           blocked, waiting, unpushed, pushFailingSince, pushFails, pushFlaky, refused, untimed, split
                           and unchecked; ahead: the commits main has that the remote lacks; now: epoch seconds; priv:
                           the fact privshut (privshut())
@@ -20,8 +20,11 @@ its jq there makes it. rec and old are the card records and the retried lines as
                           the stopped processes (stopsince()'s lines), each with the stopped processes under it
   cores(kept, n, why), testslots(used, n)
                           health's cores and the snapshot's testSlots, of the slot pool (lib/slots.sh)"""
+import json
 import re
+import subprocess
 
+from .. import pack
 from ..control.core import clock
 from ..control.jq import canon
 from ..rowsview import (
@@ -33,6 +36,7 @@ from ..rowsview import (
     fromdate,
     g,
     jcmp,
+    reviewblock,
     truth,
     wholeend,
 )
@@ -85,8 +89,25 @@ def cards(rec):
     return out
 
 
+def partretried(cards_, ls, tc=None):
+    """Of the cards cards_ (issue 0), each whose earlier cards can be found, with whether a review block of its part was
+    given back before: jq/reviewretried.jq's own rules, run by jq, as `retry` reads them before it gives a part back.
+    tc: the record of the cards with no GitHub issue (testactions/cards.json). JqError when jq cannot say."""
+    if not cards_:
+        return {}
+    keep = ("card", "issue", "step", "time", "reason", "retriedAt", "retriedBy", "mainRed", "entry", "branch")
+    ls = [{k: x[k] for k in keep if k in x} for x in ls if x.get("issue") == 0 and x.get("step") in ("picked", "blocked", "landed", "pushed")]
+    prog = (f"def reviewblock: {json.dumps(reviewblock())};\n" + pack._jq_text("reviewretried.jq") +
+            ". as $i | .lines | retrykeys([]; $i.tc) as $ks | partlines([]; $ks) as $all | [$i.cards[] | select($ks[.] != null)"
+            " | {key: ., value: (reviewretried($ks[.]; $all) != null)}] | from_entries")
+    r = subprocess.run(["jq", "-c", prog], input=json.dumps({"cards": cards_, "lines": ls, "tc": tc}).encode(), capture_output=True, check=False)
+    if r.returncode:
+        raise JqError(f"jq/reviewretried.jq: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return json.loads(r.stdout)
+
+
 def reviewretried(n, ls):
-    """reviewretried($n; $l) (REVIEWAGAIN, lib/views.sh): the blocked line review-retry last gave back of issue n."""
+    """reviewretried($n; $l) (jq/reviewretried.jq): the blocked line review-retry last gave back of issue n."""
     land = jqmax(x.get("time") for x in ls if x.get("issue") == n and x.get("step") in ("landed", "pushed"))
     r = [x for x in ls if x.get("issue") == n and x.get("step") == "blocked" and isinstance(x.get("retriedAt"), str)
          and x["retriedAt"] > land]
@@ -95,8 +116,9 @@ def reviewretried(n, ls):
     return max(reversed(r), key=lambda x: x["retriedAt"]) if r else None
 
 
-def blocks(cs, rec, old):
-    """$b: each card whose closing line is a block, {card, issue, reason, since[, reviewRetried]}."""
+def blocks(cs, rec, old, tc=None):
+    """$b: each card whose closing line is a block, {card, issue, reason, since[, reviewRetried]}. tc: partretried()."""
+    parts = partretried([c["card"] for c in cs if c["issue"] == 0 and g(c["end"], "step") == "blocked"], rec + old, tc)
     ls = [x for x in rec + old if x.get("step") in ("blocked", "landed", "pushed")]
     out = []
     for c in cs:
@@ -108,6 +130,8 @@ def blocks(cs, rec, old):
         o = {"card": c["card"], "issue": n, "reason": c["end"].get("reason"), "since": c["end"].get("time")}
         if n > 0 and reviewretried(n, ls) is not None:
             o["reviewRetried"] = True
+        elif n == 0 and c["card"] in parts:
+            o["reviewRetried"] = parts[c["card"]]
         out.append(o)
     return out
 
@@ -309,10 +333,10 @@ def pushfailures(rec, un):
     return {"pushFailingSince": f[0].get("time") if f else None, "pushFails": len(f)}
 
 
-def lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv=""):
-    """The parts of health made of the card lines alone, by their health names, in health's order. priv: the fact
-    privshut; a block whose reason starts with it is in neither blocked nor waiting (privshut())."""
-    b, un = [x for x in blocks(cards(rec), rec, old) if not privshut(x, priv)], unpushed(rec, ahead)
+def lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv="", tc=None):
+    """The parts of health made of the card lines, by their health names, in health's order. priv: the fact
+    privshut; a block whose reason starts with it is in neither blocked nor waiting (privshut()). tc: partretried()."""
+    b, un = [x for x in blocks(cards(rec), rec, old, tc) if not privshut(x, priv)], unpushed(rec, ahead)
     return {"blocked": [x for x in b if not foryes(x, yes, lintyes)], "waiting": [x for x in b if foryes(x, yes, lintyes)],
             "unpushed": un, **pushfailures(rec, un),
             "pushFlaky": flaky(rec, now, ctl),

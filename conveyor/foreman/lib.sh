@@ -594,13 +594,13 @@ FRESH=$FRESHFORMS'
   def line: first(splits | . as $s | .rest | forms | select(. != null) | .r = $s.r
     | select(.r as $r | any($ARGS.named.known[]; . == $r))) // null;
   def card: line
-  | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
+  | select(. != null and (.why == null or (.why | test("; (#[0-9]+|card [A-Za-z0-9._-]+) was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
   | ($ARGS.named.alias[$c.r] // $c.r) as $h
   | if $c.k == noloop then select($ARGS.named.lnow[$h] == true)
     elif $c.k == rci then ($ARGS.named.cinow[$h] // null) as $ci | select(($ci | type) == "object" and ($ci.mode != "on" or $ci.state != "red" or $ci.sha != $c.sha))
     else (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
     | select($cur[$h] != null and (any($cur[$h][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
-        and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\\s\\S]*$"; "")
+        and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of (#[0-9]+|card [A-Za-z0-9._-]+) failed|review-retry left it for the owner): [\\s\\S]*$"; "")
           | sub(" \\(as of [0-9]{2}:[0-9]{2}Z\\)$"; "") end) == $i.why)) | not)) end;
   split("\n") | (if .[-1] == "" then .[:-1] else . end) as $l
   | [$l[1:][] | card] as $g
