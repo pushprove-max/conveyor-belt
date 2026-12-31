@@ -452,14 +452,23 @@ test('Remote access: managed install renders install, progress, waiting-signin, 
   await flush();
   assert.ok(calls.some((c) => c.url === '/api/remote/install/cancel' && c.method === 'POST'));
 
-  // Failed state offers Try again and Install it myself.
+  // Failed Install step shows "Not installed" and offers Try again and Install it myself.
   reply = baseStatus({ installed: false, installSupported: true, platform: 'Darwin', install: { status: 'failed', failedStep: 1, error: 'no network connection.' } });
   w.CT_ACCOUNT.open(null, 'remote');
   await flush();
+  assert.match($(w, '#account-body').textContent, /Not installed/);
   assert.match($(w, '#account-body').textContent, /no network connection\./);
   $(w, '#acc-remote-manual').click();
   await flush();
   assert.match($(w, '#account-body').textContent, /curl -fsSL https:\/\/tailscale\.com\/install\.sh \| sh/);
+
+  // Failed Sign in step shows "Not connected" (not "Not installed").
+  reply = baseStatus({ installed: true, managed: true, installSupported: false, running: false, install: { status: 'failed', failedStep: 3, error: 'sign-in rejected.' } });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /Not connected/);
+  assert.doesNotMatch($(w, '#account-body').textContent, /Not installed/);
+  assert.match($(w, '#account-body').textContent, /sign-in rejected\./);
 
   // E4: failure at step 2 with installed: true and installSupported: false still opens manual links and offers Back.
   reply = baseStatus({ installed: true, managed: true, installSupported: false, running: false, install: { status: 'failed', failedStep: 2, error: 'launchctl exited 5' } });

@@ -264,6 +264,7 @@ def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
     if poller is not None:
         poller.stop()
     _webpush.PUSH_SERVICE.stop()
+    _remote_install.stop_active_proc()
     stop_thread = threading.Thread(target=srv.shutdown, daemon=True)
     stop_thread.start()
     _term_ws_attach.term_ws_wait_drained(slots, exit_dl)

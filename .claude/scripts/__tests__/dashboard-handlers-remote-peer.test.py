@@ -286,5 +286,323 @@ class LoopbackPeerLookup(unittest.TestCase):
                 self.assertFalse(pub3['active'])
 
 
+class SignInBackgroundProcess(unittest.TestCase):
+    """Direct tests for Step 3 running `tailscale up --json` in the background and error scrubbing."""
+
+    def _pid_alive(self, pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    def _reset_inst(self):
+        inst._CANCEL_EVENT.clear()
+        inst._STOP_EVENT.clear()
+        with inst._JOB_LOCK:
+            inst._ACTIVE_THREAD = None
+            inst._ACTIVE_PROC = None
+
+    def _write_up_stub(self, path, body):
+        """Write an executable stand-in `tailscale` script for Step 3 tests."""
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('#!/usr/bin/env bash\n' + body)
+        os.chmod(path, 0o755)
+
+    def _wait_for_pid_file(self, pid_file, timeout=3.0):
+        import time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if os.path.exists(pid_file):
+                with open(pid_file, encoding='utf-8') as f:
+                    raw = f.read().strip()
+                if raw.isdigit():
+                    return int(raw)
+            time.sleep(0.02)
+        self.fail(f'stand-in tailscale up did not write {pid_file} in time')
+
+    def _wait_for_state(self, pred, timeout=3.0):
+        import time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            j = inst.read_job()
+            if pred(j):
+                return j
+            time.sleep(0.02)
+        return inst.read_job()
+
+    def test_signin_stays_waiting_past_30s_shows_link_then_ends_up_and_enters_serve(self):
+        # Bug (#4690): _step_signin ran `up --json` with a 30s timeout, failing with Command '[...]' and hiding authUrl.
+        import threading
+        import time
+
+        import dashboard_server_remote as remote
+        import dashboard_server_remote_signin as signin
+
+        self._reset_inst()
+        self.addCleanup(self._reset_inst)
+        with tempfile.TemporaryDirectory() as d:
+            auth = os.path.join(d, 'dashboard-auth.json')
+            home = os.path.join(d, 'home')
+            os.makedirs(home, exist_ok=True)
+            ts_bin = os.path.join(d, 'tailscale')
+            tsd_bin = os.path.join(d, 'tailscaled')
+            pid_file = os.path.join(d, 'up.pid')
+            url_from_up = 'https://login.tailscale.com/a/fromup1'
+            url_newer = 'https://login.tailscale.com/a/newer2'
+            self._write_up_stub(
+                ts_bin,
+                f'echo $$ > {pid_file!r}\n'
+                f'printf \'{{"AuthURL":"{url_from_up}"}}\\n\'\n'
+                'exec sleep 120\n',
+            )
+            self._write_up_stub(tsd_bin, 'exit 0\n')
+            real_mono = time.monotonic
+            clock_offset = [0.0]
+            serve_called = threading.Event()
+            status_state = [{'BackendState': 'NeedsLogin', 'AuthURL': ''}]
+
+            def fake_mono():
+                return real_mono() + clock_offset[0]
+
+            def fake_run_ts_json(ts_path, args, timeout=15, allow_empty=False, base_args=None):
+                return dict(status_state[0]), None
+
+            with mock.patch.object(inst._base, 'AUTH', auth), \
+                    mock.patch.dict(os.environ, {'HOME': home}), \
+                    mock.patch.object(inst, 'SIGNIN_POLL_SECONDS', 0.05), \
+                    mock.patch.object(inst, 'find_system_tailscale', return_value=None), \
+                    mock.patch.object(inst, '_step_enable_serve', side_effect=lambda *_: serve_called.set()), \
+                    mock.patch.object(signin.time, 'monotonic', side_effect=fake_mono), \
+                    mock.patch.object(inst.time, 'monotonic', side_effect=fake_mono), \
+                    mock.patch.object(remote, '_run_ts_json', side_effect=fake_run_ts_json):
+                inst._update_job(status='failed', step=3, failedStep=3, managed=True,
+                                 binPath=ts_bin, tailscaledPath=tsd_bin)
+                code, _ = inst.start_install(8790, 'admin', (), retry=True)
+                self.assertEqual(code, 202)
+                up_pid = self._wait_for_pid_file(pid_file)
+                self.addCleanup(lambda: os.kill(up_pid, 9) if self._pid_alive(up_pid) else None)
+                j = self._wait_for_state(lambda x: x.get('authUrl') == url_from_up)
+                self.assertEqual(j.get('status'), 'waiting-signin')
+                self.assertEqual(j.get('authUrl'), url_from_up)
+                # Jump past the old 30s timeout: must stay waiting-signin with the link and `up` still running.
+                clock_offset[0] = 60.0
+                time.sleep(0.2)
+                j2 = inst.read_job()
+                self.assertEqual(j2.get('status'), 'waiting-signin', repr(j2))
+                self.assertEqual(j2.get('authUrl'), url_from_up)
+                self.assertTrue(self._pid_alive(up_pid), 'up process must keep running while waiting')
+                # Link update from status --json replaces the old link.
+                status_state[0] = {'BackendState': 'NeedsLogin', 'AuthURL': url_newer}
+                j3 = self._wait_for_state(lambda x: x.get('authUrl') == url_newer)
+                self.assertEqual(j3.get('authUrl'), url_newer)
+                # Once status turns Running, `up` is terminated and Step 4 (Serve) runs.
+                status_state[0] = {'BackendState': 'Running', 'Self': {'DNSName': 'box.ts.net.'}}
+                self.assertTrue(serve_called.wait(timeout=3.0), 'must proceed to Serve step')
+                with inst._JOB_LOCK:
+                    t = inst._ACTIVE_THREAD
+                if t is not None:
+                    t.join(timeout=3.0)
+                self.assertFalse(self._pid_alive(up_pid), 'up process must be ended after sign-in completes')
+
+    def test_signin_up_exits_zero_keeps_waiting_and_shows_newest_link(self):
+        # Bug (#4690): if `up` exits 0 while status is still NeedsLogin, the newest link must stay shown.
+        import threading
+
+        import dashboard_server_remote as remote
+
+        self._reset_inst()
+        self.addCleanup(self._reset_inst)
+        with tempfile.TemporaryDirectory() as d:
+            auth = os.path.join(d, 'dashboard-auth.json')
+            ts_bin = os.path.join(d, 'tailscale')
+            url_one = 'https://login.tailscale.com/a/first1'
+            url_two = 'https://login.tailscale.com/a/second2'
+            self._write_up_stub(ts_bin, f'printf \'{{"AuthURL":"{url_one}"}}\\n\'\nexit 0\n')
+            status_state = [{'BackendState': 'NeedsLogin', 'AuthURL': url_one}]
+
+            def fake_run_ts_json(ts_path, args, timeout=15, allow_empty=False, base_args=None):
+                return dict(status_state[0]), None
+
+            with mock.patch.object(inst._base, 'AUTH', auth), \
+                    mock.patch.object(inst, 'SIGNIN_POLL_SECONDS', 0.05), \
+                    mock.patch.object(remote, '_run_ts_json', side_effect=fake_run_ts_json):
+                t = threading.Thread(target=inst._step_signin, args=(ts_bin,), daemon=True)
+                t.start()
+                j1 = self._wait_for_state(lambda x: x.get('authUrl') == url_one)
+                self.assertEqual(j1.get('status'), 'waiting-signin')
+                status_state[0] = {'BackendState': 'NeedsLogin', 'AuthURL': url_two}
+                j2 = self._wait_for_state(lambda x: x.get('authUrl') == url_two)
+                self.assertEqual(j2.get('authUrl'), url_two)
+                status_state[0] = {'BackendState': 'Running', 'Self': {'DNSName': 'box.ts.net.'}}
+                t.join(timeout=3.0)
+                self.assertFalse(t.is_alive())
+                self.assertIsNone(inst.read_job().get('authUrl'))
+
+    def test_signin_up_error_fails_with_last_line_and_no_command_line(self):
+        # Bug (#4690): failed `up` must show its last error line with no command line or home path.
+        import dashboard_server_remote as remote
+
+        self._reset_inst()
+        self.addCleanup(self._reset_inst)
+        with tempfile.TemporaryDirectory() as d:
+            auth = os.path.join(d, 'dashboard-auth.json')
+            home = os.path.join(d, 'fake-home')
+            os.makedirs(home, exist_ok=True)
+            ts_bin = os.path.join(d, 'tailscale')
+            tsd_bin = os.path.join(d, 'tailscaled')
+            self._write_up_stub(
+                ts_bin,
+                'echo "first warning line" >&2\n'
+                f'echo "fatal: {home}/.config/conveyor/ts.sock rejected auth" >&2\n'
+                'exit 1\n',
+            )
+            self._write_up_stub(tsd_bin, 'exit 0\n')
+            with mock.patch.object(inst._base, 'AUTH', auth), \
+                    mock.patch.dict(os.environ, {'HOME': home}), \
+                    mock.patch.object(inst, 'SIGNIN_POLL_SECONDS', 0.05), \
+                    mock.patch.object(inst, 'find_system_tailscale', return_value=None), \
+                    mock.patch.object(remote, '_run_ts_json', return_value=({'BackendState': 'NeedsLogin'}, None)):
+                inst._update_job(status='failed', step=3, failedStep=3, managed=True,
+                                 binPath=ts_bin, tailscaledPath=tsd_bin)
+                code, _ = inst.start_install(8790, 'admin', (), retry=True)
+                self.assertEqual(code, 202)
+                j = self._wait_for_state(lambda x: x.get('status') == 'failed' and x.get('error'))
+                with inst._JOB_LOCK:
+                    t = inst._ACTIVE_THREAD
+                if t is not None:
+                    t.join(timeout=3.0)
+                self.assertEqual(j['failedStep'], 3)
+                self.assertIn('rejected auth', j['error'])
+                self.assertNotIn('first warning line', j['error'])
+                self.assertNotIn(home, j['error'])
+                self.assertNotIn("Command '", j['error'])
+                self.assertNotIn('--socket=', j['error'])
+
+    def test_signin_cancel_and_restart_stop_up_process(self):
+        # Bug (#4690): Cancel or Board restart during Step 3 must leave no `up` process alive,
+        # and restart must keep the managed service so Try again resumes with status --json's link.
+        import dashboard_server_remote as remote
+
+        for mode in ('cancel', 'restart'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                self._reset_inst()
+                auth = os.path.join(d, 'dashboard-auth.json')
+                home = os.path.join(d, 'home')
+                os.makedirs(home, exist_ok=True)
+                fake_bin = os.path.join(d, 'bin')
+                os.makedirs(fake_bin, exist_ok=True)
+                ts_bin = os.path.join(fake_bin, 'tailscale')
+                tsd_bin = os.path.join(fake_bin, 'tailscaled')
+                pid_file = os.path.join(d, 'up.pid')
+                url_st = 'https://login.tailscale.com/a/fromstatus'
+                self._write_up_stub(
+                    ts_bin,
+                    f'echo $$ > {pid_file!r}\n'
+                    'exec sleep 120\n',
+                )
+                self._write_up_stub(tsd_bin, 'exit 0\n')
+                with mock.patch.object(inst._base, 'AUTH', auth), \
+                        mock.patch.dict(os.environ, {'CONVEYOR_HOST_OS': 'Linux', 'HOME': home, 'XDG_CONFIG_HOME': os.path.join(d, 'xdg')}), \
+                        mock.patch.object(inst, 'SIGNIN_POLL_SECONDS', 0.05), \
+                        mock.patch.object(inst, 'find_system_tailscale', return_value=None), \
+                        mock.patch.object(inst.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')), \
+                        mock.patch.object(remote, '_run_ts_json', return_value=({'BackendState': 'NeedsLogin', 'AuthURL': url_st}, None)):
+                    os.makedirs(inst.ts_state_dir(), mode=0o700, exist_ok=True)
+                    with open(inst.ts_socket_path(), 'w', encoding='utf-8') as f:
+                        f.write('')
+                    inst._update_job(status='failed', step=3, failedStep=3, managed=True,
+                                     binPath=ts_bin, tailscaledPath=tsd_bin)
+                    code, _ = inst.start_install(8790, 'admin', (), retry=True)
+                    self.assertEqual(code, 202)
+                    up_pid = self._wait_for_pid_file(pid_file)
+                    self.addCleanup(lambda p=up_pid: os.kill(p, 9) if self._pid_alive(p) else None)
+                    self._wait_for_state(lambda x, _u=url_st: x.get('status') == 'waiting-signin' and x.get('authUrl') == _u)
+                    if mode == 'cancel':
+                        inst.cancel_install()
+                        self.assertFalse(self._pid_alive(up_pid), 'Cancel must leave no up process')
+                        self.assertFalse(os.path.exists(inst.ts_state_dir()))
+                    else:
+                        inst.stop_active_proc()
+                        self.assertFalse(self._pid_alive(up_pid), 'Board shutdown must leave no up process')
+                        self.assertTrue(os.path.isdir(inst.ts_state_dir()), 'restart must keep managed state dir')
+                        # After restart, job_public_state marks waiting-signin as failed step 3 for Try again.
+                        pub = inst.job_public_state()
+                        self.assertEqual((pub['status'], pub['failedStep']), ('failed', 3))
+                        # Try again resumes Step 3 and shows the link from status --json.
+                        if os.path.exists(pid_file):
+                            os.remove(pid_file)
+                        code2, _ = inst.start_install(8790, 'admin', (), retry=True)
+                        self.assertEqual(code2, 202)
+                        up_pid2 = self._wait_for_pid_file(pid_file)
+                        self.addCleanup(lambda p=up_pid2: os.kill(p, 9) if self._pid_alive(p) else None)
+                        j_retry = self._wait_for_state(lambda x, _u=url_st: x.get('status') == 'waiting-signin' and x.get('authUrl') == _u)
+                        self.assertEqual(j_retry['authUrl'], url_st)
+                        inst.stop_active_proc()
+                self._reset_inst()
+
+    def test_timeout_and_error_scrubbing_hide_commands_and_home_paths(self):
+        # Bug (#4690): TimeoutExpired in another step or _run_ts_json error exposes argv and home paths.
+        import dashboard_server_remote as remote
+        import dashboard_server_remote_signin as signin
+
+        self._reset_inst()
+        self.addCleanup(self._reset_inst)
+        with tempfile.TemporaryDirectory() as d:
+            auth = os.path.join(d, 'dashboard-auth.json')
+            home = os.path.join(d, 'my-home')
+            os.makedirs(home, exist_ok=True)
+            with mock.patch.object(inst._base, 'AUTH', auth), \
+                    mock.patch.dict(os.environ, {'HOME': home}), \
+                    mock.patch.object(inst, '_step_install',
+                                      side_effect=subprocess.TimeoutExpired([f'{home}/brew', 'install'], 300)):
+                inst._run_job(1, 8790, 'admin', ())
+                j = inst.read_job()
+                self.assertEqual(j['failedStep'], 1)
+                self.assertEqual(j['error'], 'Getting Tailscale took too long.')
+                self.assertNotIn(home, j['error'])
+                self.assertNotIn('Command', j['error'])
+
+            raw = f"Command '['{home}/tailscale', '--socket={home}/ts.sock', 'up']' timed out after 30 seconds"
+            scrubbed = signin.scrub_error_text(raw)
+            self.assertNotIn(home, scrubbed)
+            self.assertNotIn('--socket=', scrubbed)
+            self.assertNotIn("['", scrubbed)
+
+            fake_proc = subprocess.CompletedProcess([], 1, '', f'denied for {home}/ts.sock')
+            with mock.patch.dict(os.environ, {'HOME': home}), \
+                    mock.patch.object(remote, '_run_ts', return_value=fake_proc):
+                _, err = remote._run_ts_json(f'{home}/tailscale', [f'--socket={home}/ts.sock', 'status', '--json'])
+            self.assertIn('denied for', err)
+            self.assertNotIn(home, err)
+            self.assertNotIn('--socket=', err)
+
+    def test_signin_up_error_as_status_turns_running_succeeds(self):
+        # Bug (#4690): if `up` exits non-zero right as status turns Running, Step 3 must succeed.
+        import dashboard_server_remote as remote
+
+        self._reset_inst()
+        self.addCleanup(self._reset_inst)
+        with tempfile.TemporaryDirectory() as d:
+            auth = os.path.join(d, 'dashboard-auth.json')
+            ts_bin = os.path.join(d, 'tailscale')
+            self._write_up_stub(ts_bin, 'echo "late error" >&2\nexit 1\n')
+            calls = [0]
+
+            def fake_run_ts_json(ts_path, args, timeout=15, allow_empty=False, base_args=None):
+                calls[0] += 1
+                if calls[0] == 1:
+                    return {'BackendState': 'NeedsLogin'}, None
+                return {'BackendState': 'Running', 'Self': {'DNSName': 'box.ts.net.'}}, None
+
+            with mock.patch.object(inst._base, 'AUTH', auth), \
+                    mock.patch.object(inst, 'SIGNIN_POLL_SECONDS', 0.05), \
+                    mock.patch.object(remote, '_run_ts_json', side_effect=fake_run_ts_json):
+                inst._step_signin(ts_bin)
+                self.assertIsNone(inst.read_job().get('authUrl'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -21,7 +21,7 @@
 
   function create(ctx) {
     const { st, app, OV, rules, byId, h, btn, twice, card, labelled, field, say, at, devName, devSaid, listOf, sentAs, act, draw, load } = ctx;
-    const { nameOk, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, trustedRowsOf } = rules;
+    const { nameOk, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, installFailedLabel, trustedRowsOf } = rules;
 
     function stopTimer() {
       if (st.pairTimer !== null) { window.clearInterval(st.pairTimer); st.pairTimer = null; }
@@ -423,7 +423,7 @@
       retry.id = 'acc-remote-retry'; retry.disabled = st.remoteBusy;
       const manual = btn('Install it myself', 'btn-sm btn-quiet', () => { st.showManualInstall = true; draw(); });
       manual.id = 'acc-remote-manual';
-      return remoteCard('Setting up remote access', 'Not installed', 'bad', verdict, row(retry, manual));
+      return remoteCard('Setting up remote access', installFailedLabel(r), 'bad', verdict, row(retry, manual));
     }
     function alertCard(r) {
       const head = h('div', 'ct-between'), chip = h('span', 'chip chip-bad');

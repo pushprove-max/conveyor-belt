@@ -113,6 +113,12 @@
     if (u.portConflict && !r.enabled) return 'port-busy';
     return r.enabled ? 'connected' : 'ready';
   }
+  // Chip label for a failed managed Tailscale install: "Not installed" only when Tailscale is absent.
+  function installFailedLabel(r) {
+    const o = r && typeof r === 'object' ? r : {};
+    const inst = o.install && typeof o.install === 'object' ? o.install : {};
+    return o.installed || inst.failedStep === 3 || inst.failedStep === 4 ? 'Not connected' : 'Not installed';
+  }
   // Flatten trusted devices across GET /users into [{ user, role, device }] rows.
   function trustedRowsOf(list) {
     const out = [];
@@ -122,7 +128,7 @@
     });
     return out;
   }
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, trustedRowsOf };
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf, formatPairCode, formatCountdown, decodeQrBits, installAuthUrl, remoteStateOf, installFailedLabel, trustedRowsOf };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;

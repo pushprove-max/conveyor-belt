@@ -97,4 +97,11 @@ test('remoteStateOf and installAuthUrl: handles managed install flow and allows 
   assert.equal(R.installAuthUrl('https://login.tailscale.com.evil.example/a/abc'), null);
   assert.equal(R.installAuthUrl('http://login.tailscale.com/a/abc'), null);
   assert.equal(R.installAuthUrl('https://evil.example/a/abc'), null);
+  // Failed chip label: "Not installed" only when Tailscale is absent.
+  assert.equal(R.installFailedLabel({ installed: false, install: { status: 'failed', failedStep: 1 } }), 'Not installed');
+  assert.equal(R.installFailedLabel({ installed: false, install: { status: 'failed', failedStep: 2 } }), 'Not installed');
+  assert.equal(R.installFailedLabel({ installed: true, install: { status: 'failed', failedStep: 2 } }), 'Not connected');
+  assert.equal(R.installFailedLabel({ installed: true, install: { status: 'failed', failedStep: 3 } }), 'Not connected');
+  assert.equal(R.installFailedLabel({ installed: false, install: { status: 'failed', failedStep: 3 } }), 'Not connected');
+  assert.equal(R.installFailedLabel({ installed: true, install: { status: 'failed', failedStep: 4 } }), 'Not connected');
 });

@@ -132,23 +132,28 @@ def _run_ts(ts_path, args, timeout=TAILSCALE_TIMEOUT):
 
 def _run_ts_json(ts_path, args, timeout=TAILSCALE_TIMEOUT, allow_empty=False, base_args=None):
     """Run a tailscale command expecting JSON output; return (dict_or_None, error_str_or_None)."""
+    import dashboard_server_remote_signin as _signin
     full_args = _with_socket_args(args, base_args=base_args)
+    label = ' '.join(a for a in full_args if not a.startswith('--socket=')) or 'command'
     try:
         proc = _run_ts(ts_path, full_args, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, f'tailscale {label} timed out after {timeout}s'
     except (OSError, subprocess.SubprocessError) as e:
-        return None, f'tailscale {" ".join(full_args)} failed: {getattr(e, "strerror", None) or e}'
+        detail = _signin.scrub_error_text(getattr(e, 'strerror', None) or str(e))
+        return None, f'tailscale {label} failed: {detail}'
     if proc.returncode != 0:
-        msg = (proc.stderr.strip() or proc.stdout.strip() or f'exit {proc.returncode}').splitlines()[-1]
-        return None, f'tailscale {" ".join(full_args)} failed: {msg}'
+        msg = _signin.last_error_line(proc.stderr or proc.stdout, f'exit {proc.returncode}')
+        return None, f'tailscale {label} failed: {msg}'
     out = proc.stdout.strip()
     if not out:
-        return ({}, None) if allow_empty else (None, f'tailscale {" ".join(full_args)} returned empty output')
+        return ({}, None) if allow_empty else (None, f'tailscale {label} returned empty output')
     try:
         data = json.loads(out)
     except ValueError:
-        return None, f'tailscale {" ".join(full_args)} returned invalid JSON'
+        return None, f'tailscale {label} returned invalid JSON'
     if not isinstance(data, dict):
-        return None, f'tailscale {" ".join(full_args)} returned unexpected JSON shape'
+        return None, f'tailscale {label} returned unexpected JSON shape'
     return data, None
 
 
